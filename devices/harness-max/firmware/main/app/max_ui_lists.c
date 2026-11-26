@@ -1,16 +1,59 @@
 // Inbox and Apps (max_ui_draw.h): a header column, then cards in a row, newest notice or the daemon's first app first.
 // Inbox: Close, "Inbox" and the unread count; a card per notice with its pet, its name in the kind's colour, its app,
 // the word and how long ago, and its words; an unread card lit in its colour, with a dot that pulses (V3's: to .35 and
-// back every 1.4 s, while any card is unread); what does not fit whole runs off the glass's right edge. Apps: Close,
-// "Apps" and how many wait; a card per app with its icon, name, agent count and a dot per agent, coloured by its
-// state; "+ New" last while the computer offers New Harness; the cards share the width, or the finger drags them.
+// back every 1.4 s, while any card is unread); what does not fit whole runs off the glass's right edge, and the finger
+// drags the cards (V3's row that scrolls sideways and comes to rest on a card's edge). Apps: Close, "Apps" and how
+// many wait; a card per app with its icon, name, agent count and a dot per agent, coloured by its state; "+ New" last
+// while the computer offers New Harness; the cards share the width, or the finger drags them. Both pages' cards move
+// on max_m.strip (max_ui_row.c), one page's at a time, their ends faded where more cards lie that way.
 #include <stdio.h>
 #include <string.h>
 
 #include "max_ui_draw.h"
 
+enum { STRIP_FADE_SLOP = DX(4), STRIP_FADE_MS = 250 };
+
+static int imin(int a, int b) { return a < b ? a : b; }
+static int imax(int a, int b) { return a > b ? a : b; }
+
+// This page's cards on the strip, `end` px of them past the glass, a card and its gap a `step`, from `left` on: true
+// when they come up afresh (the render before drew another page, or the other page's cards), the finger off them.
+static bool strip_page(max_view_t view, int end, int step, int left)
+{
+    max_strip_t *st = &max_m.strip;
+    const bool fresh = !st->had || st->view != view;
+    st->view = view;
+    st->end = end;
+    st->step = step;
+    st->left = left;
+    if (fresh) st->grab = st->drag = false;
+    return fresh;
+}
+// Over the cards, scrolled px: their ends fade where more cards lie that way (V3 _Fade, as App Detail's row's), the left
+// one from the header column's edge `left`, easing in and out as the cards move, at rest as the page comes up. The
+// render task wants frames while anything of them moves.
+static void strip_ends(ht_scene_t *s, bool fresh, int px, int left, uint32_t now_ms)
+{
+    max_strip_t *st = &max_m.strip;
+    const int32_t l = px > STRIP_FADE_SLOP ? MAX_ONE : 0, r = px < st->end - STRIP_FADE_SLOP ? MAX_ONE : 0;
+    if (fresh) {
+        max_tween_rest(&st->fade_l, l);
+        max_tween_rest(&st->fade_r, r);
+    } else {
+        max_tween_to(&st->fade_l, l, STRIP_FADE_MS, MAX_EASE, now_ms);
+        max_tween_to(&st->fade_r, r, STRIP_FADE_MS, MAX_EASE, now_ms);
+    }
+    max_fade_end(s, left, false, max_tween_at(&st->fade_l, now_ms));
+    max_fade_end(s, HT_WIDTH, true, max_tween_at(&st->fade_r, now_ms));
+    if (!max_tween_done(&st->px, now_ms) || !max_tween_done(&st->fade_l, now_ms) ||
+        !max_tween_done(&st->fade_r, now_ms))
+        max_motion(now_ms, MAX_ROW_FRAME_MS);
+    st->drawn = true;
+}
+
 // A card, whole or cut by the glass's right edge. A cut one is drawn whole, its words and all, and the glass cuts it;
-// only its box stops at the edge, its right side square there.
+// only its box stops at the edge, its right side square there. One under a header column is drawn whole too (from
+// left of the glass if need be: the compositor cuts every run to the glass), the column drawn over it.
 static void card_box(ht_scene_t *s, int x, int y, int w, int h, int r, int line, unsigned edge, unsigned fill)
 {
     if (x + w <= HT_WIDTH) {
@@ -36,6 +79,7 @@ static void glow_under(ht_scene_t *s, int x, int bottom, int w, unsigned ink)
 
 enum {
     IB_HEAD_W = DX(220), IB_HEAD_X = DX(34), NOTES_X = IB_HEAD_W + DX(6), NOTE_W = DX(372), NOTE_GAP = DX(16),
+    NOTE_STEP = NOTE_W + NOTE_GAP, NOTES_END = HT_WIDTH - DX(30),   // V3's trailing 30: the last card's rest at the end
     NOTE_Y = DY(24), NOTE_H = HT_HEIGHT - 2 * DY(24), NOTE_R = 28, NOTE_PAD_X = DX(24), NOTE_PAD_Y = DY(20),
     SLOT_W = DX(64), SLOT_H = DY(60), NOTE_ICON = DY(22), NOTE_DOT = DY(12),
 };
@@ -72,9 +116,33 @@ static void note(ht_scene_t *s, int x, const max_inbox_t *n, uint32_t now_ms)
                 max_mix_q(ink, fill, max_keyframes(max_loop(now_ms, 1400), MAX_ONE, MAX_PULSE_LOW, MAX_EASE_IN_OUT)));
 }
 
+// The notices from NOTES_X, newest first, as Inbox comes up; past the glass the finger drags them (max_ui_row.c) under
+// the header column, to the last card's right edge at NOTES_END, and they settle on a card's edge; their ends fade as
+// Apps' (the owner's call of 26 Nov).
 void max_draw_inbox(ht_scene_t *s, uint32_t now_ms)
 {
-    const int round_cy = DY(114), x0 = IB_HEAD_X;
+    max_strip_t *st = &max_m.strip;
+    const int n = max_m.inbox_count, end = n ? imax(0, NOTES_X + n * NOTE_STEP - NOTE_GAP - NOTES_END) : 0;
+    const bool fresh = strip_page(MAX_VIEW_INBOX, end, NOTE_STEP, IB_HEAD_W);
+    if (fresh) max_tween_rest(&st->px, 0);
+    const int px = max_strip_px(now_ms), round_cy = DY(114), x0 = IB_HEAD_X;
+    // The header column's hits first: they lie over the cards that went under it. TEMP (the owner's call of 23 Nov, to
+    // try the update screen): Try update, at the column's foot level with the cards' and ahead of Close, whose column
+    // it lies in, plays an update on the glass. Goes with MAX_HIT_TRY_UPDATE.
+    const int try_y = NOTE_Y + NOTE_H - MAX_BUTTON_H, try_w = IB_HEAD_W - x0 - DX(20);
+    max_hit(x0, try_y, try_w, MAX_BUTTON_H, MAX_HIT_TRY_UPDATE, 0);
+    max_hit(0, 0, IB_HEAD_W, HT_HEIGHT, MAX_HIT_CLOSE, 0);
+    if (!n)
+        max_text_centered(s, (NOTES_X + HT_WIDTH) / 2, HT_HEIGHT / 2, HT_WIDTH - NOTES_X - 40, &ph_rg_36, REST,
+                          "Nothing new");
+    for (int i = 0, x = NOTES_X - px; i < n && x < HT_WIDTH; i++, x += NOTE_STEP) {
+        if (x + NOTE_W <= IB_HEAD_W) continue;   // all of it under the header column
+        note(s, x, &max_m.inbox[i], now_ms);
+        const int l = imax(x, IB_HEAD_W), r = imin(x + NOTE_W, HT_WIDTH);
+        if (r - l >= DX(32)) max_hit(l, NOTE_Y, r - l, NOTE_H, MAX_HIT_NOTE, i);
+    }
+    // The header column, over what of the cards went under it.
+    if (px > 0) ht_pro_rect(s, 0, 0, IB_HEAD_W, HT_HEIGHT, 0, C(GROUND));
     max_round(s, x0 + ROUND_D / 2, round_cy, ROUND_D);
     const int icon = ROUND_D * 28 / 64;
     max_icon_x(s, x0 + ROUND_D / 2 - icon / 2, round_cy - icon / 2, icon, FG);
@@ -85,19 +153,8 @@ void max_draw_inbox(ht_scene_t *s, uint32_t now_ms)
         snprintf(line, sizeof line, "%d unread", unread);
         max_text(s, x0, DY(225), IB_HEAD_W - x0, &ph_rg_24, WAIT, line);
     }
-    // TEMP (the owner's call of 23 Nov, to try the update screen): Try update, at the column's foot level with the
-    // cards' and ahead of Close, whose column it lies in, plays an update on the glass. Goes with MAX_HIT_TRY_UPDATE.
-    const int try_y = NOTE_Y + NOTE_H - MAX_BUTTON_H, try_w = IB_HEAD_W - x0 - DX(20);
-    max_button(s, x0, try_y, try_w, MAX_BUTTON_H, STYLE_GHOST, "Try update", false);
-    max_hit(x0, try_y, try_w, MAX_BUTTON_H, MAX_HIT_TRY_UPDATE, 0);
-    max_hit(0, 0, IB_HEAD_W, HT_HEIGHT, MAX_HIT_CLOSE, 0);
-    if (!max_m.inbox_count)
-        max_text_centered(s, (NOTES_X + HT_WIDTH) / 2, HT_HEIGHT / 2, HT_WIDTH - NOTES_X - 40, &ph_rg_36, REST,
-                          "Nothing new");
-    for (int i = 0, x = NOTES_X; i < max_m.inbox_count && x < HT_WIDTH - NOTE_PAD_X - SLOT_W; i++, x += NOTE_W + NOTE_GAP) {
-        note(s, x, &max_m.inbox[i], now_ms);
-        max_hit(x, NOTE_Y, x + NOTE_W <= HT_WIDTH ? NOTE_W : HT_WIDTH - x, NOTE_H, MAX_HIT_NOTE, i);
-    }
+    max_button(s, x0, try_y, try_w, MAX_BUTTON_H, STYLE_GHOST, "Try update", false);   // TEMP, as its hit above
+    strip_ends(s, fresh, px, IB_HEAD_W, now_ms);
 }
 
 // ---- Apps ----
@@ -116,11 +173,7 @@ enum {
     APP_ICON_D = DY(72), APP_DOT = DY(10), APP_DOTS = 8, APP_GLOW_H = DY(160), PILL_H = DY(34),
     PILL_CY = APP_Y + APP_H - DY(17) - PILL_H / 2, DOTS_CY = PILL_CY - PILL_H / 2 - DY(20) - APP_DOT / 2,
     PILL_PAD = DX(16), PILL_DOT = DX(8), PILL_GAP = DX(8), PAGE_DOT = DY(8),
-    AP_FADE_SLOP = DX(4), AP_FADE_MS = 250,
 };
-
-static int imin(int a, int b) { return a < b ? a : b; }
-static int imax(int a, int b) { return a > b ? a : b; }
 
 // The dots of an app's agents: the ring's own states for the shown app; for another, its waiting ones in yellow and
 // the rest faint (the daemon counts them, it does not send their states).
@@ -206,13 +259,8 @@ void max_draw_apps(ht_scene_t *s, uint32_t now_ms)
     const bool fit = n <= AP_FIT;
     const int w = !n ? AP_WIDE : fit ? imin(AP_WIDE, (CARDS_W - (n - 1) * AP_GAP) / n) : AP_CARD_W;
     const int total = n ? n * w + (n - 1) * AP_GAP : 0, end = fit ? 0 : total - CARDS_W;
-    st->end = end;
-    st->step = w + AP_GAP;
-    st->left = CARDS_X;
-    if (!st->had) {   // a fresh page: the cards where they rest, the finger off them
-        max_tween_rest(&st->px, fresh_px(w, end));
-        st->grab = st->drag = false;
-    }
+    const bool fresh = strip_page(MAX_VIEW_APPS, end, w + AP_GAP, CARDS_X);
+    if (fresh) max_tween_rest(&st->px, fresh_px(w, end));   // a fresh page: the cards where they rest
     const int px = max_strip_px(now_ms);
     // The header column's hits first: they lie over the cards that went under it. TEMP (the owner's call of 20 Nov, to
     // try Ambient): Relax, unseen, right under "Apps", opens Ambient, ahead of Close, whose column it lies in. Goes with
@@ -241,24 +289,11 @@ void max_draw_apps(ht_scene_t *s, uint32_t now_ms)
         snprintf(line, sizeof line, "%d waiting", waiting);
         max_text(s, hx, DY(225), AP_HEAD_W - hx, &ph_rg_24, WAIT, line);
     }
-    // Past the glass: the ends fade where more cards lie that way, and a dot a glass of cards, the one on the glass lit.
-    const int32_t left = px > AP_FADE_SLOP ? MAX_ONE : 0, right = px < end - AP_FADE_SLOP ? MAX_ONE : 0;
-    if (!st->had) {
-        max_tween_rest(&st->fade_l, left);
-        max_tween_rest(&st->fade_r, right);
-    } else {
-        max_tween_to(&st->fade_l, left, AP_FADE_MS, MAX_EASE, now_ms);
-        max_tween_to(&st->fade_r, right, AP_FADE_MS, MAX_EASE, now_ms);
-    }
-    max_fade_end(s, CARDS_X, false, max_tween_at(&st->fade_l, now_ms));
-    max_fade_end(s, HT_WIDTH, true, max_tween_at(&st->fade_r, now_ms));
+    // Past the glass: a dot a glass of cards, the one on the glass lit; the ends fade where more cards lie that way.
     if (end > 0) {
         const int pages = (n + AP_FIT - 1) / AP_FIT, on = (px * (pages - 1) + end / 2) / end;
         for (int i = 0; i < pages; i++)
             max_dot(s, hx + i * (PAGE_DOT + DX(8)), PILL_CY, PAGE_DOT, i == on ? FG : RIM);
     }
-    if (!max_tween_done(&st->px, now_ms) || !max_tween_done(&st->fade_l, now_ms) ||
-        !max_tween_done(&st->fade_r, now_ms))
-        max_motion(now_ms, MAX_ROW_FRAME_MS);
-    st->drawn = true;
+    strip_ends(s, fresh, px, CARDS_X, now_ms);
 }

@@ -429,6 +429,7 @@ static void test_apps(void)
 static void cards_drawn(int px)
 {
     max_m.strip.drawn = true;
+    max_m.strip.view = MAX_VIEW_APPS;
     max_m.strip.end = 1140;
     max_m.strip.step = 310;
     max_m.strip.left = APP_W;
@@ -504,6 +505,61 @@ static void test_apps_drag(void)
     // A page drawn since (not Apps): the cards are not on the glass to drag.
     cards_drawn(0);
     max_m.strip.drawn = false;
+    CHECK(slide(1200, -300, 6, 30, 200).kind == MAX_ACT_NONE && max_strip_px(settled()) == 0);
+}
+
+// Inbox's cards as a render lays them out past the glass (max_draw_inbox): 482 wide and 20 apart from the header column
+// on, the last of twelve 4415 px past the glass at the start, the scroll at px.
+static void notes_drawn(int px)
+{
+    max_m.strip.drawn = true;
+    max_m.strip.view = MAX_VIEW_INBOX;
+    max_m.strip.end = 4415;
+    max_m.strip.step = 502;
+    max_m.strip.left = DX(220);
+    max_m.strip.drag = max_m.strip.grab = false;
+    max_tween_rest(&max_m.strip.px, px);
+}
+
+// Past the glass, Inbox's cards follow the finger as Apps' do and settle on a card's edge: the nearest when let go at
+// rest, the next one the way it went when flung. A drag opens no notice; a tap still does. Not from the header column
+// (Close's), and not cards the last render drew on Apps.
+static void test_inbox_drag(void)
+{
+    max_ui_reset();
+    max_ui_link(true, "MacBook Pro", 0);
+    const pro_app_row_t apps[] = {{"orca", "Orca", 1, 0}};
+    max_ui_apps("orca", apps, 1, 0);
+    const pro_agent_row_t rows[] = {{"b", "b", "codex", "m1", "MacBook Pro", "orca", "sv"}};
+    max_ui_agents(rows, 1, 0);
+    max_ui_question("b", "r1", DB.q, &DB, 1, false, false, 10);   // answered on the computer only
+    max_show(MAX_VIEW_INBOX);
+    inbox_drawn();
+    const max_hit_t *b = plant_at(MAX_HIT_NOTE, 0, DX(226), 40, DX(372), HT_HEIGHT - 80);
+    // Let go at rest past half a card (350 px: the slop is not theirs): the next card's edge. Short of half: back.
+    notes_drawn(0);
+    CHECK(slide(1400, -420, 6, 30, 200).kind == MAX_ACT_NONE && max_m.view == MAX_VIEW_INBOX);
+    CHECK(!max_m.strip.drag && !max_m.strip.grab && max_m.strip.px.to == 502 && max_strip_px(settled()) == 502);
+    notes_drawn(0);
+    CHECK(slide(1200, -300, 6, 30, 200).kind == MAX_ACT_NONE && max_strip_px(settled()) == 0);
+    notes_drawn(1004);
+    CHECK(slide(800, 120, 4, 20, 10).kind == MAX_ACT_NONE && max_m.strip.px.to == 502);   // flung back: one card
+    notes_drawn(0);
+    CHECK(slide(1200, -120, 4, 20, 10).kind == MAX_ACT_NONE && max_m.strip.px.to == 502);   // flung on: one card
+    // A tap is still the notice opened: b's brought up on the computer.
+    notes_drawn(0);
+    no_notice();
+    const max_act_t act = tap_on(b);
+    CHECK(act.kind == MAX_ACT_OPEN && !strcmp(act.agent_id, "b") && max_m.view == MAX_VIEW_OVERVIEW);
+    // Nothing to drag: from the header column, or with the cards the last render drew Apps'.
+    max_show(MAX_VIEW_INBOX);
+    inbox_drawn();
+    notes_drawn(0);
+    plant_at(MAX_HIT_CLOSE, 0, 0, 0, DX(220), HT_HEIGHT);
+    CHECK(slide(DX(220) - 40, -200, 6, 30, 200).kind == MAX_ACT_NONE && max_strip_px(settled()) == 0);
+    CHECK(max_m.view == MAX_VIEW_INBOX);
+    notes_drawn(0);
+    max_m.strip.view = MAX_VIEW_APPS;
     CHECK(slide(1200, -300, 6, 30, 200).kind == MAX_ACT_NONE && max_strip_px(settled()) == 0);
 }
 
@@ -1291,6 +1347,7 @@ int main(void)
     test_inbox();
     test_apps();
     test_apps_drag();
+    test_inbox_drag();
     test_try_update();
     test_ambient_wakes();
     test_agent_page_talks();
