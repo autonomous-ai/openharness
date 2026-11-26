@@ -1,12 +1,14 @@
 /**
  * `harness device claude …` and `harness device codex …`: status, enable and disable, the way to take away or bring back
- * what the devices service sets up by itself once a dial has attached here, and three words the harness-device plugin
- * runs that a person never types: `asked` (its PermissionRequest hook), `link` (its mod, for the daemon's socket and the
- * devices' listener's), and `inbox <session id>` and `attach <session id>` (its mod on Windows, whose runtime can
- * neither reach the daemon's pipe nor the devices' nor sign for either: this process holds the session's poll and
- * proves the daemon's token, inbox.ts, and tells the devices the Claude app shows a session). `disable` marks the
- * engine removed in dial-skill.json, which the devices service then leaves alone, and removes Harness's skill from the
- * engine's default home, from each folder an enable wrote and from each the service recorded in dial-setup.json.
+ * what the devices service sets up by itself once a dial has attached here, and the words the harness-device plugin
+ * runs that a person never types: `asked` (its PermissionRequest hook), `ask` and `answered` (its PermissionRequest and
+ * PostToolUse hooks for AskUserQuestion, through which a Harness Max answers a question, ask.ts), `link` (its mod, for
+ * the daemon's socket and the devices' listener's), and `inbox <session id>` and `attach <session id>` (its mod on
+ * Windows, whose runtime can neither reach the daemon's pipe nor the devices' nor sign for either: this process holds the
+ * session's poll and proves the daemon's token, inbox.ts, and tells the devices the Claude app shows a session).
+ * `disable` marks the engine removed in dial-skill.json, which the devices service then leaves alone, and removes
+ * Harness's skill from the engine's default home, from each folder an enable wrote and from each the service recorded in
+ * dial-setup.json.
  * `enable` clears the mark and writes the skill into the engine's default home and back into each folder the service
  * recorded; a folder an earlier enable wrote with another home is not written again.
  * Claude Code's two cover each Orca account's Claude Code home as well, and the default home when the command runs with
@@ -46,13 +48,14 @@ import { askDataFolderServer } from '../lib/localSocket.js'
 import { localSocketRoute, socketIsPrivate } from '../lib/localTransport.js'
 import { daemonPipe } from '../lib/windows/daemonPipe.js'
 import type { PipeTarget } from '../lib/windows/pipeClient.js'
+import { daemonAnswered, daemonHold, runAnswered, runAsk } from './ask.js'
 import { daemonPost, runAsked } from './asked.js'
 import { CALLER_LIVENESS, createDaemonProof, followInbox } from './inbox.js'
 import { claudePluginOn, claudeSettingsPath } from './plugin.js'
 
-/** `asked`, `link`, `inbox`, `attach`, `orca link` and `vscode link` are left out: they are the plugins', and typed by
- *  hand they only wait on stdin or the dial, print a path or turn the dial. `vscode status`, `cursor status` and
- *  `orca status` are too: each app shows whether Harness's extension or plugin is on. */
+/** `asked`, `ask`, `answered`, `link`, `inbox`, `attach`, `orca link` and `vscode link` are left out: they are the
+ *  plugins', and typed by hand they only wait on stdin or the dial, print a path or turn the dial. `vscode status`,
+ *  `cursor status` and `orca status` are too: each app shows whether Harness's extension or plugin is on. */
 export const DEVICE_USAGE = `Harness device (with a dial plugged in, Claude Code and Codex are set up to ring it, and VS Code, Cursor and Orca to follow it; disable takes that away, enable brings it back):
   harness device claude status [--json]  whether the dial is on for Claude Code (its harness-device plugin on, and not removed), and its version
   harness device claude enable           set Claude Code up again: the plugin and the dial skill (Claude Code 2.1.287 or later), in each Orca account too
@@ -166,6 +169,17 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       const post = pluginActs(deps.dataDir) ? daemonPost(deps.dataDir, deps.port) : async () => {}
       // Prints nothing, ever: what the hook prints, Claude Code reads as its decision.
       return runAsked({ stdin: deps.stdin, post })
+    }
+    case 'ask': {
+      // As `asked`: with the plugin off or removed, its stdin is read and nothing held, so nothing is printed either.
+      const hold = pluginActs(deps.dataDir) ? daemonHold(deps.dataDir, deps.port, deps.platform) : async () => null
+      // The one line it may print is Claude Code's decision, and only for the person's answer on the bar.
+      return runAsk({ stdin: deps.stdin, hold, print: deps.out })
+    }
+    case 'answered': {
+      const post = pluginActs(deps.dataDir) ? daemonAnswered(deps.dataDir, deps.port, deps.platform) : async () => {}
+      // Prints nothing, ever, as `asked`.
+      return runAnswered({ stdin: deps.stdin, post })
     }
     case 'link': {
       // The socket alone: a request over it is trusted by the filesystem, so the mod is handed no credential. Where

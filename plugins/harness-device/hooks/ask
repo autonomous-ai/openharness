@@ -1,0 +1,39 @@
+#!/bin/sh
+# Claude Code runs this when Claude asks the person a question (AskUserQuestion). The launcher holds the question at the
+# Harness daemon, so a linked Harness Max can answer it on the bar while the terminal's own dialog stays up; with no Max
+# it returns at once. What this hook prints is Claude Code's decision: the launcher prints one only for the person's
+# answer on the bar (cli/src/deviceClaude/ask.ts), so its output is passed on and its stderr dropped.
+# Its exit code is not: this hook's exit 2 is a deny, and the question would never reach the person. `ask` exits 0
+# whatever happens, but an older launcher that has no `ask`, or another program called harness, may not, so the
+# launcher runs as a child and the hook exits 0.
+# The hook Claude Code ends (Esc in the terminal, the hook's 600 s) must take the launcher with it: the launcher holds
+# the question, and its socket closing is what takes the question off the bar. Claude Code ends a hook with a signal this
+# script traps (the hand check, docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md), so the trap ends
+# the launcher before the hook exits.
+# ~/.local/bin first: the installer puts the launcher there, and an app started from the Dock may not have it on PATH.
+# Windows' installer puts it in %USERPROFILE%\.harness\bin.
+#
+# hooks.json's command is read by two shells, as hooks/asked's is. Windows is out of this round: there the PowerShell
+# half reads the input and exits 0, and the terminal's dialog alone answers. Git Bash on Windows runs this script, where
+# the mod sets HARNESS_DEVICE_MOD_ASKS: nothing to hold. The input is read whole all the same: Claude Code's write of
+# one longer than the pipe holds would fail, and that hook with it.
+if [ -n "$HARNESS_DEVICE_MOD_ASKS" ]; then
+  cat >/dev/null
+  exit 0
+elif [ -x "$HOME/.local/bin/harness" ]; then
+  set -- "$HOME/.local/bin/harness"
+elif [ -n "$USERPROFILE" ] && [ -x "$USERPROFILE/.harness/bin/harness.exe" ]; then
+  set -- "$USERPROFILE/.harness/bin/harness.exe"
+elif command -v harness >/dev/null 2>&1; then
+  set -- harness
+else
+  exit 0
+fi
+# Set before the launcher starts, so no signal finds the hook without it; $! is empty until then.
+trap '[ -z "$!" ] || kill "$!" 2>/dev/null; exit 0' TERM INT HUP
+# A child started with & reads /dev/null unless told otherwise: it is handed the hook's input on fd 3.
+exec 3<&0
+"$1" device claude ask <&3 3<&- 2>/dev/null &
+exec 3<&-
+wait "$!"
+exit 0

@@ -79,6 +79,10 @@ AskUserQuestion (PERSON_ONLY).
   daemon closes that session's hold and releases its `ask` with `204`. It fires after every answer, the Max's included;
   a hold already answered from the Max ignores it. Esc in the terminal does kill the hook (its request closes) and fires
   no `PostToolUse`.
+- The plugin's launcher `hooks/ask` runs `ask` as its child and always exits 0: a `PermissionRequest` hook's exit 2 is a
+  deny, and an older launcher without `ask` (exit 1) or another program called `harness` may exit anything. Claude
+  Code ends the hook with a signal the launcher traps (TERM, INT or HUP), and the trap ends `ask` first, so its request
+  closes as an exec'd one would.
 
 Why a separate command: `asked` is the audited "no answer path" (`asked.ts` header). `ask` is the only place an answer
 becomes a decision, it is limited to AskUserQuestion by its matcher and by its own check of `tool_name`, and it never
