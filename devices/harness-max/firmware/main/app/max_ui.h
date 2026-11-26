@@ -57,6 +57,13 @@ bool max_ui_answer_receipt(const char *id, const char *fetch, const char *token,
                            const char *error, uint32_t now_ms);
 bool max_ui_summary(const char *id, const char *text, const char *recap, bool restore, pod_tier_t tier,
                     uint32_t now_ms);
+// The same, as pro_app_summary has it, with the frame's agent name and its app's id (NULL when unsaid). For an agent
+// off the ring that says both, its finished turn is filed under them: the alert tier rings, files an unread notice and
+// puts up the done note (its name, app and words kept with the note); the list tier files the notice only; silent
+// nothing. A tap on that note or notice brings the agent onto the ring as a guest, to talk to (max_ui_touch). For an
+// agent of the ring, as max_ui_summary.
+bool max_ui_summary_from(const char *id, const char *name, const char *app, const char *text, const char *recap,
+                         bool restore, pod_tier_t tier, uint32_t now_ms);
 // The computer's window moved to this agent. Not a person at the bar: the page shown stays.
 bool max_ui_focus(const char *id);
 // `apps` (pro_app_apps): the shown app and every app with agents. Before the ring it names. Harness is listed first, and

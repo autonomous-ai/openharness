@@ -1,12 +1,13 @@
 // Harness Max's copy of the Pro's cable client, compiled by every Max build in place of the Pro's (sources.cmake).
 // What the Max adds: the hello's appFilter and questionTier (on the board table's kind "max"), each agent's host and
-// caps, `apps` and app.pick, a question's items, tier and permission mark, question.read and question.state,
-// answer.reviewed, answer and answer.receipt, New Harness (form, form.state, voice.form), a notification row's question
-// flag, and toast. cable/max_cable.h declares what it adds to the Pro's pro_cable.h; the welcome's features are read with
-// max_cable_features_parse (main/cable/max_cable_features.c). Its includes name the Pro's cable headers from main/, as
-// it is not beside them. Main fc16e78f94 gave the Pro its own appFilter, questionTier and appCards, host and caps,
-// `apps`, app.pick and a question's tier (#4521): this copy keeps its own of each, as the Max's pro_app_api.h has them,
-// and takes neither appCards (its apps rows stay count and waiting) nor agents.end's view and tab.
+// caps, `apps` and app.pick, a summary's name and app, a question's items, tier and permission mark, question.read and
+// question.state, answer.reviewed, answer and answer.receipt, New Harness (form, form.state, voice.form), a
+// notification row's question flag, and toast. cable/max_cable.h declares what it adds to the Pro's pro_cable.h; the
+// welcome's features are read with max_cable_features_parse (main/cable/max_cable_features.c). Its includes name the
+// Pro's cable headers from main/, as it is not beside them. Main fc16e78f94 gave the Pro its own appFilter,
+// questionTier and appCards, host and caps, `apps`, app.pick and a question's tier (#4521): this copy keeps its own of
+// each, as the Max's pro_app_api.h has them, and takes neither appCards (its apps rows stay count and waiting) nor
+// agents.end's view and tab.
 // pro_fork upstream: devices/harness-pro/firmware/main/cable/pro_cable.c
 // pro_fork blob: ac2bbd34a72d8d1843fde5877c50a9be2fadcdd7 (main fc16e78f94)
 // scripts/check_pro_forks.py fails once the upstream file is no longer that blob: re-port its change here, then
@@ -757,10 +758,13 @@ static pod_tier_t tier_of(const cJSON *p)
     return flag(p, "quiet") || flag(p, "silent") ? POD_TIER_SILENT : POD_TIER_ALERT;
 }
 
+// A Max's frame names the agent and its app (as a question's: cableSession.ts), so the bar can file the finished turn
+// of one off its ring.
 static void handle_summary(const char *id, const cJSON *p)
 {
-    pro_app_summary(id, cut_of(p, "text", s_text, sizeof s_text), cut_of(p, "recap", s_recap, sizeof s_recap),
-                    cut_of(p, "full", s_full, sizeof s_full), flag(p, "restore"), tier_of(p));
+    pro_app_summary(id, str_of(p, "name"), str_of(p, "app"), cut_of(p, "text", s_text, sizeof s_text),
+                    cut_of(p, "recap", s_recap, sizeof s_recap), cut_of(p, "full", s_full, sizeof s_full),
+                    flag(p, "restore"), tier_of(p));
 }
 
 // The fixed field the daemon sizes a readToken by: [A-Za-z0-9_-]{1,63}. Anything else is not a token.

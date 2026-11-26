@@ -718,13 +718,22 @@ void max_ui_render(ht_scene_t *s, uint32_t now_ms)
             max_hit(t.x, t.y, t.w, t.h, MAX_HIT_TOAST, 0);   // first: it lies over the page's own
             toast_a = *max_find(max_m.toast_id);
         }
-        // The done note, over any page but the form (whose buttons it would cover; its notice waits in Inbox).
-        const max_agent_t *done = max_m.link && !form && max_done_shown(now_ms) ? max_find(max_m.done_id) : NULL;
-        if (done) done_a = *done;
+        // The done note, over any page but the form (whose buttons it would cover; its notice waits in Inbox): its
+        // agent's, or for an agent off the ring what the note kept (no engine: the ">_" mark for its pet).
+        const bool done = max_m.link && !form && max_done_shown(now_ms);
+        if (done && max_m.done_name[0]) {
+            memset(&done_a, 0, sizeof done_a);
+            memcpy(done_a.id, max_m.done_id, sizeof done_a.id);
+            memcpy(done_a.name, max_m.done_name, sizeof done_a.name);
+            memcpy(done_a.note, max_m.done_note, sizeof done_a.note);
+            done_a.state = MAX_DONE;
+        } else if (done) {
+            done_a = *max_find(max_m.done_id);
+        }
         const bool noticing = max_notice_shown(now_ms);
         if (noticing) memcpy(said, max_m.notice, sizeof said);
         const int32_t toast_v = overlay(&max_m.toast_fade, toasting, max_m.toast_from, now_ms);
-        const int32_t done_v = overlay(&max_m.done_fade, done != NULL, max_m.done_from, now_ms);
+        const int32_t done_v = overlay(&max_m.done_fade, done, max_m.done_from, now_ms);
         const int32_t notice_v = overlay(&max_m.notice_fade, noticing, max_m.notice_from, now_ms);
         done_t d = {.name_w = 0};
         if (done_v) d = done_layout(&done_a);

@@ -259,12 +259,15 @@ void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int 
     (void)id; (void)tests_passed; (void)tests_failed; (void)commits; (void)tokens_in; (void)tokens_out;
 }
 
-void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
+// The frame's name and app file the finished turn of an agent off the ring (another app's), as a question's do.
+void pro_app_summary(const char *id, const char *name, const char *app, const char *text, const char *recap,
+                     const char *full, bool restore, pod_tier_t tier)
 {
     (void)full;   // the pages show a short note: the long recap has nowhere to go
     if (!id_ok(id)) return;
     lock();
-    changed_if(max_ui_summary(id, text, recap, restore, tier, ms()));   // the loud tier rings (leave), list only shows
+    // The loud tier rings (leave); list only shows on its agent, or files a notice for one off the ring.
+    changed_if(max_ui_summary_from(id, name, app, text, recap, restore, tier, ms()));
     leave();
 }
 
