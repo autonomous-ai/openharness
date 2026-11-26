@@ -318,8 +318,8 @@ void pro_app_question(const char *id, const char *request, const char *text)
     (void)id; (void)request; (void)text;
 }
 
-void pro_app_ask(const char *id, const char *name, const char *request, const char *text, const pro_ask_item_t *items,
-                 int n, bool permission, bool listed)
+void pro_app_ask(const char *id, const char *name, const char *app, const char *request, const char *text,
+                 const pro_ask_item_t *items, int n, bool permission, bool listed)
 {
     if (!id_ok(id)) return;
     const bool review = pro_cable_supports(CABLE_FEATURE_QUESTION_REVIEW);   // the reviewed path, when the daemon has it
@@ -327,7 +327,7 @@ void pro_app_ask(const char *id, const char *name, const char *request, const ch
     // for mutes a question (the round dial's rule).
     const bool quiet = listed && pro_cable_supports(CABLE_FEATURE_QUESTION_TIER);
     lock();
-    const bool changed = max_ui_question_from(id, name, request, text, items, n, permission, review, quiet, ms());
+    const bool changed = max_ui_question_from(id, name, app, request, text, items, n, permission, review, quiet, ms());
     changed_if(changed);
     // Remembered either way (a quiet one too): the same question rung again, after the cable came back, is not news.
     unsigned news = max_ui_take_news();

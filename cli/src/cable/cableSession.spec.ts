@@ -9114,6 +9114,50 @@ describe('a permission prompt over a link with no authentication (HARNESS_CABLE_
   })
 })
 
+// A Max takes a question of an agent off the ring it shows onto its glass all the same (max_ui_ask.c, a guest): its frame
+// names the agent's page, so the bar says where to answer it and lets it go once that app counts nobody waiting.
+describe("a Max's question frame names its agent's page", () => {
+  const QUESTION = [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false }]
+
+  async function greeted(hello: Record<string, unknown>) {
+    const appOf = vi.fn<NonNullable<CableHost['appOf']>>((id) => (id === 'o1' ? 'orca' : undefined))
+    let port!: LoopbackPort
+    const session = new CableSession(makeHost({ appOf }), tmpLog(), async (onData, onClosed) => {
+      port = new LoopbackPort(onData, onClosed)
+      return port
+    })
+    session.start()
+    await vi.waitFor(() => expect(port).toBeDefined())
+    // The open runs on after its port exists and resets what a hello named: a hello before it would greet a round dial.
+    await settle()
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', appFilter: 'v1', ...hello })
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    return { session, port: () => port, appOf }
+  }
+  const asked = (port: LoopbackPort, agentId: string) => port.sent.find((m) => m.t === 'question' && m.agentId === agentId)
+
+  it('on a Max: the page the host knows, asked as the session asks it, and none for an agent it does not place', async () => {
+    const { session, port, appOf } = await greeted({ board: 'max' })
+    try {
+      await session.question('o1', 'ask-1', QUESTION)
+      await session.question('h1', 'ask-2', QUESTION)
+      expect(asked(port(), 'o1')).toMatchObject({ id: 'ask-1', app: 'orca' })
+      expect(asked(port(), 'h1')).toMatchObject({ id: 'ask-2' })
+      expect(asked(port(), 'h1')).not.toHaveProperty('app')
+      expect(appOf).toHaveBeenCalledWith('o1', { apps: true })
+    } finally { await session.stop() }
+  })
+
+  it.each([['a round dial', {}], ['a Pro', { board: 'pro' }]])('never on %s', async (_, hello) => {
+    const { session, port } = await greeted(hello)
+    try {
+      await session.question('o1', 'ask-1', QUESTION)
+      expect(asked(port(), 'o1')).toMatchObject({ id: 'ask-1' })
+      expect(asked(port(), 'o1')).not.toHaveProperty('app')
+    } finally { await session.stop() }
+  })
+})
+
 describe('a long recording and its long transcript', () => {
   const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb' }
   /** 16 kHz mono 16-bit, as both dials record. */

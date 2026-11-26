@@ -216,7 +216,7 @@ void max_park_leaver(const max_agent_t *a)
          k && k->path == MAX_PATH_REVIEWED);
 }
 
-static bool question(const char *id, const char *name, const char *request, const char *text,
+static bool question(const char *id, const char *name, const char *app, const char *request, const char *text,
                      const pro_ask_item_t *items, int n, bool permission, bool review, bool quiet, uint32_t now_ms);
 
 void max_unpark_joined(uint32_t now_ms)
@@ -230,21 +230,30 @@ void max_unpark_joined(uint32_t now_ms)
         }
         p = max_m.parked[i];
         max_unpark(p.agent);
-        if (a->state != MAX_ASKING)
-            question(p.agent, NULL, p.request[0] ? p.request : NULL, p.text, NULL, 0, p.permission, p.review, true,
-                     now_ms);
+        if (a->state != MAX_ASKING &&
+            question(p.agent, NULL, NULL, p.request[0] ? p.request : NULL, p.text, NULL, 0, p.permission, p.review,
+                     true, now_ms))
+            max_find(p.agent)->turn_open = true;   // it joined mid-turn: the next start is that turn's heartbeat
     }
 }
 
-static bool question(const char *id, const char *name, const char *request, const char *text,
+static bool question(const char *id, const char *name, const char *app, const char *request, const char *text,
                      const pro_ask_item_t *items, int n, bool permission, bool review, bool quiet, uint32_t now_ms)
 {
     if (!items || n < 0 || n > PRO_ASK_ITEMS) n = 0;
     const uint32_t key = ask_hash(request, text, items, n);
     max_agent_t *a = max_find(id);
-    if (!a) {   // off the ring: it waits for its agent, its notice in Inbox meanwhile
-        if (!id_fits(id) || !park(id, request, text, key, permission, review)) return false;
-        return max_file_notice(id, name && name[0] ? name : id, text, quiet, now_ms);
+    if (!a) {
+        if (!id_fits(id)) return false;
+        // Off the ring and it rings: Needs you comes first, whichever app the ring shows (the owner, 26 Nov: an Orca
+        // agent's question only chimed while the bar showed Harness), so its agent joins the ring as a guest and takes
+        // Attention as any. Quiet (it rang before), or no room: it waits for its agent, its notice in Inbox meanwhile.
+        if (!quiet) a = max_guest_join(id, name, app, now_ms);
+        if (!a) {
+            if (!park(id, request, text, key, permission, review)) return false;
+            return max_file_notice(id, name && name[0] ? name : id, text, quiet, now_ms);
+        }
+        max_unpark(id);   // an older question it left parked: this one is its agent's now
     }
     if (a->state == MAX_ASKING && a->ask_key == key) return false;   // the same question, re-sent: it keeps its place
     max_set_state(a, MAX_ASKING, now_ms);
@@ -264,19 +273,19 @@ static bool question(const char *id, const char *name, const char *request, cons
 bool max_ui_question(const char *id, const char *request, const char *text, const pro_ask_item_t *items, int n,
                      bool permission, bool review, uint32_t now_ms)
 {
-    return question(id, NULL, request, text, items, n, permission, review, false, now_ms);
+    return question(id, NULL, NULL, request, text, items, n, permission, review, false, now_ms);
 }
 
 bool max_ui_question_quiet(const char *id, const char *request, const char *text, const pro_ask_item_t *items, int n,
                            bool permission, bool review, uint32_t now_ms)
 {
-    return question(id, NULL, request, text, items, n, permission, review, true, now_ms);
+    return question(id, NULL, NULL, request, text, items, n, permission, review, true, now_ms);
 }
 
-bool max_ui_question_from(const char *id, const char *name, const char *request, const char *text,
+bool max_ui_question_from(const char *id, const char *name, const char *app, const char *request, const char *text,
                           const pro_ask_item_t *items, int n, bool permission, bool review, bool quiet, uint32_t now_ms)
 {
-    return question(id, name, request, text, items, n, permission, review, quiet, now_ms);
+    return question(id, name, app, request, text, items, n, permission, review, quiet, now_ms);
 }
 
 bool max_ui_notices(const pro_notif_row_t *rows, int n, bool review, uint32_t now_ms)
@@ -289,7 +298,7 @@ bool max_ui_notices(const pro_notif_row_t *rows, int n, bool review, uint32_t no
         if (!r->question || !id_fits(r->agent_id) || !r->summary || !r->summary[0]) continue;   // news: the bar's own
         const max_agent_t *a = max_find(r->agent_id);
         if (a && a->state == MAX_ASKING) continue;   // its own question, as the daemon gave it
-        changed |= question(r->agent_id, r->name, NULL, r->summary, NULL, 0, false, review, true, now_ms);
+        changed |= question(r->agent_id, r->name, NULL, NULL, r->summary, NULL, 0, false, review, true, now_ms);
     }
     return changed;
 }

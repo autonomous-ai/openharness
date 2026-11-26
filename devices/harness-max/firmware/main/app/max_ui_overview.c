@@ -43,8 +43,8 @@ static void row_dots(ht_scene_t *s, int x, int cy, const max_place_t *row, int n
     }
 }
 
-// The shown app, its icon over its name, the grid glyph after the name while Apps can open, how many agents it has,
-// and the row's dots. With no `apps` frame the computer's name stands alone. The block is centred down the column.
+// The shown app, its icon over its name, the grid glyph after the name while Apps can open, how many agents it has
+// (its own, not the guests), and the row's dots. With no `apps` frame the computer's name stands alone. The block is centred down the column.
 static void app_column(ht_scene_t *s, const max_place_t *row, int n, uint32_t now_ms)
 {
     rail(s, 0, APP_W, RAIL_H, SIDE_RAIL);
@@ -61,9 +61,12 @@ static void app_column(ht_scene_t *s, const max_place_t *row, int n, uint32_t no
     const ht_pro_font_t *f = ht_pro_width(&ph_sb_32, label) <= room ? &ph_sb_32 : &ph_sb_26;
     const int w = max_text(s, APP_PAD, name_cy, room, f, FG, label);
     if (apps) max_icon_grid(s, APP_PAD + w + DX(8), name_cy - GRID / 2, GRID, DIM);
-    if (n) {
+    // The app's own: a guest in the row is another app's agent, asking (max_agent_t.guest).
+    int own = 0;
+    for (int i = 0; i < n; i++) own += !row[i].a->guest;
+    if (own) {
         char count[24];
-        snprintf(count, sizeof count, n == 1 ? "1 agent" : "%d agents", n);
+        snprintf(count, sizeof count, own == 1 ? "1 agent" : "%d agents", own);
         max_text(s, APP_PAD, count_cy, APP_W - 2 * APP_PAD, &ph_rg_24, REST, count);
     }
     if (dots) row_dots(s, APP_PAD, DY(top + block - 5), row, n, now_ms);

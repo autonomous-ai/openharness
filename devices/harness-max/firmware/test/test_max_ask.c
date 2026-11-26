@@ -77,9 +77,12 @@ static void test_paths(void)
     CHECK(max_ui_question("b", "toolu_7", DEPLOY.q, &DEPLOY, 1, true, false, 0) && ask("b")->permission);
     CHECK(max_ui_question("b", "toolu_8", DEPLOY.q, NULL, 0, true, false, 0) && ask("b")->permission);
     CHECK(max_ui_question("b", "toolu_9", DEPLOY.q, &DEPLOY, 1, false, false, 0) && !ask("b")->permission);
-    // The same question again is no change; one of an agent not on the roster gets no card (it waits for its agent).
+    // The same question again is no change. One of an agent not on the roster that rings gets its card, its agent a
+    // guest on the ring; a quiet one gets none (it waits for its agent).
     CHECK(!max_ui_question("b", "toolu_9", DEPLOY.q, &DEPLOY, 1, false, false, 10));
-    CHECK(max_ui_question("zz", "toolu_1", DEPLOY.q, &DEPLOY, 1, false, false, 10) && !ask("zz"));
+    CHECK(max_ui_question("zz", "toolu_1", DEPLOY.q, &DEPLOY, 1, false, false, 10) && ask("zz"));
+    CHECK(ask("zz")->path == MAX_PATH_PLAIN && max_find("zz")->guest);
+    CHECK(max_ui_question_quiet("zy", "toolu_1", DEPLOY.q, &DEPLOY, 1, false, false, 10) && !ask("zy"));
 }
 
 static void test_reads(void)
@@ -226,9 +229,9 @@ static void test_question_rows(void)
     CHECK(!max_ui_notices(NULL, 0, true, 0));
 }
 
-// A question of an agent off the ring (a row; a `question` of an agent in another app; one whose agent left the ring)
-// waits for it: it comes back quietly when the agent joins the ring, its notice in Inbox meanwhile. A close, a turn
-// that moves on, the next drawer and the link going end it.
+// A quiet question of an agent off the ring (a row; a quiet `question` of an agent in another app; one whose agent left
+// the ring asking quietly) waits for it: it comes back quietly when the agent joins the ring, its notice in Inbox
+// meanwhile. A close, the turn's end, the next drawer and the link going end it; the turn's heartbeat does not.
 static void test_questions_off_the_ring(void)
 {
     linked(ABC, 3);
@@ -237,31 +240,35 @@ static void test_questions_off_the_ring(void)
     CHECK(!max_find("d") && max_m.inbox_count == 1 && !strcmp(max_m.inbox[0].id, "d"));
     CHECK(!strcmp(max_m.inbox[0].name, "delta") && max_m.inbox[0].unread && max_m.view == MAX_VIEW_OVERVIEW);
     CHECK(!max_ui_notices(&row, 1, true, 1050));   // filed already
-    // A `question` of an agent in another app: a new notice (it rang), no page.
-    CHECK(max_ui_question("e", "toolu_5", "Push?", NULL, 0, false, true, 1100));
+    // A quiet `question` of an agent in another app: a notice, no page, no guest.
+    CHECK(max_ui_question_quiet("e", "toolu_5", "Push?", NULL, 0, false, true, 1100));
     CHECK(!max_find("e") && max_m.inbox_count == 2 && !strcmp(max_m.inbox[0].id, "e"));
-    CHECK(max_m.inbox[0].unread && max_m.view == MAX_VIEW_OVERVIEW);
-    CHECK(!max_ui_question("e", "toolu_5", "Push?", NULL, 0, false, true, 1150));   // sent again
-    // A quiet one, of an agent off the ring, keeps its notice as it was.
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW);
+    // Sent again once read: its notice as it was.
     CHECK(max_show(MAX_VIEW_INBOX) && max_show(MAX_VIEW_OVERVIEW) && max_unread() == 0);
-    max_ui_question_quiet("e", "toolu_5", "Push?", NULL, 0, false, true, 1200);
-    CHECK(max_unread() == 0);
+    CHECK(!max_ui_question_quiet("e", "toolu_5", "Push?", NULL, 0, false, true, 1200) && max_unread() == 0);
+    // Their turns' heartbeats off the ring end nothing: a start is the same turn's (max_ui_model.c turn).
+    max_ui_turn("d", "started", "Processing", -1, 1300);
+    max_ui_turn("e", "started", "Processing", -1, 1300);
     // d and e join the ring: they ask, quietly, their notices as they were.
     roster(ABCDE, 5);
     CHECK(max_find("d")->state == MAX_ASKING && !strcmp(max_find("d")->question, "Deploy to staging?"));
-    CHECK(ask("d")->path == MAX_PATH_REVIEWED && max_find("d")->quiet);
+    CHECK(ask("d")->path == MAX_PATH_REVIEWED && max_find("d")->quiet && !max_find("d")->guest);
     CHECK(max_find("e")->state == MAX_ASKING && !strcmp(ask("e")->request, "toolu_5") && max_find("e")->quiet);
     CHECK(max_m.view == MAX_VIEW_OVERVIEW && max_m.inbox_count == 2 && max_unread() == 0);
-    // e leaves the ring asking: its question waits for it again.
+    // Joined mid-turn: the next start is that turn's heartbeat, and the question stays.
+    max_ui_turn("e", "started", "Processing", -1, 1400);
+    CHECK(max_find("e")->state == MAX_ASKING && ask("e"));
+    // e leaves the ring asking quietly: its question waits for it again.
     roster(ABCD, 4);
-    CHECK(max_ask_of("e") == NULL);
+    CHECK(!max_find("e") && max_ask_of("e") == NULL);
     roster(ABCDE, 5);
     CHECK(max_find("e")->state == MAX_ASKING && !strcmp(max_find("e")->question, "Push?"));
     CHECK(!strcmp(ask("e")->request, "toolu_5"));
-    // What ends one off the ring: its close, a turn that moves on.
+    // What ends one off the ring: its close, the turn's end.
     roster(ABC, 3);
     max_ui_question_close("d");
-    max_ui_turn("e", "started", "", 0, 2000);
+    max_ui_turn("e", "done", "", 0, 2000);
     roster(ABCDE, 5);
     CHECK(max_find("d")->state != MAX_ASKING && max_find("e")->state != MAX_ASKING);
     // The next drawer, which names it no more (the daemon gives any other one again by its own rule).
@@ -277,6 +284,107 @@ static void test_questions_off_the_ring(void)
     max_ui_link(true, "MacBook Pro", 4200);
     roster(ABCDE, 5);
     CHECK(max_find("d")->state != MAX_ASKING);
+}
+
+// A question that rings for an agent off the ring (another app's while the ring shows Harness: the owner's case of
+// 26 Nov, an Orca agent's question only chimed; or one that left the ring asking): Needs you comes first, so its agent
+// joins the ring as a guest and takes Attention as any, its notice in Inbox. It stays while it asks, through the
+// daemon's next rings and its turn's heartbeat, and while its page is up; its close, its turn's end and the link let
+// it go. On its own app's ring it is the daemon's again.
+static void test_a_ringing_question_off_the_ring_is_a_guest(void)
+{
+    linked(ABC, 3);
+    CHECK(max_ui_question_from("o1", "Orca chat", "orca", "toolu_1", DEPLOY.q, &DEPLOY, 1, true, false, false, 1000));
+    const max_agent_t *g = max_find("o1");
+    CHECK(g && g->guest && g->state == MAX_ASKING && !strcmp(g->name, "Orca chat") && max_m.count == 4);
+    CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "o1") && max_m.attn == MAX_ATTN_ASK);
+    CHECK(ask("o1") && ask("o1")->path == MAX_PATH_PLAIN && ask("o1")->permission && max_takes_answers(g));
+    CHECK(max_m.inbox_count == 1 && !strcmp(max_m.inbox[0].id, "o1") && max_m.inbox[0].unread);
+    CHECK(max_m.news & MAX_NEWS_ASK);
+    CHECK(!strcmp(max_app_of(g), "Orca"));   // its own app, not the one the ring shows
+    // The same question again keeps its place; the daemon's next ring and the heartbeat keep it on the glass.
+    CHECK(!max_ui_question_from("o1", "Orca chat", "orca", "toolu_1", DEPLOY.q, &DEPLOY, 1, true, false, false, 2000));
+    roster(ABC, 3);
+    max_ui_turn("o1", "started", "Processing", -1, 6000);
+    max_ui_tick(6000);
+    g = max_find("o1");
+    CHECK(g && g->guest && g->state == MAX_ASKING && ask("o1") && max_m.count == 4);
+    CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "o1"));
+    // Answered on the bar: while the answer is on its way it still asks; its close lets it go.
+    CHECK(hit("o1", MAX_HIT_OPTION, 0, 7000) && ask("o1")->phase == MAX_ASK_SENDING);
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW && max_find("o1"));
+    CHECK(take(7000) == 1 && OUT[0].kind == MAX_OUT_ANSWER && !strcmp(OUT[0].agent, "o1"));
+    CHECK(max_ui_question_close("o1"));
+    CHECK(max_ui_tick(7100) && !max_find("o1") && !ask("o1") && max_m.count == 3);
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW);
+    // Its turn's end lets it go too, and Attention gives way; so does a failure (its notice stays in Inbox).
+    CHECK(max_ui_question_from("o2", "Codex", NULL, "toolu_2", DB.q, &DB, 1, false, false, false, 8000));
+    CHECK(!strcmp(max_m.attn_id, "o2") && !strcmp(max_app_of(max_find("o2")), ""));   // its app unsaid: none
+    CHECK(max_ui_turn("o2", "done", "", 0, 9000) && !max_find("o2") && max_m.view == MAX_VIEW_OVERVIEW);
+    CHECK(max_ui_question_from("o2", "Codex", NULL, "toolu_3", DB.q, &DB, 1, false, false, false, 9100));
+    CHECK(max_ui_turn("o2", "error", "boom", 0, 9200) && !max_find("o2") && max_m.view == MAX_VIEW_OVERVIEW);
+    CHECK(max_m.inbox[0].kind == MAX_ATTN_FAIL && !strcmp(max_m.inbox[0].id, "o2"));
+    // On its own app's ring it is the daemon's again, its question and Attention as they were; leaving it asking, a
+    // guest again, its app known now.
+    CHECK(max_ui_question_from("o3", "Orca chat", "orca", "toolu_4", DB.q, &DB, 1, false, false, false, 10000));
+    const pro_agent_row_t orca[] = {{"o3", "Orca chat", "codex", "m1", "MacBook Pro", "orca", NULL}};
+    CHECK(max_ui_agents(orca, 1, 10100));
+    CHECK(max_m.count == 1 && !max_find("o3")->guest && max_find("o3")->state == MAX_ASKING && ask("o3"));
+    CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "o3"));
+    roster(ABC, 3);
+    CHECK(max_m.count == 4 && max_find("o3")->guest && !strcmp(max_m.attn_id, "o3"));
+    CHECK(!strcmp(max_app_of(max_find("o3")), "Orca"));
+    // Its page up (Say it): it stays while the page does, answered or not.
+    max_open("o3");
+    CHECK(max_ui_question_close("o3"));
+    max_ui_tick(11000);
+    CHECK(max_find("o3") && max_m.view == MAX_VIEW_AGENT && !strcmp(max_m.selected, "o3"));
+    roster(ABC, 3);
+    CHECK(max_find("o3") && max_find("o3")->guest);
+    CHECK(max_show(MAX_VIEW_OVERVIEW) && max_ui_tick(11100) && !max_find("o3") && max_m.count == 3);
+    // An agent gone with its question open asks no close (core/questions.ts forgetGone): its guest goes once its app
+    // counts nobody waiting, from some, its question parked for it. A count that never rose says nothing (the daemon
+    // may count the wait after it rang), nor does another app's.
+    const pro_app_row_t none[] = {{"harness", "Harness", 3, 0}, {"orca", "Orca", 2, 0}, {"vscode", "VS Code", 1, 0}};
+    const pro_app_row_t orca_waits[] = {{"harness", "Harness", 3, 0}, {"orca", "Orca", 2, 1}, {"vscode", "VS Code", 1, 1}};
+    const pro_app_row_t code_waits[] = {{"harness", "Harness", 3, 0}, {"orca", "Orca", 2, 0}, {"vscode", "VS Code", 1, 1}};
+    max_ui_apps("harness", none, 3, 11200);
+    CHECK(max_ui_question_from("o6", "Orca chat", "orca", "toolu_7", DB.q, &DB, 1, false, false, false, 11300));
+    max_ui_apps("harness", none, 3, 11400);
+    CHECK(max_find("o6") && max_find("o6")->guest && !strcmp(max_m.attn_id, "o6"));
+    max_ui_apps("harness", orca_waits, 3, 11500);
+    max_ui_apps("harness", orca_waits, 3, 11600);
+    CHECK(max_find("o6") && max_find("o6")->state == MAX_ASKING);
+    CHECK(max_ui_apps("harness", code_waits, 3, 11700));   // Orca: nobody waits now
+    CHECK(!max_find("o6") && !ask("o6") && max_m.count == 3 && max_m.view == MAX_VIEW_OVERVIEW);
+    // Parked: its agent on a ring again asks it, quietly.
+    const pro_agent_row_t back[] = {{"o6", "Orca chat", "codex", "m1", "MacBook Pro", "orca", NULL}};
+    max_ui_agents(back, 1, 11800);
+    CHECK(max_find("o6")->state == MAX_ASKING && max_find("o6")->quiet && !max_find("o6")->guest);
+    // Its app unsaid: every app's count.
+    roster(ABC, 3);
+    max_ui_apps("harness", code_waits, 3, 11900);
+    CHECK(max_ui_question_from("o7", "x", NULL, "toolu_8", DB.q, &DB, 1, false, false, false, 11950));
+    max_ui_apps("harness", orca_waits, 3, 11960);
+    max_ui_apps("harness", code_waits, 3, 11970);   // one still waits somewhere
+    CHECK(max_find("o7") && max_find("o7")->guest);
+    max_ui_apps("harness", none, 3, 11980);
+    CHECK(!max_find("o7"));
+    // The link takes the guests with the rest.
+    CHECK(max_ui_question_from("o4", "x", NULL, "toolu_5", DB.q, &DB, 1, false, false, false, 12000));
+    max_ui_link(false, NULL, 12100);
+    CHECK(!max_find("o4") && max_m.count == 0);
+    // A full ring has no room for one: it waits as a quiet one does, its notice rung.
+    static char ids[MAX_AGENTS][4];
+    static const char *full[MAX_AGENTS];
+    for (int i = 0; i < MAX_AGENTS; i++) {
+        snprintf(ids[i], sizeof ids[i], "f%d", i);
+        full[i] = ids[i];
+    }
+    linked(full, MAX_AGENTS);
+    CHECK(max_ui_question_from("o5", "x", NULL, "toolu_6", DB.q, &DB, 1, false, false, false, 13000));
+    CHECK(!max_find("o5") && max_m.count == MAX_AGENTS && !strcmp(max_m.inbox[0].id, "o5") && max_m.inbox[0].unread);
+    CHECK(max_m.view != MAX_VIEW_ATTENTION);
 }
 
 static void test_reviewed_answer(void)
@@ -434,10 +542,12 @@ static void test_what_ends_a_question(void)
     max_ui_question("a", "toolu_3", "Which?", &DB, 1, false, true, 0);
     max_ui_turn("a", "error", "boom", 0, 0);
     CHECK(!ask("a") && max_has_card(max_find("a"), 0));
-    // Leaving the roster drops it; so does the link, with the outbox.
-    max_ui_question("b", "toolu_4", "Which?", &DB, 1, false, true, 0);
+    // Leaving the roster drops a quiet one (it parks: test_questions_off_the_ring); one that rang stays, a guest. The
+    // link drops it, with the outbox.
+    max_ui_question_quiet("b", "toolu_4", "Which?", &DB, 1, false, true, 0);
+    max_ui_question("a", "toolu_4", "Which?", &DB, 1, false, true, 0);
     roster(ABC + 2, 1);
-    CHECK(!ask("b"));
+    CHECK(!ask("b") && ask("a") && max_find("a")->guest);
     linked(ABC, 3);
     max_ui_question("b", "toolu_5", "Which?", &DB, 1, false, true, 0);
     CHECK(max_m.out_count == 0 && take(0) == 1);
@@ -558,6 +668,7 @@ int main(void)
     test_shown_names_its_app();
     test_question_rows();
     test_questions_off_the_ring();
+    test_a_ringing_question_off_the_ring_is_a_guest();
     test_reviewed_answer();
     test_steps_and_several_choices();
     test_plain_answer();

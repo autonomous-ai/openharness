@@ -112,8 +112,9 @@ typedef struct {
     char note[MAX_ERROR_BYTES];     // FAILED: why; SENT: what the daemon said
 } max_ask_t;
 
-// A question of an agent off the ring (max_ui_ask.c): the daemon holds the bar to it (a drawer row, a `question` of an
-// agent in another app, one whose agent left the ring) and gives it no second time, so it waits here for its agent.
+// A quiet question of an agent off the ring (max_ui_ask.c): the daemon holds the bar to it (a drawer row, a quiet
+// `question` of an agent in another app, one whose agent left the ring asking quietly) and gives it no second time, so
+// it waits here for its agent. One that rings brings its agent onto the ring as a guest instead (max_agent_t.guest).
 #define MAX_PARKED 16
 typedef struct {
     char agent[ID_MAX];
@@ -196,6 +197,9 @@ typedef struct {
     // A turn.started was seen and no end since (done, error, a live summary): another turn.started is that turn's
     // heartbeat, not a new turn (max_ui_model.c turn, the Pro's R1).
     bool turn_open;
+    // Not on the daemon's ring (another app's agent, or one that left it): its question rang, and Needs you comes first
+    // (the owner, 26 Nov), so it is on the glass while it asks, and while its page is up (max_guest_stays).
+    bool guest;
     char verb[MAX_VERB_BYTES], activity[MAX_ACTIVITY_BYTES];
     char steps[MAX_STEPS][MAX_STEP_BYTES];
     uint8_t step_count;
@@ -447,12 +451,19 @@ void max_file_question(const max_agent_t *, uint32_t now_ms);
 // The same for an agent off the ring, by the name the daemon gave (its engine and app unknown here); `quiet` as above,
 // else an unread notice on top. True when Inbox changed.
 bool max_file_notice(const char *id, const char *name, const char *text, bool quiet, uint32_t now_ms);
-// The ring changes (max_ui_agents): an asking agent that leaves parks its question, before its ask goes; one that joins
-// with a parked question asks it, quietly.
+// The ring changes (max_ui_agents): an agent that leaves asking quietly parks its question, before its ask goes (one
+// that rang stays, a guest); one that joins with a parked question asks it, quietly, its turn open.
 void max_park_leaver(const max_agent_t *);
 void max_unpark_joined(uint32_t now_ms);
-// Its question ended off the ring (a close, a turn that moved on).
+// Its question ended off the ring (a close, the turn's end).
 void max_unpark(const char *id);
+// An agent off the ring whose question rings joins it as a guest, by the name the daemon gave (its id when none) and
+// its app (its host: none when unsaid, or too long to be an app's id): NULL when the ring is full. Its question opens no
+// turn of its own: the daemon asks only within one, so a start after it is that turn's heartbeat (max_ui_model.c turn).
+max_agent_t *max_guest_join(const char *id, const char *name, const char *app, uint32_t now_ms);
+// A guest stays while it asks, while its page is up or the words sent to it play out (max_ui_model.c settle lets the
+// rest go).
+bool max_guest_stays(const max_agent_t *);
 // Attention leaves `except`'s question (answered, or gone): the question that has waited longest takes it, else
 // Overview.
 void max_next_question(const char *except, uint32_t now_ms);

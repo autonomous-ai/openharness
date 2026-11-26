@@ -57,6 +57,49 @@ max_agent_t *max_find(const char *id)
     return NULL;
 }
 
+// ---- guests: agents off the daemon's ring whose question rang ----
+
+max_agent_t *max_guest_join(const char *id, const char *name, const char *app, uint32_t now_ms)
+{
+    if (max_m.count == MAX_AGENTS) return NULL;
+    max_agent_t *a = &max_m.agents[max_m.count++];
+    memset(a, 0, sizeof *a);
+    max_copy(a->id, sizeof a->id, id);
+    max_copy_label(a->name, sizeof a->name, name && name[0] ? name : id);
+    if (app && strnlen(app, sizeof a->host) < sizeof a->host) max_copy(a->host, sizeof a->host, app);
+    a->caps = MAX_CAPS_ALL;   // as a row with no caps: the daemon refuses what the agent cannot take, and says why
+    a->since_ms = now_ms;
+    a->turn_open = true;
+    a->guest = true;
+    return a;
+}
+
+bool max_guest_stays(const max_agent_t *a)
+{
+    return a->state == MAX_ASKING || (max_m.view == MAX_VIEW_AGENT && !strcmp(max_m.selected, a->id)) ||
+           (max_m.talk != MAX_TALK_IDLE && !strcmp(max_m.talk_id, a->id)) ||
+           (max_m.sending && !strcmp(max_m.sent_id, a->id));
+}
+
+// The guests done asking leave the ring (their page let go first), their questions with them. True when one did.
+static bool guests_leave(void)
+{
+    int k = 0;
+    for (int i = 0; i < max_m.count; i++) {
+        if (max_m.agents[i].guest && !max_guest_stays(&max_m.agents[i])) {
+            max_ask_drop(max_m.agents[i].id);
+            continue;
+        }
+        if (k != i) max_m.agents[k] = max_m.agents[i];
+        k++;
+    }
+    if (k == max_m.count) return false;
+    max_m.count = k;
+    if (!max_find(max_m.selected)) max_m.selected[0] = 0;
+    if (max_m.row_first > max_row_last()) max_m.row_first = max_row_last();
+    return true;
+}
+
 // The row's order of need (the owner's call, 19 Nov): waiting on the person first, then at work, failed, done, resting.
 static int need(const max_agent_t *a)
 {
@@ -385,11 +428,12 @@ static bool send_settle(uint32_t now_ms)
 
 // The page follows what it shows: Attention whose agent moved on gives way to the next question (else Overview), a
 // turn's end goes after MAX_ATTN_END_MS, the agent page goes with its agent, an idle Overview turns Ambient, and the
-// row comes to its front when an agent moved up past it; first the bar's word alone and the send's page. True when
-// the page changed.
+// row comes to its front when an agent moved up past it; first the bar's word alone and the send's page, then the
+// guests done asking. True when the page or the ring changed.
 static bool settle(uint32_t now_ms)
 {
     const bool sent = sent_settle(now_ms), let_go = send_settle(now_ms);
+    const bool left = guests_leave();   // once the send let its page go, and before the page follows the ring
     const max_view_t view = max_m.view;
     const max_attn_t attn = max_m.attn;
     char attn_id[ID_MAX];
@@ -403,7 +447,8 @@ static bool settle(uint32_t now_ms)
     }
     if (ambient_waits() && reached(max_m.idle_from + MAX_AMBIENT_MS, now_ms)) max_show(MAX_VIEW_AMBIENT);
     const bool front = front_if_passed();
-    return sent || let_go || front || max_m.view != view || max_m.attn != attn || strcmp(max_m.attn_id, attn_id);
+    return sent || let_go || left || front || max_m.view != view || max_m.attn != attn ||
+           strcmp(max_m.attn_id, attn_id);
 }
 
 uint32_t max_fnv(uint32_t h, const void *data, size_t n)
@@ -555,6 +600,7 @@ bool max_ui_agents(const pro_agent_row_t *rows, int n, uint32_t now_ms)
             max_copy(a->id, sizeof a->id, r->id);
             a->since_ms = now_ms;
         }
+        a->guest = false;   // the daemon's: a guest on its own app's ring stays as it was
         max_copy_label(a->name, sizeof a->name, r->name && r->name[0] ? r->name : r->id);
         max_copy(a->engine, sizeof a->engine, r->engine);
         max_copy(a->machine_id, sizeof a->machine_id, r->machine_id);
@@ -562,13 +608,24 @@ bool max_ui_agents(const pro_agent_row_t *rows, int n, uint32_t now_ms)
         max_copy(a->host, sizeof a->host, r->host);
         a->caps = max_caps_of(r->caps);
     }
+    const int listed = k;
     max_m.count = k;
-    for (int j = 0; j < old; j++)   // a question goes with its agent, and waits off the ring for it
+    // Needs you comes first, whichever app the ring shows (the owner, 26 Nov): an agent off it whose question rang stays
+    // on the glass, a guest, while it asks (or its page is up); the bar shows the rest of it once that is over.
+    for (int j = 0; j < old && max_m.count < MAX_AGENTS; j++) {
+        const max_agent_t *o = &s_old[j];
+        const bool stays = o->guest ? max_guest_stays(o) : o->state == MAX_ASKING && !o->quiet;
+        if (!stays || max_find(o->id)) continue;
+        max_m.agents[max_m.count] = *o;
+        max_m.agents[max_m.count++].guest = true;
+    }
+    k = max_m.count;
+    for (int j = 0; j < old; j++)   // a quiet question goes with its agent, and waits off the ring for it
         if (s_old[j].state == MAX_ASKING && !max_find(s_old[j].id)) max_park_leaver(&s_old[j]);
     for (int i = 0; i < MAX_AGENTS; i++)
         if (max_m.asks[i].agent[0] && !max_find(max_m.asks[i].agent)) max_m.asks[i].agent[0] = 0;
     max_unpark_joined(now_ms);
-    if (max_m.harness_own) max_m.apps[0].count = k;   // the bar's own Harness: its agents are the ring
+    if (max_m.harness_own) max_m.apps[0].count = listed;   // the bar's own Harness: its agents are the ring's rows
     bool changed = k != old || memcmp(max_m.agents, s_old, (size_t)k * sizeof s_old[0]);
     if (!max_find(max_m.selected)) max_m.selected[0] = 0;   // its page goes (settle)
     if (max_m.row_first > max_row_last()) max_m.row_first = max_row_last();
@@ -734,8 +791,8 @@ bool max_ui_turn(const char *id, const char *kind, const char *text, int elapsed
 {
     max_agent_t *a = max_find(id);
     if (!kind) return false;
-    if (!a) {   // off the ring: a turn that moves on ends a question waiting for it
-        if (!strcmp(kind, "started") || !strcmp(kind, "done") || !strcmp(kind, "error")) max_unpark(id);
+    if (!a) {   // off the ring: the turn's end ends a question waiting for it; a start is the turn's heartbeat (turn)
+        if (!strcmp(kind, "done") || !strcmp(kind, "error")) max_unpark(id);
         return false;
     }
     s_before = *a;
@@ -891,6 +948,38 @@ bool max_ui_level(unsigned level, uint32_t now_ms)
 
 static const char HARNESS[] = "harness";   // cableHost.ts: the window's own app
 
+// How many the daemon counts waiting on the person in that app (in every app: NULL).
+static int waiting_in(const max_app_t *apps, int n, const char *app)
+{
+    int w = 0;
+    for (int i = 0; i < n; i++)
+        if (!app || !strcmp(apps[i].id, app)) w += apps[i].waiting;
+    return w;
+}
+
+// An agent gone with its question open asks no close (core/questions.ts forgetGone): its guest goes once the daemon's
+// count of those waiting in its app (in every app, when its app is unsaid) goes from some to none, its question parked
+// for it as a leaver's. A count that never rose says nothing: the daemon may count the wait after it rang. True when
+// one went.
+static bool guests_unwaited(const max_app_t *apps, int n, uint32_t now_ms)
+{
+    bool went = false;
+    for (int i = 0; max_m.apps_known && i < max_m.count; i++) {
+        max_agent_t *a = &max_m.agents[i];
+        const char *app = a->host[0] ? a->host : NULL;
+        if (!a->guest || a->state != MAX_ASKING || !waiting_in(max_m.apps, max_m.app_count, app) ||
+            waiting_in(apps, n, app))
+            continue;
+        max_park_leaver(a);
+        max_ask_drop(a->id);
+        max_set_state(a, MAX_IDLE, now_ms);
+        a->question[0] = 0;
+        a->ask_key = 0;
+        went = true;
+    }
+    return went;
+}
+
 bool max_ui_apps(const char *shown, const pro_app_row_t *rows, int n, uint32_t now_ms)
 {
     if (!rows || n < 0) n = 0;
@@ -941,13 +1030,14 @@ bool max_ui_apps(const char *shown, const pro_app_row_t *rows, int n, uint32_t n
         }
         max_m.picked[0] = 0;
     }
+    const bool unwaited = guests_unwaited(apps, n, now_ms);
     const bool changed = !max_m.apps_known || n != max_m.app_count || turned || memcmp(apps, max_m.apps, sizeof apps);
     memcpy(max_m.apps, apps, sizeof apps);
     max_m.app_count = n;
     memcpy(max_m.shown, id, sizeof id);
     max_m.apps_known = true;
     max_m.harness_own = own;
-    return changed;
+    return (unwaited && settle(now_ms)) || changed;
 }
 
 void max_ui_app_picked(const char *app) { max_copy(max_m.picked, sizeof max_m.picked, app); }

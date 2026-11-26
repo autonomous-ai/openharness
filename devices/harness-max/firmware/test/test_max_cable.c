@@ -40,7 +40,7 @@ static int checks;
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
        EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_ASK, EV_QSTATE, EV_RECEIPT, EV_FORM, EV_VFORM, EV_TOAST, EV_APPS };
-typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
+typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128], app[64]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
 static int nev;
@@ -152,12 +152,13 @@ static void put_items(char *dst, const pro_ask_item_t *items, int n)
     }
 }
 static pro_ask_item_t rec_items[PRO_ASK_ITEMS];
-void pro_app_ask(const char *id, const char *name, const char *request, const char *text, const pro_ask_item_t *items,
-                 int n, bool permission, bool listed)
+void pro_app_ask(const char *id, const char *name, const char *app, const char *request, const char *text,
+                 const pro_ask_item_t *items, int n, bool permission, bool listed)
 {
     ev_t *e = add(EV_ASK, id); put(e->a, text); snprintf(e->d, sizeof e->d, "%s", request); e->n1 = n; e->n2 = permission;
     e->n3 = listed;
     snprintf(e->c, sizeof e->c, "%s", name ? name : "<null>");
+    snprintf(e->app, sizeof e->app, "%s", app ? app : "<null>");
     put_items(e->b, items, n);
     if (n > 0) memcpy(rec_items, items, (size_t)n * sizeof *items);
 }
@@ -1307,6 +1308,12 @@ static void test_question_items(void)
     CHECK(!strcmp(evs[1].b, "k1|Which database?|Dev/Staging|0|1; k2|Which checks?|Lint/Types/Tests|1|1"));
     CHECK(evs[1].n2 == 0);   // no `permission`: a plain question
     CHECK(!strcmp(evs[1].c, "A"));   // its agent's name: the Max files the question of an agent off its ring by it
+    CHECK(!strcmp(evs[1].app, "<null>"));   // no `app`: none
+    // Its agent's page (`app`, cableSession.ts appMark): a guest off the ring says it, and leaves with its app's waits.
+    reset();
+    feed("{\"t\":\"question\",\"agentId\":\"o\",\"name\":\"O\",\"app\":\"orca\",\"id\":\"toolu_2\","
+         "\"questions\":[{\"key\":\"\",\"q\":\"Push?\",\"options\":[]}]}");
+    CHECK(nev == 2 && evs[1].kind == EV_ASK && !strcmp(evs[1].app, "orca") && !strcmp(evs[1].c, "O"));
 
     // A permission prompt is marked `permission: true`; anything but true is a plain question.
     const char *marks[] = {"true", "false", "1", "\"true\""};

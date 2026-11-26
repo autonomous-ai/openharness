@@ -71,6 +71,10 @@ const char *max_app_name(const char *id)
 
 const char *max_app_of(const max_agent_t *a)
 {
+    if (a && a->guest) {   // another app's: its own, when the daemon named it on a ring (else none: "on the computer")
+        const char *name = max_app_name(a->host);
+        return name ? name : a->host;
+    }
     const max_app_t *app = max_shown_app();
     if (app && app->name[0]) return app->name;
     if (!a) return "";

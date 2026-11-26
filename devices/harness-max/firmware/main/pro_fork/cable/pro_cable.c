@@ -870,8 +870,8 @@ static void handle_question(const char *id, const cJSON *p)
     copy_cut(s_text, PRO_QUESTION_BYTES, prompt ? prompt : "Needs your answer");
     const char *tier = str_of(p, "tier");
     pro_app_question(id, request, s_text);
-    pro_app_ask(id, str_of(p, "name"), request, s_text, s_ask_items, read_items(questions), flag(p, "permission"),
-                tier && !strcmp(tier, "list"));
+    pro_app_ask(id, str_of(p, "name"), str_of(p, "app"), request, s_text, s_ask_items, read_items(questions),
+                flag(p, "permission"), tier && !strcmp(tier, "list"));
 }
 
 // The inbox's summary of a question it cannot take an answer for (questionInbox.ts summaryOnly): one question with

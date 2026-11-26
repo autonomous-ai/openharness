@@ -854,6 +854,11 @@ export class CableSession {
    *  limit is not its own; a split's step 1 there was an empty list on an app switch (Harness to Orca), and the bar showed
    *  Ambient until step 2. Every other board splits as before. */
   private oneStepRings = false
+  /** `hello.board === 'max'` (owner, 26 Nov): its `question` frames name the agent's page (appMark). A question of an
+   *  agent off the ring the Max shows takes its glass all the same, as Needs you comes first: the bar says where to answer
+   *  it, and lets it go once the `apps` frame counts nobody waiting there (an agent gone asks no close). No other firmware
+   *  reads it. */
+  private markApps = false
   private seq = 0
   private resyncAt = 0
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
@@ -879,6 +884,7 @@ export class CableSession {
     this.markPermissions = false
     this.wholeRings = false
     this.oneStepRings = false
+    this.markApps = false
     this.seq = 0
     this.resyncAt = 0
     this.playerOffset = this.playerRequest = 0
@@ -1573,6 +1579,7 @@ export class CableSession {
         this.markPermissions = str('board') === 'max'
         this.wholeRings = str('board') === 'max'
         this.oneStepRings = str('board') === 'max'
+        this.markApps = str('board') === 'max'
         this.seq = 0
         const mac = str('mac') ?? ''
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
@@ -3322,7 +3329,8 @@ export class CableSession {
     const send = (tier: Record<string, unknown>) => {
       const { name, machine } = this.whoIs(agentId)
       return this.send({ t: 'question', agentId, name, machine, id, ...tier,
-        questions: [{ key: '', q: noticeSummary(words), options: [] }], ...this.permissionMark(agentId, id) })
+        questions: [{ key: '', q: noticeSummary(words), options: [] }], ...this.permissionMark(agentId, id),
+        ...this.appMark(agentId) })
     }
     if (!inbox.told(agentId, id)) {
       if (inbox.ask(agentId, id)) await send({})
@@ -3873,6 +3881,12 @@ export class CableSession {
    *  question carries no key, and neither does any other board's (markPermissions). */
   private permissionMark(agentId: string, id: string): { permission?: true } {
     return this.markPermissions && this.asked.get(`${agentId}\0${id}`) === true ? { permission: true } : {}
+  }
+  /** `app` on a Max's `question`: the page its agent is on (cableHost.ts appOf), as the `apps` frame's rows name it; none
+   *  when the host does not know it, and none on any other board's (markApps). */
+  private appMark(agentId: string): { app?: string } {
+    const app = this.markApps ? this.host.appOf?.(agentId, this.asItself) : undefined
+    return app ? { app } : {}
   }
   /** What this dial would be asked again had it lost its questions, by the same rule: for a dial plugged in beside this
    *  one, which nothing else asks. */

@@ -361,9 +361,17 @@ static void test_inbox(void)
     // c's failure, with c asking since: c is answered on the bar, so its notice opens its question.
     max_show(MAX_VIEW_INBOX);
     CHECK(tap_on(note_of("c", MAX_ATTN_FAIL)).kind == MAX_ACT_NONE && !strcmp(max_m.attn_id, "c"));
-    // An agent gone from the ring: brought up on the computer by its id, under the name and app its notice kept.
+    // An agent that left the ring asking stays on it, a guest: its notice opens its question as any.
     max_show(MAX_VIEW_INBOX);
     max_ui_agents(rows + 1, 2, 40);
+    CHECK(max_find("a") && max_find("a")->guest);
+    CHECK(tap_on(note_of("a", MAX_ATTN_ASK)).kind == MAX_ACT_NONE && !strcmp(max_m.attn_id, "a"));
+    // An agent gone from the ring, its question over: brought up on the computer by its id, under the name and app its
+    // notice kept.
+    max_ui_question_close("a");
+    max_ui_tick(41);
+    CHECK(!max_find("a"));
+    max_show(MAX_VIEW_INBOX);
     no_notice();
     act = tap_on(note_of("a", MAX_ATTN_ASK));
     CHECK(act.kind == MAX_ACT_OPEN && !strcmp(act.agent_id, "a") && noticed("a is up in Orca"));

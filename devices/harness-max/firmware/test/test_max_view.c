@@ -359,9 +359,11 @@ static void test_overview(void)
     max_m.app_count = 0;
     render_at(T0);
     CHECK(HITS_ARE(MAX_HIT_BELL) && word("MacBook Pro"));
-    // Three agents or fewer: no dots, the cells keep their width.
+    // Three agents or fewer: no dots, the cells keep their width. (e's question answered first: an agent that leaves
+    // the ring asking stays on the glass, a guest.)
     static const pro_agent_row_t two[] = {{"a", "a", "claude", "m1", "M", NULL, NULL},
                                           {"f", "f", "codex", "m1", "M", NULL, NULL}};
+    max_ui_question_close("e");
     max_ui_agents(two, 2, T0);
     render_at(T0);
     CHECK(max_m.cell_hits == 2 && max_m.cell_box[0].w == max_m.cell_box[1].w && word("2 agents"));
@@ -461,7 +463,8 @@ static void test_agent_page(void)
     render_at(T0);
     CHECK(max_m.cell_hits == 2 && !strcmp(max_m.cell_id[0], "b") && !strcmp(max_m.cell_id[1], "c"));
     agent_words();
-    // Nothing said: "No task yet", alone in the row.
+    // Nothing said: "No task yet", alone in the row (e's question answered, or it would stay on the glass, a guest).
+    max_ui_question_close("e");
     max_ui_agents((const pro_agent_row_t[]){{"z", "zulu", "claude", "m1", "MacBook Pro", "harness", NULL}}, 1, T0);
     show(MAX_VIEW_AGENT, "z");
     render_at(T0);
@@ -745,6 +748,21 @@ static void test_apps(void)
     CHECK(!word("0 waiting") && !word("1 waiting") && word("SHOWN") && word("2 agents"));
 }
 
+// A guest (another app's agent whose question rang, max_ui_ask.c) lies in the row, first by need, under its own name;
+// the app column counts the shown app's own agents.
+static void test_overview_guest(void)
+{
+    ring(NULL);
+    max_ui_question_close("e");
+    CHECK(max_ui_question_from("o1", "Orca chat", "orca", "toolu_1", DB.q, &DB, 1, false, false, false, T0));
+    CHECK(max_m.count == 6 && max_find("o1")->guest);
+    show(MAX_VIEW_OVERVIEW, NULL);
+    render_at(T0);
+    CHECK(!strcmp(max_m.cell_id[0], "o1") && text_run("Orca chat") && word("Needs you"));
+    CHECK(word("5 agents") && !word("6 agents"));
+    check_glass();
+}
+
 static void test_ambient(void)
 {
     ring(NULL);
@@ -764,6 +782,7 @@ static void test_ambient(void)
     max_ui_wall(false, 0, 0, 0, 1, 0);
     render_at(T0);
     CHECK(!word("15") && word("All quiet"));
+    max_ui_question_close("e");   // answered: an agent that leaves the ring asking stays on the glass, a guest
     max_ui_agents(NULL, 0, T0);
     render_at(T0);
     CHECK(word("No agents yet") && max_motion_ms(T0) == step);
@@ -1228,6 +1247,7 @@ int main(void)
     test_glow();
     test_budget();
     test_overview();
+    test_overview_guest();
     test_agent_page();
     test_talking();
     test_attention();

@@ -183,8 +183,12 @@ static void test_question(void)
     CHECK(max_ui_question_close("b"));
     CHECK(b->state == MAX_WORKING && b->question[0] == 0);
     CHECK(!max_ui_question_close("b"));
-    // An agent off the ring: its notice, and it waits for its agent (test_max_ask.c), which does not appear for it.
-    CHECK(max_ui_question("zz", "r", "?", NULL, 0, false, false, 0) && !max_find("zz") && max_m.inbox[0].id[0] == 'z');
+    // An agent off the ring: one that rings joins it, a guest (test_max_ask.c); a quiet one's notice waits for its
+    // agent, which does not appear for it.
+    CHECK(max_ui_question("zz", "r", "?", NULL, 0, false, false, 0) && max_find("zz") && max_find("zz")->guest);
+    CHECK(!strcmp(max_m.inbox[0].id, "zz"));
+    CHECK(max_ui_question_quiet("zy", "r", "?", NULL, 0, false, false, 0) && !max_find("zy"));
+    CHECK(!strcmp(max_m.inbox[0].id, "zy"));
     // A turn that ends while it asks ends the question too.
     max_ui_question("b", "r3", "Push?", NULL, 0, false, false, 6000);
     max_ui_turn("b", "done", "", 0, 7000);
@@ -398,11 +402,16 @@ static void test_questions_take_attention_oldest_first(void)
     CHECK(!strcmp(max_m.attn_id, "d"));
     CHECK(max_ui_question("d", "r5", "Merge now?", NULL, 0, false, false, 5000));
     CHECK(!strcmp(max_m.attn_id, "d") && max_m.attn_from == 5000);
-    // d leaves the ring: b's (3000) has waited longer than c's (4500).
+    // d leaves the ring asking: Needs you comes first, so it stays on the glass, a guest, and keeps Attention.
     const pro_agent_row_t rows[] = {{"a", "a", "claude", "m1", "MacBook Pro", NULL, NULL},
                                     {"b", "b", "claude", "m1", "MacBook Pro", NULL, NULL},
                                     {"c", "c", "claude", "m1", "MacBook Pro", NULL, NULL}};
     CHECK(max_ui_agents(rows, 3, 6000));
+    CHECK(max_m.count == 4 && max_find("d")->guest && max_find("d")->state == MAX_ASKING);
+    CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "d"));
+    // Its close: the guest goes, and b's (3000) has waited longer than c's (4500).
+    max_ui_question_close("d");
+    CHECK(max_ui_tick(6500) && !max_find("d") && max_m.count == 3);
     CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "b"));
     // None waits: Overview.
     max_ui_question_close("b");
