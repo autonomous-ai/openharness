@@ -159,6 +159,30 @@ A throwaway folder, project-local settings only (`--setting-sources project,loca
 
 So the design takes `PostToolUse` as the "answered in the app" signal (sections 1 and 2).
 
+## What the build decided (26 Nov 2026)
+
+Gaps this spec left, closed while building; each is pinned by a test.
+
+- **Hook launcher:** `hooks/ask` runs `ask` as a child and always exits 0; a TERM, INT or HUP that ends the hook ends
+  `ask` first (section 1).
+- **Spoken answers:** words that name an option, ignoring case and spaces ("sq lite"), become that option's label;
+  anything else is sent as the person's own words. A multi-select is still answered by tap only, as today's reviewed
+  questions are.
+- **Size:** a held question whose frame is past the cable's 6500-byte bound reaches the Max as its summary only, and
+  is answered in the terminal.
+- **Which Max:** a Max that hellos again as another board drops the questions it held; a second Max plugged in later
+  gets the ones still held. A Dial or Pro never gets one.
+- **Late answers:** the ids of recently closed holds are kept, so a late tap reads "Answered in <Host>." rather than a
+  generic failure; the toast says "An agent" when the name is unknown.
+- **Summaries:** a Max's `summary` carries `app` (every board's already carried `name`), so Dial and Pro frames are
+  byte for byte as before; a `restore` summary carries none, its agent is on the row.
+- **Firmware:** an off-row summary with no engine shows the `>_` mark; the list-only tier files an unread card with no
+  ring and no note; a tap on a card uses its text (240 B), on the note the full text (512 B). The row full: the tap
+  brings the agent up on the computer with "<name> is up in <App>" and no mic. A tap while a finger is held does
+  nothing; a tap while recording sends the recording first, then opens the guest with its mic closed.
+- **The row turns:** the tap still sends `agent.open`, and the daemon's existing rule (a tapped notice of another app
+  turns the row to that app) applies; the guest then becomes a plain cell. To be watched on the board (task 9).
+
 ## Tests
 
 - `cli`: vitest for `ask` (prints a decision only for a 200 whose keys match, nothing on 204, error, malformed, other
