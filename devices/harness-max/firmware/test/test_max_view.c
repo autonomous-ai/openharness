@@ -647,6 +647,104 @@ static void test_inbox(void)
     CHECK(HITS_ARE(MAX_HIT_TRY_UPDATE, MAX_HIT_CLOSE) && word("Nothing new") && !word("0 unread"));
 }
 
+// A faded end of the cards drawn from the glass's x (max_fade_end: DX(64) wide, under the rails), any part of the way in.
+static bool fade_at(int x)
+{
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind == K_IMAGE && r->x == x && r->y == RAIL_H && r->w == DX(64)) return true;
+    }
+    return false;
+}
+
+// Past the glass, Inbox's cards follow the finger as Apps' do (V3's row that scrolls sideways; the bar's had stood
+// still, the cards past the fourth out of reach). The finger takes them under the header column, which is drawn over
+// them as it was; the rest of a card that went under it shows as it does whole, even one drawn from left of the
+// glass; let go at rest, they settle on a card's edge. Their ends fade as Apps' do, where more cards lie that way (the
+// owner's call of 26 Nov). Apps' scroll is not Inbox's.
+static void test_inbox_drag(void)
+{
+    enum { HEAD_W = DX(220), NOTES_X = DX(220) + DX(6), CARD_W = DX(372), STEP = DX(372) + DX(16), D = 400 };
+    enum { SEEN_W = NOTES_X - D + CARD_W - HEAD_W };   // the first card's on the glass, D px on
+    static uint16_t head_was[HEAD_W * HT_HEIGHT], head_now[HEAD_W * HT_HEIGHT];
+    static uint16_t card_was[SEEN_W * HT_HEIGHT], card_now[SEEN_W * HT_HEIGHT];
+    const max_strip_t *st = &max_m.strip;
+    ring(NULL);
+    inbox(MAX_INBOX);
+    show(MAX_VIEW_INBOX, NULL);
+    render_at(T0);
+    CHECK(st->view == MAX_VIEW_INBOX && st->drawn && st->step == STEP && st->left == HEAD_W);
+    CHECK(st->end == NOTES_X + MAX_INBOX * STEP - DX(16) - (HT_WIDTH - DX(30)) && max_strip_px(T0) == 0);
+    CHECK(find_hit(MAX_HIT_NOTE, 0) && find_hit(MAX_HIT_NOTE, 0)->x == NOTES_X);
+    CHECK(fade_at(HT_WIDTH - DX(64)) && !fade_at(HEAD_W));   // more past the right edge, none past the left
+    ht_raster(&S, (ht_rect_t){0, 0, HEAD_W, HT_HEIGHT}, head_was);
+    ht_raster(&S, (ht_rect_t){HEAD_W + D, 0, SEEN_W, HT_HEIGHT}, card_was);
+
+    // Down, past the slop (not the cards'), then D px on: the finger holds them there (the clock runs on from here).
+    const uint32_t t = T0 + 2600;
+    max_ui_touch(true, 1500, 240, t);
+    max_ui_touch(true, 1450, 240, t + 50);
+    max_ui_touch(true, 1450 - D, 240, t + 100);
+    CHECK(st->drag && max_strip_px(t + 100) == D);
+    render_again(T0 + 2800);   // the unread dots' pulse where it was at T0, two of its 1.4 s on
+    CHECK(S.count < HT_RUNS);   // five cards on the glass, the first and the last cut
+    // The left end's fade starts in from here: none of it yet over the first card's rest, compared below.
+    CHECK(st->fade_l.to == MAX_ONE && max_tween_at(&st->fade_l, T0 + 2800) == 0 && !fade_at(HEAD_W));
+    const max_hit_t *first = find_hit(MAX_HIT_NOTE, 0);
+    CHECK(first && first->x == HEAD_W && first->w == SEEN_W && find_hit(MAX_HIT_NOTE, 1)->x == NOTES_X - D + STEP);
+    CHECK(max_m.hits[0].kind == MAX_HIT_TRY_UPDATE && max_m.hits[1].kind == MAX_HIT_CLOSE);
+    int left_of_glass = 0;
+    for (int i = 0; i < S.count; i++) left_of_glass += ht_run_bounds(&S.runs[i]).x < 0;
+    CHECK(NOTES_X - D < 0 && left_of_glass > 0);
+    ht_raster(&S, (ht_rect_t){0, 0, HEAD_W, HT_HEIGHT}, head_now);
+    ht_raster(&S, (ht_rect_t){HEAD_W, 0, SEEN_W, HT_HEIGHT}, card_now);
+    CHECK(!memcmp(head_now, head_was, sizeof head_was));   // the header column, none of the cards over it
+    CHECK(!memcmp(card_now, card_was, sizeof card_was));   // the rest of the first card, as it was whole
+    check_hits();
+
+    // Let go at rest: the nearest card's edge, one card on; the render task wants frames while they settle. There the
+    // first card lies all under the header column, the second where the first was.
+    max_ui_touch(false, 1450 - D, 240, t + 300);
+    CHECK(!st->drag && st->px.to == STEP);
+    render_again(t + 310);
+    CHECK(max_motion_ms(t + 310) == MAX_ROW_FRAME_MS);
+    render_again(T0 + 5600);
+    CHECK(max_strip_px(T0 + 5600) == STEP && !find_hit(MAX_HIT_NOTE, 0) && find_hit(MAX_HIT_NOTE, 1)->x == NOTES_X);
+    CHECK(fade_at(HEAD_W) && fade_at(HT_WIDTH - DX(64)));   // more cards both ways: both ends faded
+    CHECK(max_motion_ms(T0 + 5600) != MAX_ROW_FRAME_MS);     // all at rest
+    max_box_t boxes[MAX_HITS];
+    for (int i = 0; i < max_m.hit_count; i++) {
+        boxes[i] = box_of(&max_m.hits[i]);
+        if (max_m.hits[i].kind == MAX_HIT_NOTE && boxes[i].x + boxes[i].w == HT_WIDTH) boxes[i].w = CARD_W;
+    }
+    check_words(boxes, max_m.hit_count);
+    check_glass();
+    check_hits();
+
+    // At the end: the left end faded, the right one fades out.
+    max_tween_rest(&max_m.strip.px, st->end);
+    render_again(T0 + 6000);
+    render_again(T0 + 7000);
+    CHECK(fade_at(HEAD_W) && !fade_at(HT_WIDTH - DX(64)));
+    // Straight from Apps' cards dragged to their end (the done note opens Inbox over any page): Inbox's come up from
+    // the first, not where Apps' were.
+    show(MAX_VIEW_APPS, NULL);
+    render_again(T0);
+    max_tween_rest(&max_m.strip.px, max_m.strip.end);
+    render_again(T0);
+    CHECK(st->view == MAX_VIEW_APPS && max_strip_px(T0) > 0);
+    show(MAX_VIEW_INBOX, NULL);
+    render_again(T0);
+    CHECK(st->view == MAX_VIEW_INBOX && max_strip_px(T0) == 0 && find_hit(MAX_HIT_NOTE, 0)->x == NOTES_X);
+    // Three fit on the glass: nothing to drag. Four do not.
+    inbox(3);
+    render_at(T0);
+    CHECK(st->end == 0 && !fade_at(HEAD_W) && !fade_at(HT_WIDTH - DX(64)));
+    inbox(4);
+    render_at(T0);
+    CHECK(st->end > 0);
+}
+
 // Apps' cards as drawn: the hits, and the boxes their words lie in (a card cut by the glass's edge or the header
 // column is drawn whole: its box is the whole card's).
 static int app_boxes(max_box_t *boxes, int card_w)
@@ -1252,6 +1350,7 @@ int main(void)
     test_talking();
     test_attention();
     test_inbox();
+    test_inbox_drag();
     test_apps();
     test_ambient();
     test_cell_pets_play();

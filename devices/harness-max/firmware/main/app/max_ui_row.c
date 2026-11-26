@@ -5,8 +5,8 @@
 // while an agent opens or closes, so that agent never leaves the glass, and goes to the front when the model sends it
 // there. The finger drags the row px by px; let go with no agent open it settles on a cell's edge (one further when
 // flung), open it rests where it was let go. All of it runs on the clock (now_ms), never on frames.
-// Apps' cards, when more lie in a row than the glass shows, move with the finger the same way. The touch task and the
-// render task both come here: 1 KB frames.
+// Apps' and Inbox's cards, when more lie in a row than the glass shows, move with the finger the same way. The touch
+// task and the render task both come here: 1 KB frames.
 #include <string.h>
 
 #include "max_ui_draw.h"
@@ -400,7 +400,7 @@ void max_row_cancel(void)
     max_m.row.grab = false;
 }
 
-// ---- Apps' cards ----
+// ---- Apps' and Inbox's cards ----
 
 int max_strip_px(uint32_t now_ms)
 {
@@ -408,11 +408,12 @@ int max_strip_px(uint32_t now_ms)
     return imax(0, imin(s->drag ? s->drag_px : max_tween_at(&s->px, now_ms), s->end));
 }
 
-// Only where the last render drew Apps with cards past the glass, right of the header column, with nothing over them.
+// Only where the last render drew this page's cards past the glass (Apps' or Inbox's), right of the header column, with
+// nothing over them.
 void max_strip_down(int x)
 {
     max_strip_t *s = &max_m.strip;
-    s->grab = s->drawn && max_m.view == MAX_VIEW_APPS && s->end > 0 && !max_form_open() && max_m.update_pct < 0 &&
+    s->grab = s->drawn && max_m.view == s->view && s->end > 0 && !max_form_open() && max_m.update_pct < 0 &&
               x >= s->left;
     s->drag = false;
 }

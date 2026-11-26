@@ -498,6 +498,16 @@ static void s_row_drag(void)
     max_ui_touch(true, 900, 240, T0 - 40);
 }
 
+// Inbox's cards dragged to their end: the last card's right edge at the glass's margin, the first ones under the header
+// column, one cut there.
+static void s_inbox_end(void)
+{
+    s_inbox();
+    frame(T0 - 1000);   // Inbox comes up, its cards from the first
+    max_tween_rest(&max_m.strip.px, max_m.strip.end);   // dragged to the end
+    frame(T0 - 500);    // its ends' fades ease in by T0
+}
+
 static void s_apps_end(void)
 {
     orca();
@@ -521,7 +531,7 @@ static const screen_t SCREENS[] = {
     {"attention-failed", s_attention_failed}, {"attention-six", s_attention_six},
     {"attention-multi", s_attention_multi}, {"attention-error", s_attention_error},
     {"attention-long-vi", s_attention_long_vi},
-    {"inbox", s_inbox}, {"inbox-empty", s_inbox_empty}, {"apps", s_apps}, {"apps-few", s_apps_few}, {"apps-fit", s_apps_fit}, {"apps-end", s_apps_end}, {"ambient", s_ambient},
+    {"inbox", s_inbox}, {"inbox-end", s_inbox_end}, {"inbox-empty", s_inbox_empty}, {"apps", s_apps}, {"apps-few", s_apps_few}, {"apps-fit", s_apps_fit}, {"apps-end", s_apps_end}, {"ambient", s_ambient},
     {"ambient-no-agents", s_ambient_no_agents}, {"not-connected", s_not_connected}, {"update", s_update}, {"update-restarting", s_update_restarting},
     {"form-opening", s_form_opening}, {"form-page", s_form_page}, {"form-start", s_form_start},
     {"form-busy", s_form_busy}, {"form-failed", s_form_failed}, {"form-say", s_form_say}, {"form-toast", s_form_toast},
