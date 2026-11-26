@@ -9160,6 +9160,62 @@ describe("a Max's question frame names its agent's page", () => {
 })
 
 /**
+ * A finished turn of an agent the Max's bar does not hold (another app's, off the row): the Max files its Inbox card and
+ * shows its done note from the summary frame alone, so the frame names the agent and its page. A round dial's and a
+ * Pro's summary stay as they were, key for key, since their firmware reads them as they are
+ * (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, § 2).
+ */
+describe("a Max's summary frame names its agent and its page", () => {
+  async function greeted(hello: Record<string, unknown>) {
+    const host = makeHost({
+      describe: (id) => (id === 'o1' ? { name: 'api-fix', engine: 'claude', machine: 'MacBook Pro' } : undefined),
+      appOf: (id) => (id === 'o1' ? 'orca' : undefined),
+    })
+    let port!: LoopbackPort
+    const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
+      port = new LoopbackPort(onData, onClosed)
+      return port
+    })
+    session.start()
+    await vi.waitFor(() => expect(port).toBeDefined())
+    // The open runs on after its port exists and resets what a hello named: a hello before it would greet a round dial.
+    await settle()
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', appFilter: 'v1', ...hello })
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    return { session, port: () => port }
+  }
+  const summaries = (port: LoopbackPort, agentId: string) => port.sent.filter((m) => m.t === 'summary' && m.agentId === agentId && !m.restore)
+
+  it('on a Max: every tier carries the name and the page, and an agent the host does not place has a name and no page', async () => {
+    const { session, port } = await greeted({ board: 'max' })
+    try {
+      for (const tier of ['alert', 'list', 'silent'] as const) await session.summary('o1', `Tests ${tier}`, 'All 12 tests pass.', tier)
+      expect(summaries(port(), 'o1').map((m) => [m.tier, m.name, m.app])).toEqual([
+        ['alert', 'api-fix', 'orca'], ['list', 'api-fix', 'orca'], ['silent', 'api-fix', 'orca'],
+      ])
+      // An agent the host cannot name still carries the key (whoIs), so the Max's card never reads a stale name.
+      await session.summary('ghost', 'Done', 'Done.')
+      expect(summaries(port(), 'ghost')[0]).toMatchObject({ name: '' })
+      expect(summaries(port(), 'ghost')[0]).not.toHaveProperty('app')
+    } finally { await session.stop() }
+  })
+
+  it.each([['a round dial', {}], ['a Pro', { board: 'pro' }]])('on %s: the summary is as it was, key for key', async (_, hello) => {
+    const { session, port } = await greeted(hello)
+    try {
+      await session.summary('o1', 'Tests pass', 'All 12 tests pass.')
+      const [frame] = summaries(port(), 'o1')
+      // Key order too: the frame's bytes on the wire are what they were before a Max asked for more.
+      expect(Object.keys(frame!)).toEqual(['t', 'agentId', 'name', 'engine', 'machine', 'recap', 'text', 'tier'])
+      expect(frame).toEqual({
+        t: 'summary', agentId: 'o1', name: 'api-fix', engine: 'claude', machine: 'MacBook Pro',
+        recap: 'Tests pass', text: 'All 12 tests pass.', tier: 'alert',
+      })
+    } finally { await session.stop() }
+  })
+})
+
+/**
  * Claude Code's AskUserQuestion in another app, held for a Harness Max (heldQuestions.ts): the Max asks it as it asks a
  * Harness agent's reviewed question, by a tap or by voice, and its answer resolves the hook that holds it. Every other
  * board hears nothing of it (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, § 2).

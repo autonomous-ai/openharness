@@ -3766,7 +3766,9 @@ export class CableSession {
     const who = this.whoIs(agentId)
     // The card carries the answer; the host is asked only when it did not, and not for long.
     const full = this.fullField(this.longRecap ? fullText ?? await this.storedFullText(agentId, text) : undefined)
-    await this.send(this.withinCap({ t: 'summary', agentId, ...who, recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
+    // A Max is told the agent's page as well (appMark): a turn of another app's agent ends off its bar's row, and the
+    // frame is all it has to file the Inbox card and show the done note by. Any other board's frame is as it was.
+    await this.send(this.withinCap({ t: 'summary', agentId, ...who, ...this.appMark(agentId), recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
   }
 
   /**
@@ -4044,8 +4046,8 @@ export class CableSession {
   private permissionMark(agentId: string, id: string): { permission?: true } {
     return this.markPermissions && this.asked.get(`${agentId}\0${id}`) === true ? { permission: true } : {}
   }
-  /** `app` on a Max's `question`: the page its agent is on (cableHost.ts appOf), as the `apps` frame's rows name it; none
-   *  when the host does not know it, and none on any other board's (markApps). */
+  /** `app` on a Max's `question` and `summary`: the page its agent is on (cableHost.ts appOf), as the `apps` frame's rows
+   *  name it; none when the host does not know it, and none on any other board's (markApps). */
   private appMark(agentId: string): { app?: string } {
     const app = this.markApps ? this.host.appOf?.(agentId, this.asItself) : undefined
     return app ? { app } : {}
