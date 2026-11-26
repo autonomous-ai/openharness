@@ -1,9 +1,10 @@
 import { bounded, isRecord, minuteCounts } from './observedHook.js'
 
 /**
- * The mod's inbox call, checked and bounded here and then handed to the devices process, which owns the voice inbox. The
- * core keeps only the open polls themselves, so a forged or flooding hook costs it a small parse and a bounded map, never
- * state that outlives the call. Nothing here answers a prompt: the dial only shows one.
+ * The mod's inbox call, and the plugin's held question, checked and bounded here and then handed to the devices process,
+ * which owns the voice inbox and the held questions. The core keeps only the open calls themselves, so a forged or
+ * flooding hook costs it a small parse and a bounded map, never state that outlives the call. Nothing here answers a
+ * permission prompt: the dial only shows one. A held question is the one answer path, and only an AskUserQuestion's.
  */
 export interface InboxPoll {
   pollId: string
@@ -49,6 +50,13 @@ export const HELD_QUESTION_BOUNDS = {
 export interface DeviceHookPort {
   inboxPoll(poll: InboxPoll): Promise<InboxAnswer>
   inboxGone(pollId: string): void
+  /** Held until the person answers on a Max, the devices let it go, or its client goes (then `questionGone`). */
+  questionHold(hold: QuestionHold): Promise<QuestionHoldAnswer>
+  /** The held `ask` went first: Esc in the terminal, or Claude Code quit. The devices close its question, with no toast. */
+  questionGone(holdId: string): void
+  /** The person answered in the terminal (the plugin's `PostToolUse`, `harness device claude answered`): the devices close
+   *  that session's hold, if they hold one, and answer it off themselves. */
+  questionAnswered(done: { engine: 'claude'; sessionId: string }): void
 }
 
 const MAX_SESSION_ID = 128
@@ -60,8 +68,15 @@ const MAX_SESSION_ID = 128
 const MAX_TEXT = 20_000
 /** One poll per session, so this bounds the sessions whose mod is held at once. */
 const MAX_POLLS = 64
+/** One hold per session too (Claude Code asks one question at a time in a session), so this bounds the sessions whose
+ *  question is held at once. Each forwarded hold keeps its body, at most HELD_QUESTION_BOUNDS.bodyBytes, in the link's
+ *  request until the devices answer: 64 of them is a megabyte at the most. */
+const MAX_HOLDS = 64
 
 const filled = (value: unknown, max: number): value is string => bounded(value, max) && value !== ''
+/** Absent, or within its bound. */
+const optional = (value: unknown, max: number): value is string | undefined => value === undefined || bounded(value, max)
+const listOf = (value: unknown, max: number): value is unknown[] => Array.isArray(value) && value.length >= 1 && value.length <= max
 
 export function parseInboxPoll(body: unknown): { sessionId: string } | null {
   if (!isRecord(body)) return null
@@ -69,10 +84,61 @@ export function parseInboxPoll(body: unknown): { sessionId: string } | null {
   return filled(sessionId, MAX_SESSION_ID) ? { sessionId } : null
 }
 
+export type QuestionCall =
+  | { kind: 'hold'; engine: 'claude'; sessionId: string; cwd?: string; questions: HeldQuestion[] }
+  | { kind: 'answered'; engine: 'claude'; sessionId: string }
+
+/** One option, with only the fields it knows: what is not kept here never reaches the devices or the Max's screen. */
+function parseOption(value: unknown): HeldQuestion['options'][number] | null {
+  if (!isRecord(value)) return null
+  const { label, description } = value
+  if (!filled(label, HELD_QUESTION_BOUNDS.label) || !optional(description, HELD_QUESTION_BOUNDS.description)) return null
+  return { label, ...(description === undefined ? {} : { description }) }
+}
+
+function parseQuestion(value: unknown): HeldQuestion | null {
+  if (!isRecord(value)) return null
+  const { question, header, options, multiSelect } = value
+  if (!filled(question, HELD_QUESTION_BOUNDS.question) || !optional(header, HELD_QUESTION_BOUNDS.header)) return null
+  if (typeof multiSelect !== 'boolean' || !listOf(options, HELD_QUESTION_BOUNDS.options)) return null
+  const parsed = options.map(parseOption)
+  if (parsed.some((option) => option === null)) return null
+  return { question, ...(header === undefined ? {} : { header }), options: parsed as HeldQuestion['options'], multiSelect }
+}
+
 /**
- * One forwarded poll, open until the devices answer or it ends first (its client went, or a newer poll took its
- * place). Ending first tells the devices, so they close what they hold, and drops their late answer: a service call
- * cannot be cancelled from the core.
+ * The plugin's `ask` (a held AskUserQuestion) or `answered` (the person answered it in the terminal), checked against
+ * HELD_QUESTION_BOUNDS and cut to the fields the core knows. A body past any bound, or with a control character in any
+ * string, is refused whole: the client cuts and strips to them before it posts, so such a body was not written by it.
+ * Claude Code's alone: no other engine's question is held yet (the design's Codex note), and a permission prompt never is.
+ */
+export function parseQuestionCall(body: unknown): QuestionCall | null {
+  if (!isRecord(body)) return null
+  const { engine, sessionId, cwd, questions, answered } = body
+  if (engine !== 'claude' || !filled(sessionId, HELD_QUESTION_BOUNDS.sessionId)) return null
+  // `answered` decides the shape. A body that both asks and says it was answered is neither, and is refused rather than
+  // read as one: read as an answer, a forged hold would close the session's real one.
+  if (answered !== undefined) return answered === true && questions === undefined ? { kind: 'answered', engine, sessionId } : null
+  if (!optional(cwd, HELD_QUESTION_BOUNDS.cwd) || !listOf(questions, HELD_QUESTION_BOUNDS.questions)) return null
+  const parsed = questions.map(parseQuestion)
+  if (parsed.some((question) => question === null)) return null
+  return { kind: 'hold', engine, sessionId, ...(cwd === undefined ? {} : { cwd }), questions: parsed as HeldQuestion[] }
+}
+
+/** The devices' answer to a hold of `count` questions, as the route may send it: one answer a question, each within its
+ *  bound and with no control character (it becomes Claude Code's own input), or off. Read as unknown: a throw here would
+ *  leave the call open until its client went. */
+function heldAnswer(answer: unknown, count: number): 'off' | { answers: string[] } {
+  if (!isRecord(answer) || answer.off !== undefined) return 'off'
+  const { answers } = answer
+  return Array.isArray(answers) && answers.length === count && answers.every((each) => filled(each, HELD_QUESTION_BOUNDS.answer))
+    ? { answers: [...answers] as string[] } : 'off'
+}
+
+/**
+ * One forwarded poll or held question, open until the devices answer or it ends first (its client went, or a newer one
+ * for the session took its place). Ending first tells the devices, so they close what they hold, and drops their late
+ * answer: a service call cannot be cancelled from the core.
  */
 function openCall<T>(answer: Promise<T>, gone: AbortSignal, ended: T, tell: () => void, closed: () => void) {
   let open = true
@@ -103,6 +169,8 @@ export interface DeviceHookCallsDeps {
 export function createDeviceHookCalls(deps: DeviceHookCallsDeps) {
   /** Open polls, session → ends it early. */
   const polls = new Map<string, () => void>()
+  /** Open held questions, session → ends it early. */
+  const holds = new Map<string, () => void>()
 
   const port = (): DeviceHookPort | undefined => (deps.ready() ? deps.devices() : undefined)
   // No dial is not counted: it is every call while none is plugged in, and says nothing about a hook.
@@ -133,8 +201,42 @@ export function createDeviceHookCalls(deps: DeviceHookCallsDeps) {
       return call.result
     },
 
-    open(): { polls: number } {
-      return { polls: polls.size }
+    /**
+     * The plugin's held AskUserQuestion, or word that the person answered it in the terminal
+     * (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md). Off is the route's 204: the `ask` prints
+     * nothing and the terminal's dialog is all there is, as with no Max. An answer is one a question, in the order asked;
+     * the client keys them by its own questions, never by anything the devices said.
+     */
+    async onQuestion(body: unknown, gone: AbortSignal): Promise<'invalid' | 'off' | { ok: true } | { answers: string[] }> {
+      const call = parseQuestionCall(body)
+      if (!call) { tally('refused'); return 'invalid' }
+      const devices = port()
+      if (!devices) return 'off'
+      if (call.kind === 'answered') {
+        // The devices hold the session's hold and answer it off themselves, as answered in the app (a toast on the Max).
+        // Ending it here would tell them questionGone, which closes it as Esc does, with no toast.
+        devices.questionAnswered({ engine: call.engine, sessionId: call.sessionId })
+        return { ok: true }
+      }
+      // As a poll: a client gone before its hold is forwarded would never abort again.
+      if (gone.aborted) return 'off'
+      const { engine, sessionId, questions } = call
+      // An older hold for the session is a dialog that ended with no word (an old plugin sends no PostToolUse): Claude
+      // Code asks one question at a time in a session, so it gives up its place.
+      holds.get(sessionId)?.()
+      if (holds.size >= MAX_HOLDS) { tally('over'); return 'off' }
+      const holdId = deps.newId()
+      const answer = devices.questionHold({ holdId, engine, sessionId, ...(call.cwd === undefined ? {} : { cwd: call.cwd }), questions }).then(
+        (held) => heldAnswer(held, questions.length),
+        (): 'off' => 'off',
+      )
+      const open = openCall<'off' | { answers: string[] }>(answer, gone, 'off', () => devices.questionGone(holdId), () => holds.delete(sessionId))
+      holds.set(sessionId, open.end)
+      return open.result
+    },
+
+    open(): { polls: number; holds: number } {
+      return { polls: polls.size, holds: holds.size }
     },
   }
 }

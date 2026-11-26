@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { request, type IncomingMessage, type Server } from 'node:http'
+import { request, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Socket } from 'node:net'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,6 +13,7 @@ import { ENGINES } from './engines/types.js'
 import { engineHooks } from './engines/hooks.js'
 import { pipeRequest } from './lib/windows/pipeClient.js'
 import type { DoorRequest } from './core/serviceRoutes.js'
+import { HELD_QUESTION_BOUNDS } from './core/deviceHookCalls.js'
 
 // The e2e harness's own reader, so this spec sees the daemon's output as the harness does (testing/daemonListeningPort.spec.ts).
 const { listeningPort } = await import('../e2e/harness/daemon.js' as string) as { listeningPort: (output: string) => number | null }
@@ -520,6 +521,148 @@ describe('process-owned hook server', () => {
       // This listener runs before the route's own: by the time it resolves, the route has heard the close too.
       const closed = new Promise<void>((resolve) => server!.once('request', (_req, res) => res.once('close', () => resolve())))
       const response = await post(base, INBOX, headers, JSON.stringify(POLL))
+      expect(response.status).toBe(200)
+      await response.text()
+      await closed
+      expect(seen?.aborted).toBe(false)
+    })
+  })
+
+  // The plugin's `harness device claude ask` and `answered` (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md):
+  // held as the mod's poll is, and answered 204 (print nothing, the terminal's dialog alone) wherever the poll says no device.
+  describe('the held question route', () => {
+    const QUESTION_ROUTE = '/api/hook/question'
+    const HOLD = { engine: 'claude', sessionId: 'session-1', questions: [{ question: 'Which database?', options: [{ label: 'SQLite' }], multiSelect: false }] }
+    const post = (base: string, headers: Record<string, string>, body: string, signal?: AbortSignal) =>
+      fetch(`${base}${QUESTION_ROUTE}`, { method: 'POST', headers, body, signal })
+
+    it('/api/hook/question answers 401 without the hook token', async () => {
+      const handler = vi.fn(async () => 'invalid' as const)
+      const { base } = await start({ onQuestion: handler })
+      expect((await post(base, { 'content-type': 'application/json' }, JSON.stringify(HOLD))).status).toBe(401)
+      expect(handler).not.toHaveBeenCalled()
+    })
+
+    it('/api/hook/question answers 400 to a bad json body', async () => {
+      const handler = vi.fn(async () => 'invalid' as const)
+      const { base, headers } = await start({ onQuestion: handler })
+      expect((await post(base, headers, '{nope')).status).toBe(400)
+      expect(handler).not.toHaveBeenCalled()
+    })
+
+    it('/api/hook/question answers 400 to a body one byte over its limit, and takes one at it', async () => {
+      const limit = HELD_QUESTION_BOUNDS.bodyBytes
+      const handler = vi.fn(async () => 'invalid' as const)
+      const { base, headers } = await start({ onQuestion: handler })
+      // `{"pad":""}` is 10 bytes.
+      const padded = (bytes: number): string => JSON.stringify({ pad: 'x'.repeat(bytes - 10) })
+      expect(Buffer.byteLength(padded(limit + 1))).toBe(limit + 1)
+      expect((await post(base, headers, padded(limit + 1))).status).toBe(400)
+      expect(handler).not.toHaveBeenCalled()
+      await post(base, headers, padded(limit))
+      expect(handler).toHaveBeenCalledTimes(1)
+    })
+
+    it('/api/hook/question answers 400 when the handler says invalid', async () => {
+      const handler = vi.fn(async () => 'invalid' as const)
+      const { base, headers } = await start({ onQuestion: handler })
+      const response = await post(base, headers, JSON.stringify(HOLD))
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: 'invalid question body' })
+      expect(handler).toHaveBeenCalledWith(HOLD, expect.any(AbortSignal))
+    })
+
+    it.each<['off' | { ok: true } | { answers: string[] }, number, string]>([
+      [{ answers: ['SQLite'] }, 200, JSON.stringify({ answers: ['SQLite'] })],
+      [{ ok: true }, 200, JSON.stringify({ ok: true })],
+      ['off', 204, ''],
+    ])('/api/hook/question answers %j with %i', async (answer, status, reply) => {
+      const onQuestion = vi.fn(async () => answer)
+      const { base, headers } = await start({ onQuestion })
+      const response = await post(base, headers, JSON.stringify(HOLD))
+      expect(response.status).toBe(status)
+      expect(await response.text()).toBe(reply)
+    })
+
+    it('/api/hook/question answers the terminal\'s answer 200 { ok: true }, and 204 when the devices are not ready', async () => {
+      const done = { engine: 'claude', sessionId: 'session-1', answered: true }
+      const onQuestion = vi.fn(async (): Promise<'off' | { ok: true }> => ({ ok: true }))
+      const { base, headers } = await start({ onQuestion })
+      const response = await post(base, headers, JSON.stringify(done))
+      expect(response.status).toBe(200)
+      expect(await response.json()).toEqual({ ok: true })
+      expect(onQuestion).toHaveBeenCalledWith(done, expect.any(AbortSignal))
+      onQuestion.mockResolvedValueOnce('off')
+      expect((await post(base, headers, JSON.stringify(done))).status).toBe(204)
+    })
+
+    it('/api/hook/question answers 204 when no handler is wired', async () => {
+      const { base, headers } = await start()
+      const response = await post(base, headers, JSON.stringify(HOLD))
+      expect(response.status).toBe(204)
+      expect(await response.text()).toBe('')
+    })
+
+    // Esc in the terminal kills the hook: its request closes, the core tells the devices, and their late answer goes nowhere.
+    it('/api/hook/question aborts its signal when the client goes before the answer, and writes nothing after', async () => {
+      let answer!: (value: { answers: string[] }) => void
+      let reached!: (gone: AbortSignal) => void
+      const held = new Promise<AbortSignal>((resolve) => { reached = resolve })
+      const handler = vi.fn((_body: unknown, gone: AbortSignal) => {
+        reached(gone)
+        return new Promise<{ answers: string[] }>((resolve) => { answer = resolve })
+      })
+      const { base, headers } = await start({ onQuestion: handler })
+      const responses: ServerResponse[] = []
+      server!.prependListener('request', (_req, res) => { responses.push(res) })
+      const client = new AbortController()
+      const request = post(base, headers, JSON.stringify(HOLD), client.signal).catch(() => 'gone')
+      const gone = await held
+      expect(gone.aborted).toBe(false)
+      const aborted = new Promise<void>((resolve) => gone.addEventListener('abort', () => resolve(), { once: true }))
+      client.abort()
+      expect(await request).toBe('gone')
+      await aborted
+      const writeHead = vi.spyOn(responses[0], 'writeHead')
+      answer({ answers: ['SQLite'] })
+      // Every step the route takes after the answer has run.
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(writeHead).not.toHaveBeenCalled()
+      expect(responses[0].headersSent).toBe(false)
+    })
+
+    it('/api/hook/question lets go of a client that went while who it is was looked up, reading and forwarding nothing', async () => {
+      const handler = vi.fn(async () => 'invalid' as const)
+      let answered!: () => void
+      const lookedUp = new Promise<void>((resolve) => { answered = resolve })
+      const peerAccount = (socket: Socket) => new Promise<boolean>((resolve) => socket.once('close', () => { resolve(true); answered() }))
+      const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onQuestion: handler }, { peerAccount })
+      server = started.server
+      const arrived: IncomingMessage[] = []
+      server.prependListener('request', (req: IncomingMessage) => { arrived.push(req) })
+      const client = new AbortController()
+      const request = fetch(`http://127.0.0.1:${started.port}${QUESTION_ROUTE}`, {
+        method: 'POST', body: JSON.stringify(HOLD), signal: client.signal,
+        headers: { 'content-type': 'application/json', 'x-harness-hook-token': readHookCredential(env.ADAPTER_DATA_DIR)! },
+      }).catch(() => 'gone')
+      await vi.waitFor(() => expect(arrived).toHaveLength(1))
+      client.abort()
+      expect(await request).toBe('gone')
+      await lookedUp
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(arrived[0].listenerCount('data')).toBe(0)
+      expect(handler).not.toHaveBeenCalled()
+    })
+
+    it('/api/hook/question leaves its signal alone once the answer is written', async () => {
+      let seen: AbortSignal | undefined
+      const handler = vi.fn(async (_body: unknown, gone: AbortSignal) => {
+        seen = gone
+        return { answers: ['SQLite'] }
+      })
+      const { base, headers } = await start({ onQuestion: handler })
+      const closed = new Promise<void>((resolve) => server!.once('request', (_req, res) => res.once('close', () => resolve())))
+      const response = await post(base, headers, JSON.stringify(HOLD))
       expect(response.status).toBe(200)
       await response.text()
       await closed

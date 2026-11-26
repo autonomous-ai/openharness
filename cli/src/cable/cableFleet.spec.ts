@@ -10,6 +10,7 @@ import { CableSession, SHOWN_ONLY_PREFIX, type CableHost, type CablePort } from 
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { DialVerdicts } from './dialPortVerdicts.js'
+import type { HeldEntry } from './heldQuestions.js'
 import { completeFlash } from '../lib/flashRecovery.js'
 import { createDarwinDialFinder, parseDarwinDialPorts, portInUse, type DialPort } from './serial.js'
 
@@ -1467,6 +1468,94 @@ describe('which dials want an app\'s whole ring', () => {
       expect(f.fleet.wantsApps()).toBe(true)
     } finally { await f.fleet.stop() }
   })
+})
+
+// Claude Code's question held for a Harness Max (heldQuestions.ts): held only while a Max is linked, let go as the last
+// one goes, and asked on a Max alone (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, § 2).
+describe('a Harness Max linked, for the questions Claude Code holds for it', () => {
+  const ENTRY: HeldEntry = {
+    id: 'held:1', holdId: 'hold-1', engine: 'claude', sessionId: 's1', openedAt: 0,
+    questions: [{ question: 'Which database for the tests?', options: [{ label: 'SQLite' }, { label: 'Postgres' }], multiSelect: false }],
+  }
+  const hello = (p: Peer, over: Record<string, unknown> = {}) =>
+    p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3, ...over })
+  const greeted = (p: Peer) => p.sent.some((m) => m.t === 'agents.end')
+  /** What a device was told of held questions: asked, closed, or a toast. */
+  const told = (p: Peer) => p.sent.filter((m) => m.t === 'question' || m.t === 'question.close' || m.t === 'toast')
+
+  it('is linked while a connected session greeted board max, and the last Max going is told once, never a Pro going', async () => {
+    const maxGone = vi.fn()
+    const f = fixture({ maxGone })
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      expect(f.fleet.maxLinked()).toBe(false)
+      hello(f.ports[0], { board: 'max' })
+      hello(f.ports[1], { board: 'pro' })
+      await vi.waitFor(() => { for (const p of f.ports) expect(greeted(p)).toBe(true) })
+      expect(f.fleet.maxLinked()).toBe(true)
+      await f.ports[1].close()
+      expect(maxGone).not.toHaveBeenCalled()
+      await f.ports[0].close()
+      expect(f.fleet.maxLinked()).toBe(false)
+      expect(maxGone).toHaveBeenCalledTimes(1)
+    } finally { await f.fleet.stop() }
+    // Nothing more to tell as the rest stop.
+    expect(maxGone).toHaveBeenCalledTimes(1)
+  })
+
+  it('a Max that greets again as another board has gone as a Max', async () => {
+    const maxGone = vi.fn()
+    const f = fixture({ maxGone })
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      hello(f.ports[0], { board: 'max' })
+      await vi.waitFor(() => expect(greeted(f.ports[0])).toBe(true))
+      expect(f.fleet.maxLinked()).toBe(true)
+      // On other firmware: a greeting with the same image is only a keepalive.
+      hello(f.ports[0], { fw: 'fixture-2', board: 'pro' })
+      await vi.waitFor(() => expect(maxGone).toHaveBeenCalledTimes(1))
+      expect(f.fleet.maxLinked()).toBe(false)
+    } finally { await f.fleet.stop() }
+  })
+
+  it('asks a held question on the Max alone and closes it there: a dial beside it hears of neither', async () => {
+    const f = fixture()
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [max, dial] = f.ports
+      hello(max, { board: 'max' })
+      hello(dial)
+      await vi.waitFor(() => { for (const p of f.ports) expect(greeted(p)).toBe(true) })
+      await f.fleet.heldQuestion('a', ENTRY)
+      await vi.waitFor(() => expect(told(max)).toEqual([expect.objectContaining({ t: 'question', agentId: 'a', id: 'held:1' })]))
+      await f.fleet.heldClose('a', 'held:1', 'gone')
+      await vi.waitFor(() => expect(told(max).map((m) => m.t)).toEqual(['question', 'question.close']))
+      expect(told(dial)).toEqual([])
+    } finally { await f.fleet.stop() }
+  })
+
+  it.each([['a Max', { board: 'max' }, 1], ['a round dial', {}, 0], ['a Pro', { board: 'pro' }, 0]])(
+    'gives an open held question to %s greeting beside the Max that holds it only if it is a Max', async (_, board, asked) => {
+      const f = fixture()
+      try {
+        f.fleet.start()
+        await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+        const [max, later] = f.ports
+        hello(max, { board: 'max' })
+        await vi.waitFor(() => expect(greeted(max)).toBe(true))
+        await f.fleet.heldQuestion('a', ENTRY)
+        await vi.waitFor(() => expect(told(max)).toHaveLength(1))
+        hello(later, board)
+        // The greeting's walk of the open questions follows its drawer.
+        await vi.waitFor(() => expect(later.sent.some((m) => m.t === 'notif.replace')).toBe(true))
+        await vi.waitFor(() => expect(told(later)).toHaveLength(asked))
+        await new Promise((r) => setTimeout(r, 10))
+        expect(told(later)).toEqual(asked ? [expect.objectContaining({ t: 'question', agentId: 'a', id: 'held:1' })] : [])
+      } finally { await f.fleet.stop() }
+    })
 })
 
 describe('a device over TCP (HARNESS_CABLE_TCP)', () => {

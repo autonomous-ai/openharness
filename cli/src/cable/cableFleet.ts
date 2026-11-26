@@ -51,6 +51,9 @@ export interface CableFleetOptions {
   connectTcp?: TcpOpenerOptions['connect']
   /** Subscribe to the OS's device arrivals; returns the unsubscribe, or undefined where the OS gives none (serial.ts watchDialArrivals). */
   arrivals?: (signal: () => void) => (() => void) | undefined
+  /** The last Harness Max linked went: unplugged, dropped, or greeting again as another board. Told once each time,
+   *  whatever else stays linked: Claude Code's questions held for a Max are then let go (heldQuestions.ts `release`). */
+  maxGone?: () => void
 }
 
 /** Faults within a minute that drop one dial; a hostile stream drops it at once. */
@@ -136,6 +139,8 @@ export class CableFleet {
   /** What the host's attach started for the first dial, which every dial attached beside it waits for too: two dials back
    *  from one hub greet a moment apart, and the second's list lacked those rows until a tick's push. */
   private attachReads: void | Promise<void> = undefined
+  /** A Harness Max was linked at the last status: its going is told once (maxLooked). */
+  private maxWas = false
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
               private readonly logs: string, private readonly Log: typeof DialLog,
@@ -161,6 +166,9 @@ export class CableFleet {
   wantsApps(): boolean { return [...this.entries.values()].some(e => e.session.wantsApps) }
   /** A connected Harness Max that says `appFilter`: its list of an app's agents is the whole ring (cableSession.ts `wholeRings`). */
   wantsWholeApps(): boolean { return [...this.entries.values()].some(e => e.session.wantsWholeApps) }
+  /** A session whose hello said board 'max' is linked: only a Max answers Claude Code's question in another app
+   *  (heldQuestions.ts), so none is held without one. */
+  maxLinked(): boolean { return [...this.entries.values()].some(e => e.session.maxLinked) }
 
   start(): void {
     if (!this.stopped) return
@@ -317,6 +325,12 @@ export class CableFleet {
       for (const open of sibling.session.owedQuestions()) (open.held
         ? entry.session.hold(open.agentId, open.id, open.questions)
         : entry.session.question(open.agentId, open.id, open.questions, open.permission)).catch(failed)
+      // A question Claude Code holds for a Max, from any Max beside this one: only a Max asks it (heldQuestion), so a
+      // dial or a Pro coming hears nothing of it, and one Max's going leaves it with the other.
+      for (const other of this.entries.values()) {
+        if (other === entry || !other.attached) continue
+        for (const held of other.session.heldOwed()) entry.session.heldQuestion(held.agentId, held.entry).catch(failed)
+      }
       // Under way still when both came back together; long landed, it holds the greeting for nothing.
       return this.attachReads
     }
@@ -498,6 +512,16 @@ export class CableFleet {
     const live = devices.filter(s => s.attached)
     const primary = live.find(s => s.updating) ?? live[0]
     this.host.onDialStatus?.({ ...(primary ?? { attached: false }), devices })
+    this.maxLooked()
+  }
+
+  /** Every status, a greeting's and a going's among them, is where a Max's link changes: the last one going is told
+   *  once. Read from the sessions, whose port is already closed as their going is published. */
+  private maxLooked(): void {
+    const linked = this.maxLinked()
+    const went = this.maxWas && !linked
+    this.maxWas = linked
+    if (went) this.options.maxGone?.()
   }
 
   /**
@@ -545,6 +569,9 @@ export class CableFleet {
   replaceNotifications(...args: Parameters<Surface['replaceNotifications']>) { return this.send('replaceNotifications', ...args) }
   agentSeen(...args: Parameters<Surface['agentSeen']>) { return this.send('agentSeen', ...args) }
   question(...args: Parameters<Surface['question']>) { return this.send('question', ...args) }
+  /** Every session is told, and each but a Max's ignores it (cableSession.ts heldQuestion, heldClose). */
+  heldQuestion(...args: Parameters<Surface['heldQuestion']>) { return this.send('heldQuestion', ...args) }
+  heldClose(...args: Parameters<Surface['heldClose']>) { return this.send('heldClose', ...args) }
   hold(...args: Parameters<Surface['hold']>) { return this.send('hold', ...args) }
   questionClose(...args: Parameters<Surface['questionClose']>) { return this.send('questionClose', ...args) }
   turnStarted(...args: Parameters<Surface['turnStarted']>) { return this.send('turnStarted', ...args) }

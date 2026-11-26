@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { createDevicesLink, DEVICES_WAIT_MS, INBOX_CALL_MS, ROUTE_TASK_WAIT_MS, type DevicesState } from './devicesLink.js'
+import { createDevicesLink, DEVICES_WAIT_MS, INBOX_CALL_MS, QUESTION_CALL_MS, ROUTE_TASK_WAIT_MS, type DevicesState } from './devicesLink.js'
 
 const STATE: DevicesState = {
   desk: ['a1'], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: ['claude'], commanders: false,
@@ -86,6 +86,16 @@ describe('what the core tells the devices', () => {
     expect(sent).toEqual([{ type: 'service_event', payload: { pollId: 'p1', kind: 'inbox.gone' } }])
   })
 
+  it('tells them a held question whose client went first, and the terminal\'s answer, as the notices question.gone and question.answered', () => {
+    const { sent, port } = link()
+    port.questionGone('h1')
+    port.questionAnswered({ engine: 'claude', sessionId: 's1' })
+    expect(sent).toEqual([
+      { type: 'service_event', payload: { holdId: 'h1', kind: 'question.gone' } },
+      { type: 'service_event', payload: { engine: 'claude', sessionId: 's1', kind: 'question.answered' } },
+    ])
+  })
+
   it('says everything again when they connect, and nothing to stop: the master stops their process', async () => {
     const { sent, devices, port } = link()
     devices.connected()
@@ -142,6 +152,22 @@ describe('what the core asks of the devices', () => {
     expect(await port.inboxPoll(poll)).toEqual({ off: true })
     call.mockResolvedValueOnce({ error: 'SERVICE_UNAVAILABLE', service: 'devices', retryable: true })
     expect(await port.inboxPoll(poll)).toEqual({ off: true })
+  })
+})
+
+describe('the held question', () => {
+  // Past the hook's own 600 s (plugins/harness-device/hooks/hooks.json): Claude Code ends the hook first, and its client
+  // going is told. A shorter wait would answer the `ask` off while the Max still showed the question.
+  it('is asked with a wait past the hook\'s 600 s, and keeps only a list of strings; anything else, or an error, is { off: true }', async () => {
+    const hold = { holdId: 'h1', engine: 'claude' as const, sessionId: 's1', questions: [{ question: 'Which database?', options: [{ label: 'SQLite' }], multiSelect: false }] }
+    const { call, port } = link({ answers: ['SQLite'] })
+    expect(QUESTION_CALL_MS).toBeGreaterThan(600_000)
+    expect(await port.questionHold(hold)).toEqual({ answers: ['SQLite'] })
+    expect(call).toHaveBeenLastCalledWith('questionHold', hold, QUESTION_CALL_MS)
+    for (const answer of [{}, { off: true }, { answers: 'SQLite' }, { answers: ['SQLite', 7] }, { answers: null }, { error: 'SERVICE_UNAVAILABLE', service: 'devices', retryable: true }]) {
+      call.mockResolvedValueOnce(answer)
+      expect(await port.questionHold(hold), JSON.stringify(answer)).toEqual({ off: true })
+    }
   })
 })
 

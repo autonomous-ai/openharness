@@ -36,7 +36,8 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
-import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
+import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech, type ReviewQuestion } from './questionInbox.js'
+import type { HeldCloseReason, HeldEntry } from './heldQuestions.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
 import { partitionTexts } from '../lib/questionController.js'
@@ -277,6 +278,22 @@ function asAsked(raw: unknown, answers: Record<string, string>): Record<string, 
   return out
 }
 
+/** The option the person's words name, case and spacing aside, else the words themselves: "sq lite" said to a question
+ *  that offers SQLite picks it (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, "What the person
+ *  sees"). */
+function namedOption(words: string, options: readonly string[]): string {
+  const bare = (text: string): string => text.replace(/\s+/g, '').toLowerCase()
+  return options.find((option) => bare(option) === bare(words)) ?? words
+}
+
+/** A reviewed answer to a question held for a Max (heldQuestions.ts `answer`) as Claude Code takes it: one per question,
+ *  in the order asked. Spoken words are the person's own, or the option they name; options tapped are their labels,
+ *  several joined by ", " as Claude Code reads a multi-select. */
+function heldAnswers(answer: ReviewedAnswer): string[] {
+  return answer.questions.map(({ key, options }) => answer.freeTextKeys?.includes(key)
+    ? namedOption(answer.answers[key] ?? '', options) : (answer.selections[key] ?? []).join(', '))
+}
+
 function clipUtf8(text: string, max: number): string {
   const flat = text.replace(/[\r\n\t]+/g, ' ')
   if (Buffer.byteLength(flat, 'utf8') <= max) return flat
@@ -489,6 +506,9 @@ export interface CableHost {
    */
   answer(agentId: string, requestId: string, answers: Record<string, string>): void
   answerReviewed?(answer: ReviewedAnswer): Promise<AnswerReceipt>
+  /** A Harness Max answered a question Claude Code holds for it (heldQuestions.ts `answer`): one answer a question, in
+   *  the order asked. False when nothing holds it open any more: answered in its app, its client gone, or let go. */
+  answerHeld?(id: string, answers: string[]): boolean
   canSpeakQuestion?(agentId: string): boolean
   /** What the dial may do with an agent of the machine list, as letters of s v f a; undefined (an older host, a
    *  window's tab, an agent it does not list) means everything, as before. */
@@ -859,6 +879,9 @@ export class CableSession {
    *  it, and lets it go once the `apps` frame counts nobody waiting there (an agent gone asks no close). No other firmware
    *  reads it. */
   private markApps = false
+  /** `hello.board === 'max'` (owner, 26 Nov): it answers Claude Code's questions in other apps, held for it
+   *  (heldQuestions.ts, `heldQuestion`). Every other board hears nothing of them, and keeps the shown-only line. */
+  private answersHeld = false
   private seq = 0
   private resyncAt = 0
   /** From a dial's greeting to its push's walk of the open questions: a question asked meanwhile waits for that walk,
@@ -885,6 +908,7 @@ export class CableSession {
     this.wholeRings = false
     this.oneStepRings = false
     this.markApps = false
+    this.answersHeld = false
     this.seq = 0
     this.resyncAt = 0
     this.playerOffset = this.playerRequest = 0
@@ -1087,6 +1111,12 @@ export class CableSession {
    * asked here, forgotten, or closed is refused, never taken for plain.
    */
   private readonly asked = new Map<string, boolean>()
+  /** Claude Code's question held for this Max, by its agent (heldQuestion), from its ask to its close. Empty on every
+   *  other board, which never asks one. Claude Code asks one question at a time in a session, so one an agent. */
+  private readonly heldAsked = new Map<string, HeldEntry>()
+  /** Each agent's held question that closed last, and the token the Max read it by: an answer to it that comes after is
+   *  told where it was answered, rather than that the question changed. The newest ASKED_KEPT agents'. */
+  private readonly heldClosed = new Map<string, { id: string; token: string }>()
 
   constructor(
     private readonly host: CableHost,
@@ -1580,6 +1610,9 @@ export class CableSession {
         this.wholeRings = str('board') === 'max'
         this.oneStepRings = str('board') === 'max'
         this.markApps = str('board') === 'max'
+        this.answersHeld = str('board') === 'max'
+        // Greeting as another board, it never answers one: what this session held for it goes with no frame.
+        if (!this.answersHeld) this.dropHeld()
         this.seq = 0
         const mac = str('mac') ?? ''
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
@@ -1962,7 +1995,7 @@ export class CableSession {
         const agentId = str('agentId'), requestId = str('requestId')
         if (!agentId || !requestId || requestId.length > 64) return
         const state = this.questionInbox.read(agentId)
-        if (state.ok && !this.host.canSpeakQuestion?.(agentId))
+        if (state.ok && !this.speaks(agentId))
           state.questions = state.questions.map(q => ({ ...q, canText: false }))
         await this.send({ t: 'question.state', agentId, requestId, ...this.whoIs(agentId), ...state })
         return
@@ -1973,12 +2006,17 @@ export class CableSession {
         const link = this.link
         // Refused before it is taken: a shown-only question taken as answered would read as sent on the dial.
         const open = this.questionInbox.read(agentId)
-        const receipt = open.ok && open.id.startsWith(SHOWN_ONLY_PREFIX)
+        // A question held for this Max goes to the hook that holds it, never to the core: its agent is not Harness's.
+        const held = this.heldOpen(agentId)
+        const receipt = this.heldEnded(agentId, token, open)
+          ? { ok: false as const, error: this.answeredIn(agentId) }
+          : open.ok && open.id.startsWith(SHOWN_ONLY_PREFIX)
           ? { ok: false as const, error: `Answer it in ${this.hostName(agentId)}.` }
           : open.ok && !this.answerable(agentId, open.id) ? { ok: false as const, error: PERMISSION_REFUSED }
           : await this.questionInbox.submit(agentId, token, msg.choices,
-            answer => this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
-              error: 'Update Harness to answer this question.' }), msg.drafts)
+            answer => held !== undefined && answer.requestId === held ? Promise.resolve(this.answerHeld(agentId, answer))
+              : this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
+                error: 'Update Harness to answer this question.' }), msg.drafts)
         if (this.link === link) await this.send({ t: 'answer.receipt', agentId, token, requestId, ...receipt })
         return
       }
@@ -1995,6 +2033,8 @@ export class CableSession {
           for (const [k, v] of Object.entries(answers as Record<string, unknown>)) {
             if (typeof v === 'string') flat[k] = v
           }
+          // A question held for this Max that has ended: nothing waits for its answer any more.
+          if (this.heldClosed.get(agentId)?.id === requestId) { await this.toast(this.answeredIn(agentId)); return }
           if (!this.answerable(agentId, requestId)) { await this.toast(PERMISSION_REFUSED); return }
           if (this.lacks(agentId, 'a')) {
             // A shown question is answered in its app for good, as the reviewed path says: no update changes that.
@@ -2006,6 +2046,18 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const asked = asAsked(this.questionInbox.asked(agentId, requestId), flat)
           if (!asked) { await this.toast('Use the terminal to answer this question.'); return }
+          if (this.heldOpen(agentId) === requestId) {
+            // One per question, in the order asked, as a reviewed answer is: a question left out is no answer to give.
+            const open = this.questionInbox.read(agentId)
+            const words = open.ok ? open.questions.map(({ key, options }) =>
+              asked[key] === undefined ? undefined : namedOption(asked[key], options)) : []
+            if (words.length === 0 || words.some((word) => word === undefined)) {
+              await this.toast('Use the terminal to answer this question.')
+              return
+            }
+            if (this.host.answerHeld?.(requestId, words as string[]) !== true) await this.toast(this.answeredIn(agentId))
+            return
+          }
           this.host.answer(agentId, requestId, asked)
         }
         return
@@ -2046,7 +2098,7 @@ export class CableSession {
           const pin = agentId && token && Number.isInteger(index) &&
             !formVoice && !carryVoice && !draftVoice && !searchVoice && !('cmd' in msg) && !('selectionId' in msg)
             ? { agentId, token, index: index as number } : undefined
-          question = { pin: pin && this.host.canSpeakQuestion?.(pin.agentId) &&
+          question = { pin: pin && this.speaks(pin.agentId) &&
             this.questionInbox.canSpeak(pin) ? pin : undefined }
         }
         let form: { command?: FormCommand; pin: Promise<FormResult> } | undefined
@@ -2626,7 +2678,7 @@ export class CableSession {
       await reply({ t: 'voice.error', message: 'That draft changed. Review it again.' }); return
     }
     if (turn?.question && (!turn.question.pin || !this.questionInbox.canSpeak(turn.question.pin) ||
-        !this.host.canSpeakQuestion?.(turn.question.pin.agentId))) {
+        !this.speaks(turn.question.pin.agentId))) {
       await reply({ t: 'voice.error', message: 'This question changed. Open it again.' })
       return
     }
@@ -2729,7 +2781,7 @@ export class CableSession {
     }
     if (turn.question) {
       const pin = turn.question.pin!
-      const draft = this.host.canSpeakQuestion?.(pin.agentId) ? this.questionInbox.draft(pin, transcript)
+      const draft = this.speaks(pin.agentId) ? this.questionInbox.draft(pin, transcript)
         : { ok: false as const, error: 'Use the terminal to answer this question.' }
       if (!draft.ok) { await reply({ t: 'voice.error', message: draft.error }); return }
       await reply({ t: 'voice.question', agentId: pin.agentId, token: pin.token,
@@ -3050,7 +3102,9 @@ export class CableSession {
   private async syncAgentsNow(force: boolean, ring = true): Promise<void> {
     // Not even read: on a dial that says appFilter, a read without the app's rows turns the shown app away from it.
     if (this.attachReading) return
-    const { agents: full, tab, total, view, apps } = await this.agentSnapshot()
+    const snapshot = await this.agentSnapshot()
+    const { tab, total, view, apps } = snapshot
+    const full = this.heldCaps(snapshot.agents)
     // A read under way as the dial greeted lacks the rows the greeting waits for.
     if (this.attachReading) return
     // A ring that, with the tiles the dial holds, is more than RING_PLACES goes in two steps. The firmware adds a list's
@@ -3352,7 +3406,8 @@ export class CableSession {
    *  id of 48 B or more and gets half an emoji as '?', no agent's id, and a control character, six bytes of JSON, is
    *  left out here. */
   private owed(agentId: string, id: string): boolean {
-    return dialKeepsId(agentId) && (id.startsWith(SHOWN_ONLY_PREFIX) || this.liveTurns.get(agentId) === 'question')
+    return dialKeepsId(agentId) && (id.startsWith(SHOWN_ONLY_PREFIX) || this.liveTurns.get(agentId) === 'question'
+      || this.heldAsked.get(agentId)?.id === id)
   }
 
   /**
@@ -3711,7 +3766,9 @@ export class CableSession {
     const who = this.whoIs(agentId)
     // The card carries the answer; the host is asked only when it did not, and not for long.
     const full = this.fullField(this.longRecap ? fullText ?? await this.storedFullText(agentId, text) : undefined)
-    await this.send(this.withinCap({ t: 'summary', agentId, ...who, recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
+    // A Max is told the agent's page as well (appMark): a turn of another app's agent ends off its bar's row, and the
+    // frame is all it has to file the Inbox card and show the done note by. Any other board's frame is as it was.
+    await this.send(this.withinCap({ t: 'summary', agentId, ...who, ...this.appMark(agentId), recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
   }
 
   /**
@@ -3800,7 +3857,7 @@ export class CableSession {
     const carried = new Set(listed.filter((row) => row.question).map((row) => row.agentId))
     // Owed is this dial's own rule here (dialKeeps); owedQuestions stays the same for any kind of dial beside it.
     const open = this.greeting ? []
-      : this.owedQuestions().filter(({ agentId, id }) => !carried.has(agentId) && this.dialKeeps(agentId, id))
+      : this.owedHere().filter(({ agentId, id }) => !carried.has(agentId) && this.dialKeeps(agentId, id))
     const back = new Set(open.map(({ agentId }) => agentId))
     const rest = listed.filter((row) => !back.has(row.agentId))
     // Questions before news within the eight: a question cut for a news row was asked again, a beep, at every change.
@@ -3858,6 +3915,9 @@ export class CableSession {
   async question(agentId: string, id: string, questions: unknown, permission = false): Promise<void> {
     // Nobody could close it: it would stay on the dial for good.
     if (!agentId || !id) return
+    // The line every dial is shown while that agent waits (services/devices.ts showWaits) says "answer it in its app" of
+    // the question this Max answers itself: it must not take that question's place. Its close names an id never asked.
+    if (id.startsWith(SHOWN_ONLY_PREFIX) && this.heldAsked.has(agentId)) return
     // The newest ask under an id is what is on screen: it moves to the end, and the oldest beyond the bound goes.
     const key = `${agentId}\0${id}`
     this.asked.delete(key)
@@ -3877,13 +3937,117 @@ export class CableSession {
   async hold(agentId: string, id: string, questions: unknown): Promise<void> {
     this.questionInbox.set(agentId, id, questions, true)
   }
+
+  /**
+   * Claude Code's AskUserQuestion in another app, held for this Max to answer (heldQuestions.ts), asked as a Harness
+   * agent's reviewed question is: the small entry rings it with its page (appMark), `question.read` gives every option,
+   * and the person taps one or says the answer (canText, as `speaks` allows it). Its keys are this side's own (`h0`,
+   * `h1`, …): the answer goes back one per question in the order asked, never by key (answerHeld). Never a permission
+   * prompt: the hook holds only questions. Every board but a Max hears nothing of it, and keeps the line showWaits asks.
+   */
+  async heldQuestion(agentId: string, entry: HeldEntry): Promise<void> {
+    if (!this.answersHeld || !agentId) return
+    const questions: ReviewQuestion[] = entry.questions.map((question, i) => ({ key: `h${i}`, q: question.question,
+      options: question.options.map((option) => option.label), multi: question.multiSelect, canText: true }))
+    this.heldAsked.set(agentId, entry)
+    // Its row answers before it rings: an agent on the row the Max shows draws the question by its caps. Not mid-greeting,
+    // whose own push follows; and one closed while the ring went is not asked.
+    if (!this.greeting) await this.ringNow()
+    if (this.heldAsked.get(agentId) !== entry) return
+    await this.question(agentId, entry.id, questions)
+  }
+
+  /**
+   * The held question no longer waits (heldQuestions.ts HeldCloseReason): it closes on the Max as any question does, and
+   * its row answers no more. Answered in its app first, the Max is told so by a toast naming the agent and that app; its
+   * client gone, its 600 s run out, the Max let go or a newer question in its place say nothing, and the Max's own answer
+   * had its receipt. A session that never asked it hears nothing.
+   */
+  async heldClose(agentId: string, id: string, reason: HeldCloseReason): Promise<void> {
+    if (this.heldAsked.get(agentId)?.id !== id) return
+    this.heldAsked.delete(agentId)
+    const open = this.questionInbox.read(agentId)
+    this.heldClosed.delete(agentId)
+    this.heldClosed.set(agentId, { id, token: open.ok && open.id === id ? open.token : '' })
+    if (this.heldClosed.size > ASKED_KEPT) this.heldClosed.delete(this.heldClosed.keys().next().value!)
+    await this.questionClose(agentId, id)
+    if (reason === 'answeredInApp') await this.toast(`${this.whoIs(agentId).name || 'An agent'} was answered in ${this.hostName(agentId)}`)
+    // Unplugged, the Max is sent its whole ring as it greets again.
+    if (this.isConnected) await this.ringNow()
+  }
+
+  /** The questions this Max holds for Claude Code, for a Max plugged in beside it (cableFleet.ts), which nothing else
+   *  asks. None on any other board. */
+  heldOwed(): Array<{ agentId: string; entry: HeldEntry }> {
+    return [...this.heldAsked].map(([agentId, entry]) => ({ agentId, entry }))
+  }
+
+  /** A Harness Max is linked on this session: a question for another app may be held for it (heldQuestions.ts). */
+  get maxLinked(): boolean {
+    return this.answersHeld && this.isConnected
+  }
+
+  /** Forgets each held question with no frame: the device greeted as another board, which never answers one, and its
+   *  hold is let go once no Max is linked (cableFleet.ts maxGone). */
+  private dropHeld(): void {
+    for (const [agentId, { id }] of this.heldAsked) {
+      this.asked.delete(`${agentId}\0${id}`)
+      if (this.questionInbox.close(agentId, id) && this.liveTurns.get(agentId) === 'question') this.liveTurns.set(agentId, 'working')
+    }
+    this.heldAsked.clear()
+  }
+
+  /** The id of the question held for this Max that agent's open question is, if it is one. */
+  private heldOpen(agentId: string): string | undefined {
+    const id = this.heldAsked.get(agentId)?.id
+    const open = this.questionInbox.read(agentId)
+    return id !== undefined && open.ok && open.id === id ? id : undefined
+  }
+
+  /** Whether `token` names that agent's held question that has closed, and not the question open now. */
+  private heldEnded(agentId: string, token: string, open: ReturnType<QuestionInbox['read']>): boolean {
+    return this.heldClosed.get(agentId)?.token === token && !(open.ok && open.token === token)
+  }
+
+  /** The Max's reviewed answer, to the hook that holds the question: ok once it took it, else answered where it was. */
+  private answerHeld(agentId: string, answer: ReviewedAnswer): AnswerReceipt {
+    return this.host.answerHeld?.(answer.requestId, heldAnswers(answer)) === true ? { ok: true } : { ok: false, error: this.answeredIn(agentId) }
+  }
+
+  /** The refusal of an answer to a held question nothing waits for: it was answered, or ended, in its app. */
+  private answeredIn(agentId: string): string {
+    return `Answered in ${this.hostName(agentId)}.`
+  }
+
+  /** Whether the person may speak an answer to that agent's open question: a question held for this Max always (its words
+   *  go as Claude Code's free text), any other as the host says. */
+  private speaks(agentId: string): boolean {
+    return this.heldOpen(agentId) !== undefined || this.host.canSpeakQuestion?.(agentId) === true
+  }
+
+  /** The ring as this dial is told it: an agent whose question is held for this Max answers (`a`) while it is held, on
+   *  this Max alone, as the host's caps know nothing of the hold. No caps already reads as everything. */
+  private heldCaps(agents: CableAgent[]): CableAgent[] {
+    if (this.heldAsked.size === 0) return agents
+    return agents.map((agent) => this.heldAsked.has(agent.id) && agent.caps !== undefined && !agent.caps.includes('a')
+      ? { ...agent, caps: `${agent.caps}a` } : agent)
+  }
+
+  /** The ring at once, if it changed: a held question opening or closing changes its agent's caps. Let through rather
+   *  than forced, as viewChanged's push is, so a ring that did not change is not sent again. */
+  private ringNow(): Promise<void> {
+    return this.queued(() => {
+      this.agentsPushedAt = -Infinity
+      return this.syncAgentsNow(false)
+    })
+  }
   /** `permission: true` on a Max's `question` for a prompt the core marked, so it can draw approve/deny; a plain
    *  question carries no key, and neither does any other board's (markPermissions). */
   private permissionMark(agentId: string, id: string): { permission?: true } {
     return this.markPermissions && this.asked.get(`${agentId}\0${id}`) === true ? { permission: true } : {}
   }
-  /** `app` on a Max's `question`: the page its agent is on (cableHost.ts appOf), as the `apps` frame's rows name it; none
-   *  when the host does not know it, and none on any other board's (markApps). */
+  /** `app` on a Max's `question` and `summary`: the page its agent is on (cableHost.ts appOf), as the `apps` frame's rows
+   *  name it; none when the host does not know it, and none on any other board's (markApps). */
   private appMark(agentId: string): { app?: string } {
     const app = this.markApps ? this.host.appOf?.(agentId, this.asItself) : undefined
     return app ? { app } : {}
@@ -3891,6 +4055,11 @@ export class CableSession {
   /** What this dial would be asked again had it lost its questions, by the same rule: for a dial plugged in beside this
    *  one, which nothing else asks. */
   owedQuestions(): Array<ReturnType<QuestionInbox['open']>[number] & { permission?: true }> {
+    // A held question is a Max's alone: a dial beside this one is given it as one (heldOwed), or not at all.
+    return this.owedHere().filter(({ agentId, id }) => this.heldAsked.get(agentId)?.id !== id)
+  }
+  /** What this dial would be asked again had it lost its questions, its held ones among them: its own drawer's rule. */
+  private owedHere(): Array<ReturnType<QuestionInbox['open']>[number] & { permission?: true }> {
     // Marked a permission prompt unless known as a plain question: a dial that answers none must not take one for plain.
     return this.questionInbox.open().filter(({ agentId, id }) => this.owed(agentId, id))
       .map((open) => this.asked.get(`${open.agentId}\0${open.id}`) === false ? open : { ...open, permission: true as const })
@@ -4101,6 +4270,8 @@ export class CableSession {
   /** The agent's host says the dial may not do this with it. A host that says nothing (an older one, a window's tab)
    *  allows it. */
   private lacks(agentId: string, cap: 'v' | 'f' | 'a'): boolean {
+    // Its question held for this Max is answered here, whatever its host says of the agent (heldCaps).
+    if (cap === 'a' && this.heldAsked.has(agentId)) return false
     const caps = this.host.capsOf?.(agentId, this.asItself)
     return caps !== undefined && !caps.includes(cap)
   }
