@@ -3112,6 +3112,25 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
         expect(calls('question')).toHaveLength(told.asked)
       })
 
+      // A Harness Max in the apps view does not hold the window's tab (heldOnTab): another app's agent that waits, or whose
+      // turn ends, reaches it, as its done note and Inbox card need
+      // (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, § 2, "The Harness-window gate").
+      it('with a Harness Max in the apps view, an outside agent\'s wait and its finished turn still reach the Max', async () => {
+        readers.answer.mockResolvedValue('All 12 tests pass.')
+        const { port } = await windowed('ghostty')
+        ;(seen.cable as unknown as { whole: boolean }).whole = true
+        seen.host.watching!(true)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(host().holdsTab()).toBe(false)
+        waits(port)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(calls('question')).toEqual([[G1, expect.stringMatching(/^shown:/), [{ key: 'prompt', q: WAITS, options: ['In Ghostty'] }]]])
+        inApp(port, 'g-1', 'ghostty', 'turn-stop')
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(calls('turnDone')).toContainEqual([G1])
+        expect(calls('summary')).toEqual([[G1, 'All 12 tests pass.', 'All 12 tests pass.', 'alert', 'All 12 tests pass.', false]])
+      })
+
       it('turning to an app\'s ring asks what waits and tells each agent mid-turn; turning back closes its question', async () => {
         const { port } = await windowed()
         waits(port)
