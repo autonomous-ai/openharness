@@ -54,7 +54,7 @@ import type { DeviceHookPort } from './deviceHookCalls.js'
 import { FAIL, later, readFallback, ServiceUnavailableError, type PortFallbacks } from './serviceHost.js'
 
 /** The mod's poll, as the core hands it to the devices: a service reads these types here alone. */
-export type { DeviceHookPort, InboxAnswer, InboxPoll } from './deviceHookCalls.js'
+export type { DeviceHookPort, HeldQuestion, InboxAnswer, InboxPoll, QuestionHold, QuestionHoldAnswer } from './deviceHookCalls.js'
 /** What a service guards its own parts with, as the core guards a service (core/serviceHost.ts): the
  *  devices keep a dial failing from costing ⌘K its routing (services/devices.ts). */
 export { FAIL, later, readFallback, ServiceUnavailableError, type PortFallbacks }

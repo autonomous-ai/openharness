@@ -13,6 +13,39 @@ export interface InboxPoll {
 /** `off`: the devices could not hold the poll. */
 export type InboxAnswer = { text?: string; off?: true }
 
+/**
+ * One question of a Claude Code AskUserQuestion that a linked Harness Max may answer, as the plugin's hook client
+ * `harness device claude ask` posts it (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md). Only
+ * questions: a permission prompt is never held.
+ */
+export interface HeldQuestion {
+  question: string
+  header?: string
+  options: { label: string; description?: string }[]
+  multiSelect: boolean
+}
+
+/** A held `ask`, forwarded to the devices: open until they answer, its client goes, or the devices let it go. */
+export interface QuestionHold {
+  /** Made by the core, as a poll's id. */
+  holdId: string
+  engine: 'claude'
+  sessionId: string
+  cwd?: string
+  questions: HeldQuestion[]
+}
+
+/** `off`: nothing to print, the terminal's dialog alone (no Max, released, replaced, timed out). `answers`: one per
+ *  question, in the order asked: an option's label, the person's own words, or labels joined by ", ". */
+export type QuestionHoldAnswer = { off: true } | { answers: string[] }
+
+/** The bounds of a held question, each a count of UTF-16 code units (`.length`), checked by the core and by the client
+ *  that posts it (which cuts to them); a body past them is refused whole. */
+export const HELD_QUESTION_BOUNDS = {
+  questions: 4, options: 4, question: 1024, header: 64, label: 200, description: 400, answer: 2000, sessionId: 128,
+  cwd: 1024, bodyBytes: 16 * 1024,
+} as const
+
 export interface DeviceHookPort {
   inboxPoll(poll: InboxPoll): Promise<InboxAnswer>
   inboxGone(pollId: string): void
