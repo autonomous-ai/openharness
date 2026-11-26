@@ -32,6 +32,7 @@ import { isLoopbackRequest, loopbackHosts } from './lib/loopbackRequest.js'
 import { isTrustedLocal, listenLocalSocket, type LocalSocketServer } from './lib/localSocket.js'
 import { PTY_HOST_INSTANCE, PTY_HOST_PANE } from './lib/ptyHost/instance.js'
 import type { HttpAnswer } from './core/api.js'
+import { HELD_QUESTION_BOUNDS } from './core/deviceHookCalls.js'
 import type { DoorRequest } from './core/serviceRoutes.js'
 
 /**
@@ -73,6 +74,9 @@ export interface HookServerHandlers {
   /** The mod's held poll for a spoken prompt (core/deviceHookCalls.ts). `gone` aborts when the client goes before its
    *  answer. */
   onInbox?: (body: unknown, gone: AbortSignal) => Promise<'invalid' | 'off' | { text?: string }>
+  /** The plugin's held AskUserQuestion, or the person's answer to it in the terminal (core/deviceHookCalls.ts). `gone`
+   *  aborts when the client goes before its answer, as the poll's. */
+  onQuestion?: (body: unknown, gone: AbortSignal) => Promise<'invalid' | 'off' | { ok: true } | { answers: string[] }>
   /** A route a service answers, once the door let its request in (core/serviceRoutes.ts): its answer, or null when no
    *  service answers `path`. */
   onServiceRoute?: (path: string, request: DoorRequest, localOk: boolean, socket: boolean) => Promise<HttpAnswer> | null
@@ -1123,6 +1127,28 @@ export function startHookServer(
         if (answer === 'invalid') { json(400, { error: 'invalid inbox body' }); return }
         // No device is not an empty hold: the mod asks again in 60 s, not at once.
         if (answer === 'off') { json(503, { error: 'NO_DEVICE' }); return }
+        json(200, answer)
+        return
+      }
+
+      // The plugin's `harness device claude ask`, held while a Max may answer the question, and its `answered`
+      // (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md). Held as the poll is above.
+      if (req.method === 'POST' && url === '/api/hook/question') {
+        if (!hookOk) { json(401, { error: 'UNAUTHORIZED' }); return }
+        // Before the body is read: an `ask` that Esc killed holds no question the Max should still show.
+        const gone = new AbortController()
+        res.once('close', () => { if (!res.writableEnded) gone.abort() })
+        if (req.socket.destroyed) return
+        let body: unknown
+        // 16 KB: four questions of four options, each cut to its bound by the client.
+        try { body = JSON.parse(await readBody(req, HELD_QUESTION_BOUNDS.bodyBytes)) as unknown } catch { json(400, { error: 'bad json' }); return }
+        const answer = handlers.onQuestion ? await handlers.onQuestion(body, gone.signal) : 'off'
+        // Gone: its dialog closed, so an answer now would decide nothing, and the late one is dropped unsaid.
+        if (gone.signal.aborted) return
+        if (answer === 'invalid') { json(400, { error: 'invalid question body' }); return }
+        // No Max, released, replaced or timed out: no body, and the `ask` prints nothing, so the terminal's dialog is all
+        // there is, as on a computer with no Max. Not the poll's 503: nothing asks again.
+        if (answer === 'off') { res.writeHead(204); res.end(); return }
         json(200, answer)
         return
       }

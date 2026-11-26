@@ -554,6 +554,10 @@ describe('the core API services stand on', () => {
     // Off is no device, which the mod asks again a minute later, never an empty hold it would follow at once.
     expect(readFallback(DEVICES_FALLBACKS.inboxPoll)).toEqual({ deferred: true, value: { off: true } })
     expect(DEVICES_FALLBACKS.inboxGone).toBeUndefined()
+    // A held question, as with no Max: off, the terminal's dialog alone.
+    expect(readFallback(DEVICES_FALLBACKS.questionHold)).toEqual({ deferred: true, value: { off: true } })
+    expect(DEVICES_FALLBACKS.questionGone).toBeUndefined()
+    expect(DEVICES_FALLBACKS.questionAnswered).toBeUndefined()
     // The dial only shows a waiting prompt: the devices are asked no approval.
     expect(Object.keys(DEVICES_FALLBACKS).filter((member) => /approval/i.test(member))).toEqual([])
   })

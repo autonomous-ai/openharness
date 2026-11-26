@@ -3492,6 +3492,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The mod's poll, as the core checked and bounded it (core/deviceHookCalls.ts).
     inboxPoll: async (poll) => (inboxCalls ? inboxCalls.inboxPoll(poll) : { off: true }),
     inboxGone: (pollId) => inboxCalls?.inboxGone(pollId),
+    // A held question (core/deviceHookCalls.ts): off, as with no Max, until the held questions' store answers it
+    // (plan 2026-11-26, task 4).
+    questionHold: async () => ({ off: true }),
+    questionGone: () => {},
+    questionAnswered: () => {},
     // The serial ports first: a port left held makes esptool fail in a way that reads like dead hardware.
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
