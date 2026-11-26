@@ -66,14 +66,14 @@ beforeEach(() => {
   pluginOn(true)
 })
 
-/** A daemon on its socket in [dataDir] that records each body and answers 200. */
-async function daemonAt(dataDir: string): Promise<string[]> {
+/** A daemon on its socket in [dataDir] that records each body and answers [status] with [answer], 200 '{}' by default. */
+async function daemonAt(dataDir: string, status = 200, answer = '{}'): Promise<string[]> {
   const bodies: string[] = []
   const server = createServer((req, res) => {
     let body = ''
     req.setEncoding('utf8')
     req.on('data', (chunk: string) => { body += chunk })
-    req.on('end', () => { bodies.push(body); res.writeHead(200).end('{}') })
+    req.on('end', () => { bodies.push(body); res.writeHead(status).end(answer) })
   })
   server.on('connection', (socket) => { socket.on('error', () => {}) })
   cleanup.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()) }))
@@ -314,6 +314,89 @@ describe('harness device claude', () => {
     expect(await device(['claude', 'asked'], { stdin })).toEqual({ code: 0, out: [], err: [] })
   })
 
+  const QUESTIONS = [{
+    question: 'Which database for the tests?', header: 'Database', multiSelect: false,
+    options: [{ label: 'SQLite', description: 'Fast, in memory' }, { label: 'Postgres' }],
+  }]
+  /** Claude Code's PermissionRequest hook input for AskUserQuestion in session [session]. */
+  const askInput = (session = 'sess-1') => chunks(JSON.stringify({
+    session_id: session, cwd: '/repo', hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: { questions: QUESTIONS },
+  }))
+  /** Claude Code's PostToolUse hook input once that question was answered. */
+  const answeredInput = (session = 'sess-1') => chunks(JSON.stringify({
+    session_id: session, cwd: '/repo', hook_event_name: 'PostToolUse', tool_name: 'AskUserQuestion',
+    tool_input: { questions: QUESTIONS, answers: { 'Which database for the tests?': 'SQLite' } },
+  }))
+  const ALLOW_SQLITE = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow',
+    updatedInput: { questions: QUESTIONS, answers: { 'Which database for the tests?': 'SQLite' } } } } })
+
+  // The one decision `ask` prints is the person's answer on the bar, one line Claude Code reads; nothing else, ever.
+  it('ask holds the question over the socket and prints the decision for the answer on the bar', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir, 200, '{"answers":["SQLite"]}')
+    expect(await device(['claude', 'ask'], { dataDir, stdin: askInput(), claude: () => { throw new Error('ask never looks for claude') } }))
+      .toEqual({ code: 0, out: [ALLOW_SQLITE], err: [] })
+    expect(bodies.map((body) => JSON.parse(body))).toEqual([{ engine: 'claude', sessionId: 'sess-1', cwd: '/repo', questions: QUESTIONS }])
+  })
+
+  it('ask prints nothing and exits 0 when the daemon answers 204, and with no daemon', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir, 204, '')
+    expect(await device(['claude', 'ask'], { dataDir, stdin: askInput() })).toEqual({ code: 0, out: [], err: [] })
+    expect(bodies).toHaveLength(1)
+    expect(await device(['claude', 'ask'], { stdin: askInput() })).toEqual({ code: 0, out: [], err: [] })
+  })
+
+  it('ask for any tool but AskUserQuestion holds nothing and prints nothing, even from a daemon that would answer', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir, 200, '{"answers":["SQLite"]}')
+    const stdin = chunks(JSON.stringify({ session_id: 'sess-1', hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'npm test' } }))
+    expect(await device(['claude', 'ask'], { dataDir, stdin })).toEqual({ code: 0, out: [], err: [] })
+    expect(bodies).toEqual([])
+  })
+
+  // As `asked`: a session started before disable keeps the plugin's hooks, which read the plugin is off.
+  it('ask after disable holds nothing and prints nothing, and after enable holds again', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir, 200, '{"answers":["SQLite"]}')
+    pluginOn(false)
+    expect(await device(['claude', 'ask'], { dataDir, stdin: askInput('sess-off') })).toEqual({ code: 0, out: [], err: [] })
+    pluginOn(true)
+    expect(await device(['claude', 'ask'], { dataDir, stdin: askInput('sess-on') })).toEqual({ code: 0, out: [ALLOW_SQLITE], err: [] })
+    expect(bodies.map((body) => JSON.parse(body).sessionId)).toEqual(['sess-on'])
+  })
+
+  it('ask on Windows holds nothing and prints nothing this round: the terminal\'s dialog alone', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir, 200, '{"answers":["SQLite"]}')
+    expect(await device(['claude', 'ask'], { dataDir, stdin: askInput(), platform: 'win32' })).toEqual({ code: 0, out: [], err: [] })
+    expect(bodies).toEqual([])
+  })
+
+  // It writes and goes: what the daemon answers is never read, so it can decide nothing.
+  it('answered tells the daemon, prints nothing and exits 0 even when the daemon answers allow', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir, 200, ALLOW_SQLITE)
+    expect(await device(['claude', 'answered'], { dataDir, stdin: answeredInput(), claude: () => { throw new Error('answered never looks for claude') } }))
+      .toEqual({ code: 0, out: [], err: [] })
+    await vi.waitFor(() => expect(bodies.map((body) => JSON.parse(body))).toEqual([{ engine: 'claude', sessionId: 'sess-1', answered: true }]))
+  })
+
+  it('answered after disable tells the daemon nothing, and after enable tells it again', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir)
+    pluginOn(false)
+    expect(await device(['claude', 'answered'], { dataDir, stdin: answeredInput('sess-off') })).toEqual({ code: 0, out: [], err: [] })
+    pluginOn(true)
+    expect(await device(['claude', 'answered'], { dataDir, stdin: answeredInput('sess-on') })).toEqual({ code: 0, out: [], err: [] })
+    await vi.waitFor(() => expect(bodies).toHaveLength(1))
+    expect(JSON.parse(bodies[0]).sessionId).toBe('sess-on')
+  })
+
+  it('answered with no daemon prints nothing and exits 0', async () => {
+    expect(await device(['claude', 'answered'], { stdin: answeredInput() })).toEqual({ code: 0, out: [], err: [] })
+  })
+
   it('approve is gone: the usage, and exit 1', async () => {
     const stdin = chunks(JSON.stringify({ session_id: 'sess-1', tool_name: 'Bash', tool_input: { command: 'npm test' } }))
     expect(await device(['claude', 'approve'], { stdin })).toEqual({ code: 1, out: [], err: [DEVICE_USAGE] })
@@ -325,11 +408,11 @@ describe('harness device claude', () => {
     }
   })
 
-  it('DEVICE_USAGE names status, enable and disable for Claude Code and Codex, and neither asked nor link, and claims no answering', () => {
+  it('DEVICE_USAGE names status, enable and disable for Claude Code and Codex, and neither asked, ask, answered nor link, and claims no answering', () => {
     for (const engine of ['claude', 'codex']) {
       for (const word of ['status', 'enable', 'disable']) expect(DEVICE_USAGE).toContain(`harness device ${engine} ${word}`)
     }
-    expect(DEVICE_USAGE).not.toMatch(/asked|approve|link|answers/)
+    expect(DEVICE_USAGE).not.toMatch(/asked|approve|link|answers|answered|claude ask\b/)
   })
 
   it('the usage says a dial sets the agents, VS Code, Cursor and Orca up, and that disable is a removal Harness leaves alone', () => {

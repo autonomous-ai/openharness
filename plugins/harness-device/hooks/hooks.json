@@ -12,6 +12,30 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; exec \"${CLAUDE_PLUGIN_ROOT}/hooks/ask\"\n#> > $null; $PSModuleAutoLoadingPreference = 'None'; $null = [Console]::In.ReadToEnd(); exit 0",
+            "onFailure": "continue",
+            "timeout": 600
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo `# <#` >/dev/null; exec \"${CLAUDE_PLUGIN_ROOT}/hooks/answered\"\n#> > $null; $PSModuleAutoLoadingPreference = 'None'; $null = [Console]::In.ReadToEnd(); exit 0",
+            "onFailure": "continue",
+            "timeout": 5
+          }
+        ]
       }
     ]
   }
