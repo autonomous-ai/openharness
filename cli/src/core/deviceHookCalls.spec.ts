@@ -1,15 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createDeviceHookCalls, parseInboxPoll, type DeviceHookPort, type InboxAnswer, type InboxPoll } from './deviceHookCalls.js'
+import {
+  createDeviceHookCalls, HELD_QUESTION_BOUNDS, parseInboxPoll, parseQuestionCall, type DeviceHookPort, type HeldQuestion, type InboxAnswer,
+  type InboxPoll, type QuestionHold, type QuestionHoldAnswer,
+} from './deviceHookCalls.js'
 
 /** A devices port whose answers the test gives, one pending call per request. */
 function fakeDevices() {
   const polls: Array<{ poll: InboxPoll; resolve(a: InboxAnswer): void; reject(e: Error): void }> = []
+  const holds: Array<{ hold: QuestionHold; resolve(a: QuestionHoldAnswer): void; reject(e: Error): void }> = []
   const port: DeviceHookPort = {
     inboxPoll: vi.fn((poll: InboxPoll) =>
       new Promise<InboxAnswer>((resolve, reject) => { polls.push({ poll, resolve, reject }) })),
     inboxGone: vi.fn(),
+    questionHold: vi.fn((hold: QuestionHold) =>
+      new Promise<QuestionHoldAnswer>((resolve, reject) => { holds.push({ hold, resolve, reject }) })),
+    questionGone: vi.fn(),
+    questionAnswered: vi.fn(),
   }
-  return { port, polls }
+  return { port, polls, holds }
 }
 
 function setup() {
@@ -23,6 +31,24 @@ const live = () => new AbortController().signal
 /** Lets every settled promise run its callbacks, with no timer. */
 const flush = () => new Promise((resolve) => setImmediate(resolve))
 
+/** One question as Claude Code's AskUserQuestion asks it (checked by hand on 26 Nov, the design's "Checked first"). */
+const QUESTION: HeldQuestion = {
+  question: 'Which database for the tests?', header: 'Database',
+  options: [{ label: 'SQLite', description: 'One file, no server' }, { label: 'Postgres' }], multiSelect: false,
+}
+/** A held `ask` as the plugin's client posts it. */
+const hold = (over: Record<string, unknown> = {}) => ({ engine: 'claude', sessionId: 's1', cwd: '/work/api', questions: [QUESTION], ...over })
+const answered = (over: Record<string, unknown> = {}) => ({ engine: 'claude', sessionId: 's1', answered: true, ...over })
+/** Every string of a held question at its bound, in units of UTF-16 as the bounds count them. */
+const at = (max: number) => 'q'.repeat(max)
+const FULL: HeldQuestion[] = Array.from({ length: HELD_QUESTION_BOUNDS.questions }, (_q, i) => ({
+  question: `${i}${at(HELD_QUESTION_BOUNDS.question - 1)}`, header: at(HELD_QUESTION_BOUNDS.header),
+  options: Array.from({ length: HELD_QUESTION_BOUNDS.options }, (_o, j) => ({
+    label: `${j}${at(HELD_QUESTION_BOUNDS.label - 1)}`, description: at(HELD_QUESTION_BOUNDS.description),
+  })),
+  multiSelect: i % 2 === 1,
+}))
+
 describe('parseInboxPoll', () => {
   it('parses a poll, and keeps only its session', () => {
     expect(parseInboxPoll({ sessionId: 's1', text: 'x' })).toEqual({ sessionId: 's1' })
@@ -31,10 +57,12 @@ describe('parseInboxPoll', () => {
 
 // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): the core holds no approval for it.
 describe('createDeviceHookCalls: no approvals', () => {
-  it('has the inbox alone, and holds no approval', () => {
+  // A held question is the one answer path (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md), and it
+  // is AskUserQuestion's alone: the client posts nothing else, and the parse takes no tool or command.
+  it('has the inbox and the held question alone, and holds no approval', () => {
     const { calls } = setup()
-    expect(Object.keys(calls).sort()).toEqual(['onInbox', 'open'])
-    expect(calls.open()).toStrictEqual({ polls: 0 })
+    expect(Object.keys(calls).sort()).toEqual(['onInbox', 'onQuestion', 'open'])
+    expect(calls.open()).toStrictEqual({ polls: 0, holds: 0 })
   })
 })
 
@@ -132,7 +160,7 @@ describe('createDeviceHookCalls: inbox', () => {
     polls[1].reject(new Error('devices gone'))
     expect(await off).toBe('off')
     expect(await failed).toBe('off')
-    expect(calls.open()).toEqual({ polls: 0 })
+    expect(calls.open()).toEqual({ polls: 0, holds: 0 })
   })
 
   it('a text over 20,000 characters or not a string is {}', async () => {
@@ -141,6 +169,230 @@ describe('createDeviceHookCalls: inbox', () => {
     const answers = texts.map((_text, i) => calls.onInbox({ sessionId: `s${i}` }, live()))
     texts.forEach((text, i) => polls[i].resolve({ text } as InboxAnswer))
     expect(await Promise.all(answers)).toEqual([{}, {}, {}, {}, { text: 'x'.repeat(20_000) }, { text: 'x'.repeat(10_000) }])
+  })
+})
+
+describe('parseQuestionCall', () => {
+  it('parses a hold, keeping only the fields it knows, at every depth', () => {
+    const body = {
+      ...hold(), transcriptPath: '/t/s1.jsonl', tool_name: 'Bash',
+      questions: [{ ...QUESTION, extra: 1, options: [{ label: 'SQLite', description: 'One file, no server', preview: 'x' }, { label: 'Postgres', x: 2 }] }],
+    }
+    expect(parseQuestionCall(body)).toStrictEqual({ kind: 'hold', engine: 'claude', sessionId: 's1', cwd: '/work/api', questions: [QUESTION] })
+    // No cwd, no header, no description: each is optional, and absent stays absent.
+    const bare = { question: 'Go on?', options: [{ label: 'Yes' }], multiSelect: true }
+    expect(parseQuestionCall({ engine: 'claude', sessionId: 's1', questions: [bare] }))
+      .toStrictEqual({ kind: 'hold', engine: 'claude', sessionId: 's1', questions: [bare] })
+  })
+
+  it('parses the terminal\'s answer, keeping only its session', () => {
+    expect(parseQuestionCall(answered({ cwd: '/work/api', answers: { 'Which database for the tests?': 'SQLite' } })))
+      .toStrictEqual({ kind: 'answered', engine: 'claude', sessionId: 's1' })
+  })
+
+  it('takes every bound at its limit: 4 questions of 4 options, each string as long as it may be', () => {
+    const sessionId = at(HELD_QUESTION_BOUNDS.sessionId)
+    const cwd = at(HELD_QUESTION_BOUNDS.cwd)
+    expect(parseQuestionCall(hold({ sessionId, cwd, questions: FULL }))).toStrictEqual({ kind: 'hold', engine: 'claude', sessionId, cwd, questions: FULL })
+    expect(parseQuestionCall(answered({ sessionId }))).toStrictEqual({ kind: 'answered', engine: 'claude', sessionId })
+    // Counted in UTF-16 units, not bytes: a label of 200 Vietnamese letters is 600 bytes and still at its bound.
+    const label = 'ữ'.repeat(HELD_QUESTION_BOUNDS.label)
+    expect(parseQuestionCall(hold({ questions: [{ ...QUESTION, options: [{ label }] }] }))).not.toBeNull()
+  })
+
+  it('refuses a hold one past any bound, or with nothing to ask', () => {
+    const first = FULL[0]
+    const over = (field: 'question' | 'header', max: number) => [{ ...first, [field]: at(max + 1) }]
+    const overOption = (field: 'label' | 'description', max: number) => [{ ...first, options: [{ ...first.options[0], [field]: at(max + 1) }] }]
+    for (const body of [
+      hold({ questions: [...FULL, FULL[0]] }),
+      hold({ questions: [] }),
+      hold({ questions: [{ ...first, options: [...first.options, first.options[0]] }] }),
+      hold({ questions: [{ ...first, options: [] }] }),
+      hold({ questions: over('question', HELD_QUESTION_BOUNDS.question) }),
+      hold({ questions: over('header', HELD_QUESTION_BOUNDS.header) }),
+      hold({ questions: overOption('label', HELD_QUESTION_BOUNDS.label) }),
+      hold({ questions: overOption('description', HELD_QUESTION_BOUNDS.description) }),
+      hold({ sessionId: at(HELD_QUESTION_BOUNDS.sessionId + 1) }),
+      hold({ cwd: at(HELD_QUESTION_BOUNDS.cwd + 1) }),
+      answered({ sessionId: at(HELD_QUESTION_BOUNDS.sessionId + 1) }),
+      // A question or a label that says nothing, or no session.
+      hold({ questions: [{ ...QUESTION, question: '' }] }),
+      hold({ questions: [{ ...QUESTION, options: [{ label: '' }] }] }),
+      hold({ sessionId: '' }),
+      answered({ sessionId: '' }),
+    ]) expect(parseQuestionCall(body), JSON.stringify(body).slice(0, 120)).toBeNull()
+  })
+
+  // Each would reach the Max's screen or Claude Code's dialog: the client strips them, so one here is a forged body.
+  it('refuses a control character in any string, U+0000 to U+001F and U+007F', () => {
+    for (const control of ['\u0000', '\n', '\r', '\t', '\u001b', '\u001f', '\u007f']) {
+      const bad = `api${control}fix`
+      for (const body of [
+        hold({ sessionId: bad }),
+        hold({ cwd: bad }),
+        hold({ questions: [{ ...QUESTION, question: bad }] }),
+        hold({ questions: [{ ...QUESTION, header: bad }] }),
+        hold({ questions: [{ ...QUESTION, options: [{ label: bad }] }] }),
+        hold({ questions: [{ ...QUESTION, options: [{ label: 'SQLite', description: bad }] }] }),
+        answered({ sessionId: bad }),
+      ]) expect(parseQuestionCall(body), JSON.stringify(body)).toBeNull()
+    }
+    // U+0080 and past are a person's text, not control characters by this rule.
+    expect(parseQuestionCall(hold({ questions: [{ ...QUESTION, question: 'Cơ sở dữ liệu nào?\u0080' }] }))).not.toBeNull()
+  })
+
+  it('refuses anything but Claude Code\'s shape', () => {
+    for (const body of [
+      null, [], 'hold', 42,
+      hold({ engine: undefined }), hold({ engine: 'codex' }), answered({ engine: 'cursor' }),
+      hold({ sessionId: 7 }), hold({ cwd: 7 }), hold({ questions: undefined }), hold({ questions: QUESTION }),
+      hold({ questions: [null] }), hold({ questions: ['Which database?'] }),
+      hold({ questions: [{ ...QUESTION, multiSelect: undefined }] }), hold({ questions: [{ ...QUESTION, multiSelect: 'false' }] }),
+      hold({ questions: [{ ...QUESTION, header: 7 }] }), hold({ questions: [{ ...QUESTION, options: 'SQLite' }] }),
+      hold({ questions: [{ ...QUESTION, options: [null] }] }), hold({ questions: [{ ...QUESTION, options: ['SQLite'] }] }),
+      hold({ questions: [{ ...QUESTION, options: [{ label: 'SQLite', description: 7 }] }] }),
+      // The answer's flag is true or absent; a hold that also says it was answered is neither shape.
+      answered({ answered: false }), answered({ answered: 'yes' }), hold({ answered: true }),
+    ]) expect(parseQuestionCall(body), JSON.stringify(body)).toBeNull()
+  })
+})
+
+describe('createDeviceHookCalls: held question', () => {
+  it('refuses a body the parse refuses, forwarding nothing', async () => {
+    const { calls, port } = setup()
+    for (const body of [{}, null, hold({ questions: [] }), hold({ sessionId: 's\n1' }), answered({ answered: false })]) {
+      expect(await calls.onQuestion(body, live())).toBe('invalid')
+    }
+    expect(port.questionHold).not.toHaveBeenCalled()
+    expect(port.questionAnswered).not.toHaveBeenCalled()
+  })
+
+  it('forwards a hold under an id of the core\'s own, as it parsed it, and answers what the devices answered', async () => {
+    const { calls, port, holds } = setup()
+    const asked = calls.onQuestion({ ...hold(), holdId: 'forged', transcriptPath: '/t/s1.jsonl' }, live())
+    expect(port.questionHold).toHaveBeenCalledWith({ holdId: 'id-1', engine: 'claude', sessionId: 's1', cwd: '/work/api', questions: [QUESTION] })
+    expect(calls.open().holds).toBe(1)
+    holds[0].resolve({ answers: ['SQLite'] })
+    expect(await asked).toEqual({ answers: ['SQLite'] })
+    expect(calls.open().holds).toBe(0)
+    expect(port.questionGone).not.toHaveBeenCalled()
+  })
+
+  it('off at once when not ready, for a hold and for the terminal\'s answer', async () => {
+    const { port } = fakeDevices()
+    const devices = vi.fn(() => port)
+    const notReady = createDeviceHookCalls({ ready: () => false, devices, newId: () => 'id' })
+    expect(await notReady.onQuestion(hold(), live())).toBe('off')
+    expect(await notReady.onQuestion(answered(), live())).toBe('off')
+    expect(devices).not.toHaveBeenCalled()
+    const noPort = createDeviceHookCalls({ ready: () => true, devices: () => undefined, newId: () => 'id' })
+    expect(await noPort.onQuestion(hold(), live())).toBe('off')
+    expect(await noPort.onQuestion(answered(), live())).toBe('off')
+    expect(port.questionHold).not.toHaveBeenCalled()
+    expect(port.questionAnswered).not.toHaveBeenCalled()
+  })
+
+  // Esc in the terminal, or Claude Code quitting, kills the hook: its request closes (the design's "Checked first", 4).
+  it('the client going first tells questionGone once, and drops the devices\' late answer', async () => {
+    const { calls, port, holds } = setup()
+    const client = new AbortController()
+    const asked = calls.onQuestion(hold(), client.signal)
+    client.abort()
+    expect(await asked).toBe('off')
+    expect(port.questionGone).toHaveBeenCalledTimes(1)
+    expect(port.questionGone).toHaveBeenCalledWith('id-1')
+    expect(calls.open().holds).toBe(0)
+
+    holds[0].resolve({ answers: ['SQLite'] })
+    await flush()
+    client.abort()
+    expect(port.questionGone).toHaveBeenCalledTimes(1)
+    expect(calls.open().holds).toBe(0)
+  })
+
+  it('a client already gone is off, and nothing is forwarded', async () => {
+    const { calls, port } = setup()
+    const client = new AbortController()
+    client.abort()
+    expect(await calls.onQuestion(hold(), client.signal)).toBe('off')
+    expect(port.questionHold).not.toHaveBeenCalled()
+  })
+
+  // Claude Code asks one question at a time in a session: an older hold is a dialog that ended with no word (an old
+  // plugin with no PostToolUse), so the newer one takes its place as a newer poll does.
+  it('a newer hold for the session answers the older off and tells questionGone for it', async () => {
+    const { calls, port, holds } = setup()
+    const older = calls.onQuestion(hold(), live())
+    const newer = calls.onQuestion(hold(), live())
+    expect(await older).toBe('off')
+    expect(port.questionGone).toHaveBeenCalledTimes(1)
+    expect(port.questionGone).toHaveBeenCalledWith('id-1')
+    expect(port.questionHold).toHaveBeenNthCalledWith(2, expect.objectContaining({ holdId: 'id-2', sessionId: 's1' }))
+    expect(calls.open().holds).toBe(1)
+
+    holds[0].resolve({ answers: ['late'] })
+    holds[1].resolve({ answers: ['Postgres'] })
+    expect(await newer).toEqual({ answers: ['Postgres'] })
+    expect(port.questionGone).toHaveBeenCalledTimes(1)
+  })
+
+  it('the 65th open hold is off', async () => {
+    const { calls, port } = setup()
+    for (let i = 0; i < 64; i += 1) void calls.onQuestion(hold({ sessionId: `s${i}` }), live())
+    expect(await calls.onQuestion(hold({ sessionId: 's64' }), live())).toBe('off')
+    expect(port.questionHold).toHaveBeenCalledTimes(64)
+    void calls.onQuestion(hold({ sessionId: 's0' }), live())
+    expect(port.questionHold).toHaveBeenCalledTimes(65)
+    expect(calls.open().holds).toBe(64)
+  })
+
+  it('answers each question in the order asked, and anything but one answer a question within its bound is off', async () => {
+    const { calls, holds } = setup()
+    const two = hold({ questions: [QUESTION, { ...QUESTION, question: 'Which runner?', multiSelect: true }] })
+    const longest = at(HELD_QUESTION_BOUNDS.answer)
+    const answers: unknown[] = [
+      ['SQLite', 'vitest, jest'], [longest, 'Postgres'],
+      ['SQLite'], ['SQLite', 'vitest', 'more'], ['SQLite', ''], ['SQLite', 7], ['SQLite', null], [`${longest}x`, 'Postgres'],
+      ['SQLite', 'vitest\u0000'], 'SQLite', { 'Which database for the tests?': 'SQLite' }, undefined,
+    ]
+    const asked = answers.map((_a, i) => calls.onQuestion({ ...two, sessionId: `s${i}` }, live()))
+    answers.forEach((value, i) => holds[i].resolve({ answers: value } as QuestionHoldAnswer))
+    expect(await Promise.all(asked)).toEqual([
+      { answers: ['SQLite', 'vitest, jest'] }, { answers: [longest, 'Postgres'] },
+      'off', 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'off', 'off',
+    ])
+  })
+
+  it('an off answer and a call that rejects are off', async () => {
+    const { calls, holds, port } = setup()
+    const off = calls.onQuestion(hold(), live())
+    const failed = calls.onQuestion(hold({ sessionId: 's2' }), live())
+    holds[0].resolve({ off: true })
+    holds[1].reject(new Error('devices gone'))
+    expect(await off).toBe('off')
+    expect(await failed).toBe('off')
+    expect(calls.open()).toEqual({ polls: 0, holds: 0 })
+    expect(port.questionGone).not.toHaveBeenCalled()
+  })
+
+  // The person answered in the terminal (PostToolUse): the devices close the session's hold and answer it off themselves,
+  // so the core ends nothing, and tells no questionGone, which would close it as Esc does, with no toast.
+  it('forwards the terminal\'s answer to questionAnswered at once, and leaves the session\'s hold to the devices', async () => {
+    const { calls, port, holds } = setup()
+    const asked = calls.onQuestion(hold(), live())
+    expect(await calls.onQuestion(answered({ cwd: '/work/api' }), live())).toEqual({ ok: true })
+    expect(port.questionAnswered).toHaveBeenCalledTimes(1)
+    expect(port.questionAnswered).toHaveBeenCalledWith({ engine: 'claude', sessionId: 's1' })
+    expect(calls.open().holds).toBe(1)
+    expect(port.questionGone).not.toHaveBeenCalled()
+
+    holds[0].resolve({ off: true })
+    expect(await asked).toBe('off')
+    expect(port.questionGone).not.toHaveBeenCalled()
+    // An answer for a session with no hold is forwarded too: the devices know which they hold.
+    expect(await calls.onQuestion(answered({ sessionId: 's9' }), live())).toEqual({ ok: true })
+    expect(port.questionAnswered).toHaveBeenLastCalledWith({ engine: 'claude', sessionId: 's9' })
   })
 })
 
@@ -183,6 +435,26 @@ describe('createDeviceHookCalls: counts', () => {
   })
 })
 
+describe('createDeviceHookCalls: counts of held questions', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('counts a refused or over-the-bound hold as the inbox\'s calls are, saying nothing of what it asked', async () => {
+    vi.useFakeTimers()
+    const log = vi.fn()
+    const { port } = fakeDevices()
+    let n = 0
+    const calls = createDeviceHookCalls({ ready: () => true, devices: () => port, newId: () => `id-${++n}`, log })
+    expect(await calls.onQuestion(hold({ questions: [{ ...QUESTION, question: 'secret\nquestion' }] }), live())).toBe('invalid')
+    for (let i = 0; i < 64; i += 1) void calls.onQuestion(hold({ sessionId: `held-${i}` }), live())
+    expect(await calls.onQuestion(hold({ sessionId: 'held-64' }), live())).toBe('off')
+    expect(log.mock.calls).toEqual([
+      ['[devices] a dial hook call was refused; more are counted once a minute'],
+      ['[devices] a dial hook call was over the bound; more are counted once a minute'],
+    ])
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/secret|held-|SQLite|database/)
+  })
+})
+
 describe('createDeviceHookCalls: state', () => {
   it('keeps nothing once every request has ended', async () => {
     const { calls, polls } = setup()
@@ -191,12 +463,28 @@ describe('createDeviceHookCalls: state', () => {
     const held = calls.onInbox({ sessionId: 's1' }, live())
     const other = calls.onInbox({ sessionId: 's2' }, client.signal)
     const failed = calls.onInbox({ sessionId: 's3' }, live())
-    expect(calls.open()).toEqual({ polls: 3 })
+    expect(calls.open()).toEqual({ polls: 3, holds: 0 })
 
     client.abort()
     polls[1].resolve({})
     polls[3].reject(new Error('devices gone'))
     await Promise.all([replaced, held, other, failed])
-    expect(calls.open()).toEqual({ polls: 0 })
+    expect(calls.open()).toEqual({ polls: 0, holds: 0 })
+  })
+
+  it('keeps no held question once every request has ended', async () => {
+    const { calls, holds } = setup()
+    const client = new AbortController()
+    const replaced = calls.onQuestion(hold(), live())
+    const held = calls.onQuestion(hold(), live())
+    const other = calls.onQuestion(hold({ sessionId: 's2' }), client.signal)
+    const failed = calls.onQuestion(hold({ sessionId: 's3' }), live())
+    expect(calls.open()).toEqual({ polls: 0, holds: 3 })
+
+    client.abort()
+    holds[1].resolve({ answers: ['SQLite'] })
+    holds[3].reject(new Error('devices gone'))
+    await Promise.all([replaced, held, other, failed])
+    expect(calls.open()).toEqual({ polls: 0, holds: 0 })
   })
 })

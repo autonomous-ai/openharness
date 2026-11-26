@@ -2313,6 +2313,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // A paneless agent's event goes on to the devices process and stays nowhere in the core; no devices, no forward.
     onObserved: observedHook.onObserved,
     onInbox: deviceHookCalls.onInbox,
+    onQuestion: deviceHookCalls.onQuestion,
     onPromptHook: turnHooks.onPromptHook,
     stopHookDelayMs: Number(harnessd.HARNESSD_TEST_STOP_HOOK_DELAY_MS) || 0,
     onStatus: async () => statusBody(await gatewayOps.status()),

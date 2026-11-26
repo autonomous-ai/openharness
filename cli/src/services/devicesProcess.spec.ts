@@ -2,7 +2,7 @@
 // link, what the core tells them reaching the devices' port, and what the core asks answered from it.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_TEXT } from '../cable/hosts/orca.js'
-import type { CoreApi, CorePorts, DevicesPort, ServiceRequests } from '../core/api.js'
+import type { CoreApi, CorePorts, DevicesPort, HeldQuestion, QuestionHoldAnswer, ServiceRequests } from '../core/api.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import { createDevicesLink, type DevicesState } from '../core/devicesLink.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
@@ -39,6 +39,9 @@ function devicesPort() {
     stepFocus: vi.fn(async (): Promise<{ machineId: string; agentId: string } | 'no_agents'> => ({ machineId: 'm1', agentId: 'a2' })),
     inboxPoll: vi.fn(async (_poll: unknown): Promise<{ text?: string; off?: true }> => ({ text: 'run the tests' })),
     inboxGone: record('inboxGone'),
+    questionHold: vi.fn(async (_hold: unknown): Promise<QuestionHoldAnswer> => ({ answers: ['SQLite'] })),
+    questionGone: record('questionGone'),
+    questionAnswered: record('questionAnswered'),
     stop: vi.fn(async () => {}),
   } satisfies DevicesPort
   return { port, calls }
@@ -93,7 +96,7 @@ describe('the devices in their own process', () => {
     expect(Object.keys(f.deps())).not.toContain('identity')
     expect([...f.deps().faults!]).toEqual(['dial', 'fleet.knows'])
     // The Devices tab's requests are the devices' own, beside what only the core asks.
-    expect(Object.keys(f.options().requests).sort()).toEqual(['harness_devices_list', 'inboxPoll', 'routeSend', 'routeTask', 'stepFocus'])
+    expect(Object.keys(f.options().requests).sort()).toEqual(['harness_devices_list', 'inboxPoll', 'questionHold', 'routeSend', 'routeTask', 'stepFocus'])
   })
 
   it('read no serials, dial or faults without them', () => {
@@ -451,6 +454,21 @@ describe('what the core tells the devices, reaching their port', () => {
     expect(f.calls).toEqual([['inboxGone', ['p1']], ['inboxGone', ['']]])
   })
 
+  // A held question whose client went first (core/deviceHookCalls.ts), and the terminal's own answer: each reaches the
+  // port, the latter only as Claude Code's, the one engine whose question is held.
+  it('is question.gone and question.answered, reaching the port', () => {
+    const f = setup()
+    f.event({ kind: 'question.gone', holdId: 'h1' })
+    f.event({ kind: 'question.gone', holdId: 7 })
+    f.event({ kind: 'question.answered', engine: 'claude', sessionId: 's1' })
+    f.event({ kind: 'question.answered', engine: 'claude', sessionId: 9 })
+    f.event({ kind: 'question.answered', engine: 'codex', sessionId: 's1' })
+    expect(f.calls).toEqual([
+      ['questionGone', ['h1']], ['questionGone', ['']],
+      ['questionAnswered', [{ engine: 'claude', sessionId: 's1' }]], ['questionAnswered', [{ engine: 'claude', sessionId: '' }]],
+    ])
+  })
+
   it('is everything the windows said at once when the devices connect, and nothing they did not', () => {
     const f = setup()
     f.event({ kind: 'state', desk: ['a1'], foreground: true, swarms: { active: 't1', swarms: [], tiles: [] }, unread: [{ agentId: 'a1' }], focus: null, engines: ['codex'], commanders: true })
@@ -522,6 +540,48 @@ describe('what the core asks of the devices', () => {
     client.abort()
     expect(await left).toBe('off')
     expect(f.calls).toEqual([['inboxGone', ['p2']]])
+  })
+
+  it('is a held question, answered { answers } or { off } from the devices\' port, as the core parsed it', async () => {
+    const f = setup()
+    const asker = { local: true, owner: true }
+    const { requests } = f.options()
+    const questions: HeldQuestion[] = [{ question: 'Which database?', options: [{ label: 'SQLite' }], multiSelect: false }]
+    // The link's own request id rides along, and is not the hold's.
+    expect(await requests.questionHold({ holdId: 'h1', engine: 'claude', sessionId: 's1', cwd: '/work/api', questions, requestId: 'q10' }, asker))
+      .toEqual({ answers: ['SQLite'] })
+    expect(f.port.questionHold).toHaveBeenLastCalledWith({ holdId: 'h1', engine: 'claude', sessionId: 's1', cwd: '/work/api', questions })
+    f.port.questionHold.mockResolvedValueOnce({ off: true })
+    expect(await requests.questionHold({ holdId: 'h2', engine: 'claude', sessionId: 's1', questions }, asker)).toEqual({ off: true })
+    expect(f.port.questionHold).toHaveBeenLastCalledWith({ holdId: 'h2', engine: 'claude', sessionId: 's1', questions })
+  })
+
+  // The core's checked call (core/deviceHookCalls.ts) on the link as the core sends it (core/devicesLink.ts), to the port.
+  it('is a held question from the core\'s route to the devices\' port, its client going told, and the terminal\'s answer', async () => {
+    const f = setup()
+    const asker = { local: true, owner: true }
+    const link = createDevicesLink({
+      core: {} as CoreApi,
+      notify: (frame) => { f.event(frame.payload ?? {}); return true },
+      call: async (type, payload) => f.options().requests[type](payload, asker),
+      state: (): DevicesState => ({ desk: [], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false }),
+    })
+    let n = 0
+    const calls = createDeviceHookCalls({ ready: () => true, devices: () => link.port, newId: () => `h${++n}` })
+    const questions: HeldQuestion[] = [{ question: 'Which database?', header: 'DB', options: [{ label: 'SQLite', description: 'One file' }], multiSelect: false }]
+    const hold = { engine: 'claude', sessionId: 's1', cwd: '/work/api', questions }
+    expect(await calls.onQuestion(hold, new AbortController().signal)).toEqual({ answers: ['SQLite'] })
+    expect(f.port.questionHold).toHaveBeenLastCalledWith({ holdId: 'h1', ...hold })
+
+    f.port.questionHold.mockImplementationOnce(() => new Promise<QuestionHoldAnswer>(() => {}))
+    const client = new AbortController()
+    const left = calls.onQuestion(hold, client.signal)
+    client.abort()
+    expect(await left).toBe('off')
+    expect(f.calls).toEqual([['questionGone', ['h2']]])
+
+    expect(await calls.onQuestion({ engine: 'claude', sessionId: 's1', answered: true }, new AbortController().signal)).toEqual({ ok: true })
+    expect(f.calls).toEqual([['questionGone', ['h2']], ['questionAnswered', [{ engine: 'claude', sessionId: 's1' }]]])
   })
 
   // The core keeps its own copy of the cap (it imports nothing from cable/). Below the hosts' MAX_TEXT, it would answer

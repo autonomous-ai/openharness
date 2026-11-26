@@ -1548,7 +1548,7 @@ const UNSENT: SendResult = { ok: false, machine: '', reason: DEVICES_UNAVAILABLE
 /**
  * What the core gets when the devices fail: the dial and the window bridges hear nothing, ⌘K says so,
  * picking no agent and sending nothing, the Wi-Fi device finds no desk to walk, the mod's poll is
- * answered as with no dial, and a shutdown goes on.
+ * answered as with no dial, a held question as with no Max, and a shutdown goes on.
  */
 export const DEVICES_FALLBACKS: PortFallbacks<DevicesPort> = {
   card: undefined, desk: undefined, swarms: undefined, unread: undefined, appFocus: undefined, seen: undefined,
@@ -1557,6 +1557,8 @@ export const DEVICES_FALLBACKS: PortFallbacks<DevicesPort> = {
   stepFocus: later('no_agents'), scroll: undefined, engines: undefined, commanders: undefined, observed: false,
   // Off, not an empty hold: the mod asks again in a minute, not at once.
   inboxPoll: later({ off: true }), inboxGone: undefined,
+  // A held question as with no Max: off, so the `ask` prints nothing and the terminal's dialog is all there is.
+  questionHold: later({ off: true }), questionGone: undefined, questionAnswered: undefined,
   stop: later(undefined),
 }
 

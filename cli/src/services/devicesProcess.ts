@@ -21,7 +21,7 @@ import type { AppSwarms } from '../cable/cableSession.js'
 import type { RecentTurn } from '../cable/cableHost.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { validUsage } from '../lib/agentUsageWire.js'
-import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DevicesPort, type ForkResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
+import { AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, emptyPorts, resolveAgent, TERMINALS_OFF, type CoreApi, type CorePorts, type DevicesPort, type ForkResult, type HeldQuestion, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { accountLink } from './accountLink.js'
@@ -252,6 +252,9 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     commanders: ({ connected }) => port.commanders(connected === true),
     // The mod's poll whose client went before its answer (core/deviceHookCalls.ts): it ends.
     'inbox.gone': ({ pollId }) => port.inboxGone(text(pollId)),
+    // A held question whose `ask` went first (Esc, Claude Code quit), and the person's answer to it in the terminal.
+    'question.gone': ({ holdId }) => port.questionGone(text(holdId)),
+    'question.answered': ({ engine, sessionId }) => { if (engine === 'claude') port.questionAnswered({ engine, sessionId: text(sessionId) }) },
     // Everything at once, as the core keeps it: this process (re)connected, and starts where the windows are.
     // What a window has not said is not said to the dial: a fresh process holds nothing yet, and a dial still
     // attached through a core's restart keeps its tab until the windows, reconnecting, say theirs again.
@@ -281,6 +284,15 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     // The mod's poll, checked and bounded by the core (core/deviceHookCalls.ts), and held here until a transcript takes it
     // or the hold runs out.
     inboxPoll: async ({ pollId, sessionId }) => ({ ...await port.inboxPoll({ pollId: text(pollId), sessionId: text(sessionId) }) }),
+    // The plugin's held question, checked and bounded by the core (core/deviceHookCalls.ts), and held here until the Max
+    // answers it, the devices let it go, or the core says its client went. Only what the core sent: the link's own
+    // request id rides along, and is not the hold's.
+    questionHold: async ({ holdId, sessionId, cwd, questions }) => ({
+      ...await port.questionHold({
+        holdId: text(holdId), engine: 'claude', sessionId: text(sessionId), ...(typeof cwd === 'string' ? { cwd } : {}),
+        questions: Array.isArray(questions) ? questions as HeldQuestion[] : [],
+      }),
+    }),
   }
 
   const service = (options.run ?? runServiceProcess)({

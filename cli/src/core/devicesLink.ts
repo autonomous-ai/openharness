@@ -19,7 +19,7 @@
 import type { AppSwarms } from '../cable/cableSession.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import type { ReviewedAnswer } from '../cable/questionInbox.js'
-import { DEVICES_FALLBACKS, readFallback, type CoreApi, type DeviceBridgeFrame, type DevicesPort, type DeviceWindowFrame, type InboxAnswer, type RouteAnswer, type SendResult, type WindowFocus } from './api.js'
+import { DEVICES_FALLBACKS, readFallback, type CoreApi, type DeviceBridgeFrame, type DevicesPort, type DeviceWindowFrame, type InboxAnswer, type QuestionHoldAnswer, type RouteAnswer, type SendResult, type WindowFocus } from './api.js'
 import { answerAccountQuery } from './accountQueries.js'
 import type { ServiceFrame } from './serviceLinks.js'
 
@@ -52,6 +52,9 @@ export const ROUTE_TASK_WAIT_MS = 25_000
 export const DEVICES_WAIT_MS = 5_000
 /** The mod's poll, past the devices' own 25 s hold: a hold that runs out is their empty answer, which the mod follows at once. */
 export const INBOX_CALL_MS = 27_000
+/** A held question, past the hook's own 600 s (plugins/harness-device/hooks/hooks.json): Claude Code ends the hook
+ *  first, and its client going is told. Shorter, the `ask` would be answered off while the Max still showed the question. */
+export const QUESTION_CALL_MS = 610_000
 
 const fallback = <T>(member: keyof typeof DEVICES_FALLBACKS): T => readFallback(DEVICES_FALLBACKS[member]).value as T
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -94,6 +97,13 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     inboxPoll: async (poll) => answered<InboxAnswer>(await deps.call('inboxPoll', { ...poll }, INBOX_CALL_MS), 'inboxPoll',
       ({ text: said, off }) => (off === true ? { off } : typeof said === 'string' ? { text: said } : {})),
     inboxGone: (pollId) => event('inbox.gone', { pollId }),
+    // The plugin's held question, checked and bounded by the core as the poll is. Anything but a list of strings is off:
+    // the core counts the answers against the questions it holds.
+    questionHold: async (hold) => answered<QuestionHoldAnswer>(await deps.call('questionHold', { ...hold }, QUESTION_CALL_MS), 'questionHold',
+      ({ answers, off }) => (off === undefined && Array.isArray(answers) && answers.every((each) => typeof each === 'string')
+        ? { answers: answers as string[] } : { off: true })),
+    questionGone: (holdId) => event('question.gone', { holdId }),
+    questionAnswered: (done) => event('question.answered', { ...done }),
     // Their own process: the master stops it, and a core that restarts leaves it running with the dial.
     stop: async () => {},
   }
