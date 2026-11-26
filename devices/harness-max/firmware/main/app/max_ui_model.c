@@ -585,6 +585,7 @@ bool max_ui_agents(const pro_agent_row_t *rows, int n, uint32_t now_ms)
     const int old = max_m.count;
     memcpy(s_old, max_m.agents, (size_t)old * sizeof s_old[0]);
     int k = 0;
+    bool joined = false;
     for (int i = 0; i < n && k < MAX_AGENTS; i++) {
         const pro_agent_row_t *r = &rows[i];
         if (!r->id || !r->id[0]) continue;
@@ -599,6 +600,7 @@ bool max_ui_agents(const pro_agent_row_t *rows, int n, uint32_t now_ms)
             memset(a, 0, sizeof *a);
             max_copy(a->id, sizeof a->id, r->id);
             a->since_ms = now_ms;
+            joined = true;
         }
         a->guest = false;   // the daemon's: a guest on its own app's ring stays as it was
         max_copy_label(a->name, sizeof a->name, r->name && r->name[0] ? r->name : r->id);
@@ -633,10 +635,14 @@ bool max_ui_agents(const pro_agent_row_t *rows, int n, uint32_t now_ms)
     // later, and its tap shows every app (V3 restNow(wakeToApps)).
     const bool rest = max_m.rest_owed && !busy() && max_m.talk == MAX_TALK_IDLE && !max_form_open();
     max_m.rest_owed = false;
+    // An agent the bar did not hold: Ambient waits from now. The list says nothing of what an agent does, so until its
+    // turn events come it reads as resting. The ring of the app the Mac just turned to, its agents at work, went to
+    // Ambient at once (the quiet minute had run out under the last app's work) and back to Overview a few seconds
+    // later, on the focused agent's turn.started (the owner, 26 Nov).
+    if (joined) max_m.idle_from = now_ms;
     if (!k && old) {   // nobody left: Ambient
         changed |= max_show(MAX_VIEW_AMBIENT);
-    } else if (k && !old) {   // the first agents: Overview, and Ambient waits from now
-        max_m.idle_from = now_ms;
+    } else if (k && !old) {   // the first agents: Overview
         if (max_m.view == MAX_VIEW_AMBIENT && !rest) changed |= max_show(MAX_VIEW_OVERVIEW);
     }
     if (rest) {
@@ -1018,8 +1024,10 @@ bool max_ui_apps(const char *shown, const pro_app_row_t *rows, int n, uint32_t n
     const bool turned = strcmp(id, max_m.shown) != 0;
     if (turned) max_m.row_first = 0;   // another app's agents: from the row's front
     // The computer turned the bar to the app in front (V3's rule): never the first list, never the app the person just
-    // picked here, never over a person talking.
+    // picked here, never over a person talking. Ambient waits from the turn: its ring can hold only agents the bar
+    // already had (max_ui_agents' joined), without the one at work, whose minute was not a quiet one.
     if (turned && max_m.apps_known && id[0]) {
+        max_m.idle_from = now_ms;
         if (strcmp(id, max_m.picked) && max_m.talk != MAX_TALK_RECORDING) {
             const char *name = id;
             for (int i = 0; i < n; i++)

@@ -682,6 +682,63 @@ static void test_ambient(void)
     CHECK(max_ui_link(false, NULL, t) && max_m.view == MAX_VIEW_AMBIENT);
 }
 
+// The ring at a given time (roster's is 0).
+static void ring_at(const char *const ids[], int n, uint32_t now)
+{
+    pro_agent_row_t rows[MAX_AGENTS];
+    for (int i = 0; i < n; i++) rows[i] = (pro_agent_row_t){ids[i], ids[i], "claude", "m1", "MacBook Pro", NULL, NULL};
+    max_ui_agents(rows, n, now);
+}
+
+// The Mac turns the bar to another app's ring while an agent works (the owner, 26 Nov). The list carries no state, so
+// the new ring reads as resting until its turn events come: Ambient waits a quiet minute from the turn, not from the
+// last touch, which had run out under the work. Before, it came at once and went a few seconds later, on the focused
+// agent's turn.started.
+static void test_ambient_waits_after_ring_turns(void)
+{
+    static const char *const ORCA[] = {"o1", "o2"}, *const HARNESS[] = {"h1"}, *const NEXT[] = {"n1"};
+    static const char *const XY[] = {"x", "y"}, *const Y[] = {"y"};
+    const pro_app_row_t apps[] = {{"orca", "Orca", 2, 0}, {"harness", "Harness", 1, 0}};
+    max_ui_reset();
+    max_ui_link(true, "MacBook Pro", 0);
+    max_ui_apps("orca", apps, 2, 0);   // the first list
+    ring_at(ORCA, 2, 0);
+    max_ui_turn("o1", "started", "", 0, 1000);
+    max_ui_tick(300000);
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW);   // at work: no Ambient, however long nobody touches
+    // The Mac turns to Harness: its ring, whose agents the bar never held.
+    uint32_t t = 301000;
+    CHECK(max_ui_apps("harness", apps, 2, t));
+    ring_at(HARNESS, 1, t);
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW && max_m.idle_from == t);
+    CHECK(max_ui_next_wake_ms(t) <= MAX_AMBIENT_MS);
+    max_ui_tick(t + MAX_AMBIENT_MS - 1);   // its notice ("Following Harness on your Mac") goes meanwhile: a redraw
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW);
+    CHECK(max_ui_tick(t + MAX_AMBIENT_MS) && max_m.view == MAX_VIEW_AMBIENT);
+    // A ring that turns with no apps frame (the worker leaves, another joins): the wait starts from the join.
+    t = 400000;
+    CHECK(max_ui_turn("h1", "started", "", 0, t) && max_m.view == MAX_VIEW_OVERVIEW);
+    max_ui_tick(t + 10 * MAX_AMBIENT_MS);
+    t += 10 * MAX_AMBIENT_MS;
+    ring_at(NEXT, 1, t);
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW && max_m.idle_from == t);
+    CHECK(max_ui_tick(t + MAX_AMBIENT_MS) && max_m.view == MAX_VIEW_AMBIENT);
+    // An app turn whose ring holds only agents the bar had, without the one at work: the wait starts from the turn.
+    t = 2000000;
+    ring_at(XY, 2, t);
+    CHECK(max_ui_turn("x", "started", "", 0, t) && max_m.view == MAX_VIEW_OVERVIEW);
+    max_ui_tick(t + 10 * MAX_AMBIENT_MS);
+    t += 10 * MAX_AMBIENT_MS;
+    CHECK(max_ui_apps("orca", apps, 2, t));
+    ring_at(Y, 1, t);
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW && max_m.idle_from == t);
+    // The same app and the same ring again (the daemon's re-sends): no news, the minute runs on from the turn.
+    CHECK(!max_ui_apps("orca", apps, 2, t + 30000));
+    ring_at(Y, 1, t + 30000);
+    CHECK(max_m.idle_from == t);
+    CHECK(max_ui_tick(t + MAX_AMBIENT_MS) && max_m.view == MAX_VIEW_AMBIENT);
+}
+
 // The demo (max_ui_demo, kept over max_ui_reset as the program's mode): when the link comes up and its first ring has
 // nothing at work or waiting, Ambient at once rather than a quiet minute later, and its first tap opens Apps (V3
 // restNow(wakeToApps)). Leaving that Ambient any other way forgets it, a turn that starts at once too; without the
@@ -1087,6 +1144,7 @@ int main(void)
     test_inbox();
     test_quiet_question();
     test_ambient();
+    test_ambient_waits_after_ring_turns();
     test_demo_rests_at_once();
     test_caps();
     test_no_talk_while_an_answer_waits();
