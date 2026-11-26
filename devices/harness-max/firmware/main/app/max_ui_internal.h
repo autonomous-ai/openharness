@@ -193,6 +193,9 @@ typedef struct {
     // once it ended. clock: known (a turn.started or an activity with elapsedSeconds was seen).
     bool clock;
     uint32_t clock_s, clock_ms;
+    // A turn.started was seen and no end since (done, error, a live summary): another turn.started is that turn's
+    // heartbeat, not a new turn (max_ui_model.c turn, the Pro's R1).
+    bool turn_open;
     char verb[MAX_VERB_BYTES], activity[MAX_ACTIVITY_BYTES];
     char steps[MAX_STEPS][MAX_STEP_BYTES];
     uint8_t step_count;

@@ -462,12 +462,41 @@ static void test_a_shown_wait_survives_its_line(void)
     max_ui_turn("b", "started", "npm test \xc2\xb7 answer in Orca", 0, 10);
     CHECK(ask("b") && ask("b")->path == MAX_PATH_SHOWN && max_find("b")->state == MAX_ASKING);
     CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "b"));
-    // A Harness question is still dropped by a turn that starts: its answer moved the agent on.
+    // A Harness question with no turn of its agent open is still dropped by the turn that starts: its answer moved the
+    // agent on.
     max_ui_question("a", "toolu_9", "Which?", &DB, 1, false, true, 20);
     max_ui_turn("a", "started", "", 0, 30);
     CHECK(!ask("a") && max_find("a")->state == MAX_WORKING);
     max_ui_question_close("b");
     CHECK(!ask("b") && max_find("b")->state != MAX_ASKING);
+}
+
+// The daemon re-sends a running turn's start as its heartbeat while a question waits (lib/commander.ts heartbeat every
+// 5 s, cableSession.ts refreshFocusedActivity): the same turn, so its question, its Attention and its clock stay. Its
+// close, the turn's end, or a turn that starts after that end ends the question (the owner, 26 Nov: "Needs you" went
+// about 2 s after it rang).
+static void test_a_heartbeat_keeps_the_question(void)
+{
+    linked(ABC, 3);
+    CHECK(max_ui_turn("a", "started", "Reading the issue", 0, 0));
+    CHECK(max_ui_question("a", "toolu_1", DEPLOY.q, &DEPLOY, 1, true, true, 6000));
+    CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "a"));
+    // The heartbeat after the ring, and the line the daemon holds the tile with: nothing changes.
+    max_ui_turn("a", "started", "Processing", -1, 8000);
+    max_ui_turn("a", "started", "Waiting for your answer", -1, 13000);
+    CHECK(ask("a") && max_find("a")->state == MAX_ASKING && !strcmp(max_find("a")->question, DEPLOY.q));
+    CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "a"));
+    CHECK(max_secs(max_find("a"), 13000) == 13);   // the turn's clock runs on
+    // Answered: its close. The heartbeat after it is the same turn's: its word only.
+    CHECK(max_ui_question_close("a"));
+    CHECK(max_find("a")->state == MAX_WORKING && !ask("a"));
+    CHECK(max_ui_turn("a", "started", "Processing", -1, 15000));
+    CHECK(!strcmp(max_find("a")->activity, "Processing") && max_secs(max_find("a"), 15000) == 15);
+    // A turn that ended to ask (Command Code's Stop, then its dialog): the answer's turn starting ends the question.
+    CHECK(max_ui_turn("a", "done", "", 0, 20000));
+    CHECK(max_ui_question("a", "toolu_2", DB.q, &DB, 1, false, true, 21000));
+    CHECK(max_ui_turn("a", "started", "", 0, 25000));
+    CHECK(!ask("a") && max_find("a")->state == MAX_WORKING && max_secs(max_find("a"), 25000) == 0);
 }
 
 // An answer from Attention on its way: Attention moves on to the question waiting longest; with none waiting,
@@ -536,6 +565,7 @@ int main(void)
     test_outbox_full();
     test_what_ends_a_question();
     test_a_shown_wait_survives_its_line();
+    test_a_heartbeat_keeps_the_question();
     test_answered_attention_moves_on();
     test_cards();
     printf("test_max_ask: %d checks passed\n", checks);

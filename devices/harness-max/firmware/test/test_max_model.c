@@ -140,6 +140,33 @@ static void test_turn_kinds(void)
     CHECK(max_find("c")->state == MAX_WORKING && max_secs(max_find("c"), 100) == -1);
 }
 
+// The daemon re-sends a running turn's start every 5 s (lib/commander.ts heartbeat): the same turn, so its clock, verb
+// and steps stay and only its word changes. A start after the turn ended is a new turn (the Pro's R1).
+static void test_heartbeat_keeps_the_turn(void)
+{
+    linked(ABC, 3);
+    CHECK(max_ui_turn("a", "started", "Reading the issue", 0, 1000));
+    max_agent_t *a = max_find("a");
+    max_ui_turn("a", "verb", "Infusing\xe2\x80\xa6", -1, 2000);
+    max_ui_turn("a", "step", "Read \xc2\xb7 a.c", -1, 3000);
+    CHECK(max_ui_turn("a", "started", "Processing", -1, 6000));
+    CHECK(a->state == MAX_WORKING && max_secs(a, 6000) == 5 && a->step_count == 1 && !strcmp(a->verb, "Infusing"));
+    CHECK(!strcmp(a->activity, "Processing") && a->since_ms == 1000);
+    // An empty one says nothing.
+    max_ui_turn("a", "started", "", -1, 11000);
+    CHECK(!strcmp(a->activity, "Processing") && max_secs(a, 11000) == 10);
+    // Ended, then started: a new turn, its clock from zero and nothing of the last one's.
+    CHECK(max_ui_turn("a", "done", "", 0, 12000));
+    CHECK(max_ui_turn("a", "started", "", 0, 13000));
+    CHECK(a->state == MAX_WORKING && max_secs(a, 13000) == 0 && a->step_count == 0 && a->verb[0] == 0);
+    // So after a failure, and after a live summary.
+    max_ui_turn("a", "error", "boom", 0, 14000);
+    CHECK(max_ui_turn("a", "started", "", 0, 15000) && a->note[0] == 0 && max_secs(a, 15000) == 0);
+    max_ui_summary("a", "Fixed it", NULL, false, POD_TIER_LIST, 16000);
+    CHECK(a->state == MAX_DONE);
+    CHECK(max_ui_turn("a", "started", "", 0, 17000) && a->state == MAX_WORKING && max_secs(a, 17000) == 0);
+}
+
 static void test_question(void)
 {
     linked(ABC, 3);
@@ -1037,6 +1064,7 @@ int main(void)
     test_link_down_clears_everything();
     test_roster_replace();
     test_turn_kinds();
+    test_heartbeat_keeps_the_turn();
     test_question();
     test_summary_tiers();
     test_order_and_stability();

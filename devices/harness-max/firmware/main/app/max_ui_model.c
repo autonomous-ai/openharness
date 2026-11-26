@@ -664,6 +664,18 @@ static bool turn(max_agent_t *a, const char *kind, const char *text, int elapsed
             max_copy(a->activity, sizeof a->activity, text);
             return true;
         }
+        // The turn it is in, started again: the daemon re-sends a running turn's start as its heartbeat, every 5 s
+        // while the turn is open and a question waits too (lib/commander.ts heartbeat, kept up by services/recaps.ts
+        // verifiedWorking while asking), and when it reads the focused agent's footer (cableSession.ts
+        // refreshFocusedActivity). The Pro's R1 (pro_app.c turn_locked): only a NEW turn starts the clock and ends a
+        // question; a heartbeat refreshes the word it carries. Taken as a new turn, it dropped a question within
+        // seconds of its ring (the owner, 26 Nov: "Needs you" gone about 2 s after it came).
+        if (a->turn_open && running(a->state)) {
+            if (a->state == MAX_ASKING || !said) return false;   // the question waits for its close
+            max_copy(a->activity, sizeof a->activity, text);
+            return true;
+        }
+        a->turn_open = true;
         max_set_state(a, MAX_WORKING, now_ms);
         a->clock = true;
         a->clock_s = 0;
@@ -678,6 +690,7 @@ static bool turn(max_agent_t *a, const char *kind, const char *text, int elapsed
     }
     if (!strcmp(kind, "done")) {
         if (a->state != MAX_DONE) a->note[0] = 0;   // the summary that follows says what it did
+        a->turn_open = false;
         max_set_state(a, MAX_DONE, now_ms);
         a->question[0] = 0;
         a->card = false;
@@ -685,6 +698,7 @@ static bool turn(max_agent_t *a, const char *kind, const char *text, int elapsed
         return true;
     }
     if (!strcmp(kind, "error")) {
+        a->turn_open = false;
         max_set_state(a, MAX_FAILED, now_ms);
         a->question[0] = 0;
         max_copy(a->note, sizeof a->note, text);
@@ -750,6 +764,7 @@ bool max_ui_summary(const char *id, const char *text, const char *recap, bool re
         if (!a->note[0]) max_copy(a->note, sizeof a->note, say);   // the error first; with none, what happened
     } else {
         if (a->state != MAX_DONE) {   // a live summary ends the turn
+            a->turn_open = false;
             a->note[0] = 0;
             a->question[0] = 0;
             max_set_state(a, MAX_DONE, now_ms);
