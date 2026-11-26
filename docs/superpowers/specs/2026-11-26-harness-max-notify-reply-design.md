@@ -81,8 +81,10 @@ prints `allow` for any other tool.
 
 ### 2. The daemon (cli/, Max only)
 
-- **Held questions** (new, `cli/src/deviceClaude/heldQuestions.ts`, mounted beside `/api/hook/observed`): the open `ask`
-  requests by session, each with its questions and a request id `held:<uuid>`. Held only while a cable session with
+- **Held questions:** the route `POST /api/hook/question` in `hookServer.ts` forwards to the devices process the way
+  `/api/hook/inbox` does (`core/deviceHookCalls.ts` `openCall`: the client going tells the devices), and the devices
+  keep the open `ask` requests in a new `cli/src/cable/heldQuestions.ts`, by session, each with its questions and a
+  request id `held:<uuid>`. Held only while a cable session with
   `board === 'max'` is linked; the Max unplugging or a new hello without it releases every held request with `204`
   (the dialog stays in the terminal).
 - **The agent row:** the observed agent of that session gets the cap `a` while its question is held, for the Max's
