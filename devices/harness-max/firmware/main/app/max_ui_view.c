@@ -701,7 +701,7 @@ void max_ui_render(ht_scene_t *s, uint32_t now_ms)
     max_m.row.had = max_m.row.drawn;   // whether the row was on the glass just before (max_row_step)
     max_m.row.drawn = false;
     max_m.row.open_l = max_m.row.open_r = 0;
-    max_m.strip.had = max_m.strip.drawn;   // so Apps' cards (max_draw_apps)
+    max_m.strip.had = max_m.strip.drawn;   // so Apps' and Inbox's cards (max_ui_lists.c)
     max_m.strip.drawn = false;
     s_moving = false;
     max_tint(0, 256);
