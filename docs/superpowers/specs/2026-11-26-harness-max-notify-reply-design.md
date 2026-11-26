@@ -72,8 +72,13 @@ AskUserQuestion (PERSON_ONLY).
   `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":<tool_input.questions as read from stdin>,"answers":{...}}}}}`.
   The questions come from stdin, never from the daemon. Any other reply, a malformed one, or a socket error: nothing
   printed, exit 0.
-- Claude Code shows its own dialog while the hook waits; an answer typed in the terminal kills the hook, which closes
-  its request (Diego's check, `docs/specs/2026-11-13-device-claude-orca.md`, "PermissionRequest carries them").
+- Claude Code shows its own dialog while the hook waits (checked 26 Nov, below). An answer typed in the terminal does
+  **not** end the hook: Claude goes on and the hook runs to its timeout, its late output ignored. So the plugin also
+  gets a `PostToolUse` entry, matcher `AskUserQuestion`, running `harness device claude answered`: fire and forget as
+  `asked` (1 s write deadline, prints nothing, exit 0), it posts `{sessionId, answered: true}` to the same route, and the
+  daemon closes that session's hold and releases its `ask` with `204`. It fires after every answer, the Max's included;
+  a hold already answered from the Max ignores it. Esc in the terminal does kill the hook (its request closes) and fires
+  no `PostToolUse`.
 
 Why a separate command: `asked` is the audited "no answer path" (`asked.ts` header). `ask` is the only place an answer
 becomes a decision, it is limited to AskUserQuestion by its matcher and by its own check of `tool_name`, and it never
@@ -94,9 +99,9 @@ prints `allow` for any other tool.
 - **The answer:** `answer.reviewed` (and `answer` for a plain answer) for a held id resolves the held request with the
   choices and drafts mapped to `{"<question text>": "<label or words>"}`; `answer.receipt` ok when the request was still
   open, else the refusal "Answered in <Host>." `canSpeakQuestion` is true for a held id on the Max.
-- **Answered in the app:** a held request whose client goes away (Claude Code killed the hook) closes its question
-  (`question.close`) and sends the toast "<name> was answered in <Host>". A held request that ends by timeout closes
-  its question with no toast.
+- **Answered in the app:** `answered` for a session with an open hold closes its question (`question.close`), sends
+  the toast "<name> was answered in <Host>", and answers the held `ask` `204`. A held request whose client goes away
+  (Esc in the terminal, Claude Code quit) or that ends by timeout closes its question with no toast.
 - **Another app's finished turn:** the `summary` frame to the Max carries the agent's `app` and `name` (Max only), so
   the bar can show its done note and Inbox card. The voice route for an off-ring agent is today's (`turns.send`, the
   mod, the Codex queue, typing), checked by `capsOf` as for any agent.
@@ -120,23 +125,35 @@ prints `allow` for any other tool.
 |---|---|
 | No Max linked, or a Dial or a Pro only | `ask` gets 204 at once and prints nothing: identical to main |
 | Max unplugged while a question is held | every held request gets 204; the terminal's dialog is still up |
-| Person answers in the terminal first | Claude Code kills the hook; the Max closes the question, toast "answered in Orca" |
-| Max answer arrives after that | `answer.receipt` refuses "Answered in Orca."; nothing reaches Claude Code |
+| Person answers in the terminal first | `PostToolUse` → `answered`: the Max closes the question, toast "answered in Orca"; the held `ask` gets 204 |
+| Person presses Esc in the terminal | Claude Code kills the hook: the Max closes the question, no toast |
+| Max answer arrives after that | `answer.receipt` refuses "Answered in Orca."; nothing reaches Claude Code (a late hook output is ignored anyway) |
+| The `PostToolUse` never comes (an old plugin) | the hold lasts until the next hold of that session or the 600 s; the Max's answer is then ignored by Claude Code |
 | A second question in the same session | the first request ended when its dialog did; the second is its own held request |
 | Daemon restarts | the held socket closes; `ask` prints nothing; the dialog stays |
 | Words match no option | sent as free text |
 | The hook's 600 s run out | the question closes on the Max; the dialog stays in the terminal |
 
-## Checked first (plan step 1, by hand, one throwaway session)
+## Checked first (26 Nov 2026, by hand, Claude Code 2.1.332)
 
-Diego's check proved the PermissionRequest path for permission prompts. For AskUserQuestion two things are unproven:
+A throwaway folder, project-local settings only (`--setting-sources project,local`), Claude Code in tmux, a
+`PermissionRequest` hook (matcher `AskUserQuestion`) that saved its stdin and waited for an answer file, and a
+`PostToolUse` hook that saved its stdin. Results:
 
-1. A plugin `PermissionRequest` hook fires for AskUserQuestion, and `allow` with `updatedInput.answers` answers it
-   (the Claude Code source read in `docs/plans/2026-11-16-hook-driven-agent-status-facts-claude.md` says `allow`
-   without `updatedInput` does not; with it is the Agent SDK's documented shape).
-2. The shape of `answers` (keyed by question text, a label or free text; several labels for multi-select).
+1. **The hook fires for AskUserQuestion** in `manual` (default), `auto` and `bypassPermissions` modes; stdin has
+   `session_id`, `transcript_path`, `cwd`, `permission_mode`, `prompt_id`, `tool_name`, and `tool_input.questions`
+   (`question`, `header`, `options[{label, description}]`, `multiSelect`).
+2. **The terminal's dialog is up while the hook waits.**
+3. **`allow` with `updatedInput: {questions, answers}` answers it:** the transcript shows "Answered Claude's questions:
+   · Which database for the tests? → SQLite · Allowed by PermissionRequest hook" and Claude goes on with it.
+   `answers` is keyed by the question's text; a value is an option's label, or any words (free text, taken as is), or
+   several labels joined by ", " for a multi-select; two questions in one call take two keys.
+4. **An answer typed in the terminal does not end the hook** (it ran on 15+ s later, to its own timeout); its output
+   after that is ignored, nothing changes. **Esc kills the hook** (SIGTERM).
+5. **`PostToolUse` (matcher `AskUserQuestion`) fires right after every answer**, typed or from the hook, with the
+   answers in `tool_input.answers`; none after Esc.
 
-If either fails, stop and come back to the owner before any other step.
+So the design takes `PostToolUse` as the "answered in the app" signal (sections 1 and 2).
 
 ## Tests
 

@@ -28,8 +28,8 @@ Paths: `AK` `cli/src/deviceClaude/ask.ts`, `AD` `cli/src/deviceClaude/asked.ts`,
 
 | # | Task | Files | Depends on | Test that fails first |
 |---|---|---|---|---|
-| 0 | Check by hand: a hook answers AskUserQuestion | a temp folder only | none | none: a written result |
-| 1 | The hook client `ask` and its plugin entry | `AK`, `AK` spec, `CM`, `CM` spec, `HJ`, `plugins/harness-device/hooks/ask`, `plugins/harness-device/test/device.test.ts` | 0 | `AK` spec: decision printed only for a matching 200 |
+| 0 | Check by hand: a hook answers AskUserQuestion (**done 26 Nov**) | a temp folder only | none | none: a written result |
+| 1 | The hook clients `ask` and `answered`, their plugin entries | `AK`, `AK` spec, `CM`, `CM` spec, `HJ`, `plugins/harness-device/hooks/{ask,answered}`, `plugins/harness-device/test/device.test.ts` | 0 | `AK` spec: decision printed only for a matching 200 |
 | 2 | The route and its forward to the devices | `HS`, `HS` spec, `DH`, `DH` spec, `API`, `DP`, `DP` spec | 0 | `DH` spec: a hold forwarded, its client going tells the devices |
 | 3 | The held questions store | `HQ`, `HQ` spec | 0 | `HQ` spec: off with no Max, release on unlink, timeout |
 | 4 | The Max's cable session asks and answers a hold | `CS`, `CS` spec, `DV`, `DV` spec, `OB` | 2, 3 | `CS` spec: caps `a` and a reviewed question for a Max only |
@@ -58,22 +58,14 @@ Paths: `AK` `cli/src/deviceClaude/ask.ts`, `AD` `cli/src/deviceClaude/asked.ts`,
   task's specs and the existing specs that touch the changed code>`, `npx tsc --noEmit -p .`; firmware: `FW/test/run.sh`
   and `FW/test/golden.sh` (both heights). Report the commands and the pass/fail counts.
 
-## Task 0: check by hand that a hook answers AskUserQuestion
+## Task 0: check by hand that a hook answers AskUserQuestion — done 26 Nov
 
-The spec's "Checked first". Nothing else starts until this passes; if it fails, stop and tell the owner.
-
-- [ ] Ask the owner before starting (it runs Claude Code on their account).
-- [ ] A temp folder with `.claude/settings.local.json`: a `PermissionRequest` hook, matcher `AskUserQuestion`, timeout
-  120, running a script that writes its stdin to a file, waits for a file `answer.json` to appear (or 90 s), then
-  prints its contents.
-- [ ] Claude Code in that folder, in tmux, asked to "use AskUserQuestion to ask me Postgres or SQLite".
-- [ ] Record: the hook fired (stdin saved, with `tool_input.questions`); the terminal showed its dialog while the hook
-  waited; writing `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"questions":<as read>,"answers":{"<question>":"SQLite"}}}}}`
-  closed the dialog and Claude went on with "SQLite"; a free-text value worked; a multi-select question's value shape;
-  typing the answer in the terminal first ended the hook (the script killed, `answer.json` ignored).
-- [ ] If `PermissionRequest` does not fire for AskUserQuestion, try `PreToolUse` with `permissionDecision: "allow"` and
-  `updatedInput` and record the same points (the dialog does not show while a PreToolUse hook waits: say so).
-- [ ] Write the result into the spec's "Checked first" section (what passed, the exact `answers` shape).
+- [x] The owner allowed it. Throwaway folder, project-local settings only, Claude Code 2.1.332 in tmux.
+- [x] Passed: the hook fires (manual, auto, bypassPermissions); the dialog is up while it waits; `allow` +
+  `updatedInput.answers` answers it (keyed by question text; label, free text, or labels joined by ", ").
+- [x] Changed the design: a terminal answer does **not** end the hook (Esc does). `PostToolUse` fires after every
+  answer, so it is the "answered in the app" signal: tasks 1–4 below carry it.
+- [x] Written into the spec's "Checked first".
 
 ## Task 1: the hook client `ask`
 
@@ -86,21 +78,28 @@ The spec's "Checked first". Nothing else starts until this passes; if it fails, 
   - exits 0 in every case.
 - [ ] `AK`: as `AD`'s shape (`AskDeps { stdin, hold }`); the transport `localSocketRoute`/`daemonFetch` as `AD` uses,
   `POST /api/hook/question`, no write deadline (the hold is the point), the socket's close ends it.
-- [ ] `CM`: `harness device claude ask` beside `asked`; `CM` spec case as `asked`'s (`command.spec.ts:256`).
-- [ ] `plugins/harness-device/hooks/ask` launcher, as `hooks/asked` (exec of the harness binary, stdout passed through).
-- [ ] `HJ`: a second `PermissionRequest` entry, matcher `AskUserQuestion`, timeout 600, `onFailure: continue`, the
-  Windows half printing nothing (Windows is out of this round: the dialog alone, as today).
-- [ ] `plugins/harness-device/test/device.test.ts`: the hooks file has both entries; the `*` one is unchanged.
+- [ ] `answered` in `AK` (its own export): reads the `PostToolUse` stdin, posts `{sessionId, answered: true}` with
+  `AD`'s 1 s write deadline, never reads the reply, prints nothing, exit 0; spec cases as `AD`'s (bounded stdin, wrong
+  tool → nothing sent, no socket → nothing sent).
+- [ ] `CM`: `harness device claude ask` and `harness device claude answered` beside `asked`; `CM` spec cases as
+  `asked`'s (`command.spec.ts:256`).
+- [ ] `plugins/harness-device/hooks/ask` and `hooks/answered` launchers, as `hooks/asked` (`ask` passes stdout through).
+- [ ] `HJ`: a second `PermissionRequest` entry, matcher `AskUserQuestion`, timeout 600, and a `PostToolUse` entry,
+  matcher `AskUserQuestion`, timeout 5; both `onFailure: continue`, their Windows halves printing nothing (Windows is
+  out of this round: the dialog alone, as today).
+- [ ] `plugins/harness-device/test/device.test.ts`: the hooks file has the three entries; the `*` one is unchanged.
 
 ## Task 2: the route and its forward
 
-- [ ] `DH` spec: `parseQuestionHold` bounds; a hold forwarded to `devices().questionHold`; the client going calls
-  `questionGone(holdId)` once and drops the late answer (`openCall`); `ready()` false → `'off'` at once.
-- [ ] `DH`: `QuestionHold`, `QuestionAnswer`, `DeviceHookPort.questionHold/questionGone`, the parse; `API`'s fallbacks
-  (`questionHold: later({ off: true })`, as `inboxPoll`).
+- [ ] `DH` spec: `parseQuestionHold` bounds (a hold, or `{sessionId, answered: true}`); a hold forwarded to
+  `devices().questionHold`; the client going calls `questionGone(holdId)` once and drops the late answer (`openCall`);
+  `answered` forwarded to `devices().questionAnswered(sessionId)` and answered at once; `ready()` false → `'off'`.
+- [ ] `DH`: `QuestionHold`, `QuestionAnswer`, `DeviceHookPort.questionHold/questionGone/questionAnswered`, the parse;
+  `API`'s fallbacks (`questionHold: later({ off: true })`, as `inboxPoll`).
 - [ ] `HS`: `POST /api/hook/question`, as `/api/hook/inbox` (hook token check, `gone` before the body, 16 KB body);
-  `'off'` → 204, `'invalid'` → 400, an answer → 200. `HS` spec cases beside the inbox ones.
-- [ ] `DP`: the bridge (`questionHold`, `questionGone`), as `inboxPoll`; `DP` spec.
+  `'off'` → 204, `'invalid'` → 400, an answer → 200, `answered` → 200 `{ok: true}`. `HS` spec cases beside the inbox
+  ones.
+- [ ] `DP`: the bridge (`questionHold`, `questionGone`, `questionAnswered`), as `inboxPoll`; `DP` spec.
 
 ## Task 3: the held questions store
 
@@ -108,7 +107,10 @@ The spec's "Checked first". Nothing else starts until this passes; if it fails, 
   - `hold(sessionId, questions)` with no Max → `'off'` at once;
   - with a Max → open, id `held:<uuid>`, listed by session; a second hold for the session ends the first (`'off'`);
   - `answer(id, answers)` resolves the hold with answers keyed by question text, refuses an unknown id or key;
-  - `gone(id)` closes it and tells its listener `answeredElsewhere`; timeout (600 s) closes it with `timedOut`;
+  - `answered(sessionId)` closes that session's open hold (`'off'` to its `ask`) and tells its listener
+    `answeredInApp`; after the hold was answered from the Max it does nothing;
+  - `gone(id)` closes it and tells its listener `gone` (Esc, Claude Code quit); timeout (600 s) closes it with
+    `timedOut`;
   - the Max unlinking releases every hold `'off'`.
 - [ ] `HQ`: the store, with a listener for open / close (reason) that the cable session hears.
 
@@ -122,7 +124,7 @@ The spec's "Checked first". Nothing else starts until this passes; if it fails, 
   - a Max: the held agent's caps gain `a`; the question goes as a reviewed question (`question`, then `question.read` →
     `question.state` with every option); `answer.reviewed` resolves the hold with the mapped answers and
     `answer.receipt` ok; `voice.question` drafts for it (`canSpeakQuestion`);
-  - a hold closed `answeredElsewhere` → `question.close` and the toast "<name> was answered in <Host>"; closed
+  - a hold closed `answeredInApp` → `question.close` and the toast "<name> was answered in <Host>"; closed `gone` or
     `timedOut` → `question.close`, no toast; an answer after close → receipt refused "Answered in <Host>.";
   - a Dial and a Pro: no frame differs from today's for the same events.
 - [ ] `CS`: an `isMax` flag set in hello (beside `markApps`), the held map, the caps override, the routing in
