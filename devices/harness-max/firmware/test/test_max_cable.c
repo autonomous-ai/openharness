@@ -116,9 +116,12 @@ void pro_app_turn_stats(const char *id, int passed, int failed, int commits, int
 {
     ev_t *e = add(EV_STATS, id); e->n1 = passed; e->n2 = failed; e->n3 = commits; e->n4 = tokens_in; e->n5 = tokens_out;
 }
-void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier)
+void pro_app_summary(const char *id, const char *name, const char *app, const char *text, const char *recap,
+                     const char *full, bool restore, pod_tier_t tier)
 {
     ev_t *e = add(EV_SUMMARY, id); put(e->a, text); put(e->b, recap); put(e->c, full); e->n1 = restore; e->n2 = tier;
+    snprintf(e->d, sizeof e->d, "%s", name ? name : "<null>");
+    snprintf(e->app, sizeof e->app, "%s", app ? app : "<null>");
 }
 void pro_app_notif_replace(const pro_notif_row_t *rows, int n)
 {
@@ -923,6 +926,19 @@ static void test_notifications(void)
     feed("{\"t\":\"summary\",\"agentId\":\"a\",\"text\":\"t\",\"tier\":7}");
     CHECK(nev == 6 && evs[0].n2 == POD_TIER_ALERT && evs[1].n2 == POD_TIER_LIST && evs[2].n2 == POD_TIER_SILENT &&
           evs[3].n2 == POD_TIER_SILENT && evs[3].n1 == 1 && evs[4].n2 == POD_TIER_SILENT && evs[5].n2 == POD_TIER_ALERT);
+
+    // A Max's frame names the agent and its app (`name`, `app`: cableSession.ts, for an agent of any app), so the bar
+    // files the finished turn of one off its ring; an older daemon's (or a field that is not a string) is NULL.
+    reset();
+    feed("{\"t\":\"summary\",\"agentId\":\"web\",\"name\":\"landing-web\",\"app\":\"orca\",\"text\":\"Live.\","
+         "\"recap\":\"r\",\"tier\":\"alert\"}");
+    feed("{\"t\":\"summary\",\"agentId\":\"a\",\"text\":\"t\",\"tier\":\"list\",\"quiet\":true}");
+    feed("{\"t\":\"summary\",\"agentId\":\"a\",\"name\":7,\"app\":null,\"text\":\"t\"}");
+    CHECK(nev == 3 && evs[0].kind == EV_SUMMARY && !strcmp(evs[0].id, "web") && !strcmp(evs[0].d, "landing-web"));
+    CHECK(!strcmp(evs[0].app, "orca") && !strcmp(evs[0].a, "Live.") && !strcmp(evs[0].b, "r"));
+    CHECK(evs[0].n2 == POD_TIER_ALERT);
+    CHECK(!strcmp(evs[1].d, "<null>") && !strcmp(evs[1].app, "<null>") && evs[1].n2 == POD_TIER_LIST);
+    CHECK(!strcmp(evs[2].d, "<null>") && !strcmp(evs[2].app, "<null>"));
 
     // turn.error carries its message to the app (the failed entry's text).
     reset();

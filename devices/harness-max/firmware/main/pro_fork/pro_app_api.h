@@ -1,7 +1,8 @@
 // Harness Max's copy of the Pro's app contract: what the cable (main/pro_fork/cable/pro_cable.c) tells the app
 // (main/app/max_app.c). main/pro_fork is first on every Max build's include path, so this header is the one every
 // "pro_app_api.h" of the Max's build reads, the Pro's sources compiled there included. What the Max adds: each agent's
-// host and caps, the apps, answering on the device, New Harness's form, toasts, and a notification row's question flag.
+// host and caps, the apps, a summary's agent name and app, answering on the device, New Harness's form, toasts, and a
+// notification row's question flag.
 // pro_fork upstream: devices/harness-pro/firmware/main/pro_app_api.h
 // pro_fork blob: 7d4f860e59e93b920d979a1409c18e9068fc6a20 (main fc16e78f94)
 // scripts/check_pro_forks.py fails once the upstream file is no longer that blob: re-port its change here, then
@@ -86,8 +87,11 @@ void pro_app_turn_stats(const char *id, int tests_passed, int tests_failed, int 
 // `text` and `recap` are NULL when absent, `full` is NULL from a daemon without recap=long-v1.
 // `tier`: how loud a live turn's end is (see pod_tier_t; a `restore` is never news, whatever it says): alert files an unread
 // entry, shows the banner and beeps (one beep per POD_BEEP_COALESCE_MS), list only files the entry, silent files nothing.
-// The recap itself is applied either way.
-void pro_app_summary(const char *id, const char *text, const char *recap, const char *full, bool restore, pod_tier_t tier);
+// The recap itself is applied either way. name and app: the agent's name and its app's id (`name`, `app`: said to a Max
+// for an agent of any app, cableSession.ts), NULL without them (an older daemon); the Max files the finished turn of an
+// agent off its ring by them.
+void pro_app_summary(const char *id, const char *name, const char *app, const char *text, const char *recap,
+                     const char *full, bool restore, pod_tier_t tier);
 
 // ---- notifications ----
 // notif.replace: the whole unread list (the daemon sends it on greeting; at most 8 items, one per agent). Strings are never

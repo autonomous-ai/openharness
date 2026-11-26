@@ -74,6 +74,19 @@ max_agent_t *max_guest_join(const char *id, const char *name, const char *app, u
     return a;
 }
 
+max_agent_t *max_guest_done(const char *id, const char *name, const char *app, const char *note, uint32_t at,
+                            uint32_t now_ms)
+{
+    max_agent_t *a = max_guest_join(id, name, app, now_ms);
+    if (!a) return NULL;
+    a->state = MAX_DONE;   // its page reads "Done" and what it said, as a ring agent's after its summary
+    a->turn_open = false;  // over: a start after this is a new turn (turn)
+    a->since_ms = at;      // when it finished, not when it was tapped
+    max_copy(a->note, sizeof a->note, note);
+    a->note_until = at + MAX_DONE_MS;
+    return a;
+}
+
 bool max_guest_stays(const max_agent_t *a)
 {
     return a->state == MAX_ASKING || (max_m.view == MAX_VIEW_AGENT && !strcmp(max_m.selected, a->id)) ||
@@ -258,10 +271,11 @@ void max_next_question(const char *except, uint32_t now_ms)
     else max_show(MAX_VIEW_OVERVIEW);
 }
 
-// A notice of who (its name, engine and app kept: the agent may leave the ring before it is read), why and its words.
-// `quiet`: the same notice is left as it is (and false comes back: Inbox did not change).
-static bool inbox_put(const char *id, const char *name, const char *engine, const char *app, max_attn_t why,
-                      const char *words, bool quiet, uint32_t now_ms)
+// A notice of who (its name, engine and app kept: the agent may leave the ring before it is read), why and its words;
+// `host` an agent off the ring's app id (max_inbox_t), else NULL. `quiet`: the same notice is left as it is (and false
+// comes back: Inbox did not change).
+static bool inbox_put(const char *id, const char *name, const char *engine, const char *app, const char *host,
+                      max_attn_t why, const char *words, bool quiet, uint32_t now_ms)
 {
     static char text[MAX_QUESTION_BYTES];   // with the scan below, over the cable_link task's frame budget
     max_copy(text, sizeof text, words);
@@ -281,6 +295,7 @@ static bool inbox_put(const char *id, const char *name, const char *engine, cons
     max_copy_label(n->name, sizeof n->name, name);
     max_copy(n->engine, sizeof n->engine, engine);
     max_copy(n->app, sizeof n->app, app);
+    max_copy(n->host, sizeof n->host, host);
     n->kind = why;
     memcpy(n->text, text, sizeof n->text);
     n->at = now_ms;
@@ -291,7 +306,7 @@ static bool inbox_put(const char *id, const char *name, const char *engine, cons
 // The notice's words: the question, or what the turn said (a failure's error, a summary's text).
 static void inbox_add(const max_agent_t *a, max_attn_t why, bool quiet, uint32_t now_ms)
 {
-    inbox_put(a->id, a->name, a->engine, max_app_of(a), why, why == MAX_ATTN_ASK ? a->question : a->note, quiet,
+    inbox_put(a->id, a->name, a->engine, max_app_of(a), NULL, why, why == MAX_ATTN_ASK ? a->question : a->note, quiet,
               now_ms);
 }
 
@@ -306,14 +321,24 @@ static void inbox_words(const max_agent_t *a)
     }
 }
 
+// The done note for this agent from now, the newest over whatever is up. One off the ring keeps its name, its app's id
+// and its words with it; a ring agent's (name NULL) reads its agent.
+static void done_note(const char *id, const char *name, const char *app, const char *words, uint32_t now_ms)
+{
+    max_copy(max_m.done_id, sizeof max_m.done_id, id);
+    max_m.done_from = now_ms;
+    max_copy_label(max_m.done_name, sizeof max_m.done_name, name);
+    max_copy(max_m.done_app, sizeof max_m.done_app, app);
+    max_copy(max_m.done_note, sizeof max_m.done_note, words);
+}
+
 void max_attend(max_agent_t *a, max_attn_t why, uint32_t now_ms)
 {
     max_m.idle_from = now_ms;
     max_m.news |= why == MAX_ATTN_ASK ? MAX_NEWS_ASK : why == MAX_ATTN_FAIL ? MAX_NEWS_FAILED : MAX_NEWS_DONE;
     inbox_add(a, why, false, now_ms);
-    if (why == MAX_ATTN_DONE) {   // never the glass (the owner's call, 18 Nov): the newest note, over whatever is up
-        max_copy(max_m.done_id, sizeof max_m.done_id, a->id);
-        max_m.done_from = now_ms;
+    if (why == MAX_ATTN_DONE) {   // never the glass (the owner's call, 18 Nov): its note
+        done_note(a->id, NULL, NULL, NULL, now_ms);
         return;
     }
     if (max_m.talk != MAX_TALK_IDLE || max_form_open()) {   // a person talks or fills the form: only the toast
@@ -338,7 +363,7 @@ bool max_file_notice(const char *id, const char *name, const char *text, bool qu
         max_m.idle_from = now_ms;
         max_m.news |= MAX_NEWS_ASK;
     }
-    return inbox_put(id, name, "", "", MAX_ATTN_ASK, text, quiet, now_ms);
+    return inbox_put(id, name, "", "", NULL, MAX_ATTN_ASK, text, quiet, now_ms);
 }
 
 unsigned max_ui_take_news(void)
@@ -816,11 +841,38 @@ bool max_ui_turn(const char *id, const char *kind, const char *text, int elapsed
 bool max_ui_summary(const char *id, const char *text, const char *recap, bool restore, pod_tier_t tier,
                     uint32_t now_ms)
 {
-    max_agent_t *a = max_find(id);
-    if (!a || restore) return false;   // history filled back in: never news
-    s_before = *a;
+    return max_ui_summary_from(id, NULL, NULL, text, recap, restore, tier, now_ms);
+}
+
+// The finished turn of an agent off the ring (another app's while the ring shows one), by the name and app the frame
+// gave it: the alert tier rings and files an unread notice under them, and puts up the done note though its agent is
+// not on the glass, as a ring agent's alert does; the list tier files the notice only (the same one kept as it was).
+// Without both (an older daemon), or with nothing to say, nothing. True when Inbox or the note changed.
+static bool summary_off_ring(const char *id, const char *name, const char *app, const char *say, pod_tier_t tier,
+                             uint32_t now_ms)
+{
+    if (!name || !name[0] || !app || !app[0] || !say || tier == POD_TIER_SILENT) return false;
+    char host[PRO_APP_ID_BYTES] = "";
+    if (strnlen(app, sizeof host) < sizeof host) max_copy(host, sizeof host, app);   // as a guest takes it
+    const char *shown = max_app_name(host);   // as a guest's app reads (max_app_of)
+    const bool alert = tier == POD_TIER_ALERT;
+    const bool filed = inbox_put(id, name, "", shown ? shown : host, host, MAX_ATTN_DONE, say, !alert, now_ms);
+    if (!alert) return filed;
+    max_m.idle_from = now_ms;
+    max_m.news |= MAX_NEWS_DONE;
+    done_note(id, name, host, say, now_ms);
+    return true;
+}
+
+bool max_ui_summary_from(const char *id, const char *name, const char *app, const char *text, const char *recap,
+                         bool restore, pod_tier_t tier, uint32_t now_ms)
+{
+    if (restore) return false;   // history filled back in: never news
     // "done" is the daemon's placeholder when the turn had nothing to say: the recap speaks instead.
     const char *say = text && text[0] && strcmp(text, "done") ? text : recap && recap[0] ? recap : NULL;
+    max_agent_t *a = max_find(id);
+    if (!a) return summary_off_ring(id, name, app, say, tier, now_ms);
+    s_before = *a;
     const bool failed = a->state == MAX_FAILED;
     a->sent = false;   // the daemon speaks for the turn now
     if (failed) {
@@ -1127,8 +1179,12 @@ bool max_toast_shown(uint32_t now_ms)
 
 bool max_done_shown(uint32_t now_ms)
 {
-    return max_m.done_id[0] && max_attn_holds(max_m.done_id, MAX_ATTN_DONE) &&
-           now_ms - max_m.done_from < MAX_DONE_NOTE_MS;
+    if (!max_m.done_id[0] || now_ms - max_m.done_from >= MAX_DONE_NOTE_MS) return false;
+    if (!max_m.done_name[0]) return max_attn_holds(max_m.done_id, MAX_ATTN_DONE);
+    // An agent off the ring: its note holds, also once the bar turned to its app and it rests there; not once it works
+    // or asks again.
+    const max_agent_t *a = max_find(max_m.done_id);
+    return !a || a->state == MAX_DONE || a->state == MAX_IDLE;
 }
 
 bool max_can_talk(const max_agent_t *a)

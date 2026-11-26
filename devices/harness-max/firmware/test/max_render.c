@@ -498,6 +498,57 @@ static void s_row_drag(void)
     max_ui_touch(true, 900, 240, T0 - 40);
 }
 
+// ---- Notify and reply (26 Nov): another app's agents, from the bar ----
+// Only the calls max_app.c makes, at the times it would make them: the frames, the finger, the clock's tick and its
+// talk_due, the recorder's state and the mic's levels. Nothing set straight in max_m.
+
+// The finger's tap on the first hit of this kind the last frame drew: down at `at`, up 100 ms later.
+static max_act_t tap_hit(max_hit_kind_t kind, uint32_t at)
+{
+    for (int i = 0; i < max_m.hit_count; i++) {
+        const max_hit_t *h = &max_m.hits[i];
+        if (h->kind != kind) continue;
+        const int x = h->x + h->w / 2, y = h->y + h->h / 2;
+        max_ui_touch(true, x, y, at);
+        return max_ui_touch(false, x, y, at + 100);
+    }
+    return (max_act_t){MAX_ACT_NONE, "", "", 0, ""};
+}
+static const char WEB_SAID[] = "The pricing page is live on staging: 3 plans, an annual toggle, and the FAQ.";
+// An Orca agent's turn ends while the ring shows Harness: its alert summary, named by the frame's name and app, puts up
+// its done note, though no cell is its.
+static void s_n_done_other(void)
+{
+    harness();
+    max_ui_summary_from("web", "landing-web", "orca", WEB_SAID, NULL, false, POD_TIER_ALERT, T0 - 1000);
+}
+// A tap on that note: the agent a guest on the ring, its page up at once, its mic a second later (the tick's
+// talk_due, then the recorder), two seconds of speech in.
+static void s_n_done_other_talk(void)
+{
+    harness();
+    max_ui_summary_from("web", "landing-web", "orca", WEB_SAID, NULL, false, POD_TIER_ALERT, T0 - 4000);
+    frame(T0 - 3500);
+    tap_hit(MAX_HIT_DONE_NOTE, T0 - 3100);
+    frame(T0 - 2900);   // its pane opens across the row
+    if (max_ui_talk_due(T0 - 2000).kind == MAX_ACT_TALK) max_ui_talk(MAX_TALK_RECORDING, T0 - 2000);
+    static const uint8_t SPEECH[] = {0, 1, 2, 3, 2, 4, 3, 2, 3, 4, 4, 3, 2, 3, 2, 1, 3, 4, 3, 2};
+    for (size_t i = 0; i < sizeof SPEECH; i++) max_ui_level(SPEECH[i], T0 - 2000 + (uint32_t)i * 100u);
+    frame(T0 - 1000);
+}
+// The person answered Claude in Orca first: the daemon closes the question of the Orca agent that took the glass as a
+// guest, and sends its toast. Attention goes, the guest with it (the tick), and Harness's row is back under the notice.
+static void s_n_answered_elsewhere(void)
+{
+    static const pro_ask_item_t db = {"db", "The tests need a database. Postgres in Docker, or SQLite in memory?",
+                                      {"Postgres in Docker", "SQLite in memory"}, 2, false, true};
+    harness();
+    max_ui_question_from("api", "api-fix", "orca", "q-db", db.q, &db, 1, false, false, false, T0 - 6000);
+    max_ui_question_close("api");
+    max_ui_tick(T0 - 1000);
+    max_ui_notice("api-fix was answered in Orca", MAX_NOTICE_MS, T0 - 300);   // up whole: it fades in over 300 ms
+}
+
 // Inbox's cards dragged to their end: the last card's right edge at the glass's margin, the first ones under the header
 // column, one cut there.
 static void s_inbox_end(void)
@@ -537,6 +588,8 @@ static const screen_t SCREENS[] = {
     {"form-busy", s_form_busy}, {"form-failed", s_form_failed}, {"form-say", s_form_say}, {"form-toast", s_form_toast},
     {"row-opening", s_row_opening}, {"row-closing", s_row_closing}, {"row-drag", s_row_drag},
     {"overview-loops", s_overview_loops},
+    {"n-done-other", s_n_done_other}, {"n-done-other-talk", s_n_done_other_talk},
+    {"n-answered-elsewhere", s_n_answered_elsewhere},
 };
 enum { SCREEN_COUNT = sizeof SCREENS / sizeof SCREENS[0] };
 

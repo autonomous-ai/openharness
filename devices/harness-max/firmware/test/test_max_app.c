@@ -731,15 +731,15 @@ static void test_each_alert_its_chime(void)
     pro_app_turn("b", "started", "", 0);
     pro_app_turn("b", "error", "boom", 0);
     CHECK(BEEPS == 2 && CHIMES[MAX_CHIME_FAILED] == 1);
-    pro_app_summary("b", "Could not reach the API", NULL, NULL, false, POD_TIER_ALERT);   // the failure's words
+    pro_app_summary("b", NULL, NULL, "Could not reach the API", NULL, NULL, false, POD_TIER_ALERT);   // its words
     pro_app_turn("c", "started", "", 0);
-    pro_app_summary("c", "Listed", NULL, NULL, false, POD_TIER_LIST);
+    pro_app_summary("c", NULL, NULL, "Listed", NULL, NULL, false, POD_TIER_LIST);
     pro_app_turn("d", "started", "", 0);
-    pro_app_summary("d", "Quiet", NULL, NULL, false, POD_TIER_SILENT);
-    pro_app_summary("e", "From before", NULL, NULL, true, POD_TIER_ALERT);
+    pro_app_summary("d", NULL, NULL, "Quiet", NULL, NULL, false, POD_TIER_SILENT);
+    pro_app_summary("e", NULL, NULL, "From before", NULL, NULL, true, POD_TIER_ALERT);
     CHECK(BEEPS == 2);
     pro_app_turn("f", "started", "", 0);
-    pro_app_summary("f", "Fixed the flaky test", NULL, NULL, false, POD_TIER_ALERT);
+    pro_app_summary("f", NULL, NULL, "Fixed the flaky test", NULL, NULL, false, POD_TIER_ALERT);
     CHECK(BEEPS == 3 && CHIMES[MAX_CHIME_DONE] == 1);
     // Within 30 s of its own last play a sound waits; another sound does not.
     now += 29000;
@@ -747,7 +747,7 @@ static void test_each_alert_its_chime(void)
     pro_app_turn("h", "started", "", 0);
     pro_app_turn("h", "error", "boom", 0);
     pro_app_turn("i", "started", "", 0);
-    pro_app_summary("i", "Shipped", NULL, NULL, false, POD_TIER_ALERT);
+    pro_app_summary("i", NULL, NULL, "Shipped", NULL, NULL, false, POD_TIER_ALERT);
     CHECK(BEEPS == 3);
     now += 1000;
     pro_app_ask("j", NULL, NULL, "r3", "Push?", NULL, 0, false, false);
@@ -795,6 +795,60 @@ static void test_question_off_the_ring_rings_once(void)
     now += 60000;
     pro_app_ask("zz", "Zed", "orca", "r9", "Ship it?", NULL, 0, false, false);
     CHECK(BEEPS == 1);
+}
+
+// A finished turn of an agent off the ring, the frame naming it and its app (a Max's): the alert tier chimes the done
+// sound and wakes the bar, files its notice under that name and app and puts up its note; the list tier files the
+// notice only; an older daemon's frame (no name, no app) is nobody's news, as before. A tap on the note: agent.open
+// after the lock, its guest's page, and its mic from the render task's tick MAX_TALK_DELAY_MS later; the send
+// settled, the guest goes.
+static void test_summary_off_the_ring(void)
+{
+    fresh();
+    reset_chimes();
+    const int filed = max_m.inbox_count;
+    pro_app_sleep();
+    pro_app_summary("web", NULL, NULL, "Shipped", NULL, NULL, false, POD_TIER_ALERT);
+    CHECK(BEEPS == 0 && pro_app_asleep() && max_m.inbox_count == filed && max_m.done_id[0] == 0);
+    pro_app_summary("web", "landing-web", "orca", "The pricing page is live.", "Recap", "Full", false, POD_TIER_ALERT);
+    CHECK(BEEPS == 1 && CHIMES[MAX_CHIME_DONE] == 1 && !pro_app_asleep() && LOCK_DEPTH == 0);
+    CHECK(!max_find("web") && !strcmp(max_m.done_id, "web") && max_done_shown(now));
+    CHECK(!strcmp(max_m.inbox[0].id, "web") && !strcmp(max_m.inbox[0].name, "landing-web"));
+    CHECK(!strcmp(max_m.inbox[0].app, "Orca") && max_m.inbox[0].kind == MAX_ATTN_DONE && max_m.inbox[0].unread);
+    pro_app_summary("api", "api-fix", "orca", "Tests pass.", NULL, NULL, false, POD_TIER_LIST);
+    CHECK(BEEPS == 1 && !strcmp(max_m.inbox[0].id, "api") && !strcmp(max_m.done_id, "web"));
+    // The note's tap.
+    render_pass();
+    OPENS = V_BEGINS = 0;
+    tap_on(find_hit(MAX_HIT_DONE_NOTE, 0));
+    CHECK(OPENS == 1 && !strcmp(OPENED, "web") && V_BEGINS == 0 && max_m.view == MAX_VIEW_AGENT);
+    CHECK(!strcmp(max_ui_selected(), "web") && max_find("web")->guest && max_find("web")->state == MAX_DONE);
+    now += MAX_TALK_DELAY_MS;
+    render_pass();
+    CHECK(V_BEGINS == 1 && !strcmp(V_AGENT, "web") && max_m.talk == MAX_TALK_RECORDING && max_find("web"));
+    agent_drawn();
+    LEVEL = 3;
+    render_pass();
+    tap_page();
+    CHECK(V_WAITING && !strcmp(max_m.notice, "Sent to landing-web") && max_send_holds("web"));
+    pro_app_voice_result(PRO_VOICE_OK, "web");
+    render_pass();
+    CHECK(!max_find("web") && max_m.view == MAX_VIEW_OVERVIEW && LOCK_DEPTH == 0);
+}
+
+// Answered in its app first (the person answered Claude in Orca): the daemon closes the question and sends its toast.
+// Attention goes, the guest with it, the row is back, and the toast is the notice line for MAX_NOTICE_MS (3 s).
+static void test_answered_elsewhere(void)
+{
+    fresh();
+    pro_app_ask("api", "api-fix", "orca", "q1", "Postgres or SQLite?", NULL, 0, false, false);
+    CHECK(max_m.view == MAX_VIEW_ATTENTION && !strcmp(max_m.attn_id, "api") && max_find("api")->guest);
+    pro_app_question_close("api");
+    pro_app_toast("api-fix was answered in Orca");
+    render_pass();
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW && !max_find("api") && LOCK_DEPTH == 0);
+    CHECK(!strcmp(max_m.notice, "api-fix was answered in Orca") && max_notice_shown(now));
+    CHECK(max_m.notice_until == now + MAX_NOTICE_MS && MAX_NOTICE_MS == 3000 && !max_notice_shown(now + 3000));
 }
 
 // notif.replace: a question row makes its ring agent ask, silently (the daemon sends no `question` for it); news rows
@@ -970,6 +1024,8 @@ int main(void)
     test_each_alert_its_chime();
     test_listed_question_is_silent();
     test_question_off_the_ring_rings_once();
+    test_summary_off_the_ring();
+    test_answered_elsewhere();
     test_drawer_rows();
     test_reviewed_answer_is_sent_after_the_lock();
     test_plain_answer_and_a_full_port();

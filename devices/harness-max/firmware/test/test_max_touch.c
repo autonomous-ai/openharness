@@ -915,6 +915,131 @@ static void test_done_note(void)
     CHECK(tap_on(plant(MAX_HIT_DONE_NOTE, 0)).kind == MAX_ACT_NONE && max_m.view == MAX_VIEW_OVERVIEW);
 }
 
+static const char WEB_SAID[] = "The pricing page is live on staging.";
+// The guest a tap on landing-web's note or notice brings: Done since 1000 with what it said, its turn over, its page
+// up and its mic due MAX_TALK_DELAY_MS after the tap let go at `lift`.
+static void web_opened(max_act_t act, uint32_t lift)
+{
+    CHECK(act.kind == MAX_ACT_OPEN_TALK && !strcmp(act.agent_id, "web"));   // as a cell's: agent.open with it
+    const max_agent_t *g = max_find("web");
+    CHECK(g && g->guest && g->state == MAX_DONE && !g->turn_open && g->since_ms == 1000);
+    CHECK(!strcmp(g->name, "landing-web") && !strcmp(g->host, "orca") && !strcmp(g->note, WEB_SAID));
+    CHECK(!strcmp(max_app_of(g), "Orca") && max_takes_voice(g));
+    CHECK(max_m.view == MAX_VIEW_AGENT && !strcmp(max_ui_selected(), "web") && max_m.done_id[0] == 0);
+    CHECK(max_m.talk_soon && max_m.talk_soon_at == lift + MAX_TALK_DELAY_MS && !strcmp(max_m.talk_id, "web"));
+    CHECK(max_m.talk == MAX_TALK_IDLE && max_unread() == 0);
+}
+
+// The done note of another app's agent, off the ring: a tap brings it on as a guest, Done with what it said, its page
+// up at once and its mic MAX_TALK_DELAY_MS later, as a cell's tap. It stays while its page is up, its mic open and its
+// words on their way, and goes once the send settles. Its notice in Inbox does the same; the ring full, either brings
+// it up on the computer. One on the ring since opens as its cell would.
+static void test_done_note_off_the_ring(void)
+{
+    linked(ABCDE, 5);
+    CHECK(max_ui_summary_from("web", "landing-web", "orca", WEB_SAID, NULL, false, POD_TIER_ALERT, 1000));
+    CHECK(!max_find("web") && max_done_shown(1000));
+    overview_drawn();
+    const max_hit_t note = *plant(MAX_HIT_DONE_NOTE, 0);
+    uint32_t t = (T += 1000) + 90;   // a tap lets go 90 ms after it went down
+    web_opened(tap_at(note.x + 5, note.y + 5, t - 90), t);
+    CHECK(max_m.count == 6 && max_find("a") && max_find("e"));
+    // Its page up, the clock lets it be; the mic opens on time.
+    CHECK(max_ui_talk_due(t + MAX_TALK_DELAY_MS - 1).kind == MAX_ACT_NONE);
+    max_ui_tick(t + 500);
+    CHECK(max_find("web") && max_m.view == MAX_VIEW_AGENT);
+    max_act_t act = max_ui_talk_due(t + MAX_TALK_DELAY_MS);
+    CHECK(act.kind == MAX_ACT_TALK && !strcmp(act.agent_id, "web"));
+    max_ui_talk(MAX_TALK_RECORDING, t + MAX_TALK_DELAY_MS);   // the recorder max_app.c starts for it
+    max_ui_level(3, t + 1500);
+    // A tap sends; the page holds the SEND scene, its guest with it, until the daemon takes the words.
+    agent_drawn();
+    no_notice();
+    act = tap_at(HT_WIDTH / 2, HT_HEIGHT - 20, t + 3000);
+    CHECK(act.kind == MAX_ACT_SEND && !strcmp(act.agent_id, "web") && noticed("Sent to landing-web"));
+    max_ui_talk(MAX_TALK_SENDING, t + 3100);
+    max_ui_talk(MAX_TALK_IDLE, t + 3200);
+    max_ui_tick(t + 3300);
+    CHECK(max_find("web") && max_send_holds("web") && max_m.view == MAX_VIEW_AGENT);
+    // Taken: the send settles (no SEND scene for a pet-less engine), the pane goes back and the guest with it.
+    CHECK(max_ui_voice_result(true, "web", t + 3500));
+    CHECK(!max_find("web") && max_m.count == 5 && max_m.view == MAX_VIEW_OVERVIEW);
+
+    // Its notice in Inbox: the same, under the name and app the notice kept. X lets it go.
+    max_show(MAX_VIEW_INBOX);
+    inbox_drawn();
+    const max_hit_t card = *note_of("web", MAX_ATTN_DONE);
+    t = (T += 1000) + 90;
+    web_opened(tap_at(card.x + 5, card.y + 5, t - 90), t);
+    agent_drawn();
+    CHECK(tap_on(x_of_agent()).kind == MAX_ACT_NONE && max_m.view == MAX_VIEW_OVERVIEW);
+    max_ui_tick(T + 200);
+    CHECK(!max_find("web") && max_m.count == 5);
+    CHECK(max_ui_talk_due(T + MAX_TALK_DELAY_MS).kind == MAX_ACT_NONE);
+
+    // A card of a ring agent's finished turn keeps bringing it up on the computer.
+    max_ui_turn("c", "started", "", 0, 2000);
+    max_ui_summary_from("c", "c", "harness", "Fixed it", NULL, false, POD_TIER_ALERT, 2100);
+    max_show(MAX_VIEW_INBOX);
+    inbox_drawn();
+    no_notice();
+    act = tap_on(note_of("c", MAX_ATTN_DONE));
+    CHECK(act.kind == MAX_ACT_OPEN && !strcmp(act.agent_id, "c") && noticed("c is up") && !max_m.talk_soon);
+    CHECK(max_m.view == MAX_VIEW_OVERVIEW && max_m.count == 5);
+
+    // The mic open for a: the tap on the note sends first, then opens the guest's page with the mic closed.
+    CHECK(max_ui_summary_from("web", "landing-web", "orca", WEB_SAID, NULL, false, POD_TIER_ALERT, 3000));
+    agent_page("a");
+    recording(true);
+    drawn_page(MAX_VIEW_AGENT);
+    no_notice();
+    act = tap_on(plant(MAX_HIT_DONE_NOTE, 0));
+    CHECK(act.kind == MAX_ACT_SEND && !strcmp(act.agent_id, "a") && noticed("Sent to a"));
+    CHECK(max_m.view == MAX_VIEW_AGENT && !strcmp(max_ui_selected(), "web") && max_find("web")->guest);
+    CHECK(!max_m.talk_soon && !strcmp(max_m.talk_id, "a"));
+    max_ui_talk(MAX_TALK_IDLE, 0);
+    max_show(MAX_VIEW_OVERVIEW);
+    max_ui_tick(T + 100);
+    CHECK(!max_find("web"));
+
+    // The clock closed the mic under the finger: its lift on the note acts on nothing, and the note stays.
+    CHECK(max_ui_summary_from("web", "landing-web", "orca", WEB_SAID, NULL, false, POD_TIER_ALERT, 4000));
+    agent_page("a");
+    recording(false);
+    drawn_page(MAX_VIEW_AGENT);
+    const max_hit_t *on = plant(MAX_HIT_DONE_NOTE, 0);
+    max_ui_touch(true, on->x + 5, on->y + 5, MAX_HEAR_MS - 10);
+    CHECK(max_ui_talk_due(MAX_HEAR_MS).kind == MAX_ACT_CANCEL);
+    max_ui_talk(MAX_TALK_IDLE, MAX_HEAR_MS);
+    CHECK(max_ui_touch(false, on->x + 5, on->y + 5, MAX_HEAR_MS + 40).kind == MAX_ACT_NONE);
+    CHECK(!max_find("web") && !strcmp(max_m.done_id, "web") && max_m.view == MAX_VIEW_AGENT);
+
+    // On the ring since its note came (the bar turned to its app): it opens as its cell would, no second of it.
+    max_show(MAX_VIEW_OVERVIEW);
+    roster((const char *const[]){"a", "b", "web"}, 3);
+    overview_drawn();
+    plant(MAX_HIT_DONE_NOTE, 0);
+    act = tap_on(&max_m.hits[max_m.hit_count - 1]);
+    CHECK(act.kind == MAX_ACT_OPEN_TALK && !strcmp(act.agent_id, "web") && max_m.count == 3);
+    CHECK(!max_find("web")->guest && max_m.view == MAX_VIEW_AGENT && max_m.talk_soon);
+    max_show(MAX_VIEW_OVERVIEW);
+
+    // The ring full: no guest, brought up on the computer under its name and app.
+    static char ids[MAX_AGENTS][8];
+    const char *full[MAX_AGENTS];
+    for (int i = 0; i < MAX_AGENTS; i++) {
+        snprintf(ids[i], sizeof ids[i], "r%d", i);
+        full[i] = ids[i];
+    }
+    linked(full, MAX_AGENTS);
+    CHECK(max_ui_summary_from("web", "landing-web", "orca", WEB_SAID, NULL, false, POD_TIER_ALERT, 5000));
+    overview_drawn();
+    no_notice();
+    act = tap_on(plant(MAX_HIT_DONE_NOTE, 0));
+    CHECK(act.kind == MAX_ACT_OPEN && !strcmp(act.agent_id, "web") && noticed("landing-web is up in Orca"));
+    CHECK(!max_find("web") && max_m.count == MAX_AGENTS && max_m.view == MAX_VIEW_OVERVIEW && !max_m.talk_soon);
+}
+
 // ---- the clock's side of a recording ----
 
 // A cell's tap opens its agent's page at once and its mic a second later (the owner, 20 Nov: at once was hurried), the
@@ -1356,6 +1481,7 @@ int main(void)
     test_attention();
     test_toast();
     test_done_note();
+    test_done_note_off_the_ring();
     test_talk_due();
     test_talk_due_times();
     test_cell_tap_opens_the_mic_a_second_later();

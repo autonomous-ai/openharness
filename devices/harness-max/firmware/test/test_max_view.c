@@ -1079,6 +1079,44 @@ static void test_done_note(void)
     CHECK(!find_hit(MAX_HIT_DONE_NOTE, 0) && !word(" is done"));
 }
 
+// The note of an agent off the ring (another app's finished turn, by the summary frame's name and app): drawn from what
+// it kept, as a ring agent's, the engine's ">_" mark for its pet (the frame names none), though no cell is its. Tapped,
+// its guest's page reads its name, Done and what it said.
+static void test_done_note_off_the_ring(void)
+{
+    ring(NULL);
+    CHECK(max_ui_summary_from("web", "landing-web", "orca", "The pricing page is live on staging.", NULL, false,
+                              POD_TIER_ALERT, T0 - 1000));
+    show(MAX_VIEW_OVERVIEW, NULL);
+    render_at(T0);
+    CHECK(HITS_ARE(MAX_HIT_DONE_NOTE, MAX_HIT_APPS, MAX_HIT_BELL));
+    const max_box_t note = box_of(&max_m.hits[0]);
+    CHECK(note.x > HT_WIDTH / 2 && note.y > HT_HEIGHT / 2);
+    CHECK(word("landing-web") && within(ht_run_bounds(word("landing-web")), note));
+    CHECK(word(" is done") && within(ht_run_bounds(word(" is done")), note));
+    const ht_run_t *said = text_run("The pricing");
+    CHECK(said && within(ht_run_bounds(said), note) && ht_run_bounds(word(" is done")).x < ht_run_bounds(said).x);
+    for (int i = 0; i < max_m.cell_hits; i++) CHECK(strcmp(max_m.cell_id[i], "web"));
+    max_box_t boxes[2 + MAX_CELLS] = {box_of(find_hit(MAX_HIT_APPS, 0)), box_of(find_hit(MAX_HIT_BELL, 0))};
+    for (int i = 0; i < max_m.cell_hits; i++) boxes[2 + i] = max_m.cell_box[i];
+    check_words(boxes, 2 + max_m.cell_hits);
+    check_glass();
+    check_hits();
+    check_budget();
+    // Gone after MAX_DONE_NOTE_MS, as a ring agent's: no hit at once, its words once it faded out.
+    render_at(T0 - 1000 + MAX_DONE_NOTE_MS);
+    CHECK(!find_hit(MAX_HIT_DONE_NOTE, 0));
+    render_at(T0 + MAX_DONE_NOTE_MS);
+    CHECK(!find_hit(MAX_HIT_DONE_NOTE, 0) && !word(" is done"));
+    // Its guest's page.
+    CHECK(max_guest_done("web", "landing-web", "orca", "The pricing page is live on staging.", T0 - 1000, T0));
+    show(MAX_VIEW_AGENT, "web");
+    render_at(T0);
+    CHECK(word("landing-web") && word("Done") && word("Tap to talk") && text_run("The pricing page is live"));
+    agent_words();
+    check_budget();
+}
+
 static void test_notice(void)
 {
     ring(NULL);
@@ -1357,6 +1395,7 @@ int main(void)
     test_app_icons();
     test_toast();
     test_done_note();
+    test_done_note_off_the_ring();
     test_notice();
     test_cut_after_an_ellipsis();
     test_update_screen();

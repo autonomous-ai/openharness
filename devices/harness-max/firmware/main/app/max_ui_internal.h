@@ -69,9 +69,12 @@ typedef struct {
     char id[PRO_APP_ID_BYTES], name[CABLE_NAME_MAX];
     int count, waiting;
 } max_app_t;
-// A notice in Inbox: who, from which app, why, and its words, kept after the agent leaves the ring.
+// A notice in Inbox: who, from which app, why, and its words, kept after the agent leaves the ring. `host`: the app's
+// id of an agent off the ring whose finished turn it tells of (max_ui_summary_from), so a tap brings that agent on as
+// a guest; "" for any other.
 typedef struct {
     char id[ID_MAX], name[CABLE_NAME_MAX], engine[12], app[CABLE_NAME_MAX];
+    char host[PRO_APP_ID_BYTES];
     max_attn_t kind;
     char text[MAX_QUESTION_BYTES];
     uint32_t at;
@@ -161,7 +164,8 @@ typedef enum {
     MAX_HIT_TALK_SEND,   // the room's Send while recording
     MAX_HIT_TALK_CANCEL, // the room's Cancel while recording: nothing is sent
     MAX_HIT_TOAST,       // the toast: Attention for its agent (toast_id, toast_attn)
-    MAX_HIT_DONE_NOTE,   // a finished turn's note (done_id): its agent open, the mic closed, its done notices read
+    MAX_HIT_DONE_NOTE,   // a finished turn's note (done_id): its agent open, the mic closed, its done notices read; an
+                         // agent off the ring's opens to talk to, a guest (max_guest_done)
     MAX_HIT_FORM_SAY,    // the form's Say, while max_form_can_say(): a spoken name for its field
     MAX_HIT_PAGE,        // the pager: the next page of lanes, the first after the last
     // Demo V2's pages:
@@ -308,6 +312,10 @@ typedef struct {
     max_attn_t toast_attn;           // why: a question or a failure
     char done_id[ID_MAX];            // the last finished turn's agent, its note shown from done_from (max_done_shown)
     uint32_t done_from;
+    // The note of an agent off the ring (another app's, max_ui_summary_from) keeps its name, its app's id and what it
+    // said, for the note and for the guest a tap on it brings; done_name "" is a ring agent's note, which reads its
+    // agent.
+    char done_name[CABLE_NAME_MAX], done_app[PRO_APP_ID_BYTES], done_note[MAX_NOTE_BYTES];
     char notice[MAX_NOTICE_BYTES];
     uint32_t notice_from, notice_until;   // it came at notice_from (it fades in from there)
     max_talk_t talk;
@@ -418,7 +426,8 @@ void max_set_state(max_agent_t *, max_state_t st, uint32_t now_ms);
 
 // The toast is up: its agent still is what it announced (asking, failed), for MAX_TOAST_MS from toast_from.
 bool max_toast_shown(uint32_t now_ms);
-// The done note is up: its agent is still in the ring and done, for MAX_DONE_NOTE_MS from done_from.
+// The done note is up, for MAX_DONE_NOTE_MS from done_from: its agent still in the ring and done; or, for an agent off
+// the ring, while it has not come onto the ring at work or asking since.
 bool max_done_shown(uint32_t now_ms);
 // The bar may record for this agent now: the link is up, nothing is recorded or sent, no form is up, and the agent is
 // neither on a permission prompt (Yes or No only) nor waiting on an answer that is on its way or in. Whether the agent
@@ -466,6 +475,11 @@ max_agent_t *max_guest_join(const char *id, const char *name, const char *app, u
 // A guest stays while it asks, while its page is up or the words sent to it play out (max_ui_model.c settle lets the
 // rest go).
 bool max_guest_stays(const max_agent_t *);
+// An agent off the ring whose finished turn its done note or its notice told of (max_ui_summary_from): a guest under
+// that name and app, Done since `at` with those words and its turn over, to open and talk to. NULL when the ring is
+// full.
+max_agent_t *max_guest_done(const char *id, const char *name, const char *app, const char *note, uint32_t at,
+                            uint32_t now_ms);
 // Attention leaves `except`'s question (answered, or gone): the question that has waited longest takes it, else
 // Overview.
 void max_next_question(const char *except, uint32_t now_ms);

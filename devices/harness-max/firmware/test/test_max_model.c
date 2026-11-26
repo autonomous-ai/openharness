@@ -522,6 +522,71 @@ static void test_done_note(void)
     CHECK(max_m.done_id[0] == 0);
 }
 
+// A finished turn of an agent off the ring (another app's while the ring shows Harness), named by the summary frame's
+// name and app (said to a Max): the alert tier rings, files an unread notice under them and puts up the done note,
+// though the agent is not on the glass, the note keeping its name, app and words; the list tier files the notice only;
+// silent, history, nothing said or a frame without both (an older daemon) file nothing. A ring agent's summary is as
+// before, name and app or not.
+static void test_off_ring_summary(void)
+{
+    linked(ABC, 3);
+    max_ui_take_news();
+    CHECK(max_ui_summary_from("web", "landing-web", "orca", "The pricing page is live.", "Recap", false,
+                              POD_TIER_ALERT, 1000));
+    CHECK(!max_find("web") && max_m.count == 3 && max_m.view == MAX_VIEW_OVERVIEW);
+    const max_inbox_t *n = &max_m.inbox[0];
+    CHECK(max_m.inbox_count == 1 && !strcmp(n->id, "web") && n->kind == MAX_ATTN_DONE && n->unread);
+    CHECK(!strcmp(n->name, "landing-web") && !strcmp(n->app, "Orca") && !strcmp(n->host, "orca"));
+    CHECK(!strcmp(n->text, "The pricing page is live.") && n->at == 1000 && n->engine[0] == 0);
+    CHECK(!strcmp(max_m.done_id, "web") && max_m.done_from == 1000 && max_done_shown(1000));
+    CHECK(!strcmp(max_m.done_name, "landing-web") && !strcmp(max_m.done_app, "orca"));
+    CHECK(!strcmp(max_m.done_note, "The pricing page is live."));
+    CHECK(max_ui_take_news() == MAX_NEWS_DONE && max_m.idle_from == 1000);
+    // Its clock: a ring agent's note's.
+    as_drawn(1000);
+    CHECK(max_ui_next_wake_ms(1000) == MAX_DONE_NOTE_MS);
+    CHECK(max_done_shown(1000 + MAX_DONE_NOTE_MS - 1) && !max_done_shown(1000 + MAX_DONE_NOTE_MS));
+    // An app the daemon does not name reads as its id; "done" is the placeholder: the recap speaks.
+    CHECK(max_ui_summary_from("rex", "rex-agent", "newapp", "done", "Shipped the fix.", false, POD_TIER_ALERT, 2000));
+    CHECK(!strcmp(max_m.inbox[0].app, "newapp") && !strcmp(max_m.inbox[0].text, "Shipped the fix."));
+    CHECK(!strcmp(max_m.done_id, "rex") && !strcmp(max_m.done_note, "Shipped the fix.") && max_unread() == 2);
+    // The list tier: the notice, unread, and no more: no note, no news.
+    max_ui_take_news();
+    CHECK(max_ui_summary_from("api", "api-fix", "orca", "Tests pass.", NULL, false, POD_TIER_LIST, 3000));
+    CHECK(!strcmp(max_m.inbox[0].id, "api") && max_m.inbox[0].kind == MAX_ATTN_DONE && max_m.inbox[0].unread);
+    CHECK(!strcmp(max_m.inbox[0].host, "orca") && !strcmp(max_m.done_id, "rex") && !max_ui_take_news());
+    // The same again keeps its place and whether it was read.
+    max_show(MAX_VIEW_INBOX);
+    max_show(MAX_VIEW_OVERVIEW);
+    CHECK(!max_ui_summary_from("api", "api-fix", "orca", "Tests pass.", NULL, false, POD_TIER_LIST, 3500));
+    CHECK(max_m.inbox_count == 3 && max_unread() == 0);
+    // Silent, history, nothing said, or no name or app: nothing.
+    CHECK(!max_ui_summary_from("sub", "sub-agent", "orca", "Sub-agent finished", NULL, false, POD_TIER_SILENT, 4000));
+    CHECK(!max_ui_summary_from("old", "old", "orca", "From before", NULL, true, POD_TIER_ALERT, 4000));
+    CHECK(!max_ui_summary_from("mute", "mute", "orca", NULL, NULL, false, POD_TIER_ALERT, 4000));
+    CHECK(!max_ui_summary_from("old", NULL, NULL, "Fixed it", NULL, false, POD_TIER_ALERT, 4000));
+    CHECK(!max_ui_summary_from("old", "old", NULL, "Fixed it", NULL, false, POD_TIER_ALERT, 4000));
+    CHECK(!max_ui_summary_from("old", NULL, "orca", "Fixed it", NULL, false, POD_TIER_ALERT, 4000));
+    CHECK(!max_ui_summary_from("old", "", "", "Fixed it", NULL, false, POD_TIER_ALERT, 4000));
+    CHECK(!max_ui_summary("old", "Fixed it", NULL, false, POD_TIER_ALERT, 4000));
+    CHECK(max_m.inbox_count == 3 && !strcmp(max_m.done_id, "rex") && !max_ui_take_news() && max_m.count == 3);
+    // A ring agent's summary, name and app or not: as before. Its note reads the agent, and goes when it leaves.
+    max_ui_turn("b", "started", "", 0, 5000);
+    CHECK(max_ui_summary_from("b", "b", "harness", "Fixed it", NULL, false, POD_TIER_ALERT, 6000));
+    CHECK(max_find("b")->state == MAX_DONE && !strcmp(max_find("b")->note, "Fixed it"));
+    CHECK(!strcmp(max_m.done_id, "b") && max_m.done_name[0] == 0 && max_done_shown(6000));
+    CHECK(!strcmp(max_m.inbox[0].id, "b") && max_m.inbox[0].host[0] == 0);
+    roster((const char *const[]){"a", "c"}, 2);
+    CHECK(!max_done_shown(6000));
+    // An off-ring note holds while its agent comes onto the ring resting (the bar turned to its app), not once it
+    // works again.
+    CHECK(max_ui_summary_from("web", "landing-web", "orca", "Live.", NULL, false, POD_TIER_ALERT, 7000));
+    roster((const char *const[]){"a", "c", "web"}, 3);
+    CHECK(max_done_shown(7000));
+    max_ui_turn("web", "started", "", 0, 7100);
+    CHECK(!max_done_shown(7100));
+}
+
 // Inbox: every event an unread notice, newest first, kept after its agent leaves; the same one again moves to the top,
 // unread again; leaving Inbox reads them all.
 static void test_inbox(void)
@@ -1141,6 +1206,7 @@ int main(void)
     test_questions_take_attention_oldest_first();
     test_turn_ends_take_attention();
     test_done_note();
+    test_off_ring_summary();
     test_inbox();
     test_quiet_question();
     test_ambient();

@@ -151,8 +151,24 @@ static max_act_t open_cell(const char *id, uint32_t now_ms)
     return act_for(MAX_ACT_OPEN, a->id);   // no voice now: "Talk to it in <App>"
 }
 
-// An Inbox card: a question still open that the bar answers is its Attention; anything else is brought up on the
-// computer, under the name and app the notice kept (its agent may have left the ring).
+// An agent off the ring whose finished turn its done note or its notice told of: it joins the ring as a guest, Done
+// with what it said, and opens as a cell's tap opens it (its page at once, its mic MAX_TALK_DELAY_MS later, the
+// computer opening it too). It stays while its page is up, its mic open or its words on their way, and goes after
+// (max_guest_stays). On the ring since (the bar turned to its app), it opens as its cell would. The ring full: brought
+// up on the computer instead.
+static max_act_t open_guest(const char *id, const char *name, const char *app, const char *note, uint32_t at,
+                            uint32_t now_ms)
+{
+    if (!max_find(id) && !max_guest_done(id, name, app, note, at, now_ms)) {
+        const char *shown = max_app_name(app);
+        return bring_up(id, name, shown ? shown : app, now_ms);
+    }
+    return open_cell(id, now_ms);
+}
+
+// An Inbox card: a question still open that the bar answers is its Attention; the finished turn of an agent off the
+// ring comes on to talk to (open_guest); anything else is brought up on the computer, under the name and app the
+// notice kept (its agent may have left the ring).
 static max_act_t open_note(int i, uint32_t now_ms)
 {
     if (max_m.view != MAX_VIEW_INBOX || i < 0 || i >= max_m.inbox_count) return nothing();
@@ -168,25 +184,32 @@ static max_act_t open_note(int i, uint32_t now_ms)
         max_m.dirty = true;
         return nothing();
     }
+    if (!a && n->kind == MAX_ATTN_DONE && n->host[0])
+        return open_guest(n->id, n->name, n->host, n->text, n->at, now_ms);
     return bring_up(n->id, n->name, n->app, now_ms);
 }
 
 // The done note: its agent open across the row with the mic closed, to read what it did, and its done notices read;
 // one gone from the ring since leaves Inbox, where its notice still is. A note already read or replaced opens nothing.
-static void open_done(void)
+// An agent off the ring's comes on to talk to (open_guest), unless the clock opened or ended a talk under this touch.
+static max_act_t open_done(uint32_t now_ms)
 {
     char id[ID_MAX];
     memcpy(id, max_m.done_id, sizeof id);
+    const bool off = max_m.done_name[0] != 0;
+    if (off && max_m.held) return nothing();
     max_m.done_id[0] = 0;
     max_m.dirty = true;
-    if (!id[0]) return;
-    if (!max_find(id)) {
+    if (!id[0]) return nothing();
+    if (!off && !max_find(id)) {
         go(MAX_VIEW_INBOX);
-        return;
+        return nothing();
     }
     for (int i = 0; i < max_m.inbox_count; i++)
         if (max_m.inbox[i].kind == MAX_ATTN_DONE && !strcmp(max_m.inbox[i].id, id)) max_m.inbox[i].unread = false;
+    if (off) return open_guest(id, max_m.done_name, max_m.done_app, max_m.done_note, max_m.done_from, now_ms);
     show_agent(id);
+    return nothing();
 }
 
 // An app listed besides the one shown, to pick on Apps (V3 hasOtherApps).
@@ -240,7 +263,7 @@ static max_act_t press(const max_hit_t *h, uint32_t now_ms)
         if (view == MAX_VIEW_AGENT) go(MAX_VIEW_OVERVIEW);
         break;
     case MAX_HIT_NOTE: return open_note(h->arg, now_ms);
-    case MAX_HIT_DONE_NOTE: open_done(); break;
+    case MAX_HIT_DONE_NOTE: return open_done(now_ms);
     case MAX_HIT_BODY: {   // the mic, or the computer when the bar cannot listen for it now
         const max_agent_t *a = view == MAX_VIEW_AGENT ? max_find(max_m.selected) : NULL;
         if (!a || max_m.held || max_send_holds(a->id)) break;   // sent: no second recording while it settles
@@ -328,9 +351,9 @@ static max_act_t recording_tap(const max_hit_t *h, uint32_t now_ms)
         }
         return act;
     }
-    if (h && h->kind == MAX_HIT_DONE_NOTE) {
+    if (h && h->kind == MAX_HIT_DONE_NOTE) {   // the words go: an agent off the ring's opens with its mic closed
         const max_act_t act = send_talk(now_ms);
-        open_done();
+        open_done(now_ms);
         return act;
     }
     return send_talk(now_ms);
