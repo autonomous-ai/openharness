@@ -374,11 +374,12 @@ describe('the harness-device plugin', () => {
     await until(() => !running(launcher))
   })
 
-  it('the README names harness device claude disable, and says the dial never answers a prompt or approves anything', () => {
+  it('the README names harness device claude disable, says no device answers a permission prompt or approves anything, and a question is answered only with a Max', () => {
     const readme = readFileSync(join(pluginRoot, 'README.md'), 'utf8')
     expect(readme).toContain('harness device claude disable')
-    expect(readme).toMatch(/never answers a prompt/i)
+    expect(readme).toMatch(/never answers a permission prompt/i)
     expect(readme).toMatch(/approves nothing/i)
+    expect(readme).toMatch(/answers a question only with a Harness Max linked/i)
     expect(readme).not.toMatch(/Allow or Deny|allow or deny/)
   })
 })

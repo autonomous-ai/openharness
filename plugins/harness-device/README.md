@@ -16,6 +16,14 @@ over. Nothing is kept for later.
 
 The mod also tells the daemon which session the Claude app shows, and the dial turns to it while the app is in front.
 
+Questions, with a Harness Max: when Claude asks the person a question (`AskUserQuestion`), a second `PermissionRequest`
+hook, for that tool only (`hooks/ask`), holds it at the daemon for up to 600 s while the terminal's own dialog stays
+up. With a Harness Max linked, the question shows on its bar, and the person's answer there, tapped or said, goes back
+to Claude Code as the answer. Answered in the terminal first, a `PostToolUse` hook (`hooks/answered`) tells the
+daemon, and the question leaves the bar. With no Max linked (a round dial, a Pro, or no device), the daemon lets the
+hook go at once and it prints nothing: the dialog alone answers, as before. Windows is not in this round: there the
+two hooks read their input and exit 0.
+
 On Windows, where a mod reaches no named pipe, the mod runs the Harness CLI instead
 (`%USERPROFILE%\.harness\bin\harness.exe`, else `harness` on `PATH`): one `harness device claude inbox` per session
 holds that request, and `harness device claude attach` tells which session the app shows. The CLI proves Harness's
@@ -33,7 +41,9 @@ the session.
 
 ## What it never does
 
-- It never answers a prompt: the dial approves nothing, and each prompt is answered in its own app.
+- It never answers a permission prompt: a Harness device approves nothing, and each prompt is answered in its own app.
+- It answers a question only with a Harness Max linked, and only with what the person chose or said at the Max; the
+  question is never answered for them.
 - Nothing leaves the computer: the hook and the mod talk only to the daemon on it, and the dial attached to it. The
   dial sees the tool's name and one line of its input; the rest stays in the hook. The mod sends only the session's id.
 
@@ -47,5 +57,6 @@ stays removed.
 harness device claude disable
 ```
 
-It takes effect at once, also in a session already running: the hook and the mod check Claude Code's settings and
-Harness's removal before they act, so the dial shows no more prompts and nothing said at it reaches the session.
+It takes effect at once, also in a session already running: the hooks and the mod check Claude Code's settings and
+Harness's removal before they act, so the dial shows no more prompts, the Max holds no more questions, and nothing said
+at either reaches the session.
