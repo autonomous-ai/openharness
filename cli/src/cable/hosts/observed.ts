@@ -1090,6 +1090,14 @@ export class ObservedSource implements HostSource {
     return panes.length > 0 && panes.every(({ pane }) => pane.held)
   }
 
+  /** The live agent of that engine's session, by its id; none for a session it never heard of, or one that ended. A
+   *  question Claude Code holds for a Harness Max names its session alone (deviceClaude's `ask`): the devices ask it on
+   *  the Max as this agent, and an ended session has nobody left to answer. */
+  agentOfSession(engine: string, sessionId: string): string | undefined {
+    const e = this.entries.get(observedAgentId(engine, sessionId))
+    return e && this.live(e) && e.agent.engine === engine && e.agent.sessionId === sessionId ? e.agent.id : undefined
+  }
+
   /** The product behind the Other page it is on, from its latest hook's hints (otherProduct); none on a host's page. Read
    *  at each call, as a walk of its parents or its outer place can move it off that page after the hook. */
   otherApp(agentId: string): DialOtherApp | undefined {

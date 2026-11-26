@@ -6838,6 +6838,30 @@ describe('ObservedSource and a waiting prompt', () => {
   })
 })
 
+// A question Claude Code holds for a Harness Max names its session alone (deviceClaude's `ask`): the devices ask it on
+// the Max as that session's agent, and a session no list holds is not asked at all
+// (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, § 2).
+describe("ObservedSource and a held question's session", () => {
+  it('agentOfSession is the live agent of that engine and session, and none for another engine, a stranger or an ended one', () => {
+    const { src, ev } = setup()
+    src.ingest(ev('turn-start'))
+    src.ingest(ev('turn-start', { engine: 'codex', sessionId: 's2' }))
+    expect(src.agentOfSession('claude', 's1')).toBe(observedAgentId('claude', 's1'))
+    expect(src.agentOfSession('codex', 's2')).toBe(observedAgentId('codex', 's2'))
+    // The same session id under another engine is another session.
+    expect(src.agentOfSession('codex', 's1')).toBeUndefined()
+    expect(src.agentOfSession('claude', 's2')).toBeUndefined()
+    expect(src.agentOfSession('claude', 'never-heard')).toBeUndefined()
+    // Ended, it still lists for a while: nobody is there to answer, so it is none.
+    src.ingest(ev('session-end'))
+    expect(src.list().find((agent) => agent.sessionId === 's1')).toMatchObject({ ended: true })
+    expect(src.agentOfSession('claude', 's1')).toBeUndefined()
+    // Resumed, it is that agent again.
+    src.ingest(ev('session-start'))
+    expect(src.agentOfSession('claude', 's1')).toBe(observedAgentId('claude', 's1'))
+  })
+})
+
 describe('ObservedSource and the Orca sessions its hooks named', () => {
   it('maps each Orca session id a hook named to its session, keeps an ended copy, and skips a session that named none', () => {
     const { src, ev } = setup()
