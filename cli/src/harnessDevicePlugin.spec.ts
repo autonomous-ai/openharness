@@ -1,4 +1,4 @@
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -93,6 +93,34 @@ function fakeLauncher(path: string, record: string, out = '', code = 0, err = ''
   chmodSync(path, 0o755)
 }
 
+/** A launcher that reads its input, writes its pid and holds on, as `ask` does while the bar has the question. */
+function holdingLauncher(path: string, record: string): void {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, `#!/bin/sh\ncat > '${record}.stdin.part'\nmv '${record}.stdin.part' '${record}.stdin'\nprintf '%s' "$$" > '${record}.pid.part'\n`
+    + `mv '${record}.pid.part' '${record}.pid'\nexec sleep 30\n`)
+  chmodSync(path, 0o755)
+}
+
+/** Whether the process is still there: signal 0 checks without sending. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Polls until `check` gives something truthy, for up to 5 s. */
+async function until<T>(check: () => T): Promise<T> {
+  for (let tries = 0; tries < 250; tries++) {
+    const value = check()
+    if (value) return value
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error('timed out')
+}
+
 function runHook(home: string, path: string, env: NodeJS.ProcessEnv = {}, hook = HOOK, input = INPUT) {
   return spawnSync(hook, [], { input, env: { HOME: home, PATH: path, ...env }, encoding: 'utf8' })
 }
@@ -152,10 +180,8 @@ describe('the harness-device plugin', () => {
     expect(askHook('PostToolUse').command.split('\n')[0]).toBe('echo `# <#` >/dev/null; exec "${CLAUDE_PLUGIN_ROOT}/hooks/answered"')
   })
 
-  // What the question's hook prints is Claude Code's decision: the launcher's line is passed on, its stderr is not. And the
-  // hook is the launcher's own process, exec'd all the way: Esc in the terminal or the hook's timeout ends the process
-  // holding the question, so its socket closes and the bar takes the question down.
-  posix.each(SHELLS)('the AskUserQuestion PermissionRequest command runs hooks/ask under %s as the launcher itself, and passes on what it prints', (shell) => {
+  // What the question's hook prints is Claude Code's decision: the launcher's line is passed on, its stderr is not.
+  posix.each(SHELLS)('the AskUserQuestion PermissionRequest command runs hooks/ask under %s, and passes on what the launcher prints', (shell) => {
     const root = join(tempDir(), 'Harness Device')
     cpSync(pluginRoot, root, { recursive: true })
     const home = tempDir()
@@ -165,7 +191,6 @@ describe('the harness-device plugin', () => {
     const result = spawnSync(shell, ['-c', command], { input: ASK_INPUT, env: { HOME: home, PATH: '/usr/bin:/bin' }, encoding: 'utf8' })
     expect(readFileSync(`${record}.argv`, 'utf8')).toBe('device\nclaude\nask\n')
     expect(readFileSync(`${record}.stdin`, 'utf8')).toBe(ASK_INPUT)
-    expect(readFileSync(`${record}.pid`, 'utf8')).toBe(String(result.pid))
     expect(result).toMatchObject({ status: 0, stdout: ANSWER, stderr: '' })
   })
 
@@ -316,13 +341,37 @@ describe('the harness-device plugin', () => {
     }
   })
 
-  posix('hooks/ask: the launcher\'s line is the hook\'s output, its stderr is dropped, and it is the hook\'s own process', () => {
+  posix('hooks/ask: the launcher\'s line is the hook\'s output, and its stderr is dropped', () => {
+    const home = tempDir()
+    fakeLauncher(join(home, '.local', 'bin', 'harness'), join(home, 'rec'), ANSWER, 0, 'a warning')
+    expect(runHook(home, '/usr/bin:/bin', {}, ASK_HOOK, ASK_INPUT)).toMatchObject({ status: 0, stdout: ANSWER, stderr: '' })
+  })
+
+  // The hook's exit 2 is a deny: the question would never reach the person. An older launcher without `ask` exits 1, and
+  // another program called harness may exit anything.
+  posix('hooks/ask: a launcher that fails, 2 among them, leaves the hook\'s exit 0', () => {
+    const home = tempDir()
+    for (const code of [1, 2, 3]) {
+      fakeLauncher(join(home, '.local', 'bin', 'harness'), join(home, 'rec'), '', code, 'a usage')
+      expect(runHook(home, '/usr/bin:/bin', {}, ASK_HOOK, ASK_INPUT), `exit ${code}`).toMatchObject({ status: 0, stdout: '', stderr: '' })
+    }
+  })
+
+  // Esc in the terminal and the hook's 600 s end the hook with a signal (the hand check of 26 Nov): the launcher holds the
+  // question, so it must end too, or its socket stays open and the question stays on the bar.
+  posix.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('hooks/ask: a %s that ends the hook ends the launcher holding the question, and the hook exits 0', async (signal) => {
     const home = tempDir()
     const record = join(home, 'rec')
-    fakeLauncher(join(home, '.local', 'bin', 'harness'), record, ANSWER, 0, 'a warning')
-    const result = runHook(home, '/usr/bin:/bin', {}, ASK_HOOK, ASK_INPUT)
-    expect(result).toMatchObject({ status: 0, stdout: ANSWER, stderr: '' })
-    expect(readFileSync(`${record}.pid`, 'utf8')).toBe(String(result.pid))
+    holdingLauncher(join(home, '.local', 'bin', 'harness'), record)
+    const hook = spawn(ASK_HOOK, [], { env: { HOME: home, PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const ended = new Promise<number | null>((resolve) => hook.on('exit', (code) => resolve(code)))
+    hook.stdin.end(ASK_INPUT)
+    const launcher = Number(await until(() => (existsSync(`${record}.pid`) ? readFileSync(`${record}.pid`, 'utf8') : '')))
+    expect(readFileSync(`${record}.stdin`, 'utf8')).toBe(ASK_INPUT)
+    expect(running(launcher)).toBe(true)
+    hook.kill(signal)
+    expect(await ended).toBe(0)
+    await until(() => !running(launcher))
   })
 
   it('the README names harness device claude disable, and says the dial never answers a prompt or approves anything', () => {
