@@ -5,7 +5,9 @@ import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import type { CableFleetOptions } from '../cable/cableFleet.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
+import type { HeldEntry } from '../cable/heldQuestions.js'
 import { DIAL_USAGE_WRITE_MS } from '../cable/dialUsageFile.js'
 import { AppFilter, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
 import { claudeStoreRoots } from '../cable/hosts/appPlaces.js'
@@ -31,7 +33,7 @@ import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
-import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type CoreApi, type CorePorts, type DevicesPort } from '../core/api.js'
+import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type CoreApi, type CorePorts, type DevicesPort, type HeldQuestion, type QuestionHold } from '../core/api.js'
 import type { ObservedAsked, ObservedHookEvent } from '../core/observedHook.js'
 import { createServiceHost } from '../core/serviceHost.js'
 import * as claudePlugin from '../devices/claudePlugin.js'
@@ -134,6 +136,11 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     wantsApps() { return this.apps }
     whole = false
     wantsWholeApps() { return this.whole }
+    heldQuestion = recorder('heldQuestion')
+    heldClose = recorder('heldClose')
+    /** Whether a linked session greeted as a Harness Max (cableFleet.ts maxLinked). */
+    max = false
+    maxLinked() { return this.max }
     petDial = () => ({ supported: false, held: [] as string[], sending: null })
     setSettings = vi.fn(async (id: string, _patch: unknown) => (id === 'usb' ? { ok: true } : { ok: false, error: SETTINGS_REFUSED }))
   }
@@ -6225,6 +6232,117 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     expect(await poll).toEqual({})
     expect(await words).toMatchObject({ ok: false, message: 'api did not answer.' })
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+// Claude Code's AskUserQuestion held for a Harness Max (cable/heldQuestions.ts): asked of the Max as its session's agent,
+// answered there or in the terminal, and let go whenever nothing is left to answer it
+// (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, § 2).
+describe('a question Claude Code holds for a Harness Max', () => {
+  const ID = observedAgentId('claude', 'sess-1')
+  const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
+    engine: 'claude', sessionId: 'sess-1', event, cwd: '/work/api', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl',
+    hostHints: { ORCA_AGENT_SESSION_ID: 'orca-1' }, ...over,
+  })
+  const QUESTIONS: HeldQuestion[] = [{ question: 'Which database for the tests?', options: [{ label: 'SQLite' }, { label: 'Postgres' }], multiSelect: false }]
+  const hold = (holdId: string, sessionId = 'sess-1'): QuestionHold => ({ holdId, engine: 'claude', sessionId, questions: QUESTIONS })
+  /** The machine list is this computer's alone: no fleet's router stands in for it. */
+  const startHere = (over: Parameters<typeof start>[0] = {}) => start({ ...over, faults: ['fleet', ...over.faults ?? []] })
+  const host = () => seen.dial as unknown as DaemonCableHost
+  /** Whether the fleet says a Harness Max is linked. */
+  const maxLinked = (on: boolean) => { (seen.cable as unknown as { max: boolean }).max = on }
+  /** The fleet telling that the last Max linked went (cableFleet.ts `maxGone`). */
+  const maxGone = () => (seen.cable.args[4] as CableFleetOptions).maxGone!()
+  const asked = () => calls('heldQuestion') as Array<[string, HeldEntry]>
+  /** A listed Claude Code session, a Max linked, and one hold of it open: its ask and what the Max was asked. */
+  const held = (port: DevicesPort, holdId = 'h1') => {
+    const ask = port.questionHold(hold(holdId))
+    const [agentId, entry] = asked().at(-1)!
+    return { ask, agentId, entry }
+  }
+
+  it('with no Max linked a hold is off at once, and no device hears of it', async () => {
+    const { port } = startHere()
+    port.observed(hook('session-start'))
+    expect(await port.questionHold(hold('h1'))).toEqual({ off: true })
+    port.questionAnswered({ engine: 'claude', sessionId: 'sess-1' })
+    port.questionGone('h1')
+    expect(asked()).toEqual([])
+    expect(calls('heldClose')).toEqual([])
+  })
+
+  it("with a Max linked, a hold is asked of it as its session's agent, and the Max's answer answers the ask once", async () => {
+    const { port } = startHere()
+    port.observed(hook('session-start'))
+    maxLinked(true)
+    const { ask, agentId, entry } = held(port)
+    expect(agentId).toBe(ID)
+    expect(entry).toMatchObject({ id: expect.stringMatching(/^held:[0-9a-f-]{36}$/), holdId: 'h1', engine: 'claude', sessionId: 'sess-1', questions: QUESTIONS })
+    expect(host().answerHeld(entry.id, ['SQLite'])).toBe(true)
+    expect(await ask).toEqual({ answers: ['SQLite'] })
+    expect(calls('heldClose')).toEqual([[ID, entry.id, 'answeredOnDevice']])
+    // Answered: a second answer, and the terminal's own `answered` after it, change nothing.
+    expect(host().answerHeld(entry.id, ['Postgres'])).toBe(false)
+    port.questionAnswered({ engine: 'claude', sessionId: 'sess-1' })
+    expect(calls('heldClose')).toHaveLength(1)
+  })
+
+  it('a hold for a session no list holds is let go at once: its ask prints nothing, and the log says so in fixed words', async () => {
+    const { port } = startHere()
+    maxLinked(true)
+    expect(await port.questionHold(hold('h1', 'never-listed'))).toEqual({ off: true })
+    expect(asked()).toEqual([])
+    expect(calls('heldClose')).toEqual([])
+    expect(logs).toContain('[device] held question · no agent for its session')
+    expect(logs.filter((line) => line.includes('never-listed') || line.includes('Which database'))).toEqual([])
+  })
+
+  it('its client going, and the person answering in the terminal first, close it on the Max', async () => {
+    const { port } = startHere()
+    port.observed(hook('session-start'))
+    maxLinked(true)
+    const esc = held(port, 'h1')
+    port.questionGone('h1')
+    expect(await esc.ask).toEqual({ off: true })
+    const typed = held(port, 'h2')
+    port.questionAnswered({ engine: 'claude', sessionId: 'sess-1' })
+    expect(await typed.ask).toEqual({ off: true })
+    expect(calls('heldClose')).toEqual([[ID, esc.entry.id, 'gone'], [ID, typed.entry.id, 'answeredInApp']])
+    // Closed: the Max's answer reaches nothing.
+    expect(host().answerHeld(typed.entry.id, ['SQLite'])).toBe(false)
+  })
+
+  it("the last Max going, the core's link dropping and the devices stopping each let every hold go", async () => {
+    vi.useFakeTimers()
+    const { port, gone } = startHere()
+    port.observed(hook('session-start'))
+    maxLinked(true)
+    const unplugged = held(port, 'h1')
+    maxGone()
+    expect(await unplugged.ask).toEqual({ off: true })
+    const dropped = held(port, 'h2')
+    // One call for the core's going, the voice inbox's and the holds' alike.
+    expect(gone).toHaveLength(1)
+    gone.forEach((run) => run())
+    expect(await dropped.ask).toEqual({ off: true })
+    const stopped = held(port, 'h3')
+    await port.stop()
+    expect(await stopped.ask).toEqual({ off: true })
+    expect(calls('heldClose').map(([, , reason]) => reason)).toEqual(['released', 'released', 'released'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("held past the hook's own 600 s, it is let go and closes on the Max", async () => {
+    vi.useFakeTimers()
+    const { port } = startHere()
+    port.observed(hook('session-start'))
+    maxLinked(true)
+    const { ask, entry } = held(port)
+    await vi.advanceTimersByTimeAsync(599_999)
+    expect(calls('heldClose')).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await ask).toEqual({ off: true })
+    expect(calls('heldClose')).toEqual([[ID, entry.id, 'timedOut']])
   })
 })
 

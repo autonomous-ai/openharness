@@ -19,6 +19,7 @@ import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
+import type { HeldEntry } from './heldQuestions.js'
 import type { PetStore } from './pets/store.js'
 import { AppWake } from './hosts/appWake.js'
 import { ClaudeAppSource } from './hosts/claudeAppSource.js'
@@ -9154,6 +9155,257 @@ describe("a Max's question frame names its agent's page", () => {
       await session.question('o1', 'ask-1', QUESTION)
       expect(asked(port(), 'o1')).toMatchObject({ id: 'ask-1' })
       expect(asked(port(), 'o1')).not.toHaveProperty('app')
+    } finally { await session.stop() }
+  })
+})
+
+/**
+ * Claude Code's AskUserQuestion in another app, held for a Harness Max (heldQuestions.ts): the Max asks it as it asks a
+ * Harness agent's reviewed question, by a tap or by voice, and its answer resolves the hook that holds it. Every other
+ * board hears nothing of it (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md, § 2).
+ */
+describe('a question Claude Code holds for a Max', () => {
+  const ENTRY: HeldEntry = {
+    id: 'held:1', holdId: 'hold-1', engine: 'claude', sessionId: 's1', openedAt: 0,
+    questions: [
+      { question: 'Which database for the tests?', header: 'Database',
+        options: [{ label: 'SQLite', description: 'In memory, no server' }, { label: 'Postgres' }], multiSelect: false },
+      { question: 'Which checks before the commit?', options: [{ label: 'Lint' }, { label: 'Types' }, { label: 'Unit' }], multiSelect: true },
+    ],
+  }
+  /** The questions as the Max reads them (question.state): its keys, every option, and room for the person's words. */
+  const ASKED = [
+    { key: 'h0', q: 'Which database for the tests?', options: ['SQLite', 'Postgres'], multi: false, canText: true },
+    { key: 'h1', q: 'Which checks before the commit?', options: ['Lint', 'Types', 'Unit'], multi: true, canText: true },
+  ]
+  /** The line showWaits asks of every dial for an outside agent that waits on the person. */
+  const SHOWN = [{ key: 'prompt', q: 'Waiting for you · Orca', options: ['In Orca'] }]
+  /** o1 is Claude Code in Orca, heard from its hooks (`s`); h1 is a Harness agent. */
+  const ROWS = [row('o1', 'orca'), row('h1', 'harness', 'svfa')]
+
+  async function greeted(hello: Record<string, unknown>) {
+    const answerHeld = vi.fn<NonNullable<CableHost['answerHeld']>>(() => true)
+    const transcribe = vi.fn(async () => 'Postgres, with the seed data')
+    const host = makeHost({
+      listAgentSnapshot: async () => ({ agents: ROWS, tab: '', total: ROWS.length, view: 'machine' as const }),
+      describe: (id) => (id === 'o1' ? { name: 'api-fix', engine: 'claude', machine: 'MacBook Pro' } : undefined),
+      appOf: (id) => (id === 'o1' ? 'orca' : undefined),
+      capsOf: (id) => ROWS.find((a) => a.id === id)?.caps,
+      hostOf: (id) => ROWS.find((a) => a.id === id)?.host,
+      // As the cable host answers for an agent outside Harness: its own question is never spoken to.
+      canSpeakQuestion: () => false,
+      answerHeld,
+      transcribe,
+    })
+    let port!: LoopbackPort
+    const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
+      port = new LoopbackPort(onData, onClosed)
+      return port
+    })
+    session.start()
+    await vi.waitFor(() => expect(port).toBeDefined())
+    // The open runs on after its port exists and resets what a hello named: a hello before it would greet a round dial.
+    await settle()
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', appFilter: 'v1', ...hello })
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    return { session, port: () => port, host, answerHeld, transcribe }
+  }
+  /** The token of that agent's open question, as the Max reads it. */
+  const read = async (port: LoopbackPort, agentId: string, requestId: string): Promise<string> => {
+    port.say({ t: 'question.read', agentId, requestId })
+    await vi.waitFor(() => expect(port.sent.some((m) => m.t === 'question.state' && m.requestId === requestId)).toBe(true))
+    return port.sent.find((m) => m.t === 'question.state' && m.requestId === requestId)!.token as string
+  }
+  const receipt = async (port: LoopbackPort, requestId: string) => {
+    await vi.waitFor(() => expect(port.sent.some((m) => m.t === 'answer.receipt' && m.requestId === requestId)).toBe(true))
+    return port.sent.find((m) => m.t === 'answer.receipt' && m.requestId === requestId)
+  }
+  /** The words the Max is given to review for one question, spoken. */
+  const spoken = async (port: LoopbackPort, token: string, questionIndex: number, uploadId: string) => {
+    port.say({ t: 'voice.begin', agentId: 'o1', questionToken: token, questionIndex, uploadId })
+    for (const frame of heardClip()) port.pcm(frame)
+    port.say({ t: 'voice.end', uploadId })
+    await vi.waitFor(() => expect(port.sent.some((m) => (m.t === 'voice.question' || m.t === 'voice.error') && m.uploadId === uploadId)).toBe(true))
+    return port.sent.find((m) => (m.t === 'voice.question' || m.t === 'voice.error') && m.uploadId === uploadId)!
+  }
+  const ids = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'question').map((m) => m.id)
+  const toasts = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'toast')
+
+  it('on a Max: asked as a reviewed question with its page, read whole with room for words, and its row lists a while held', async () => {
+    const { session, port } = await greeted({ board: 'max' })
+    const caps = () => port().sent.filter((m) => m.t === 'agent' && m.id === 'o1').map((m) => m.caps)
+    try {
+      expect(caps()).toEqual(['s'])
+      await session.heldQuestion('o1', ENTRY)
+      // The small entry every board is rung with (giveQuestion), naming its page; never a permission prompt.
+      expect(port().sent.filter((m) => m.t === 'question')).toEqual([{ t: 'question', agentId: 'o1', name: 'api-fix',
+        machine: 'MacBook Pro', id: 'held:1', questions: [{ key: '', q: noticeSummary(ENTRY.questions[0].question), options: [] }],
+        app: 'orca' }])
+      // Its row answers now: an agent off the row the Max shows is its guest, which it already takes as answerable.
+      await vi.waitFor(() => expect(caps()).toEqual(['s', 'sa']))
+      const token = await read(port(), 'o1', 'read-1')
+      expect(port().sent.find((m) => m.t === 'question.state')).toEqual({ t: 'question.state', agentId: 'o1', requestId: 'read-1',
+        name: 'api-fix', engine: 'claude', machine: 'MacBook Pro', ok: true, id: 'held:1', token, questions: ASKED, submitted: false })
+      await session.heldClose('o1', 'held:1', 'gone')
+      await vi.waitFor(() => expect(caps()).toEqual(['s', 'sa', 's']))
+    } finally { await session.stop() }
+  })
+
+  it('a reviewed answer answers the hold: one per question in order, several labels joined, spoken words as said', async () => {
+    const { session, port, host, answerHeld, transcribe } = await greeted({ board: 'max' })
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      const token = await read(port(), 'o1', 'read-1')
+      // Spoken: the words come back to the Max to review, as a Harness agent's answer does, and reach nothing else.
+      const draft = await spoken(port(), token, 0, 'speech-1')
+      expect(draft).toMatchObject({ t: 'voice.question', agentId: 'o1', token, questionIndex: 0, text: 'Postgres, with the seed data' })
+      expect(answerHeld).not.toHaveBeenCalled()
+      port().say({ t: 'answer.reviewed', agentId: 'o1', requestId: 'send-1', token, choices: [0, 0b101], drafts: [draft.draftId, ''] })
+      expect(await receipt(port(), 'send-1')).toEqual({ t: 'answer.receipt', agentId: 'o1', token, requestId: 'send-1', ok: true })
+      expect(answerHeld).toHaveBeenCalledWith('held:1', ['Postgres, with the seed data', 'Lint, Unit'])
+      expect(transcribe).toHaveBeenCalledTimes(1)
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(host.answer).not.toHaveBeenCalled()
+    } finally { await session.stop() }
+  })
+
+  it('a tap on an option answers with its label, and spoken words that name one, case and spacing aside, answer with it', async () => {
+    const { session, port, answerHeld, transcribe } = await greeted({ board: 'max' })
+    transcribe.mockResolvedValue('  sq lite ')
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      const token = await read(port(), 'o1', 'read-1')
+      const draft = await spoken(port(), token, 0, 'speech-1')
+      port().say({ t: 'answer.reviewed', agentId: 'o1', requestId: 'send-1', token, choices: [0, 0b010], drafts: [draft.draftId, ''] })
+      expect(await receipt(port(), 'send-1')).toMatchObject({ ok: true })
+      expect(answerHeld).toHaveBeenCalledWith('held:1', ['SQLite', 'Types'])
+      // Tapped: the labels themselves.
+      await session.heldClose('o1', 'held:1', 'answeredOnDevice')
+      await session.heldQuestion('o1', { ...ENTRY, id: 'held:2' })
+      const next = await read(port(), 'o1', 'read-2')
+      port().say({ t: 'answer.reviewed', agentId: 'o1', requestId: 'send-2', token: next, choices: [0b10, 0b001] })
+      expect(await receipt(port(), 'send-2')).toMatchObject({ ok: true })
+      expect(answerHeld).toHaveBeenLastCalledWith('held:2', ['Postgres', 'Lint'])
+    } finally { await session.stop() }
+  })
+
+  it('refused "Answered in Orca." when the hold has ended by the time the answer comes, and after its close', async () => {
+    const { session, port, answerHeld } = await greeted({ board: 'max' })
+    answerHeld.mockReturnValueOnce(false)
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      const token = await read(port(), 'o1', 'read-1')
+      port().say({ t: 'answer.reviewed', agentId: 'o1', requestId: 'send-1', token, choices: [1, 1] })
+      expect(await receipt(port(), 'send-1')).toEqual({ t: 'answer.receipt', agentId: 'o1', token, requestId: 'send-1',
+        ok: false, error: 'Answered in Orca.' })
+      // Its close, which was on its way: the same answer again is refused in the same words.
+      await session.heldClose('o1', 'held:1', 'answeredInApp')
+      port().say({ t: 'answer.reviewed', agentId: 'o1', requestId: 'send-1b', token, choices: [1, 1] })
+      expect(await receipt(port(), 'send-1b')).toMatchObject({ ok: false, error: 'Answered in Orca.' })
+      // Closed before any answer (the person pressed Esc in the terminal): the Max's answer to it reaches nothing.
+      await session.heldQuestion('o1', { ...ENTRY, id: 'held:2' })
+      const next = await read(port(), 'o1', 'read-2')
+      await session.heldClose('o1', 'held:2', 'gone')
+      port().say({ t: 'answer.reviewed', agentId: 'o1', requestId: 'send-2', token: next, choices: [1, 1] })
+      expect(await receipt(port(), 'send-2')).toEqual({ t: 'answer.receipt', agentId: 'o1', token: next, requestId: 'send-2',
+        ok: false, error: 'Answered in Orca.' })
+      expect(answerHeld).toHaveBeenCalledTimes(1)
+    } finally { await session.stop() }
+  })
+
+  it('a plain answer to it answers the hold the same way, and one after its close is told it was answered in its app', async () => {
+    const { session, port, host, answerHeld } = await greeted({ board: 'max' })
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      port().say({ t: 'answer', agentId: 'o1', requestId: 'held:1', answers: { h0: 'SQLite', h1: 'Lint, Unit' } })
+      await vi.waitFor(() => expect(answerHeld).toHaveBeenCalledWith('held:1', ['SQLite', 'Lint, Unit']))
+      expect(host.answer).not.toHaveBeenCalled()
+      await session.heldClose('o1', 'held:1', 'answeredOnDevice')
+      port().say({ t: 'answer', agentId: 'o1', requestId: 'held:1', answers: { h0: 'SQLite', h1: 'Lint' } })
+      await vi.waitFor(() => expect(toasts(port())).toEqual([{ t: 'toast', text: 'Answered in Orca.' }]))
+      expect(answerHeld).toHaveBeenCalledTimes(1)
+      expect(host.answer).not.toHaveBeenCalled()
+    } finally { await session.stop() }
+  })
+
+  it('answered in its app first: the question closes, and the toast names the agent and its app', async () => {
+    const { session, port } = await greeted({ board: 'max' })
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      port().sent.length = 0
+      await session.heldClose('o1', 'held:1', 'answeredInApp')
+      expect(port().sent.filter((m) => m.t === 'question.close' || m.t === 'toast')).toEqual([
+        { t: 'question.close', agentId: 'o1', id: 'held:1' },
+        { t: 'toast', text: 'api-fix was answered in Orca' },
+      ])
+    } finally { await session.stop() }
+  })
+
+  // Its client went (Esc, Claude Code quit), its 600 s ran out, the Max unlinked, a newer question took its place, or the
+  // Max answered it, whose receipt already said so.
+  it.each(['gone', 'timedOut', 'released', 'replaced', 'answeredOnDevice'] as const)('closed %s: the question closes, with no toast', async (reason) => {
+    const { session, port } = await greeted({ board: 'max' })
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      port().sent.length = 0
+      await session.heldClose('o1', 'held:1', reason)
+      expect(port().sent.filter((m) => m.t === 'question.close' || m.t === 'toast')).toEqual([{ t: 'question.close', agentId: 'o1', id: 'held:1' }])
+      // A close of one it does not hold, or heard twice, says nothing.
+      port().sent.length = 0
+      await session.heldClose('o1', 'held:1', 'answeredInApp')
+      await session.heldClose('h1', 'held:9', 'answeredInApp')
+      expect(port().sent.filter((m) => m.t === 'question.close' || m.t === 'toast')).toEqual([])
+    } finally { await session.stop() }
+  })
+
+  it("its agent's shown line does not take its place on the Max; another agent's does, and its own once it closed", async () => {
+    const { session, port } = await greeted({ board: 'max' })
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      await session.question('o1', `${SHOWN_ONLY_PREFIX}1`, SHOWN)
+      await session.question('h1', `${SHOWN_ONLY_PREFIX}2`, SHOWN)
+      expect(ids(port())).toEqual(['held:1', `${SHOWN_ONLY_PREFIX}2`])
+      await read(port(), 'o1', 'read-1')
+      expect(port().sent.find((m) => m.t === 'question.state')).toMatchObject({ ok: true, id: 'held:1', questions: ASKED })
+      // The devices closing the line names a question the Max never had: nothing is sent.
+      await session.questionClose('o1', `${SHOWN_ONLY_PREFIX}1`)
+      expect(port().types()).not.toContain('question.close')
+      await session.heldClose('o1', 'held:1', 'timedOut')
+      await session.question('o1', `${SHOWN_ONLY_PREFIX}3`, SHOWN)
+      expect(ids(port())).toEqual(['held:1', `${SHOWN_ONLY_PREFIX}2`, `${SHOWN_ONLY_PREFIX}3`])
+    } finally { await session.stop() }
+  })
+
+  it('is not among the questions owed to a dial plugged in beside the Max, which is given it only as a held question', async () => {
+    const { session } = await greeted({ board: 'max' })
+    try {
+      await session.heldQuestion('o1', ENTRY)
+      await session.question('h1', 'ask-1', SHOWN)
+      expect(session.owedQuestions().map(({ id }) => id)).toEqual(['ask-1'])
+      expect(session.heldOwed()).toEqual([{ agentId: 'o1', entry: ENTRY }])
+      await session.heldClose('o1', 'held:1', 'gone')
+      expect(session.heldOwed()).toEqual([])
+    } finally { await session.stop() }
+  })
+
+  it.each([['a round dial', {}], ['a Pro', { board: 'pro' }]])('%s hears nothing of it, and its shown line and answers are as before', async (_, hello) => {
+    const { session, port, host, answerHeld } = await greeted(hello)
+    try {
+      const before = port().sent.length
+      await session.heldQuestion('o1', ENTRY)
+      await session.heldClose('o1', 'held:1', 'answeredInApp')
+      await settle()
+      expect(port().sent.slice(before)).toEqual([])
+      expect(session.heldOwed()).toEqual([])
+      await session.question('o1', `${SHOWN_ONLY_PREFIX}1`, SHOWN)
+      expect(port().sent.slice(before)).toEqual([{ t: 'question', agentId: 'o1', name: 'api-fix', machine: 'MacBook Pro',
+        id: `${SHOWN_ONLY_PREFIX}1`, questions: [{ key: '', q: noticeSummary(SHOWN[0].q), options: [] }] }])
+      // An answer naming the held id is any other answer to an agent outside Harness.
+      port().say({ t: 'answer', agentId: 'o1', requestId: 'held:1', answers: { h0: 'SQLite', h1: 'Lint' } })
+      await vi.waitFor(() => expect(toasts(port())).toEqual([{ t: 'toast',
+        text: 'This agent is in Orca. Answering it from the device comes in an update.' }]))
+      expect(answerHeld).not.toHaveBeenCalled()
+      expect(host.answer).not.toHaveBeenCalled()
     } finally { await session.stop() }
   })
 })

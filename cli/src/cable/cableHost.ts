@@ -102,6 +102,9 @@ export interface CableHostWiring {
   stopTurn: (agentId: string) => void
   answer: (agentId: string, requestId: string, answers: Record<string, string>) => void
   answerReviewed?: (answer: ReviewedAnswer) => Promise<boolean>
+  /** A Harness Max's answer to a question Claude Code holds for it (cable/heldQuestions.ts): false when nothing holds it
+   *  open now. The devices' own store, never the core's doors: its agent is not Harness's. */
+  answerHeld?: (id: string, answers: string[]) => boolean
   /** Recaps of an agent's last `n` completed turns — for routing, and for redrawing a reattached dial. */
   recent: (agentId: string, n: number) => RecentTurn[] | Promise<RecentTurn[]>
   /** The opaque runtime-v1 profile, which is where the dial's Model/Effort chips come from. */
@@ -1272,6 +1275,12 @@ export class DaemonCableHost implements CableHost {
     if (this.outside(answer.agentId)) return Promise.resolve({ ok: false, error: 'Use the terminal to answer this question.' })
     this.answered(answer.agentId, answer.requestId)
     return this.viaFleet((r) => r.answerReviewed(answer))
+  }
+
+  /** The Max's answer to a question Claude Code holds for it, by the hold's own id: never the fleet's router, which knows
+   *  no agent outside Harness. */
+  answerHeld(id: string, answers: string[]): boolean {
+    return this.wiring.answerHeld?.(id, answers) === true
   }
 
   answer(agentId: string, requestId: string, answers: Record<string, string>): void {

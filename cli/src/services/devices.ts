@@ -31,6 +31,7 @@ import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, D
 import { CableSession, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause } from '../cable/cableSession.js'
 import { createDialUsage, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { DialUsageFile } from '../cable/dialUsageFile.js'
+import { HeldQuestions } from '../cable/heldQuestions.js'
 import type { HostAdapter, Pane } from '../cable/hosts/adapter.js'
 import { chatGptPlaces, claudeStoreRoots } from '../cable/hosts/appPlaces.js'
 import { AppWake } from '../cable/hosts/appWake.js'
@@ -558,6 +559,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  at the attach or once one does. A Harness agent's coming is the refresh's to say. */
   const outsideRunning = (entries: HostEntry[] = outsideEntries()): boolean => entries.some(({ agent }) => running(agent))
   const inbox = new Inbox({ now: monotonic, after: timerIn('inbox') })
+  /** Claude Code's questions in other apps, held for a linked Harness Max to answer (cable/heldQuestions.ts): only while
+   *  the cable says one is linked, which it can say only once it is built below, as every hold comes. */
+  const held = new HeldQuestions({ now: monotonic, after: timerIn('held'), uuid: randomUUID, maxLinked: () => cable.maxLinked() })
   const apps = deps.orca ?? orcaDeps()
   /** Where herdr's socket is, from the daemon's own environment: the client reads it, and the herdr source watches for it. */
   const herdrAt = herdrClientDeps()
@@ -1441,6 +1445,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     stopTurn: (agentId) => core.turns.stop(agentId),
     answer: (agentId, requestId, answers) => core.questions.answer(agentId, requestId, answers),
     answerReviewed: (answer) => core.questions.answerReviewed(answer),
+    // A Max's answer to a question Claude Code holds for it: the devices' own store, which the held `ask` prints.
+    answerHeld: (id, answers) => heldCalls?.answer(id, answers) ?? false,
     // Told by the host for each answer on the dial, the fleet's route too, which never reaches the doors above.
     answered: (agentId, requestId) => count((usage) => {
       usage.used()
@@ -1625,6 +1631,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ...testDialDiscovery(deps.testDialPort),
     // TEMP (owner, 20 Nov): dev-only, remove before merging to main: `tcpPermissions`.
     ...(cableTcp.addresses.length ? { tcp: cableTcp.addresses, ...(tcpPermissions ? { tcpPermissions: true } : {}) } : {}),
+    // No Max left to answer: every question held for one is the terminal's alone again.
+    maxGone: () => part.call('held', () => held.release()),
     ...deps.cable,
   })
 
@@ -2996,8 +3004,53 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     stop: () => inbox.closeAll(),
   }), { inboxPoll, inboxGone, stop: undefined })
-  /** Every poll held for the core's calls: that core went, or the devices stop. */
-  const endHookCalls = (): void => { part.call('inbox', () => inbox.closeAll()) }
+
+  // ── the questions Claude Code holds for a Harness Max ───────────────────────────────────────────────
+  //
+  // The plugin's `ask` holds Claude Code's AskUserQuestion while a Max is linked; the Max asks it as the agent of its
+  // session, and the Max's answer is the hook's decision (docs/superpowers/specs/2026-11-26-harness-max-notify-reply-design.md,
+  // § 2). Guarded as the inbox is: a part that throws, or did not start, answers as with no Max, and the terminal's own
+  // dialog is all there is.
+  const { questionHold, questionGone, questionAnswered } = DEVICES_FALLBACKS
+  const heldCalls = part.start('held', (): Pick<DeviceHookPort, 'questionHold' | 'questionGone' | 'questionAnswered'>
+    & { answer(id: string, answers: string[]): boolean; stop(): void } => ({
+    questionHold: (hold) => held.hold(hold),
+    questionGone: (holdId) => held.gone(holdId),
+    questionAnswered: ({ sessionId }) => held.answered(sessionId),
+    answer: (id, answers) => held.answer(id, answers),
+    stop: () => held.release(),
+  }), { questionHold, questionGone, questionAnswered, answer: false, stop: undefined })
+  /** The agent each held question was asked as, by its id, until it closes: its session's agent may end meanwhile. */
+  const heldAgents = new Map<string, string>()
+  held.listen((event) => part.call('held', () => {
+    const { entry } = event
+    if (event.kind === 'close') {
+      const agentId = heldAgents.get(entry.id)
+      if (agentId === undefined) return
+      heldAgents.delete(entry.id)
+      log(`[device] held question · closed · ${event.reason}`)
+      inOrder(agentId, () => { void cable.heldClose(agentId, entry.id, event.reason) })
+      return
+    }
+    // As the dial lists its session, live: a session no list holds has no agent on the Max to ask it as, so its `ask` is
+    // let go at once and prints nothing, the terminal's dialog alone. Fixed words: the session is the person's.
+    const agentId = observed?.agentOfSession(entry.engine, entry.sessionId)
+    if (agentId === undefined) {
+      log('[device] held question · no agent for its session')
+      held.gone(entry.holdId)
+      return
+    }
+    heldAgents.set(entry.id, agentId)
+    log('[device] held question · asked')
+    // In its agent's order, as every card is: a question must not overtake a done still being sent.
+    inOrder(agentId, () => { void cable.heldQuestion(agentId, entry) })
+  }))
+
+  /** Every poll and held question for the core's calls: that core went, or the devices stop. */
+  const endHookCalls = (): void => {
+    part.call('inbox', () => inbox.closeAll())
+    part.call('held', () => held.release())
+  }
   /** The watch's change of the Notifications setting: kept, then said at once with the dial's status, which is how the
    *  watch's line, and the menu's check, follow it. No revision: the dial itself did not change. */
   const setNotify = (mode: NotifyMode): { mode: NotifyMode } | { error: string } => {
@@ -3492,11 +3545,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The mod's poll, as the core checked and bounded it (core/deviceHookCalls.ts).
     inboxPoll: async (poll) => (inboxCalls ? inboxCalls.inboxPoll(poll) : { off: true }),
     inboxGone: (pollId) => inboxCalls?.inboxGone(pollId),
-    // A held question (core/deviceHookCalls.ts): off, as with no Max, until the held questions' store answers it
-    // (plan 2026-11-26, task 4).
-    questionHold: async () => ({ off: true }),
-    questionGone: () => {},
-    questionAnswered: () => {},
+    // A held question, as the core checked and bounded it (core/deviceHookCalls.ts): off, as with no Max, while its part
+    // is.
+    questionHold: async (hold) => (heldCalls ? heldCalls.questionHold(hold) : { off: true }),
+    questionGone: (holdId) => heldCalls?.questionGone(holdId),
+    questionAnswered: (done) => heldCalls?.questionAnswered(done),
     // The serial ports first: a port left held makes esptool fail in a way that reads like dead hardware.
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
