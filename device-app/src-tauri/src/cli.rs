@@ -226,8 +226,7 @@ fn child_env_for(
 /// Held around every spawn. macOS has no pipe2: a child's pipes are made, then marked close-on-exec, and a child
 /// another thread starts between the two keeps them, holding the first child's output open after it has ended. Linux
 /// (pipe2) and Windows (std's own lock around a child's inheritable pipes and CreateProcess) do not need it for that,
-/// and take it so every OS spawns one way. On unix a child also holds a copy of every descriptor until it execs: the
-/// instance test holds this lock too, so the file lock it lets go of is free at once, Linux's included.
+/// and take it so every OS spawns one way.
 pub(crate) fn spawn_lock() -> MutexGuard<'static, ()> {
     static SPAWNING: Mutex<()> = Mutex::new(());
     SPAWNING.lock().unwrap_or_else(PoisonError::into_inner)
@@ -652,7 +651,7 @@ mod tests {
     use crate::appimage_env::tests::{PERSON_PATH, assert_outside, from_an_appimage};
     use crate::harness_home::Look;
     #[cfg(unix)]
-    use crate::testing::{Fake, wait_gone};
+    use crate::testing::{Fake, WAIT, wait_gone};
     #[cfg(unix)]
     use crate::types::MemoryLog;
     use std::cell::Cell;
@@ -662,6 +661,8 @@ mod tests {
     #[cfg(unix)]
     use std::time::Instant;
 
+    /// testing.rs, with the WAIT the unix tests share, is unix only: off it, only a thread is waited on here.
+    #[cfg(not(unix))]
     const WAIT: Duration = Duration::from_secs(5);
     #[cfg(unix)]
     const WATCH: [&str; 3] = ["hardware", "watch", "--json"];

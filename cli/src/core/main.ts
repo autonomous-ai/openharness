@@ -523,6 +523,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (core/agents/heldLaunches.ts): the boot's restore of only those agents, set where tmux is there to restore into.
   const restorePanes = createPaneOperations()
   const restartJobs = new AgentRestartCoordinator()
+  const runtimeChanging = (id: string) => restorePanes.busy(id) || restartJobs.busy(id)
   // Moving agents off a drained pty host (lib/hostMove/): how long each has been idle and untouched, the one gate an
   // agent's input waits in while it changes host, and the agents a move a dead daemon left may still run beside
   // (`removeOrphanMovePanes` below), held this start: neither restored, nor discovered, nor moved.
@@ -1030,6 +1031,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       if (attached) for (const frame of asking.openQuestionFrames()) ports.devices?.card(frame)
       if (attached) void mirror.liveCards().then((cards) => { for (const frame of cards) ports.devices?.card(frame) })
       if (attached) for (const frame of cloudAgents?.liveCards() ?? []) ports.devices?.card(frame)
+      // The mods' polls held while no dial watched end now, so each mod's next poll reaches the devices.
+      if (attached) deviceHookCalls.watching()
     },
     // What a device or another machine asks of an agent here: the SAME handlers the backend socket
     // drives, called directly — the slash-command adaptation and the turn and question plumbing live there.
@@ -1547,6 +1550,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.agentsProvider = createAgentList({
     registry, stoppedAgents, monitorActivityProvider: asking.monitorActivity, monitorCompletions: backend.monitorCompletions,
     toProject: (s) => backend.toProject(s), toStoppedProject: (s) => backend.toStoppedProject(s),
+    runtimeChanging,
     // The monitor's readings, through its port (services/monitor.ts): none while it is off.
     harnessResourcesReader: () => (ports.monitor ?? MONITOR_OFF).resources(), harnessStorageReader: (agents, invalidate) => (ports.monitor ?? MONITOR_OFF).storage(agents, invalidate),
     cloudFrames: () => cloud.frames(),
@@ -2289,7 +2293,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     now: () => performance.now(),
     forward: (observed) => ports.devices?.observed(observed) ?? false,
   })
-  // Asked only while a dial is watching: a call to a devices process that is not running would start it.
+  // Asked only while a dial is watching: a call to a devices process that is not running would start it. Until then the
+  // poll is held here, and ended as a dial starts watching (`dialWatching` above).
   const deviceHookCalls = createDeviceHookCalls({ ready: cableWatchingLocal, devices: () => ports.devices ?? undefined, newId: randomUUID })
   const { server: hookServer, port: hookPort, localSocket } = await startHookServer(daemonPort(), {
     // The routes services answer (core/api.ts `SERVICE_HTTP_ROUTES`): the Wi-Fi device's, its service's and the machine
@@ -2929,7 +2934,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stopNative: (session, current) => nativeControls.stop(session, current),
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
-  terminals.whileChanging((agentId) => restorePanes.busy(agentId) || restartJobs.busy(agentId))
+  terminals.whileChanging(runtimeChanging)
   const sameRestartTarget = paneSwap.sameRestartTarget
   const paneSwapDeps = paneSwap.paneSwapDeps
   const liveBypassPermission = paneSwap.liveBypassPermission
@@ -3007,7 +3012,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   stoppingReaderSession = session => stopJobs.get(session.agentId)
   launchCancelled = id => stopJobs.has(id)
   restoreCancelled = (agentId) => stopJobs.has(agentId) || pinnedControls.has(agentId) || moveHeld.has(agentId) || (restartJobs.operation(agentId) !== undefined && restartJobs.operation(agentId) !== 'restart')
-  binding.whileChanging((agentId) => restorePanes.busy(agentId) || restartJobs.busy(agentId) || stopJobs.has(agentId))
+  binding.whileChanging(id => runtimeChanging(id) || stopJobs.has(id))
   const stopAgent = lifecycle.stopAgent
   const stopTerminalAgent = createStopRequest({ byAgent: (id) => registry.byAgent(id), stop: stopAgent })
   backend.stopProvider = (payload) => cloud.stop(String(payload.agentId ?? payload.sessionId ?? '')) ?? stopTerminalAgent(payload)
@@ -3098,8 +3103,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       activity: moveActivity,
       quiet: hostQuiet,
       lookedAt: moveLookedAt,
-      busy: (agentId) => restartJobs.busy(agentId) || stopJobs.has(agentId) || restorePanes.busy(agentId) || pinnedControls.has(agentId)
-        || moveHeld.has(agentId),
+      busy: id => runtimeChanging(id) || stopJobs.has(id) || pinnedControls.has(id) || moveHeld.has(id),
       move: async (row) => {
         let outcome: MoveOutcome | null = null
         const reply = await restartJobs.run(row.agentId, async (current) => {

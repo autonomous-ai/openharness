@@ -13,6 +13,8 @@
 import { homedir, tmpdir } from 'node:os'
 import { basename } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FRONT_SETTLE_MS } from '../../cable/hosts/appFilter.js'
+import { FOCUS_POLL_MS } from '../../cable/hosts/focusPoll.js'
 import { flagOf, ORCA_PROGRAMS, programOf } from './argv.js'
 import { claudeGhost, claudeSessions, editorGhost, editorSession, itermGhost, itermSession, keys, listed, MAIN, orcaGhost, orcaOpening,
   orcaSession, orcaStarted, scenario, scenariosFor, started, turned } from './catalog.js'
@@ -402,11 +404,11 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   const o11 = MAIN.find((s) => s.id === 'O11')!
   const orcaTerminal = (argv: string[], verb: string): boolean =>
     ORCA_PROGRAMS.includes(programOf(argv)) && argv[1] === 'terminal' && argv[2] === verb
-  /** A tmux run that shows c's pane: Linux's `select-window ; select-pane`, as the client's app is Orca there, or macOS's
-   *  `switch-client`, as tier A finds no app for the client there (docs/plans/2026-11-25-dial-orca-tmux-o11-plan.md,
-   *  "What this plan decides"; checks.ts tmuxShows). */
+  /** A tmux run that shows c's pane, `select-window ; select-pane` on its own session, as tmux's lookup finds the client
+   *  in Orca: by Orca's main process on Linux, by Orca's terminal host on macOS (scannedApp.ts scannedApps). Eval O11
+   *  found macOS's client in no app, c off Orca's page and its tap switching no Orca terminal (2026-11-26). */
   const showsC = (argv: string[]): boolean => {
-    const verb = argv.findIndex((arg) => arg === 'select-pane' || arg === 'switch-client')
+    const verb = argv.indexOf('select-pane')
     return programOf(argv) === 'tmux' && verb > 0 && flagOf(argv.slice(verb), '-t') === 'pane:c'
   }
 
@@ -430,6 +432,71 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(run.wrongSends).toEqual([])
     const open = Object.fromEntries(run.results.filter((r) => r.check.startsWith('open.')).map((r) => [r.check, r.score]))
     expect(open).toMatchObject({ 'open.worktree': 1, 'open.switch': 1, 'open.pane': 1 })
+  })
+
+  /** O24 to O26: tmux inside an Orca tab (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md, "The eval"). */
+  const [o24, o25, o26] = ['O24', 'O25', 'O26'].map((id) => MAIN.find((s) => s.id === id)!)
+  const scoresOf = (run: ScenarioRun): Record<string, number> => Object.fromEntries(run.results.map((r) => [r.check, r.score]))
+  /** The tmux pane poll's one read: each client's tty and the pane its session shows (tmux.ts clientPanes). */
+  const isPollRead = (argv: string[]): boolean => programOf(argv) === 'tmux' && argv[1] === 'list-clients' && argv[2] === '-F'
+
+  it.for(['darwin', 'linux'] as const)("O24 on %s: Orca's focus on c's tab turns the dial to c within a second, and again from a's tab within one read", async (platform) => {
+    const run = await runScenario(new TierADriver({ startDevices }), o24, platform)
+    expect(run.error).toBeUndefined()
+    expect(run.wrongSends).toEqual([])
+    expect(scoresOf(run)).toMatchObject({ 'focus.lands': 1, 'focus.latency': 1, 'again.lands': 1, 'again.latency': 1 })
+  })
+
+  it.for(['darwin', 'linux'] as const)("O25 on %s: the tmux pane switch to d in c's tab turns the dial to d, the ring [a, c, d] by their names", async (platform) => {
+    const run = await runScenario(new TierADriver({ startDevices }), o25, platform)
+    expect(run.error).toBeUndefined()
+    expect(run.wrongSends).toEqual([])
+    const scores = scoresOf(run)
+    expect(scores).toMatchObject({ 'focus.lands': 1, 'focus.latency': 1 })
+    const ring = Object.entries(scores).filter(([check]) => check.startsWith('ring.'))
+    expect(ring.length).toBeGreaterThan(0)
+    expect(ring.filter(([, score]) => score !== 1)).toEqual([])
+  })
+
+  // A guard: nothing follows there before the change either.
+  it("O26: a focus on one of two tmux tabs that cannot be told apart moves nothing, and tmux's clients are never listed", async () => {
+    const driver = new TierADriver({ startDevices })
+    const run = await runScenario(driver, o26, 'darwin')
+    expect(run.error).toBeUndefined()
+    expect(run.wrongSends).toEqual([])
+    expect(scoresOf(run)['still.still']).toBe(1)
+    expect(driver.seen().commands.filter((c) => isPollRead(c.argv))).toEqual([])
+  })
+
+  // The devices' CPU with Orca in front of a real tmux client needs tier B's backlog item (the plan's Open question 2):
+  // the poll's reads are counted here instead. Behind another app it stays on c's tab, so that minute is not one a plain
+  // tab already explains.
+  it("the poll's cost, in virtual time: a minute with Orca settled on c's tab lists tmux's clients at most once a FOCUS_POLL_MS, and a minute on a's tab or behind another app not at all", async () => {
+    const minute: Step = { kind: 'wait', ms: 60_000 }
+    const cost = scenario({
+      id: 'S6', app: 'orca', title: "Eval the tmux pane poll's reads with Orca on a tmux tab, behind and on a plain tab", dims: ['D2'],
+      platforms: ['darwin'], tiers: ['a'], sessions: o24.sessions,
+      steps: [...orcaOpening(['w1']), ...orcaStarted(['c', 'a']), ...listed('orca', ['a', 'c']),
+        { label: 'tmux', kind: 'orca.focus', session: 'c' }, minute,
+        { label: 'behind', kind: 'front', app: 'other' }, minute,
+        { label: 'back', kind: 'front', app: 'orca' },
+        { label: 'plain', kind: 'orca.focus', session: 'a' }, minute],
+      checks: [], probes: [],
+    })
+    const driver = new TierADriver({ startDevices })
+    const run = await runScenario(driver, cost, 'darwin')
+    expect(run.error).toBeUndefined()
+    const { commands, steps } = driver.seen()
+    const at = (label: string): number => steps.find((s) => s.label === label)!.at
+    const reads = (from: number, to = Infinity): number => commands.filter((c) => isPollRead(c.argv) && c.at >= from && c.at < to).length
+    const counts = { tmux: reads(at('tmux'), at('behind')), behind: reads(at('behind'), at('back')), plain: reads(at('plain')) }
+    // The counts the pull request quotes (the plan's Verification 4).
+    process.stdout.write(`${JSON.stringify({ scenario: cost.id, platform: 'darwin', pollReads: counts })}\n`)
+    expect(counts.tmux).toBeGreaterThanOrEqual(100)
+    expect(counts.tmux).toBeLessThanOrEqual(60_000 / FOCUS_POLL_MS + 1)
+    // None once the step took: another app settles FRONT_SETTLE_MS after it comes, and a read under way then may still run.
+    expect(reads(at('behind') + FRONT_SETTLE_MS + 1_000, at('back'))).toBe(0)
+    expect(reads(at('plain') + 1_000)).toBe(0)
   })
 
   it("a ring of 40 agents in 40 worktrees reads Orca's layout at most once per change in its agents, and not once in a minute with no change", async () => {
@@ -610,9 +677,9 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     expect(driver.seen().commands.filter((c) => basename(c.argv[0]!) === 'tmux')).toEqual([])
   })
 
-  it.for([['linux', 'found'], ['darwin', 'none']] as const)(
-    "an Orca agent under tmux: tmux's lookup runs on the world's tmux and finds its client in Orca on Linux, none on macOS (%s)",
-    async ([platform, client]) => {
+  it.for(['linux', 'darwin'] as const)(
+    "an Orca agent under tmux: tmux's lookup runs on the world's tmux and finds its client in Orca on Linux and macOS (%s)",
+    async (platform) => {
       const driver = new TierADriver({ startDevices })
       const run = await runScenario(driver, orcaTmux, platform)
       expect(run.error).toBeUndefined()
@@ -620,7 +687,7 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
       const { commands, logs = [] } = driver.seen()
       expect(commands.filter((c) => c.argv[1] === 'list-clients').map(({ argv, ok }) => ({ argv: argv.slice(0, 4), ok })))
         .toContainEqual({ argv: ['/opt/eval/bin/tmux', 'list-clients', '-t', 'pane:c'], ok: true })
-      expect(logs.map((l) => l.line)).toContain(`[device] tmux client · ${client}`)
+      expect(logs.map((l) => l.line)).toContain('[device] tmux client · found')
     })
 
   it("I6 inline: a rest on the tmux row with iTerm2 in front writes its client's tab select without raise and runs "
@@ -684,13 +751,14 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   })
 
   /** The #4544 case (the spec's I2): a plain tab a in w1's tab 0, Claude Code in tmux t, whose client runs in tab 1, and
-   *  Claude Code in herdr h and g, whose client runs in tab 2, started a, t, h, then g, and listed on iTerm2's page, a
-   *  alone with the other three counted on tmux's and herdr's, then `more`. */
+   *  Claude Code in herdr h and g, whose client runs in tab 2, started a, t, h, then g, and listed on iTerm2's page, all
+   *  four, as tmux's and herdr's pages list t, h and g too (docs/plans/2026-11-26-dial-mux-host-pages-design.md), then
+   *  `more`. */
   const case4544 = (id: string, title: string, more: Step[]): Scenario => scenario({
     id, app: 'iterm', title, dims: ['D1'], platforms: ['darwin'], tiers: ['a'],
     sessions: [itermSession('a', { tab: 0 }), itermSession('t', { place: 'tmux', tab: 1 }), itermSession('h', { place: 'herdr', tab: 2 }),
       itermSession('g', { place: 'herdr', tab: 2, split: 1 }), itermGhost],
-    steps: [...started(['a', 't', 'h', 'g']), ...listed('iterm', ['a'], ['t', 'h', 'g']), ...more],
+    steps: [...started(['a', 't', 'h', 'g']), ...listed('iterm', ['a', 't', 'h', 'g'], []), ...more],
     checks: [], probes: [],
   })
   const i2 = case4544('I2', 'Eval the #4544 case, hooked', [])
@@ -698,8 +766,8 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
   const i3 = case4544('I3', 'Eval the #4544 case, found by the scan after the devices start again',
     [...turned(['a', 't', 'h', 'g']), { label: 'restart', kind: 'devices.restart' }, { kind: 'wait', ms: 10_000 }])
 
-  it("I3: after the devices start again, before any hook, a is on iTerm2's page and t, h and g on tmux's and herdr's: the "
-    + 'apps frame counts iTerm2 1, tmux 1, herdr 2, and no Other page', async () => {
+  it("I3: after the devices start again, before any hook, iTerm2's page lists a, t, h and g, and tmux's and herdr's t, h "
+    + 'and g too: the apps frame counts iTerm2 4, tmux 1, herdr 2, and no Other page', async () => {
     const driver = new TierADriver({ startDevices })
     const run = await runScenario(driver, i3, 'darwin')
     expect(run.error).toBeUndefined()
@@ -714,11 +782,12 @@ describe.skipIf(WINDOWS_HOST)('tier A', () => {
     const frames = seen.frames.slice(welcome)
     const after = rings({ frames })
     expect(after.at(-1)?.page).toBe('iterm')
-    expect(after.at(-1)!.rows.map((r) => r.id)).toEqual([a])
-    // One tmux page and one herdr page count their agents across every terminal app (the spec's decision 1).
+    expect(after.at(-1)!.rows.map((r) => r.id)).toEqual([a, ...nested])
+    // A tmux or herdr agent is counted on its terminal app's page and on the multiplexer's (Diego's 2026-11-26 rule,
+    // docs/plans/2026-11-26-dial-mux-host-pages-design.md).
     const apps = frames.filter((f) => f.message.t === 'apps').at(-1)?.message.apps as Array<{ id: string; count: number }> | undefined
-    expect((apps ?? []).filter((p) => p.count > 0).map((p) => `${p.id} ${p.count}`).sort()).toEqual(['herdr 2', 'iterm 1', 'tmux 1'])
-    expect(after.filter((r) => r.rows.some((row) => (r.page === 'iterm' ? nested.includes(row.id) : row.id === a)))).toEqual([])
+    expect((apps ?? []).filter((p) => p.count > 0).map((p) => `${p.id} ${p.count}`).sort()).toEqual(['herdr 2', 'iterm 4', 'tmux 1'])
+    expect(after.filter((r) => r.page !== 'iterm' && r.rows.some((row) => row.id === a))).toEqual([])
   })
 
   it('after the devices start again the mod polls the new devices: a voice reaches its session', async () => {

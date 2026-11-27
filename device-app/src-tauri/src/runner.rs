@@ -2,14 +2,13 @@
 
 use crate::account::{self, Login, NO_RESULT};
 use crate::cli::{self, Cli, HarnessCli, START_DEADLINE};
-use crate::follow::{AX_SETTINGS, ChatgptFollow, FollowDoor, Heard, Observer, Shown, TRUST_AGAIN, is_chatgpt_front};
 use crate::front::{FrontFeed, FrontSource};
 use crate::install::{self, Shell};
 use crate::loginitem::LoginItem;
 use crate::logs;
 use crate::open::Opener;
 use crate::state::StateFile;
-use crate::tabs::{Out, POLL_EVERY, Select, TabApp, TabFollow, TabScripts};
+use crate::tabs::{Next, Out, POLL_EVERY, Select, TabApp, TabFollow, TabScripts, Typing, Written};
 use crate::types::{Effect, Event, ExportFailure, Log, LoginEvent};
 use crate::update::AppUpdater;
 use crate::watch::{self, Watch};
@@ -39,8 +38,6 @@ pub struct Doors {
     pub tabs: Arc<dyn TabScripts>,
     /// None where the app does not update itself.
     pub updater: Option<Arc<dyn AppUpdater>>,
-    /// The ChatGPT window and the Accessibility permission (`follow::system`).
-    pub follow: Arc<dyn FollowDoor>,
 }
 
 pub struct Runner(Arc<Shared>);
@@ -49,6 +46,8 @@ pub struct Runner(Arc<Shared>);
 struct Shared {
     doors: Doors,
     send: Arc<dyn Fn(Event) + Send + Sync>,
+    /// What a stopped watch has to end by itself before it is killed.
+    stop_grace: Duration,
     /// What the last look found: every run uses it.
     cli: Mutex<Option<Arc<HarnessCli>>>,
     watch: Mutex<Option<Watch>>,
@@ -60,37 +59,64 @@ struct Shared {
     front: Mutex<FrontFeed>,
     /// The tab rules, apart: a watch's thread tells them too, and must not keep the runner.
     tabs: Arc<Tabs>,
-    /// The ChatGPT follow rules, apart for the same reason.
-    chatgpt: Arc<Chatgpt>,
 }
+
+/// What dates a typing or a select, and tells how long it has waited.
+type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
 
 /// The tab rules, and the word that they changed. Their lock is taken last, and never held across a script call, a
 /// write or `send`.
-#[derive(Default)]
 struct Tabs {
     state: Mutex<TabState>,
     changed: Condvar,
+    /// A typing's and a select's ages (LATE_WRITE, CALL_TIMEOUT) are read on it. The poll's ticks and waits stay on
+    /// the real clock, which a clock that stands still would stop, and so do the failed polls' seconds (FAILED_EVERY).
+    clock: Clock,
 }
 
 #[derive(Default)]
 struct TabState {
     follow: TabFollow,
+    /// The number of the watch whose typings wait in `follow`: a new watch drops those of the one before, so they are
+    /// all of one.
+    typings_of: u64,
     /// The runner has gone: the tab thread ends.
     ended: bool,
 }
 
 /// The tab thread's next call, or the lines for the log that came with none.
 enum Call {
+    /// The oldest typing, and the number of the watch it came from: its answer goes to that watch alone.
+    Typing(Next, u64),
     Select(Select),
     Poll(TabApp),
     Said(Vec<String>),
 }
 
 impl Tabs {
+    fn new(clock: Clock) -> Tabs {
+        Tabs { state: Mutex::default(), changed: Condvar::new(), clock }
+    }
+
+    fn now(&self) -> Instant {
+        (self.clock)()
+    }
+
     /// A change to the rules, and a word to the tab thread: it may have something to do now.
     fn tell(&self, change: impl FnOnce(&mut TabFollow)) {
         change(&mut self.state.lock().unwrap().follow);
         self.changed.notify_one();
+    }
+
+    /// A typing from the watch numbered `number`, and a word to the tab thread. The line is its answer, and the log its
+    /// lines, when the rules answer it at once.
+    fn typed(&self, number: u64, typing: Typing) -> Out {
+        let mut state = self.state.lock().unwrap();
+        state.typings_of = number;
+        let out = state.follow.typed(typing, self.now());
+        drop(state);
+        self.changed.notify_one();
+        out
     }
 
     fn end(&self) {
@@ -98,8 +124,9 @@ impl Tabs {
         self.changed.notify_one();
     }
 
-    /// Waits for the next call: a waiting select first, else a poll `every` after the last one began. With neither to
-    /// do it waits with no timer. None once the runner has gone, and what the rules said before it went is taken first.
+    /// Waits for the next call: the oldest typing first, as its 500 ms bound is the tightest, then a waiting select,
+    /// else a poll `every` after the last one began. With none to do it waits with no timer. None once the runner has
+    /// gone, and what the rules said before it went is taken first.
     fn next(&self, every: Duration, polled_at: Option<Instant>) -> Option<Call> {
         let mut state = self.state.lock().unwrap();
         loop {
@@ -110,7 +137,10 @@ impl Tabs {
             if state.ended {
                 return None;
             }
-            if let Some(select) = state.follow.next_select(Instant::now()) {
+            if let Some(next) = state.follow.next_typing(self.now()) {
+                return Some(Call::Typing(next, state.typings_of));
+            }
+            if let Some(select) = state.follow.next_select(self.now()) {
                 return Some(Call::Select(select));
             }
             let Some(app) = state.follow.polls() else {
@@ -132,141 +162,32 @@ impl Tabs {
     }
 }
 
-/// The ChatGPT follow rules, and the word that they changed. Their lock is taken last, and never held across a door
-/// call, a write or `send`.
-struct Chatgpt {
-    state: Mutex<ChatgptState>,
-    changed: Condvar,
-    /// How long after macOS's notice the permission is read once more.
-    again: Duration,
-}
-
-#[derive(Default)]
-struct ChatgptState {
-    follow: ChatgptFollow,
-    /// The observation running is to be dropped.
-    stop: bool,
-    /// The number of the observation to start.
-    start: Option<u64>,
-    /// When the permission is to be read once more.
-    trust_at: Option<Instant>,
-    /// The runner has gone: the follow thread ends.
-    ended: bool,
-}
-
-/// The follow thread's next step.
-enum Step {
-    Stop,
-    Start(u64),
-    /// Whether ChatGPT is installed: the dial has just attached.
-    Look,
-    /// The permission once more, after macOS's notice.
-    Trust,
-    /// The app is told the permission and whether the door asks for it.
-    Shown(Shown),
-    /// ChatGPT came to the front without the permission: the log says so.
-    Skipped,
-}
-
-impl Chatgpt {
-    /// A change to the rules, and a word to the follow thread. Whether to observe is judged at each change, so a stop
-    /// and the start after it are both kept even when the thread wakes once for them: a new watch, or ChatGPT back in
-    /// front, always gets a new observation, which writes its first title.
-    fn tell(&self, change: impl FnOnce(&mut ChatgptFollow)) {
-        let mut state = self.state.lock().unwrap();
-        change(&mut state.follow);
-        match state.follow.observer() {
-            Observer::Start(start) => state.start = Some(start),
-            Observer::Stop => {
-                state.stop = true;
-                state.start = None;
-            }
-            Observer::Same => {}
-        }
-        drop(state);
-        self.changed.notify_one();
-    }
-
-    /// macOS's notice that the Accessibility list changed, and the permission read at it. The list can change just
-    /// after the notice: the follow thread reads it once more a moment later.
-    fn noticed(&self, trusted: bool) {
-        self.state.lock().unwrap().trust_at = Some(Instant::now() + self.again);
-        self.tell(|follow| follow.trusted(trusted));
-    }
-
-    fn end(&self) {
-        self.state.lock().unwrap().ended = true;
-        self.changed.notify_one();
-    }
-
-    /// Waits for the next step: a stop first, then what the app is to hear, even as the runner goes; then a start, a
-    /// look and a read that is due. With none to do it waits, with a timer only for a read to come. None once the
-    /// runner has gone.
-    fn next(&self, sent: Shown) -> Option<Step> {
-        let mut state = self.state.lock().unwrap();
-        loop {
-            if std::mem::take(&mut state.stop) {
-                return Some(Step::Stop);
-            }
-            let shown = state.follow.shown();
-            if shown != sent {
-                return Some(Step::Shown(shown));
-            }
-            if state.follow.take_skipped() {
-                return Some(Step::Skipped);
-            }
-            if state.ended {
-                return None;
-            }
-            if let Some(start) = state.start.take() {
-                return Some(Step::Start(start));
-            }
-            if state.follow.take_look() {
-                return Some(Step::Look);
-            }
-            let Some(at) = state.trust_at else {
-                state = self.changed.wait(state).unwrap();
-                continue;
-            };
-            let wait = at.saturating_duration_since(Instant::now());
-            if wait.is_zero() {
-                state.trust_at = None;
-                return Some(Step::Trust);
-            }
-            state = self.changed.wait_timeout(state, wait).unwrap().0;
-        }
-    }
-
-    /// What an observation heard.
-    fn answer(&self, answer: impl FnOnce(&mut ChatgptFollow) -> Out) -> Out {
-        answer(&mut self.state.lock().unwrap().follow)
-    }
-}
-
 impl Runner {
     /// `send` hands the event to the app's loop and returns. It never runs an effect itself: a watch or a sign-in
     /// calls it holding a lock that stopping or cancelling it takes.
     pub fn new(doors: Doors, send: Arc<dyn Fn(Event) + Send + Sync>) -> Runner {
-        Runner::polling_every(doors, send, POLL_EVERY, TRUST_AGAIN)
+        Runner::within(doors, send, POLL_EVERY, watch::STOP_GRACE, Arc::new(Instant::now))
     }
 
-    fn polling_every(
+    /// `new`'s runner on the timings given: the poll's interval, a stopped watch's grace, and the clock that dates a
+    /// typing or a select. Only tests give others.
+    fn within(
         doors: Doors,
         send: Arc<dyn Fn(Event) + Send + Sync>,
         every: Duration,
-        trust_again: Duration,
+        stop_grace: Duration,
+        clock: Clock,
     ) -> Runner {
-        let chatgpt = Chatgpt { state: Mutex::default(), changed: Condvar::new(), again: trust_again };
         let shared = Arc::new(Shared {
             doors,
             send,
+            stop_grace,
             cli: Mutex::new(None),
             watch: Mutex::new(None),
             watching: Arc::default(),
             login: Mutex::new(None),
             front: Mutex::default(),
-            tabs: Arc::default(),
-            chatgpt: Arc::new(chatgpt),
+            tabs: Arc::new(Tabs::new(clock)),
         });
         shared.refresh_login_item();
         // Weakly: the source keeps its callback for as long as it runs, and the runner must still go.
@@ -276,24 +197,8 @@ impl Runner {
                 shared.front_changed(&value);
             }
         }));
-        // Weakly too.
-        let weak = Arc::downgrade(&shared);
-        shared.doors.follow.start(Box::new(move || {
-            if let Some(shared) = weak.upgrade() {
-                shared.chatgpt.noticed(shared.doors.follow.trusted());
-            }
-        }));
-        // Once the notice is heard: a change while this reads is read again a moment later. Told to the app at once, so
-        // the first launch asks for the permission with no dial and no ChatGPT app.
-        let (trusted, gated) = (shared.doors.follow.trusted(), shared.doors.follow.gated());
-        shared.chatgpt.tell(|follow| {
-            follow.trusted(trusted);
-            follow.gated(gated);
-        });
         let following = shared.clone();
         thread::spawn(move || following.follow_tabs(every));
-        let following = shared.clone();
-        thread::spawn(move || following.follow_chatgpt());
         Runner(shared)
     }
 
@@ -322,7 +227,6 @@ impl Runner {
                 let watch = shared.watch.lock().unwrap().take();
                 if let Some(watch) = watch {
                     shared.tabs.tell(|follow| follow.watching(false));
-                    shared.chatgpt.tell(|follow| follow.watching(false));
                     watch.stop();
                 }
             }
@@ -411,19 +315,15 @@ impl Runner {
                 None => shared.answer(Event::LogsExported(Err(ExportFailure::NoAnswer))),
             },
             Effect::Reveal(zip) => shared.open(|open| open.reveal(&zip), "logs"),
-            // On the caller's thread: macOS shows its own dialog and does not wait for it.
-            Effect::AskAx => shared.doors.follow.prompt(),
-            Effect::OpenAxSettings => shared.open(|open| open.url(AX_SETTINGS), "accessibility settings"),
         }
         None
     }
 }
 
-/// The tab thread and the follow thread end with the runner, once a call under way has answered.
+/// The tab thread ends with the runner, once a call under way has answered.
 impl Drop for Runner {
     fn drop(&mut self) {
         self.0.tabs.end();
-        self.0.chatgpt.end();
     }
 }
 
@@ -468,7 +368,7 @@ impl Shared {
         thread::spawn(move || send(work(&*updater)));
     }
 
-    fn spawn_watch(&self) {
+    fn spawn_watch(self: &Arc<Self>) {
         let Some(cli) = self.cli() else { return self.answer(Event::Cli(false)) };
         let mut watch = self.watch.lock().unwrap();
         // Numbered before the watch it replaces stops: that one's late WatchExit(Some(0)) would read as the app
@@ -478,15 +378,15 @@ impl Shared {
             *current += 1;
             // Before it can print: its first `attached` must not be undone by this.
             self.tabs.tell(|follow| follow.watching(true));
-            self.chatgpt.tell(|follow| follow.watching(true));
             *current
         };
         if let Some(old) = watch.take() {
             old.stop();
         }
-        let (watching, send, tabs, chatgpt) =
-            (self.watching.clone(), self.send.clone(), self.tabs.clone(), self.chatgpt.clone());
+        let (watching, send, tabs) = (self.watching.clone(), self.send.clone(), self.tabs.clone());
         let (selecting, selects) = (self.watching.clone(), self.tabs.clone());
+        // Weakly: the watch's thread keeps its callbacks for as long as it runs, and the runner must still go.
+        let typed = Arc::downgrade(self);
         let spawned = watch::spawn_watch(
             &*cli,
             self.doors.log.clone(),
@@ -496,14 +396,8 @@ impl Shared {
                 let current = watching.lock().unwrap();
                 if *current == number {
                     match &event {
-                        Event::WatchLine(status) => {
-                            tabs.tell(|follow| follow.attached(status.attached));
-                            chatgpt.tell(|follow| follow.attached(status.attached));
-                        }
-                        Event::WatchExit(_) => {
-                            tabs.tell(|follow| follow.watching(false));
-                            chatgpt.tell(|follow| follow.watching(false));
-                        }
+                        Event::WatchLine(status) => tabs.tell(|follow| follow.attached(status.attached)),
+                        Event::WatchExit(_) => tabs.tell(|follow| follow.watching(false)),
                         _ => {}
                     }
                     send(event);
@@ -514,9 +408,16 @@ impl Shared {
                 // one's select run after it.
                 let current = selecting.lock().unwrap();
                 if *current == number {
-                    selects.tell(|follow| follow.select(app, tty, raise, Instant::now()));
+                    let at = selects.now();
+                    selects.tell(|follow| follow.select(app, tty, raise, at));
                 }
             },
+            move |typing| {
+                if let Some(shared) = typed.upgrade() {
+                    shared.typed(number, typing);
+                }
+            },
+            self.stop_grace,
         );
         match spawned {
             Ok(started) => {
@@ -531,7 +432,6 @@ impl Shared {
                 // No lock is held across `send`.
                 drop(watch);
                 self.tabs.tell(|follow| follow.watching(false));
-                self.chatgpt.tell(|follow| follow.watching(false));
                 // A CLI that went away is removed. One that is there and cannot run is a watch that ended: the
                 // keep-alive tries it again in its own time, where a removed CLI is found again at every tick.
                 self.answer(if error.kind() == io::ErrorKind::NotFound {
@@ -547,14 +447,6 @@ impl Shared {
     /// nowhere else.
     fn front_changed(&self, value: &str) {
         self.tabs.tell(|follow| follow.front(value));
-        // Read before it is judged skipped: a permission given since macOS's last notice follows.
-        let trusted = is_chatgpt_front(value).then(|| self.doors.follow.trusted());
-        self.chatgpt.tell(|follow| {
-            if let Some(trusted) = trusted {
-                follow.trusted(trusted);
-            }
-            follow.front(value);
-        });
         // `watch` first, as spawn_watch takes them.
         let watch = self.watch.lock().unwrap();
         let Some(line) = self.front.lock().unwrap().changed(value) else { return };
@@ -563,8 +455,39 @@ impl Shared {
         }
     }
 
-    /// The tab thread: one call at a time, until the runner goes. A tab line goes to the watch running now, and only
-    /// each answer's outcome to the log.
+    /// A typing from the watch numbered `number`, on its thread. One the rules answer at once is answered to that watch,
+    /// and logged, now: the devices wait on it, and the tab thread may be held for minutes.
+    fn typed(&self, number: u64, typing: Typing) {
+        // Held through the tell, as a select's: a newer watch cannot take its number in between and have this one's
+        // typing run for it.
+        let current = self.watching.lock().unwrap();
+        if *current != number {
+            return;
+        }
+        let out = self.tabs.typed(number, typing);
+        drop(current);
+        if let Some(line) = &out.line {
+            self.wrote(number, line);
+        }
+        for line in out.log {
+            self.doors.log.line(&line);
+        }
+    }
+
+    /// A typing's answer, to the watch numbered `number` while it is the one running: a newer watch never hears of an
+    /// older one's words.
+    fn wrote(&self, number: u64, line: &str) {
+        // `watch` first, as spawn_watch takes them, and held through the write.
+        let watch = self.watch.lock().unwrap();
+        if *self.watching.lock().unwrap() == number
+            && let Some(watch) = watch.as_ref()
+        {
+            watch.wrote(line);
+        }
+    }
+
+    /// The tab thread: one call at a time, until the runner goes. A tab line goes to the watch running now, a typing's
+    /// answer to the watch it came from, and only each answer's outcome to the log.
     fn follow_tabs(&self, every: Duration) {
         let (scripts, started_at) = (&self.doors.tabs, Instant::now());
         let mut polled_at = None;
@@ -576,7 +499,8 @@ impl Shared {
                     polled_at = Some(start);
                     Some(*app)
                 }
-                Call::Said(_) => None,
+                // A typing is answered even when its app does not run.
+                Call::Typing(..) | Call::Said(_) => None,
             };
             // An Apple Event to an app that is not running would launch it, and the app in front may have just quit.
             if app.is_some_and(|app| !scripts.running(app)) {
@@ -584,6 +508,29 @@ impl Shared {
             }
             let out = match call {
                 Call::Said(log) => Out { line: None, log },
+                Call::Typing(next, number) => {
+                    let out = match next {
+                        Next::Refused { line, log } => Out { line: Some(line), log: log.into_iter().collect() },
+                        Next::Run(typing) => {
+                            let app = typing.app();
+                            // The terminal may have quit since the words, and an event would launch it again: one
+                            // that does not run has no session.
+                            let done = if !scripts.running(app) {
+                                Ok(Written::NoSession)
+                            } else {
+                                match &typing {
+                                    Typing::Write { tty, text, .. } => scripts.write_text(app, tty, text),
+                                    Typing::Enter { tty, .. } => scripts.send_enter(app, tty),
+                                }
+                            };
+                            self.tabs.answer(|follow| follow.written(&typing, done))
+                        }
+                    };
+                    if let Some(line) = &out.line {
+                        self.wrote(number, line);
+                    }
+                    out
+                }
                 Call::Select(Select { app, tty, frontmost, raise }) => {
                     let done =
                         if raise { scripts.focus_tty(app, &tty) } else { scripts.select_tty(app, &tty, frontmost) };
@@ -604,62 +551,6 @@ impl Shared {
             for line in out.log {
                 self.doors.log.line(&line);
             }
-        }
-    }
-
-    /// The follow thread: each door call that can wait on ChatGPT, one at a time and with no lock held, until the
-    /// runner goes. The app hears only the permission and whether the door asks for it; ChatGPT in front without the
-    /// permission is a log line of fixed words.
-    fn follow_chatgpt(self: Arc<Self>) {
-        let door = &self.doors.follow;
-        let mut observation: Option<Box<dyn Send>> = None;
-        let mut sent = Shown::default();
-        while let Some(step) = self.chatgpt.next(sent) {
-            match step {
-                // Returns at once: an observer that waits on a hung ChatGPT ends on its own thread.
-                Step::Stop => drop(observation.take()),
-                Step::Start(start) => {
-                    // Weakly: the observation keeps its callback for as long as it runs, and the runner must still go.
-                    let weak = Arc::downgrade(&self);
-                    observation = door.observe(Box::new(move |heard| {
-                        if let Some(shared) = weak.upgrade() {
-                            shared.heard(start, heard);
-                        }
-                    }));
-                    // None while the rules observe is seen in the log; the rules say it once per start.
-                    if observation.is_none() {
-                        self.heard(start, Heard::NoObserver);
-                    }
-                }
-                Step::Look => {
-                    let installed = door.installed();
-                    self.chatgpt.tell(|follow| follow.installed(installed));
-                }
-                Step::Trust => {
-                    let trusted = door.trusted();
-                    self.chatgpt.tell(|follow| follow.trusted(trusted));
-                }
-                Step::Shown(shown) => {
-                    sent = shown;
-                    self.answer(Event::Follow { trusted: shown.trusted, gated: shown.gated });
-                }
-                Step::Skipped => self.doors.log.line("chatgpt: skipped · no permission"),
-            }
-        }
-    }
-
-    /// What the observation numbered `start` heard, on its thread: the line, when it is new, to the watch running now.
-    /// The title goes nowhere else, and only the rules' fixed words to the log.
-    fn heard(&self, start: u64, heard: Heard) {
-        // `watch` first, as spawn_watch takes them: a title heard for an earlier watch is never written to a new one.
-        let watch = self.watch.lock().unwrap();
-        let out = self.chatgpt.answer(|follow| follow.heard(start, heard));
-        if let (Some(line), Some(watch)) = (&out.line, watch.as_ref()) {
-            watch.thread(line);
-        }
-        drop(watch);
-        for line in out.log {
-            self.doors.log.line(&line);
         }
     }
 
@@ -696,16 +587,15 @@ mod tests {
     use super::*;
     use crate::account::NO_RESULT;
     use crate::app::App;
-    use crate::follow::{AX_SETTINGS, AxTrust, CHATGPT_BUNDLE, ChatgptWindow, Heard, NoFollow, Ungated};
     use crate::front::{FrontSource, NoFront};
     use crate::install::{FINISH_IN_TERMINAL, GETTING_READY, INSTALLING_TMUX, NOT_INSTALLED, Place, Run, Shell, runs};
     use crate::loginitem::LoginItem;
     use crate::open::Opener;
     use crate::state::StateFile;
-    use crate::tabs::{NoTabs, Selected, TabApp, TabError, TabScripts};
-    use crate::testing::{Fake, alive, fake_harness, wait_gone};
+    use crate::tabs::{LATE_WRITE, NoTabs, Selected, TYPING_QUEUED, TabApp, TabError, TabScripts, Written};
+    use crate::testing::{Fake, WAIT, alive, fake_harness, wait_gone};
     use crate::types::{
-        DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MenuItem, NotifyMode, Output, Saved,
+        DialStatus, Effect, Event, ExportFailure, Exported, LoginEvent, MemoryLog, MenuItem, NotifyMode, Output, Saved,
         UpdateFailure, VoiceLang,
     };
     use crate::update::AppUpdater;
@@ -713,12 +603,11 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
 
-    const WAIT: Duration = Duration::from_secs(5);
     /// Second 0 of a minute.
     const B: u64 = 1794556800;
     const URL: &str = r#"{"type":"authorize_url","url":"https://id.example/a?state=S"}"#;
@@ -728,6 +617,8 @@ mod tests {
     const VSCODE: &str = "com.microsoft.VSCode";
     const GHOSTTY_LINE: &str = r#"{"front":"com.mitchellh.ghostty"}"#;
     const VSCODE_LINE: &str = r#"{"front":"com.microsoft.VSCode"}"#;
+    /// What the app first tells every watch on its stdin: it answers each write and Enter line.
+    const WRITES: &str = r#"{"writes":true}"#;
     /// A watch that keeps what it reads on its stdin until it is stopped.
     const RECORDING: [&str; 2] = [r#"{"attached":false}"#, "@record"];
     /// The same, with the dial attached.
@@ -738,12 +629,17 @@ mod tests {
     const OTHER: &str = "/dev/ttys024";
     const SELECT: &str = r#"{"select":{"app":"terminal-app","tty":"/dev/ttys023"}}"#;
     const RAISE: &str = r#"{"select":{"app":"terminal-app","tty":"/dev/ttys023","raise":true}}"#;
+    /// Taps on agents in Ghostty, the one app that takes a typing: a tap's select runs with Ghostty in the back, where a
+    /// swipe's does not.
+    const TAP: &str = r#"{"select":{"app":"ghostty","tty":"/dev/ttys023","raise":true}}"#;
+    const TAP_OTHER: &str = r#"{"select":{"app":"ghostty","tty":"/dev/ttys024","raise":true}}"#;
+    const ID: &str = "0123456789abcdef";
+    const NEXT_ID: &str = "00000000000000ff";
+    const ENTER_ID: &str = "fedcba9876543210";
+    const ENTER: &str = r#"{"enter":{"id":"fedcba9876543210","app":"ghostty","tty":"/dev/ttys023"}}"#;
     /// Every test runner's poll interval: short, so a test waits on calls, never on the clock.
     const EVERY: Duration = Duration::from_millis(20);
-    /// Every test runner's second read of the permission after macOS's notice: short, as EVERY.
-    const AGAIN: Duration = Duration::from_millis(50);
     const CHATGPT_LINE: &str = r#"{"front":"com.openai.codex"}"#;
-    const FIX_LOGIN: &str = r#"{"thread":"Fix login"}"#;
 
     /// The doors besides the CLI. Each keeps what it was asked, and fails while `failing` is set.
     #[derive(Default)]
@@ -855,6 +751,8 @@ mod tests {
         not_running: AtomicBool,
         /// What selected_tty answers, in turn; the last one again once the others are used.
         ttys: Mutex<VecDeque<Result<Option<String>, TabError>>>,
+        /// What write_text and send_enter answer, in turn; Done once the others are used.
+        writes: Mutex<VecDeque<Result<Written, TabError>>>,
         calls: Mutex<Vec<String>>,
         called: Condvar,
         shut: Mutex<bool>,
@@ -887,6 +785,28 @@ mod tests {
         /// Waits until `n` polls have started.
         fn polls(&self, n: usize) -> Vec<String> {
             self.until(|calls| calls.iter().filter(|call| call.starts_with("selected_tty")).count() >= n)
+        }
+
+        /// Waits until a call has started after the first one that starts with `prefix`: the tab thread has handled
+        /// that one's answer.
+        fn after(&self, prefix: &str) -> Vec<String> {
+            self.until(|calls| {
+                calls.iter().position(|call| call.starts_with(prefix)).is_some_and(|at| at + 1 < calls.len())
+            })
+        }
+
+        /// The write_text and send_enter calls so far.
+        fn typed(&self) -> Vec<String> {
+            let calls = self.calls.lock().unwrap();
+            calls
+                .iter()
+                .filter(|call| call.starts_with("write_text") || call.starts_with("send_enter"))
+                .cloned()
+                .collect()
+        }
+
+        fn written(&self) -> Result<Written, TabError> {
+            self.writes.lock().unwrap().pop_front().unwrap_or(Ok(Written::Done))
         }
 
         /// No call starts for ten ticks: there are still `n`.
@@ -935,6 +855,16 @@ mod tests {
         fn focus_tty(&self, app: TabApp, tty: &str) -> Result<Selected, TabError> {
             self.call(format!("focus_tty {} {tty}", app.name()));
             Ok(Selected::Done)
+        }
+
+        fn write_text(&self, app: TabApp, tty: &str, text: &str) -> Result<Written, TabError> {
+            self.call(format!("write_text {} {tty} {text}", app.name()));
+            self.written()
+        }
+
+        fn send_enter(&self, app: TabApp, tty: &str) -> Result<Written, TabError> {
+            self.call(format!("send_enter {} {tty}", app.name()));
+            self.written()
         }
     }
 
@@ -994,11 +924,30 @@ mod tests {
         std::os::unix::fs::symlink(fake_harness(), bin.join("harness")).unwrap();
     }
 
+    /// The runner's clock in a test: it stands still until the test moves it, so no load on the machine ages a
+    /// typing or a select, and a test that needs one aged moves it past the bound at once.
+    struct Hands {
+        start: Instant,
+        /// In nanoseconds, with no lock: the runner reads it under the tab rules' lock, which is taken last.
+        moved: AtomicU64,
+    }
+
+    impl Hands {
+        fn now(&self) -> Instant {
+            self.start + Duration::from_nanos(self.moved.load(Ordering::SeqCst))
+        }
+
+        fn advance(&self, by: Duration) {
+            self.moved.fetch_add(by.as_nanos() as u64, Ordering::SeqCst);
+        }
+    }
+
     struct World {
         fake: Fake,
         home: tempfile::TempDir,
         doubles: Arc<Doubles>,
         events: mpsc::Receiver<Event>,
+        hands: Arc<Hands>,
         runner: Runner,
     }
 
@@ -1027,37 +976,8 @@ mod tests {
             }
         }
 
-        /// Asks until the follow rules know ChatGPT is installed, 5 s at most. The dial's status reaches `send` before
-        /// the follow thread looks, and the look's answer goes to the rules alone: ChatGPT coming to the front before
-        /// it lands is judged not installed, and skips nothing.
-        fn known_installed(&self) {
-            let end = Instant::now() + WAIT;
-            while !self.runner.0.chatgpt.state.lock().unwrap().follow.knows_installed() {
-                assert!(Instant::now() < end, "never known installed");
-                thread::sleep(Duration::from_millis(1));
-            }
-        }
-
         fn logged(&self, line: &str) -> bool {
             self.fake.log().lines().iter().any(|logged| logged == line)
-        }
-
-        /// The next events are these, in any order: a watch's thread and the follow thread send apart.
-        fn next_in_any_order(&self, expected: &[Event]) {
-            let mut seen: Vec<Event> = expected.iter().map(|_| self.next()).collect();
-            for event in expected {
-                let at = seen.iter().position(|one| one == event).unwrap_or_else(|| panic!("{event:?}: {seen:?}"));
-                seen.remove(at);
-            }
-        }
-
-        /// Every event up to `last`, `last` included.
-        fn until(&self, last: Event) -> Vec<Event> {
-            let mut seen = vec![self.next()];
-            while seen.last() != Some(&last) {
-                seen.push(self.next());
-            }
-            seen
         }
 
         /// Drops the runner, then gives every event still to come: all of them once each thread that could send has
@@ -1101,18 +1021,6 @@ mod tests {
         (w, fronts)
     }
 
-    /// The same, with the ChatGPT door a test tells.
-    fn world_following(now: &str, door: &Arc<impl FollowDoor + 'static>) -> (World, Arc<Fronts>) {
-        let fronts = Arc::new(Fronts { now: now.into(), changed: Mutex::default() });
-        let (source, follow) = (fronts.clone(), door.clone());
-        let w = world_where(move |doors| {
-            doors.front = source;
-            doors.follow = follow;
-        });
-        assert!(w.runner.find_cli());
-        (w, fronts)
-    }
-
     /// A fake CLI as the override, an empty home, the doubles, and a channel for what `send` is handed.
     fn world_where(change: impl FnOnce(&mut Doors)) -> World {
         let (fake, home, doubles) = (Fake::new(), tempfile::tempdir().unwrap(), Arc::new(Doubles::default()));
@@ -1122,8 +1030,11 @@ mod tests {
         let send = Arc::new(move |event| {
             let _ = sender.send(event);
         });
-        let runner = Runner::polling_every(doors, send, EVERY, AGAIN);
-        World { fake, home, doubles, events, runner }
+        let hands = Arc::new(Hands { start: Instant::now(), moved: AtomicU64::default() });
+        let clock = hands.clone();
+        // A watch these tests stop ends by itself: on a loaded machine the fake can take past STOP_GRACE to.
+        let runner = Runner::within(doors, send, EVERY, WAIT, Arc::new(move || clock.now()));
+        World { fake, home, doubles, events, hands, runner }
     }
 
     fn doors(fake: &Fake, home: &Path, doubles: &Arc<Doubles>) -> Doors {
@@ -1141,7 +1052,6 @@ mod tests {
             front: Arc::new(NoFront),
             tabs: Arc::new(NoTabs),
             updater: None,
-            follow: Arc::new(NoFollow),
         }
     }
 
@@ -1185,13 +1095,18 @@ mod tests {
         format!(r#"{{"tab":{{"app":"terminal-app","tty":"{tty}"}}}}"#)
     }
 
-    /// What the app is told of ChatgptDoor, which is macOS's: it asks for the permission.
-    fn follow(trusted: bool) -> Event {
-        Event::Follow { trusted, gated: true }
+    /// A watch's write line of `text` for Ghostty's tty TTY.
+    fn write(id: &str, text: &str) -> String {
+        format!(r#"{{"write":{{"id":"{id}","app":"ghostty","tty":"{TTY}","text":"{text}"}}}}"#)
     }
 
-    fn title(value: &str) -> Heard {
-        Heard::Title(Some(value.into()))
+    fn wrote(id: &str, ok: bool) -> String {
+        format!(r#"{{"wrote":{{"id":"{id}","ok":{ok}}}}}"#)
+    }
+
+    /// The `tabs:` lines of the log.
+    fn tabs_said(log: &MemoryLog) -> Vec<String> {
+        log.lines().into_iter().filter(|line| line.starts_with("tabs:")).collect()
     }
 
     #[test]
@@ -1399,8 +1314,6 @@ mod tests {
             Effect::Log("menu: Quit".into()),
             Effect::ExportLogs,
             Effect::Reveal(PathBuf::from("/tmp/harness-logs-20261118-1030.zip")),
-            Effect::AskAx,
-            Effect::OpenAxSettings,
         ];
         for effect in others {
             assert_eq!(w.runner.run(effect.clone()), None, "{effect:?}");
@@ -1419,175 +1332,6 @@ mod tests {
     fn relaunch_is_the_binarys() {
         let w = world();
         assert_eq!(w.runner.run(Effect::Relaunch), Some(Effect::Relaunch));
-    }
-
-    /// The ChatGPT window and the permission, as a test tells them. Each call is kept as it is made, and `observe`
-    /// waits while the gate is shut, then gives no observation when it refuses.
-    #[derive(Default)]
-    struct ChatgptDoor(Arc<DoorCalls>);
-
-    /// Apart from the door: an observation's handle marks itself dropped here.
-    #[derive(Default)]
-    struct DoorCalls {
-        state: Mutex<DoorState>,
-        moved: Condvar,
-    }
-
-    #[derive(Default)]
-    struct DoorState {
-        installed: bool,
-        /// What `trusted()` answers, in turn; the last one again once the others are used.
-        trusts: VecDeque<bool>,
-        /// When each `trusted()` read was made.
-        reads: Vec<Instant>,
-        looks: usize,
-        prompts: usize,
-        changed: Option<Arc<dyn Fn() + Send + Sync>>,
-        observations: Vec<Observed>,
-        shut: bool,
-        refuses: bool,
-    }
-
-    /// An observation's `heard`, and whether its handle has been dropped.
-    struct Observed {
-        heard: Arc<dyn Fn(Heard) + Send + Sync>,
-        dropped: bool,
-    }
-
-    impl DoorCalls {
-        fn with<T>(&self, change: impl FnOnce(&mut DoorState) -> T) -> T {
-            let out = change(&mut self.state.lock().unwrap());
-            self.moved.notify_all();
-            out
-        }
-    }
-
-    /// An observation's handle.
-    struct Observation(Arc<DoorCalls>, usize);
-
-    impl Drop for Observation {
-        fn drop(&mut self) {
-            self.0.with(|state| state.observations[self.1].dropped = true);
-        }
-    }
-
-    impl ChatgptDoor {
-        fn answering(installed: bool, trusted: bool) -> Arc<ChatgptDoor> {
-            let door = ChatgptDoor::default();
-            door.with(|state| {
-                state.installed = installed;
-                state.trusts = VecDeque::from([trusted]);
-            });
-            Arc::new(door)
-        }
-
-        fn with<T>(&self, change: impl FnOnce(&mut DoorState) -> T) -> T {
-            self.0.with(change)
-        }
-
-        /// Waits until the calls so far pass `done`.
-        fn until(&self, done: impl Fn(&DoorState) -> bool) {
-            let state = self.0.state.lock().unwrap();
-            let (state, _) = self.0.moved.wait_timeout_while(state, WAIT, |state| !done(state)).unwrap();
-            assert!(done(&state), "{} observations, {} reads", state.observations.len(), state.reads.len());
-        }
-
-        /// Waits until `n` observations have started.
-        fn observed(&self, n: usize) {
-            self.until(|state| state.observations.len() >= n);
-        }
-
-        /// No observation starts for ten ticks: there are still `n`.
-        fn still(&self, n: usize) {
-            let state = self.0.state.lock().unwrap();
-            let (state, _) =
-                self.0.moved.wait_timeout_while(state, EVERY * 10, |state| state.observations.len() == n).unwrap();
-            assert_eq!(state.observations.len(), n);
-        }
-
-        /// Waits until the handle of observation `index` has been dropped.
-        fn dropped(&self, index: usize) {
-            self.until(|state| state.observations.get(index).is_some_and(|observed| observed.dropped));
-        }
-
-        /// What observation `index` hears, told with no lock held, as an observer's thread tells it.
-        fn hear(&self, index: usize, heard: Heard) {
-            let tell = self.with(|state| state.observations[index].heard.clone());
-            tell(heard);
-        }
-
-        /// What `trusted()` answers from now on, in turn.
-        fn trust(&self, answers: &[bool]) {
-            self.with(|state| state.trusts = answers.iter().copied().collect());
-        }
-
-        /// macOS's notice that the Accessibility list changed.
-        fn notice(&self) {
-            let changed = self.with(|state| state.changed.clone().expect("started"));
-            changed();
-        }
-
-        fn gate(&self, shut: bool) {
-            self.with(|state| state.shut = shut);
-        }
-    }
-
-    impl ChatgptWindow for ChatgptDoor {
-        fn installed(&self) -> bool {
-            self.with(|state| {
-                state.looks += 1;
-                state.installed
-            })
-        }
-
-        fn observe(&self, heard: Box<dyn Fn(Heard) + Send + Sync>) -> Option<Box<dyn Send>> {
-            let index = self.with(|state| {
-                state.observations.push(Observed { heard: Arc::from(heard), dropped: false });
-                state.observations.len() - 1
-            });
-            let state = self.0.moved.wait_while(self.0.state.lock().unwrap(), |state| state.shut).unwrap();
-            if state.refuses {
-                return None;
-            }
-            drop(state);
-            Some(Box::new(Observation(self.0.clone(), index)))
-        }
-    }
-
-    impl AxTrust for ChatgptDoor {
-        fn trusted(&self) -> bool {
-            self.with(|state| {
-                state.reads.push(Instant::now());
-                if state.trusts.len() > 1 { state.trusts.pop_front() } else { state.trusts.front().copied() }
-                    .unwrap_or(false)
-            })
-        }
-
-        /// macOS's door.
-        fn gated(&self) -> bool {
-            true
-        }
-
-        fn prompt(&self) {
-            self.with(|state| state.prompts += 1);
-        }
-
-        fn start(&self, changed: Box<dyn Fn() + Send + Sync>) {
-            self.with(|state| state.changed = Some(Arc::from(changed)));
-        }
-    }
-
-    #[test]
-    fn allow_asks_macos_and_the_settings_open_with_one_fixed_argument() {
-        let door = ChatgptDoor::answering(false, false);
-        let follow = door.clone();
-        let w = world_where(move |doors| doors.follow = follow);
-        assert_eq!(w.runner.run(Effect::AskAx), None);
-        assert_eq!(door.with(|state| state.prompts), 1);
-        assert!(w.doubles.opened.lock().unwrap().is_empty());
-        assert_eq!(w.runner.run(Effect::OpenAxSettings), None);
-        assert_eq!(*w.doubles.opened.lock().unwrap(), [format!("url {AX_SETTINGS}")]);
-        assert_eq!(door.with(|state| state.prompts), 1);
     }
 
     #[test]
@@ -1663,7 +1407,7 @@ mod tests {
         // An app with no name: the watch takes it as no listed app in front.
         fronts.tell("");
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [GHOSTTY_LINE, VSCODE_LINE, r#"{"front":""}"#]);
+        assert_eq!(w.fake.stdin(), [WRITES, GHOSTTY_LINE, VSCODE_LINE, r#"{"front":""}"#]);
     }
 
     #[test]
@@ -1676,10 +1420,10 @@ mod tests {
         assert_eq!(w.runner.run(Effect::SetSound(false)), None);
         assert_eq!(w.runner.run(Effect::SetSound(true)), None);
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [off, on]);
+        assert_eq!(w.fake.stdin(), [WRITES, off, on]);
         // With no watch running there is nothing to write to.
         assert_eq!(w.runner.run(Effect::SetSound(false)), None);
-        assert_eq!(w.fake.stdin(), [off, on]);
+        assert_eq!(w.fake.stdin(), [WRITES, off, on]);
         let lines = w.fake.log().lines();
         assert!(lines.iter().all(|line| !line.contains("muted")), "{lines:?}");
         assert_eq!(w.rest(), []);
@@ -1695,10 +1439,10 @@ mod tests {
         assert_eq!(w.runner.run(Effect::SetNotify(NotifyMode::You)), None);
         assert_eq!(w.runner.run(Effect::SetNotify(NotifyMode::Full)), None);
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [you, full]);
+        assert_eq!(w.fake.stdin(), [WRITES, you, full]);
         // With no watch running there is nothing to write to.
         assert_eq!(w.runner.run(Effect::SetNotify(NotifyMode::You)), None);
-        assert_eq!(w.fake.stdin(), [you, full]);
+        assert_eq!(w.fake.stdin(), [WRITES, you, full]);
         let lines = w.fake.log().lines();
         assert!(lines.iter().all(|line| !line.contains("notify")), "{lines:?}");
         assert_eq!(w.rest(), []);
@@ -1714,10 +1458,10 @@ mod tests {
         assert_eq!(w.runner.run(Effect::SetVoice(VoiceLang::Vi)), None);
         assert_eq!(w.runner.run(Effect::SetVoice(VoiceLang::Ja)), None);
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [vi, ja]);
+        assert_eq!(w.fake.stdin(), [WRITES, vi, ja]);
         // With no watch running there is nothing to write to.
         assert_eq!(w.runner.run(Effect::SetVoice(VoiceLang::Vi)), None);
-        assert_eq!(w.fake.stdin(), [vi, ja]);
+        assert_eq!(w.fake.stdin(), [WRITES, vi, ja]);
         let lines = w.fake.log().lines();
         assert!(lines.iter().all(|line| !line.contains("voiceLang")), "{lines:?}");
         assert_eq!(w.rest(), []);
@@ -1730,18 +1474,19 @@ mod tests {
         // In front before any watch ran: the first is told it as it starts.
         assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [GHOSTTY_LINE]);
+        assert_eq!(w.fake.stdin(), [WRITES, GHOSTTY_LINE]);
         // Changed while no watch ran: the next is told the new one.
         fronts.tell(VSCODE);
         assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [GHOSTTY_LINE, VSCODE_LINE]);
+        assert_eq!(w.fake.stdin(), [WRITES, GHOSTTY_LINE, WRITES, VSCODE_LINE]);
         // A watch that replaces a running one is told it too, once.
         assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
         assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
         assert!(wait_gone(w.fake.pids()[2]));
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [GHOSTTY_LINE, VSCODE_LINE, VSCODE_LINE, VSCODE_LINE]);
+        let watches = [WRITES, GHOSTTY_LINE, WRITES, VSCODE_LINE, WRITES, VSCODE_LINE, WRITES, VSCODE_LINE];
+        assert_eq!(w.fake.stdin(), watches);
     }
 
     #[test]
@@ -1753,7 +1498,7 @@ mod tests {
             fronts.tell(value);
         }
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [GHOSTTY_LINE, VSCODE_LINE, GHOSTTY_LINE]);
+        assert_eq!(w.fake.stdin(), [WRITES, GHOSTTY_LINE, VSCODE_LINE, GHOSTTY_LINE]);
     }
 
     #[test]
@@ -1787,7 +1532,7 @@ mod tests {
             ["running Terminal", "selected_tty Terminal", "running Terminal", "selected_tty Terminal"]
         );
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [TERMINAL_LINE.to_string(), tab(TTY)]);
+        assert_eq!(w.fake.stdin(), [WRITES.to_string(), TERMINAL_LINE.to_string(), tab(TTY)]);
     }
 
     #[test]
@@ -1820,7 +1565,7 @@ mod tests {
         // The fifth starts once the first four answers are handled.
         scripts.polls(5);
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [TERMINAL_LINE.to_string(), tab(TTY), tab(OTHER)]);
+        assert_eq!(w.fake.stdin(), [WRITES.to_string(), TERMINAL_LINE.to_string(), tab(TTY), tab(OTHER)]);
     }
 
     #[test]
@@ -1836,7 +1581,7 @@ mod tests {
         scripts.gate(false);
         scripts.still(2);
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [TERMINAL_LINE, VSCODE_LINE]);
+        assert_eq!(w.fake.stdin(), [WRITES, TERMINAL_LINE, VSCODE_LINE]);
     }
 
     #[test]
@@ -1947,7 +1692,7 @@ mod tests {
         assert_eq!(scripts.calls(3)[..3], ["running Terminal"; 3]);
         assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
         assert!(scripts.calls(0).iter().all(|call| call == "running Terminal"), "{:?}", scripts.calls(0));
-        assert_eq!(w.fake.stdin(), [TERMINAL_LINE]);
+        assert_eq!(w.fake.stdin(), [WRITES, TERMINAL_LINE]);
     }
 
     #[test]
@@ -2003,7 +1748,7 @@ mod tests {
         let (log, doubles, stdin) = (w.fake.log(), w.doubles.clone(), w.fake.stdin());
         assert_eq!(w.rest(), []);
         // The ttys went to the watch, and nowhere else.
-        assert_eq!(stdin, [TERMINAL_LINE.to_string(), tab(TTY), tab(OTHER)]);
+        assert_eq!(stdin, [WRITES.to_string(), TERMINAL_LINE.to_string(), tab(TTY), tab(OTHER)]);
         let lines = log.lines();
         assert_eq!(lines.iter().filter(|line| *line == "tabs: Terminal select ok").count(), 2, "{lines:?}");
         assert!(lines.iter().all(|line| !line.contains("ttys")), "{lines:?}");
@@ -2025,372 +1770,300 @@ mod tests {
     }
 
     #[test]
-    fn the_chatgpt_title_is_written_to_the_watch_with_chatgpt_in_front_the_dial_attached_and_the_permission() {
-        let door = ChatgptDoor::answering(false, true);
-        let (w, _fronts) = world_following(CHATGPT_BUNDLE, &door);
-        // Trusted from the start: the app is told so.
-        assert_eq!(w.next(), follow(true));
-        w.fake.script("hardware watch --json", &ATTACHED);
+    fn a_write_and_its_enter_after_an_ok_poll_each_run_once_and_are_answered_ok() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(GHOSTTY, &scripts);
+        let words = write(ID, "hi");
+        w.fake.script("hardware watch --json", &[r#"{"attached":true}"#, "@wait go", &words, ENTER, "@record"]);
         assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.observed(1);
-        door.hear(0, title("Fix login"));
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [CHATGPT_LINE, FIX_LOGIN]);
-        assert_eq!(door.with(|state| state.observations.len()), 1);
-    }
-
-    #[test]
-    fn nothing_is_observed_without_the_permission_the_dial_or_chatgpt_in_front() {
-        let door = ChatgptDoor::answering(false, true);
-        let (w, fronts) = world_following(VSCODE, &door);
-        assert_eq!(w.next(), follow(true));
-        // Another app in front.
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.still(0);
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        // ChatGPT in front, and no watch.
-        fronts.tell(CHATGPT_BUNDLE);
-        door.still(0);
-        // A watch, and no dial.
-        w.fake.script("hardware watch --json", &RECORDING);
-        assert_eq!(w.answer(Effect::SpawnWatch), no_dial());
-        door.still(0);
-        // The dial, and no permission.
-        door.trust(&[false]);
-        door.notice();
-        assert_eq!(w.next(), follow(false));
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.still(0);
-        // All four: it observes.
-        door.trust(&[true]);
-        door.notice();
-        assert_eq!(w.next(), follow(true));
-        door.observed(1);
-    }
-
-    #[test]
-    fn the_observer_is_dropped_when_chatgpt_leaves_the_dial_detaches_the_watch_ends_or_the_permission_goes() {
-        let door = ChatgptDoor::answering(false, true);
-        let (w, fronts) = world_following(CHATGPT_BUNDLE, &door);
-        assert_eq!(w.next(), follow(true));
-        let detaching = [
-            r#"{"attached":true}"#,
-            "@wait detach",
-            r#"{"attached":false}"#,
-            "@wait attach",
-            r#"{"attached":true}"#,
-            "@record",
-        ];
-        w.fake.script("hardware watch --json", &detaching);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.observed(1);
-        door.hear(0, title("Fix login"));
-        // ChatGPT leaves the front and comes back on the same thread: the dial may have moved since, so its title is
-        // written again.
-        fronts.tell(VSCODE);
-        door.dropped(0);
-        fronts.tell(CHATGPT_BUNDLE);
-        door.observed(2);
-        door.hear(1, title("Fix login"));
-        // The dial detaches, and attaches again.
-        w.fake.touch("detach");
-        assert_eq!(w.next(), no_dial());
-        door.dropped(1);
-        w.fake.touch("attach");
-        assert_eq!(w.next(), a_dial());
-        door.observed(3);
-        door.hear(2, title("Fix login"));
-        // The permission goes, and comes back.
-        door.trust(&[false]);
-        door.notice();
-        assert_eq!(w.next(), follow(false));
-        door.dropped(2);
-        door.trust(&[true]);
-        door.notice();
-        assert_eq!(w.next(), follow(true));
-        door.observed(4);
-        door.hear(3, title("Fix login"));
-        // The watch ends, and the next one is told the title too.
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        door.dropped(3);
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.observed(5);
-        door.hear(4, title("Fix login"));
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        door.dropped(4);
-        let first = [CHATGPT_LINE, FIX_LOGIN, VSCODE_LINE, CHATGPT_LINE, FIX_LOGIN, FIX_LOGIN, FIX_LOGIN];
-        assert_eq!(w.fake.stdin(), [&first[..], &[CHATGPT_LINE, FIX_LOGIN]].concat());
-    }
-
-    #[test]
-    fn a_title_heard_after_its_observer_was_dropped_is_written_nowhere() {
-        let door = ChatgptDoor::answering(false, true);
-        let (w, fronts) = world_following(CHATGPT_BUNDLE, &door);
-        assert_eq!(w.next(), follow(true));
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.observed(1);
-        door.hear(0, title("Fix login"));
-        fronts.tell(VSCODE);
-        door.dropped(0);
-        door.hear(0, title("Plan the trip"));
-        // Back to ChatGPT fast: the first observer is still heard after the second started.
-        fronts.tell(CHATGPT_BUNDLE);
-        door.observed(2);
-        door.hear(0, title("Plan the trip"));
-        door.hear(1, title("Fix login"));
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [CHATGPT_LINE, FIX_LOGIN, VSCODE_LINE, CHATGPT_LINE, FIX_LOGIN]);
-    }
-
-    #[test]
-    fn the_permission_is_read_at_the_notification_and_once_more_a_moment_later() {
-        let door = ChatgptDoor::answering(false, true);
-        let (w, _fronts) = world_following(CHATGPT_BUNDLE, &door);
-        assert_eq!(w.next(), follow(true));
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.observed(1);
-        let before = door.with(|state| state.reads.len());
-        // The list changes just after macOS's notice: the read at it still finds Harness Device there, the one after
-        // does not.
-        door.trust(&[true, false]);
-        let noticed = Instant::now();
-        door.notice();
-        let returned = Instant::now();
-        door.dropped(0);
-        assert_eq!(w.next(), follow(false));
-        let reads = door.with(|state| state.reads[before..].to_vec());
-        assert_eq!(reads.len(), 2);
-        // One read on the notice's own thread, and one no sooner than a moment later.
-        assert!(noticed <= reads[0] && reads[0] <= returned);
-        assert!(reads[1] >= noticed + AGAIN);
-        assert_eq!(w.rest(), [Event::WatchExit(Some(0))]);
-        assert_eq!(door.with(|state| state.reads.len()), before + 2);
-    }
-
-    #[test]
-    fn the_door_is_told_at_start_with_no_dial_whatever_is_installed() {
-        // macOS's door without the permission, no ChatGPT app and no watch: told at once, and nothing is looked for.
-        let door = ChatgptDoor::answering(false, false);
-        let (w, _fronts) = world_following(VSCODE, &door);
-        assert_eq!(w.next(), follow(false));
-        assert_eq!(w.rest(), []);
-        assert_eq!(door.with(|state| state.looks), 0);
-        // Every door off macOS: trusted, and it asks nothing.
-        let w = world_where(|doors| doors.follow = Arc::new(Ungated(NoFollow)));
-        assert_eq!(w.next(), Event::Follow { trusted: true, gated: false });
-        assert_eq!(w.rest(), []);
-        // No door (GNOME or KDE on Wayland): nothing to tell, as the app starts.
-        assert_eq!(world().rest(), []);
-    }
-
-    #[test]
-    fn a_change_of_the_permission_is_one_follow_event_and_the_app_installed_none() {
-        let door = ChatgptDoor::answering(true, false);
-        let (w, _fronts) = world_following(VSCODE, &door);
-        assert_eq!(w.next(), follow(false));
-        let attaching = [
-            r#"{"attached":true}"#,
-            "@wait again",
-            r#"{"attached":true}"#,
-            "@wait detach",
-            r#"{"attached":false}"#,
-            "@wait attach",
-            r#"{"attached":true}"#,
-            "@stdin",
-        ];
-        w.fake.script("hardware watch --json", &attaching);
-        // The dial attaching looks for the app, and tells nothing of it.
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.until(|state| state.looks == 1);
-        door.trust(&[true]);
-        door.notice();
-        assert_eq!(w.next(), follow(true));
-        // The read a moment later finds the same: nothing more. The reads: at start, at the notice, and that one.
-        door.until(|state| state.reads.len() == 3);
-        // Another status that says attached is no new attach: nothing is read.
-        w.fake.touch("again");
-        assert_eq!(w.next(), a_dial());
-        // The app removed, and the dial attached again: it is read once more.
-        door.with(|state| state.installed = false);
-        w.fake.touch("detach");
-        assert_eq!(w.next(), no_dial());
-        w.fake.touch("attach");
-        assert_eq!(w.next(), a_dial());
-        door.until(|state| state.looks == 2);
-        assert_eq!(w.rest(), [Event::WatchExit(Some(0))]);
-    }
-
-    const SKIPPED: &str = "chatgpt: skipped · no permission";
-
-    fn skipped(lines: &[String]) -> usize {
-        lines.iter().filter(|line| *line == SKIPPED).count()
-    }
-
-    #[test]
-    fn chatgpt_coming_to_the_front_untrusted_is_one_log_line_each_time_and_none_for_the_app_in_front_at_start() {
-        let door = ChatgptDoor::answering(true, false);
-        let (w, fronts) = world_following(CHATGPT_BUNDLE, &door);
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.runner.run(Effect::SpawnWatch), None);
-        w.next_in_any_order(&[a_dial(), follow(false)]);
-        w.known_installed();
-        // In front from the start, then told again: ChatGPT has not come to the front.
-        fronts.tell(CHATGPT_BUNDLE);
-        fronts.tell(VSCODE);
-        fronts.tell(CHATGPT_BUNDLE);
-        w.fake.log().until(|lines| skipped(lines) == 1);
-        fronts.tell(VSCODE);
-        fronts.tell(CHATGPT_BUNDLE);
-        w.fake.log().until(|lines| skipped(lines) == 2);
-        // Allowed since macOS's last notice: the read as ChatGPT comes to the front finds it, and nothing is said.
-        fronts.tell(VSCODE);
-        door.trust(&[true]);
-        fronts.tell(CHATGPT_BUNDLE);
-        assert_eq!(w.next(), follow(true));
-        assert_eq!(skipped(&w.fake.log().lines()), 2);
-        // The app opens nothing for it: no event but the watch's end.
-        assert_eq!(w.rest(), [Event::WatchExit(Some(0))]);
-    }
-
-    #[test]
-    fn chatgpt_exe_in_front_reads_the_permission_before_skipping_as_the_bundle_id_does() {
-        let door = ChatgptDoor::answering(true, false);
-        let (w, fronts) = world_following(VSCODE, &door);
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.runner.run(Effect::SpawnWatch), None);
-        w.next_in_any_order(&[a_dial(), follow(false)]);
-        w.known_installed();
-        fronts.tell("ChatGPT.exe");
-        w.fake.log().until(|lines| skipped(lines) == 1);
-        // Allowed since: the read as ChatGPT comes to the front finds it, nothing is said, and it observes.
-        fronts.tell(VSCODE);
-        door.trust(&[true]);
-        fronts.tell("ChatGPT.exe");
-        assert_eq!(w.next(), follow(true));
-        door.observed(1);
-        assert_eq!(skipped(&w.fake.log().lines()), 1);
-        assert_eq!(w.rest(), [Event::WatchExit(Some(0))]);
-    }
-
-    #[test]
-    fn no_observer_is_one_log_line_each_time_observing_starts() {
-        let door = ChatgptDoor::answering(false, true);
-        let (w, fronts) = world_following(CHATGPT_BUNDLE, &door);
-        assert_eq!(w.next(), follow(true));
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.observed(1);
-        door.hear(0, Heard::NoObserver);
-        door.hear(0, Heard::NoObserver);
-        let said = |w: &World| w.fake.log().lines().iter().filter(|line| *line == "chatgpt: no observer").count();
-        assert_eq!(said(&w), 1);
-        // ChatGPT comes to the front again: it is tried again.
-        fronts.tell(VSCODE);
-        door.dropped(0);
-        fronts.tell(CHATGPT_BUNDLE);
-        door.observed(2);
-        door.hear(1, Heard::NoObserver);
-        assert_eq!(said(&w), 2);
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [CHATGPT_LINE, VSCODE_LINE, CHATGPT_LINE]);
-    }
-
-    #[test]
-    fn an_observation_that_does_not_start_is_one_log_line_each_time_observing_starts() {
-        let door = ChatgptDoor::answering(false, true);
-        door.with(|state| state.refuses = true);
-        let (w, fronts) = world_following(CHATGPT_BUNDLE, &door);
-        assert_eq!(w.next(), follow(true));
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        let said = |lines: &[String]| lines.iter().filter(|line| *line == "chatgpt: no observer").count();
-        // The follow thread is done with the first start once it has said so: a stop before then would drop its line,
-        // and a gate shut before then would hold it.
-        w.fake.log().until(|lines| said(lines) == 1);
-        // The next start waits at the gate.
-        door.gate(true);
-        fronts.tell(VSCODE);
-        fronts.tell(CHATGPT_BUNDLE);
-        door.observed(2);
-        assert_eq!(said(&w.fake.log().lines()), 1);
-        door.gate(false);
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-    }
-
-    #[test]
-    fn a_chatgpt_that_hangs_holds_back_no_front_line() {
-        let door = ChatgptDoor::answering(false, true);
-        door.gate(true);
-        let (w, fronts) = world_following(CHATGPT_BUNDLE, &door);
-        assert_eq!(w.next(), follow(true));
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        // ChatGPT does not answer: the observation is under way, and has not started.
-        door.observed(1);
-        let (told, done) = mpsc::channel();
-        let telling = fronts.clone();
-        thread::spawn(move || {
-            telling.tell(VSCODE);
-            let _ = told.send(());
-        });
-        done.recv_timeout(WAIT).expect("the app in front is told at once");
-        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
-        assert_eq!(w.fake.stdin(), [CHATGPT_LINE, VSCODE_LINE]);
-        // Once ChatGPT answers, the observation it gives is dropped: ChatGPT left the front meanwhile.
-        door.gate(false);
-        door.dropped(0);
-    }
-
-    #[test]
-    fn nothing_of_a_title_reaches_the_log_an_event_or_the_state_file() {
-        let door = ChatgptDoor::answering(true, true);
-        let (w, fronts) = world_following(CHATGPT_BUNDLE, &door);
-        w.fake.script("hardware watch --json", &ATTACHED);
-        assert_eq!(w.runner.run(Effect::SpawnWatch), None);
-        let mut events = w.until(a_dial());
-        door.observed(1);
-        for heard in [title("Secret thread"), title("Another secret"), Heard::Title(None), Heard::NoObserver] {
-            door.hear(0, heard);
+        // A poll answered: macOS lets Harness Device script Ghostty.
+        scripts.polls(1);
+        w.fake.touch("go");
+        let calls = scripts.after("send_enter");
+        assert_eq!(scripts.typed(), ["write_text Ghostty /dev/ttys023 hi", "send_enter Ghostty /dev/ttys023"]);
+        // Each asked first whether Ghostty runs.
+        for typed in ["write_text", "send_enter"] {
+            let at = calls.iter().position(|call| call.starts_with(typed)).unwrap();
+            assert_eq!(calls[at - 1], "running Ghostty", "{calls:?}");
         }
-        fronts.tell(VSCODE);
-        fronts.tell(CHATGPT_BUNDLE);
-        door.observed(2);
-        door.hear(1, title("Secret thread"));
-        door.hear(0, title("Late secret"));
-        assert_eq!(w.runner.run(Effect::StopWatch), None);
-        events.extend(w.until(Event::WatchExit(Some(0))));
-        let (log, doubles, stdin) = (w.fake.log(), w.doubles.clone(), w.fake.stdin());
-        events.extend(w.rest());
-        // The titles went to the watch, and nowhere else.
-        let (secret, another) = (r#"{"thread":"Secret thread"}"#, r#"{"thread":"Another secret"}"#);
-        let empty = r#"{"thread":""}"#;
-        assert_eq!(stdin, [CHATGPT_LINE, secret, another, empty, VSCODE_LINE, CHATGPT_LINE, secret]);
-        assert!(events.contains(&follow(true)), "{events:?}");
-        assert!(events.iter().all(|event| !format!("{event:?}").contains("ecret")), "{events:?}");
-        let lines = log.lines();
-        assert!(lines.iter().any(|line| line == "chatgpt: no observer"), "{lines:?}");
-        assert!(lines.iter().all(|line| !line.contains("ecret")), "{lines:?}");
-        assert!(doubles.saved.lock().unwrap().is_empty());
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(
+            w.fake.stdin(),
+            [WRITES.to_string(), GHOSTTY_LINE.to_string(), wrote(ID, true), wrote(ENTER_ID, true)]
+        );
     }
 
     #[test]
-    fn the_follow_thread_ends_with_the_runner() {
-        let door = ChatgptDoor::answering(false, true);
-        let (w, _fronts) = world_following(CHATGPT_BUNDLE, &door);
-        assert_eq!(w.next(), follow(true));
+    fn a_write_no_session_of_its_tty_takes_is_answered_no() {
+        let scripts = Arc::new(Scripts::default());
+        scripts.writes.lock().unwrap().push_back(Ok(Written::NoSession));
+        let (w, _fronts) = world_with_tabs(GHOSTTY, &scripts);
+        let words = write(ID, "hi");
+        w.fake.script("hardware watch --json", &[r#"{"attached":true}"#, "@wait go", &words, "@record"]);
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        scripts.polls(1);
+        w.fake.touch("go");
+        scripts.after("write_text");
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES.to_string(), GHOSTTY_LINE.to_string(), wrote(ID, false)]);
+        // It leaves Ghostty on.
+        assert!(tabs_said(&w.fake.log()).is_empty());
+    }
+
+    #[test]
+    fn an_enter_for_a_terminal_that_quit_since_the_words_makes_no_call_and_is_answered_no() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let words = write(ID, "hi");
+        w.fake.script(
+            "hardware watch --json",
+            &[r#"{"attached":true}"#, TAP, "@wait words", &words, "@wait enter", ENTER, TAP_OTHER, "@record"],
+        );
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        assert_eq!(scripts.calls(2), ["running Ghostty", "focus_tty Ghostty /dev/ttys023"]);
+        w.fake.touch("words");
+        assert_eq!(scripts.calls(4)[2..], ["running Ghostty", "write_text Ghostty /dev/ttys023 hi"]);
+        // Ghostty quits between the words and the Enter: an event to it would launch it again.
+        scripts.not_running.store(true, Ordering::SeqCst);
+        w.fake.touch("enter");
+        // The Enter asks whether it runs and goes no further, as the select after it does once the Enter is answered.
+        assert_eq!(scripts.calls(6)[4..], ["running Ghostty", "running Ghostty"]);
+        scripts.still(6);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(
+            w.fake.stdin(),
+            [WRITES.to_string(), VSCODE_LINE.to_string(), wrote(ID, true), wrote(ENTER_ID, false)]
+        );
+    }
+
+    #[test]
+    fn a_typing_for_an_app_no_poll_or_select_answered_yet_makes_no_call_and_is_answered_no() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let words = write(ID, "hi");
+        // The select after the write is taken once the write is answered.
+        w.fake.script("hardware watch --json", &[r#"{"attached":true}"#, &words, TAP, "@record"]);
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        assert_eq!(scripts.calls(2), ["running Ghostty", "focus_tty Ghostty /dev/ttys023"]);
+        let log = w.fake.log();
+        log.until(WAIT, |lines| lines.iter().any(|line| line == "tabs: Ghostty select ok"));
+        scripts.still(2);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES.to_string(), VSCODE_LINE.to_string(), wrote(ID, false)]);
+        // A typing answered unrun says why in one fixed line, which names the app alone.
+        assert_eq!(tabs_said(&log), ["tabs: Ghostty write refused · no answer yet", "tabs: Ghostty select ok"]);
+    }
+
+    #[test]
+    fn a_typing_past_a_full_queue_is_answered_no_at_once_in_one_fixed_line() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let ids: Vec<String> = (0..=TYPING_QUEUED).map(|n| format!("{n:016x}")).collect();
+        let words: Vec<String> = ids.iter().map(|id| write(id, "the words spoken")).collect();
+        // The status after the writes says they have all come.
+        let mut lines = vec![r#"{"attached":true}"#, TAP, "@wait go"];
+        lines.extend(words.iter().map(String::as_str));
+        lines.extend([r#"{"attached":true}"#, "@record"]);
+        w.fake.script("hardware watch --json", &lines);
+        scripts.gate(true);
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        // The select is held, as macOS's consent prompt would hold it, and the writes queue behind it.
+        assert_eq!(scripts.calls(2), ["running Ghostty", "focus_tty Ghostty /dev/ttys023"]);
+        w.fake.touch("go");
+        assert_eq!(w.next(), a_dial());
+        // The one past the queue is answered and said while the call is still held.
+        let log = w.fake.log();
+        assert_eq!(tabs_said(&log), ["tabs: Ghostty write refused · queue full"]);
+        // The queued ones wait past the bound, and are dropped late once the call answers.
+        w.hands.advance(LATE_WRITE + Duration::from_millis(1));
+        scripts.gate(false);
+        let late = |lines: &[String]| lines.iter().filter(|line| *line == "tabs: Ghostty write dropped late").count();
+        log.until(WAIT, |lines| late(lines) == TYPING_QUEUED);
+        scripts.still(2);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        // The one past the queue was answered first.
+        let mut answers = vec![WRITES.to_string(), VSCODE_LINE.to_string(), wrote(&ids[TYPING_QUEUED], false)];
+        answers.extend(ids[..TYPING_QUEUED].iter().map(|id| wrote(id, false)));
+        assert_eq!(w.fake.stdin(), answers);
+        assert!(log.lines().iter().all(|line| !line.contains("ttys") && !line.contains("words")), "{:?}", log.lines());
+    }
+
+    #[test]
+    fn a_write_that_waited_past_500_ms_behind_a_held_call_makes_no_call_and_is_one_fixed_line() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let words = write(ID, "the words spoken");
+        // The status after the write says it has come.
+        w.fake.script(
+            "hardware watch --json",
+            &[r#"{"attached":true}"#, TAP, "@wait go", &words, r#"{"attached":true}"#, "@record"],
+        );
+        scripts.gate(true);
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        // The select is held, as macOS's consent prompt would hold it.
+        assert_eq!(scripts.calls(2), ["running Ghostty", "focus_tty Ghostty /dev/ttys023"]);
+        w.fake.touch("go");
+        assert_eq!(w.next(), a_dial());
+        // The write waits past the bound behind the held call.
+        w.hands.advance(LATE_WRITE + Duration::from_millis(1));
+        scripts.gate(false);
+        let log = w.fake.log();
+        log.until(WAIT, |lines| lines.iter().any(|line| line == "tabs: Ghostty write dropped late"));
+        scripts.still(2);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES.to_string(), VSCODE_LINE.to_string(), wrote(ID, false)]);
+        // The late line names the app alone: no line holds the tty or the words.
+        assert_eq!(tabs_said(&log), ["tabs: Ghostty select ok", "tabs: Ghostty write dropped late"]);
+        assert!(log.lines().iter().all(|line| !line.contains("ttys") && !line.contains("words")), "{:?}", log.lines());
+    }
+
+    #[test]
+    fn typings_run_in_the_order_they_came_and_before_a_select_waiting_with_them() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let (one, two) = (write(ID, "one"), write(NEXT_ID, "two"));
+        // The select comes before the writes, and the status after them says they have all come.
+        w.fake.script(
+            "hardware watch --json",
+            &[r#"{"attached":true}"#, TAP, "@wait go", TAP_OTHER, &one, &two, r#"{"attached":true}"#, "@record"],
+        );
+        scripts.gate(true);
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        assert_eq!(scripts.calls(2), ["running Ghostty", "focus_tty Ghostty /dev/ttys023"]);
+        w.fake.touch("go");
+        assert_eq!(w.next(), a_dial());
+        scripts.gate(false);
+        assert_eq!(
+            scripts.calls(8)[2..],
+            [
+                "running Ghostty",
+                "write_text Ghostty /dev/ttys023 one",
+                "running Ghostty",
+                "write_text Ghostty /dev/ttys023 two",
+                "running Ghostty",
+                "focus_tty Ghostty /dev/ttys024",
+            ]
+        );
+        scripts.still(8);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(
+            w.fake.stdin(),
+            [WRITES.to_string(), VSCODE_LINE.to_string(), wrote(ID, true), wrote(NEXT_ID, true)]
+        );
+    }
+
+    #[test]
+    fn an_older_watchs_typing_is_answered_to_no_watch() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let (one, two) = (write(ID, "one"), write(NEXT_ID, "two"));
+        w.fake.script(
+            "hardware watch --json",
+            &[r#"{"attached":true}"#, TAP, "@wait go", &one, &two, r#"{"attached":true}"#, "@record"],
+        );
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        let log = w.fake.log();
+        // Answered, so Ghostty may be scripted, and the select's call has passed the gate.
+        log.until(WAIT, |lines| lines.iter().any(|line| line == "tabs: Ghostty select ok"));
+        // The first write's call is held, and the second waits behind it.
+        scripts.gate(true);
+        w.fake.touch("go");
+        assert_eq!(w.next(), a_dial());
+        assert_eq!(scripts.calls(4)[2..], ["running Ghostty", "write_text Ghostty /dev/ttys023 one"]);
+        // Harness Device starts a new watch meanwhile.
+        w.fake.script("hardware watch --json", &[r#"{"attached":true}"#, TAP_OTHER, "@record"]);
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        assert!(wait_gone(w.fake.pids()[0]));
+        scripts.gate(false);
+        // The new watch's select runs once the old watch's write is answered; the old watch's second write never runs.
+        assert_eq!(scripts.calls(6)[4..], ["running Ghostty", "focus_tty Ghostty /dev/ttys024"]);
+        scripts.still(6);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        // Neither watch heard of the words: the one that sent them had gone, and the one after never sent them.
+        assert_eq!(w.fake.stdin(), [WRITES, VSCODE_LINE, WRITES, VSCODE_LINE]);
+    }
+
+    #[test]
+    fn a_stopped_watchs_typing_makes_no_call() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let words = write(ID, "hi");
+        // Its child prints the words once its stdin has closed, then a status that says they have come.
+        w.fake.script(
+            "hardware watch --json",
+            &[r#"{"attached":true}"#, TAP, "@record", &words, r#"{"attached":true}"#, "@wait end"],
+        );
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        // Answered, so Ghostty may be scripted.
+        w.fake.log().until(WAIT, |lines| lines.iter().any(|line| line == "tabs: Ghostty select ok"));
+        assert_eq!(w.runner.run(Effect::StopWatch), None);
+        assert_eq!(w.next(), a_dial());
+        scripts.still(2);
+        w.fake.touch("end");
+        assert_eq!(w.next(), Event::WatchExit(Some(0)));
+        // The words' answer had no watch to go to.
+        assert_eq!(w.fake.stdin(), [WRITES, VSCODE_LINE]);
+    }
+
+    #[test]
+    fn a_watch_that_ends_drops_its_typings_waiting() {
+        let scripts = Arc::new(Scripts::default());
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let (one, two) = (write(ID, "one"), write(NEXT_ID, "two"));
+        // It ends by itself after the words, once told: ended at once, the end could drop both before the first's call.
+        w.fake.script("hardware watch --json", &[r#"{"attached":true}"#, TAP, "@wait go", &one, &two, "@wait end"]);
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        w.fake.log().until(WAIT, |lines| lines.iter().any(|line| line == "tabs: Ghostty select ok"));
+        // The first write's call is held, and the second waits behind it as the watch ends.
+        scripts.gate(true);
+        w.fake.touch("go");
+        assert_eq!(scripts.calls(4)[2..], ["running Ghostty", "write_text Ghostty /dev/ttys023 one"]);
+        w.fake.touch("end");
+        assert_eq!(w.next(), Event::WatchExit(Some(0)));
+        scripts.gate(false);
+        // The devices took the stream's end for the second write's answer: run now, it could meet another send's words.
+        scripts.still(4);
+    }
+
+    #[test]
+    fn a_typing_for_an_app_turned_off_is_answered_no_at_once() {
+        let scripts = Arc::new(Scripts::default());
+        scripts.writes.lock().unwrap().push_back(Err(TabError::Denied));
+        let (w, _fronts) = world_with_tabs(VSCODE, &scripts);
+        let (one, two) = (write(ID, "the words spoken"), write(NEXT_ID, "the words spoken"));
+        // The watch's own thread answers the second: the status after it comes once that answer is written.
+        w.fake.script(
+            "hardware watch --json",
+            &[r#"{"attached":true}"#, TAP, "@wait one", &one, "@wait two", &two, r#"{"attached":true}"#, "@record"],
+        );
+        assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
+        let log = w.fake.log();
+        log.until(WAIT, |lines| lines.iter().any(|line| line == "tabs: Ghostty select ok"));
+        // The person said no to Automation for Ghostty as the first words came.
+        w.fake.touch("one");
+        log.until(WAIT, |lines| lines.iter().any(|line| line == "tabs: Ghostty not allowed"));
+        w.fake.touch("two");
+        assert_eq!(w.next(), a_dial());
+        scripts.still(4);
+        assert_eq!(scripts.calls(4)[2..], ["running Ghostty", "write_text Ghostty /dev/ttys023 the words spoken"]);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(
+            w.fake.stdin(),
+            [WRITES.to_string(), VSCODE_LINE.to_string(), wrote(ID, false), wrote(NEXT_ID, false)]
+        );
+        // No line holds the tty or the words.
+        assert_eq!(tabs_said(&log), ["tabs: Ghostty select ok", "tabs: Ghostty not allowed"]);
+        assert!(log.lines().iter().all(|line| !line.contains("ttys") && !line.contains("words")), "{:?}", log.lines());
+    }
+
+    #[test]
+    fn chatgpt_in_front_is_its_front_line_and_nothing_more() {
+        let (w, _fronts) = world_in_front_of("com.openai.codex");
         w.fake.script("hardware watch --json", &ATTACHED);
         assert_eq!(w.answer(Effect::SpawnWatch), a_dial());
-        door.observed(1);
-        // Every thread that could send has let it go: the follow thread too, which was observing.
-        assert_eq!(w.rest(), [Event::WatchExit(Some(0))]);
-        door.dropped(0);
-        // Nothing holds the doors any more.
-        assert_eq!(Arc::strong_count(&door), 1);
+        assert_eq!(w.answer(Effect::StopWatch), Event::WatchExit(Some(0)));
+        assert_eq!(w.fake.stdin(), [WRITES, CHATGPT_LINE]);
+        assert!(w.fake.log().lines().iter().all(|line| !line.starts_with("chatgpt:")));
     }
 
     #[test]

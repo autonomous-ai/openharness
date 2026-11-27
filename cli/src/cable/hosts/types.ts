@@ -18,12 +18,12 @@ export interface HostAgent {
   /** 'harness' | 'orca' | 'herdr' | 'ghostty' | 'iterm' | 'vscode' | 'terminal' | ... */
   host: string
   /** The outermost app the person sees, one of `APP_IDS`: what a tap brings and the tab it raises, and the app a
-   *  prompt's follow compares with the front. The page is `pageOf`'s (`select.ts`). The unknown app's while
+   *  prompt's follow compares with the front. Its pages are `pagesOf`'s (`select.ts`). The unknown app's while
    *  `appPending` for the scan. */
   app: string
   /** The nearest multiplexer whose pane is the agent's own terminal, as its lookup or the scan's maker read confirmed
-   *  (`observed.ts`); tmux and herdr only (Diego, 2026-11-23). Its page is that multiplexer's unless its app is Orca
-   *  (`select.ts` `pageOf`). */
+   *  (`observed.ts`); tmux and herdr only (Diego, 2026-11-23). It is on that multiplexer's page as well as its app's
+   *  (`select.ts` `pagesOf`, Diego 2026-11-26). */
   nest?: Nest
   /**
    * Nothing has said where it runs yet: the open scan found it and no hook has told of it, or its hook came from a
@@ -77,9 +77,9 @@ export type DialView = 'tabs' | 'apps'
  *  opening, the shown app left as Harness or no app. */
 export type ViewCause = 'front' | 'pick' | 'window' | 'empty'
 
-/** Why the shown app changed. `follow`: a tab or prompt follow to an agent of the app in front turned to the agent's
- *  own page, tmux's or herdr's (AppFilter.follow). */
-export type SwitchCause = 'front' | 'pick' | 'empty' | 'notice' | 'follow'
+/** Why the shown app changed. A follow is never why: it moves the dial on the page shown
+ *  (docs/plans/2026-11-26-dial-mux-host-pages-design.md §3). */
+export type SwitchCause = 'front' | 'pick' | 'empty' | 'notice'
 
 export interface Caps {
   status: boolean
@@ -91,10 +91,20 @@ export interface Caps {
 /** What a source's send answers: `reason` is the sentence the dial shows when it refused. */
 export type SendResult = { ok: true } | { ok: false; reason: string }
 
+/** Why a terminal tab's words were not sent (docs/plans/2026-11-25-dial-voice-codex-terminals-design.md): the log's
+ *  word for each, while the dial says only "did not answer". `busy`: the agent left its prompt during the checks. */
+export const TABS_REASONS = ['no-stream', 'nested', 'terminal-app', 'shared', 'process', 'background', 'foreground-child',
+  'busy', 'no-session', 'no-answer'] as const
+export type TabsReason = typeof TABS_REASONS[number]
+
+export function isTabsReason(word: unknown): word is TabsReason {
+  return (TABS_REASONS as readonly unknown[]).includes(word)
+}
+
 /** What an adapter's `type` answers: sent (`true`), not sent (`false`), the agent is in a turn (`'busy'`) or waits on
- *  the person (`'waiting'`) as its app says now, or a fixed sentence of the adapter's own for the dial (`refused`):
- *  never a value from a hook or an app. */
-export type TypeResult = boolean | 'busy' | 'waiting' | { refused: string }
+ *  the person (`'waiting'`) as its app says now, a fixed sentence of the adapter's own for the dial (`refused`), or
+ *  not sent for a reason of the list (`notSent`): never a value from a hook or an app. */
+export type TypeResult = boolean | 'busy' | 'waiting' | { refused: string } | { notSent: TabsReason }
 
 /** What showing an agent's pane did: `busy` when words are still being typed into its terminal, or a Claude app link is
  *  still running for that agent, and then nothing ran. */
@@ -110,7 +120,8 @@ export interface HostSource {
   markSeen?(agentId: string): void
   /** The dial's words for one of its agents, answered once they are delivered or refused. A source without it takes none. */
   send?(agent: HostAgent, text: string): Promise<SendResult>
-  /** A sentence of the agent's own app for words no route reaches, said in place of the generic one; none keeps that. */
+  /** A sentence that refuses the dial's words at every dictation's start, for an agent with `v` too (cableSession.ts),
+   *  said in place of the generic one: so a source gives one only for an agent no route reaches; none lets them go. */
   voiceRefusal?(agent: HostAgent): string | undefined
   /** A tap: bring the agent's terminal forward; false when it did not come, `superseded` when a later tap replaced it
    *  before it acted (eval I13, PM 2026-11-24). [latest] says whether it is still the dial's latest tap, on any agent of

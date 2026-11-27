@@ -2,17 +2,20 @@
  * The dial skill in one agent home's `skills/dial/SKILL.md`, the same for Claude Code and Codex (both read
  * `<home>/skills/<name>/SKILL.md`), so a session knows it can ring the dial. Harness writes, refreshes and removes only
  * its own file, known by its marker line: anything else at that path is the person's. The `harness device` command and
- * the devices service both import it, so it loads nothing but Node's own modules (lib/secureState.ts and
- * lib/settingsText.ts load only those).
+ * the devices service both import it, so it loads nothing but Node's own modules (lib/secureState.ts,
+ * lib/settingsText.ts, lib/removePath.ts and ./dialSkillFiles.ts load only those, and the last nothing of this file's, so
+ * no cycle).
  */
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { removeQuietly } from '../lib/removePath.js'
 import { insideWindowsRoots } from '../lib/secureState.js'
 import { settingsText } from '../lib/settingsText.js'
+import { readSetup, readWritten, type DialEngine } from './dialSkillFiles.js'
 
-export const DIAL_SKILL_DESCRIPTION = 'The person has a Harness dial on their desk. Use it when the task stops on a step only they can take: give information, act outside your reach (connect a VPN, sign in, plug in a device, get another person to sign off), or decide.'
+export const DIAL_SKILL_DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, one line]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.'
 
 /** How every release's marker line opens, the one 0.6.58 wrote too: one rule knows them all, with no list of lines to
  *  keep. The period tells it from Harness's other files (`# Written by Harness,`, `:` or ` (`), none of which sits at a
@@ -29,16 +32,23 @@ description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
 ${DIAL_SKILL_MARKER}
 ---
 
-When the task needs a decision or an action only the person can take, ring their dial once and keep working:
+The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
 
-    harness device notify "<the question, in one line>" --suggest "<your recommendation, a few words>" --proceeding
+Before you end a turn that leaves the person something to decide, answer or do, run once:
 
+    harness device notify "<the ask, in one line>" --suggest "<your recommendation, a few words>" --waiting
+
+When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
+working.
+
+- Every such turn, a short one too, and also when the person has just written to you: Harness decides whether the
+  dial sounds.
 - Never block on the person: no question form or tool (AskUserQuestion, request_user_input) for this. Ask in text.
-- \`--proceeding\`: go on with your recommendation meanwhile. Use it unless the next rule says wait.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- Never for progress, and never for "done": only when the person must decide or act.
+- Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
+  the task to go on.
 - One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
 - In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
@@ -178,7 +188,7 @@ function put(folder: string): boolean {
     renameSync(temporary, join(folder, 'SKILL.md'))
     return true
   } catch {
-    rmSync(temporary, { force: true })
+    removeQuietly(temporary)
     return false
   }
 }
@@ -235,13 +245,16 @@ const UNKNOWN = Symbol('unknown')
 /**
  * The plugin's entry as Claude Code's user settings hold it, undefined when they have none; UNKNOWN when the file says
  * nothing: missing, not a regular file, past 1 MiB, not UTF-8, not JSON or not an object. One read, sized by the file:
- * the plugin's hook and mod read it on every call.
+ * the plugin's hook and mod read it on every call. The devices read it at a hook-given path too (cable/hosts/observed.ts),
+ * so only a regular file is opened.
  */
 function pluginEntry(settingsPath: string): unknown {
   let settings: unknown
   try {
-    // No wait on a FIFO left at the path.
-    const fd = openSync(settingsPath, constants.O_RDONLY | constants.O_NONBLOCK)
+    // Before it is opened: opening a device has effects of its own, such as a serial port's DTR.
+    if (!statSync(settingsPath).isFile()) return UNKNOWN
+    // No wait on a FIFO swapped in after the stat, and no tty becomes this process's controlling terminal.
+    const fd = openSync(settingsPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOCTTY)
     try {
       const info = fstatSync(fd)
       if (!info.isFile() || info.size > MAX_SETTINGS_BYTES) return UNKNOWN
@@ -257,6 +270,27 @@ function pluginEntry(settingsPath: string): unknown {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return UNKNOWN
   const plugins = (settings as { enabledPlugins?: unknown }).enabledPlugins
   return !!plugins && typeof plugins === 'object' ? (plugins as Record<string, unknown>)[DIAL_PLUGIN_ID] : undefined
+}
+
+/** The engines whose skill Harness's own file is in now: per engine, dial-setup.json's folders, dial-skill.json's,
+ *  then the default home's skills/ (only when none of those held it); stops at the first. Reads only: the folders
+ *  Harness may have written it in are recorded, so no home is scanned. A record that cannot be read holds none. */
+export function installedSkills(dataDir: string, homes: Record<DialEngine, string>, uid = ownUid(),
+  windowsRoots: readonly string[] | undefined = platformRoots()): DialEngine[] {
+  const setup = readSetup(dataDir).homes
+  const written = readWritten(dataDir)
+  return (['claude', 'codex'] as const).filter((engine) => {
+    // A folder in both records is looked at once.
+    for (const skills of new Set([...setup[engine], ...written[engine]])) if (ownSkill(skills)) return true
+    const fallback = skillsFolderOf(homes[engine], false, uid, windowsRoots)
+    return fallback !== null && ownSkill(fallback)
+  })
+}
+
+/** Whether [skills] holds Harness's own skill, of any release's text. */
+export function ownSkill(skills: string): boolean {
+  const now = held(skills)
+  return now === 'same' || now === 'ours'
 }
 
 /**

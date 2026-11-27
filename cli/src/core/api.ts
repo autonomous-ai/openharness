@@ -713,7 +713,7 @@ export const PROJECTS_REQUESTS = ['git_pull_request', 'git_pull_requests_status'
 /** A window's name for its repo and its work, by a small model in the background (services/windowNames.ts). */
 export const WINDOW_NAMES_REQUESTS = ['window_name'] as const
 /** Which engines this machine has, asked before a create (services/engineProbe.ts). */
-export const ENGINE_PROBE_REQUESTS = ['engines_probe'] as const
+export const ENGINE_PROBE_REQUESTS = ['engines_probe', 'engine_sign_in'] as const
 /** Hachi's goals (`harness goal`, services/goals.ts), in the edge host: asked by the Hachi harness alone. */
 export const GOALS_REQUESTS = ['goal_open', 'goal_add', 'goal_done', 'goal_list'] as const
 /** Change agent's handoff file, prepared in the edge host (services/handoff.ts), and the conversation itself moved
@@ -1548,7 +1548,7 @@ const UNSENT: SendResult = { ok: false, machine: '', reason: DEVICES_UNAVAILABLE
 /**
  * What the core gets when the devices fail: the dial and the window bridges hear nothing, ⌘K says so,
  * picking no agent and sending nothing, the Wi-Fi device finds no desk to walk, the mod's poll is
- * answered as with no dial, a held question as with no Max, and a shutdown goes on.
+ * refused, so the mod asks again in a minute, a held question is answered as with no Max, and a shutdown goes on.
  */
 export const DEVICES_FALLBACKS: PortFallbacks<DevicesPort> = {
   card: undefined, desk: undefined, swarms: undefined, unread: undefined, appFocus: undefined, seen: undefined,

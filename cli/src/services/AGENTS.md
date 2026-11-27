@@ -221,11 +221,13 @@ master too old to run it starts it beside itself, still in its own process (`src
   /dev, a paired Wi-Fi device or its session, or a request for them (src/core/devicesWake.ts);
   what a Wi-Fi device sends while it starts is held by the core. `e2e/devicesOnDemand.e2e.ts` proves it.
   The mod's inbox poll reaches the devices as a request with a deadline (src/core/deviceHookCalls.ts).
-  The core asks only while a dial watches, so a poll never starts their process; a client that goes
-  first is told as a notice. What a local tool tells the devices (first the app in front, from `harness hardware
-  watch`) goes to their own listener (src/services/devicesListener.ts), never through the core: a new message is a
-  handler registered there by its type, with its own body and rate limits, beside `front`, `tab`, `thread`, the
-  title of the ChatGPT app's window, the mod's `attach`, the session the Claude app shows, `notice`, an agent's line
+  The core asks only while a dial watches, so a poll never starts their process. Until one does, the core holds
+  the poll itself, 25 s at most, and a dial that starts watching ends it with nothing, so the mod asks again at
+  once and that poll reaches the devices; a client that goes first is told as a notice. What a local tool tells
+  the devices (first the app in front, from `harness hardware watch`) goes to their own listener
+  (src/services/devicesListener.ts), never through the core: a new message is a handler registered there by its
+  type, with its own body and rate limits, beside `front`, `tab`, `wrote`, Harness Device's answer to a spoken text
+  or its Enter sent on the `tabs` stream, `thread`, the title of the ChatGPT app's window, the mod's `attach`, the session the Claude app shows, `notice`, an agent's line
   from `harness device notify`, `notify`,
   the Notifications setting, and `orcaFront`, the terminals of the worktree on Orca's screen from Orca's Harness
   Device plugin, taken only while its `dial` stream is open (src/services/devices.ts). The listener runs on every
@@ -234,7 +236,9 @@ master too old to run it starts it beside itself, still in its own process (`src
   change: a known gap. A handler of a second kind holds a stream open,
   one of its type across every connection (a keyed type keeps one per key up to its limit, a new key past it
   answered 409), and is told when the stream can take a line (`onWritable`) and why it
-  ended (`StreamEnd`): on `tabs` the devices tell the watch which terminal tab to select; on `dial` (`dialStream`),
+  ended (`StreamEnd`): on `tabs` the devices tell the watch which terminal tab to select and, only on a stream
+  opened with `writes` (a watch Harness Device told `{"writes":true}` on its stdin), send a person's words and their
+  Enter, each answered by the watch's `wrote`; on `dial` (`dialStream`),
   opened with `standby` so it never takes the stream from another Orca, they tell Orca's Harness Device plugin
   (plugins/harness-device-orca) whether a dial is attached and which agent it shows, and its end drops what
   `orcaFront` set; on `vscode`, keyed by its window and at most 8, they tell Harness's VS Code extension
@@ -365,9 +369,11 @@ from before (`src/harnessd/services.spec.ts`, `e2e/messagesSkew.e2e.ts`).
 
   In the person's herdr the devices process runs `herdr agent focus <pane>` alone, for the pane a hook named in the
   default session, the pane herdr's own list gives the agent's session, or the pane whose shell, as herdr's
-  `pane.process_info` names it, is one of the agent's parents (`services/devices.ts` `placeInHerdr`), at a tap, and at a
-  rest only while the app holding that pane's client is in front (`cable/hosts/herdr.ts`), beside the dial's words over
-  herdr's socket; a pane found by its session or its shell takes no words. To find that client it reads only process
+  `pane.process_info` names it, is one of the agent's parents (`services/devices.ts` `placeInHerdr`): at a tap; at a rest
+  while the app holding that pane's client is in front (`cable/hosts/herdr.ts`); and on herdr's page, at a pick and at a
+  rest also when that app is behind, which it brings forward first, while a rest on herdr's own row with no client app
+  focuses its pane alone (`cable/cableHost.ts` `pickLanded`, `swipeEnded`). It runs beside the dial's words over herdr's
+  socket; a pane found by its session or its shell takes no words. To find that client it reads only process
   names, parents and ttys, the unix sockets of herdr's own processes (on macOS the rows `lsof` gives, on Linux the rows
   of `ss -xn src '*/herdr-client.sock'` and their `/proc/<pid>/fd` socket links) and a tty's access time, on Windows
   only each process's pid, parent, image name and start from the PTY host's table, never another process's environment

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
-import { basename, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 // Types only: the devices process must not load core code.
 import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core/observedHook.js'
+import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
 import type { DialOtherApp } from '../../lib/dialUsageContract.js'
 import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionSearch/external.js'
@@ -10,7 +11,9 @@ import type { ExternalEngine, RunningProcess } from '../../lib/sessionSearch/ext
 import { errorKind } from '../../lib/log.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
+import { homeOf } from './claudeRenderer.js'
 import { CODEX_THREAD, type CodexQueue, type CodexQueueFailure, type CodexRan } from './codexQueue.js'
+import type { Served, ServedAsk } from './codexServed.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
 import { answerEngine, type AnswerEngine } from './lastAnswer.js'
@@ -19,8 +22,9 @@ import { MAX_TEXT } from './orca.js'
 import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type OuterLookup } from './outer.js'
 import type { SessionRecord } from './record.js'
 import { parentChain, type ProcessName, scanLearnsApps } from './scannedApp.js'
-import { isTabApp } from './tabs.js'
-import type { Caps, HostAgent, HostAgentState, HostSource, Nest, PaneSwitch, SendResult } from './types.js'
+import { isTabApp, type TabTty } from './tabs.js'
+import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendResult,
+  type TabsReason } from './types.js'
 
 export { detectHost, hostDisplayName } from './hostDetect.js'
 
@@ -44,6 +48,10 @@ const TURN_SETTLE_MS = 2_000
 /** The tool call's line reaches the transcript just after its permission hook ran, and nobody answers a prompt sooner than
  *  this: a write that soon after the prompt is the asking's own, not the app's answer. */
 const ASK_SETTLE_MS = 1_000
+/** Codex runs its PermissionRequest hook before it reads the session's "don't ask again" answers, and nothing it sends
+ *  says the person gave one: the same tool and line asked again in the session rings no dial that opened no dialog
+ *  (harness-pm, 2026-11-27). At most this many a session, the oldest forgotten first. */
+const CODEX_ASKS_KEPT = 64
 /** The firmware's activity line, `activity[100]` (ui_habitat.c), less its terminating zero: it cuts a longer one there. */
 const LINE_BYTES = 99
 /** A tty read that failed (`ps` timed out under load, or did not run) is tried again on a later event, no sooner than this:
@@ -53,6 +61,12 @@ const TTY_RETRY_MS = 10_000
  *  on what it holds: the open keeps 300 ms of the eval's full-score 1 s (PM, 2026-11-24). tmux's fresh lookup took
  *  p95 156 ms on macOS (docs/plans/2026-11-24-dial-iterm2-tab-and-restart-plan.md, Measured). */
 export const OUTER_FRESH_WAIT_MS = 700
+
+/** Voice at a Claude Code session no route reaches, while Harness's plugin is not on in the session's own home. It fits
+ *  the Pro dial's 600 px line, which cuts a longer one. */
+export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
+/** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
+export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
 
 /** What a turn's start was: a prompt a person typed, one another session sent, or the dial's own words. */
 export type PromptSource = 'person' | 'relayed' | 'dial'
@@ -129,9 +143,13 @@ export interface ObservedDeps {
   /** What a Claude Code session's own process record gives (record.ts): the name the person gave it, and the Claude
    *  app's id of it; one that rejects gives nothing. Absent, the scan names by folder and places by its app alone. */
   record?(owner: Pick<SessionOwner, 'pid' | 'record'> & { sessionId: string }): Promise<SessionRecord>
-  /** The tty of a process in a tab app (tabs.ts readTty), rejecting when `ps` could not be read; absent (off macOS), no
-   *  agent has a tab. */
-  tty?(pid: number): Promise<string | undefined>
+  /** Claude Code's own projects folders, the devices' and each Orca account home's by the name Orca gives it, asked at a
+   *  voice start alone: a hook's transcript path names a session's home only when its projects folder is one. Absent,
+   *  none does. */
+  claudeRoots?(): readonly string[]
+  /** The tty of a process in a tab app and that process's start (tabs.ts readTabTty), rejecting when `ps` could not be
+   *  read; absent (off macOS), no agent has a tab. */
+  tty?(pid: number): Promise<TabTty | undefined>
   /** The host that made the pseudo-terminal a process runs on (scannedApp.ts readPtyOwner, on Windows
    *  readWindowsPtyOwner), rejecting when the process table could not be read. Absent, no terminal's or multiplexer's
    *  pane is any agent's own. */
@@ -141,6 +159,11 @@ export interface ObservedDeps {
   /** The hc terminal whose foreground is that pid, when exactly one is (hcSource.ts terminalOf). Absent, nothing is
    *  paired. */
   herdrTerminal?(pid: number): string | undefined
+  /** For each ask, whether its pid is the TUIs' Codex daemon, and where the person sees the session it runs
+   *  (codexServed.ts): none for a pid that is not (no server, any other, or an app's own), whose hook its hints place;
+   *  else its client's app, tab and process, when known. One reading of the machine for every ask. Absent, every Codex
+   *  hook is placed by its hints. */
+  served?(asks: readonly ServedAsk[]): Promise<readonly (Served | undefined)[]>
   /** The place of an agent nested in a multiplexer whose own pty is no tab (outer.ts firstOuter of herdrOuter.ts's,
    *  tmux.ts's and zellij.ts's lookups), by its event's hints and caller: undefined at once when it is not nested; else
    *  the app holding that multiplexer's client, the client's tty and its process, `{}` when none was found, never
@@ -160,8 +183,9 @@ const NEST_VARIABLE: Readonly<Record<Nest, string>> = { tmux: 'TMUX_PANE', herdr
  *  Cursor's terminal says too. Only a bundle id tells the two apart: Linux has none, and an editor started from another
  *  app has none once the one it inherited is dropped (hostDetect.ts ownHints). So for Orca by TERM_PROGRAM alone, which
  *  every program started from an Orca terminal keeps unless it sets its own (kitty, the ChatGPT app): Orca stands when
- *  the parents name none. Not on Windows, where they never do (scannedApp.ts scanLearnsApps): a walk would only hold
- *  the agent on Other's page until it answered. */
+ *  the parents name none. Not on Windows (scannedApp.ts scanLearnsApps): there the hook itself names an app started
+ *  from an Orca terminal (notify.mjs lookUpWindowsApp), so a walk would only hold the agent on Other's page until it
+ *  answered. */
 function walked(hints: Readonly<Record<string, string>>, platform: NodeJS.Platform): boolean {
   const named = detectApp(hints)
   return named === UNKNOWN_APP || (named === 'vscode' && !hints.__CFBundleIdentifier) || (inOrca(hints) && scanLearnsApps(platform))
@@ -181,7 +205,7 @@ function sameHints(a: Readonly<Record<string, string>>, b: Readonly<Record<strin
 export interface ObservedActions {
   /** The apps an agent may run in, in the order its panes are kept: each verb uses the first pane whose adapter can do it. */
   adapters: readonly HostAdapter[]
-  /** The session's mod has a poll open, or closed one moments ago. */
+  /** The session's mod has a poll open, or closed one moments ago, or the Claude app's wake waits for its first. */
   modReady(sessionId: string): boolean
   toMod(sessionId: string, text: string): Promise<Delivery>
   /** Whether a tap can open the target here (open.ts can): a pane its adapter brings forward, its app by bundle on macOS
@@ -191,21 +215,33 @@ export interface ObservedActions {
   open(agentId: string, target: OpenTarget): Promise<boolean>
   /** Codex's own queue (codexQueue.ts): a thread runs its words as its next turn, and no terminal is typed into. */
   codexQueue: Pick<CodexQueue, 'can' | 'send'>
-  /** The Codex home Harness reads (env.CODEX_HOME): `codex queue` loads its config, so a hook's path never chooses it. */
-  codexHome: string
+  /** The Codex homes Harness trusts, asked at each look, deepest first (lib/codexProfiles.ts trustedCodexHomes): its own
+   *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked. `codex queue` loads a home's config, so a
+   *  hook's path never names one: it only picks among these. */
+  codexHomes(): readonly TrustedCodexHome[]
+  /** dirname(CLAUDE_PROJECTS_DIR): the home of a session whose transcript path names none in Claude Code's own folders. */
+  claudeHome: string
+  /** devices/dialSkill.ts claudePluginState: read only at a voice start, never for caps. */
+  claudePluginState(settingsPath: string): 'on' | 'off' | 'unknown'
   /** The route (`codex`, `mod`, or the adapter that typed, said by its fixed id) or the refusal, the adapter that
-   *  refused in its own sentence, and a failed queue's reason and which `codex` ran. Fixed words or an adapter only: a
-   *  string from a hook, a pane's id, a binary's path, cannot reach the log line. */
+   *  refused in its own sentence or did not send for a reason of the list, and a failed queue's reason and which
+   *  `codex` ran. Fixed words or an adapter only: a string from a hook, a pane's id, a binary's path, cannot reach the
+   *  log line. */
   count(what: 'mod' | 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer' | 'codex' | 'codex-timeout'
     | 'codex-failed (refused)' | `codex-failed (${Exclude<CodexQueueFailure, 'refused'>} · ${CodexRan})`
-    | HostAdapter | { refused: HostAdapter }): void
+    | HostAdapter | { refused: HostAdapter } | { notSent: HostAdapter; reason: TabsReason }): void
 }
 
-/** What a count says in the log: a fixed word, the adapter that typed by its id, or `refused (<its id>)`. */
+/** What a count says in the log: a fixed word, the adapter that typed by its id, `refused (<its id>)`, or
+ *  `refused (<its id> · <reason>)`. */
 export function countWord(what: Parameters<ObservedActions['count']>[0]): string {
   if (typeof what === 'string') return what
+  if ('notSent' in what) return `refused (${what.notSent.id} · ${what.reason})`
   return 'refused' in what ? `refused (${what.refused.id})` : what.id
 }
+
+/** A Codex hook's served ask (Entry.served), which always holds the hook that asked. */
+type ServedState = { pid: number; is?: boolean | null; hook: ObservedHookEvent }
 
 /** One of an agent's panes, beside the adapter whose it is. */
 interface Located {
@@ -246,9 +282,14 @@ interface Entry {
   hostSession?: string
   /** Every pane an adapter knows it by, from its latest event and its tty, in the adapters' order. */
   panes: readonly Located[]
-  /** The process its tty was read for, its latest in a tab app, and that tty once read. */
+  /** The process its tty was read for, its latest in a tab app, and that tty once read, with that process's start from
+   *  the same read: a tty another way gave (its multiplexer client's) has none. */
   ttyPid?: number
   tty?: string
+  ttyStart?: string
+  /** The read of ttyPid answered, a tty or none: until then, and once it failed, the agent may be on any tty of its
+   *  app's tabs (othersOnTty). */
+  ttyRead?: true
   /** When the read of ttyPid began, once that read failed. */
   ttyFailedAt?: number
   /** The caller the host that made its terminal was read for, that host once read (null: none the dial types into), and
@@ -257,8 +298,8 @@ interface Entry {
   ptyOwner?: string | null
   ptyFailedAt?: number
   /** The caller and hints its outer place was last asked for (ObservedDeps.outer), while it runs nested: only that ask's
-   *  answer lands. */
-  outerAsk?: { pid: number; hints: Readonly<Record<string, string>> }
+   *  answer lands. `landed` once the client's place did (landOuter). */
+  outerAsk?: { pid: number; hints: Readonly<Record<string, string>>; landed?: true }
   /** Its client's place read afresh for a tap or a rest (askAfresh): landing, or landed at `settledAt` (deps.now()). */
   fresh?: { landing: Promise<void>; settledAt?: number }
   /** The app and tab it is seen in, from that answer, while its caller and hints are those it was asked for; for a
@@ -288,8 +329,15 @@ interface Entry {
   appWalking?: boolean
   /** The app a tap brings forward, from its last event: none for a session the scan found, until its first. */
   bundle?: string
+  /** The caller its latest Codex hook's served lookup was asked for (askServed), or the process the scan found holding it,
+   *  what it said (`is`: none while its first ask runs, null when that ask could not read the machine, false for no
+   *  daemon, true for one), and the latest hook of that caller, placed by its hints should the lookup say no daemon (none
+   *  for the scan's). While `is` is not false, no hint, tty or process of that caller places it. */
+  served?: { pid: number; is?: boolean | null; hook?: ObservedHookEvent }
   /** What the permission prompt it waits on asks, from its hook (deviceClaude/asked.ts): '' when it names nothing. */
   asked?: string
+  /** Each permission ask Codex hooked in this session, by its tool and line, oldest first (CODEX_ASKS_KEPT). */
+  codexAsks?: Set<string>
   /** The name the session gives itself, from its session-start or turn-start, or, for a session the scan found, the one
    *  the person gave it in its own process record until then. Only Claude Code's event with none clears it: its hook
    *  says the name on each of these while the session has one, while Command Code's turn-start is every tool call and
@@ -365,25 +413,57 @@ export class ObservedSource implements HostSource {
     const live = this.live(e)
     return {
       status: true,
-      voice: live && (!!this.first(e, words) || this.modReady(e, actions) || this.queueable(e, actions)),
+      // Claude Code takes voice with no route too: with no v the dial says only "See it in <host>" and the daemon never
+      // hears of it, so the start is taken and refused with how to reach the session (voiceRefusal). Nothing is read here:
+      // caps are worked out for every list.
+      voice: live && (e.agent.engine === 'claude' || this.routed(e, actions)),
       focus: live && actions.canOpen(e.agent.id, this.target(e)),
       // Its prompts are answered in its own app: the dial only shows them.
       answer: false,
     }
   }
 
-  /** The first sentence its adapters give, in their order, for a live agent no route of theirs takes words for: the
-   *  sentence is the app's, so this source names none. */
+  /**
+   * For a live agent no route takes words for: the first sentence its adapters give, in their order, as the sentence is
+   * the app's; then, for Claude Code, how to reach it. Harness's plugin not on in the session's own home (claudeHomeOf)
+   * says to enable it; on, its mod does not poll, so a restart starts
+   * one. "Restart" also shows while a mod waits out its 60 s retry after a refused poll, or right after the devices
+   * restarted: accepted, as a restart fixes those too and nothing here tells them from a session older than the plugin.
+   * The settings are read here alone, at a voice start.
+   *
+   * Limit: the sentence is decided from the home's user settings.json alone. A project's or the managed settings that
+   * turn the plugin off are not seen (it says "Restart"), nor is a user file past 1 MiB (it says to enable).
+   */
   voiceRefusal(agent: HostAgent): string | undefined {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
-    if (!e || !actions || !this.live(e) || this.capabilities(agent).voice) return undefined
+    if (!e || !actions || !this.live(e) || this.routed(e, actions)) return undefined
     const place = this.placeOf(e)
     for (const adapter of actions.adapters) {
       const sentence = adapter.voiceRefusal?.(place)
       if (sentence) return sentence
     }
-    return undefined
+    if (e.agent.engine !== 'claude') return undefined
+    const settings = join(this.claudeHomeOf(e, actions), 'settings.json')
+    return actions.claudePluginState(settings) !== 'on' ? CLAUDE_PLUGIN_OFF : CLAUDE_RESTART
+  }
+
+  /**
+   * The session's Claude Code home: the one its transcript path plainly names, when that path's projects folder is one
+   * of Claude Code's own (deps.claudeRoots), by name, else the default. A hook can name any path, and its settings are
+   * read synchronously: one on a network share (/net/<host>/..., \\host\share\...) would hold the devices, and every
+   * dial. Not merely inside one: a `projects` folder deeper in it names a home that could be a link to such a share.
+   */
+  private claudeHomeOf(e: Entry, actions: ObservedActions): string {
+    const home = homeOf(e.transcriptPath)
+    if (home === undefined) return actions.claudeHome
+    const projects = dirname(dirname(e.transcriptPath!))
+    return this.deps.claudeRoots?.().some((root) => resolve(root) === projects) ? home : actions.claudeHome
+  }
+
+  /** Whether a route takes the agent's words: a pane whose app types, its mod, or Codex's queue. */
+  private routed(e: Entry, actions: ObservedActions): boolean {
+    return !!this.first(e, words) || this.modReady(e, actions) || this.queueHome(e, actions) !== undefined
   }
 
   /** Only Claude Code runs the mod; another engine's session id is no poll. */
@@ -397,12 +477,17 @@ export class ObservedSource implements HostSource {
   }
 
   /**
-   * Whether Codex's queue takes a live session's words: a Codex session whose rollout is in Harness's own Codex home, its
-   * session id the thread id. Whether codex is there is asked last: it looks for the binary.
+   * The Codex home a live session's words are queued under, when Codex's queue takes them: a Codex session whose rollout
+   * is in a home Harness trusts, its session id the thread id. The home comes only from Harness's lists, and the hook's
+   * path only picks among them: the first listed whose sessions folder holds the rollout, the deepest (a home may lie
+   * inside another's sessions folder), and the spelling that matched the one codex runs under. Whether codex is there is
+   * asked last: it looks for the binary.
    */
-  private queueable(e: Entry, actions: ObservedActions): boolean {
-    return e.agent.engine === 'codex' && !!e.transcriptPath && within(join(actions.codexHome, 'sessions'), e.transcriptPath)
-      && CODEX_THREAD.test(e.agent.sessionId!) && actions.codexQueue.can(this.inCodexApp(e))
+  private queueHome(e: Entry, actions: ObservedActions): string | undefined {
+    const rollout = e.transcriptPath
+    if (e.agent.engine !== 'codex' || !rollout || !CODEX_THREAD.test(e.agent.sessionId!)) return undefined
+    const home = actions.codexHomes().find(({ sessions }) => within(sessions, rollout))?.home
+    return home !== undefined && actions.codexQueue.can(this.inCodexApp(e)) ? home : undefined
   }
 
   /**
@@ -414,7 +499,7 @@ export class ObservedSource implements HostSource {
   }
 
   /**
-   * The dial's words for the agent, and nothing is held here. A Codex session's in Harness's own Codex home go to Codex's
+   * The dial's words for the agent, and nothing is held here. A Codex session's in a Codex home Harness trusts go to Codex's
    * own queue first, in every state: a queued message types nothing and answers no approval, and runs once the turn is over
    * (docs/specs/2026-11-15-device-codex.md, the spike). Claude Code's go to its mod in every state, as a Harness agent's
    * are (lib/sessionInput.ts), whose `$.prompt.submit` types nothing and starts them once the turn is over. Else, and
@@ -422,7 +507,8 @@ export class ObservedSource implements HostSource {
    * Orca terminal), only at its prompt. A queue whose codex failed, for a session with no such pane, says what helps: a
    * session in the ChatGPT app is told `Update ChatGPT, then try again.` (an older app's codex has no queue), another
    * `Codex could not take it. Try again.`; "did not answer" names nothing a person can do
-   * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2).
+   * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
+   * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
    */
   async send(agent: HostAgent, text: string): Promise<SendResult> {
     const e = this.entries.get(agent.id)
@@ -439,10 +525,11 @@ export class ObservedSource implements HostSource {
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
     const busy = (): SendResult => refuse('busy', `${name} is busy. Say it when it is done.`)
     const typer = this.first(e, words)
-    if (this.queueable(e, actions)) {
+    const home = this.queueHome(e, actions)
+    if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
       const record = this.dialPrompt(e)
-      const queued = await actions.codexQueue.send(e.agent.sessionId!, text, this.inCodexApp(e))
+      const queued = await actions.codexQueue.send(e.agent.sessionId!, text, this.inCodexApp(e), home)
       if (queued.outcome === 'queued') {
         actions.count('codex')
         return { ok: true }
@@ -470,13 +557,17 @@ export class ObservedSource implements HostSource {
       }
       // One before it still waits for the mod's next poll: typed into Orca now, this one would land before it.
       if (delivery === 'busy') return refuse('pending', `${name} has not taken your last words yet.`)
+      // Its mod did not ask in 5 s, and no terminal takes them: a mod asks again within moments of a poll closing.
+      if (!typer) return refuse('no-answer', `${name} is not listening yet. Try again in a moment.`)
     }
     // In that wait the session may also have ended, moved to another terminal or gone: the old one holds something else.
-    // Each event names its panes afresh, so the same pane is known by its adapter and id.
+    // Each event names its panes afresh, so the same pane is known by its adapter and id, and a tab's by its proof too:
+    // another process on the same tty has the same id.
     if (!typer) return noAnswer()
     const there = (): boolean => {
       const still = this.first(e, words)
       return this.live(e) && still?.pane.adapter === typer.pane.adapter && still.pane.id === typer.pane.id
+        && still.pane.proof?.pid === typer.pane.proof?.pid && still.pane.proof?.start === typer.pane.proof?.start
     }
     if (!there()) return noAnswer()
     // A prompt open in the terminal takes what is typed as its answer: Enter there would allow what the dial only shows,
@@ -496,8 +587,15 @@ export class ObservedSource implements HostSource {
       this.forgetDialPrompt(e, record)
       if (typed === 'busy') return busy()
       if (typed === 'waiting') return waiting()
-      // `false`, or an answer outside the type, says nothing: a refusal is read only off an object that holds one.
-      if (!typed || typeof typed !== 'object' || typeof typed.refused !== 'string') return noAnswer()
+      // `false`, or an answer outside the type, says nothing: a refusal, or a reason not to send, is read only off an
+      // object that holds one, and a reason only when it is a word of the list, so fixed words alone reach the log.
+      if (!typed || typeof typed !== 'object') return noAnswer()
+      if ('notSent' in typed) {
+        if (!isTabsReason(typed.notSent)) return noAnswer()
+        actions.count({ notSent: typer.adapter, reason: typed.notSent })
+        return { ok: false, reason: `${name} did not answer.` }
+      }
+      if (typeof typed.refused !== 'string') return noAnswer()
       actions.count({ refused: typer.adapter })
       return { ok: false, reason: typed.refused }
     }
@@ -748,12 +846,17 @@ export class ObservedSource implements HostSource {
     })
   }
 
-  /** Where it runs, as its adapters read it. */
+  /** Where it runs, as its adapters read it: a proof only where its own tty and its process's start were read. A Codex
+   *  server's session names no process, by pid or proof: the server is under whichever TUI started it, and its client
+   *  was found by its folder, a place to show, never one whose words a process proves (askServed). A start read for the
+   *  TUI that ran it before its daemon did is that TUI's. */
   private placeOf(entry: Entry): Place {
     const hints = entry.paired ? { HC_TERMINAL_ID: entry.paired.address } : entry.hints
-    return { host: entry.agent.host, app: entry.agent.app, hints, tty: entry.tty, hostSession: entry.hostSession,
-      pid: entry.caller ?? entry.pid, sessionId: entry.agent.sessionId, engine: entry.agent.engine, cwd: entry.agent.cwd,
-      outer: entry.outer, ptyOwner: entry.ptyOwner }
+    const served = this.servedBy(entry)
+    const proof = entry.ttyStart === undefined || served ? undefined : { pid: entry.ttyPid!, start: entry.ttyStart }
+    return { host: entry.agent.host, app: entry.agent.app, hints, tty: entry.tty, proof, hostSession: entry.hostSession,
+      pid: served ? undefined : entry.caller ?? entry.pid, sessionId: entry.agent.sessionId,
+      engine: entry.agent.engine, cwd: entry.agent.cwd, outer: entry.outer, ptyOwner: entry.ptyOwner }
   }
 
   /** The live agent in that app's tab: of two that read the same tty, the one heard from last. */
@@ -764,6 +867,19 @@ export class ObservedSource implements HostSource {
       if (!found || e.agent.lastActivityAt > found.agent.lastActivityAt) found = e
     }
     return found && { ...found.agent }
+  }
+
+  /** Whether another live agent reads that tty of [app] than the one in process [pid]: one whose tty was read for
+   *  another process, a nested one, whose tty is its client's tab, or one in that app whose tty read has not answered or
+   *  failed: it may be on any of the app's tabs. Words typed there could reach either. A codex exec takes its app from
+   *  the environment of the agent that ran it, so an unread one in another app is on none of these tabs, and one failed
+   *  read there does not refuse every tab here. */
+  othersOnTty(app: string, tty: string, pid: number): boolean {
+    for (const e of this.entries.values()) {
+      if (e.ttyPid === pid || !this.live(e)) continue
+      if (e.tty === tty || (e.ttyPid !== undefined && !e.ttyRead && e.agent.app === app)) return true
+    }
+    return false
   }
 
   /** The live agent with that adapter's pane of that id: of two, the one heard from last. A held pane is not its own, as
@@ -815,7 +931,9 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agentId)
     if (!e || !this.live(e)) return undefined
     const client = e.outer?.pid ?? e.outerPid
-    return client !== undefined ? { pid: client, app: e.agent.app, outer: true } : { pid: e.caller ?? e.pid, app: e.agent.app }
+    if (client !== undefined) return { pid: client, app: e.agent.app, outer: true }
+    // A Codex server's window is whichever TUI's started it, or none: never its session's.
+    return this.servedBy(e) ? undefined : { pid: e.caller ?? e.pid, app: e.agent.app }
   }
 
   /** A live agent's tab, the tty byTab reads: its own in a tab app, its multiplexer client's when nested (a hook's
@@ -844,13 +962,17 @@ export class ObservedSource implements HostSource {
     if (entry.ttyPid === pid && (entry.ttyFailedAt === undefined || now - entry.ttyFailedAt < TTY_RETRY_MS)) return
     entry.ttyPid = undefined
     entry.tty = undefined
+    entry.ttyStart = undefined
+    entry.ttyRead = undefined
     entry.ttyFailedAt = undefined
     this.locate(entry)
     if (!this.deps.tty || !isTabApp(entry.agent.app)) return
     entry.ttyPid = pid
-    this.deps.tty(pid).then((tty) => {
+    this.deps.tty(pid).then((read) => {
       if (entry.ttyPid !== pid) return
-      entry.tty = tty
+      entry.tty = read?.tty
+      entry.ttyStart = read?.start
+      entry.ttyRead = true
       this.locate(entry)
     }, (error) => {
       if (entry.ttyPid === pid) entry.ttyFailedAt = now
@@ -881,8 +1003,9 @@ export class ObservedSource implements HostSource {
       entry.appWalking = false
       entry.callerApp = app
       // Its latest hook named its app, or it is seen in the app holding its multiplexer's client (askOuter), which a walk
-      // that ends at the multiplexer's server cannot name: that stands. An ended one is on no app's page.
-      if (!walked(entry.hints, this.deps.platform) || entry.outer || !this.live(entry)) return
+      // that ends at the multiplexer's server cannot name: that stands. An ended one is on no app's page, and a Codex
+      // server's session on its client's (askServed).
+      if (!walked(entry.hints, this.deps.platform) || entry.outer || !this.live(entry) || this.servedBy(entry)) return
       // It moved to another process during the walk: that one is walked now.
       if (entry.caller !== pid) {
         this.learnApp(entry, entry.caller!, detectApp(entry.hints))
@@ -961,7 +1084,11 @@ export class ObservedSource implements HostSource {
     entry.scanPlaced = undefined
     entry.scanNested = undefined
     if (same && e.event !== 'session-start' && e.event !== 'turn-start') return true
-    const ask = { pid: e.callerPid, hints: e.hostHints }
+    // The same caller's new ask keeps what the last one landed, a client in no listed app too (placeApp): a detached
+    // agent asked again at its next turn stays off its hints' app's page until the answer.
+    const ask: NonNullable<Entry['outerAsk']> = same && last.landed
+      ? { pid: e.callerPid, hints: e.hostHints, landed: true }
+      : { pid: e.callerPid, hints: e.hostHints }
     // Its multiplexer lands as soon as the maker's read confirms it, before the client's steps end (OuterLookup's made).
     const answer = this.deps.outer?.(e.hostHints, e.callerPid, (nest) => this.landOuter(entry, ask, nest))
     if (!same && !(scanned && answer && e.callerPid === entry.pid)) {
@@ -979,6 +1106,7 @@ export class ObservedSource implements HostSource {
     entry.ttyPid = undefined
     entry.ttyFailedAt = undefined
     entry.tty = entry.outer?.tty
+    entry.ttyStart = undefined
     void answer.then((place) => this.landOuter(entry, ask, place.nest, place))
     return true
   }
@@ -990,9 +1118,11 @@ export class ObservedSource implements HostSource {
   ): void {
     if (entry.outerAsk !== ask || !this.live(entry)) return
     if (place) {
+      ask.landed = true
       entry.outer = place.app ? { app: place.app, tty: place.tty, pid: place.pid } : undefined
       entry.outerPid = !place.app && clientPid(place.pid) ? place.pid : undefined
       entry.tty = entry.outer?.tty
+      entry.ttyStart = undefined
     } else if (entry.agent.nest === nest && !entry.agent.appPending) return
     if (nest) entry.agent.nest = nest
     else delete entry.agent.nest
@@ -1019,12 +1149,125 @@ export class ObservedSource implements HostSource {
     }
     const named = detectApp(hints)
     const walk = walked(hints, this.deps.platform)
-    entry.agent.app = entry.outer?.app ?? (walk && this.deps.apps ? this.learnApp(entry, pid, named) : named)
+    // A pane inherits the bundle id of the terminal that started its multiplexer's server: once its lookup landed with no
+    // client in a listed app (detached, or in a terminal with no page), it has no app, never the hint's, which holds no
+    // client of it (final review, 2026-11-26). While the lookup runs, the hint's app stands.
+    const clientless = entry.agent.nest && entry.outerAsk?.landed
+    entry.agent.app = entry.outer?.app
+      ?? (clientless ? UNKNOWN_APP : walk && this.deps.apps ? this.learnApp(entry, pid, named) : named)
     // An app named by a word another app says too (walked: VS Code's TERM_PROGRAM, which Cursor says) has the bundle of
     // the app its parents named, else a tap on Cursor started from Terminal (`cursor .`) opened VS Code. So has the
     // extension's tab, whose word names no app: a walk that names none leaves it none, never a guessed editor's.
     const byApp = walk && (named !== UNKNOWN_APP || hints.CLAUDE_CODE_ENTRYPOINT === EXTENSION_TAB)
     entry.bundle = entry.outer ? APP_BUNDLES[entry.outer.app] : bundleOf(byApp ? entry.agent.app : entry.agent.host, hints)
+  }
+
+  /** Its place from a hook's hints and its caller, and that hook's hints, caller and pane maker kept. Whether it is
+   *  nested. */
+  private placeHooked(entry: Entry, e: ObservedHookEvent): boolean {
+    const a = entry.agent
+    // A hook says where a session runs: one the open scan found is not known yet until its first, unless its parent
+    // processes named its app. A hook whose hints name no app (the Codex app's own Codex) learns it from its caller's
+    // parents. Its host is the multiplexer askOuter keeps, else the nearest its hints name.
+    const nested = this.askOuter(entry, e)
+    a.host = a.nest ?? detectHost(e.hostHints)
+    this.placeApp(entry, e.hostHints, e.callerPid)
+    // One nested with no multiplexer known stays pending until its lookup answers: its hints' bundle id is the one its
+    // multiplexer's server started with (iTerm2's for a tmux started there), which may hold no client of it, so that app
+    // in front must not show its page for it before the answer names the app holding its client, if any (placeApp). One
+    // the scan's maker read put on its multiplexer's page, kept there (askOuter), is placed: it counts on that page while
+    // its lookup runs.
+    if (!nested || a.nest) delete a.appPending
+    // Every event's own: a session resumed elsewhere must not be typed into the terminal it left.
+    entry.hints = e.hostHints
+    entry.otherApp = otherProduct(e.hostHints)
+    entry.caller = e.callerPid
+    this.learnPtyOwner(entry, e.callerPid)
+    return nested
+  }
+
+  /**
+   * Whether a Codex hook is placed by its served lookup (ObservedDeps.served) rather than its hints: Codex 0.167+ runs a
+   * `codex` typed in a terminal as a client of one daemon, which runs every hook with the first TUI's environment and no
+   * terminal, so its hints, its tty and its parents are another tab's (Diego, CLI 0.6.90, 2026-11-26: a Codex in
+   * Terminal on no page). Asked once a caller, before any hint is read: until the answer the session is on no app's page,
+   * as a guess could be the wrong one. A caller that is no server is placed by its hints then, and from then on at once.
+   * A server's session is asked again at its start, as it may have been resumed in another TUI, and at a turn's while no
+   * client is known; it keeps its place until the answer. Only the latest ask's answer lands. An ask that could not read
+   * the machine says nothing: a server's session keeps its place, and any other stays on no page until its next hook
+   * asks again, as the hints of a daemon's hook are another session's, its tmux pane or Orca terminal among them.
+   */
+  private askServed(entry: Entry, e: ObservedHookEvent): boolean {
+    if (!this.deps.served || e.engine !== 'codex') return false
+    const last = entry.served
+    const same = last?.pid === e.callerPid
+    if (same && last.is === false) return false
+    const again = same && (last.is === null
+      || (last.is === true && (e.event === 'session-start' || (e.event === 'turn-start' && !entry.outer))))
+    if (same && !again) last.hook = e
+    else {
+      const ask: ServedState = { pid: e.callerPid, ...(same && last.is ? { is: true } : {}), hook: e }
+      entry.served = ask
+      void this.deps.served([{ pid: e.callerPid, cwd: e.cwd ?? entry.agent.cwd }]).then(
+        ([answer]) => { this.landServed(entry, ask, answer) },
+        (error: unknown) => {
+          // Its kind only: no error text, as a path in it holds the account's name.
+          this.deps.log(`[observed] served · not read · ${errorKind(error)}`)
+          if (entry.served === ask && ask.is === undefined) ask.is = null
+        },
+      )
+    }
+    // Its hints and its tty are the first TUI's, and its multiplexer that TUI's: none is kept, nor what the scan's nested
+    // lookup placed.
+    const a = entry.agent
+    entry.scanPlaced = undefined
+    entry.scanNested = undefined
+    entry.outerAsk = undefined
+    entry.outerPid = undefined
+    entry.ttyPid = undefined
+    delete a.nest
+    entry.hints = {}
+    entry.otherApp = undefined
+    entry.caller = e.callerPid
+    a.host = detectHost(entry.hints)
+    if (entry.served!.is) return true
+    entry.outer = undefined
+    entry.tty = undefined
+    entry.bundle = undefined
+    a.app = UNKNOWN_APP
+    a.appPending = true
+    return true
+  }
+
+  /** What [ask] learnt lands while it is the latest ask and the session lives: no server, and the hook that waited is
+   *  placed by its hints; a server, and its client's app, tab and process place it, or none is known and it is on no
+   *  app's page. Named again, as a hook names it once placed: a pane its place gives may name it (nameOf). */
+  private landServed(entry: Entry, ask: ServedState, answer: Served | undefined): void {
+    if (entry.served !== ask || !this.live(entry)) return
+    ask.is = answer !== undefined
+    if (answer) this.placeServed(entry, answer)
+    else {
+      const nested = this.placeHooked(entry, ask.hook)
+      this.locate(entry)
+      if (!nested) this.learnTty(entry, ask.pid)
+    }
+    entry.agent.name = this.nameOf(entry)
+    this.emit()
+  }
+
+  /** A Codex server's session at its client: that TUI's app, tab and process, or no app's page when none is known. */
+  private placeServed(entry: Entry, { client }: Served): void {
+    entry.outer = client
+    entry.tty = client?.tty
+    entry.agent.app = client?.app ?? UNKNOWN_APP
+    delete entry.agent.appPending
+    entry.bundle = client && APP_BUNDLES[client.app]
+    this.locate(entry)
+  }
+
+  /** Its latest hook's caller is a Codex server, or may be while its first ask runs (askServed). */
+  private servedBy(entry: Entry): boolean {
+    return entry.served !== undefined && entry.served.is !== false
   }
 
   private emit(): void {
@@ -1151,22 +1394,8 @@ export class ObservedSource implements HostSource {
     entry.hostSession = undefined
     // From its first hook, its panes are the hook's: the scan's pane goes, as the hook names the pane it runs in.
     entry.placed = undefined
-    // A hook says where a session runs: one the open scan found is not known yet until its first, unless its parent
-    // processes named its app. A hook whose hints name no app (the Codex app's own Codex) learns it from its caller's
-    // parents. Its host is the multiplexer askOuter keeps, else the nearest its hints name.
-    const nested = this.askOuter(entry, e)
-    a.host = a.nest ?? detectHost(e.hostHints)
-    this.placeApp(entry, e.hostHints, e.callerPid)
-    // One nested with no multiplexer known stays pending until its lookup answers: its hints' bundle id is the one its
-    // multiplexer's server started with (iTerm2's for a tmux started there), and that app in front must not turn the dial
-    // to it, then back once the answer puts it on tmux's page. One the scan's maker read put on its multiplexer's page,
-    // kept there (askOuter), is placed: its first turn's prompt follow turns the dial to that page.
-    if (!nested || a.nest) delete a.appPending
-    // Every event's own: a session resumed elsewhere must not be typed into the terminal it left.
-    entry.hints = e.hostHints
-    entry.otherApp = otherProduct(e.hostHints)
-    entry.caller = e.callerPid
-    this.learnPtyOwner(entry, e.callerPid)
+    const served = this.askServed(entry, e)
+    const nested = !served && this.placeHooked(entry, e)
     // Before locate: learnTty returns early for a caller it already read, so nothing places the session again at this
     // hook, and a pane by folder must see the one this hook names.
     if (e.cwd) {
@@ -1188,6 +1417,7 @@ export class ObservedSource implements HostSource {
       if (entry.agent.state === 'working' || entry.agent.state === 'needs-you') this.setState(entry, 'idle', now)
       this.dropStop(entry)
       this.clearAsked(entry)
+      entry.codexAsks = undefined
       this.emit()
       return
     }
@@ -1203,7 +1433,7 @@ export class ObservedSource implements HostSource {
       entry.pid = e.callerPid
       entry.generation = undefined
     }
-    if (!nested) this.learnTty(entry, e.callerPid)
+    if (!served && !nested) this.learnTty(entry, e.callerPid)
     let source: PromptSource | undefined
     switch (e.event) {
       case 'session-start':
@@ -1302,6 +1532,7 @@ export class ObservedSource implements HostSource {
   private asked(e: ObservedAsked): void {
     const entry = this.entries.get(observedAgentId(e.engine, e.sessionId))
     if (!entry || !this.live(entry)) return
+    if (this.codexAskedBefore(entry, e)) return
     const now = this.deps.now()
     this.dropStop(entry)
     this.setState(entry, 'needs-you', now)
@@ -1312,6 +1543,18 @@ export class ObservedSource implements HostSource {
     // Counts only: never the prompt, the tool or the session.
     this.deps.log('[observed] waiting prompt · shown')
     this.emit()
+  }
+
+  /** Whether Codex hooked this permission ask in the session before; kept for the next time if not. A question form is
+   *  asked anew each time, as no answer stops Codex asking it. */
+  private codexAskedBefore(entry: Entry, e: ObservedAsked): boolean {
+    if (e.engine !== 'codex' || e.tool === 'request_user_input') return false
+    const ask = `${e.tool ?? ''}\n${e.summary ?? ''}`
+    entry.codexAsks ??= new Set()
+    if (entry.codexAsks.has(ask)) return true
+    entry.codexAsks.add(ask)
+    if (entry.codexAsks.size > CODEX_ASKS_KEPT) entry.codexAsks.delete(entry.codexAsks.values().next().value!)
+    return false
   }
 
   /** The prompt it waited on is over. */
@@ -1433,6 +1676,7 @@ export class ObservedSource implements HostSource {
     const table = await this.tableOf(pids)
     const apps = table === null ? new Map<number, string>() : await this.appsOf(pids, table)
     const nests = table ? await this.nestsOf(pids, table) : new Map<number, Nested>()
+    const served = await this.servedOf(listing, owners, rows)
     const records = await this.recordsOf(listing, owners)
     const busy = await this.busyOf(listing, owners)
     const answers = await this.answersOf(listing, rows, busy, owners)
@@ -1459,8 +1703,12 @@ export class ObservedSource implements HostSource {
         entry.title = record.name
         named++
       }
-      // The app alone: its host and what a tap opens stay unknown until its first hook.
-      const app = apps.get(owner.pid)
+      // The app alone: its host and what a tap opens stay unknown until its first hook. A Codex daemon's session is at its
+      // client's, never where the daemon's parents are (askServed), and one that may be the daemon's, its lookup unread,
+      // at none.
+      const serving = served?.get(sessionId)
+      const unread = served === null && engine === 'codex' && owner.tty === null
+      const app = serving ? serving.client?.app : unread ? undefined : apps.get(owner.pid)
       if (app) {
         entry.agent.app = app
         delete entry.agent.appPending
@@ -1469,10 +1717,16 @@ export class ObservedSource implements HostSource {
       // The Claude app's id of it: with its app, it places it until its first hook (claudeApp.ts).
       if (record?.hostSession) entry.hostSession = record.hostSession
       if (this.pair(entry)) paired++
+      // What the lookup told, or a holder on a terminal, which the daemon never is, is kept for the first hook from that
+      // holder: one no daemon holds is placed by its hints at once, never off its page while it is asked again, as a
+      // prompt's follow reads its app as the hook lands (devices.ts followPrompt).
+      if (engine === 'codex' && this.deps.served && !unread) entry.served = { pid: owner.pid, is: serving !== undefined }
       const nest = nests.get(owner.pid)
+      if (serving) {
+        this.placeServed(entry, serving)
       // Its tty is the multiplexer pane's pty, which on macOS has a tab's form: never read, as askOuter never reads a
       // nested caller's. Paired, it is in an hc terminal, whose pane is its own.
-      if (nest && !entry.paired) {
+      } else if (nest && !entry.paired) {
         // The maker's read confirmed its own terminal is that multiplexer's pane: on its page from here, whatever the
         // lookup answers, as its first hook's lookup would put it (Diego, 2026-11-23), and kept there by a nested first
         // hook from this process while that hook's own lookup runs (askOuter). Zellij keeps its app's.
@@ -1551,6 +1805,7 @@ export class ObservedSource implements HostSource {
     entry.scanPlaced = true
     entry.placed = place.pane
     entry.tty = place.tty
+    entry.ttyStart = undefined
     entry.agent.app = place.app
     delete entry.agent.appPending
     entry.bundle = APP_BUNDLES[place.app]
@@ -1599,7 +1854,7 @@ export class ObservedSource implements HostSource {
       a.host = 'herdr'
       a.app = 'herdr'
       delete a.appPending
-      // On Herdr's page: a multiplexer would hold it on its own (pageOf).
+      // On Herdr's page alone: a multiplexer would add its own page (pagesOf).
       delete a.nest
       entry.bundle = APP_BUNDLES.herdr
     } else {
@@ -1654,6 +1909,25 @@ export class ObservedSource implements HostSource {
       if (answer) answers.set(sessionId, answer)
     }
     return answers
+  }
+
+  /** What the served lookup says of each Codex session a process on no terminal holds (a daemon, or a Codex on none), by
+   *  session id, in one ask: only those may be the daemon's. Those whose holder is no daemon are left out, as are all of
+   *  them with no lookup: each is placed as before. Null when the lookup failed: none of them is told apart. */
+  private async servedOf(
+    listing: readonly [string, ExternalEngine][], owners: ReadonlyMap<string, SessionOwner>,
+    rows: ReadonlyMap<string, { cwd?: string }>,
+  ): Promise<ReadonlyMap<string, Served> | null> {
+    const asked = listing.filter(([sessionId, engine]) => engine === 'codex' && owners.get(sessionId)!.tty === null)
+    if (!this.deps.served || !asked.length) return new Map()
+    try {
+      const answers = await this.deps.served(asked.map(([sessionId]) => ({ pid: owners.get(sessionId)!.pid, cwd: rows.get(sessionId)!.cwd })))
+      return new Map(asked.flatMap(([sessionId], i) => (answers[i] ? [[sessionId, answers[i]!] as const] : [])))
+    } catch (error) {
+      // Its kind, no error text: a path in it holds the account's name.
+      this.deps.log(`[observed] scan · served not read · ${errorKind(error)}`)
+      return null
+    }
   }
 
   /** What each Claude Code session's own record gives, by session id, read one at a time; none when there is no reader.
@@ -1717,18 +1991,21 @@ export class ObservedSource implements HostSource {
     return new Map([...made].map(([pid, maker]) => [pid, { ...maker, pid, rows }]))
   }
 
-  /** Removals: ended sessions, dead or reused pids, and sessions with no generation silent for 12 h. Called every 30 s by the owner. */
+  /** Removals: ended sessions, dead or reused pids, and sessions with no generation silent for 12 h; and a Codex daemon's
+   *  session whose client exited leaves that client's tab, which holds a shell or another program now, for no page until
+   *  it is asked again (askServed), as the daemon runs on. Called every 30 s by the owner. */
   async tick(): Promise<void> {
     if (!this.entries.size) return
-    // Only the sessions known as the read begins, each in the process it ran in then: one first heard of, or brought
-    // back in a new process (ingest), while `ps` runs may have a process it did not see.
-    const judged = [...this.entries].map(([id, e]) => [id, e, e.pid] as const)
+    // Only the sessions known as the read begins, each in the process it ran in then, and at the client it had then: one
+    // first heard of, brought back in a new process (ingest) or at a client found while `ps` runs may have a process it
+    // did not see.
+    const judged = [...this.entries].map(([id, e]) => [id, e, e.pid, e.outer] as const)
     // One read of the machine's processes for every session: a `ps` each blocked the loop for seconds with 50 of them.
     // A table that cannot be read is empty: it always holds the process reading it.
     const table = new Map((await this.deps.processes()).map((p) => [p.pid, p.generation]))
     const now = this.deps.now()
     let changed = false
-    for (const [id, e, pid] of judged) {
+    for (const [id, e, pid, outer] of judged) {
       if (this.entries.get(id) !== e || e.pid !== pid) continue
       // Its process's generation, noted at the first look that sees it.
       const gen = table.get(e.pid)
@@ -1740,6 +2017,10 @@ export class ObservedSource implements HostSource {
       // No generation to tell a reused pid by: running, and heard from in the last 12 h.
       else gone = !this.deps.alive(e.pid) || now - e.agent.lastActivityAt >= NO_GENERATION_TTL_MS
       if (gone) { this.remove(e); changed = true }
+      else if (outer?.pid !== undefined && e.outer === outer && this.servedBy(e) && table.size && !table.has(outer.pid)) {
+        this.placeServed(e, {})
+        changed = true
+      }
     }
     if (changed) this.emit()
   }

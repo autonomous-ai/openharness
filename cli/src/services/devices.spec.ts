@@ -1,6 +1,6 @@
 // The devices (services/devices.ts): what the core tells them reaches the dial and the window bridges, what
 // they say reaches the core through its API alone, and the fleet failing costs the dial nothing.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
@@ -9,7 +9,7 @@ import type { CableFleetOptions } from '../cable/cableFleet.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
 import type { HeldEntry } from '../cable/heldQuestions.js'
 import { DIAL_USAGE_WRITE_MS } from '../cable/dialUsageFile.js'
-import { AppFilter, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
+import { AppFilter, DIAL_BRINGS_MS, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
 import { claudeStoreRoots } from '../cable/hosts/appPlaces.js'
 import type { CodexRunEnd } from '../cable/hosts/codexQueue.js'
 import type { ClaudeAppSession } from '../cable/hosts/claudeAppStore.js'
@@ -19,9 +19,10 @@ import { FOCUS_FAILS_MAX, FOCUS_POLL_MS } from '../cable/hosts/focusPoll.js'
 import { hcClientDeps, type HcClient, type HcPrompt, type HcSubscriber, type HcTerminal } from '../cable/hosts/hcClient.js'
 import { herdrClientDeps, type HerdrAnswer, type HerdrClient, type HerdrEntry, type HerdrPrompt, type HerdrSubscriber } from '../cable/hosts/herdrClient.js'
 import { HerdrSource } from '../cable/hosts/herdrSource.js'
+import { UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
 import type { LinuxRaise } from '../cable/hosts/linuxRaise.js'
 import type { WindowsRaise } from '../cable/hosts/windowsRaise.js'
-import { observedAgentId, ObservedSource } from '../cable/hosts/observed.js'
+import { CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, observedAgentId, ObservedSource } from '../cable/hosts/observed.js'
 import { OPENCODE_MESSAGE, opencodeClientDeps, type OpencodeAnswer, type OpencodeClient, type OpencodeEvent, type OpencodeFault, type OpencodePrompt } from '../cable/hosts/opencodeClient.js'
 import { OpencodeSource } from '../cable/hosts/opencodeSource.js'
 import { MAX_TEXT, type OrcaChild, type OrcaReads, type OrcaTabs, type OrcaTerminal } from '../cable/hosts/orca.js'
@@ -29,15 +30,22 @@ import { ORCA_CHAT_TIMEOUT_MS } from '../cable/hosts/orcaChatSource.js'
 import type { RexPane, RexReads } from '../cable/hosts/rex.js'
 import { FRESH_WITHIN_MS } from '../cable/hosts/outer.js'
 import { AppRings } from '../cable/hosts/select.js'
+import type { TabTty } from '../cable/hosts/tabs.js'
+import { OUTER_EVERY_MS } from '../cable/hosts/tmux.js'
+import type { TabProcess } from '../cable/hosts/tabsType.js'
+import { settleMs } from '../cable/hosts/twoStep.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
+import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type CoreApi, type CorePorts, type DevicesPort, type HeldQuestion, type QuestionHold } from '../core/api.js'
+import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import type { ObservedAsked, ObservedHookEvent } from '../core/observedHook.js'
 import { createServiceHost } from '../core/serviceHost.js'
 import * as claudePlugin from '../devices/claudePlugin.js'
-import type { ClaudeRun } from '../devices/claudePlugin.js'
+import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
+import * as codexPlugin from '../devices/codexPlugin.js'
 import { DIAL_SKILL } from '../devices/dialSkill.js'
 import { readSetup, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
 import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
@@ -49,6 +57,7 @@ import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtensi
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { STOP_HOOK_GRACE_MS } from '../core/turns/turnHooks.js'
 import type { FleetEvent } from '../cable/machineFleet.js'
+import * as engineHomes from '../lib/engineHomes.js'
 import { claudeProjectsRoots, codexHomeRoots } from '../lib/engineHomes.js'
 import type { ExternalProvider, ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import type { TierInput } from '../lib/notifyTier.js'
@@ -65,7 +74,7 @@ import type { Fleet, FleetDeps } from './fleet.js'
 import type { DevicesDeps } from './devices.js'
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND,
-  type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
+  WROTE_MAX_BYTES, WROTE_PER_SECOND, type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
 } from './devicesListener.js'
 
 // A dial's and a route's refusal, in words holding a path: the daemon's log must name them by length alone.
@@ -83,14 +92,18 @@ const seen = vi.hoisted(() => ({
   voice: { sessions: vi.fn(), connected: vi.fn(), shutdown: vi.fn() },
 }))
 
-// A copy of the module, so a spec can watch the daemon's own lookup of Claude Code run.
+// Copies of the modules, so a spec can watch the daemon's own lookups of Claude Code and Codex run.
 vi.mock('../devices/claudePlugin.js', async (real) => ({ ...await real<object>() }))
+vi.mock('../devices/codexPlugin.js', async (real) => ({ ...await real<object>() }))
 // A copy of the module, so a spec can watch the daemon's own VS Code deps be asked for, and answer with its fake.
 vi.mock('../devices/vscodeExtension.js', async (real) => ({ ...await real<object>() }))
 // Copies too, so a spec can watch the daemon's own Orca and the deps of Orca's plugin be asked for, and answer with its
 // fake.
 vi.mock('../devices/orcaPlugin.js', async (real) => ({ ...await real<object>() }))
 vi.mock('../cable/orcaPluginSetup.js', async (real) => ({ ...await real<object>() }))
+// A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
+// adoption stays in the module for as long as it is loaded.
+vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
 vi.mock('../cable/cableHost.js', async (real) => {
   const actual = await real<typeof import('../cable/cableHost.js')>()
   return {
@@ -218,7 +231,9 @@ const readers = vi.hoisted(() => ({
   answer: vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined),
   apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
   record: vi.fn(async (..._args: unknown[]): Promise<{ name?: string; hostSession?: string }> => ({})),
-  processes: vi.fn(async () => [] as Array<{ pid: number; ppid: number; tty?: string; executable: string }>),
+  processes: vi.fn(async (_exec?: unknown) => [] as Array<{ pid: number; ppid: number; tty?: string; executable: string }>),
+  // What /bin/ps under psEnv prints (cable/hosts/tabs.ts runPs): nothing, never this machine's processes.
+  ps: vi.fn(async (_args: string[], _bounds: { timeout: number; maxBuffer: number }): Promise<string | null> => null),
   // A process's terminal, as its made-up row gives it: the table the devices read holds none.
   tty: vi.fn(async (pid: number): Promise<string | undefined> => (await readers.processes()).find((p) => p.pid === pid)?.tty),
   bundleId: vi.fn(async (_bundle: string): Promise<string | undefined> => undefined),
@@ -258,6 +273,17 @@ vi.mock('../cable/hosts/scannedApp.js', async (real) => ({
   readProcessNames: readers.processes,
   readTtyName: readers.tty,
   readBundleId: readers.bundleId,
+}))
+// Whether a Codex hook's caller is the TUIs' daemon (codexServed.ts), asked on every platform: none is here, so a Codex
+// hook is placed by its hints once that answer lands, and no spec reads this machine's processes, their folders or their
+// terminals.
+vi.mock('../cable/hosts/codexServed.js', async (real) => ({
+  ...await real<typeof import('../cable/hosts/codexServed.js')>(),
+  servedLookup: () => async (asks: readonly unknown[]) => asks.map(() => undefined),
+}))
+vi.mock('../cable/hosts/tabs.js', async (real) => ({
+  ...await real<typeof import('../cable/hosts/tabs.js')>(),
+  runPs: readers.ps,
 }))
 // Where tmux is: on the PATH, so no spec asks the developer's login shell.
 vi.mock('../lib/tmuxOnPath.js', async (real) => ({
@@ -338,6 +364,60 @@ const tmuxInItermRun = async (file: string, args: string[], timeoutMs: number) =
   orcaRuns.push([file, args, timeoutMs])
   const stdout = args[0] === 'display-message' ? '4000|work|\n' : args[0] === 'list-clients' ? '1794700050|4300|/dev/ttys002\n' : ''
   return { code: 0, stdout }
+}
+const { listClients } = RECORDED_WEZTERM
+const { focusedMatch } = RECORDED_KITTY
+/** What the poll's read of tmux prints and its exit code; while `held`, each such read waits until the spec lands it,
+ *  then answers as a run that reached its timeout, or, held as `listing`, as tmuxSays has it then. While `slowSelect`,
+ *  a rest's or a tap's select-window waits until the spec lands it too. With `second`, pane %4's session is shown by a
+ *  client of its own (4310) on that tty. The pane WezTerm's GUI focused: none, no GUI
+ *  (RECORDED_WEZTERM.listClients.noGui). The window kitty focused. */
+const tmuxSays = { clients: '/dev/ttys002|%3\n', code: 0, held: false as boolean | 'listing', land: [] as Array<() => void>,
+  second: undefined as string | undefined, slowSelect: false }
+const weztermSays = { pane: 0 as number | undefined }
+const kittySays = { window: 0 }
+beforeEach(() => {
+  Object.assign(tmuxSays, { clients: '/dev/ttys002|%3\n', code: 0, held: false, land: [], second: undefined, slowSelect: false })
+  weztermSays.pane = 0
+  kittySays.window = 0
+})
+/** On macOS, TMUX_IN_ITERM and a second agent (4243) in pane %4's shell (4001), under the same server. */
+const IN_ITERM: ProcessRow[] = [...TMUX_IN_ITERM,
+  { pid: 4243, ppid: 4001, tty: 'ttys031', executable: 'claude' }, { pid: 4001, ppid: 3900, tty: 'ttys031', executable: 'zsh' }]
+/** The same, the client's shell (4299) in an Orca terminal. */
+const IN_ORCA: ProcessRow[] = [...IN_ITERM.map((p) => (p.pid === 4299 ? { ...p, ppid: 4295 } : p)),
+  { pid: 4295, ppid: 1, executable: '/Applications/Orca.app/Contents/MacOS/Orca' }]
+/** The devices' runs, recorded: tmux's facts of panes %3 and %4 (their shells 4000 and 4001, in session `work`, on
+ *  ttys030 and ttys031), their session's one client (4300) on [clientTty], and its clients' listing as tmuxSays has it,
+ *  whose pane on [clientTty] a rest's or a tap's select makes the one selected; WezTerm's clients as recorded, focused
+ *  on weztermSays.pane; kitty's `get-colors` as recorded, its window kittySays.window focused. */
+const runOn = (clientTty: string) => async (file: string, args: string[], timeoutMs: number) => {
+  orcaRuns.push([file, args, timeoutMs])
+  if (file === 'tmux' && args[0] === 'display-message') return { code: 0, stdout: args.includes('%4') ? '4001|work|\n' : '4000|work|\n' }
+  if (file === 'tmux' && args[0] === 'list-panes') return { code: 0, stdout: '%3|/dev/ttys030|4000|work|\n%4|/dev/ttys031|4001|work|\n' }
+  if (file === 'tmux' && args[0] === 'select-window') {
+    if (tmuxSays.slowSelect) await new Promise<void>((resolve) => { tmuxSays.land.push(resolve) })
+    tmuxSays.clients = `${clientTty}|${args.at(-1)}\n`
+    return { code: 0, stdout: '' }
+  }
+  if (file === 'tmux' && args[1] === '-t') {
+    return { code: 0, stdout: tmuxSays.second !== undefined && args.includes('%4') ? `1794700050|4310|${tmuxSays.second}\n` : `1794700050|4300|${clientTty}\n` }
+  }
+  if (file === 'tmux' && args[0] === 'list-clients') {
+    if (!tmuxSays.held) return { code: tmuxSays.code, stdout: tmuxSays.clients }
+    const listing = tmuxSays.held === 'listing'
+    await new Promise<void>((resolve) => { tmuxSays.land.push(resolve) })
+    return listing ? { code: tmuxSays.code, stdout: tmuxSays.clients } : { code: null, stdout: '' }
+  }
+  if (args[3] === 'get-colors') {
+    return args[5] === `id:${kittySays.window} and state:focused`
+      ? { code: focusedMatch.focused.code, stdout: `${focusedMatch.focused.stdoutFirstLine}\n`, stderr: '' }
+      : { code: focusedMatch.notFocused.code, stdout: '', stderr: `Error: No matching windows for expression: ${args[5]}\n` }
+  }
+  if (!args.includes('list-clients')) return { code: 0, stdout: '' }
+  if (weztermSays.pane === undefined) return { code: listClients.noGui.exitCode, stdout: '', stderr: listClients.noGui.stderr }
+  const clients = (JSON.parse(listClients.gui.stdout) as object[]).map((client) => ({ ...client, focused_pane_id: weztermSays.pane }))
+  return { code: listClients.gui.exitCode, stdout: JSON.stringify(clients), stderr: '' }
 }
 /** Lets the read of a hook's caller's terminal's maker land, on real timers. */
 const landed = () => new Promise((done) => setImmediate(done))
@@ -652,7 +732,10 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; cableTcp?: string; cableTcpPermissions?: string; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; claude?: DevicesDeps['claude'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex'] } = {}) {
+/** What cli.js carries for Claude Code's marketplace, cut to its own file. */
+const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
+
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; cableTcp?: string; cableTcpPermissions?: string; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -704,8 +787,16 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     onCoreGone: (run) => { gone.push(run) },
     listen: over.listen,
     tty: over.tty,
+    // A tab's process and the readers of its tty that are not read unless the spec gives its own: no spec runs ps or lsof.
+    tabProcess: over.tabProcess ?? (async () => undefined),
+    ttyReaders: over.ttyReaders ?? (async () => undefined),
     // A `claude` that finds none unless the spec gives its own: no spec runs the developer's. null leaves it out.
     claude: over.claude === null ? undefined : over.claude ?? (async () => null),
+    // A `codex` that finds none unless the spec gives its own: no spec runs the developer's. null leaves it out.
+    codexFound: over.codexFound === null ? undefined : over.codexFound ?? (async () => null),
+    // Claude Code's marketplace in the throwaway data folder unless the spec gives its own: no spec writes the developer's.
+    // null leaves it out, as a run from the sources, which carries no plugin.
+    claudePlugin: over.claudePlugin === null ? undefined : over.claudePlugin ?? { folder: join(dataDir, 'claude-marketplace'), files: () => CLAUDE_PLUGIN },
     orcaHomes: over.orcaHomes === null ? undefined : orcaHomes.cache(),
     // A VS Code and a Cursor that are absent unless the spec gives its own: no spec runs the developer's. null leaves it
     // out.
@@ -744,6 +835,16 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
 }
 
 const calls = (name: string) => seen.cable.calls.filter(([called]) => called === name).map(([, args]) => args)
+/** The dial's own rule for a follow (cableSession.ts followLocal): it moves only to an agent the ring a dial that says
+ *  appFilter reads holds. Each ask is still recorded, as `calls` reads it. */
+const dialFollows = () => {
+  const cable = seen.cable as unknown as { calls: Array<[string, unknown[]]>; followLocal: (agentId: string, cause: Parameters<DaemonCableHost['localFollowed']>[0]) => Promise<void> }
+  return vi.spyOn(cable, 'followLocal').mockImplementation(async (agentId, cause) => {
+    cable.calls.push(['followLocal', [agentId, cause]])
+    const { agents } = await (seen.dial as unknown as DaemonCableHost).listAgentSnapshot({ apps: true })
+    seen.host.localFollowed!(cause, agents.some((a) => a.id === agentId) ? 'moved' : 'no-tile')
+  })
+}
 /** A window on this computer, as the core names its asker, and a request it never takes back. */
 const WINDOW = { local: true, owner: true, connection: 'local:w1' }
 const never = new AbortController().signal
@@ -920,12 +1021,12 @@ describe('the devices, as the core starts them', () => {
 })
 
 describe('the devices\' own listener (services/devicesListener.ts)', () => {
-  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream, the dial stream, the worktree on Orca\'s screen, the Notifications setting, the notice and VS Code\'s windows', () => {
+  it('the devices open their listener once, with front, attach, the tab handler, the ChatGPT thread, the tabs stream and what was written on it, the dial stream, the worktree on Orca\'s screen, the Notifications setting, the notice and VS Code\'s windows', () => {
     const listener = fakeListener()
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'dial', 'orcaFront', 'notify', 'notice', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'notice', 'vscode', 'vscode-state'])
     expect(handlers.orcaFront).toMatchObject({ maxBytes: 8192, perSecond: 10 })
     expect(handlers.notice).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND })
     expect(handlers.front).toMatchObject({ maxBytes: FRONT_MAX_BYTES, perSecond: FRONT_PER_SECOND })
@@ -935,6 +1036,8 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     expect(handlers.tab).toMatchObject({ maxBytes: TAB_MAX_BYTES, perSecond: TAB_PER_SECOND })
     expect(handlers.thread).toMatchObject({ maxBytes: THREAD_MAX_BYTES, perSecond: THREAD_PER_SECOND })
     expect(handlers.tabs).toMatchObject({ maxBytes: TABS_MAX_BYTES, perSecond: TABS_PER_SECOND })
+    expect(handlers.wrote).toMatchObject({ maxBytes: WROTE_MAX_BYTES, perSecond: WROTE_PER_SECOND })
+    expect([WROTE_MAX_BYTES, WROTE_PER_SECOND]).toEqual([64, 10])
     expect(handlers.dial).toMatchObject({ maxBytes: 64, perSecond: 1 })
     expect(handlers.notify).toMatchObject({ maxBytes: NOTIFY_MAX_BYTES, perSecond: NOTIFY_PER_SECOND })
     // The listener's own handlers: a name that is no app id, a session id that is no UUID, and an app with no tabs, are
@@ -2027,7 +2130,7 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     const { port } = start({ faults: ['fleet'] })
     port.observed(hook('session-start'))
     expect(await machineList(port)).toMatchObject({ view: 'machine', tab: '', total: 1,
-      agents: [{ id: ID, name: 'api', engine: 'claude', host: 'orca', caps: 's' }] })
+      agents: [{ id: ID, name: 'api', engine: 'claude', host: 'orca', caps: 'sv' }] })
     // This machine's own readers, every engine's, with Harness's data folder left out as search leaves it.
     expect(readers.external).toMatchObject({ providers: expect.any(Array), excluded: [dataDir] })
     expect(readers.open).toMatchObject({ providers: readers.external!.providers })
@@ -2164,6 +2267,37 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
       expect(readers.answer).toHaveBeenLastCalledWith('codex', rollout,
         { roots: [join(env.CODEX_HOME, 'sessions'), join(codexHome, 'sessions')], maxBytes: 262_144, deadlineMs: 1000 })
+    })
+
+    // A hook names the transcript's path, and the plugin's settings are read synchronously at a voice start: a home outside
+    // Claude Code's own folders, such as one on a network share, is never read.
+    it('a voice start reads Harness\'s plugin in the Orca home a transcript lies in, and the default home\'s for a home outside Claude Code\'s folders', async () => {
+      const account = orcaHome('claude-1', 'projects')
+      const elsewhere = orcaHome('elsewhere', 'projects')
+      for (const home of [account, elsewhere]) {
+        writeFileSync(join(home, 'settings.json'), JSON.stringify({ enabledPlugins: { 'harness-device@openharness': true } }))
+      }
+      const { port } = start({ faults: ['fleet'], orcaHomes: fakeOrcaHomes({ claude: [account], codex: [] }) })
+      const inTerminal = { hostHints: { TERM_PROGRAM: 'Apple_Terminal' } }
+      port.observed(hook('session-start', { ...inTerminal, transcriptPath: join(account, 'projects', '-work-api', 'sess-1.jsonl') }))
+      await machineList(port)
+      expect(host().voiceRefusal(ID)).toBe(CLAUDE_RESTART)
+      port.observed(hook('turn-start', { ...inTerminal, transcriptPath: join(elsewhere, 'projects', '-work-api', 'sess-1.jsonl') }))
+      expect(host().voiceRefusal(ID)).toBe(CLAUDE_PLUGIN_OFF)
+    })
+
+    // Orca links an account's `projects` to another home's, so the open scan reads that real folder once, under its first
+    // name: the account's own home still decides for its sessions.
+    it('a voice start reads Harness\'s plugin in an Orca home whose projects folder is a link to another\'s', async () => {
+      const account = orcaHome('claude-1', 'projects')
+      const linked = orcaHome('claude-2')
+      symlinkSync(join(account, 'projects'), join(linked, 'projects'), 'junction')
+      writeFileSync(join(linked, 'settings.json'), JSON.stringify({ enabledPlugins: { 'harness-device@openharness': true } }))
+      const { port } = start({ faults: ['fleet'], orcaHomes: fakeOrcaHomes({ claude: [account, linked], codex: [] }) })
+      const inTerminal = { hostHints: { TERM_PROGRAM: 'Apple_Terminal' } }
+      port.observed(hook('session-start', { ...inTerminal, transcriptPath: join(linked, 'projects', '-work-api', 'sess-1.jsonl') }))
+      await machineList(port)
+      expect(host().voiceRefusal(ID)).toBe(CLAUDE_RESTART)
     })
 
     it('a scan reads Orca\'s homes again when the list is old, and waits for it', async () => {
@@ -2343,7 +2477,7 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
       logsDir: join(dataDir, 'logs'), cableDisabled: true, faults: new Set(['fleet']), log: () => {}, onExit: vi.fn(), orca, orcaReads: inertOrcaReads, codex,
     }), fakeCore({ dataDir }), DEVICES_FALLBACKS, DEVICES_REQUESTS)
     ports.devices!.observed(hook('session-start'))
-    expect(await machineList(ports.devices!)).toMatchObject({ view: 'machine', agents: [{ id: ID, host: 'orca', caps: 's' }] })
+    expect(await machineList(ports.devices!)).toMatchObject({ view: 'machine', agents: [{ id: ID, host: 'orca', caps: 'sv' }] })
     // The mod's poll too, past the guard's fallbacks: held until its client goes.
     const poll = ports.devices!.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
     ports.devices!.inboxGone('p1')
@@ -2448,7 +2582,7 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     expect(await host().activityText(ID)).toBe('npm test · answer in Orca')
     expect(await host().activitySnapshot(ID)).toEqual({ text: 'npm test · answer in Orca' })
     // Nothing to answer with.
-    expect(await machineList(port)).toMatchObject({ agents: [{ id: ID, caps: 's' }] })
+    expect(await machineList(port)).toMatchObject({ agents: [{ id: ID, caps: 'sv' }] })
     expect(core.agents.activityText).not.toHaveBeenCalled()
   })
 
@@ -2529,6 +2663,25 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     port.observed(asked())
     port.observed(hook('needs-input'))
     expect(calls('turnStarted')).toEqual([[ID, '', undefined], [ID, 'npm test · answer in Orca', undefined]])
+  })
+
+  // The devices never read the tool: a question form and a plan approval wait as any prompt (Part 6 of
+  // docs/plans/2026-11-26-needs-you-right-design.md), with the lines deviceClaude/asked.ts gives them.
+  it.each([
+    ['AskUserQuestion', 'Which database should the export use?'],
+    ['ExitPlanMode', 'Plan ready to approve'],
+  ])('%s waits as a card "<line> · answer in Orca", rung once through its Notification, closed at the Stop', async (tool, summary) => {
+    vi.useFakeTimers()
+    const { port } = start({ faults: ['fleet'] })
+    port.observed(hook('turn-start'))
+    port.observed(asked({ tool, summary }))
+    port.observed(hook('needs-input'))
+    expect(calls('question')).toEqual([[ID, expect.stringMatching(/^shown:/), shownAs(`${summary} · answer in Orca`)]])
+    expect(await host().activityText(ID)).toBe(`${summary} · answer in Orca`)
+    const [[, id]] = calls('question') as [[string, string]]
+    port.observed(hook('turn-stop'))
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+    expect(calls('questionClose')).toEqual([[ID, id]])
   })
 
   it('the session\'s next event clears the line; another session\'s does not', async () => {
@@ -3318,7 +3471,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     expect(core.questions.answer).not.toHaveBeenCalled()
     expect(core.questions.answerReviewed).not.toHaveBeenCalled()
     expect(calls('question')).toEqual([])
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 's' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
   })
 
   it('a core that goes ends its poll with {}', async () => {
@@ -3331,14 +3484,17 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     expect(await poll).toEqual({})
   })
 
-  it('a held poll takes the transcript for its idle agent, and the agent lists v', async () => {
+  it('a held poll takes the transcript for its idle agent, and the agent\'s voice is its mod\'s', async () => {
     vi.useFakeTimers()
     const { port } = startHere()
     port.observed(hook('session-start'))
     attach(port)
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 's' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
+    // No route yet. An Orca session with no terminal of its own is a chat, whose sentence comes first (orcaChat.ts).
+    expect(host().voiceRefusal(ID)).toBe('Type in Orca for chats.')
     const held = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
     expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
+    expect(host().voiceRefusal(ID)).toBeUndefined()
     // Held 25 s, then empty: the mod asks again at once.
     await vi.advanceTimersByTimeAsync(25_000)
     expect(await held).toEqual({})
@@ -3347,6 +3503,79 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     expect(await next).toEqual({ text: 'run the tests' })
     expect(said()).toEqual(['[device] voice · mod'])
     expect(orcaRuns).toEqual([])
+  })
+
+  // In Terminal, say: no route but its mod, and the dial would show only "See it in Terminal" for an agent with no v.
+  it('Claude Code outside Harness with no route lists v, and its refusal names the fix', async () => {
+    const settings = join(dirname(env.CLAUDE_PROJECTS_DIR), 'settings.json')
+    mkdirSync(dirname(settings), { recursive: true })
+    onTestFinished(() => rmSync(settings, { force: true }))
+    const { port } = startHere()
+    port.observed(hook('session-start', { hostHints: { TERM_PROGRAM: 'Apple_Terminal' } }))
+    attach(port)
+    expect((await listed())[0].caps).toContain('v')
+    expect(host().voiceRefusal(ID)).toBe(CLAUDE_PLUGIN_OFF)
+    writeFileSync(settings, '{"enabledPlugins":{"harness-device@openharness":true}}')
+    expect(host().voiceRefusal(ID)).toBe(CLAUDE_RESTART)
+  })
+
+  /** Claude Code's mod (plugins/harness-device/hooks/device.js) on the core's route: a {} held 1 s or more asks again at
+   *  once; a refusal, the route's 503, or a {} sooner asks again a minute later. What it submitted, in order. */
+  const fakeMod = (calls: ReturnType<typeof createDeviceHookCalls>, sessionId: string): string[] => {
+    const submitted: string[] = []
+    const client = new AbortController()
+    onTestFinished(() => client.abort())
+    void (async () => {
+      for (;;) {
+        const sentAt = Date.now()
+        const answer = await calls.onInbox({ sessionId }, client.signal)
+        if (client.signal.aborted) return
+        if (answer !== 'off' && answer !== 'invalid' && answer.text) submitted.push(answer.text)
+        else if (answer === 'off' || answer === 'invalid' || Date.now() - sentAt < 1_000) await new Promise((resolve) => setTimeout(resolve, 60_000))
+      }
+    })()
+    return submitted
+  }
+
+  // Diego, CLI 0.6.90: words said right after the dial was plugged in waited 5 s and were lost, twice. With no dial the
+  // core had refused the mod's poll, and the mod asked again only a minute later.
+  it('a mod that polled before the dial was plugged in takes the first words said once it is', async () => {
+    vi.useFakeTimers()
+    const { core, port } = startHere()
+    let watching = false
+    let n = 0
+    const calls = createDeviceHookCalls({ ready: () => watching, devices: () => port, newId: () => `p${++n}` })
+    // The core hears the devices say a dial watches (core/main.ts `dialWatching`).
+    vi.mocked(core.clients.dialWatching).mockImplementation((on) => {
+      const attached = on && !watching
+      watching = on
+      if (attached) calls.watching()
+    })
+    port.observed(hook('session-start'))
+    const submitted = fakeMod(calls, 'sess-1')
+    await vi.advanceTimersByTimeAsync(10_000)
+    attach(port)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
+    expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(submitted).toEqual(['run the tests'])
+    expect(said()).toEqual(['[device] voice · mod'])
+  })
+
+  it('words the mod does not ask for within 5 s tell the dial it is not listening yet', async () => {
+    vi.useFakeTimers()
+    const { port } = startHere()
+    port.observed(hook('session-start'))
+    attach(port)
+    // Its poll just closed, and the next does not come.
+    const closed = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+    port.inboxGone('p1')
+    expect(await closed).toEqual({})
+    const words = host().sendTurn(ID, 'run the tests')
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await words).toMatchObject({ ok: false, message: 'api is not listening yet. Try again in a moment.' })
+    expect(said()).toEqual(['[device] voice · no-answer'])
   })
 
   it('an agent with an Orca handle lists v and f; its transcript runs orca terminal send, its tap orca terminal switch', async () => {
@@ -3415,7 +3644,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const { port } = startHere({ orca: mac })
     port.observed(hook('session-start', { hostHints: { TERM_PROGRAM: 'WarpTerminal' } }))
     attach(port)
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
     expect(await host().openAgent(ID)).toBeUndefined()
     expect(orcaRuns).toEqual([['/usr/bin/open', ['-b', 'dev.warp.Warp-Stable'], 10_000]])
     expect(await host().openAgent(ID, 'question')).toBeUndefined()
@@ -3466,6 +3695,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const linux = fakeRaise()
       const { port } = startHere({ raise: linux.raise })
       port.observed(hook('session-start', { engine: 'codex', sessionId: 'cx-1', hostHints: { TERM_PROGRAM: 'WezTerm', WEZTERM_PANE: '3' } }))
+      // A Codex hook is placed once the served lookup says its caller is no server (observed.ts askServed).
+      await landed()
       attach(port)
       expect(await host().openAgent(CODEX)).toBeUndefined()
       expect(orcaRuns).toEqual([['/opt/orca/bin/orca', ['cli', '--no-auto-start', 'activate-pane', '--pane-id', '3'], 10_000]])
@@ -3478,9 +3709,9 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const { port } = startHere({ raise: linux.raise })
       port.observed(hook('session-start', { hostHints: { TERM_PROGRAM: 'ghostty' } }))
       attach(port)
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 's' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
       linux.found = true
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await host().openAgent(ID)).toBeUndefined()
       linux.answer = false
       expect(await host().openAgent(ID)).toEqual({ ok: false, error: 'Ghostty did not open it.' })
@@ -3528,7 +3759,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const { port } = startHere({ orca: win, windowsRaise: windows.raise })
       port.observed(hook('session-start', { hostHints: { TERM_PROGRAM: 'vscode', __CFBundleIdentifier: VSCODE_BUNDLE } }))
       attach(port)
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await host().openAgent(ID)).toBeUndefined()
       expect(windows.apps).toEqual([VSCODE_BUNDLE])
       expect(orcaRuns).toEqual([])
@@ -3561,7 +3792,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const { port } = startHere({ orca: { ...win, run }, windowsRaise: null, cursorExtension: cursor })
       port.observed(hook('session-start', { cwd: folder, hostHints: { __CFBundleIdentifier: CURSOR_BUNDLE } }))
       attach(port)
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await host().openAgent(ID)).toBeUndefined()
       expect(orcaRuns).toEqual([[cli, [folder], 10_000], [pty, ['raise', '--exe', 'Cursor.exe'], 10_000]])
       expect(raiseLines()).toEqual(['[device] raise · window · refused',
@@ -3577,7 +3808,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const { port } = startHere({ orca: win, windowsRaise: windows.raise })
       port.observed(hook('session-start', { hostHints: { __CFBundleIdentifier: CLAUDE_BUNDLE, CLAUDE_CODE_HOST_SESSION_ID: SESSION } }))
       attach(port)
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('claude')
       expect(await host().openAgent(ID)).toBeUndefined()
       expect(windows.links).toEqual([[`claude://code/continue?session=${SESSION}`, CLAUDE_BUNDLE]])
@@ -3616,7 +3847,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     } } })
     port.observed(hook('session-start', { hostHints: { __CFBundleIdentifier: 'com.anthropic.claudefordesktop', CLAUDE_CODE_HOST_SESSION_ID: SESSION } }))
     attach(port)
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
     expect(await host().openAgent(ID)).toBeUndefined()
     const link: [string, string[], number] = ['/usr/bin/open', ['-b', 'com.anthropic.claudefordesktop', `claude://code/continue?session=${SESSION}`], 10_000]
     expect(orcaRuns).toEqual([link, ['/usr/bin/open', ['-b', 'com.anthropic.claudefordesktop'], 10_000]])
@@ -3657,6 +3888,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
   it('the link and the app both fail: the dial is told so', async () => {
     const { port } = startHere({ orca: exiting(1, 1, 1) })
     port.observed(hook('session-start', inApp))
+    // A Codex hook is placed once the served lookup says its caller is no server (observed.ts askServed).
+    await landed()
     attach(port)
     expect(await host().openAgent(CX)).toEqual({ ok: false, error: 'ChatGPT did not open it.' })
     expect(orcaRuns).toEqual([threadLink, codexForward, codexForward])
@@ -3725,7 +3958,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     port.observed(hook('session-start', { hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux', __CFBundleIdentifier: 'dev.warp.Warp-Stable' } }))
     attach(port)
     await vi.waitFor(() => expect(said()).toEqual(['[device] tmux client · none']))
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
     expect(await host().openAgent(ID)).toBeUndefined()
     const asked: [string, string[], number] = ['tmux', ['display-message', '-p', '-t', '%3', '#{pane_pid}|#{session_name}|#{@harness_daemon}#{?#{m:/usr/bin/env HARNESS_DAEMON=*,#{pane_start_command}},#{=44:pane_start_command},#{?#{m:harness-*,#{session_name}},#{@harness_daemon},}}'], 10_000]
     const placesAsked: [string, string[], number] = ['tmux', ['list-clients', '-t', '%3', '-F', '#{client_activity}|#{client_pid}|#{client_tty}'], 10_000]
@@ -3764,8 +3997,9 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
   })
 
   // Diego's Mac (2026-11-19): Claude Code in a pane of the tmux server the daemon started, so no bundle id, attached from
-  // a Terminal tab. The lookup's own runs are this spec's; the walk is tmux.spec.ts's. On tmux's page (Diego, 2026-11-23).
-  it('an agent in the person\'s tmux is on tmux\'s page, not the page of the app that holds its client, and a rest selects its tab, then its pane', async () => {
+  // a Terminal tab. The lookup's own runs are this spec's; the walk is tmux.spec.ts's. On Terminal's page and tmux's
+  // (docs/plans/2026-11-26-dial-mux-host-pages-design.md §1).
+  it('an agent in the person\'s tmux is on the page of the app that holds its client and on tmux\'s, and a rest selects its tab, then its pane', async () => {
     const terminal = join(homedir(), 'Applications', 'Terminal.app')
     readers.processes.mockResolvedValue([
       ...IN_TMUX,
@@ -3783,7 +4017,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     await vi.waitFor(() => expect(said()).toEqual(['[device] tmux client · found']))
     const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps
     expect(apps).toContainEqual(expect.objectContaining({ id: 'tmux', count: 1 }))
-    expect(apps?.map(({ id }) => id)).not.toContain('terminal-app')
+    expect(apps).toContainEqual(expect.objectContaining({ id: 'terminal-app', count: 1 }))
     await vi.waitFor(() => expect(calls('start')).toHaveLength(1))
     const stream = listener.tabs()
     expect(listener.front('terminal-app')).toBeUndefined()
@@ -3825,7 +4059,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const scanLine = () => logs.filter((line) => line.startsWith('[observed] scan ·'))
     const selected: [string, string[], number] = ['tmux', ['select-window', '-t', '%3', ';', 'select-pane', '-t', '%3'], 10_000]
 
-    it.each([['launchd', 1], ['iTerm2', 4296]])('Diego\'s case: a tmux agent idle in an iTerm2 tab, found by the attach scan, is on tmux\'s page; a rest selects its tab, then its pane; a tap selects the pane, brings iTerm2 forward and raises the tab (server under %s)', async (_, ppid) => {
+    it.each([['launchd', 1], ['iTerm2', 4296]])('Diego\'s case: a tmux agent idle in an iTerm2 tab, found by the attach scan, is on iTerm2\'s page and tmux\'s; a rest selects its tab, then its pane; a tap selects the pane, brings iTerm2 forward and raises the tab (server under %s)', async (_, ppid) => {
       readers.processes.mockResolvedValue([...inTmux, ...clientInIterm('tmux', ppid)])
       found('sess-1', 4242)
       const listener = fakeListener()
@@ -3836,7 +4070,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(said()).toEqual(['[device] tmux client · found'])
       const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps
       expect(apps).toContainEqual(expect.objectContaining({ id: 'tmux', count: 1 }))
-      expect(apps?.map(({ id }) => id)).not.toContain('iterm')
+      expect(apps).toContainEqual(expect.objectContaining({ id: 'iterm', count: 1 }))
       await vi.waitFor(() => expect(calls('start')).toHaveLength(1))
       const stream = listener.tabs()
       expect(listener.front('iterm')).toBeUndefined()
@@ -3851,7 +4085,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(stream.lines.at(-1)).toStrictEqual({ app: 'iterm', tty: '/dev/ttys004', raise: true })
     })
 
-    it('a herdr agent idle in an iTerm2 tab, found by the attach scan, is on herdr\'s page with its tab', async () => {
+    it('a herdr agent idle in an iTerm2 tab, found by the attach scan, is on iTerm2\'s page and herdr\'s with its tab', async () => {
       readers.processes.mockResolvedValue([
         { pid: 4242, ppid: 4000, tty: 'ttys030', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys030', executable: 'zsh' },
         { pid: 3900, ppid: 1, executable: '/opt/homebrew/bin/herdr' }, ...clientInIterm('herdr', 1)])
@@ -3870,7 +4104,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(said()).toEqual(['[device] herdr client · found'])
       const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps
       expect(apps).toContainEqual(expect.objectContaining({ id: 'herdr', count: 1 }))
-      expect(apps?.map(({ id }) => id)).not.toContain('iterm')
+      expect(apps).toContainEqual(expect.objectContaining({ id: 'iterm', count: 1 }))
       await vi.waitFor(() => expect(calls('start')).toHaveLength(1))
       const stream = listener.tabs()
       expect(listener.front('iterm')).toBeUndefined()
@@ -3891,7 +4125,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       readers.apps.mockResolvedValueOnce(new Map([[5242, 'ghostty']]))
       found('sess-1', 4242)
       found('sess-2', 5242)
-      const tty = vi.fn(async (_pid: number) => 'ttys040')
+      const tty = vi.fn(async (_pid: number): Promise<TabTty> => ({ tty: 'ttys040' }))
       const { port } = startHere({ tty, orca: { ...mac, run: tmuxRun } })
       attach(port)
       await vi.waitFor(() => expect(scanLine()).toHaveLength(1))
@@ -4056,8 +4290,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         expect(await host().openAgent(ID)).toBeUndefined()
         expect(orcaRuns.slice(-2)).toEqual([focus('w1:p2'), ['/usr/bin/open', ['-b', 'com.googlecode.iterm2'], 10_000]])
         expect(stream.lines.at(-1)).toStrictEqual({ app: 'iterm', tty: '/dev/ttys004', raise: true })
-        // A placed pane takes no words: the dial's voice never reaches herdr's prompt.
-        expect((await listed())[0].caps).not.toContain('v')
+        // A placed pane takes no words: the dial's voice never reaches herdr's prompt, and its start is told how to reach it.
+        expect(host().voiceRefusal(ID)).toBe(CLAUDE_PLUGIN_OFF)
         expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false })
         expect(prompts).toEqual([])
       })
@@ -4070,14 +4304,14 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         await vi.waitFor(async () => expect((await listed()).map(({ id }) => id)).toHaveLength(2))
         const rows = await listed()
         expect(rows.map(({ id }) => id)).toContain(ID)
-        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['herdr 2'])
+        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['iterm 1', 'herdr 2'])
         expect(asked.sort()).toEqual(['w1:p1', 'w1:p2'])
         expect(listener.front('iterm')).toBeUndefined()
         host().swipeEnded(ID, 'rest')
         await swiped('ok')
         expect(stream.lines).toStrictEqual([{ app: 'iterm', tty: '/dev/ttys004' }])
         expect(orcaRuns.at(-1)).toEqual(focus('w1:p2'))
-        expect(rows.find(({ id }) => id === ID)!.caps).not.toContain('v')
+        expect(host().voiceRefusal(ID)).toBe(CLAUDE_PLUGIN_OFF)
         expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false })
         expect(prompts).toEqual([])
         subs[0].event('pane_closed', { pane_id: 'w1:p1' })
@@ -4088,7 +4322,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       it('with no session in herdr\'s row and its one pane\'s shell the agent\'s parent: one row, the scan\'s copy, herdr · 1', async () => {
         const { asked } = await scanned([['w1:p2']], herdrRun, true, new Map([['w1:p2', 4000]]))
         await vi.waitFor(async () => expect((await listed()).map(({ id }) => id)).toEqual([ID]))
-        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['herdr 1'])
+        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['iterm 1', 'herdr 1'])
         // Each pane is asked once: the changes since asked again for none.
         expect(asked).toEqual(['w1:p2'])
       })
@@ -4098,7 +4332,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         const { asked, subs } = await scanned([['w1:p2']])
         await vi.waitFor(() => expect(said()).toContain('[device] herdr shell · not read · rejected'))
         expect((await listed()).map(({ id }) => id)).toHaveLength(2)
-        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['herdr 2'])
+        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['iterm 1', 'herdr 2'])
         subs[0].event('pane.agent_status_changed', { pane_id: 'w1:p2', agent_status: 'working', agent: 'claude' })
         await host().openAgent(ID)
         expect(asked).toEqual(['w1:p2'])
@@ -4111,7 +4345,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         const shells = new Map([['w1:p2', 5000]])
         const { asked, subs, port } = await scanned([['w1:p2']], herdrRun, true, shells)
         expect(asked).toEqual(['w1:p2'])
-        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['herdr 2'])
+        expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['iterm 1', 'herdr 2'])
         seen.host.watching!(false)
         shells.set('w1:p2', 4000)
         attach(port)
@@ -4226,8 +4460,9 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const hooked = (sessionId: string, callerPid: number, hostHints: Record<string, string>): ObservedHookEvent =>
         ({ engine: 'claude', sessionId, event: 'session-start', cwd: '/work/api', callerPid, transcriptPath: `/t/${sessionId}.jsonl`, hostHints })
 
-      // Diego, 2026-11-23: each multiplexer has its own page, counting its agents across every terminal app.
-      it.each([['hooked', 'iTerm2'], ['hooked', 'launchd'], ['found by the scan', 'iTerm2'], ['found by the scan', 'launchd']])('the exact case: a plain tab, tmux and two herdr panes in iTerm2 are iTerm2 1, tmux 1, herdr 2, each reached at its own tab and pane (%s, the server under %s)', async (how, parent) => {
+      // Diego, 2026-11-26: each multiplexer has its own page, counting its agents across every terminal app, and each
+      // terminal app's page holds the agents whose client it holds.
+      it.each([['hooked', 'iTerm2'], ['hooked', 'launchd'], ['found by the scan', 'iTerm2'], ['found by the scan', 'launchd']])('the exact case: a plain tab, tmux and two herdr panes in iTerm2 are iTerm2 4, tmux 1, herdr 2, each reached at its own tab and pane (%s, the server under %s)', async (how, parent) => {
         readers.processes.mockResolvedValue(table(parent === 'launchd' ? 1 : 4296))
         // The plain tab's own walk (scannedApp.spec.ts holds the server's row).
         const own = readers.apps.getMockImplementation()!
@@ -4235,7 +4470,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         onTestFinished(() => { readers.apps.mockImplementation(own) })
         const herdr = herdrRows([['w1:p1', 'sess-3'], ['w1:p2', 'sess-4']])
         const listener = fakeListener()
-        const { port } = startHere({ listen: listener.listen, herdr: herdr.client, tty: async (pid) => pid === 4101 ? '/dev/ttys001' : undefined,
+        const { port } = startHere({ listen: listener.listen, herdr: herdr.client, tty: async (pid) => pid === 4101 ? { tty: '/dev/ttys001' } : undefined,
           orca: { ...mac, onPath: (name: string) => `/opt/${name}/bin/${name}`, run } })
         if (how === 'hooked') {
           port.observed(hooked('sess-p', 4101, { TERM_PROGRAM: 'iTerm.app' }))
@@ -4256,7 +4491,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         const ids = [PLAIN, ID, P1, P2]
         await vi.waitFor(async () => expect((await listed()).map(({ id }) => id).sort()).toEqual([...ids].sort()))
         const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps ?? []
-        expect(apps.filter(({ count }) => count > 0).map(({ id, count }) => `${id} ${count}`).sort()).toEqual(['herdr 2', 'iterm 1', 'tmux 1'])
+        expect(apps.filter(({ count }) => count > 0).map(({ id, count }) => `${id} ${count}`).sort()).toEqual(['herdr 2', 'iterm 4', 'tmux 1'])
         const stream = listener.tabs()
         expect(listener.front('iterm')).toBeUndefined()
         const reached: Array<[unknown, unknown]> = []
@@ -4386,8 +4621,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       readers.bundleId.mockImplementation(async (bundle) => bundle === terminal ? 'com.apple.Terminal' : undefined)
     })
 
-    // On herdr's page (Diego, 2026-11-23).
-    it('an agent in the person\'s herdr is on herdr\'s page, not the page of the app that holds its client, and a rest selects its tab, then its herdr pane', async () => {
+    // On Terminal's page and herdr's (Diego, 2026-11-26).
+    it('an agent in the person\'s herdr is on the page of the app that holds its client and on herdr\'s, and a rest selects its tab, then its herdr pane', async () => {
       const listener = fakeListener()
       const { port } = startHere({ listen: listener.listen, now: still, orca: onMac })
       port.observed(hook('session-start', { hostHints: { HERDR_PANE_ID: 'w1:p2' } }))
@@ -4395,7 +4630,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       await vi.waitFor(() => expect(said()).toContain('[device] herdr client · found'))
       const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps
       expect(apps).toContainEqual(expect.objectContaining({ id: 'herdr', count: 1 }))
-      expect(apps?.map(({ id }) => id)).not.toContain('terminal-app')
+      expect(apps).toContainEqual(expect.objectContaining({ id: 'terminal-app', count: 1 }))
       await vi.waitFor(() => expect(calls('start')).toHaveLength(1))
       const stream = listener.tabs()
       expect(listener.front('terminal-app')).toBeUndefined()
@@ -4410,6 +4645,37 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       host().swipeEnded(ID, 'rest')
       await vi.waitFor(() => expect(said().filter((line) => line.startsWith('[device] swipe ·'))).toHaveLength(2))
       expect(orcaRuns.slice(runs)).toEqual([])
+    })
+
+    // herdr's page has no app of its own: a rest there with Terminal behind brings Terminal on the agent's tab and pane, and
+    // Terminal's settle is the dial's, so the page holds (docs/plans/2026-11-26-dial-mux-host-pages-design.md §4, §6).
+    it('a rest on herdr\'s page with Ghostty in front brings Terminal on its tab and herdr pane, logs swipe · opened, and Terminal\'s settle keeps herdr\'s page', async () => {
+      vi.useFakeTimers()
+      const listener = fakeListener()
+      const { port } = startHere({ listen: listener.listen, now: still, orca: onMac })
+      port.observed(hook('session-start', { hostHints: { HERDR_PANE_ID: 'w1:p2' } }))
+      // Ghostty's two agents, in front: the pick of herdr's page switches to it, and Terminal is behind.
+      for (const [sessionId, callerPid] of [['g-1', 5001], ['g-2', 5002]] as const) {
+        port.observed(hook('session-start', { sessionId, callerPid, hostHints: { TERM_PROGRAM: 'ghostty' } }))
+      }
+      attach(port)
+      await vi.waitFor(() => expect(said()).toContain('[device] herdr client · found'))
+      await vi.waitFor(() => expect(calls('start')).toHaveLength(1))
+      const stream = listener.tabs()
+      expect(listener.front('ghostty')).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+      expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('ghostty')
+      expect(host().pickApp('herdr')).toBe('switched')
+      expect(host().swipeSwitches(ID, { apps: true })).toBe(true)
+      const runs = orcaRuns.length
+      host().swipeEnded(ID, 'rest', { apps: true })
+      await swiped('opened')
+      expect(orcaRuns.slice(runs)).toEqual([focused, ['/usr/bin/open', ['-b', 'com.apple.Terminal'], 10_000]])
+      expect(stream.lines).toStrictEqual([{ app: 'terminal-app', tty: '/dev/ttys004', raise: true }])
+      expect(listener.front('terminal-app')).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+      expect(said()).toContain('[device] app filter: front · dial')
+      expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('herdr')
     })
 
     it('a tap on it focuses its herdr pane, brings Terminal forward, then raises its tab', async () => {
@@ -4435,7 +4701,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       attach(port)
       await vi.waitFor(() => expect(said()).toEqual(['[device] herdr client · found']))
       expect(orcaRuns.filter(([file]) => file === 'tmux')).toEqual([])
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect((await host().listAgentSnapshot({ apps: true })).apps?.apps).toContainEqual(expect.objectContaining({ id: 'herdr', count: 1 }))
       port.observed(hook('session-start', { sessionId: 'sess-2', callerPid: 5242, hostHints: { HERDR_PANE_ID: 'w1:p2', TMUX_PANE: '%3' } }))
       // No herdr made its terminal: the herdr pane its hints name only holds it, said once.
@@ -4444,9 +4710,9 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         .toEqual(['[device] herdr client · found', '[device] herdr client · outside', '[device] tmux client · found']))
       expect(said().filter((line) => line === held)).toEqual([held])
       expect(orcaRuns.filter(([file]) => file === 'tmux').map(([, args]) => args[0])).toEqual(['display-message', 'list-clients'])
-      // Each on the page of the multiplexer whose pane it runs in, its client's Terminal tab holding neither.
+      // Each on the page of the multiplexer whose pane it runs in, and on Terminal's, which holds both clients.
       await vi.waitFor(async () => expect((await host().listAgentSnapshot({ apps: true })).apps?.apps
-        ?.map(({ id, count }) => `${id} ${count}`).sort()).toEqual(['herdr 1', 'tmux 1']))
+        ?.map(({ id, count }) => `${id} ${count}`).sort()).toEqual(['herdr 1', 'terminal-app 2', 'tmux 1']))
     })
   })
 
@@ -4526,7 +4792,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       port.observed(hook('session-start', { hostHints: { ...ZELLIJ, TERM_PROGRAM: 'ghostty' } }))
       attach(port)
       await settled()
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false })
       expect(orcaRuns).toEqual([])
       noOther()
@@ -4616,7 +4882,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const { port } = startHere({ raise: linux.raise })
       port.observed(hook('session-start', { hostHints: KITTY }))
       attach(port)
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false })
       expect(await host().openAgent(ID)).toBeUndefined()
       expect(orcaRuns).toEqual([kittyAsked('unix:@kitty-1', 'focus-window', '--match', 'id:5')])
@@ -4725,7 +4991,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const { port } = startHere({ orca: mac })
       port.observed(hook('session-start', { hostHints: { KITTY_WINDOW_ID: '5', __CFBundleIdentifier: 'net.kovidgoyal.kitty' } }))
       attach(port)
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await host().openAgent(ID)).toBeUndefined()
       expect(await host().openAgent(ID)).toBeUndefined()
       expect(orcaRuns).toEqual([['/usr/bin/open', ['-b', 'net.kovidgoyal.kitty'], 10_000], ['/usr/bin/open', ['-b', 'net.kovidgoyal.kitty'], 10_000]])
@@ -4942,7 +5208,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     await vi.waitFor(() => expect(host().swipeSwitches(ID)).toBe(true))
     host().swipeEnded(ID, 'rest')
     await swiped('ok')
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
     expect(await host().openAgent(ID)).toBeUndefined()
     // The scheme's app is read once, at the first look.
     expect(orcaRuns).toEqual([xdgMime('claude'), xdgOpen(claudeLink), xdgOpen(claudeLink)])
@@ -4956,7 +5222,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     host().swipeEnded(ID, 'rest')
     await swiped('failed')
     // No f: the dial asks for no tap.
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 's' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
     expect(orcaRuns).toEqual([xdgMime('claude')])
     expect(logs.filter((line) => [SESSION, 'sess-1', ID, claudeLink].some((secret) => line.includes(secret)))).toEqual([])
   })
@@ -5122,7 +5388,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     await vi.waitFor(() => expect(host().swipeSwitches(V1)).toBe(true))
     host().swipeEnded(V1, 'rest')
     await swiped('ok')
-    expect(await listed()).toEqual([{ id: V1, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: V1, name: 'api', caps: 'svf' }])
     expect(await host().openAgent(V1)).toBeUndefined()
     expect(orcaRuns).toEqual([xdgMime('vscode'), xdgOpen(vscodeLink(UUID)), xdgOpen(vscodeLink(UUID))])
     expect(logs.filter((line) => [UUID, V1, vscodeLink(UUID)].some((secret) => line.includes(secret)))).toEqual([])
@@ -5135,7 +5401,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     host().swipeEnded(V1, 'rest')
     await swiped('failed')
     // No f: the dial asks for no tap.
-    expect(await listed()).toEqual([{ id: V1, name: 'api', caps: 's' }])
+    expect(await listed()).toEqual([{ id: V1, name: 'api', caps: 'sv' }])
     expect(orcaRuns).toEqual([xdgMime('vscode')])
     expect(logs.filter((line) => [UUID, V1, vscodeLink(UUID)].some((secret) => line.includes(secret)))).toEqual([])
   })
@@ -5190,10 +5456,10 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
 
   it('an agent in VS Code\'s terminal gets its terminal once its window reports the shell, and the dials are told to look', async () => {
     const { reported } = await inVscodeTerminal()
-    expect(await caps()).toEqual([{ id: ID, caps: 's' }])
+    expect(await caps()).toEqual([{ id: ID, caps: 'sv' }])
     await reported()
     expect(processTable.reads).toBe(1)
-    expect(await caps()).toEqual([{ id: ID, caps: 'sf' }])
+    expect(await caps()).toEqual([{ id: ID, caps: 'svf' }])
   })
 
   it('a tap writes the show to its window, asking it to raise that window, then brings VS Code forward', async () => {
@@ -5284,6 +5550,399 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       expect(window.lines).toEqual([{ show: CLIENT_SHELL, raise: true }, { show: CLIENT_SHELL }])
       expect(orcaRuns.at(-1)).toEqual(selected)
     })
+
+    // Focusing the terminal that holds a tmux client moves the dial to the agent at the pane that client shows, on the
+    // editor's page (docs/plans/2026-11-26-dial-mux-host-pages-design.md §7, Diego's point 1; dial eval V16).
+    describe('focusing the terminal that holds its client', () => {
+      /** A terminal of the window with no agent and no client: the window's first state is on it. */
+      const PLAIN = 4400
+      /** The shell of the terminal holding the client (4310) of tmux's second session. */
+      const SHELL_2 = 4309
+      /** The shell of the terminal sess-a runs in, with no multiplexer. */
+      const OWN = 4410
+      const B = observedAgentId('claude', 'sess-2')
+      const C = observedAgentId('claude', 'sess-3')
+      const A = observedAgentId('claude', 'sess-a')
+      /** tmux's clients as a focus read lists them, `tty|pane` a line: client 4300 on session `work`'s pane %3, 4310 on
+       *  session `other`'s %5, and the read's exit code. While `held`, each such read waits until the spec lands it. */
+      const tmuxSays = { clients: '', code: 0, held: false, land: [] as Array<() => void> }
+      beforeEach(() => { Object.assign(tmuxSays, { clients: '/dev/ttys004|%3\n/dev/ttys005|%5\n', code: 0, held: false, land: [] }) })
+      let clock = 0
+      /** Lets what a landing sets off run. */
+      const settled = () => new Promise((resolve) => setImmediate(resolve))
+      const land = async () => {
+        for (const landing of tmuxSays.land.splice(0)) landing()
+        await settled()
+      }
+      /** The focus reads of tmux's clients: not a client lookup's `list-clients -t`. */
+      const clientReads = () => orcaRuns.filter(([, args]) => args[0] === 'list-clients' && args[1] === '-F')
+      const follows = (cause: string) => calls('followLocal').filter(([, why]) => why === cause)
+      const editorLines = () => logs.filter((line) => line.startsWith('[device] vscode ·'))
+      const shown = async () => (await host().listAgentSnapshot({ apps: true })).apps?.shown
+      /**
+       * On macOS, sess-1 in pane %3 and sess-2 in %4 of the person's tmux session `work`, whose one client (4300) is in
+       * CLIENT_SHELL's terminal, and sess-3 in %5 of session `other`, whose one client (4310) is in SHELL_2's: both
+       * terminals and PLAIN's in one window of the editor at [app], whose bundle id is [bundle], every chain read, a dial
+       * attached, no app settled in front and the devices' clock at 0; with [hooked] 2, sess-3 is never hooked, so VS
+       * Code's one client showing an agent's session is 4300; with [own], sess-a runs in OWN's terminal of that window,
+       * in no multiplexer. `focus` is the person focusing a terminal; `settle` keeps an app in front for the settle;
+       * `next` lets FOCUS_POLL_MS pass. The timers are held; `setImmediate` is left to let a read land.
+       */
+      const clientsIn = async (app = code, bundle = VSCODE, hooked = 3, own = false) => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+        clock = 0
+        const rows: ProcessRow[] = [
+          ...[0, 1, 2].flatMap((n) => [{ pid: 4242 + n, ppid: 4000 + n, tty: `ttys03${n}`, executable: 'claude' },
+            { pid: 4000 + n, ppid: 3900, tty: `ttys03${n}`, executable: 'zsh' }]),
+          { pid: 3900, ppid: 1, executable: 'tmux' },
+          { pid: 4300, ppid: CLIENT_SHELL, executable: 'tmux' }, { pid: CLIENT_SHELL, ppid: 4298, executable: 'zsh' },
+          { pid: 4310, ppid: SHELL_2, executable: 'tmux' }, { pid: SHELL_2, ppid: 4298, executable: 'zsh' },
+          ...own ? [{ pid: 4250, ppid: OWN, tty: 'ttys040', executable: 'claude' }, { pid: OWN, ppid: 4298, tty: 'ttys040', executable: 'zsh' }] : [],
+          { pid: 4298, ppid: 1, executable: join(app, 'Contents', 'MacOS', 'Electron') },
+        ]
+        readers.processes.mockResolvedValue(rows)
+        processTable.rows = rows
+        readers.bundleId.mockImplementation(async (at) => at === app ? bundle : undefined)
+        const run = async (file: string, args: string[], timeoutMs: number) => {
+          orcaRuns.push([file, args, timeoutMs])
+          const other = args.includes('%5')
+          if (args[0] === 'display-message') return { code: 0, stdout: other ? '4002|other|\n' : args.includes('%4') ? '4001|work|\n' : '4000|work|\n' }
+          if (args[0] === 'list-clients' && args[1] === '-t') return { code: 0, stdout: other ? '1794700050|4310|/dev/ttys005\n' : '1794700050|4300|/dev/ttys004\n' }
+          if (args[0] === 'list-clients' && tmuxSays.held) await new Promise<void>((resolve) => { tmuxSays.land.push(resolve) })
+          return args[0] === 'list-clients' ? { code: tmuxSays.code, stdout: tmuxSays.clients } : { code: 0, stdout: '' }
+        }
+        const listener = fakeListener()
+        const { port } = startHere({ listen: listener.listen, now: () => clock, tty: async () => undefined, orca: { ...mac, run } })
+        for (const n of [1, 2, 3].slice(0, hooked)) {
+          port.observed(hook('session-start', { sessionId: `sess-${n}`, callerPid: 4241 + n, transcriptPath: `/t/sess-${n}.jsonl`,
+            hostHints: { TMUX_PANE: `%${n + 2}`, TERM_PROGRAM: 'tmux' } }))
+        }
+        if (own) {
+          port.observed(hook('session-start', { sessionId: 'sess-a', callerPid: 4250, transcriptPath: '/t/sess-a.jsonl',
+            hostHints: { TERM_PROGRAM: 'vscode', __CFBundleIdentifier: bundle } }))
+        }
+        attach(port)
+        await vi.waitFor(() => expect(said().filter((line) => line === '[device] tmux client · found')).toHaveLength(hooked))
+        await vi.waitFor(() => expect(calls('start')).toHaveLength(1))
+        const window = listener.vscode(WINDOW_ID)
+        const looks = calls('syncAgents').length
+        const shells = [PLAIN, CLIENT_SHELL, SHELL_2, ...own ? [OWN] : []]
+        expect(listener.vscodeState(WINDOW_ID, shells)).toBeUndefined()
+        await vi.waitFor(() => expect(calls('syncAgents').length).toBeGreaterThan(looks))
+        const focus = async (shell: number) => {
+          expect(listener.vscodeState(WINDOW_ID, shells, shell)).toBeUndefined()
+          await settled()
+        }
+        const settle = async (front: string) => {
+          expect(listener.front(front)).toBeUndefined()
+          await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+          await settled()
+        }
+        const next = async () => {
+          await vi.advanceTimersByTimeAsync(FOCUS_POLL_MS)
+          await settled()
+        }
+        return { listener, window, focus, settle, next }
+      }
+
+      it.each([
+        ['VS Code', code, VSCODE, 'vscode'],
+        ['Cursor', join(homedir(), 'Applications', 'Cursor.app'), CURSOR, 'cursor'],
+      ])('focusing the %s terminal that holds a tmux client moves the dial to the agent at that client\'s pane, on its page', async (_, app, bundle, page) => {
+        tmuxSays.clients = '/dev/ttys004|%4\n/dev/ttys005|%5\n'
+        const { settle, focus } = await clientsIn(app, bundle)
+        await settle(page)
+        dialFollows()
+        const reads = clientReads().length
+        await focus(CLIENT_SHELL)
+        // Of the two agents whose client it is, the one at the pane it shows, by one read of tmux's clients.
+        expect(follows('vscode')).toEqual([[B, 'vscode']])
+        expect(clientReads()).toHaveLength(reads + 1)
+        await vi.waitFor(() => expect(editorLines()).toEqual(['[device] vscode · moved']))
+        expect(await shown()).toBe(page)
+      })
+
+      it('two tmux clients in two terminals: focusing the other moves the dial to its agent', async () => {
+        const { settle, focus } = await clientsIn()
+        await settle('vscode')
+        await focus(CLIENT_SHELL)
+        await focus(SHELL_2)
+        expect(follows('vscode')).toEqual([[ID, 'vscode'], [C, 'vscode']])
+        // A terminal no client is in moves nothing.
+        await focus(PLAIN)
+        expect(follows('vscode')).toHaveLength(2)
+      })
+
+      it('with VS Code settled in front, tmux\'s pane poll reads the client of the terminal focused last: a pane switch inside it moves the dial', async () => {
+        const { settle, focus, next } = await clientsIn()
+        await settle('vscode')
+        // tmux lists two clients of VS Code showing agents' sessions, and no terminal of them is focused: which the person
+        // looks at is not known.
+        tmuxSays.clients = '/dev/ttys004|%4\n/dev/ttys005|%5\n'
+        await next()
+        expect(follows('pane')).toEqual([])
+        tmuxSays.clients = '/dev/ttys004|%3\n/dev/ttys005|%5\n'
+        await focus(CLIENT_SHELL)
+        expect(follows('vscode')).toEqual([[ID, 'vscode']])
+        // The focus was followed: the poll's read of the same pane moves nothing.
+        await next()
+        expect(follows('pane')).toEqual([])
+        // The person switches to %4 inside that client.
+        tmuxSays.clients = '/dev/ttys004|%4\n/dev/ttys005|%5\n'
+        await next()
+        expect(follows('pane')).toEqual([[B, 'pane']])
+      })
+
+      it('a hand turn after a terminal\'s focus is not undone by the poll\'s next read: one focus, one move', async () => {
+        const { settle, focus, next } = await clientsIn()
+        await settle('vscode')
+        dialFollows()
+        await focus(CLIENT_SHELL)
+        expect(follows('vscode')).toEqual([[ID, 'vscode']])
+        await vi.waitFor(() => expect(editorLines()).toEqual(['[device] vscode · moved']))
+        turnTo(C)
+        await next()
+        expect(follows('pane')).toEqual([])
+        expect(logs.filter((line) => line.endsWith(' · moved'))).toEqual(['[device] vscode · moved'])
+      })
+
+      // §7 only adds to the poll: without Harness's extension, or before any terminal is focused, VS Code's one client is
+      // the one the person looks at, as before it.
+      it('with no terminal focus told, the one tmux client in VS Code is still followed by the poll', async () => {
+        const { settle, next } = await clientsIn(code, VSCODE, 2)
+        await settle('vscode')
+        expect(follows('pane')).toEqual([[ID, 'pane']])
+        // The person switches to %4 inside that client.
+        tmuxSays.clients = '/dev/ttys004|%4\n/dev/ttys005|%5\n'
+        await next()
+        expect(follows('pane')).toEqual([[ID, 'pane'], [B, 'pane']])
+      })
+
+      // As before §7: in an editor that told no terminal, the clients tmux lists decide, one read a poll.
+      it('with no terminal focus told, of two agents\' clients in VS Code the one tmux still lists is followed by the poll', async () => {
+        tmuxSays.clients = '/dev/ttys004|%3\n'
+        const { settle } = await clientsIn()
+        await settle('vscode')
+        expect(follows('pane')).toEqual([[ID, 'pane']])
+      })
+
+      // A terminal with no client told is told all the same: the person looks at it, not at VS Code's one tmux client.
+      it('an agent\'s own terminal focused: tmux\'s pane poll follows none of VS Code\'s clients', async () => {
+        const { settle, focus, next } = await clientsIn(code, VSCODE, 2, true)
+        await settle('vscode')
+        expect(follows('pane')).toEqual([[ID, 'pane']])
+        await focus(OWN)
+        expect(follows('vscode')).toEqual([[A, 'vscode']])
+        // The client in the other terminal switches to %4.
+        tmuxSays.clients = '/dev/ttys004|%4\n/dev/ttys005|%5\n'
+        await next()
+        expect(follows('pane')).toEqual([[ID, 'pane']])
+      })
+
+      it('the client focused as VS Code comes forward is followed at its settle and kept through it; another app\'s settle drops it', async () => {
+        const { listener, settle, focus, next } = await clientsIn()
+        expect(listener.front('vscode')).toBeUndefined()
+        await focus(CLIENT_SHELL)
+        expect(follows('vscode')).toEqual([])
+        await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+        await settled()
+        expect(follows('vscode')).toEqual([[ID, 'vscode']])
+        // The poll's first read, as VS Code settled, is of that client.
+        expect(follows('pane')).toEqual([[ID, 'pane']])
+        await settle('ghostty')
+        await settle('vscode')
+        // Dropped: tmux lists two clients of VS Code, and no terminal of them is focused since.
+        tmuxSays.clients = '/dev/ttys004|%4\n/dev/ttys005|%5\n'
+        await next()
+        expect(follows('pane')).toHaveLength(1)
+      })
+
+      it('the dial\'s own show of a client\'s terminal is its echo for 2 s: that terminal\'s focus moves nothing', async () => {
+        const { settle, focus, window } = await clientsIn()
+        await settle('vscode')
+        expect(host().swipeSwitches(C)).toBe(true)
+        host().swipeEnded(C, 'rest')
+        await swiped('ok')
+        expect(window.lines).toEqual([{ show: SHELL_2 }])
+        clock = 1_999
+        await focus(SHELL_2)
+        expect(follows('vscode')).toEqual([])
+        expect(editorLines()).toEqual(['[device] vscode · skipped · echo'])
+        // The person's own focus after it moves the dial.
+        await focus(CLIENT_SHELL)
+        expect(follows('vscode')).toEqual([[ID, 'vscode']])
+      })
+
+      it('a focus elsewhere while a client\'s pane is read wins', async () => {
+        const { settle, focus } = await clientsIn()
+        await settle('vscode')
+        tmuxSays.held = true
+        const reads = clientReads().length
+        await focus(CLIENT_SHELL)
+        await focus(SHELL_2)
+        expect(clientReads()).toHaveLength(reads + 2)
+        await land()
+        expect(follows('vscode')).toEqual([[C, 'vscode']])
+      })
+
+      it('a move of the dial while a client\'s pane is read sets that focus aside', async () => {
+        const { settle, focus } = await clientsIn()
+        await settle('vscode')
+        tmuxSays.held = true
+        await focus(CLIENT_SHELL)
+        turnTo(C)
+        await land()
+        expect(follows('vscode')).toEqual([])
+        expect(editorLines()).toEqual(['[device] vscode · skipped · echo'])
+      })
+
+      it('a focus whose read of tmux\'s clients fails moves nothing, and says so in fixed words', async () => {
+        const { settle, focus } = await clientsIn()
+        await settle('vscode')
+        tmuxSays.code = 1
+        await focus(CLIENT_SHELL)
+        expect(follows('vscode')).toEqual([])
+        expect(editorLines()).toEqual(['[device] vscode · skipped · not read'])
+      })
+
+      it('with no dial linked, a focus reads tmux nothing and moves nothing; its client is kept all the same', async () => {
+        const { settle, focus, next } = await clientsIn()
+        await settle('vscode')
+        const cable = seen.cable as unknown as { connected: boolean }
+        cable.connected = false
+        const reads = clientReads().length
+        await focus(CLIENT_SHELL)
+        expect(clientReads()).toHaveLength(reads)
+        expect(follows('vscode')).toEqual([])
+        // Linked again, the poll reads that client.
+        cable.connected = true
+        await next()
+        expect(follows('pane')).toEqual([[ID, 'pane']])
+      })
+    })
+  })
+
+  // herdr's client in a VS Code terminal: focusing that terminal moves the dial to the agent at the pane herdr said took
+  // its focus last (docs/plans/2026-11-26-dial-mux-host-pages-design.md §7).
+  describe('an agent in the person\'s herdr whose client is in a VS Code terminal', () => {
+    const code = join(homedir(), 'Applications', 'Visual Studio Code.app')
+    const CLIENT_SHELL = 4299
+    /** A terminal of the window with no agent and no client: the window's first state is on it. */
+    const PLAIN = 4400
+    const B = observedAgentId('claude', 'sess-2')
+    /** sess-1 in herdr pane w1:p1's shell (4000) and sess-2 in w1:p2's (4001), on terminals herdr's server (3900) made,
+     *  and herdr's one client (4300) in a VS Code terminal, under the home the devices read apps in. */
+    const ROWS: ProcessRow[] = [
+      { pid: 4242, ppid: 4000, tty: 'ttys030', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys030', executable: 'zsh' },
+      { pid: 4243, ppid: 4001, tty: 'ttys031', executable: 'claude' }, { pid: 4001, ppid: 3900, tty: 'ttys031', executable: 'zsh' },
+      { pid: 3900, ppid: 1, executable: '/opt/homebrew/bin/herdr' },
+      { pid: 4300, ppid: CLIENT_SHELL, executable: 'herdr' }, { pid: CLIENT_SHELL, ppid: 4298, executable: 'zsh' },
+      { pid: 4298, ppid: 1, executable: join(code, 'Contents', 'MacOS', 'Electron') },
+    ]
+    /** The server's client socket, and the client connected to it, as lsof gives them. */
+    const SOCKETS = 'p3900\nf5\nd0x1111\nn/Users/u/.config/herdr/herdr-client.sock\np4300\nf3\nd0x2222\nn->0x1111\n'
+    /** The shell of the terminal holding a second herdr server's client (4310). */
+    const SHELL_2 = 4309
+    /** ROWS and sess-3 in pane w1:p3 of a second herdr server (3910), whose ids repeat the default server's, with that
+     *  server's one client (4310) in SHELL_2's terminal; herdr's source lists the default server's agents alone. */
+    const OTHER_SERVER: ProcessRow[] = [...ROWS,
+      { pid: 4244, ppid: 4002, tty: 'ttys032', executable: 'claude' }, { pid: 4002, ppid: 3910, tty: 'ttys032', executable: 'zsh' },
+      { pid: 3910, ppid: 1, executable: '/opt/homebrew/bin/herdr' },
+      { pid: 4310, ppid: SHELL_2, executable: 'herdr' }, { pid: SHELL_2, ppid: 4298, executable: 'zsh' },
+    ]
+    const OTHER_SOCKETS = `${SOCKETS}p3910\nf5\nd0x3333\nn/Users/u/.config/herdr/other/herdr-client.sock\np4310\nf3\nd0x4444\nn->0x3333\n`
+    const settled = () => new Promise((resolve) => setImmediate(resolve))
+    const follows = () => calls('followLocal').filter(([, why]) => why === 'vscode')
+    const editorLines = () => logs.filter((line) => line.startsWith('[device] vscode ·'))
+    /** On macOS, ROWS' agents, each one's client lookup landed, a herdr listing both, a dial attached with herdr's focus
+     *  subscription live, the window's chains read, and no app settled in front; with [other], OTHER_SERVER's sess-3 too.
+     *  `herdrFocus` is herdr telling a pane took its focus; `focus` the person focusing a terminal; `settle` as
+     *  clientsIn's. */
+    const herdrIn = async (other = false) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+      const rows = other ? OTHER_SERVER : ROWS
+      readers.processes.mockResolvedValue(rows)
+      processTable.rows = rows
+      readers.bundleId.mockImplementation(async (at) => at === code ? VSCODE : undefined)
+      const subs: Array<{ entries: readonly HerdrEntry[]; to: HerdrSubscriber }> = []
+      let list: Promise<HerdrAnswer> | undefined
+      const agents = ['w1:p1', 'w1:p2'].map((pane) => ({ pane_id: pane, agent: 'claude', agent_status: 'idle', cwd: '/work/api' }))
+      const client: HerdrClient = {
+        request: () => (list = Promise.resolve<HerdrAnswer>({ ok: true, result: { type: 'agent_list', agents } })),
+        subscribe: (entries, to) => { subs.push({ entries, to }); return { close: () => {} } },
+        prompt: async () => ({ outcome: 'sent' }),
+        socketStamp: () => '1:1',
+        binary: () => undefined,
+      }
+      const run = async (file: string, args: string[], timeoutMs: number) => {
+        orcaRuns.push([file, args, timeoutMs])
+        return { code: 0, stdout: file === '/usr/sbin/lsof' ? (other ? OTHER_SOCKETS : SOCKETS) : file === '/bin/ps' ? '4300 ttys004\n4310 ttys005\n' : '' }
+      }
+      const listener = fakeListener()
+      const { port } = startHere({ listen: listener.listen, now: still, tty: async () => undefined, herdr: client,
+        orca: { ...mac, run, onPath: (name: string) => (name === 'herdr-app' ? null : `/opt/${name}/bin/${name}`) } })
+      const hooked = other ? [1, 2, 3] : [1, 2]
+      for (const n of hooked) {
+        port.observed(hook('session-start', { sessionId: `sess-${n}`, callerPid: 4241 + n, transcriptPath: `/t/sess-${n}.jsonl`,
+          hostHints: { HERDR_PANE_ID: `w1:p${n}` } }))
+      }
+      await vi.waitFor(() => expect(said().filter((line) => line === '[device] herdr client · found')).toHaveLength(hooked.length))
+      await settled()
+      attach(port)
+      await vi.waitFor(() => expect(calls('start')).toHaveLength(1))
+      subs.at(-1)!.to.started()
+      await list
+      const focused = subs.filter(({ entries }) => entries.some(({ type }) => type === 'pane.focused')).at(-1)!
+      focused.to.started()
+      listener.vscode(WINDOW_ID)
+      const looks = calls('syncAgents').length
+      const shells = [PLAIN, CLIENT_SHELL, ...other ? [SHELL_2] : []]
+      expect(listener.vscodeState(WINDOW_ID, shells)).toBeUndefined()
+      await vi.waitFor(() => expect(calls('syncAgents').length).toBeGreaterThan(looks))
+      const herdrFocus = async (pane: string) => {
+        focused.to.event('pane_focused', { pane_id: pane, type: 'pane_focused', workspace_id: 'w1' })
+        await settled()
+      }
+      const focus = async (shell: number) => {
+        expect(listener.vscodeState(WINDOW_ID, shells, shell)).toBeUndefined()
+        await settled()
+      }
+      const settle = async (front: string) => {
+        expect(listener.front(front)).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+        await settled()
+      }
+      return { herdrFocus, focus, settle }
+    }
+
+    it('focusing the terminal of herdr\'s client moves the dial to the agent at the pane herdr said took its focus last, on VS Code\'s page; with none said, nothing', async () => {
+      const { herdrFocus, focus, settle } = await herdrIn()
+      await settle('vscode')
+      dialFollows()
+      const runs = orcaRuns.length
+      await focus(CLIENT_SHELL)
+      expect(follows()).toEqual([])
+      expect(orcaRuns.slice(runs)).toEqual([])
+      // Told while the person is on another app: herdr's own follow skips it, as not in front.
+      await settle('ghostty')
+      await herdrFocus('w1:p2')
+      await settle('vscode')
+      await focus(PLAIN)
+      await focus(CLIENT_SHELL)
+      expect(follows()).toEqual([[B, 'vscode']])
+      await vi.waitFor(() => expect(editorLines()).toEqual(['[device] vscode · moved']))
+      expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('vscode')
+    })
+
+    // herdr's focus is the default server's, checked as herdr's own follow checks it: a second server's agent whose pane
+    // id repeats the one herdr focused is at no pane that server lists.
+    it('a second herdr server\'s client in another terminal: focusing it, with herdr\'s focus last on a pane id its agent repeats, moves nothing', async () => {
+      const { herdrFocus, focus, settle } = await herdrIn(true)
+      await settle('vscode')
+      await herdrFocus('w1:p3')
+      await focus(SHELL_2)
+      expect(follows()).toEqual([])
+    })
   })
 
   it('an agent that left has its chain dropped', async () => {
@@ -5301,7 +5960,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const { port } = startHere()
     port.observed(hook('session-start', { hostHints: { TERM_PROGRAM: 'vscode' } }))
     attach(port)
-    expect(await caps()).toEqual([{ id: ID, caps: 's' }])
+    expect(await caps()).toEqual([{ id: ID, caps: 'sv' }])
     expect(processTable.reads).toBe(0)
   })
 
@@ -5321,7 +5980,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const window = started.listener.vscode(WINDOW_ID)
     expect(started.listener.vscodeState(WINDOW_ID, [SHELL, SHELL_B])).toBeUndefined()
     // Each agent's terminal found: a tap on it now reaches its window.
-    await vi.waitFor(async () => expect(await caps()).toEqual([{ id: ID, caps: 'sf' }, { id: B, caps: 'sf' }]))
+    await vi.waitFor(async () => expect(await caps()).toEqual([{ id: ID, caps: 'svf' }, { id: B, caps: 'svf' }]))
     const settle = async (app: string) => {
       started.front(app)
       await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
@@ -5519,7 +6178,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const { port } = startHere({ faults: ['vscode'] })
     port.observed(hook('session-start', { hostHints: { TERM_PROGRAM: 'vscode' } }))
     attach(port)
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 's' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
     expect(logs).toContain('[devices] vscode failed · Error')
   })
 
@@ -5919,7 +6578,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const looks = calls('syncAgents').length
     expect(listener.vscodeState(WINDOW_ID, [SHELL, CURSOR_SHELL])).toBeUndefined()
     await vi.waitFor(() => expect(calls('syncAgents')).toHaveLength(looks + 1))
-    expect(await caps()).toEqual(expect.arrayContaining([{ id: ID, caps: 'sf' }, { id: observedAgentId('claude', 'sess-2'), caps: 'sf' }]))
+    expect(await caps()).toEqual(expect.arrayContaining([{ id: ID, caps: 'svf' }, { id: observedAgentId('claude', 'sess-2'), caps: 'svf' }]))
     expect(await caps()).toHaveLength(2)
     expect(processTable.reads).toBe(1)
   })
@@ -6026,7 +6685,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
   /** The Claude Code agent in a Terminal tab, on macOS, its dial on the cable and its tty read. */
   const inTab = async (over: Parameters<typeof start>[0] = {}, hostHints: Record<string, string> = {}) => {
     const listener = fakeListener()
-    const tty = vi.fn(async (_pid: number): Promise<string | undefined> => TTY)
+    const tty = vi.fn(async (_pid: number): Promise<TabTty | undefined> => ({ tty: TTY }))
     const started = startHere({ orca: mac, listen: listener.listen, tty, ...over })
     started.port.observed(hook('session-start', { hostHints: { __CFBundleIdentifier: 'com.apple.Terminal', ...hostHints } }))
     attach(started.port)
@@ -6163,7 +6822,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     port.observed(hook('turn-stop', { hostHints: { HERDR_PANE_ID: 'w1:p2', ORCA_TERMINAL_HANDLE: HANDLE } }))
     attach(port)
     await landed()
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
     expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
     expect(said().at(-1)).toBe('[device] voice · no-answer')
     stamp = '1:1'
@@ -6249,7 +6908,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     const words = host().sendTurn(waiting, 'run the tests')
     await port.stop()
     expect(await poll).toEqual({})
-    expect(await words).toMatchObject({ ok: false, message: 'api did not answer.' })
+    expect(await words).toMatchObject({ ok: false, message: 'api is not listening yet. Try again in a moment.' })
     expect(vi.getTimerCount()).toBe(0)
   })
 })
@@ -6419,6 +7078,8 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
 
   it('a ChatGPT app session on macOS runs the app\'s own codex', async () => {
     started({ codex: { ...codex, platform: 'darwin', appBinary: () => APP }, orca: { ...orca, platform: 'darwin' } }, { hostHints: { __CFBundleIdentifier: 'com.openai.codex' } })
+    // Its app is known once the served lookup says its caller is no server (observed.ts askServed).
+    await landed()
     expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
     expect(codexRuns.map(([file]) => file)).toEqual([APP])
     expect(said()).toEqual(['[device] voice · codex'])
@@ -6431,6 +7092,8 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     const PACKAGED = 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.0.0.0_x64__abc\\app\\resources\\codex.exe'
     started({ codex: { ...codex, platform: 'win32', appBinary: () => PACKAGED }, orca: { ...orca, platform: 'win32' } },
       { hostHints: { __CFBundleIdentifier: 'com.openai.codex' } })
+    // As on macOS, its app is known once the served lookup says its caller is no server.
+    await landed()
     expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
     expect(codexRuns.map(([file]) => file)).toEqual([PACKAGED])
     expect(said()).toEqual(['[device] voice · codex'])
@@ -6459,6 +7122,34 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     expect(orcaRuns).toEqual([])
   })
 
+  // `codex queue` loads the home's config.toml (cable/hosts/observed.ts queueHome): only Harness's own lists name one, and
+  // Orca's route types into its own terminals.
+  it('the queue runs under the home of Harness\'s that holds the rollout: its own, an adopted one, a linked profile, never an Orca account\'s', async () => {
+    const homes = realpathSync(mkdtempSync(join(tmpdir(), 'devices-codex-homes-')))
+    onTestFinished(() => rmSync(homes, { recursive: true, force: true }))
+    const [adopted, linked, orcaCodex] = ['adopted', 'linked', 'orca'].map((name) => join(homes, name))
+    vi.spyOn(engineHomes, 'codexHomeRoots').mockImplementation((own) => [own, adopted])
+    // As the linker keeps it (lib/codexProfiles.ts): the profile by its real path, in the data folder, this account's alone.
+    const profiles = join(env.ADAPTER_DATA_DIR, 'codex-profiles.json')
+    writeFileSync(profiles, JSON.stringify([linked]), { mode: 0o600 })
+    onTestFinished(() => rmSync(profiles, { force: true }))
+    const sessions = [env.CODEX_HOME, adopted, linked, orcaCodex].map((home, i) => {
+      const sessionId = `0000000${i}-a3b7-7270-b39e-1245893274c1`
+      const rollout = join(home, 'sessions', '2026', '11', '15', `rollout-2026-11-15T16-07-59-${sessionId}.jsonl`)
+      return { home, sessionId, id: observedAgentId('codex', sessionId), rollout }
+    })
+    const { port } = start({ faults: ['fleet'], orcaHomes: fakeOrcaHomes({ claude: [], codex: [orcaCodex] }) })
+    sessions.forEach(({ sessionId, rollout }, i) => port.observed(hook('session-start', { sessionId, transcriptPath: rollout, callerPid: 4300 + i })))
+    seen.host.watching!(true)
+    port.swarms(null)
+    const trusted = sessions.slice(0, 3)
+    for (const { id } of trusted) expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true })
+    expect(codexRuns.map(([, args, { env: run }]) => [args[2], run.CODEX_HOME])).toEqual(trusted.map(({ sessionId, home }) => [sessionId, home]))
+    expect(await host().sendTurn(sessions[3].id, 'run the tests')).toMatchObject({ ok: false })
+    expect(codexRuns).toHaveLength(3)
+    expect(logs.filter((line) => sessions.some(({ home }) => line.includes(home)))).toEqual([])
+  })
+
   it('a failed queue is said in one line with its exit code, then today\'s route answers', async () => {
     started({ codex: ending(1) })
     expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false, message: 'Codex could not take it. Try again.' })
@@ -6476,6 +7167,8 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
   it('a ChatGPT app session whose app codex exits 127 is told to update ChatGPT, in one line that names no path', async () => {
     started({ codex: { ...ending(127), platform: 'darwin', appBinary: () => APP }, orca: { ...orca, platform: 'darwin' } },
       { hostHints: { __CFBundleIdentifier: 'com.openai.codex' } })
+    // Its app is known once the served lookup says its caller is no server (observed.ts askServed).
+    await landed()
     expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false, message: 'Update ChatGPT, then try again.' })
     expect(codexRuns.map(([file]) => file)).toEqual([APP])
     expect(said()).toEqual(['[device] voice · codex-failed (exit 127 · app)', '[device] voice · no-answer'])
@@ -6627,8 +7320,9 @@ describe('a person\'s prompt in the app in front turns the dial (docs/specs/2026
     expect(asked()).toEqual([[ID, 'prompt']])
   })
 
-  // Diego's decision 4 (2026-11-23): a follow to an agent in tmux turns the dial to tmux's page.
-  it('a prompt in the tmux agent, iTerm2 settled, turns the dial to tmux\'s page and asks the dials to follow it', async () => {
+  // A follow moves the dial on the page shown: the tmux agent is on iTerm2's page too, so no page turns
+  // (docs/plans/2026-11-26-dial-mux-host-pages-design.md §3).
+  it('a prompt in the tmux agent, iTerm2 settled, keeps iTerm2\'s page and moves the dial to it', async () => {
     vi.useFakeTimers()
     readers.processes.mockResolvedValue(TMUX_IN_ITERM)
     const listener = fakeListener()
@@ -6642,10 +7336,12 @@ describe('a person\'s prompt in the app in front turns the dial (docs/specs/2026
     await vi.waitFor(() => expect(logs).toContain('[device] tmux client · found'))
     expect(listener.front('iterm')).toBeUndefined()
     await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+    dialFollows()
     port.observed(hook('turn-start', inTmux))
     expect(asked()).toEqual([[ID, 'prompt']])
-    expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('tmux')
-    expect(logs.filter((line) => line.startsWith('[device] app filter: switched ·'))).toEqual(['[device] app filter: switched · follow'])
+    await vi.waitFor(() => expect(prompts()).toEqual(['[device] prompt · moved']))
+    expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('iterm')
+    expect(logs.filter((line) => line.startsWith('[device] app filter: switched ·'))).toEqual([])
   })
 
   it('a prompt in the Claude app, with the Claude app in front, asks the dials to follow it', async () => {
@@ -6751,7 +7447,7 @@ describe('the session the Claude app shows turns the dial (docs/specs/2026-11-15
     vi.useFakeTimers()
     const listener = fakeListener()
     const started = start({ faults: ['fleet'], listen: listener.listen, orca: { ...orca, platform: 'darwin' }, now: () => Date.now(),
-      tty: async () => '/dev/ttys023' })
+      tty: async () => ({ tty: '/dev/ttys023' }) })
     const front = (to: string) => { expect(listener.front(to)).toBeUndefined() }
     const attach = (sessionId: string) => { expect(listener.attach(sessionId)).toBeUndefined() }
     started.port.observed(hook('session-start'))
@@ -7165,7 +7861,7 @@ describe('the session the Claude app shows turns the dial (docs/specs/2026-11-15
     vi.useFakeTimers()
     const listener = fakeListener()
     const { port } = start({ faults: ['fleet'], listen: listener.listen, orca: { ...orca, platform: 'darwin' }, now: () => Date.now(),
-      tty: async () => '/dev/ttys023' })
+      tty: async () => ({ tty: '/dev/ttys023' }) })
     readers.known.set(S, 'terminal')
     readers.owners.set(S, { engine: 'claude', pid: 4300, record: '/s/4300.json' })
     readers.rows.set(S, { cwd: '/work/api', transcriptPath: null })
@@ -7220,7 +7916,7 @@ describe('selecting a tab moves the dial (docs/specs/2026-11-15-dial-terminal-fo
     vi.useFakeTimers()
     clock = 0
     const listener = fakeListener()
-    const tty = vi.fn(async (pid: number): Promise<string | undefined> => ttyOf(pid - 4241))
+    const tty = vi.fn(async (pid: number): Promise<TabTty | undefined> => ({ tty: ttyOf(pid - 4241) }))
     const started = start({ faults: ['fleet'], orca: { ...orca, platform: 'darwin', run: run ?? orca.run }, listen: listener.listen, tty, now: () => clock })
     for (let n = 1; n <= agents; n++) started.port.observed(hook(n))
     seen.host.watching!(true)
@@ -7605,11 +8301,9 @@ describe('selecting a tab moves the dial (docs/specs/2026-11-15-dial-terminal-fo
 
   it('one settle is one hook, and both the Claude app\'s follow and a waiting tab report act on it, each guarded on its own', async () => {
     const { port, listener, report } = await dialWith()
-    expect(Object.keys(seen.host).filter((key) => /settled/i.test(key))).toEqual(['appSettled'])
+    // The waiting report is judged once, at the settle: a follow turns no page, so nothing is told before it.
+    expect(Object.keys(seen.host).filter((key) => /settl/i.test(key))).toEqual(['appSettled'])
     report('terminal-app', TTY)
-    // As the filter tells them: the settling judges the waiting report, before the settle shows anything (its page is the
-    // agent's), and the settled follows its agent.
-    seen.host.appSettling!('terminal-app')
     seen.host.appSettled!('terminal-app')
     expect(asked()).toEqual([[ID, 'tab']])
     // The session the Claude app shows, attached while it was not in front: kept for the app's settle.
@@ -7634,9 +8328,195 @@ describe('selecting a tab moves the dial (docs/specs/2026-11-15-dial-terminal-fo
   })
 })
 
-// Diego's decision 4 (2026-11-23): selecting the tab of a tmux client turns the dial to tmux's page, with no step through
-// the terminal's own (docs/plans/2026-11-23-dial-tmux-herdr-apps-design.md, "A follow turns the page").
-describe('selecting a tmux client\'s tab turns the dial to tmux\'s page (docs/plans/2026-11-23-dial-tmux-herdr-apps-design.md)', () => {
+// The dial's words typed into an agent's own Ghostty tab, on the tabs stream a watch holds open, which Harness Device
+// writes and answers (docs/plans/2026-11-25-dial-voice-codex-terminals-design.md). ps, lsof and the watch are fakes.
+describe('the dial\'s words typed into a Ghostty tab (docs/plans/2026-11-25-dial-voice-codex-terminals-design.md)', () => {
+  const A = observedAgentId('claude', 'sess-1')
+  const B = observedAgentId('claude', 'sess-2')
+  /** Agent n's tty and its process: /dev/ttys003 and 4101 for A, /dev/ttys004 and 4102 for B. */
+  const ttyOf = (n: number) => `/dev/ttys00${2 + n}`
+  const pidOf = (n: number) => 4100 + n
+  const nOf = (pid: number) => pid - 4100
+  /** When agent n's process started, as ps reads it (lib/lstart.ts). */
+  const startOf = (n: number) => `ps:${1_764_064_800_000 + n}`
+  const GHOSTTY = { TERM_PROGRAM: 'ghostty' }
+  const ITERM = { TERM_PROGRAM: 'iTerm.app' }
+  /** Claude Code in a tab of its own, as its hook says: A in api, B in web. */
+  const hook = (n: number, hostHints: Record<string, string>): ObservedHookEvent => ({
+    engine: 'claude', sessionId: `sess-${n}`, event: 'session-start', cwd: n === 1 ? '/work/api' : '/work/web', callerPid: pidOf(n),
+    transcriptPath: `/t/sess-${n}.jsonl`, hostHints,
+  })
+  /** Each agent under the login shell of its own tab (4001, 4002). */
+  const ROWS: ProcessRow[] = [1, 2].flatMap((n) => [
+    { pid: pidOf(n), ppid: 4000 + n, tty: ttyOf(n).slice('/dev/'.length), executable: 'claude' },
+    { pid: 4000 + n, ppid: 1, tty: ttyOf(n).slice('/dev/'.length), executable: '-zsh' },
+  ])
+  const host = () => seen.dial as unknown as DaemonCableHost
+  const said = () => logs.filter((line) => line.startsWith('[device] '))
+  type Typing = { write?: { id: string; app: string; tty: string; text: string }; enter?: { id: string; app: string; tty: string } }
+
+  /** A watch holding the tabs stream open, as the listener runs one: it takes a line once the last has drained, a moment
+   *  after its write, and tells Harness Device's answer to each write and Enter as `wrote`, through the listener's own
+   *  handler: ok at once, unless the spec answers by hand. It says `writes`, as a watch Harness Device told writes
+   *  does, unless [writes] is false. */
+  const watch = (listener: ReturnType<typeof fakeListener>, answers: boolean, writes: boolean) => {
+    const lines: Typing[] = []
+    let writable = false
+    let drained = (): void => {}
+    const ready = (): void => { writable = true; drained() }
+    const wrote = (id: string, ok = true): unknown =>
+      (listener.given[0].handlers.wrote as ListenerHandler).handle({ type: 'wrote', id, ok }, new AbortController().signal)
+    expect((listener.given[0].handlers.tabs as ListenerStreamHandler).open(writes ? { type: 'tabs', writes: true } : { type: 'tabs' }, {
+      write: (line) => {
+        if (!writable) return false
+        writable = false
+        const typing = line as Typing
+        lines.push(typing)
+        void Promise.resolve().then(ready)
+        const id = (typing.write ?? typing.enter)?.id
+        if (answers && id !== undefined) void Promise.resolve().then(() => wrote(id))
+        return true
+      },
+      onWritable: (run) => { drained = run },
+      ended: new AbortController().signal,
+    })).toBeUndefined()
+    // The listener tells a stream it can take a line once it has opened.
+    ready()
+    return { lines, wrote }
+  }
+
+  /** On macOS, `agents` of A and B in tabs of their own (Ghostty's unless `hostHints` say), their ttys and starts read,
+   *  each the lead of its tty's foreground group and with its shell alone on its stdin beside it, a dial on the cable
+   *  with no window, and a watch's stream open, saying `writes` unless [writes] is false. */
+  const inTabs = async ({ agents = 1, hostHints = GHOSTTY, answers = true, writes = true }: { agents?: number; hostHints?: Record<string, string>; answers?: boolean; writes?: boolean } = {}) => {
+    vi.useFakeTimers()
+    readers.processes.mockResolvedValue(ROWS)
+    const listener = fakeListener()
+    const tty = vi.fn(async (pid: number): Promise<TabTty | undefined> => ({ tty: ttyOf(nOf(pid)), start: startOf(nOf(pid)) }))
+    const tabProcess = vi.fn(async (pid: number): Promise<TabProcess | undefined> =>
+      ({ tty: ttyOf(nOf(pid)), pgid: pid, tpgid: pid, start: startOf(nOf(pid)) }))
+    const ttyReaders = vi.fn(async (tty: string): Promise<readonly number[] | undefined> => {
+      const n = [1, 2].find((one) => ttyOf(one) === tty)
+      return n === undefined ? [] : [pidOf(n), 4000 + n]
+    })
+    const started = start({ faults: ['fleet'], orca: { ...orca, platform: 'darwin' }, listen: listener.listen, tty, tabProcess, ttyReaders })
+    for (let n = 1; n <= agents; n++) started.port.observed(hook(n, hostHints))
+    seen.host.watching!(true)
+    started.port.swarms(null)
+    await Promise.all(tty.mock.results.map(({ value }) => value))
+    return { ...started, tabProcess, ttyReaders, watch: watch(listener, answers, writes) }
+  }
+  /** The dial's capabilities of that agent: `v` while its words have a way in. */
+  const caps = async (agentId: string) => (await host().listAgentSnapshot()).agents.find(({ id }) => id === agentId)?.caps
+  /** The dial's words to that agent, given the time of their settle. */
+  const say = async (agentId: string, text: string) => {
+    const sent = host().sendTurn(agentId, text)
+    await vi.advanceTimersByTimeAsync(settleMs(text))
+    return sent
+  }
+  /** Each line as what it is and the tty it names, a write's text beside it. */
+  const named = (lines: Typing[]) => lines.map(({ write, enter }) => (write ? ['write', write.tty, write.text] : ['enter', enter!.tty]))
+  const ID = /^[0-9a-f]{16}$/
+
+  it('words for an agent in Ghostty: its text written, the settle, its Enter written, and the dial is told sent', async () => {
+    const { watch } = await inTabs({ answers: false })
+    expect(await caps(A)).toContain('v')
+    const sent = host().sendTurn(A, 'run the tests')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(watch.lines).toEqual([{ write: { id: expect.stringMatching(ID), app: 'ghostty', tty: ttyOf(1), text: 'run the tests' } }])
+    expect(watch.wrote(watch.lines[0].write!.id)).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(settleMs('run the tests') - 1)
+    expect(watch.lines).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(watch.lines.slice(1)).toEqual([{ enter: { id: expect.stringMatching(ID), app: 'ghostty', tty: ttyOf(1) } }])
+    expect(watch.lines[1].enter!.id).not.toBe(watch.lines[0].write!.id)
+    watch.wrote(watch.lines[1].enter!.id)
+    expect(await sent).toEqual({ ok: true })
+    expect(said()).toEqual(['[device] voice · tabs'])
+    const secrets = ['ttys', 'run the tests', 'tests', String(pidOf(1)), watch.lines[0].write!.id, watch.lines[1].enter!.id]
+    expect(logs.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([])
+  })
+
+  // PM decision 3 (2026-11-25): Harness Device 0.1.x drops write and enter lines unanswered, and never tells its watch
+  // writes, so the watch does not say it. Claude Code lists voice with no route all the same (#4648): its voice start is
+  // refused with how to reach it.
+  it('a watch whose stream did not say writes gives no route: no line, no probe, and the dial is told how to reach it', async () => {
+    const { watch, tabProcess, ttyReaders } = await inTabs({ writes: false })
+    expect(await caps(A)).toContain('v')
+    expect(host().voiceRefusal(A)).toBe(CLAUDE_PLUGIN_OFF)
+    expect(await say(A, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
+    expect(watch.lines).toEqual([])
+    expect([tabProcess.mock.calls, ttyReaders.mock.calls]).toEqual([[], []])
+    expect(said()).toEqual(['[device] voice · no-answer'])
+  })
+
+  // PM decision 2 (2026-11-25): iTerm2's write reaches every pane its Broadcast Input joins, where a shell would run the
+  // words, and nothing can see it on.
+  it('an agent in iTerm2 gets no line and no probe: refused, and the dial is told it did not answer', async () => {
+    const { watch, tabProcess, ttyReaders } = await inTabs({ hostHints: ITERM })
+    expect(await say(A, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
+    expect(watch.lines).toEqual([])
+    expect([tabProcess.mock.calls, ttyReaders.mock.calls]).toEqual([[], []])
+    expect(said()).toEqual(['[device] voice · no-answer'])
+  })
+
+  it('the table the stdin check reads is /bin/ps\'s under psEnv, not a ps from the PATH', async () => {
+    await inTabs()
+    readers.processes.mockClear()
+    expect(await say(A, 'run the tests')).toEqual({ ok: true })
+    // Checked before the words and again before their Enter.
+    const execs = readers.processes.mock.calls.map(([exec]) => exec)
+    expect(execs).toEqual([expect.any(Function), expect.any(Function)])
+    const bounds = { timeout: 1_000, maxBuffer: 65_536 }
+    for (const exec of execs) {
+      await (exec as (command: string, args: readonly string[], options: typeof bounds) => Promise<string | null>)('ps', ['-axo', 'pid=,ppid=,comm='], bounds)
+    }
+    expect(readers.ps.mock.calls).toEqual([[['-axo', 'pid=,ppid=,comm='], bounds], [['-axo', 'pid=,ppid=,comm='], bounds]])
+  })
+
+  it('wrong session: words for A never make a line naming B\'s tty, and with another start on A\'s tty none at all', async () => {
+    const { watch, tabProcess } = await inTabs({ agents: 2 })
+    expect(await say(A, 'run the tests')).toEqual({ ok: true })
+    expect(named(watch.lines)).toEqual([['write', ttyOf(1), 'run the tests'], ['enter', ttyOf(1)]])
+    // Another process on A's tty since its proof was read: ps reads another start there.
+    tabProcess.mockImplementation(async (pid) => ({ tty: ttyOf(nOf(pid)), pgid: pid, tpgid: pid, start: startOf(nOf(pid) + 8) }))
+    expect(await say(A, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
+    expect(watch.lines).toHaveLength(2)
+    expect(said()).toEqual(['[device] voice · tabs', '[device] voice · refused (tabs · process)'])
+    expect(watch.lines.filter(({ write, enter }) => (write ?? enter)!.tty === ttyOf(2))).toEqual([])
+  })
+
+  // Review Focus 5: the lock is per tty, so neither send waits on the other.
+  it('words to A and to B at once: each write and Enter names its own tty, and B\'s write goes before A\'s Enter', async () => {
+    const { watch } = await inTabs({ agents: 2 })
+    const both = Promise.all([host().sendTurn(A, 'words for api'), host().sendTurn(B, 'words for web')])
+    await vi.advanceTimersByTimeAsync(settleMs('words for api'))
+    expect(await both).toEqual([{ ok: true }, { ok: true }])
+    expect(named(watch.lines)).toEqual([
+      ['write', ttyOf(1), 'words for api'], ['write', ttyOf(2), 'words for web'], ['enter', ttyOf(1)], ['enter', ttyOf(2)],
+    ])
+  })
+
+  it('an agent that does not lead its tty\'s foreground group takes nothing: refused (tabs · background)', async () => {
+    const { watch, tabProcess } = await inTabs()
+    // After a Ctrl-Z its shell leads the tty's foreground group: the words would run as a command.
+    tabProcess.mockImplementation(async (pid) => ({ tty: ttyOf(1), pgid: pid, tpgid: 4001, start: startOf(1) }))
+    expect(await say(A, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
+    expect(watch.lines).toEqual([])
+    expect(said()).toEqual(['[device] voice · refused (tabs · background)'])
+  })
+
+  it('an agent in Terminal takes no words: no line, no probe, and the dial is told it did not answer', async () => {
+    const { watch, tabProcess, ttyReaders } = await inTabs({ hostHints: { __CFBundleIdentifier: 'com.apple.Terminal' } })
+    expect(await say(A, 'run the tests')).toMatchObject({ ok: false, message: 'api did not answer.' })
+    expect(watch.lines).toEqual([])
+    expect([tabProcess.mock.calls, ttyReaders.mock.calls]).toEqual([[], []])
+  })
+})
+
+// The tmux agent is on the page of the app that holds its client too: selecting that tab moves the dial to it there, and
+// turns no page (Diego, 2026-11-26).
+describe('selecting a tmux client\'s tab moves the dial on the terminal app\'s page (docs/plans/2026-11-26-dial-mux-host-pages-design.md §3)', () => {
   const ID = observedAgentId('claude', 'sess-1')
   const PLAIN = observedAgentId('claude', 'sess-p')
   const PLAIN_TAB = '/dev/ttys001'
@@ -7654,7 +8534,7 @@ describe('selecting a tmux client\'s tab turns the dial to tmux\'s page (docs/pl
     clock = 0
     readers.processes.mockResolvedValue(TMUX_IN_ITERM)
     const listener = fakeListener()
-    const tty = vi.fn(async (pid: number): Promise<string | undefined> => (pid === 4101 ? PLAIN_TAB : undefined))
+    const tty = vi.fn(async (pid: number): Promise<TabTty | undefined> => (pid === 4101 ? { tty: PLAIN_TAB } : undefined))
     const started = start({ faults: ['fleet'], orca: { ...orca, platform: 'darwin', run: tmuxInItermRun }, listen: listener.listen, tty, now: () => clock })
     started.port.observed(hooked('sess-t', 4110, { __CFBundleIdentifier: 'com.apple.Terminal' }))
     if (plain) started.port.observed(hooked('sess-p', 4101, { TERM_PROGRAM: 'iTerm.app' }))
@@ -7678,40 +8558,55 @@ describe('selecting a tmux client\'s tab turns the dial to tmux\'s page (docs/pl
   const tabLines = () => logs.filter((line) => line.startsWith('[device] tab'))
   const read = () => host().listAgentSnapshot({ apps: true })
 
-  it('a tab report of the tmux client\'s tab, iTerm2 settled: the dials are asked to follow its agent, and the list a dial that says appFilter reads shows tmux\'s page with it', async () => {
+  it('selecting a tmux client\'s tab keeps iTerm2\'s page and moves the dial to its agent', async () => {
     const { report, settle } = await dialWith()
     await settle('iterm')
+    dialFollows()
     expect(report('iterm', TMUX_TAB)).toBeUndefined()
     expect(asked()).toEqual([[ID, 'tab']])
+    await vi.waitFor(() => expect(tabLines()).toEqual(['[device] tab · moved']))
     const list = await read()
-    expect(list.apps?.shown).toBe('tmux')
-    expect(list.agents.map(({ id }) => id)).toEqual([ID])
-    expect(switches().at(-1)).toBe('[device] app filter: switched · follow')
-    // And keeps it while iTerm2 stays in front.
-    expect((await read()).apps?.shown).toBe('tmux')
+    expect(list.apps?.shown).toBe('iterm')
+    expect(list.agents.map(({ id }) => id)).toContain(ID)
+    expect(switches()).toEqual([])
   })
 
-  it('a report waiting for iTerm2 to settle: the settle shows tmux\'s page directly', async () => {
+  it('a report waiting for iTerm2 to settle is judged once at the settle: iTerm2\'s page, and the dial moves to its agent there', async () => {
     const { listener, report, settle } = await dialWith()
     await settle('terminal-app')
     expect(listener.front('iterm')).toBeUndefined()
     report('iterm', TMUX_TAB)
     expect(asked()).toEqual([])
+    dialFollows()
     await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
-    // From Terminal's page straight to tmux's: never iTerm2's on the way.
-    expect(switches()).toEqual(['[device] app filter: switched · follow'])
+    expect(switches()).toEqual(['[device] app filter: switched · front'])
     expect(asked()).toEqual([[ID, 'tab']])
-    expect((await read()).apps?.shown).toBe('tmux')
+    await vi.waitFor(() => expect(tabLines()).toEqual(['[device] tab · moved']))
+    expect((await read()).apps?.shown).toBe('iterm')
   })
 
-  it('iTerm2 with no agents of its own: its settle shows nothing new, and the follow turns the page', async () => {
+  it('iTerm2 holding only the tmux agent: its settle shows its page, and the follow keeps it', async () => {
     const { report, settle } = await dialWith({ plain: false })
     await settle('terminal-app')
     await settle('iterm')
-    expect(switches()).toEqual([])
+    expect(switches()).toEqual(['[device] app filter: switched · front'])
+    dialFollows()
     report('iterm', TMUX_TAB)
-    expect(switches()).toEqual(['[device] app filter: switched · follow'])
     expect(asked()).toEqual([[ID, 'tab']])
+    await vi.waitFor(() => expect(tabLines()).toEqual(['[device] tab · moved']))
+    expect(switches()).toEqual(['[device] app filter: switched · front'])
+    expect((await read()).apps?.shown).toBe('iterm')
+  })
+
+  it('a dial a pick holds on tmux\'s page moves to the agent there: no page turns either way', async () => {
+    const { report, settle } = await dialWith()
+    await settle('iterm')
+    expect(host().pickApp('tmux')).toBe('switched')
+    dialFollows()
+    report('iterm', TMUX_TAB)
+    expect(asked()).toEqual([[ID, 'tab']])
+    await vi.waitFor(() => expect(tabLines()).toEqual(['[device] tab · moved']))
+    expect(switches()).toEqual(['[device] app filter: switched · pick'])
     expect((await read()).apps?.shown).toBe('tmux')
   })
 
@@ -7751,45 +8646,65 @@ describe('selecting a tmux client\'s tab turns the dial to tmux\'s page (docs/pl
     expect((await read()).apps?.shown).toBe('terminal-app')
   })
 
-  it('a pick of tmux\'s page brings no app', async () => {
-    const { settle } = await dialWith()
-    await settle('iterm')
-    const runs = orcaRuns.length
-    expect(host().pickApp('tmux')).toBe('switched')
-    expect((await read()).apps?.shown).toBe('tmux')
-    // tmux has no bundle: a pick of iTerm2 after it is the one that brings an app.
-    expect(host().pickApp('iterm')).toBe('switched')
+  // tmux's page is no app: its pick brings the app holding the client of the agent the dial lands on, on its tab and
+  // pane, and that app's settle is the dial's, so the page holds (docs/plans/2026-11-26-dial-mux-host-pages-design.md §5,
+  // §6).
+  describe('a pick of tmux\'s page', () => {
     const brought = () => logs.filter((line) => line.startsWith('[device] app filter: bring'))
-    await vi.waitFor(() => expect(brought()).toHaveLength(1))
-    expect(brought()).toEqual(['[device] app filter: bring · ok'])
-    expect(orcaRuns.slice(runs)).toEqual([['/usr/bin/open', ['-b', 'com.googlecode.iterm2'], 10_000]])
+    const selected: [string, string[], number] = ['tmux', ['select-window', '-t', '%3', ';', 'select-pane', '-t', '%3'], 10_000]
+    /** Terminal settled in front, tmux's page picked, and the dial landed on the tmux agent, as its session tells the
+     *  host; once its open has brought iTerm2. */
+    const picked = async () => {
+      const started = await dialWith()
+      await started.settle('terminal-app')
+      expect(host().pickApp('tmux')).toBe('switched')
+      const turned = switches()
+      const runs = orcaRuns.length
+      host().pickLanded('tmux', ID)
+      await vi.waitFor(() => expect(brought()).toEqual(['[device] app filter: bring · ok']))
+      return { ...started, turned, runs }
+    }
+
+    it('with another app in front brings iTerm2 on the agent\'s tab and pane, and iTerm2\'s settle keeps tmux\'s page', async () => {
+      const { settle, stream, turned, runs } = await picked()
+      // After the fresh read of its client, as a tap's.
+      expect(orcaRuns.slice(runs).slice(-2)).toEqual([selected, ['/usr/bin/open', ['-b', 'com.googlecode.iterm2'], 10_000]])
+      expect(stream.lines).toStrictEqual([{ app: 'iterm', tty: TMUX_TAB, raise: true }])
+      await settle('iterm')
+      expect(logs).toContain('[device] app filter: front · dial')
+      expect(switches()).toEqual(turned)
+      expect((await read()).apps?.shown).toBe('tmux')
+      // The person's own switch after it turns the page.
+      await settle('terminal-app')
+      expect((await read()).apps?.shown).toBe('terminal-app')
+    })
+
+    it('iTerm2 reported in front past DIAL_BRINGS_MS is the person\'s switch: its settle turns the page', async () => {
+      const { settle } = await picked()
+      await vi.advanceTimersByTimeAsync(DIAL_BRINGS_MS)
+      await settle('iterm')
+      expect(logs).not.toContain('[device] app filter: front · dial')
+      expect(switches().at(-1)).toBe('[device] app filter: switched · front')
+      expect((await read()).apps?.shown).toBe('iterm')
+    })
   })
 
-  it('with a window open on its tab and iTerm2 holding no agent of its own, the follow turns the view to apps on tmux\'s page', async () => {
+  it('with a window open on its tab and iTerm2 holding only the tmux agent, its settle turns the view to apps, and the follow keeps its page', async () => {
     const { port, report, settle } = await dialWith({ plain: false })
     port.swarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] })
     await settle('iterm')
-    expect(views()).toEqual(['[device] app filter: view tabs · window'])
+    expect(views()).toEqual(['[device] app filter: view tabs · window', '[device] app filter: view apps · front'])
     report('iterm', TMUX_TAB)
     expect(views()).toEqual(['[device] app filter: view tabs · window', '[device] app filter: view apps · front'])
     expect(asked()).toEqual([[ID, 'tab']])
     const list = await read()
-    expect(list.apps?.shown).toBe('tmux')
+    expect(list.apps?.shown).toBe('iterm')
     expect(list.agents.map(({ id }) => id)).toEqual([ID])
-  })
-
-  it('stop forgets the agent a settle judged: the settled that follows asks nothing', async () => {
-    const { port, report } = await dialWith()
-    report('iterm', TMUX_TAB)
-    seen.host.appSettling!('iterm')
-    await port.stop()
-    seen.host.appSettled!('iterm')
-    expect(asked()).toEqual([])
   })
 
   // A tmux server started in iTerm2 gives its panes iTerm2's bundle id: an agent started in one sits on iTerm2's page
   // until its first lookup answers, and is not known to be there meanwhile.
-  it('a new agent in tmux whose lookup has not answered: iTerm2 settled with no agents of its own leaves the dial on tmux\'s page', async () => {
+  it('a new agent in tmux whose lookup has not answered: iTerm2 settled holding the tmux agent shows its page, and the new one turns no page', async () => {
     vi.useFakeTimers()
     clock = 0
     // The new agent (4243) in pane %4's shell, under the same server.
@@ -7811,17 +8726,18 @@ describe('selecting a tmux client\'s tab turns the dial to tmux\'s page (docs/pl
     seen.host.watching!(true)
     port.swarms(null)
     await vi.waitFor(() => expect(logs).toContain('[device] tmux client · found'))
-    expect((await read()).apps?.shown).toBe('tmux')
     expect(listener.front('iterm')).toBeUndefined()
     await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+    expect((await read()).apps?.shown).toBe('iterm')
+    const turned = switches().length
     port.observed(hooked('sess-2', 4243, { TMUX_PANE: '%4', ...inIterm }))
-    expect((await read()).apps?.shown).toBe('tmux')
+    expect((await read()).apps?.shown).toBe('iterm')
     answer()
     await vi.waitFor(() => expect(logs.filter((line) => line === '[device] tmux client · found')).toHaveLength(2))
     const list = await read()
-    expect(list.apps?.shown).toBe('tmux')
+    expect(list.apps?.shown).toBe('iterm')
     expect(list.agents.map(({ id }) => id).sort()).toEqual([ID, observedAgentId('claude', 'sess-2')].sort())
-    expect(switches()).toEqual([])
+    expect(switches()).toHaveLength(turned)
   })
 })
 
@@ -8205,12 +9121,11 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
       return { raise, agent }
     }
 
-    it('an agent in herdr attached from VS Code is VS Code\'s, on herdr\'s page, and a tap focuses the pane then raises Code', async () => {
+    it('an agent in herdr attached from VS Code is VS Code\'s, on its page and herdr\'s, and a tap focuses the pane then raises Code', async () => {
       const { raise, agent } = await inHerdr(TREE)
       expect(lookups()).toEqual(['[device] herdr client · found'])
       expect(agent()).toMatchObject({ app: 'vscode', nest: 'herdr' })
-      expect(await pages()).toContain('herdr')
-      expect(await pages()).not.toContain('vscode')
+      expect(await pages()).toEqual(['vscode', 'herdr'])
       expect(await host().openAgent(ID)).toBeUndefined()
       expect(focuses()).toEqual([focused])
       expect(raise.apps).toEqual(['com.microsoft.VSCode'])
@@ -8526,12 +9441,20 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
 describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)', () => {
   const LINE = 'Connect the VPN so I can run the staging tests'
   const ID = observedAgentId('claude', 'sess-1')
-  const hook = (event: ObservedHookEvent['event']): ObservedHookEvent => ({
+  const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
     engine: 'claude', sessionId: 'sess-1', event, cwd: '/work/api', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl',
-    hostHints: { ORCA_AGENT_SESSION_ID: 'orca-1' },
+    hostHints: { ORCA_AGENT_SESSION_ID: 'orca-1' }, ...over,
   })
   const card = (app: string) => [{ key: 'notice', q: LINE, options: [`In ${app}`] }]
   const host = () => seen.dial as unknown as DaemonCableHost
+  /** The dial the person turned last. */
+  const DIAL = {}
+  /** The person with sess-1: their prompt to it in Orca, Orca in front, and the dial on it. */
+  const there = (port: DevicesPort): void => {
+    host().front('orca')
+    host().dialShows(DIAL, { name: 'api', app: 'Orca' }, ID)
+    port.observed(hook('turn-start'))
+  }
   /** A core with one Harness agent, h1, whose engine session the core bound as `s-h1`. */
   const bound = () => fakeCore({ dataDir, agents: { advertised: vi.fn(() => [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[]) } })
   /** The devices with their listener, and no fleet: the router has no agent of these. */
@@ -8719,6 +9642,187 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     expect(calls('question')).toEqual([first, first])
   })
 
+  // A notice from an agent the person is with is a drawer row, held on the dial: no beep, no wake. Anything unknown is not
+  // present, and rings as before.
+  describe('the person is there (docs/plans/2026-11-26-needs-you-right-design.md, Part 2)', () => {
+    /** Who sends the notice: sess-1 in Orca, or the Harness agent h1 by the session the core bound to it. */
+    type Caller = { agentId: string; sessionId: string; app: string }
+    const OUTSIDE: Caller = { agentId: ID, sessionId: 'sess-1', app: 'Orca' }
+    const HARNESS: Caller = { agentId: 'h1', sessionId: 's-h1', app: 'Harness' }
+    const PRESENT_MS = 120_000
+    const SESS_2 = { sessionId: 'sess-2', callerPid: 4343, transcriptPath: '/t/sess-2.jsonl' }
+    type Listener = ReturnType<typeof fakeListener>
+    const shownAsks = () => calls('question').filter(([, id]) => String(id).startsWith('shown:'))
+    const notify = (listener: Listener, { sessionId }: Caller) =>
+      expect(listener.notice({ text: LINE, engine: 'claude', sessionId })).toEqual({ result: 'shown' })
+    /** Shown all the same, as a drawer row held on the dial and never asked. */
+    const quiet = async (listener: Listener, caller: Caller) => {
+      notify(listener, caller)
+      await vi.waitFor(() => expect(calls('replaceNotifications').at(-1))
+        .toEqual([[{ agentId: caller.agentId, machineId: 'machine-1', question: true, text: LINE }]]))
+      expect(calls('hold')).toEqual([[caller.agentId, expect.stringMatching(/^shown:/), card(caller.app)]])
+      expect(shownAsks()).toEqual([])
+      expect(logs).toContain('[device] notify · claude · shown · plain · present')
+    }
+    /** Asked, as every notice was before. */
+    const rings = async (listener: Listener, caller: Caller) => {
+      notify(listener, caller)
+      await vi.waitFor(() => expect(shownAsks().map(([agentId]) => agentId)).toEqual([caller.agentId]))
+      expect(calls('hold')).toEqual([])
+      expect(logs).toContain('[device] notify · claude · shown · plain')
+      expect(logs.filter((line) => line.endsWith('· present'))).toEqual([])
+    }
+    const processing = (port: DevicesPort) =>
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+    beforeEach(() => { vi.useFakeTimers() })
+
+    it.each<[string, (port: DevicesPort) => void | Promise<void>]>([
+      ['the person\'s prompt within 120 s, its app in front, the dial on it', (port) => there(port)],
+      ['a prompt exactly 120 000 ms old', async (port) => {
+        there(port)
+        await vi.advanceTimersByTimeAsync(PRESENT_MS)
+      }],
+      ['a second dial\'s none leaves it quiet', (port) => {
+        const other = {}
+        host().dialShows(other, { name: 'web', app: 'Orca' }, observedAgentId('claude', 'sess-2'))
+        there(port)
+        host().dialShows(other, null, null)
+      }],
+    ])('quiet: %s', async (_, setup) => {
+      const { port, listener } = devices({ now: () => Date.now() })
+      await setup(port)
+      await quiet(listener, OUTSIDE)
+    })
+
+    it.each<[string, (port: DevicesPort) => void | Promise<void>]>([
+      ['a prompt 120 001 ms old', async (port) => {
+        there(port)
+        await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
+      }],
+      ['another session\'s message started its turn after the person\'s prompt', (port) => {
+        there(port)
+        port.observed(hook('turn-start', { relayed: true }))
+      }],
+      ['another app in front', (port) => {
+        there(port)
+        host().front('vscode')
+      }],
+      ['none in front', (port) => {
+        there(port)
+        host().front('none')
+      }],
+      ['nothing in front reported', (port) => {
+        host().dialShows(DIAL, { name: 'api', app: 'Orca' }, ID)
+        port.observed(hook('turn-start'))
+      }],
+      ['the dial on another agent of the same app', (port) => {
+        there(port)
+        port.observed(hook('turn-start', SESS_2))
+        host().dialShows(DIAL, { name: 'api', app: 'Orca' }, observedAgentId('claude', 'sess-2'))
+      }],
+      ['the dial that moved last shows none', (port) => {
+        there(port)
+        host().dialShows(DIAL, null, null)
+      }],
+      ['its app not known, though the front reads the same', (port) => {
+        host().front(UNKNOWN_APP)
+        host().dialShows(DIAL, { name: 'api', app: 'Terminal' }, ID)
+        port.observed(hook('turn-start', { hostHints: { __CFBundleIdentifier: 'dev.zed.Zed' } }))
+      }],
+      ['its time gone as it left', async (port) => {
+        there(port)
+        port.observed(hook('session-end'))
+        await vi.advanceTimersByTimeAsync(11_000)
+        port.observed(hook('session-start'))
+      }],
+    ])('rings: %s', async (_, setup) => {
+      const { port, listener } = devices({ now: () => Date.now() })
+      await setup(port)
+      await rings(listener, OUTSIDE)
+    })
+
+    it('rings: 64 other agents prompted since', async () => {
+      // Sessions Harness agents hold: no outside row lists them, so their prompt times do not go as they leave, and only
+      // the bound drops the oldest.
+      const sessions = Array.from({ length: 64 }, (_, i) => ({ agentId: `hx${i}`, registeredAt: 1, engine: 'claude', sessionId: `sess-x${i}` }))
+      const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions as RegisteredSession[]) } })
+      const { port, listener } = devices({ core, now: () => Date.now() })
+      await host().listAgentSnapshot()
+      there(port)
+      for (const [i, { sessionId }] of sessions.entries()) {
+        const other = { sessionId, callerPid: 5000 + i, transcriptPath: `/t/${sessionId}.jsonl` }
+        port.observed(hook('turn-start', other))
+        // Ended, so the observed source, which keeps 50 sessions, makes room for the next.
+        port.observed(hook('session-end', other))
+      }
+      await rings(listener, OUTSIDE)
+    })
+
+    // A session in a tmux pane whose lookup has not answered sits on the page of the app its hints name, iTerm2's, which
+    // started the tmux server, and is not known to be in it: that app in front is not the person with it.
+    it('rings: its app still to be told, though the front reads the one its hints name', async () => {
+      readers.processes.mockResolvedValue(TMUX_IN_ITERM)
+      let answer = (): void => {}
+      const answered = new Promise<void>((resolve) => { answer = resolve })
+      // Pane %3's lookup waits for the test.
+      const run = async (file: string, args: string[], timeoutMs: number) => {
+        if (args[0] === 'display-message') await answered
+        return tmuxInItermRun(file, args, timeoutMs)
+      }
+      const { port, listener } = devices({ orca: { ...orca, platform: 'darwin', run }, now: () => Date.now() })
+      host().front('iterm')
+      host().dialShows(DIAL, { name: 'api', app: 'iTerm2' }, ID)
+      port.observed(hook('turn-start', { hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux', __CFBundleIdentifier: 'com.googlecode.iterm2' } }))
+      await rings(listener, OUTSIDE)
+      answer()
+    })
+
+    it('quiet: a Harness agent whose turn began within 120 s, its tile on the window in front', async () => {
+      const { port, listener } = devices({ core: bound(), now: () => Date.now() })
+      processing(port)
+      port.desk(['h1'], true)
+      await vi.advanceTimersByTimeAsync(PRESENT_MS)
+      await quiet(listener, HARNESS)
+    })
+
+    it.each<[string, (port: DevicesPort) => void | Promise<void>]>([
+      ['its window behind', (port) => {
+        processing(port)
+        port.desk(['h1'], false)
+      }],
+      ['its tile not on the tab', (port) => {
+        processing(port)
+        port.desk(['h2'], true)
+      }],
+      ['its turn began 120 001 ms ago', async (port) => {
+        processing(port)
+        port.desk(['h1'], true)
+        await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
+      }],
+      ['its turn over', (port) => {
+        processing(port)
+        port.desk(['h1'], true)
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done' } })
+      }],
+      ['the wall clock set back since its turn began', (port) => {
+        processing(port)
+        port.desk(['h1'], true)
+        vi.setSystemTime(Date.now() - 3_600_000)
+      }],
+      // One agent known by two ids: a Harness agent takes the Harness rule, whatever an outside hook says of its session.
+      ['an outside hook\'s prompt for the session h1 holds makes it no more present', (port) => {
+        host().front('orca')
+        host().dialShows(DIAL, { name: 'api', app: 'Harness' }, 'h1')
+        port.desk(['h1'], true)
+        port.observed(hook('turn-start', { sessionId: 's-h1' }))
+      }],
+    ])('rings: a Harness agent, %s', async (_, setup) => {
+      const { port, listener } = devices({ core: bound(), now: () => Date.now() })
+      await setup(port)
+      await rings(listener, HARNESS)
+    })
+  })
+
   // The dial and its cable session hold one question an agent: one asked over another takes its place.
   describe('another question of its agent', () => {
     const QUESTIONS = [{ key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }]
@@ -8868,6 +9972,231 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       summary(port, ID)
       await vi.waitFor(() => expect(tiers()).toHaveLength(2))
       expect(tiers()).toEqual(expect.arrayContaining([['h1', 'alert'], [ID, 'silent']]))
+    })
+  })
+
+  // The person watched it end: its tile updates and nothing sounds (docs/plans/2026-11-26-needs-you-right-design.md,
+  // Part 2).
+  describe('an outside agent\'s turn end, the person there', () => {
+    const tiers = () => calls('summary').map(([agentId, , , tier]) => [agentId, tier])
+    /** sess-1's Stop, past the grace in which its turn could go on. */
+    const stop = async (port: DevicesPort) => {
+      port.observed(hook('turn-stop'))
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+    }
+    beforeEach(() => {
+      vi.useFakeTimers()
+      readers.answer.mockResolvedValue('Built.')
+    })
+
+    it('is silent in All, logged rule:present', async () => {
+      const { port } = devices({ decideTier: null, now: () => Date.now() })
+      seen.host.watching!(true)
+      there(port)
+      await stop(port)
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'silent']]))
+      expect(logs).toContain('[cable] notify · silent · rule:present · present · 0ms')
+      expect(logs.filter((line) => line.includes(ID))).toEqual([])
+      // Not announced: the person's next prompt follows no turn end the dial told them of.
+      port.observed(hook('turn-start'))
+      await port.stop()
+      const days = (JSON.parse(readFileSync(join(dataDir, DIAL_USAGE_FILE), 'utf8')) as { days: Record<string, Record<string, number>> }).days
+      expect(Object.values(days).flatMap((counts) => Object.keys(counts))).not.toContain('dial_value_done_away_prompted_10m')
+    })
+
+    it('rings with another app in front', async () => {
+      const { port } = devices({ decideTier: null, now: () => Date.now() })
+      there(port)
+      host().front('vscode')
+      await stop(port)
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'alert']]))
+      expect(logs.filter((line) => line.includes('rule:present'))).toEqual([])
+    })
+
+    it('is silent in Needs you, under rule:present', async () => {
+      const { port, listener } = devices({ decideTier: null, now: () => Date.now() })
+      expect(listener.notify('you')).toEqual({ mode: 'you' })
+      there(port)
+      await stop(port)
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'silent']]))
+      expect(logs).toContain('[cable] notify · silent · rule:present · present · 0ms')
+    })
+
+    it('a pending notice keeps rule:notice', async () => {
+      const { port, listener } = devices({ decideTier: null, now: () => Date.now() })
+      there(port)
+      expect(listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' })).toEqual({ result: 'shown' })
+      await stop(port)
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'silent']]))
+      expect(logs).toContain('[cable] notify · silent · rule:notice · notice · 0ms')
+      expect(logs.filter((line) => line.includes('rule:present'))).toEqual([])
+    })
+
+    it('a failed turn still rings', async () => {
+      const { port } = devices({ decideTier: null, now: () => Date.now() })
+      there(port)
+      port.observed(hook('turn-error'))
+      await vi.waitFor(() => expect(calls('turnError').map(([agentId]) => agentId)).toEqual([ID]))
+      port.card({ type: 'commander_event', agentId: ID, payload: { kind: 'summary', text: 'done', recap: 'The build broke.', failed: true } })
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'alert']]))
+    })
+  })
+
+  // An ask made with the person there, early in a long turn, rings once at the turn's end if they have gone by then.
+  describe('a quiet card at its turn\'s end (docs/plans/2026-11-26-needs-you-right-design.md, Part 2b)', () => {
+    const PRESENT_MS = 120_000
+    type Listener = ReturnType<typeof fakeListener>
+    const tiers = () => calls('summary').map(([agentId, , , tier]) => [agentId, tier])
+    const shownAsks = () => calls('question').filter(([, id]) => String(id).startsWith('shown:'))
+    /** sess-1's Stop, past the grace in which its turn could go on. */
+    const stop = async (port: DevicesPort) => {
+      port.observed(hook('turn-stop'))
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+    }
+    const processing = (port: DevicesPort) =>
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+    const done = (port: DevicesPort, payload: Record<string, unknown> = {}) =>
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done', ...payload } })
+    /** The notice of [sessionId]'s agent, shown and held quiet on the dial: the id it is held under. No wait: a wait on
+     *  fake timers moves the clock that presence reads. */
+    const quietly = (listener: Listener, sessionId: string): string => {
+      expect(listener.notice({ text: LINE, engine: 'claude', sessionId })).toEqual({ result: 'shown' })
+      const holds = calls('hold') as Array<[string, string]>
+      expect(holds).toHaveLength(1)
+      return holds[0][1]
+    }
+    /** h1's turn past PRESENT_MS, its tile on the window in front all along, and its notice held quiet: the held id. */
+    const harnessQuiet = async (port: DevicesPort, listener: Listener): Promise<string> => {
+      processing(port)
+      port.desk(['h1'], true)
+      const held = quietly(listener, 's-h1')
+      await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
+      return held
+    }
+    /** Asked once, under a new id, the held one closed: a dial mutes a question under an id it holds. */
+    const askedAgain = (agentId: string, held: string, app: string) => {
+      expect(calls('questionClose')).toEqual([[agentId, held]])
+      expect(shownAsks()).toEqual([[agentId, expect.stringMatching(/^shown:/), card(app)]])
+      expect(shownAsks()[0][1]).not.toBe(held)
+    }
+    const stillHeld = () => {
+      expect(shownAsks()).toEqual([])
+      expect(calls('questionClose')).toEqual([])
+    }
+    beforeEach(() => {
+      vi.useFakeTimers()
+      readers.answer.mockResolvedValue('Built.')
+    })
+
+    it('the person gone at its end: asked once, under a new id, and the summary stays silent under rule:notice', async () => {
+      const { port, listener } = devices({ decideTier: null, now: () => Date.now() })
+      there(port)
+      const held = quietly(listener, 'sess-1')
+      host().front('vscode')
+      await stop(port)
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'silent']]))
+      askedAgain(ID, held, 'Orca')
+      expect(logs).toContain('[cable] notify · silent · rule:notice · notice · 0ms')
+      // One ring a turn: the turn's done, then the ask, then its summary, silent.
+      expect(seen.cable.calls.map(([name]) => name).filter((name) => ['turnDone', 'questionClose', 'question', 'summary'].includes(name)))
+        .toEqual(['turnDone', 'questionClose', 'question', 'summary'])
+    })
+
+    it('the person still there: it stays held', async () => {
+      const { port, listener } = devices({ decideTier: null, now: () => Date.now() })
+      there(port)
+      quietly(listener, 'sess-1')
+      await stop(port)
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'silent']]))
+      stillHeld()
+      expect(logs).toContain('[cable] notify · silent · rule:notice · notice · 0ms')
+    })
+
+    // Who started a Harness agent's turn only the core knows: past PRESENT_MS from its start the person reads as gone,
+    // though they may have watched it all along.
+    it('a Harness agent past 120 s: asked', async () => {
+      const { port, listener } = devices({ core: bound(), decideTier: null, now: () => Date.now() })
+      const held = await harnessQuiet(port, listener)
+      done(port)
+      await vi.waitFor(() => expect(shownAsks()).toHaveLength(1))
+      askedAgain('h1', held, 'Harness')
+    })
+
+    it('a Harness agent within 120 s, its tile in front: held', async () => {
+      const { port, listener } = devices({ core: bound(), decideTier: null, now: () => Date.now() })
+      processing(port)
+      port.desk(['h1'], true)
+      quietly(listener, 's-h1')
+      await vi.advanceTimersByTimeAsync(PRESENT_MS)
+      done(port)
+      expect(calls('turnDone')).toEqual([['h1']])
+      stillHeld()
+    })
+
+    it('a failed turn rings as one and leaves it: an outside agent', async () => {
+      const { port, listener } = devices({ decideTier: null, now: () => Date.now() })
+      there(port)
+      quietly(listener, 'sess-1')
+      host().front('vscode')
+      port.observed(hook('turn-error'))
+      await vi.waitFor(() => expect(calls('turnError').map(([agentId]) => agentId)).toEqual([ID]))
+      stillHeld()
+    })
+
+    // A done after the error, in the same turn: one ring, the failed turn's.
+    it('a failed turn rings as one and leaves it: a Harness agent, its done after the error', async () => {
+      const { port, listener } = devices({ core: bound(), decideTier: null, now: () => Date.now() })
+      await harnessQuiet(port, listener)
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: 'The build broke.' } })
+      done(port)
+      expect(calls('turnDone')).toEqual([['h1']])
+      expect(calls('turnError')).toEqual([['h1', 'The build broke.']])
+      stillHeld()
+    })
+
+    // A sub-agent's turn end is not its agent's, and a turn the core gave up waiting on (lib/commander.ts `abandoned`,
+    // flagged the same way) is given up on, not done.
+    it('a silent turn end leaves it', async () => {
+      const { port, listener } = devices({ core: bound(), decideTier: null, now: () => Date.now() })
+      const held = await harnessQuiet(port, listener)
+      done(port, { subagent: true })
+      expect(calls('turnDone')).toEqual([['h1']])
+      stillHeld()
+      done(port)
+      await vi.waitFor(() => expect(shownAsks()).toHaveLength(1))
+      askedAgain('h1', held, 'Harness')
+    })
+
+    // A message sent while the agent worked starts its next turn while the done still waits for the turn's tokens: that
+    // start ends the card, and the done asks nothing after it.
+    it('its next turn starting while its done waits for the turn\'s tokens leaves nothing to ask', async () => {
+      let finish!: (reading: { input: number; cached: number; output: number }) => void
+      let n = 0
+      const readUsage = vi.fn((_id: string) => (++n === 2
+        ? new Promise<{ input: number; cached: number; output: number }>((resolve) => { finish = resolve })
+        : Promise.resolve({ input: 1, cached: 0, output: 1 })))
+      const { port, listener } = devices({ core: bound(), decideTier: null, readUsage, now: () => Date.now() })
+      const turnStarted = () => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      turnStarted()
+      const held = await harnessQuiet(port, listener)
+      done(port)
+      turnStarted()
+      finish({ input: 2, cached: 0, output: 2 })
+      await vi.waitFor(() => expect(calls('questionClose')).toEqual([['h1', held]]))
+      expect(shownAsks()).toEqual([])
+      expect(seen.cable.calls.map(([name]) => name).filter((name) => name === 'turnDone' || name === 'questionClose'))
+        .toEqual(['turnDone', 'questionClose'])
+    })
+
+    it('with no dial at its end it stays held', async () => {
+      const { port, listener } = devices({ decideTier: null, now: () => Date.now() })
+      there(port)
+      quietly(listener, 'sess-1')
+      host().front('vscode')
+      ;(seen.cable as unknown as { connected: boolean }).connected = false
+      await stop(port)
+      await vi.waitFor(() => expect(tiers()).toEqual([[ID, 'silent']]))
+      stillHeld()
     })
   })
 
@@ -9471,7 +10800,7 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
     const { port, live } = withHc()
     port.observed(hook('session-start'))
     live([terminal('t7', { status: undefined, kind: undefined })])
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
   })
 
   it('a hooked agent\'s words go through Herdr Core, counted herdr-app', async () => {
@@ -9663,47 +10992,81 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
     ]))
   })
 
-  // The PM (2026-11-16): a pick of herdr brings Herdr while herdr's ring holds an agent in Herdr's window. herdr 0.8.0's
-  // agents have none of their own (#4366).
+  // A pick of herdr's page brings the app holding the client of the agent the dial lands on, by that agent's open:
+  // Herdr.app for a Herdr.app terminal, the terminal app for a herdr agent whose client runs there, and none for herdr
+  // 0.8.0's own rows, which have no app (docs/plans/2026-11-26-dial-mux-host-pages-design.md §5).
   describe('a pick of herdr', () => {
-    /** Ghostty's two agents keep herdr's ring from being the one shown: the pick switches to it. */
-    const pickHerdr = async (port: DevicesPort) => {
-      elsewhere(port, 'g-1', 'ghostty')
-      elsewhere(port, 'g-2', 'ghostty')
+    /** Ghostty's three agents keep herdr's page from being the one shown: the pick switches to it, and the dial lands on
+     *  [landed], as its session tells the host. */
+    const pickHerdr = async (port: DevicesPort, landed: string) => {
+      for (const sessionId of ['g-1', 'g-2', 'g-3']) elsewhere(port, sessionId, 'ghostty')
       expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('ghostty')
       expect(host().pickApp('herdr')).toBe('switched')
+      host().pickLanded('herdr', landed)
     }
 
-    it('brings Herdr while hc lists an agent', async () => {
+    it('landing on a Herdr.app terminal hc lists brings Herdr.app on it', async () => {
       const { port, live } = withHc()
       live()
-      await pickHerdr(port)
+      const [{ id }] = await listed()
+      await pickHerdr(port, id)
       await vi.waitFor(() => expect(brings()).toEqual(['[device] app filter: bring · ok']))
-      expect(orcaRuns).toEqual([openHerdr])
+      expect(orcaRuns).toEqual([openHerdr, switchTo('t7')])
     })
 
-    it('brings Herdr while a hooked agent in an hc terminal is on herdr\'s ring', async () => {
+    it('landing on a hooked agent in an hc terminal brings Herdr.app', async () => {
       const { port, live } = withHc()
       port.observed(hook('session-start'))
       live([])
-      await pickHerdr(port)
+      await pickHerdr(port, ID)
       await vi.waitFor(() => expect(brings()).toEqual(['[device] app filter: bring · ok']))
       expect(orcaRuns).toEqual([openHerdr])
     })
 
-    // Its terminal holds a shell now: the pane key it keeps is the registry's alone.
-    it('brings nothing once that hooked agent\'s session ended', async () => {
+    // Its terminal holds a shell now: a pick opens only an agent its source can open, so the ended one is skipped.
+    it('landing on that hooked agent once its session ended runs nothing: with no other agent to open, nothing comes forward', async () => {
       const { port, live } = withHc()
       port.observed(hook('session-start'))
       port.observed(hook('session-end'))
       live([])
-      await pickHerdr(port)
-      await vi.advanceTimersByTimeAsync(0)
+      await pickHerdr(port, ID)
+      await vi.waitFor(() => expect(brings()).toEqual(['[device] app filter: bring · none']))
       expect(orcaRuns).toEqual([])
-      expect(brings()).toEqual([])
     })
 
-    it('brings nothing with herdr 0.8.0\'s agents alone on herdr\'s ring', async () => {
+    it('landing on a Herdr.app terminal brings Herdr.app; landing on c, whose herdr client is in a Terminal tab, brings Terminal on c\'s herdr pane', async () => {
+      const terminalApp = join(homedir(), 'Applications', 'Terminal.app')
+      // c (4242) in herdr pane w1:p2, under herdr's server (3900), and herdr's client (4300) in a Terminal tab.
+      readers.processes.mockResolvedValue([
+        { pid: 4242, ppid: 4000, tty: 'ttys030', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys030', executable: 'zsh' },
+        { pid: 3900, ppid: 1, executable: '/opt/homebrew/bin/herdr' },
+        { pid: 4300, ppid: 4298, executable: 'herdr' }, { pid: 4298, ppid: 1, executable: join(terminalApp, 'Contents', 'MacOS', 'Terminal') },
+      ])
+      readers.bundleId.mockImplementation(async (bundle) => bundle === terminalApp ? 'com.apple.Terminal' : undefined)
+      /** The server's client socket and the client connected to it, and the client's tty, as herdr's lookup reads them. */
+      const sockets = 'p3900\nf5\nd0x1111\nn/Users/u/.config/herdr/herdr-client.sock\np4300\nf3\nd0x2222\nn->0x1111\n'
+      const { port, live } = withHc({ orca: { ...onMac, run: async (file: string, args: string[], timeoutMs: number) => {
+        orcaRuns.push([file, args, timeoutMs])
+        return { code: 0, stdout: file === '/usr/sbin/lsof' ? sockets : file === '/bin/ps' ? '4300 ttys004\n' : '' }
+      } } })
+      live()
+      const [{ id: terminal }] = await listed()
+      port.observed({ engine: 'claude', sessionId: 'sess-c', event: 'session-start', cwd: '/work/c', callerPid: 4242,
+        transcriptPath: '/t/sess-c.jsonl', hostHints: { HERDR_PANE_ID: 'w1:p2' } })
+      await vi.waitFor(() => expect(said()).toContain('[device] herdr client · found'))
+      const lookups = orcaRuns.length
+      await pickHerdr(port, terminal)
+      await vi.waitFor(() => expect(brings()).toEqual(['[device] app filter: bring · ok']))
+      expect(orcaRuns.slice(lookups)).toEqual([openHerdr, switchTo('t7')])
+      const runs = orcaRuns.length
+      host().pickLanded('herdr', observedAgentId('claude', 'sess-c'))
+      await vi.waitFor(() => expect(brings()).toHaveLength(2))
+      expect(brings()[1]).toBe('[device] app filter: bring · ok')
+      expect(orcaRuns.slice(runs)).toEqual([['/opt/herdr/bin/herdr', ['agent', 'focus', 'w1:p2'], 10_000],
+        ['/usr/bin/open', ['-b', 'com.apple.Terminal'], 10_000]])
+    })
+
+    it('with herdr 0.8.0\'s agents alone on herdr\'s page, none has an app: nothing runs, and bring · none is logged', async () => {
       const herdrSubs: HerdrSubscriber[] = []
       const herdrListing: HerdrClient = {
         request: async () => ({ ok: true, result: { type: 'agent_list', agents: [{ pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', cwd: '/work/old' }] } }),
@@ -9716,10 +11079,10 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
       live([])
       herdrSubs[0].started()
       await vi.waitFor(async () => expect(await listed()).toHaveLength(1))
-      await pickHerdr(port)
-      await vi.advanceTimersByTimeAsync(0)
+      const [{ id }] = await listed()
+      await pickHerdr(port, id)
+      await vi.waitFor(() => expect(brings()).toEqual(['[device] app filter: bring · none']))
       expect(orcaRuns).toEqual([])
-      expect(brings()).toEqual([])
     })
   })
 
@@ -9788,7 +11151,7 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
     attach(port)
     expect(hc.subs).toEqual([])
     expect(logs).toContain('[devices] herdr-app failed · Error')
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
   })
 
   it('no log line holds an address, a name, a folder or the words', async () => {
@@ -11694,7 +13057,7 @@ describe("the Claude app's Code sessions, from its store (docs/plans/2026-11-19-
     await live()
     port.observed(hook('session-start'))
     // The hook's: named by its folder, as its record gives no name.
-    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+    expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
     port.observed(hook('session-end'))
     expect(await listed()).toEqual([{ id: ID, name: 'Fix the build', caps: 'svf' }])
     expect(await host().openAgent(ID)).toBeUndefined()
@@ -11839,8 +13202,8 @@ describe("the Claude app's Code sessions, from its store (docs/plans/2026-11-19-
       expect(await host().sendTurn(ID, 'second')).toEqual(refused('Still opening Fix the build. Try again in a moment.'))
       await flush()
       port.observed(hook('session-start'))
-      // The hooked copy holds the row, with no voice until its mod polls.
-      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sf' }])
+      // The hooked copy holds the row: its voice is its mod's once it polls.
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'svf' }])
       expect(await poll(port, 'p1', SESSION)).toEqual({ text: 'first' })
       expect(await first).toEqual({ ok: true })
       const third = host().sendTurn(ID, 'third')
@@ -11852,7 +13215,7 @@ describe("the Claude app's Code sessions, from its store (docs/plans/2026-11-19-
     it('words its own path takes while it still waits never go ahead of the first: refused, though its last run left its mod ready', async () => {
       const { port, live } = withStore()
       await live()
-      // Its last run: its mod polled, then the app ended it. The inbox counts its mod ready for 35 s after that poll.
+      // Its last run: its mod polled, then the app ended it. The inbox counts its mod ready for 5 s after that poll.
       port.observed(hook('session-start'))
       const last = poll(port, 'p0', SESSION)
       port.observed(hook('session-end'))
@@ -11866,6 +13229,20 @@ describe("the Claude app's Code sessions, from its store (docs/plans/2026-11-19-
       expect(await poll(port, 'p1', SESSION)).toEqual({ text: 'first' })
       expect(await first).toEqual({ ok: true })
       expect(await second).toEqual(refused('api has not taken your last words yet.'))
+      expect(orcaRuns).toEqual([continued(LOCAL)])
+    })
+
+    // Its copy is listed at its SessionStart, before its mod's first poll: no route yet, but a restart is not what helps.
+    it('a voice start at its copy while the wake still waits for that session is not told to restart; its words wait behind the first', async () => {
+      const { port, live } = withStore()
+      await live()
+      const first = host().sendTurn(ID, 'first')
+      await flush()
+      port.observed(hook('session-start'))
+      expect(host().voiceRefusal(ID)).toBeUndefined()
+      expect(await host().sendTurn(ID, 'second')).toEqual(refused('api has not taken your last words yet.'))
+      expect(await poll(port, 'p1', SESSION)).toEqual({ text: 'first' })
+      expect(await first).toEqual({ ok: true })
       expect(orcaRuns).toEqual([continued(LOCAL)])
     })
 
@@ -12364,6 +13741,8 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
     const { port, live } = withThreads()
     await live()
     port.observed(hook('session-start'))
+    // Placed once the served lookup says its caller is no server (observed.ts askServed).
+    await flush()
     // The hook's copy, with caps of its own: named as the reader names the thread, never by its folder.
     expect((await listed()).map(({ id, name }) => ({ id, name }))).toEqual([{ id: ID, name: 'Fix the build' }])
   })
@@ -12540,6 +13919,8 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       await flush()
       const transcriptPath = join(env.CODEX_HOME, 'sessions', '2026', '11', '23', `rollout-2026-11-23T10-00-00-${THREAD}.jsonl`)
       port.observed({ ...hook('session-start'), transcriptPath })
+      // Placed once the served lookup says its caller is no server (observed.ts askServed).
+      await flush()
       expect(await host().sendTurn(ID, 'second')).toEqual(refused('Fix the build has not taken your last words yet.'))
       expect(codexRuns).toEqual([])
       fake.linked.shift()!()
@@ -12569,6 +13950,8 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       // Its turn started: its live copy, its rollout in Harness's Codex home, takes the row and its voice.
       const transcriptPath = join(env.CODEX_HOME, 'sessions', '2026', '11', '23', `rollout-2026-11-23T10-00-00-${THREAD}.jsonl`)
       port.observed({ ...hook('session-start'), transcriptPath })
+      // Placed once the served lookup says its caller is no server (observed.ts askServed).
+      await flush()
       expect(await host().sendTurn(ID, 'second')).toEqual(refused('Fix the build has not taken your last words yet.'))
       release()
       expect(await first).toEqual({ ok: true })
@@ -13021,23 +14404,75 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     await vi.waitFor(() => expect(held(other)).toBe(DIAL_SKILL))
   })
 
-  it('with no claude given, the daemon\'s own lookup is used and finds none', async () => {
-    // An empty PATH and home: no `claude` of the developer's is found, or run.
+  it('with no claude or codex given, the daemon\'s own lookups are used and find none', async () => {
+    // An empty PATH and home: no `claude` or `codex` of the developer's is found, or run.
     const empty = mkdtempSync(join(homes, 'path-'))
     vi.stubEnv('PATH', empty)
     vi.stubEnv('HOME', empty)
     dialOnce()
     const lookup = vi.spyOn(claudePlugin, 'claudeFound')
+    const codexLookup = vi.spyOn(codexPlugin, 'codexFound')
 
-    await start({ faults: ['fleet'], listen: fakeListener().listen, claude: null }).orcaHomes.landed()
+    await start({ faults: ['fleet'], listen: fakeListener().listen, claude: null, codexFound: null }).orcaHomes.landed()
 
     expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
     // The start's lookup, the process's first: the login shell's PATH is read with it.
     expect(lookup.mock.calls).toEqual([[claudeHome(), true]])
     expect(await lookup.mock.results[0].value).toBeNull()
+    // Codex's after Claude Code's plugin, in the Codex home by its real path, with the login shell's PATH as well.
+    await vi.waitFor(() => expect(codexLookup.mock.calls).toEqual([[realpathSync(env.CODEX_HOME), true]]))
+    expect(await codexLookup.mock.results[0].value).toBeNull()
     await new Promise((resolve) => setImmediate(resolve))
     expect(readSetup(dataDir).plugin).toBeUndefined()
+    expect(readSetup(dataDir).codexPlugin).toBeUndefined()
     expect(logs.filter((line) => line.startsWith('[device] dial setup · claude'))).toEqual([])
+  })
+
+  it('a Codex older than 0.172.0 is set nothing up, and nothing is logged', async () => {
+    dialOnce()
+    const config = join(env.CODEX_HOME, 'config.toml')
+    writeFileSync(config, 'model = "gpt-5"\n')
+    const argv: string[][] = []
+    const run: ClaudeRun = async (args) => {
+      argv.push(args)
+      return { code: 0, stdout: 'codex-cli 0.171.9\n', stderr: '' }
+    }
+
+    await start({ faults: ['fleet'], listen: fakeListener().listen, codexFound: async () => run }).orcaHomes.landed()
+    await vi.waitFor(() => expect(argv).toEqual([['--version']]))
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(argv).toEqual([['--version']])
+    expect(readSetup(dataDir).codexPlugin).toBeUndefined()
+    expect(logs.filter((line) => line.startsWith('[device] codex plugin'))).toEqual([])
+    expect(readFileSync(config, 'utf8')).toBe('model = "gpt-5"\n')
+    expect(existsSync(join(env.CODEX_HOME, 'plugins'))).toBe(false)
+  })
+
+  it('with no plugin source given, a run from the sources sets nothing up', async () => {
+    dialOnce()
+    const claude = fakeClaude()
+
+    await start({ faults: ['fleet'], listen: fakeListener().listen, claude: claude.found, claudePlugin: null }).orcaHomes.landed()
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+    expect(claude.looked).toEqual([])
+    expect(claude.calls).toEqual([])
+    expect(readSetup(dataDir).plugin).toBeUndefined()
+    expect(logs.filter((line) => line.startsWith('[device] dial setup · claude'))).toEqual([])
+  })
+
+  it('a failed plugin step is logged with its reason, and no line of Claude Code\'s', async () => {
+    dialOnce()
+    const run: ClaudeRun = async (args) => args[0] === '--version' ? { code: 0, stdout: '2.1.287 (Claude Code)\n', stderr: '' }
+      : args.includes('add') ? { code: 128, stdout: '', stderr: "fatal: unable to access '/Users/x/claude-marketplace': Could not resolve host\n" }
+        : { code: 0, stdout: args.includes('--json') ? '[]' : '', stderr: '' }
+
+    start({ faults: ['fleet'], listen: fakeListener().listen, claude: async () => run })
+
+    await vi.waitFor(() => expect(logs).toContain('[device] dial setup · claude · failed · marketplace · network'))
+    expect(logs.filter((line) => line.includes('/Users/x'))).toEqual([])
   })
 
   it('a process with no uid writes the dial skill into no home', () => {
@@ -13070,6 +14505,64 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     seen.host.watching!(true)
     expect(held(env.CODEX_HOME)).toBeUndefined()
     await vi.waitFor(() => expect(readers.apps.mock.calls.map(([pids]) => pids)).toEqual([[77]]))
+  })
+
+  describe('the dial skill counted (docs/plans/2026-11-26-dial-skill-usage-design.md)', () => {
+    const usageFile = () => join(dataDir, DIAL_USAGE_FILE)
+    const usageDays = () => (JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days
+    /** Each day's dial skill names, once the devices' stop wrote what waited. */
+    const skillDays = async (port: DevicesPort): Promise<Record<string, string[]>> => {
+      await port.stop()
+      return Object.fromEntries(Object.entries(usageDays()).map(([day, counts]) =>
+        [day, Object.keys(counts).filter((name) => name.startsWith('dial_skill_'))]))
+    }
+
+    it('the skill counts after the start pass, after an attach\'s pass, and at each UTC midnight', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-26T23:59:00Z'))
+      const { port, orcaHomes } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      // A computer that never had a dial: the start pass wrote no skill, so it counted none.
+      await orcaHomes.landed()
+      await vi.advanceTimersByTimeAsync(DIAL_USAGE_WRITE_MS)
+      expect(existsSync(usageFile())).toBe(false)
+      // The attach's pass wrote Codex's skill and counted it, before the day's end.
+      seen.host.watching!(true)
+      await vi.advanceTimersByTimeAsync(DIAL_USAGE_WRITE_MS)
+      expect(usageDays()['2026-11-26']).toMatchObject({ dial_skill_codex_installation_days: 1 })
+      // The 27th counts it at its midnight.
+      await vi.advanceTimersByTimeAsync(60_000)
+      rmSync(join(env.CODEX_HOME, 'skills', 'dial', 'SKILL.md'))
+      // The person deleted it: the 28th's midnight finds none.
+      await vi.advanceTimersByTimeAsync(86_400_000)
+      const days = await skillDays(port)
+      expect(days).toEqual({
+        '2026-11-26': ['dial_skill_codex_installation_days'],
+        '2026-11-27': ['dial_skill_codex_installation_days'],
+        '2026-11-28': [],
+      })
+    })
+
+    it('once a dial attached, the start pass counts the skill', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-26T12:00:00Z'))
+      dialOnce()
+      const { port, orcaHomes } = start({ faults: ['fleet'], listen: fakeListener().listen })
+      await orcaHomes.landed()
+      await vi.advanceTimersByTimeAsync(DIAL_USAGE_WRITE_MS)
+      expect(await skillDays(port)).toEqual({ '2026-11-26': ['dial_skill_codex_installation_days'] })
+    })
+
+    it('with no listener, no skill is looked for', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-11-26T23:59:00Z'))
+      mkdirSync(join(env.CODEX_HOME, 'skills', 'dial'), { recursive: true })
+      writeFileSync(join(env.CODEX_HOME, 'skills', 'dial', 'SKILL.md'), DIAL_SKILL)
+      const { port } = start({ faults: ['fleet'] })
+      seen.host.watching!(true)
+      // Past a midnight.
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(Object.values(await skillDays(port)).flat()).toEqual([])
+    })
   })
 
   describe('Claude Code\'s skill while Harness runs a Claude agent, with its plugin never on', () => {
@@ -14058,13 +15551,6 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
     expect(logs.filter((line) => line === '[device] orca · held')).toEqual(['[device] orca · held'])
   })
 
-  // The dial's own rule for a follow (cableSession.ts followLocal): it moves only to an agent its ring holds.
-  const dialFollows = () => vi.spyOn(seen.cable as unknown as { followLocal: (agentId: string, cause: Parameters<DaemonCableHost['localFollowed']>[0]) => Promise<void> }, 'followLocal')
-    .mockImplementation(async (agentId, cause) => {
-      const { agents } = await host().listAgentSnapshot({ apps: true })
-      seen.host.localFollowed!(cause, agents.some((a) => a.id === agentId) ? 'moved' : 'no-tile')
-    })
-
   it('an agent whose Orca terminal is held and that no terminal row places is in scope by that terminal, and its prompt moves the dial', async () => {
     // Agent 2 runs in an xterm started from Orca terminal 2, and Orca names no terminal an agent runs in.
     readers.processes.mockResolvedValue([...ORCA_CALLERS.filter(({ pid }) => pid !== 4242),
@@ -14317,12 +15803,6 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     await started.settle('orca')
     return { ...started, stream }
   }
-  // The dial's own rule for a follow (cableSession.ts followLocal): it moves only to an agent its ring holds.
-  const dialFollows = () => vi.spyOn(seen.cable as unknown as { followLocal: (agentId: string, cause: Parameters<DaemonCableHost['localFollowed']>[0]) => Promise<void> }, 'followLocal')
-    .mockImplementation(async (agentId, cause) => {
-      const { agents } = await host().listAgentSnapshot({ apps: true })
-      seen.host.localFollowed!(cause, agents.some((a) => a.id === agentId) ? 'moved' : 'no-tile')
-    })
 
   it('with a dial attached, Orca\'s page lists its chats, and the APPS count holds them', async () => {
     const { settle } = await withChats()
@@ -14717,7 +16197,7 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     port.observed(inChat(3))
     await settled()
     // Live, with no poll of its mod yet: no route.
-    expect(host().capsOf(hooked(3), { apps: true })).toBe('sf')
+    expect(host().capsOf(hooked(3), { apps: true })).toBe('svf')
     expect(host().voiceRefusal(hooked(3), { apps: true })).toBe('Type in Orca for chats.')
     const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'chat-sess-3' })
     expect(host().capsOf(hooked(3), { apps: true })).toBe('svf')
@@ -15312,6 +16792,16 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     await host().listAgentSnapshot()
     seen.host.watching!(true)
   }
+  /** Harness agents h1-h3, each with the engine session the core bound to it, and the listener a notice comes through.
+   *  The devices' clock is the faked wall clock: a notice an agent a minute. */
+  const withNotices = () => {
+    const listener = fakeListener()
+    const sessions = ['h1', 'h2', 'h3'].map((agentId) => ({ agentId, registeredAt: 1, engine: 'claude', sessionId: `s-${agentId}` }))
+    const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions as RegisteredSession[]) } })
+    return { ...start({ core, faults: ['fleet'], listen: listener.listen, now: () => Date.now() }), listener }
+  }
+  const notice = (listener: ReturnType<typeof fakeListener>, agentId: string, text: string) =>
+    expect(listener.notice({ text, engine: 'claude', sessionId: `s-${agentId}` })).toEqual({ result: 'shown' })
 
   it('writes the dial\'s day to dial-usage.json: connected on attach, used on a turn', async () => {
     vi.useFakeTimers()
@@ -15628,16 +17118,6 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       Object.fromEntries(Object.entries(await counted(port)).filter(([name]) => name.startsWith('dial_wait_')))
     const question = (requestId: string) => ({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: [] } })
     const closed = (requestId: string) => ({ type: 'commander_question_close', agentId: 'h1', payload: { requestId } })
-    /** Harness agents h1-h3, each with the engine session the core bound to it, and the listener a notice comes through.
-     *  The devices' clock is the faked wall clock: a notice an agent a minute. */
-    const withNotices = () => {
-      const listener = fakeListener()
-      const sessions = ['h1', 'h2', 'h3'].map((agentId) => ({ agentId, registeredAt: 1, engine: 'claude', sessionId: `s-${agentId}` }))
-      const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => sessions as RegisteredSession[]) } })
-      return { ...start({ core, faults: ['fleet'], listen: listener.listen, now: () => Date.now() }), listener }
-    }
-    const notice = (listener: ReturnType<typeof fakeListener>, agentId: string, text: string) =>
-      expect(listener.notice({ text, engine: 'claude', sessionId: `s-${agentId}` })).toEqual({ result: 'shown' })
     const asked = (over: Partial<ObservedAsked> = {}): ObservedAsked => ({
       engine: 'claude', sessionId: 'sess-1', event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/api', ...over,
     })
@@ -15754,6 +17234,18 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       port.observed(asked())
       port.observed(hook('session-end'))
       expect(await waits(port)).toEqual({ dial_wait_elsewhere_2m_to_10m: 1, dial_wait_dial_under_30s: 1, dial_wait_none: 1 })
+    })
+
+    it.each(['AskUserQuestion', 'ExitPlanMode'])('%s is an outside agent\'s wait', async (tool) => {
+      vi.useFakeTimers()
+      const { port } = start({ faults: ['fleet'] })
+      port.observed(hook('session-start'))
+      await attach(port)
+      port.observed(hook('turn-start'))
+      port.observed(asked({ tool, summary: 'x' }))
+      port.observed(hook('turn-stop'))
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      expect(await waits(port)).toEqual({ dial_wait_elsewhere_under_30s: 1 })
     })
 
     // Decision 2: hooked agents only; a Harness agent's aborted turn ends as a finished one does.
@@ -15886,12 +17378,197 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         dial_value_done_away_prompted_10m_installation_days: 1, dial_value_installation_days: 1 })
     })
   })
+
+  describe('the dial skill\'s use (docs/plans/2026-11-26-dial-skill-usage-design.md)', () => {
+    /** How many shown notices the person's prompt answered within 10 min. */
+    const answered = async (port: DevicesPort): Promise<number> => (await counted(port)).dial_notice_answered_10m ?? 0
+    /** The outside agent sess-1's notice, as its session's `harness device notify` sends it. */
+    const outsideNotice = (listener: ReturnType<typeof fakeListener>, text: string) =>
+      expect(listener.notice({ text, engine: 'claude', sessionId: 'sess-1' })).toEqual({ result: 'shown' })
+
+    it('counts each notice the devices answer, by engine, answer and kind, beside the [device] notify line', async () => {
+      const { port, listener } = withNotices()
+      notice(listener, 'h1', 'Waiting · Connect the VPN')
+      // Within the agent's minute.
+      expect(listener.notice({ text: 'Waiting · Sign in to the registry', engine: 'claude', sessionId: 's-h1' }))
+        .toEqual({ result: 'limited' })
+      ;(seen.cable as unknown as { connected: boolean }).connected = false
+      expect(listener.notice({ text: 'Connect the VPN', folder: 'canary-folder' })).toEqual({ result: 'no dial' })
+      const counts = await counted(port)
+      expect(Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_notice_')))).toEqual({
+        dial_notice_installation_days: 1,
+        dial_notice_claude: 2, dial_notice_claude_installation_days: 1,
+        dial_notice_other: 1, dial_notice_other_installation_days: 1,
+        dial_notice_shown: 1, dial_notice_limited: 1, dial_notice_no_dial: 1,
+        dial_notice_waiting: 2, dial_notice_plain: 1,
+      })
+      expect(logs).toContain('[device] notify · claude · shown · waiting')
+      expect(readFileSync(usageFile(), 'utf8')).not.toMatch(/notify|VPN|registry|s-h1|canary-folder/)
+    })
+
+    it('an outside agent\'s person prompt answers its notice, once', async () => {
+      const { port, listener } = withNotices()
+      port.observed(hook('session-start'))
+      await attach(port)
+      outsideNotice(listener, 'Waiting · Connect the VPN')
+      port.observed(hook('turn-start'))
+      port.observed(hook('turn-start'))
+      expect(await answered(port)).toBe(1)
+    })
+
+    it('another session\'s message spends it uncounted', async () => {
+      vi.useFakeTimers()
+      const { port, listener } = withNotices()
+      port.observed(hook('session-start'))
+      await attach(port)
+      outsideNotice(listener, 'Waiting · Connect the VPN')
+      port.observed(hook('turn-start', { relayed: true }))
+      port.observed(hook('turn-start'))
+      // The agent's next notice, a minute on: the person's prompt answers that one alone.
+      await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+      outsideNotice(listener, 'Waiting · Sign in to the registry')
+      port.observed(hook('turn-start'))
+      expect(await answered(port)).toBe(1)
+    })
+
+    it('a resumed session\'s session-start neither answers nor spends it', async () => {
+      const { port, listener } = withNotices()
+      port.observed(hook('session-start'))
+      await attach(port)
+      outsideNotice(listener, 'Waiting · Connect the VPN')
+      port.observed(hook('session-start'))
+      port.observed(hook('turn-start'))
+      expect(await answered(port)).toBe(1)
+    })
+
+    it('a Harness agent\'s own turn_started spends it; the dial\'s voice to it answers it', async () => {
+      vi.useFakeTimers()
+      const { port, listener } = withNotices()
+      await attach(port)
+      const turnStarted = () => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      const voice = (since = Date.now()) => seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since })
+      notice(listener, 'h1', 'Waiting · Connect the VPN')
+      turnStarted()
+      // Spent: a voice begun after that turn started answers nothing.
+      await vi.advanceTimersByTimeAsync(1_000)
+      voice()
+      turnStarted()
+      // A voice waiting as its turn starts.
+      await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+      notice(listener, 'h1', 'Waiting · Sign in to the registry')
+      voice()
+      turnStarted()
+      // A send that returns after the turn its words started.
+      await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+      notice(listener, 'h1', 'Waiting · Approve the deploy')
+      const since = Date.now()
+      turnStarted()
+      voice(since)
+      expect(await answered(port)).toBe(2)
+    })
+
+    it('an agent a listing shows busy spends it uncounted', async () => {
+      vi.useFakeTimers()
+      const subs: HerdrSubscriber[] = []
+      let list: Promise<HerdrAnswer> | undefined
+      const agent = { pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', cwd: '/work/api', agent_session: { kind: 'id', agent: 'claude', value: 'sess-h' } }
+      const client: HerdrClient = {
+        request: () => (list = Promise.resolve<HerdrAnswer>({ ok: true, result: { type: 'agent_list', agents: [agent] } })),
+        subscribe: (_entries, to) => { subs.push(to); return { close: () => {} } },
+        prompt: async () => ({ outcome: 'sent' }),
+        socketStamp: () => '1:1',
+        binary: () => undefined,
+      }
+      const onMac = { ...orca, platform: 'darwin' as const, onPath: (name: string) => `/opt/${name}/bin/${name}` }
+      const listener = fakeListener()
+      const { port } = start({ faults: ['fleet'], herdr: client, orca: onMac, tty: async () => undefined, listen: listener.listen, now: () => Date.now() })
+      seen.host.watching!(true)
+      port.swarms(null)
+      subs[0].started()
+      await list
+      const [{ id }] = (await host().listAgentSnapshot()).agents
+      /** A turn, as herdr's status tells it: idle, then at work. */
+      const turn = () => {
+        for (const status of ['idle', 'working']) {
+          subs[0].event('pane.agent_status_changed', { agent: 'claude', agent_status: status, pane_id: 'w1:p1', workspace_id: 'w1' })
+        }
+      }
+      const shown = (text: string) => expect(listener.notice({ text, engine: 'claude', sessionId: 'sess-h' })).toEqual({ result: 'shown' })
+      shown('Waiting · Connect the VPN')
+      turn()
+      // Spent: a voice begun after that turn started answers nothing.
+      await vi.advanceTimersByTimeAsync(1_000)
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: id, since: Date.now() })
+      turn()
+      // The next notice, a minute on, which the dial's voice answers.
+      await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+      shown('Waiting · Sign in to the registry')
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: id, since: Date.now() })
+      turn()
+      expect(await answered(port)).toBe(1)
+    })
+
+    it('a dial unplugged keeps it: the prompt hook answers it', async () => {
+      const { port, listener } = withNotices()
+      port.observed(hook('session-start'))
+      await attach(port)
+      outsideNotice(listener, 'Waiting · Connect the VPN')
+      seen.host.watching!(false)
+      port.observed(hook('turn-start'))
+      expect(await answered(port)).toBe(1)
+    })
+
+    // Not a ring: the waits keep meaning the dial rang (docs/plans/2026-11-26-needs-you-right-design.md, Part 2).
+    it('a notice held quiet counts as such, opens no wait, and its answer counts', async () => {
+      const { port, listener } = withNotices()
+      await attach(port)
+      // The person with sess-1: their prompt to it in Orca, Orca in front, and the dial on it.
+      host().front('orca')
+      host().dialShows({}, { name: 'api', app: 'Orca' }, ID)
+      port.observed(hook('turn-start'))
+      outsideNotice(listener, 'Waiting · Connect the VPN')
+      // Another agent's, the person not with it: rung, and a wait on the person as before.
+      notice(listener, 'h1', 'Waiting · Connect the VPN')
+      port.observed(hook('turn-start'))
+      port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+      const counts = await counted(port)
+      expect(counts).toMatchObject({
+        dial_notice_shown: 2, dial_notice_present: 1, dial_notice_answered_10m: 1, dial_notice_present_answered_10m: 1,
+      })
+      expect(Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_'))))
+        .toEqual({ dial_wait_elsewhere_under_30s: 1 })
+      expect(readFileSync(usageFile(), 'utf8')).not.toMatch(/sess-1|s-h1/)
+    })
+
+    // From then a ring: the waits count it, as a rung notice's, unless it proceeds (docs/plans/2026-11-26-needs-you-right-
+    // design.md, Part 2b).
+    it.each([['Waiting · Connect the VPN', 1], ['Proceeding · Use Redis', 0]])(
+      'a quiet notice asked at its turn\'s end counts as roused and opens its wait: %s', async (text, waits) => {
+        vi.useFakeTimers()
+        readers.answer.mockResolvedValue('Built.')
+        const { port, listener } = withNotices()
+        await attach(port)
+        // The person with sess-1: their prompt to it in Orca, Orca in front, and the dial on it.
+        host().front('orca')
+        host().dialShows({}, { name: 'api', app: 'Orca' }, ID)
+        port.observed(hook('turn-start'))
+        outsideNotice(listener, text)
+        // Gone to another app by the turn's end.
+        host().front('vscode')
+        port.observed(hook('turn-stop'))
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        port.observed(hook('turn-start'))
+        const counts = await counted(port)
+        expect(counts).toMatchObject({ dial_notice_present: 1, dial_notice_present_roused: 1, dial_notice_present_answered_10m: 1 })
+        expect(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_')).reduce((sum, [, n]) => sum + n, 0))
+          .toBe(waits)
+        expect(readFileSync(usageFile(), 'utf8')).not.toMatch(/sess-1/)
+      })
+  })
 })
 
 describe('the dial follows the pane focused in WezTerm and kitty (docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md)', () => {
   type Run = [string, string[], number]
-  const { listClients } = RECORDED_WEZTERM
-  const { focusedMatch } = RECORDED_KITTY
   /** The callers of the hooks below (4240 + n), each on a terminal of its own made by the n-th of [makers], the last for
    *  the rest: whose pane is the agent's own (scannedApp.ts ptyMaker). */
   const callers = (...makers: string[]): ProcessRow[] => Array.from({ length: 16 }, (_, at) => [
@@ -16478,36 +18155,14 @@ describe('the dial follows the pane focused in WezTerm and kitty (docs/plans/202
 
 describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-11-24-dial-tmux-pane-focus-follow-design.md)', () => {
   type Run = [string, string[], number]
-  const { listClients } = RECORDED_WEZTERM
-  const { focusedMatch } = RECORDED_KITTY
   /** The poll's read of tmux: each client's tty and the pane its session shows, with the focus read's timeout. */
   const READ: Run = ['tmux', ['list-clients', '-F', '#{client_tty}|#{pane_id}'], 2_000]
   /** WezTerm's one read, with the binary the verbs use (the spec's `onPath`). */
   const LIST_CLIENTS: Run = ['/opt/orca/bin/orca', ['cli', '--no-auto-start', 'list-clients', '--format', 'json'], 2_000]
   /** The iTerm2 tab holding the client of the agents' session. */
   const TMUX_TAB = '/dev/ttys002'
-  /** What the poll's read of tmux prints and its exit code; while `held`, each such read waits until the spec lands it,
-   *  then answers as a run that reached its timeout, or, held as `listing`, as tmuxSays has it then. While `slowSelect`,
-   *  a rest's or a tap's select-window waits until the spec lands it too. With `second`, pane %4's session is shown by a
-   *  client of its own (4310) on that tty. The pane WezTerm's GUI focused: none, no GUI
-   *  (RECORDED_WEZTERM.listClients.noGui). The window kitty focused. */
-  const tmuxSays = { clients: '/dev/ttys002|%3\n', code: 0, held: false as boolean | 'listing', land: [] as Array<() => void>,
-    second: undefined as string | undefined, slowSelect: false }
-  const weztermSays = { pane: 0 as number | undefined }
-  const kittySays = { window: 0 }
-  beforeEach(() => {
-    Object.assign(tmuxSays, { clients: '/dev/ttys002|%3\n', code: 0, held: false, land: [], second: undefined, slowSelect: false })
-    weztermSays.pane = 0
-    kittySays.window = 0
-  })
-  /** On macOS, TMUX_IN_ITERM and a second agent (4243) in pane %4's shell (4001), under the same server. */
-  const IN_ITERM: ProcessRow[] = [...TMUX_IN_ITERM,
-    { pid: 4243, ppid: 4001, tty: 'ttys031', executable: 'claude' }, { pid: 4001, ppid: 3900, tty: 'ttys031', executable: 'zsh' }]
-  /** The same, the client (4300) in a terminal of no listed app. */
+  /** IN_ITERM, the client (4300) in a terminal of no listed app. */
   const IN_NO_APP: ProcessRow[] = IN_ITERM.map((p) => (p.pid === 4300 ? { ...p, ppid: 1 } : p))
-  /** The same, the client's shell (4299) in an Orca terminal. */
-  const IN_ORCA: ProcessRow[] = [...IN_ITERM.map((p) => (p.pid === 4299 ? { ...p, ppid: 4295 } : p)),
-    { pid: 4295, ppid: 1, executable: '/Applications/Orca.app/Contents/MacOS/Orca' }]
   /** On Linux: sess-1's caller (4242) in WezTerm's pane 1, on a terminal WezTerm's GUI (3800) made, and sess-2's (4243)
    *  in pane %4's shell (4001) of the person's tmux, whose server made its terminal and whose client (4300) is in another
    *  WezTerm pane. */
@@ -16531,38 +18186,6 @@ describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-1
     { pid: 4300, ppid: 4299, executable: 'tmux' }, { pid: 4299, ppid: 3800, executable: 'zsh' },
     { pid: 4310, ppid: 4309, executable: 'tmux' }, { pid: 4309, ppid: 3800, executable: 'zsh' },
   ]
-  /** The devices' runs, recorded: tmux's facts of panes %3 and %4 (their shells 4000 and 4001, in session `work`, on
-   *  ttys030 and ttys031), their session's one client (4300) on [clientTty], and its clients' listing as tmuxSays has it,
-   *  whose pane on [clientTty] a rest's or a tap's select makes the one selected; WezTerm's clients as recorded, focused
-   *  on weztermSays.pane; kitty's `get-colors` as recorded, its window kittySays.window focused. */
-  const runOn = (clientTty: string) => async (file: string, args: string[], timeoutMs: number) => {
-    orcaRuns.push([file, args, timeoutMs])
-    if (file === 'tmux' && args[0] === 'display-message') return { code: 0, stdout: args.includes('%4') ? '4001|work|\n' : '4000|work|\n' }
-    if (file === 'tmux' && args[0] === 'list-panes') return { code: 0, stdout: '%3|/dev/ttys030|4000|work|\n%4|/dev/ttys031|4001|work|\n' }
-    if (file === 'tmux' && args[0] === 'select-window') {
-      if (tmuxSays.slowSelect) await new Promise<void>((resolve) => { tmuxSays.land.push(resolve) })
-      tmuxSays.clients = `${clientTty}|${args.at(-1)}\n`
-      return { code: 0, stdout: '' }
-    }
-    if (file === 'tmux' && args[1] === '-t') {
-      return { code: 0, stdout: tmuxSays.second !== undefined && args.includes('%4') ? `1794700050|4310|${tmuxSays.second}\n` : `1794700050|4300|${clientTty}\n` }
-    }
-    if (file === 'tmux' && args[0] === 'list-clients') {
-      if (!tmuxSays.held) return { code: tmuxSays.code, stdout: tmuxSays.clients }
-      const listing = tmuxSays.held === 'listing'
-      await new Promise<void>((resolve) => { tmuxSays.land.push(resolve) })
-      return listing ? { code: tmuxSays.code, stdout: tmuxSays.clients } : { code: null, stdout: '' }
-    }
-    if (args[3] === 'get-colors') {
-      return args[5] === `id:${kittySays.window} and state:focused`
-        ? { code: focusedMatch.focused.code, stdout: `${focusedMatch.focused.stdoutFirstLine}\n`, stderr: '' }
-        : { code: focusedMatch.notFocused.code, stdout: '', stderr: `Error: No matching windows for expression: ${args[5]}\n` }
-    }
-    if (!args.includes('list-clients')) return { code: 0, stdout: '' }
-    if (weztermSays.pane === undefined) return { code: listClients.noGui.exitCode, stdout: '', stderr: listClients.noGui.stderr }
-    const clients = (JSON.parse(listClients.gui.stdout) as object[]).map((client) => ({ ...client, focused_pane_id: weztermSays.pane }))
-    return { code: listClients.gui.exitCode, stdout: JSON.stringify(clients), stderr: '' }
-  }
   /** Claude Code in session n, its caller 4241 + n, as its hook says with [hints]. */
   const hook = (n: number, hints: Record<string, string>, over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
     engine: 'claude', sessionId: `sess-${n}`, event: 'session-start', cwd: '/work/api', callerPid: 4241 + n,
@@ -16659,7 +18282,8 @@ describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-1
       ['no dial attached', { attached: false }, 'iterm'],
       ['another app settled', {}, 'ghostty'],
       ['a pane whose client is in no listed app', { rows: IN_NO_APP }, 'iterm'],
-      // Its page is Orca's, whose own focus covers it (the spec's Out of scope).
+      // Its pages are Orca's and tmux's: no Orca order read placed its client at an Orca terminal, so the poll takes none
+      // of it (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md §3).
       ['an agent in tmux inside an Orca terminal with Orca settled', { rows: IN_ORCA }, 'orca'],
       ['the observed agents off', { observed: false }, 'iterm'],
     ])('nothing runs with %s', async (_, over, app) => {
@@ -16744,7 +18368,6 @@ describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-1
       weztermSays.pane = 1
       await next()
       expect(calls('followLocal')).toEqual([[agent(1), 'pane']])
-      expect(logs).not.toContain('[device] app filter: switched · follow')
       seen.host.watching!(false)
       expect(polls()).toEqual([STARTED, stopped(6)])
     })
@@ -16865,15 +18488,18 @@ describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-1
       await settled()
     }
 
-    it('iTerm2 settled and its tmux tab reported: the person moves to the other pane, and the dials follow its agent on tmux\'s page', async () => {
+    it('iTerm2 settled and its tmux tab reported: the person moves to the other pane, and the dials follow its agent on iTerm2\'s page', async () => {
       const { report, settle, next } = await dialWith()
       await settle('iterm')
       report('iterm', TMUX_TAB)
       await next()
+      dialFollows()
       onPane(4)
       await next()
       expect(asked().at(-1)).toEqual([agent(2), 'pane'])
-      expect(await shown()).toBe('tmux')
+      await vi.waitFor(() => expect(paneLines()).toEqual(['[device] pane · moved']))
+      expect(await shown()).toBe('iterm')
+      expect(switches()).toEqual([])
     })
 
     it('a tab app that reported no tab: nothing moves, until it reports one', async () => {
@@ -16921,30 +18547,36 @@ describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-1
       expect(paneAsked()).toEqual([[agent(1), 'pane'], [agent(2), 'pane']])
     })
 
-    it('on Linux, with no tab reports, the one client of the front app that shows an agent\'s session is followed, on tmux\'s page', async () => {
+    it('on Linux, with no tab reports, the one client of the front app that shows an agent\'s session is followed, on that app\'s page', async () => {
       tmuxSays.clients = '/dev/pts/4|%4\n'
       const { settle } = await dialWith({ linux: true })
-      // WezTerm's own agent's page is the one its settle shows.
+      dialFollows()
       await settle('wezterm')
       expect(asked()).toEqual([[agent(2), 'pane']])
-      expect(await shown()).toBe('tmux')
-      expect(switches().at(-1)).toBe('[device] app filter: switched · follow')
+      await vi.waitFor(() => expect(paneLines()).toEqual(['[device] pane · moved']))
+      expect(await shown()).toBe('wezterm')
+      expect(switches()).toEqual([])
     })
 
-    // The PM's decision (2026-11-24, the spec's "Following"): the app's own agent is not on the page a tmux follow holds.
-    it.each<[string, string, string, string, ProcessRow[], ObservedHookEvent, (on: number) => void]>([
-      ['WezTerm', 'WezTerm pane', 'WezTerm', 'wezterm', IN_WEZTERM, inWezterm(1), (on) => { weztermSays.pane = on }],
-      ['kitty', 'kitty window', 'kitty', 'kitty', IN_KITTY, inKitty(1), (on) => { kittySays.window = on }],
-    ])('on Linux, %s in front with tmux in one of its panes: a tmux follow holds tmux\'s page, then a %s\'s agent is followed and the dials turn to %s\'s page', async (_, __, ___, app, rows, own, focusOn) => {
+    // The tmux agent is on the page of the app that holds its client too (docs/plans/2026-11-26-dial-mux-host-pages-design.md
+    // §3): both follows move the dial on that app's page.
+    it.each<[string, string, string, ProcessRow[], ObservedHookEvent, (on: number) => void]>([
+      ['WezTerm', 'WezTerm pane', 'wezterm', IN_WEZTERM, inWezterm(1), (on) => { weztermSays.pane = on }],
+      ['kitty', 'kitty window', 'kitty', IN_KITTY, inKitty(1), (on) => { kittySays.window = on }],
+    ])('on Linux, %s in front with tmux in one of its panes: a tmux pane\'s agent, then a %s\'s, is followed on its page', async (_, __, app, rows, own, focusOn) => {
       tmuxSays.clients = '/dev/pts/4|%4\n'
       const { settle, next } = await dialWith({ linux: true, rows, hooks: [own, inTmux(2)] })
+      dialFollows()
       await settle(app)
       expect(asked()).toEqual([[agent(2), 'pane']])
-      expect(await shown()).toBe('tmux')
+      await vi.waitFor(() => expect(paneLines()).toEqual(['[device] pane · moved']))
+      expect(await shown()).toBe(app)
       focusOn(1)
       await next()
       expect(asked()).toEqual([[agent(2), 'pane'], [agent(1), 'pane']])
+      await vi.waitFor(() => expect(paneLines()).toEqual(['[device] pane · moved', '[device] pane · moved']))
       expect(await shown()).toBe(app)
+      expect(switches()).toEqual([])
     })
 
     it.each<[string, string, ProcessRow[], ObservedHookEvent, (on: number) => void]>([
@@ -17356,14 +18988,17 @@ describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-1
     }
     type Scene = Awaited<ReturnType<typeof herdrWith>>
 
-    it('Terminal settled and the herdr client\'s tab reported: herdr says the other pane took the focus, and the dials follow its agent on herdr\'s page', async () => {
+    it('Terminal settled and the herdr client\'s tab reported: herdr says the other pane took the focus, and the dials follow its agent on Terminal\'s page', async () => {
       const { report, settle, focus } = await herdrWith()
       report('terminal-app', HERDR_TAB)
       await settle('terminal-app')
+      dialFollows()
       await focus('w1:p2')
       expect(asked().at(-1)).toEqual([agent(2), 'pane'])
       expect(paneAsked()).toEqual([[agent(2), 'pane']])
-      expect(await shown()).toBe('herdr')
+      await vi.waitFor(() => expect(logs.filter((line) => line.startsWith('[device] pane'))).toEqual(['[device] pane · moved']))
+      expect(await shown()).toBe('terminal-app')
+      expect(switches()).toEqual([])
       expect(focusLines()).toEqual([])
     })
 
@@ -17399,15 +19034,16 @@ describe('the dial follows the pane focused in tmux and herdr (docs/plans/2026-1
       expect(focusLines()).toEqual(['[device] herdr focus · skipped · not in front'])
     })
 
-    it('on Linux, with no tab reports, it is followed with no tab check, on herdr\'s page', async () => {
+    it('on Linux, with no tab reports, it is followed with no tab check, on Ghostty\'s page', async () => {
       const { settle, focus } = await herdrWith({ linux: true, hooks: [inHerdr(1, 'w1:p1'), inHerdr(2, 'w1:p2'), hook(3, { TERM_PROGRAM: 'ghostty' })] })
-      // Ghostty's own agent's page is the one its settle shows.
       await settle('ghostty')
       expect(await shown()).toBe('ghostty')
+      dialFollows()
       await focus('w1:p2')
       expect(asked()).toEqual([[agent(2), 'pane']])
-      expect(await shown()).toBe('herdr')
-      expect(switches().at(-1)).toBe('[device] app filter: switched · follow')
+      await vi.waitFor(() => expect(logs.filter((line) => line.startsWith('[device] pane'))).toEqual(['[device] pane · moved']))
+      expect(await shown()).toBe('ghostty')
+      expect(switches()).toEqual([])
     })
 
     it('the dial\'s own rest runs herdr agent focus: herdr\'s event for that pane is its echo, and the person\'s next ones are followed', async () => {
@@ -17609,6 +19245,9 @@ describe('Rex\'s ring goes as Rex\'s sidebar, and the dial follows the block foc
     if (file === REX && args[0] === 'block' && args[1] === 'call' && args[6] === 'process') {
       return { code: 0, stdout: JSON.stringify({ foreground: { pid: 4241 + Number(args[5].slice(-12)) } }) }
     }
+    // tmux's facts of pane %3 (its shell 4000) and its session's one client (4300), in a Rex block on ttys015.
+    if (file === 'tmux' && args[0] === 'display-message') return { code: 0, stdout: '4000|work|\n' }
+    if (file === 'tmux' && args[0] === 'list-clients') return { code: 0, stdout: '1794700050|4300|/dev/ttys015\n' }
     if (file === REX && args[0] === 'client') {
       return { code: 0, stdout: JSON.stringify({ clients: [{ client_id: 'client:00000000-0000-4000-8000-0000000000aa',
         info: { kind: 'app', platform: 'macos' }, principal: { uid: process.getuid?.() } }] }) }
@@ -17786,6 +19425,26 @@ describe('Rex\'s ring goes as Rex\'s sidebar, and the dial follows the block foc
       expect(await ring()).toEqual([agent(5), agent(1)])
     })
 
+    // An agent in tmux whose client is in a Rex block is on Rex's page and tmux's (select.ts pagesOf, Diego 2026-11-26).
+    it("tmux inside Rex is on Rex's ring", async () => {
+      const { port } = await dialWith([hook(1), hook(2)])
+      // rx-3's caller (4244) in pane %3's shell (4000) of a tmux server (3950) that made its terminal, and that session's
+      // one client (4300) in a Rex block's shell (4299), on that block's terminal.
+      readers.processes.mockResolvedValue([...REX_CALLERS.filter((p) => p.pid !== 4244),
+        { pid: 4244, ppid: 4000, tty: 'ttys030', executable: 'claude' }, { pid: 4000, ppid: 3950, tty: 'ttys030', executable: 'zsh' },
+        { pid: 3950, ppid: 1, executable: 'tmux' },
+        { pid: 4300, ppid: 4299, tty: 'ttys015', executable: 'tmux' }, { pid: 4299, ppid: 3900, tty: 'ttys015', executable: '-zsh' }])
+      // The client's walk reaches the Rex Server app, which names Rex.
+      readers.bundleId.mockImplementation(async (bundle) => (bundle.endsWith('/Rex Server.app') ? 'com.superlogical.rex' : undefined))
+      port.observed({ ...hook(3), hostHints: { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux' } })
+      await vi.waitFor(() => expect(logs).toContain('[device] tmux client · found'))
+      await settled()
+      const read = await host().listAgentSnapshot({ apps: true })
+      expect(read.apps?.shown).toBe('rex')
+      expect(read.apps?.apps.map(({ id, count }) => [id, count])).toEqual([['rex', 3], ['tmux', 1]])
+      expect(read.agents.map((a) => a.id)).toContain(agent(3))
+    })
+
     // An older hook sends no REX_SESSION, so its agent has no block of its own: the block running its process places it,
     // as one the scan found. With none running it, it has no block at all, and Rex's focus has nothing to follow.
     it("an older hook's agent is placed by its process; with no block running it, it has none, and no poll runs", async () => {
@@ -17895,6 +19554,516 @@ describe('Rex\'s ring goes as Rex\'s sidebar, and the dial follows the block foc
       await next()
       expect(asked()).toEqual([[agent(1), 'pane']])
       expect(logs).toContain('[device] pane · skipped · echo')
+    })
+  })
+})
+
+describe('tmux inside an Orca tab (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md)', () => {
+  const H = (n: number) => `term_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  /** Claude Code in session n, its caller 4241 + n, in an Orca terminal, as its hook says with [hints]. */
+  const hook = (n: number, hints: Record<string, string>, over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
+    engine: 'claude', sessionId: `sess-${n}`, event: 'session-start', cwd: '/work/api', callerPid: 4241 + n,
+    transcriptPath: `/t/sess-${n}.jsonl`,
+    hostHints: { ORCA_AGENT_SESSION_ID: 'orca-1', __CFBundleIdentifier: 'com.stablyai.orca', ...hints }, ...over,
+  })
+  /** In pane %(n + 2) of the person's tmux, whose client runs in Orca terminal 2: the handle it inherited. */
+  const inTmux = (n: number, over: Partial<ObservedHookEvent> = {}) =>
+    hook(n, { TMUX_PANE: `%${n + 2}`, TERM_PROGRAM: 'tmux', ORCA_TERMINAL_HANDLE: H(2) }, over)
+  const c = observedAgentId('claude', 'sess-1')
+  const a = observedAgentId('claude', 'sess-3')
+  /** The tty of the client of pane %4's session of its own, as tmuxSays.second names it. */
+  const SECOND = '/dev/ttys003'
+  /** IN_ORCA, and a's caller (4244) on a terminal Orca's terminal host (4280) made; with `second`, the client of pane %4's
+   *  session (4310) under a shell (4309) of Orca's too. */
+  const rows = (second: boolean): ProcessRow[] => [...IN_ORCA,
+    { pid: 4244, ppid: 4280, tty: 'ttys010', executable: 'claude' }, { pid: 4280, ppid: 1, executable: 'Orca Agents' },
+    ...second ? [{ pid: 4310, ppid: 4309, executable: 'tmux' }, { pid: 4309, ppid: 4295, executable: '-zsh' }] : []]
+  const host = () => seen.dial as unknown as DaemonCableHost
+  /** Lets what a landing sets off run. */
+  const settled = () => new Promise((resolve) => setImmediate(resolve))
+  const clientLines = () => logs.filter((line) => line.startsWith('[device] tmux client ·'))
+  let clock = 0
+  /** The scene, on macOS: agents c (sess-1) and d (sess-2) in panes %3 and %4 of the person's tmux session `work`, its one
+   *  client on /dev/ttys002 under a shell in Orca terminal 2, Orca's process above it (IN_ORCA), and a plain agent a
+   *  (sess-3) in its own Orca terminal 1; tmux answering as runOn does; each tmux agent's client lookup landed, unless
+   *  `held`, when its `list-clients -t` waits until the spec runs `lookups`; Orca's reads the spec lands (`land`), its CLI
+   *  watching focus when `watches`; no window; a dial attached; the devices' monotonic clock at 0. With `second`, pane
+   *  %4's session has a client of its own on SECOND; [d] changes d's hook. `settle` keeps an app in front for the settle.
+   *  The timers are held; `setImmediate` is left to let a landing run. */
+  const orcaTmux = async (over: { second?: boolean; d?: Partial<ObservedHookEvent>; held?: boolean; watches?: boolean } = {}) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    clock = 0
+    readers.processes.mockResolvedValue(rows(over.second === true))
+    readers.bundleId.mockImplementation(async (bundle) => (bundle === '/Applications/Orca.app' ? 'com.stablyai.orca' : undefined))
+    if (over.second) tmuxSays.second = SECOND
+    const lookups: Array<() => void> = []
+    const tmux = runOn('/dev/ttys002')
+    const run = async (file: string, args: string[], timeoutMs: number) => {
+      if (over.held && file === 'tmux' && args[1] === '-t') await new Promise<void>((resolve) => { lookups.push(resolve) })
+      return tmux(file, args, timeoutMs)
+    }
+    const listener = fakeListener()
+    const fake = fakeOrcaReads({ watches: over.watches })
+    const started = start({ faults: ['fleet'], listen: listener.listen, now: () => clock, tty: async () => undefined, orcaReads: fake.reads,
+      orca: { ...orca, platform: 'darwin', run } })
+    const d = inTmux(2, over.d)
+    for (const event of [inTmux(1), d, hook(3, { ORCA_TERMINAL_HANDLE: H(1) })]) started.port.observed(event)
+    if (over.held) await vi.waitFor(() => expect(lookups).toHaveLength(2))
+    else await vi.waitFor(() => expect(clientLines()).toHaveLength(2))
+    // The reads of their terminals' maker land.
+    await settled()
+    seen.host.watching!(true)
+    started.port.swarms(null)
+    /** The latest order read lands with these tabs and these terminals an agent runs in: a handle alone is one in a tab
+     *  with no title. */
+    const land = async (tabs: Array<string | { handle: string; title?: string; renamed?: true }>, terminals: OrcaTerminal[]) => {
+      await settled()
+      const read = fake.orders.at(-1)
+      expect(read, 'a read asked').toBeTypeOf('function')
+      read!({ tabs: tabs.map((tab) => typeof tab === 'string' ? { handle: tab } : tab), terminals, worktrees: new Map() })
+      await settled()
+    }
+    const settle = async (app: string) => {
+      expect(listener.front(app)).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+      await settled()
+    }
+    return { ...started, listener, fake, land, settle, lookups, d: observedAgentId(d.engine, d.sessionId) }
+  }
+  /** Orca's terminal `n`, Claude Code in it, in that folder. */
+  const claudeIn = (n: number, worktreePath = '/work/api', agentIdentity = 'claude'): OrcaTerminal => ({ handle: H(n), worktreePath, agentIdentity })
+  const ring = async () => (await host().listAgentSnapshot({ apps: true })).agents.map((agent) => agent.id)
+  /** The names Orca's ring lists. */
+  const names = async () => (await host().listAgentSnapshot({ apps: true })).agents.map((agent) => agent.name)
+  /** Orca's ring for the worktree on screen, its terminals [handles]: the plugin's dial stream open and Orca settled. */
+  const onScreen = async ({ listener, settle }: Awaited<ReturnType<typeof orcaTmux>>, handles: string[]) => {
+    listener.dial()
+    await settle('orca')
+    expect(listener.orcaFront(handles)).toBeUndefined()
+    return ring()
+  }
+  const switchTo = (n: number): [string, string[], number] => ['/opt/orca/bin/orca', ['terminal', 'switch', '--terminal', H(n), '--json'], 10_000]
+
+  describe('placement by the tmux client', () => {
+    it('two agents under one tmux client in the one free terminal of their folder and engine are both placed there: they share its rank and its scope', async () => {
+      const scene = await orcaTmux()
+      await scene.land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, scene.d, a])
+      expect(await onScreen(scene, [H(2)])).toEqual([c, scene.d])
+    })
+
+    it.each([['renamed', { renamed: true as const }], ['as Orca titled it', {}]])('a terminal two placed agents share names neither by its tab, %s; one placed alone takes its tab\'s name', async (_, renamed) => {
+      const { port, land, d } = await orcaTmux()
+      const tabs = [{ handle: H(2), title: 'Tmux', ...renamed }, { handle: H(1), title: 'One' }]
+      await land(tabs, [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, d, a])
+      expect(await names()).toEqual(['api', 'api', 'One'])
+      // d's session and process end: its row goes at the look within 2 s, which asks one more read.
+      readers.ended.add(4243)
+      port.observed(inTmux(2, { event: 'session-end' }))
+      await vi.advanceTimersByTimeAsync(2_000)
+      await land(tabs, [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, a])
+      expect(await names()).toEqual(['Tmux', 'One'])
+    })
+
+    it('a Codex under that client in that folder is placed there too, whatever engine Orca names', async () => {
+      const scene = await orcaTmux({ d: { engine: 'codex' } })
+      await scene.land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, scene.d, a])
+      expect(await onScreen(scene, [H(2)])).toEqual([c, scene.d])
+    })
+
+    it('an agent of that client in another folder is not placed', async () => {
+      const scene = await orcaTmux({ d: { cwd: '/work/web' } })
+      await scene.land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, a, scene.d])
+      expect(await onScreen(scene, [H(2)])).toEqual([c])
+    })
+
+    it('candidates on two clients place neither', async () => {
+      const scene = await orcaTmux({ second: true })
+      await scene.land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([a, c, scene.d])
+      expect(await onScreen(scene, [H(2)])).toEqual([])
+    })
+
+    it('a Claude Code with no pane and no client in that folder blocks it: nobody is placed', async () => {
+      // Running in another Orca tab before the dial came, as its parent processes say, idle since: no hook, so no pane and
+      // no client.
+      readers.known.set('sess-4', 'terminal')
+      readers.owners.set('sess-4', { engine: 'claude', pid: 4245 })
+      readers.rows.set('sess-4', { cwd: '/work/api', transcriptPath: null })
+      readers.working.set('sess-4', false)
+      readers.apps.mockResolvedValueOnce(new Map([[4245, 'orca']]))
+      const scene = await orcaTmux()
+      const found = observedAgentId('claude', 'sess-4')
+      const terminals = [claudeIn(1), claudeIn(2), claudeIn(4)]
+      // The scan's agent came during the attach's read: one more read after it.
+      await scene.land([H(2), H(1), H(4)], terminals)
+      await scene.land([H(2), H(1), H(4)], terminals)
+      expect(scene.fake.orders).toHaveLength(2)
+      expect(await ring()).toEqual([a, c, scene.d, found])
+      expect(await onScreen(scene, [H(2)])).toEqual([])
+    })
+
+    it('a client two free terminals would take places nobody', async () => {
+      const scene = await orcaTmux({ d: { cwd: '/work/web' } })
+      await scene.land([H(2), H(1), H(4)], [claudeIn(1), claudeIn(2), claudeIn(4, '/work/web')])
+      expect(await ring()).toEqual([a, c, scene.d])
+      expect(await onScreen(scene, [H(2), H(4)])).toEqual([])
+    })
+
+    it('two free terminals of that folder and engine place nobody', async () => {
+      const scene = await orcaTmux()
+      await scene.land([H(2), H(1), H(4)], [claudeIn(1), claudeIn(2), claudeIn(4)])
+      expect(await ring()).toEqual([a, c, scene.d])
+      expect(await onScreen(scene, [H(2), H(4)])).toEqual([])
+    })
+
+    it('a tab whose selected pane runs a shell is listed with no engine: its client is placed nowhere until a read names one', async () => {
+      const { land, d } = await orcaTmux()
+      await land([H(2), H(1)], [claudeIn(1)])
+      expect(await ring()).toEqual([a, c, d])
+      // The read the dial's next attach asks for, with Claude Code at the pane tmux shows there again.
+      seen.host.watching!(false)
+      seen.host.watching!(true)
+      await land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, d, a])
+    })
+
+    it('a client that lands after the order read asks one more read, which places by it', async () => {
+      const { land, fake, lookups, d } = await orcaTmux({ held: true })
+      await land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([a, c, d])
+      for (const lookup of lookups.splice(0)) lookup()
+      await vi.waitFor(() => expect(clientLines()).toHaveLength(2))
+      await settled()
+      expect(fake.orders).toHaveLength(2)
+      await land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, d, a])
+    })
+
+    it('a tap on d switches Orca to that terminal before tmux shows its pane, and its words are typed into no Orca terminal and no tmux', async () => {
+      const { port, land, d } = await orcaTmux()
+      await land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      orcaRuns.length = 0
+      expect(await host().openAgent(d)).toBeUndefined()
+      // Its pane checked, then selected on its own session, then Orca brought forward by its bundle.
+      expect(orcaRuns).toEqual([switchTo(2), ['tmux', expect.arrayContaining(['display-message', '%4']), 10_000],
+        ['tmux', ['select-window', '-t', '%4', ';', 'select-pane', '-t', '%4'], 10_000], ['/usr/bin/open', ['-b', 'com.stablyai.orca'], 10_000]])
+      // The words go by its mod's held poll: nothing runs.
+      const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-2' })
+      orcaRuns.length = 0
+      expect(await host().sendTurn(d, 'run the tests')).toEqual({ ok: true })
+      expect(await poll).toEqual({ text: 'run the tests' })
+      await settled()
+      expect(orcaRuns).toEqual([])
+    })
+
+    it('its lines hold no tty, handle or agent', async () => {
+      const { port, land, d } = await orcaTmux()
+      const tabs = [{ handle: H(2), title: 'Tmux' }, { handle: H(1), title: 'One' }]
+      await land(tabs, [claudeIn(1), claudeIn(2)])
+      await host().openAgent(d)
+      port.observed(inTmux(2, { event: 'session-end' }))
+      await land(tabs, [claudeIn(1), claudeIn(2)])
+      const secrets = [H(1), H(2), c, d, a, 'sess-', 'ttys', '%3', '%4']
+      expect(logs.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([])
+    })
+  })
+
+  // Orca's focus watch tells the terminal in front; the tmux pane poll reads the client placed there (the spec's §2 and
+  // §3).
+  describe('following', () => {
+    /** The poll's read of tmux: each client's tty and the pane its session shows, with the focus read's timeout. */
+    const READ: [string, string[], number] = ['tmux', ['list-clients', '-F', '#{client_tty}|#{pane_id}'], 2_000]
+    /** The poll's reads of tmux: not a client lookup's `list-clients -t`. */
+    const reads = () => orcaRuns.filter(([file, args]) => file === 'tmux' && args[0] === 'list-clients' && !args.includes('-t'))
+    const asked = () => calls('followLocal')
+    const paneAsked = () => asked().filter(([, cause]) => cause === 'pane')
+    const paneLines = () => logs.filter((line) => line.startsWith('[device] pane'))
+    const ECHO = '[device] pane · skipped · echo'
+    const NOT_IN_FRONT = '[device] pane · skipped · not in front'
+    /** The client on /dev/ttys002 shows pane %n. */
+    const onPane = (n: number) => { tmuxSays.clients = `/dev/ttys002|%${n}\n` }
+    /** Lands the tmux reads held, and what their answers set off. */
+    const landReads = async () => {
+      for (const landing of tmuxSays.land.splice(0)) landing()
+      await settled()
+    }
+    type Following = Awaited<ReturnType<typeof following>>
+    /** The scene with Orca's CLI watching focus, its order read landed (c and d placed at terminal 2 by their client,
+     *  unless [over] says otherwise), and Orca settled: the watch runs and told no line yet, and the poll's first read
+     *  ran. `line` is a line of the latest watch; `next` lets FOCUS_POLL_MS pass, [times] over, each read landing. */
+    const following = async (over: Parameters<typeof orcaTmux>[0] = {}) => {
+      const scene = await orcaTmux({ ...over, watches: true })
+      await scene.land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      await scene.settle('orca')
+      const line = (handle: string | null) => {
+        const watch = scene.fake.watches.at(-1)
+        expect(watch, 'a watch runs').toBeDefined()
+        watch!.line(handle)
+      }
+      const next = async (times = 1) => {
+        for (let i = 0; i < times; i++) {
+          await vi.advanceTimersByTimeAsync(FOCUS_POLL_MS)
+          await settled()
+        }
+      }
+      return { ...scene, line, next }
+    }
+
+    it('Orca\'s watch on the tmux tab: one read, and the dial turns to the agent at the pane tmux shows there', async () => {
+      const { line, next } = await following()
+      expect(reads()).toEqual([])
+      line(H(2))
+      await next()
+      expect(reads()).toEqual([READ])
+      expect(asked()).toEqual([[c, 'pane']])
+    })
+
+    it.each<[string, Parameters<typeof orcaTmux>[0], (scene: Following) => unknown]>([
+      ['no focus line yet', {}, () => {}],
+      ['the watch on a\'s own terminal', {}, ({ line }) => line(H(1))],
+      ['the watch on a terminal whose client is not placed, its candidates on two clients', { second: true }, ({ line }) => line(H(2))],
+      ['Orca not settled', {}, async ({ settle, line }) => { await settle('ghostty'); line(H(2)) }],
+      ['no dial', {}, ({ line }) => { seen.host.watching!(false); line(H(2)) }],
+    ])('no tmux read with %s', async (_, over, act) => {
+      const scene = await following(over)
+      await act(scene)
+      await scene.next(3)
+      expect(reads()).toEqual([])
+    })
+
+    it('a\'s tab, then the tmux tab again before the next read: the dial turns to that agent again', async () => {
+      const { line, next } = await following()
+      line(H(2))
+      await next()
+      line(H(1))
+      line(H(2))
+      await next()
+      expect(asked()).toEqual([[c, 'pane'], [a, 'focus'], [c, 'pane']])
+    })
+
+    it('a tmux pane switch in that tab turns the dial to that pane\'s agent', async () => {
+      const { line, next, d } = await following()
+      line(H(2))
+      await next()
+      onPane(4)
+      await next()
+      expect(paneAsked()).toEqual([[c, 'pane'], [d, 'pane']])
+    })
+
+    // tmux's client in that tab switched to another session, or its session to another pane.
+    it.each<[string, Parameters<typeof orcaTmux>[0], number, boolean]>([
+      ['d\'s, placed there, turns the dial to d', {}, 4, true],
+      ['one whose agent is in another folder, so not placed, moves nothing', { d: { cwd: '/work/web' } }, 4, false],
+      ['one with no agent moves nothing', {}, 5, false],
+    ])('the client shows another pane: %s', async (_, over, shown, moves) => {
+      const { line, next, d } = await following(over)
+      line(H(2))
+      await next()
+      onPane(shown)
+      await next()
+      expect(paneAsked()).toEqual([[c, 'pane'], ...moves ? [[d, 'pane']] : []])
+    })
+
+    it('a listing that names the pane on another tty moves nothing', async () => {
+      const { line, next } = await following()
+      line(H(2))
+      await next()
+      // Orca's told client shows a pane no agent runs in; d's pane is shown by another client.
+      tmuxSays.clients = '/dev/ttys002|%5\n/dev/ttys003|%4\n'
+      await next()
+      expect(paneAsked()).toEqual([[c, 'pane']])
+      expect(paneLines()).toEqual([])
+    })
+
+    it.each(['rest', 'tap'] as const)('the dial\'s own %s on a placed agent: the read that sees its pane is its echo within TAB_ECHO_MS, and the person moving there later turns the dial', async (move) => {
+      const { line, next, d } = await following()
+      line(H(2))
+      await next()
+      // Its select makes pane %4 the session's selected one.
+      if (move === 'rest') host().swipeEnded(d, 'rest')
+      else expect(await host().openAgent(d)).toBeUndefined()
+      await settled()
+      expect(tmuxSays.clients).toBe('/dev/ttys002|%4\n')
+      clock = 1_999
+      await next()
+      expect(paneLines()).toEqual([ECHO])
+      onPane(3)
+      await next()
+      onPane(4)
+      await next()
+      expect(paneAsked()).toEqual([[c, 'pane'], [c, 'pane'], [d, 'pane']])
+      expect(paneLines()).toEqual([ECHO])
+    })
+
+    it('a hand turn while a read runs leaves the dial where it was turned', async () => {
+      const { line, next } = await following()
+      line(H(2))
+      await next()
+      tmuxSays.held = 'listing'
+      onPane(4)
+      await next()
+      turnTo(a)
+      await landReads()
+      expect(paneLines()).toEqual([ECHO])
+      expect(paneAsked()).toEqual([[c, 'pane']])
+    })
+
+    it('the person focusing a\'s tab while tmux is read: the pane the read names moves nothing', async () => {
+      const { line, next } = await following()
+      line(H(2))
+      await next()
+      tmuxSays.held = 'listing'
+      onPane(4)
+      await next()
+      line(H(1))
+      await landReads()
+      expect(paneLines()).toEqual([NOT_IN_FRONT])
+      expect(asked()).toEqual([[c, 'pane'], [a, 'focus']])
+    })
+
+    it('an agent whose client changed while tmux is read moves nothing', async () => {
+      const { port, line, next } = await following()
+      line(H(2))
+      await next()
+      tmuxSays.held = 'listing'
+      onPane(4)
+      await next()
+      // d's session is shown by a client of its own now, in another Orca terminal: its session-start past the lookup's
+      // hold finds it.
+      readers.processes.mockResolvedValue(rows(true))
+      tmuxSays.second = SECOND
+      clock = OUTER_EVERY_MS
+      port.observed(inTmux(2))
+      await vi.waitFor(() => expect(clientLines()).toHaveLength(3))
+      await settled()
+      await landReads()
+      expect(paneLines()).toEqual([NOT_IN_FRONT])
+      expect(paneAsked()).toEqual([[c, 'pane']])
+    })
+
+    it('an agent placed there no more by the time tmux\'s read lands moves nothing', async () => {
+      const { port, land, line, next } = await following()
+      line(H(2))
+      await next()
+      tmuxSays.held = 'listing'
+      onPane(4)
+      await next()
+      // d works in another folder now, and a's session ends: the order read a's leaving asks lands with d out of the
+      // tab's folder, so placed nowhere, while c keeps its client there.
+      port.observed(inTmux(2, { event: 'turn-stop', cwd: '/work/web' }))
+      readers.ended.add(4244)
+      port.observed(hook(3, { ORCA_TERMINAL_HANDLE: H(1) }, { event: 'session-end' }))
+      await vi.advanceTimersByTimeAsync(2_000)
+      await land([H(2)], [claudeIn(2)])
+      await landReads()
+      expect(paneLines()).toEqual([NOT_IN_FRONT])
+      expect(paneAsked()).toEqual([[c, 'pane']])
+    })
+
+    // The person turns the dial as Orca comes forward on the tmux tab (#4311): Orca's settle, or the watch's first line,
+    // which is the focus as Orca settled when the watch starts with it settled.
+    it.each<[string, (scene: Following) => unknown, (scene: Following, again: boolean) => Promise<void>]>([
+      ['Orca settling back from another app with the watch on it',
+        async ({ settle, line }) => { await settle('ghostty'); line(H(2)) },
+        async ({ settle }) => { await settle('ghostty'); await settle('orca') }],
+      ['the watch\'s first line after a dial attached', () => {}, async ({ line }, again) => {
+        if (again) {
+          seen.host.watching!(false)
+          seen.host.watching!(true)
+          await settled()
+        }
+        line(H(2))
+      }],
+    ])('%s on the tmux tab: the dial turned within ATTACH_ECHO_MS stays; past it, the dial turns', async (_, before, comes) => {
+      const scene = await following()
+      await before(scene)
+      turnTo(a)
+      clock = 1_999
+      await comes(scene, false)
+      await scene.next()
+      expect(paneLines()).toEqual([ECHO])
+      expect(paneAsked()).toEqual([])
+      clock = 2_000
+      await comes(scene, true)
+      await scene.next()
+      expect(paneAsked()).toEqual([[c, 'pane']])
+      expect(paneLines()).toEqual([ECHO])
+    })
+
+    it('a placement landing after the focus line tells its client then: the next read turns the dial', async () => {
+      const { fake, land, settle } = await orcaTmux({ watches: true })
+      await settle('orca')
+      fake.watches[0].line(H(2))
+      expect(reads()).toEqual([])
+      await land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(reads()).toEqual([READ])
+      expect(asked()).toEqual([[c, 'pane']])
+    })
+
+    it('a client landing that leaves its agent placed where it was, by that client now, starts the reads', async () => {
+      // c alone in its folder and engine, d in another folder: before its client's lookup lands, c is placed by
+      // elimination with no client, and the read the landing asks places it at the same terminal, by its client.
+      const { land, lookups, settle, fake, d } = await orcaTmux({ held: true, watches: true, d: { cwd: '/work/web' } })
+      await land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, a, d])
+      await settle('orca')
+      fake.watches[0].line(H(2))
+      for (const lookup of lookups.splice(0)) lookup()
+      await vi.waitFor(() => expect(clientLines()).toHaveLength(2))
+      await settled()
+      expect(fake.orders).toHaveLength(2)
+      await land([H(2), H(1)], [claudeIn(1), claudeIn(2)])
+      expect(await ring()).toEqual([c, a, d])
+      expect(reads()).toEqual([READ])
+      expect(asked()).toEqual([[c, 'pane']])
+    })
+
+    it.each<[string, (scene: Following) => unknown]>([
+      ['the watch ending', ({ fake }) => fake.watches[0].end()],
+      ['the dial going', () => seen.host.watching!(false)],
+      ['another app settling', ({ settle }) => settle('ghostty')],
+    ])('%s stops the reads', async (_, stop) => {
+      const scene = await following()
+      scene.line(H(2))
+      await scene.next()
+      expect(reads()).toEqual([READ])
+      await stop(scene)
+      await settled()
+      const ran = reads().length
+      await scene.next(3)
+      expect(reads()).toHaveLength(ran)
+    })
+
+    it('its lines name no tty, pane, handle or agent', async () => {
+      const { line, next, d } = await following()
+      // A follow, a pane switch, the dial's own rest, a hand turn while a read runs, and a's tab while one runs.
+      line(H(2))
+      await next()
+      onPane(4)
+      await next()
+      host().swipeEnded(c, 'rest')
+      await settled()
+      await next()
+      tmuxSays.held = 'listing'
+      onPane(4)
+      await next()
+      turnTo(a)
+      await landReads()
+      onPane(3)
+      await next()
+      line(H(1))
+      await landReads()
+      seen.host.watching!(false)
+      const lines = paneLines()
+      expect(lines).toHaveLength(3)
+      for (const said of lines) expect(said).toMatch(/^\[device\] pane · skipped · (echo|unknown agent|not in front)$/)
+      const secrets = [H(1), H(2), c, d, a, 'sess-', 'ttys', '%3', '%4']
+      expect(logs.filter((said) => secrets.some((secret) => said.includes(secret)))).toEqual([])
     })
   })
 })

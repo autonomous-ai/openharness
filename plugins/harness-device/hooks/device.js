@@ -14,7 +14,8 @@ const FOLLOW = ['device', 'claude', 'inbox']
 const TELL = ['device', 'claude', 'attach']
 const ASKED = ['device', 'claude', 'asked']
 const SENT = '{"sent":true}'
-// No launcher, no daemon, no dial watching: the daemon answers at once, so ask again only this often.
+// No launcher, no daemon, or a poll the daemon refused (its devices failing, too many polls): asked again at once it
+// would fail the same way, so ask again only this often. With no dial watching the daemon holds the poll instead.
 const RETRY_MS = 60_000
 // A 404, or a launcher that exits non-zero, is a Harness older than the inbox: it does not change before an update. On
 // Windows `inbox`'s `{"off":true}` waits as long, and so does a sixth follower in a row that ended under RAN_MS.
@@ -28,8 +29,9 @@ const RELINK_MS = 30_000
 // `link` reads one file and checks one socket, and `attach` sends one message, so each answers as the CLI starts; under
 // RELINK_MS, so two never run at once.
 const RELINK_TIMEOUT_MS = 5_000
-// `asked` bounds its post at 1 s: the hook's own timeout.
-const ASKED_TIMEOUT_MS = 5_000
+// Nothing waits on `asked` (the mod runs it from a timer), and on Windows its post alone can take 4 s, plus the CLI's
+// start on a busy machine.
+const ASKED_TIMEOUT_MS = 10_000
 // Windows: a follower that ran this long was holding polls, so the next starts after RESTART_MS and the count of quick
 // ends starts over. Quick ends in a row start again after 1, 2, 4, 8 and 16 s, and the sixth waits OLD_HARNESS_MS.
 const RAN_MS = 60_000

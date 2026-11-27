@@ -1,18 +1,19 @@
 /**
  * `harness device claude …`, `codex …`, `vscode …` and `orca …` as a person, the plugin's hook and its mod run them:
  * a fake `claude` (a ClaudeRun that answers from a table), Claude Code's settings in a throwaway CLAUDE_CONFIG_DIR,
- * Codex's home a throwaway folder, VS Code a fake one under a throwaway home, a fake `orca` (testing/fakeOrcaCli.ts)
+ * a fake `codex` (one that writes what codex-cli 0.172.0 writes) and Codex's homes throwaway folders, VS Code a fake one under a throwaway home, a fake `orca` (testing/fakeOrcaCli.ts)
  * holding the plugin's approvals, and a daemon and the devices' listener on sockets in a throwaway folder (on Windows
  * their pipes, stood in by sockets named as pipes are).
- * The real `claude`, `code`, `orca`, ~/.claude, ~/.codex, ~/.vscode and the daemon are never touched.
+ * The real `claude`, `codex`, `code`, `orca`, ~/.claude, ~/.codex, ~/.vscode and the daemon are never touched.
  */
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parse as parseToml } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILL } from '../devices/dialSkill.js'
 import { readOrcaConnected, readPluginHomes, readRemoved, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
@@ -26,7 +27,9 @@ import { daemonPipe } from '../lib/windows/daemonPipe.js'
 import { ensureDaemonToken } from '../lib/windows/pipeAuth.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { DEVICE_USAGE, runDeviceCommand, takesConnect, type DeviceDeps } from './command.js'
-import type { ClaudeRun } from '../devices/claudePlugin.js'
+import { startOutput } from './start.js'
+import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
+import { carriedCodexHash, installedRoot } from '../devices/codexPlugin.js'
 import { VSCODE_EXTENSION_ID, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { orcaPluginRun, type OrcaPluginFiles, type OrcaPluginRun } from '../devices/orcaPlugin.js'
 import { fakeOrcaCli, type FakeOrcaCli } from '../testing/fakeOrcaCli.js'
@@ -107,6 +110,32 @@ async function devicesAt(dataDir: string): Promise<string> {
 
 type Answers = Record<string, { code: number; stdout?: string; stderr?: string }>
 
+/** The marketplace cli.js carries, cut to a manifest, the hook Claude Code runs, and Codex's manifest and hooks. */
+const FILES: ClaudePluginFiles = {
+  files: {
+    '.claude-plugin/marketplace.json': '{"name":"openharness"}\n',
+    'plugins/harness-device/hooks/asked': '#!/bin/sh\n',
+    'plugins/harness-device/.codex-plugin/plugin.json': '{"name":"harness-device","hooks":"./hooks/codex.json"}\n',
+    'plugins/harness-device/hooks/codex.json': '{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"fixture permission","onFailure":"continue","timeout":5}]}],"PreToolUse":[{"matcher":"request_user_input","hooks":[{"type":"command","command":"fixture question","onFailure":"continue","timeout":5}]}]}}\n',
+    'plugins/harness-device/hooks/codex-asked': '#!/bin/sh\nexit 0\n',
+  },
+  executable: ['plugins/harness-device/hooks/asked', 'plugins/harness-device/hooks/codex-asked'],
+}
+
+/** [run], each call kept. */
+function watched(run: ClaudeRun) {
+  const calls: string[] = []
+  const watching: ClaudeRun = async (args, timeoutMs) => {
+    calls.push(args.join(' '))
+    return run(args, timeoutMs)
+  }
+  return { calls, run: watching }
+}
+
+/** The calls that change Claude Code: every one but the version and the lists. */
+const READS = new Set(['--version', 'plugin list --json', 'plugin marketplace list --json'])
+const writes = (calls: string[]) => calls.filter((call) => !READS.has(call))
+
 /** A `claude` 2.1.287 with nothing installed, whose calls answer from [answers] by their arguments. */
 function fakeClaude(answers: Answers = {}): ClaudeRun {
   const table: typeof answers = { '--version': { code: 0, stdout: '2.1.287 (Claude Code)\n' }, 'plugin list --json': { code: 0, stdout: '[]' }, ...answers }
@@ -114,6 +143,52 @@ function fakeClaude(answers: Answers = {}): ClaudeRun {
     const answer = table[args.join(' ')] ?? { code: 0 }
     return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '' }
   }
+}
+
+const CODEX_PLUGIN = 'harness-device@openharness'
+const CODEX_ADD = `plugin add ${CODEX_PLUGIN} --json`
+const CODEX_REMOVE = `plugin remove ${CODEX_PLUGIN}`
+const CODEX_PLUGIN_ON = `[plugins."${CODEX_PLUGIN}"]\nenabled = true\n`
+/** An `openharness` marketplace the person added from GitHub, as the harness plugin's README tells Codex users. */
+const OWN_MARKETPLACE = '[marketplaces.openharness]\nsource_type = "git"\nsource = "https://github.com/autonomous-ai/openharness.git"\n'
+
+/**
+ * A `codex` [version] pointed at [home], each call kept in [calls], answering as codex-cli 0.172.0: `marketplace add`
+ * records the folder by its real path, `plugin add` copies that marketplace's plugin into the cache, turns it on and
+ * prints where; [answers] replace a call's answer by its arguments.
+ */
+function fakeCodex(home: string, calls: string[] = [], version = '0.172.0', answers: Answers = {}): ClaudeRun {
+  const config = join(home, 'config.toml')
+  const text = (): string => existsSync(config) ? readFileSync(config, 'utf8') : ''
+  return async (args) => {
+    const call = args.join(' ')
+    calls.push(call)
+    const answer = answers[call]
+    if (answer) return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '' }
+    if (call === '--version') return { code: 0, stdout: `codex-cli ${version}\n`, stderr: '' }
+    if (call.startsWith('plugin marketplace add ')) {
+      writeFileSync(config, `${text()}[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(realpathSync(args[3]))}\n`)
+    }
+    if (call === CODEX_ADD) {
+      const { source } = (parseToml(text()) as { marketplaces: { openharness: { source: string } } }).marketplaces.openharness
+      cpSync(join(source, 'plugins', 'harness-device'), installedRoot(home), { recursive: true })
+      if (!text().includes(`[plugins."${CODEX_PLUGIN}"]`)) writeFileSync(config, `${text()}${CODEX_PLUGIN_ON}`)
+      return { code: 0, stdout: JSON.stringify({ pluginId: CODEX_PLUGIN, version: 'local', installedPath: installedRoot(home) }), stderr: '' }
+    }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+}
+
+/** A fake `codex` for each Codex home the command runs in, the calls kept by home. */
+function codexes(version?: string, answers?: Answers) {
+  const calls: Record<string, string[]> = {}
+  return { calls, codexIn: (home: string) => fakeCodex(home, calls[home] ??= [], version, answers) }
+}
+
+/** Each trust record in [home]'s config.toml, by its key, with the fingerprint it trusts. */
+const trustOf = (home: string): Record<string, string | undefined> => {
+  const state = (parseToml(readFileSync(join(home, 'config.toml'), 'utf8')) as { hooks?: { state?: Record<string, { trusted_content_hash?: string }> } }).hooks?.state
+  return Object.fromEntries(Object.entries(state ?? {}).map(([key, record]) => [key, record.trusted_content_hash]))
 }
 
 async function* chunks(...parts: string[]): AsyncIterable<string> {
@@ -125,10 +200,10 @@ async function device(argv: string[], deps: Partial<DeviceDeps> = {}) {
   const err: string[] = []
   const code = await runDeviceCommand(argv, {
     dataDir: folder(), home: folder(), port: PORT, platform: 'darwin', stdin: chunks(), claude: () => fakeClaude(),
-    orcaHomes: async () => [], claudeIn: () => null,
+    orcaHomes: async () => [], claudeIn: () => null, claudeFiles: () => FILES,
     // The command's own: CLAUDE_CONFIG_DIR stands for ~/.claude unless a spec runs it in an Orca terminal.
     defaultClaudeHome: claudeHome,
-    codexHome: folder(), codex: () => true, env: {}, cwd: '/',
+    codexHome: folder(), codex: () => true, codexIn: (home) => fakeCodex(home), env: {}, cwd: '/',
     vscode: () => { throw new Error('only the vscode words ask for VS Code') },
     orca: () => { throw new Error('only orca status, enable and disable ask for Orca') },
     write: async () => { throw new Error('only claude inbox and attach write their lines') },
@@ -177,9 +252,40 @@ describe('harness device claude', () => {
 
   it('enable prints its error on stderr and exits 1', async () => {
     const claude = fakeClaude({ 'plugin install harness-device@openharness --scope user': { code: 1, stderr: 'Plugin not found\nmore' } })
-    expect(await device(['claude', 'enable'], { claude: () => claude })).toEqual({ code: 1, out: [], err: ['Plugin not found'] })
+    expect(await device(['claude', 'enable'], { claude: () => claude })).toEqual({ code: 1, out: [], err: ['Plugin not found (exit 1)'] })
     expect(await device(['claude', 'enable'], { claude: () => null }))
       .toEqual({ code: 1, out: [], err: ['Claude Code 2.1.287 or later is needed.'] })
+  })
+
+  it('enable writes the folder and adds it, with no git', async () => {
+    const home = folder()
+    const { calls, run } = watched(fakeClaude())
+    expect(await device(['claude', 'enable'], { home, claude: () => run })).toEqual({ code: 0, out: [], err: [] })
+    const marketplace = harnessPath('claude-marketplace', home)
+    expect(writes(calls)).toEqual([`plugin marketplace add ${marketplace}`, 'plugin install harness-device@openharness --scope user'])
+    expect(readFileSync(join(marketplace, '.claude-plugin', 'marketplace.json'), 'utf8')).toBe(FILES.files['.claude-plugin/marketplace.json'])
+  })
+
+  it('enable that fails prints Claude Code\'s line and its reason', async () => {
+    const home = folder()
+    const claude = fakeClaude({ [`plugin marketplace add ${harnessPath('claude-marketplace', home)}`]: { code: 1, stderr: 'xcrun: error: invalid active developer path\n' } })
+    expect(await device(['claude', 'enable'], { home, claude: () => claude }))
+      .toEqual({ code: 1, out: [], err: ['xcrun: error: invalid active developer path (no xcode tools)'] })
+  })
+
+  it('enable from the sources runs no claude', async () => {
+    const claude = () => { throw new Error('a build that carries no plugin looks for no claude') }
+    expect(await device(['claude', 'enable'], { claude, claudeFiles: () => null }))
+      .toEqual({ code: 1, out: [], err: ['This Harness build carries no Claude Code plugin.'] })
+  })
+
+  it('enable that cannot write the folder says so, with its code', async () => {
+    const home = folder()
+    readOnly(home)
+    const { calls, run } = watched(fakeClaude())
+    expect(await device(['claude', 'enable'], { home, claude: () => run }))
+      .toEqual({ code: 1, out: [], err: ["Harness could not write Claude Code's plugin folder. (EACCES)"] })
+    expect(writes(calls)).toEqual([])
   })
 
   it('disable exits 0', async () => {
@@ -422,8 +528,8 @@ describe('harness device claude', () => {
       'harness device claude enable           set Claude Code up again: the plugin and the dial skill (Claude Code 2.1.287 or later), in each Orca account too',
       'harness device claude disable          remove the plugin and the dial skill, in each Orca account too; Harness leaves them removed',
       'harness device codex status [--json]   whether the dial is on for Codex',
-      'harness device codex enable            set Codex up again: the dial skill in its homes',
-      'harness device codex disable           remove the dial skill Harness wrote; Harness leaves it removed',
+      'harness device codex enable            set Codex up again: the plugin and the dial skill in its homes',
+      'harness device codex disable           remove the plugin and the dial skill; Harness leaves them removed',
       'harness device vscode enable           set VS Code up again: Harness\'s extension in it',
       'harness device vscode disable          remove Harness\'s extension; Harness leaves it removed',
       'harness device cursor enable           set Cursor up again: Harness\'s extension in it',
@@ -565,6 +671,41 @@ describe('harness device claude attach', () => {
   })
 })
 
+// No daemon socket anywhere: the line is decided from the hook's input and three files.
+describe('harness device claude start', () => {
+  const START_INPUT = { session_id: 's-1', hook_event_name: 'SessionStart', source: 'startup', cwd: '/repo' }
+  const noClaude = () => { throw new Error('start never looks for claude') }
+
+  it('prints the line with Harness\'s skill in the session\'s home and the plugin on, and exits 0', async () => {
+    skillIn(claudeHome)
+    expect(await device(['claude', 'start'], { stdin: chunks(JSON.stringify(START_INPUT)), claude: noClaude }))
+      .toEqual({ code: 0, out: [startOutput()], err: [] })
+  })
+
+  it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
+    ['the plugin uninstalled', () => { skillIn(claudeHome); pluginOn(false) }],
+    ['the plugin turned off', () => { skillIn(claudeHome); writeFileSync(settings, JSON.stringify({ enabledPlugins: { 'harness-device@openharness': false } })) }],
+    ['Claude Code removed', (dataDir) => { skillIn(claudeHome); writeRemoved(dataDir, 'claude', true) }],
+    ['no skill', () => {}],
+    ['the person\'s own dial skill', () => { skillIn(claudeHome, PERSONS) }],
+    ['Harness\'s skill in a Codex home only', (_dataDir, codexHome) => { skillIn(codexHome) }],
+    ['a session in the voice router\'s folder (a Harness one-shot)', (dataDir) => {
+      skillIn(claudeHome)
+      return chunks(JSON.stringify({ ...START_INPUT, cwd: join(dataDir, 'voice-route-scratch') }))
+    }],
+    ['no input', () => { skillIn(claudeHome); return chunks() }],
+  ])('prints nothing and exits 0: %s', async (_name, arrange) => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const stdin = arrange(dataDir, codexHome) ?? chunks(JSON.stringify(START_INPUT))
+    expect(await device(['claude', 'start'], { dataDir, codexHome, stdin, claude: noClaude })).toEqual({ code: 0, out: [], err: [] })
+  })
+
+  it('start is not in DEVICE_USAGE', () => {
+    expect(DEVICE_USAGE).not.toMatch(/device (claude|codex) start/)
+  })
+})
+
 describe('the dial skill', () => {
   it('claude enable writes the skill into the default home and records the folder it wrote', async () => {
     const dataDir = folder()
@@ -658,6 +799,15 @@ describe('the dial skill', () => {
     expect(existsSync(join(claudeThen, 'skills', 'dial'))).toBe(false)
     // Nothing is left to find: the record holds no folder.
     expect(answers(dataDir)).toEqual({ removed: { claude: true, codex: true } })
+  })
+
+  it('an enable on a computer where the daemon never ran makes the data folder and saves its records', async () => {
+    for (const engine of ['claude', 'codex'] as const) {
+      const dataDir = join(folder(), 'harness', 'data')
+      expect(await device([engine, 'enable'], { dataDir }), engine).toEqual({ code: 0, out: [], err: [] })
+      expect(readRemoved(dataDir)[engine], engine).toBeUndefined()
+      expect(Object.keys(answers(dataDir) as object), engine).toEqual(['homes'])
+    }
   })
 
   it('an enable whose setting cannot be saved makes nothing', async () => {
@@ -997,7 +1147,7 @@ describe('Orca\'s Claude Code homes', () => {
       orcaHomes: async () => { asked++; return [folder()] },
       claudeIn: () => { asked++; return fakeClaude(listed(false)) },
     }
-    expect(await device(['claude', 'enable'], { claude: () => failedInstall, ...orca })).toEqual({ code: 1, out: [], err: ['Plugin not found'] })
+    expect(await device(['claude', 'enable'], { claude: () => failedInstall, ...orca })).toEqual({ code: 1, out: [], err: ['Plugin not found (exit 1)'] })
     const locked = folder()
     readOnly(locked)
     expect(await device(['claude', 'enable'], { dataDir: locked, ...orca })).toEqual({ code: 1, out: [], err: ['Could not save the dial setting.'] })
@@ -1162,6 +1312,66 @@ describe('Orca\'s Claude Code homes', () => {
 })
 
 describe('harness device codex', () => {
+  const FIXTURE = readFileSync(new URL('./__fixtures__/codex-turn-context.jsonl', import.meta.url), 'utf8').split(/\r?\n/).filter(Boolean)
+  /** Line 6: the person reviews the turn's asks. */
+  const USER_TURN = '01a21862-356c-7481-bf3a-ea92e3fd707a'
+  /** Line 2: Codex's automatic review approves the turn's asks by itself. */
+  const AUTO_REVIEW_TURN = '01a21860-3b56-7292-b32b-e04f386c56d4'
+
+  /** A Codex home whose session rollout holds Codex 0.172.0's own turn_context lines, and the rollout's path. */
+  function codexRollout(): { codexHome: string; transcript: string } {
+    const codexHome = folder()
+    const sessions = join(codexHome, 'sessions', '2026', '11', '26')
+    mkdirSync(sessions, { recursive: true })
+    const transcript = join(sessions, 'rollout-2026-11-26T14-59-40-019abc00-0000-7000-8000-000000000001.jsonl')
+    writeFileSync(transcript, FIXTURE.map((line) => `${line}\n`).join(''))
+    return { codexHome, transcript }
+  }
+
+  /** Codex's PermissionRequest hook input for [turn] of [transcript]. */
+  const permissionRequest = (transcript: string, turn: string, session = '019abc00-0000-7000-8000-000000000001') => chunks(JSON.stringify({
+    session_id: session, turn_id: turn, transcript_path: transcript, cwd: '/repo', hook_event_name: 'PermissionRequest',
+    model: 'gpt-5.5', permission_mode: 'default', tool_name: 'Bash', tool_input: { command: 'touch /tmp/probe' },
+  }))
+
+  it('codex asked tells the daemon of a user-reviewed escalation, prints nothing and exits 0', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir)
+    const { codexHome, transcript } = codexRollout()
+    expect(await device(['codex', 'asked'], { dataDir, codexHome, stdin: permissionRequest(transcript, USER_TURN), codex: () => { throw new Error('asked never looks for codex') } }))
+      .toEqual({ code: 0, out: [], err: [] })
+    await vi.waitFor(() => expect(bodies.map((body) => JSON.parse(body))).toEqual([
+      { engine: 'codex', sessionId: '019abc00-0000-7000-8000-000000000001', event: 'asked', tool: 'Bash', summary: 'touch /tmp/probe', cwd: '/repo' },
+    ]))
+  })
+
+  // A session started before disable keeps the plugin's hook: it still runs `asked`, which reads Codex is removed.
+  it('codex asked after codex disable tells the daemon nothing, and after enable tells it again', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir)
+    const { codexHome, transcript } = codexRollout()
+    const asked = (session: string) => device(['codex', 'asked'], { dataDir, codexHome, stdin: permissionRequest(transcript, USER_TURN, session) })
+    expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
+    expect(await asked('sess-off')).toEqual({ code: 0, out: [], err: [] })
+    expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
+    expect(await asked('sess-on')).toEqual({ code: 0, out: [], err: [] })
+    await vi.waitFor(() => expect(bodies).toHaveLength(1))
+    expect(JSON.parse(bodies[0]).sessionId).toBe('sess-on')
+  })
+
+  it('codex asked with an auto_review turn tells the daemon nothing and exits 0', async () => {
+    const dataDir = folder()
+    const bodies = await daemonAt(dataDir)
+    const { codexHome, transcript } = codexRollout()
+    expect(await device(['codex', 'asked'], { dataDir, codexHome, stdin: permissionRequest(transcript, AUTO_REVIEW_TURN) }))
+      .toEqual({ code: 0, out: [], err: [] })
+    // The same command for the person's turn is heard, so the first was dropped, not still on its way.
+    expect(await device(['codex', 'asked'], { dataDir, codexHome, stdin: permissionRequest(transcript, USER_TURN, 'sess-user') }))
+      .toEqual({ code: 0, out: [], err: [] })
+    await vi.waitFor(() => expect(bodies).toHaveLength(1))
+    expect(JSON.parse(bodies[0]).sessionId).toBe('sess-user')
+  })
+
   it('status without --json prints the same fields, indented', async () => {
     expect(await device(['codex', 'status'], { codex: () => false }))
       .toEqual({ code: 0, err: [], out: [JSON.stringify({ supported: true, installed: false, enabled: false }, null, 2)] })
@@ -1169,6 +1379,117 @@ describe('harness device codex', () => {
 
   it('enable prints its error on stderr and exits 1', async () => {
     expect(await device(['codex', 'enable'], { codex: () => false })).toEqual({ code: 1, out: [], err: ['Codex is not on this computer.'] })
+  })
+
+  /** dial-setup.json as the devices service leaves it once it set the plugin up in [homes]. */
+  const pluginRecorded = (dataDir: string, homes: string[]): void => {
+    expect(writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [], codexPlugin: Object.fromEntries(homes.map((home) => [home, '0.6.90'])) })).toBeUndefined()
+  }
+
+  it('codex enable sets the plugin up in its own Codex home and each home the devices recorded, with trust', async () => {
+    const dataDir = folder()
+    const home = folder()
+    const codexHome = folder()
+    const other = realpathSync(folder())
+    pluginRecorded(dataDir, [other])
+    const codex = codexes()
+    expect(await device(['codex', 'enable'], { dataDir, home, codexHome, codexIn: codex.codexIn })).toEqual({ code: 0, out: [], err: [] })
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    const marketplace = harnessPath('claude-marketplace', home)
+    const hash = carriedCodexHash(FILES, 'darwin')
+    for (const at of [realpathSync(codexHome), other]) {
+      expect(codex.calls[at], at).toEqual(['--version', `plugin marketplace add ${marketplace}`, CODEX_ADD])
+      expect(trustOf(at), at).toEqual({
+        [`${CODEX_PLUGIN}:hooks/codex.json:permission_request:0:0`]: hash,
+        [`${CODEX_PLUGIN}:hooks/codex.json:pre_tool_use:0:0`]: hash,
+      })
+    }
+  })
+
+  it('codex enable from a build that carries no plugin writes the skill and says This Harness build carries no Codex plugin.', async () => {
+    const codexHome = folder()
+    const codexIn = () => { throw new Error('a build that carries no plugin runs no codex') }
+    expect(await device(['codex', 'enable'], { codexHome, claudeFiles: () => null, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['This Harness build carries no Codex plugin.'] })
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+  })
+
+  it('codex enable over the person\'s own marketplace writes the skill, sets nothing up there and exits 0', async () => {
+    const codexHome = folder()
+    const config = join(codexHome, 'config.toml')
+    writeFileSync(config, OWN_MARKETPLACE)
+    const before = readFileSync(config)
+    const codex = codexes()
+    expect(await device(['codex', 'enable'], { codexHome, codexIn: codex.codexIn })).toEqual({ code: 0, out: [], err: [] })
+    expect(codex.calls[realpathSync(codexHome)]).toEqual(['--version'])
+    expect(readFileSync(config)).toEqual(before)
+    expect(existsSync(join(codexHome, 'plugins'))).toBe(false)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+  })
+
+  it('codex enable with a Codex older than 0.172.0 writes the skill and says Codex 0.172.0 or later is needed.', async () => {
+    const home = folder()
+    const codexHome = folder()
+    const codex = codexes('0.171.9')
+    expect(await device(['codex', 'enable'], { home, codexHome, codexIn: codex.codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Codex 0.172.0 or later is needed.'] })
+    expect(codex.calls[realpathSync(codexHome)]).toEqual(['--version'])
+    expect(existsSync(harnessPath('claude-marketplace', home))).toBe(false)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+  })
+
+  it('codex disable leaves a home whose marketplace is the person\'s own alone', async () => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const config = join(codexHome, 'config.toml')
+    // The person's own install, in a home the devices recorded once.
+    writeFileSync(config, `${OWN_MARKETPLACE}${CODEX_PLUGIN_ON}`)
+    pluginRecorded(dataDir, [realpathSync(codexHome)])
+    const before = readFileSync(config)
+    const codex = codexes()
+    expect(await device(['codex', 'disable'], { dataDir, codexHome, codexIn: codex.codexIn })).toEqual({ code: 0, out: [], err: [] })
+    expect(codex.calls[realpathSync(codexHome)] ?? []).not.toContain(CODEX_REMOVE)
+    expect(readFileSync(config)).toEqual(before)
+  })
+
+  it('codex disable removes the plugin in its own Codex home and each home the devices recorded', async () => {
+    const dataDir = folder()
+    const home = folder()
+    const codexHome = folder()
+    const harness = realpathSync(folder())
+    // On, with no openharness marketplace left: still Harness's, since the devices recorded it.
+    const bare = realpathSync(folder())
+    pluginRecorded(dataDir, [harness, bare])
+    expect((await device(['codex', 'enable'], { dataDir, home, codexHome })).code).toBe(0)
+    writeFileSync(join(bare, 'config.toml'), CODEX_PLUGIN_ON)
+    const codex = codexes()
+    expect(await device(['codex', 'disable'], { dataDir, home, codexHome, codexIn: codex.codexIn })).toEqual({ code: 0, out: [], err: [] })
+    for (const at of [realpathSync(codexHome), harness, bare]) expect(codex.calls[at], at).toEqual(['--version', CODEX_REMOVE])
+  })
+
+  it('a failed removal says Could not remove the Codex plugin. and exits 1, the removal still saved', async () => {
+    const dataDir = folder()
+    const home = folder()
+    const codexHome = folder()
+    expect((await device(['codex', 'enable'], { dataDir, home, codexHome })).code).toBe(0)
+    const { codexIn } = codexes(undefined, { [CODEX_REMOVE]: { code: 1, stderr: `Error: could not write ${codexHome}\n` } })
+    expect(await device(['codex', 'disable'], { dataDir, home, codexHome, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Could not remove the Codex plugin. (exit 1)'] })
+    expect(readRemoved(dataDir).codex).toBe(true)
+    expect(existsSync(skillAt(codexHome))).toBe(false)
+  })
+
+  it('with no codex, a plugin its config.toml reads on is said left on', async () => {
+    const dataDir = folder()
+    const home = folder()
+    const codexHome = folder()
+    expect((await device(['codex', 'enable'], { dataDir, home, codexHome })).code).toBe(0)
+    expect(await device(['codex', 'disable'], { dataDir, home, codexHome, codexIn: () => null })).toEqual({
+      code: 1, out: [],
+      err: ['Codex was not found, so its harness-device plugin is still on; codex plugin remove harness-device@openharness removes it.'],
+    })
+    expect(readRemoved(dataDir).codex).toBe(true)
+    expect(existsSync(skillAt(codexHome))).toBe(false)
   })
 
   it('on Windows, status says supported and enable writes the skill', async () => {
@@ -1179,6 +1500,46 @@ describe('harness device codex', () => {
       .toEqual({ code: 0, err: [], out: [JSON.stringify({ supported: true, installed: true, enabled: false })] })
     expect(await device(['codex', 'enable'], windows)).toEqual({ code: 0, out: [], err: [] })
     expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+  })
+
+  /** Codex's SessionStart hook input as Codex 0.172.0 gives it. */
+  const CODEX_START_INPUT = {
+    session_id: '019abc00-0000-7000-8000-000000000001', transcript_path: '/rollout.jsonl', cwd: '/repo',
+    hook_event_name: 'SessionStart', model: 'gpt-5.5', permission_mode: 'default', source: 'startup',
+  }
+  const noCodex = () => { throw new Error('start never looks for codex') }
+
+  /** A Codex home with the plugin on in its config.toml and Harness's skill in its skills folder. */
+  function codexHomeOn(): string {
+    const codexHome = folder()
+    writeFileSync(join(codexHome, 'config.toml'), CODEX_PLUGIN_ON)
+    skillIn(codexHome)
+    return codexHome
+  }
+
+  it('codex start prints the line with Harness\'s skill in the Codex home and the plugin on there, and exits 0', async () => {
+    expect(await device(['codex', 'start'], { codexHome: codexHomeOn(), stdin: chunks(JSON.stringify(CODEX_START_INPUT)), codex: noCodex }))
+      .toEqual({ code: 0, out: [startOutput()], err: [] })
+  })
+
+  it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
+    ['Codex removed', (dataDir) => { writeRemoved(dataDir, 'codex', true) }],
+    ['the plugin turned off', (_dataDir, codexHome) => { writeFileSync(join(codexHome, 'config.toml'), `[plugins."${CODEX_PLUGIN}"]\nenabled = false\n`) }],
+    ['no plugin table', (_dataDir, codexHome) => { writeFileSync(join(codexHome, 'config.toml'), OWN_MARKETPLACE) }],
+    ['no config.toml', (_dataDir, codexHome) => { rmSync(join(codexHome, 'config.toml')) }],
+    ['a config.toml that does not parse', (_dataDir, codexHome) => { writeFileSync(join(codexHome, 'config.toml'), `${CODEX_PLUGIN_ON}[[[\n`) }],
+    ['no skill', (_dataDir, codexHome) => { rmSync(join(codexHome, 'skills'), { recursive: true }) }],
+    ['the person\'s own dial skill', (_dataDir, codexHome) => { skillIn(codexHome, PERSONS) }],
+    ['Harness\'s skill in the Claude Code home only', (_dataDir, codexHome) => {
+      rmSync(join(codexHome, 'skills'), { recursive: true })
+      skillIn(claudeHome)
+    }],
+    ['a session in the voice router\'s folder (a Harness one-shot)', (dataDir) => chunks(JSON.stringify({ ...CODEX_START_INPUT, cwd: join(dataDir, 'voice-route-scratch') }))],
+  ])('codex start prints nothing and exits 0: %s', async (_name, arrange) => {
+    const dataDir = folder()
+    const codexHome = codexHomeOn()
+    const stdin = arrange(dataDir, codexHome) ?? chunks(JSON.stringify(CODEX_START_INPUT))
+    expect(await device(['codex', 'start'], { dataDir, codexHome, stdin, codex: noCodex })).toEqual({ code: 0, out: [], err: [] })
   })
 
   it('codex with no verb, another verb or an extra word prints the usage and exits 1', async () => {
@@ -1676,10 +2037,10 @@ describe('harness device orca status, enable and disable', () => {
     expect(DEVICE_USAGE).not.toMatch(/orca (status|connect)|--approve/)
   })
 
-  it('no file under core/ imports devices/orcaPlugin or devices/orcaPluginFolder: the core never asks Orca', () => {
-    const importsOrca = /(?:from|import\s*\()\s*['"][^'"]*devices\/orcaPlugin(?:Folder)?\.js['"]/
+  it('no file under core/ imports devices/orcaPlugin or devices/pluginFolder: the core never asks Orca nor writes a plugin\'s folder', () => {
+    const importsOrca = /(?:from|import\s*\()\s*['"][^'"]*devices\/(?:orcaPlugin|pluginFolder)\.js['"]/
     // The pattern catches a static and a dynamic import of each, or an empty list would prove nothing.
-    expect(["import { orcaStatus } from '../devices/orcaPlugin.js'", "await import('../../devices/orcaPluginFolder.js')"]
+    expect(["import { orcaStatus } from '../devices/orcaPlugin.js'", "await import('../../devices/pluginFolder.js')"]
       .every((line) => importsOrca.test(line))).toBe(true)
     const importers = readdirSync(join(SRC, 'core'), { recursive: true, encoding: 'utf8' })
       .filter((name) => name.endsWith('.ts'))
@@ -1690,7 +2051,7 @@ describe('harness device orca status, enable and disable', () => {
 
   it('neither module names the home folder', () => {
     // The folder is joined apart from each name: scripts/ci-plan.py reads a quoted `devices/…` as the top-level devices/.
-    for (const name of ['orcaPlugin.ts', 'orcaPluginFolder.ts']) {
+    for (const name of ['orcaPlugin.ts', 'pluginFolder.ts']) {
       expect(readFileSync(join(SRC, 'devices', name), 'utf8'), name).not.toMatch(/homedir/)
     }
   })

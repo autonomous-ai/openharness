@@ -6,7 +6,9 @@
  * - the client prints nothing and exits at once, and with no dial nothing more happens: no devices process is started;
  * - with a dial, the agent waits with "<summary> · answer in Orca", also as a question the dial only shows (every answer
  *   to it refused, and a row of the drawer of a dial plugged in again), and the session's Stop ends the wait and closes it;
- * - the mod's inbox poll is refused with no dial and held with one;
+ * - a question form waits with its first question and a plan approval with "Plan ready to approve", each one card though
+ *   its Notification follows, closed at the Stop, and neither the form's question in a log nor the plan anywhere;
+ * - the mod's inbox poll is held by the core with no dial, ended {} once one is plugged in, and the next held with it;
  * - the dial reads the agent by its folder, then by the name its hook says, renamed by a later prompt, and no log holds it;
  * - words to a live Orca chat take today's route, its mod's poll, until the owner's hand test (Task 0 c of
  *   docs/plans/2026-11-23-dial-orca-chats-plan.md) keeps it or turns it off for chats.
@@ -16,7 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { ORCA_CHAT_REFUSAL } from '../src/cable/hosts/orcaChat.js'
 import { RECORDED_ORCA_AGENTS } from '../src/testing/recordedOrca.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk, devicesPids } from './harness/desk.js'
@@ -24,7 +26,7 @@ import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
 import { FakeOrca } from './harness/fakeOrca.js'
 import { IN_ORCA, InOrca } from './harness/inOrca.js'
-import { inboxPoll } from './harness/modInbox.js'
+import { inboxPoll, spokenTo } from './harness/modInbox.js'
 
 /** At once, not a held hook's seconds: room for the CLI's own start on a loaded machine. */
 const AT_ONCE_MS = 30_000
@@ -136,6 +138,42 @@ describe('the dial shows Claude Code waiting outside Harness', () => {
     expect(dial.messages.slice(dial.messages.indexOf(closed)).some((m) => m.agentId === claude.id && m.text === 'printf hi · answer in Orca')).toBe(false)
   })
 
+  it('a question form and a plan approval each wait on the dial with their own line, rung once, and their Stop closes them', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const claude = new InOrca(d, 'in-orca', children)
+    await claude.hook('SessionStart', { source: 'startup' })
+    await dial.next((m) => m.t === 'agent' && m.id === claude.id, 45_000, 'the agent listed')
+    // A turn that waits on [prompt] as Claude Code asks it: its PermissionRequest hook, then ~6 s later its Notification.
+    const waitsOn = async (permission_mode: string, prompt: Parameters<InOrca['asked']>[0], notification: string, text: string) => {
+      let since = dial.messages.length
+      await claude.hook('UserPromptSubmit', { prompt: 'go on', permission_mode })
+      await line(dial, claude.id, '', 'its turn started', since)
+      since = dial.messages.length
+      expect(await claude.asked(prompt)).toMatchObject({ stdout: '', stderr: '', code: 0 })
+      await claude.hook('Notification', { message: notification, notification_type: 'permission_prompt', permission_mode })
+      await line(dial, claude.id, text, 'the waiting line', since)
+      const question = await dial.next((m) => m.t === 'question' && m.agentId === claude.id, 45_000, 'the question', since)
+      expect(question).toEqual({ t: 'question', agentId: claude.id, name: 'in-orca', machine: expect.any(String),
+        id: expect.stringMatching(/^shown:/), questions: [{ key: '', q: text, options: [] }] })
+      await claude.hook('Stop', { stop_hook_active: false })
+      const closed = await dial.next((m) => m.t === 'question.close' && m.agentId === claude.id && m.id === question.id, 45_000, 'the question closed', since)
+      await dial.next((m) => m.t === 'turn.done' && m.agentId === claude.id, 45_000, 'its turn done', since)
+      // One card: the Notification, told after the prompt, asked no second.
+      expect(dial.messages.slice(since, dial.messages.indexOf(closed)).filter((m) => m.t === 'question' && m.agentId === claude.id)).toEqual([question])
+    }
+    await waitsOn('default', { tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'Which database should the export use?',
+      header: 'Database', multiSelect: false, options: [{ label: 'Postgres', description: 'The main one' }, { label: 'SQLite', description: 'A local file' }] }] } },
+    'Claude needs your permission', 'Which database should the export use? · answer in Orca')
+    await waitsOn('plan', { tool_name: 'ExitPlanMode', permission_mode: 'plan', tool_input: { plan: '# Plan\n\n1. Secret plan text.' } },
+      'Claude Code needs your approval for the plan', 'Plan ready to approve · answer in Orca')
+    const shown = () => d.log().split('[observed] waiting prompt · shown').length - 1
+    await until('both prompts logged', () => shown() >= 2 || undefined, 30_000, 50)
+    expect(shown()).toBe(2)
+    expect(d.log()).not.toContain('Which database')
+    for (const said of [d.log(), JSON.stringify(dial.messages)]) expect(said).not.toContain('Secret plan')
+  })
+
   it('the dial reads a session by its folder, then by the name its hook says, and no log holds the name', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
@@ -154,11 +192,13 @@ describe('the dial shows Claude Code waiting outside Harness', () => {
     expect(d.log()).not.toContain('7f3a91c2')
   })
 
-  it('the inbox route answers 503 with no dial, and holds a poll with one', async () => {
+  it('the inbox route holds a poll with no dial and ends it {} once one is plugged in, then holds the next', async () => {
     const { d, desk } = await fresh()
     const sessionId = randomUUID()
-    expect((await inboxPoll(d, sessionId)).status).toBe(503)
+    // Not refused: refused, the mod would ask again only a minute later, and words said meanwhile would find no poll.
+    const first = inboxPoll(d, sessionId)
     await plugged(desk)
+    expect(await first).toEqual({ status: 200, body: {} })
     // Held: no answer within a second; the devices would end it only after 25 s.
     await expect(inboxPoll(d, sessionId, AbortSignal.timeout(1_000))).rejects.toThrow(/abort/i)
   })
@@ -183,16 +223,12 @@ describe('the dial shows Claude Code waiting outside Harness', () => {
     await chat.hook('SessionStart', { source: 'startup' })
     // One card: the hooked copy, named as Orca names the chat.
     await dial.next((m) => m.t === 'agent' && m.id === chat.id && m.name === title, 45_000, 'the chat by its Orca title')
-    // Its mod polls: the dial may speak to it.
+    // Its mod polls: the dial's words reach it. Until the poll is held they are refused, the chat's sentence first, and
+    // the dial speaks again.
     const poll = inboxPoll(d, chat.sessionId)
-    await dial.next((m) => m.t === 'agent' && m.id === chat.id && String(m.caps ?? '').includes('v'), 45_000, 'voice once its mod polls')
     const words = 'run the chat tests'
     relay.speech = words
-    const since = dial.messages.length
-    dial.send({ t: 'voice.begin', agentId: chat.id, uploadId: 'spoken-chat', sr: 16_000, lang: 'en' })
-    for (const frame of heardClip()) dial.audio(frame)
-    dial.send({ t: 'voice.end', uploadId: 'spoken-chat' })
-    expect(await dial.next((m) => (m.t === 'voice.transcript' || m.t === 'voice.error') && m.uploadId === 'spoken-chat', 45_000, 'the answer to its words', since))
+    expect(await spokenTo(dial, chat.id, 'spoken-chat', [ORCA_CHAT_REFUSAL]))
       .toMatchObject({ t: 'voice.transcript', agentId: chat.id, text: words })
     expect(await poll).toEqual({ status: 200, body: { text: words } })
     await until('the route said', () => d.log().includes('[device] voice · mod') || undefined, 30_000, 50)

@@ -51,7 +51,8 @@ import { CodexAppSource, type CodexAppSourceDeps } from '../cable/hosts/codexApp
 import { CodexAppThreads } from '../cable/hosts/codexAppThreads.js'
 import { APP_BUNDLES, APP_IDS, UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
 import { APP_PACKAGE, codexQueueDeps, createCodexQueue, type CodexQueueDeps } from '../cable/hosts/codexQueue.js'
-import { createHcClient, hcClientDeps, hcPaneKey, hcSocketPath, type HcClient } from '../cable/hosts/hcClient.js'
+import { servedLookup } from '../cable/hosts/codexServed.js'
+import { createHcClient, hcClientDeps, hcSocketPath, type HcClient } from '../cable/hosts/hcClient.js'
 import { HcSource } from '../cable/hosts/hcSource.js'
 import { createHerdrAdapter, herdrPaneParts } from '../cable/hosts/herdr.js'
 import { createHerdrAppAdapter } from '../cable/hosts/herdrApp.js'
@@ -77,8 +78,9 @@ import { readRecord } from '../cable/hosts/record.js'
 import { HostRegistry, type HostEntry } from '../cable/hosts/registry.js'
 import { appRoots, learnApps, readBundleId, readMadeBy, readProcessNames, readPtyOwner, readTtyName, readWindowsProcesses, readWindowsPtyOwner, scanLearnsApps } from '../cable/hosts/scannedApp.js'
 import { createScrollLines } from '../cable/hosts/scrollLines.js'
-import { pageOf } from '../cable/hosts/select.js'
-import { createTabsAdapter, isTabApp, readTty, type Tab, type TabApp } from '../cable/hosts/tabs.js'
+import { pagesOf } from '../cable/hosts/select.js'
+import { createTabsAdapter, isTabApp, readTabTty, runPs, type Tab, type TabApp, type TabTty } from '../cable/hosts/tabs.js'
+import { readTabProcess, readTtyReaders, tabsTyping, type TabProcess } from '../cable/hosts/tabsType.js'
 import { createTmuxAdapter, createTmuxNested, createTmuxOuter, tmuxPaneParts } from '../cable/hosts/tmux.js'
 import type { HostAgent, HostAgentState } from '../cable/hosts/types.js'
 import { watchSocket } from '../cable/hosts/unixSocket.js'
@@ -96,7 +98,9 @@ import { PetStore } from '../cable/pets/store.js'
 import { DialLog } from '../cable/dialLog.js'
 import { DialVerdicts, greetedAsDial } from '../cable/dialPortVerdicts.js'
 import { createDialSetup } from '../cable/dialSetup.js'
-import { claudeFound, type ClaudeRun } from '../devices/claudePlugin.js'
+import { carriedClaudePlugin, claudeFound, type ClaudePluginSource, type ClaudeRun } from '../devices/claudePlugin.js'
+import { codexFound } from '../devices/codexPlugin.js'
+import { claudePluginState, installedSkills } from '../devices/dialSkill.js'
 import { readOrcaConnected, readRemoved, readSetup, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
 import { createOrcaHomesCache, orcaBinary, orcaHomesDeps, readOrcaHomes, type OrcaHomesCache } from '../devices/orcaHomes.js'
 import { orcaPluginRun, type OrcaPluginRun } from '../devices/orcaPlugin.js'
@@ -108,6 +112,7 @@ import { createWindowRouter } from '../cable/windowRoute.js'
 import { WindowSelection } from '../cable/windowSelection.js'
 import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
+import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import { noticeKind, type NoticeAsk, type NoticeResult } from '../lib/dialNotice.js'
 import { DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
@@ -181,7 +186,7 @@ export interface DevicesDeps {
   rex?: ReturnType<typeof rexFinder>
   /** For this service's tests: how `codex` is found and run, what it runs under, and the read of the login shell that
    *  both take (cable/hosts/codexQueue.ts). */
-  codex?: Omit<CodexQueueDeps, 'home' | 'cwd'>
+  codex?: Omit<CodexQueueDeps, 'cwd'>
   /** For this service's tests: herdr's socket (cable/hosts/herdrClient.ts). */
   herdr?: HerdrClient
   /** For this service's tests: Herdr Core's socket (cable/hosts/hcClient.ts). */
@@ -212,8 +217,15 @@ export interface DevicesDeps {
    *  (services/inline.ts). Elsewhere inside the core's process (`HARNESSD_SERVICES=none`, Harness OS) there is none, so
    *  the core's process opens no socket for the devices, and the dial follows no app in front there. */
   listen?: (handlers: Readonly<Record<string, ListenerHandler | ListenerStreamHandler>>, log: (line: string) => void) => Promise<DevicesListener | null>
-  /** For this service's tests: how an agent's tty is read; `ps` by default (cable/hosts/tabs.ts). */
-  tty?: (pid: number) => Promise<string | undefined>
+  /** For this service's tests: how an agent's tty and its process's start are read; `ps` by default
+   *  (cable/hosts/tabs.ts). */
+  tty?: (pid: number) => Promise<TabTty | undefined>
+  /** For this service's tests: how a tab's process is read before the dial's words go to it, its tty, groups and start;
+   *  `ps` by default (cable/hosts/tabsType.ts readTabProcess). */
+  tabProcess?: (pid: number) => Promise<TabProcess | undefined>
+  /** For this service's tests: the processes reading a tab's tty as their stdin; `lsof` by default
+   *  (cable/hosts/tabsType.ts readTtyReaders). */
+  ttyReaders?: (tty: string) => Promise<readonly number[] | undefined>
   /** For this service's tests: the process table VS Code's terminals are matched by; `ps` by default
    *  (cable/hosts/vscodeTerminals.ts). */
   processParents?: VscodeTerminalsDeps['processes']
@@ -229,6 +241,12 @@ export interface DevicesDeps {
   /** For this service's tests: how Claude Code is found for a Claude Code home; the daemon's own lookup by default
    *  (devices/claudePlugin.ts claudeFound). */
   claude?: (home: string, shell: boolean) => Promise<ClaudeRun | null>
+  /** For this service's tests: how Codex is found for a Codex home; the daemon's own lookup by default
+   *  (devices/codexPlugin.ts codexFound). */
+  codexFound?: (home: string, shell: boolean) => Promise<ClaudeRun | null>
+  /** For this service's tests: Claude Code's marketplace folder and what cli.js carries for it;
+   *  `harnessPath('claude-marketplace', homedir())` and this build's when unset (devices/claudePlugin.ts). */
+  claudePlugin?: ClaudePluginSource
   /** For this service's tests: Orca's account homes (devices/orcaHomes.ts); read with this computer's `orca` when unset. */
   orcaHomes?: OrcaHomesCache
   /** For this service's tests: how VS Code and Harness's extension in it are found and `code` is run; the real ones by
@@ -303,6 +321,12 @@ const ATTACH_ECHO_MS = 2_000
 const FAILED_KEPT = 64
 /** herdr's panes with no session whose shell is asked or known at once (placeInHerdr): a bound on what one herdr costs. */
 const HERDR_SHELLS_MAX = 16
+/** The person is with an agent whose own prompt, or a Harness agent's turn, began at most this long ago: the usage counts'
+ *  own edge (docs/plans/2026-11-26-needs-you-right-design.md, Part 2). */
+const PRESENT_MS = 120_000
+/** The outside agents whose person's last prompt is kept: a bound on the ids hooks name, as a session a Harness agent
+ *  holds is on no outside row and never goes as it leaves. */
+const PROMPTED_MAX = 64
 
 /** Whether [path] is a file: false when nothing is there, it is a folder, or on any error. */
 function isFile(path: string): boolean {
@@ -380,9 +404,14 @@ function observedSource(
     ptyOwner: ptyOwnerOf,
     // Asked for Claude Code's sessions alone (observed.ts), and read only inside its own records folders.
     record: (owner) => readRecord(owner, { records: places.claude.records() }),
+    // A hook's transcript path names the home whose settings a voice start reads only when its projects folder is one of
+    // these (observed.ts). By name, not places.claude.roots(): Orca links an account's `projects` to another home's, and
+    // the scan's list keeps one name of each real folder, which would drop that account.
+    claudeRoots: () => [...claudeProjectsRoots(env.CLAUDE_PROJECTS_DIR), ...orcaHomes.get().claude.map((home) => join(home, 'projects'))],
     tty,
     scanned,
     herdrTerminal,
+    served: servedLookup(platform),
     outer,
     ...nesting,
   })
@@ -524,14 +553,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     hadDial: () => readSetup(core.dataDir).dial || greetedAsDial(dialPorts),
     log,
   })
-  /** Where the dial would place an agent with no window: its own page for one outside a pane (`pageOf`: tmux's or herdr's
-   *  for one nested there), Harness for the rest. Read from the registry itself, as the cable host answers none while a
-   *  window holds the dial on its tab: [entries] when the caller merged it already. */
+  /** Where the dial would place an agent with no window: its first page for one outside a pane (`pagesOf`: its terminal
+   *  app's for one nested in tmux or herdr, the multiplexer's when it has no app), Harness for the rest. Read from the
+   *  registry itself, as the cable host answers none while a window holds the dial on its tab: [entries] when the
+   *  caller merged it already. */
   const usageAgent = (agentId: string, entries: HostEntry[] = registry.entries()): DialAgent | undefined => {
     const who = cableHost.describe(agentId)
     if (!who) return undefined
     const row = entries.find((e) => e.agent.id === agentId)?.agent
-    return { engine: who.engine, host: row?.host ?? 'harness', page: row ? pageOf(row) : 'harness', held: observed?.heldOnly(agentId) ?? false }
+    return { engine: who.engine, host: row?.host ?? 'harness', page: row ? pagesOf(row)[0] : 'harness', held: observed?.heldOnly(agentId) ?? false }
   }
   /** Whether a voice's words wait for the agent's turn to end: its row at work or waiting on the person (a Harness agent's
    *  from its cards), or another machine's turn running. Called only at a voice's end, which a dial's frame brings once
@@ -547,8 +577,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const row = registry.entries().find(({ agent }) => agent.id === agentId)?.agent
     return front !== undefined && row !== undefined && !row.appPending && row.app !== UNKNOWN_APP && row.app !== front
   }
+  /** Claude Code's default home, the devices' own: the renderer's, the dial setup's and the voice refusal's. */
+  const claudeHome = dirname(env.CLAUDE_PROJECTS_DIR)
+  /** The engines' default homes, the dial setup's own: the dial skill is looked for where the setup writes it. */
+  const skillHomes = { claude: claudeHome, codex: env.CODEX_HOME }
   const dialUsage = createDialUsage({ sink: usageFile, now: wallClock, after: timerIn('dialUsage'), describe: usageAgent,
-    working: usageWorking, away: usageAway, log })
+    working: usageWorking, away: usageAway, log, skills: () => installedSkills(core.dataDir, skillHomes) })
   /** A count is the devices' own part: one that throws never reaches the dial. */
   const count = (run: (usage: DialUsage) => void): void => part.call('dialUsage', () => run(dialUsage))
   /** A Harness agent's question, as the dial's wait on the person: by its request, as an agent can hold two. */
@@ -611,12 +645,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     cursorCli: () => editorCli(cursorExtension), desktopLauncher: harnessDesktopLauncher, count: (outcome) => raiseCount('window', outcome) }) : undefined)
   const claude = createClaudeAppAdapter({ ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'claude', windows })
   const claudePane = (localId: string): Pane => ({ adapter: claude.id, id: localId })
-  // Harness's own Codex home, whose config `codex queue` loads; run from the home folder, so no project's .codex/ is read.
-  const codexQueue = createCodexQueue({ ...(deps.codex ?? codexQueueDeps(chatGptPackage)), home: env.CODEX_HOME, cwd: homedir() })
+  // Run from the home folder, so no project's .codex/ is read; each send names the Codex home whose config it loads.
+  const codexQueue = createCodexQueue({ ...(deps.codex ?? codexQueueDeps(chatGptPackage)), cwd: homedir() })
   // The stream a watch holds open on the devices' listener: a rest or a tap on an agent in Terminal, iTerm2 or Ghostty
   // asks it to select that agent's tab (docs/specs/2026-11-15-dial-terminal-follow.md). Only macOS's apps select a tab
-  // by its tty: elsewhere no agent's is read, and none has a tab.
-  const tabs = tabsStream()
+  // by its tty: elsewhere no agent's is read, and none has a tab. The dial's words go on it too, for Harness Device to
+  // write into a Ghostty tab (docs/plans/2026-11-25-dial-voice-codex-terminals-design.md); its timers stop
+  // with the devices.
+  const tabs = tabsStream({ after: timerIn('tabs') })
   // The stream Orca's Harness Device plugin holds open: whether a dial is attached and the agent it shows
   // (docs/specs/2026-11-16-orca-device-plugin.md). A part of its own, so a throw on its path is never the dial's. Its
   // count's timer stops with the devices.
@@ -627,7 +663,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // editor they are: a window reports shells by pid, and an agent's pid is placed in one editor alone by its hook's bundle
   // id (vscode.ts paneOf), so each editor's adapter finds only its own agents' terminals in the one pool.
   const renderer = {
-    defaultHome: dirname(env.CLAUDE_PROJECTS_DIR), managed: deps.claudeManagedSettings ?? MANAGED_SETTINGS[apps.platform],
+    defaultHome: claudeHome, managed: deps.claudeManagedSettings ?? MANAGED_SETTINGS[apps.platform],
   }
   /** Whether Claude Code's settings draw a session fullscreen: VS Code's terminals and Rex's blocks page it alike. */
   const claudeFullscreen = deps.claudeFullscreen ?? ((cwd: string, transcriptPath: string | undefined) => readFullscreen(cwd, transcriptPath, renderer))
@@ -642,7 +678,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     after: timerIn('vscode'),
     log,
   })
-  const ttyOf = apps.platform === 'darwin' ? deps.tty ?? readTty : undefined
+  const ttyOf = apps.platform === 'darwin' ? deps.tty ?? readTabTty : undefined
   /** Whether [app] reports its selected tab here: a tab app, where the devices read ttys (macOS). */
   const reportsTabs = (app: string): app is TabApp => ttyOf !== undefined && isTabApp(app)
   /** The tab each tab app reported selected last: set by every tab report, and an app's dropped when another app, or
@@ -650,11 +686,34 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  app comes back (docs/plans/2026-11-24-dial-tmux-pane-focus-follow-design.md, "The front client"). */
   const lastTabs = new Map<TabApp, string>()
   /** Whether the agent's tab (its multiplexer client's) is the one [app] reported selected last, where it reports tabs:
-   *  with none reported yet, the person may be on a plain tab of it. */
+   *  with none reported yet, the person may be on a plain tab of it. In Orca, whose watch tells the terminal in front:
+   *  the agent's client is still Orca's told client, and the agent still placed at that terminal, as the person's focus
+   *  and the agent's client can each move while tmux is read (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md
+   *  §3). */
   const onTabInFront = (source: ObservedSource, app: string, agentId: string): boolean => {
+    if (app === 'orca') {
+      const told = orcaClient()
+      return told !== undefined && source.tabTty(agentId) === told && orcaTmux.agents.get(agentId) === focusWatch?.pane
+    }
     if (!reportsTabs(app)) return true
     const tab = lastTabs.get(app)
     return tab !== undefined && tab === source.tabTty(agentId)
+  }
+  /** The tab of the multiplexer client in the terminal VS Code or Cursor focused last, by that editor, none when the
+   *  client names no tab or that terminal is an agent's own: tmux's pane poll reads that client there as a tab app's
+   *  reported tab (docs/plans/2026-11-26-dial-mux-host-pages-design.md §7). A focus on any other terminal drops it, as
+   *  another app's settle, or none's, does: one at most, as one window has the focus. */
+  const editorClients = new Map<string, string | undefined>()
+  /** Of the multiplexer clients on [ttys] in [app], those the person may look at: where the app tells which, the one it
+   *  told last (the tab a tab app reported selected, none before it reports one; the client in the terminal VS Code or
+   *  Cursor focused, none for an agent's own terminal; Orca's told client, none before its watch tells a terminal with
+   *  one); elsewhere, and in an editor that told none (no Harness extension, or no terminal focused since it settled),
+   *  every one, as before §7, which only adds to it: tmuxFocused follows the one of them tmux lists, none of two. */
+  const toldClients = (app: string, ttys: readonly string[]): readonly string[] => {
+    if (app === 'orca') return ttys.filter((tty) => tty === orcaClient())
+    if (reportsTabs(app)) return ttys.filter((tty) => tty === lastTabs.get(app))
+    if (editorClients.has(app)) return ttys.filter((tty) => tty === editorClients.get(app))
+    return ttys
   }
   /** Where the dial moved an app lately, a rest's and a tap's alike, each as it started: the echoes an app's report is
    *  checked against, each excusing one. */
@@ -814,23 +873,30 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // iTerm2 and Ghostty.
     createWeztermTabAdapter({ ...apps, front: () => cableHost.latestFront() }),
     createKittyTabAdapter({ ...kittyDeps, front: () => cableHost.latestFront(), processes: readProcessNames, tty: readTtyName }),
-    createTabsAdapter({
+    { ...createTabsAdapter({
       isOpen: () => tabs.isOpen(),
       select: (tab, raise) => {
         if (!tabs.select(tab, raise)) return false
         selects.note(tab.tty)
         return true
       },
-    }),
+    }), ...tabsTyping({
+      line: () => tabs.line(),
+      // Asked only in the observed source's own send, so the source is there: the source is built after its adapters.
+      shared: (app, tty, pid) => observed!.othersOnTty(app, tty, pid),
+      // Asked only for a pane with a proof, which only macOS's ttys give.
+      process: deps.tabProcess ?? readTabProcess,
+      readers: deps.ttyReaders ?? readTtyReaders,
+      // Only pid and ppid are read, but the check lets words into a tty: /bin/ps, never one from the PATH.
+      processes: () => readProcessNames((_ps, args, bounds) => runPs([...args], bounds)),
+      after: timerIn('tabs'),
+    }) },
   ].map(noting)]
   const opener = createOpenActions({ run: apps.run, platform: apps.platform, adapters, log, bin: openBin, raise, windows,
     windowOf: (agentId) => observed?.windowOf(agentId),
-    // herdr's ring is Herdr.app's window's while it holds an agent there: one hc lists, or a live hooked agent with a pane
-    // of Herdr's (herdrApp.ts paneOf); an ended one's terminal holds a shell now. herdr 0.8.0's agents have none. Only
-    // this process's own lists are read, which the pick read a moment before: it never throws, and a pick's bring has no
-    // catch.
-    herdrApp: () => !!hcSource?.list().length
-      || !!observed?.list().some(({ paneKeys, ended }) => !ended && paneKeys?.some((key) => key.startsWith(hcPaneKey('')))) })
+    // The app a pick, rest or tap brings from tmux's or herdr's page settles a second later: told first, that settle
+    // keeps the page (docs/plans/2026-11-26-dial-mux-host-pages-design.md §6).
+    bringing: () => cableHost.dialBrings() })
   const bring = opener.bring
   /** The route or the refusal of the dial's words, and why a queue failed: never the words, the session, the terminal or a
    *  path. */
@@ -838,18 +904,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The Claude Code and Codex homes Orca's accounts run in, which Harness has not adopted: the open scan and the dial
    *  skill reach them too (docs/plans/2026-11-17-new-user-onboarding-design.md, "C. Orca homes"). */
   const orcaHomes = deps.orcaHomes ?? orcaHomesCache(monotonic, log)
-  // The dial skill in each home an engine's sessions use and Claude Code's plugin, set up once a dial has attached on this
-  // computer (cable/dialSetup.ts), wherever the devices have their listener: their own process, and on Windows the
-  // core's, until Windows services run in their own process (services/inline.ts). Elsewhere inside the core's
-  // (`HARNESSD_SERVICES=none`) there is none, so a skill would name a `harness device notify` that cannot ring. A part
-  // of its own, so a throw in a person's home is never the dial's, nor the core's; each `claude` it runs has its time
-  // (devices/claudePlugin.ts).
+  // The dial skill in each home an engine's sessions use and the plugins of Claude Code and Codex, set up once a dial has
+  // attached on this computer (cable/dialSetup.ts), wherever the devices have their listener: their own process, and on
+  // Windows the core's, until Windows services run in their own process (services/inline.ts). Elsewhere inside the
+  // core's (`HARNESSD_SERVICES=none`) there is none, so a skill would name a `harness device notify` that cannot ring. A
+  // part of its own, so a throw in a person's home is never the dial's, nor the core's; each `claude` and `codex` it runs
+  // has its time (devices/claudePlugin.ts, devices/codexPlugin.ts).
   const skill = deps.listen ? createDialSetup({
     dataDir: core.dataDir,
     platform: apps.platform,
     uid: process.getuid?.() ?? -1,
-    claudeHome: dirname(env.CLAUDE_PROJECTS_DIR),
-    codexHome: env.CODEX_HOME,
+    claudeHome: skillHomes.claude,
+    codexHome: skillHomes.codex,
     // Read at each start pass: the adopted homes, and Orca's as its last read gave them.
     adopted: () => {
       const moved = movedEngineHomes()
@@ -865,14 +931,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     count: createEngineTally('[device] dial setup', ['claude', 'codex'], SETUP_COUNTS, log),
     log,
     claude: deps.claude ?? claudeFound,
+    codex: deps.codexFound ?? codexFound,
     orcaClaude: () => ({ homes: orcaHomes.get().claude, answered: orcaHomes.answered() }),
+    claudePlugin: deps.claudePlugin ?? { folder: harnessPath('claude-marketplace', homedir()), files: carriedClaudePlugin },
     version: VERSION,
   }) : null
   /** The dial setup's start pass, after a read of Orca's homes: the first, and each that changes them. A read that lands
    *  once the devices stopped starts none. */
   const skillPass = (): void => {
-    if (skill && !stopped) part.call('skill', () => skill.started())
+    if (skill && !stopped) part.call('skill', () => skillPassed(skill.started()))
   }
+  /** A setup pass settled, done or failed: the dial skill is looked for as that pass left the homes. */
+  const skillPassed = (pass: Promise<void>): Promise<void> => pass.finally(() => count((usage) => usage.setupPassed()))
   // Harness's VS Code extension, set up once a computer in VS Code and once in Cursor through the dial setup's record
   // (cable/vscodeExtensionSetup.ts), where the dial setup runs: on Windows the core's process runs the editor's `code`
   // or `cursor` then, each run in its time (devices/vscodeExtension.ts VSCODE_RUN_MS). Each editor's setup a part of
@@ -940,7 +1010,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   const observed = env.HARNESS_DEVICE_OBSERVED ? observedSource(core.dataDir, apps.platform, log, orcaHomes, {
     adapters,
-    modReady: (sessionId) => inbox.ready(sessionId),
+    // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
+    // mod's first poll, and a voice start then is no "Restart" (observed.ts voiceRefusal); its words wait for the wake's.
+    modReady: (sessionId) => inbox.ready(sessionId) || appWake!.waitsFor(sessionId),
     // Words for a session the Claude app's wake still waits for would take its first poll ahead of the wake's: they are
     // words not taken yet (cable/hosts/appWake.ts waitsFor). The wake is built whenever this source is.
     toMod: (sessionId, text) => appWake!.waitsFor(sessionId) ? Promise.resolve('busy' as const) : inbox.deliver(sessionId, text),
@@ -959,19 +1031,23 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // as `codex queue` says while it queues the wake's (cable/hosts/appWake.ts waitsFor).
     codexQueue: {
       can: (isApp) => codexQueue.can(isApp),
-      send: (threadId, text, isApp) =>
-        appWake!.waitsFor(threadId) ? Promise.resolve({ outcome: 'busy' as const }) : codexQueue.send(threadId, text, isApp),
+      send: (threadId, text, isApp, home) =>
+        appWake!.waitsFor(threadId) ? Promise.resolve({ outcome: 'busy' as const }) : codexQueue.send(threadId, text, isApp, home),
     },
-    codexHome: env.CODEX_HOME,
+    // Harness's own records alone: its CODEX_HOME and the homes it adopted, held 1 s, and the profiles the
+    // person linked. Orca's Codex homes stay out: Orca's own route types into its terminals.
+    codexHomes: trustedCodexHomes(() => codexHomeRoots(env.CODEX_HOME), monotonic),
+    claudeHome,
+    claudePluginState,
     count: (what) => voiced(countWord(what)),
   }, ttyOf, skill ? (owners) => part.call('skill', () => skill.scanned(owners.values())) : undefined,
   // Only where a hook's address is taken: following another hc session, Herdr's adapter gives its terminals no pane, so
   // a session paired there would be listed twice on Herdr's page.
   hookIds ? (pid): string | undefined => hcSource?.terminalOf(pid) : undefined,
   // An agent in a pane of the person's herdr, tmux or Zellij is seen in the app holding the client that shows it, the
-  // app a tap brings forward: on herdr's or tmux's page (in Orca, on Orca's), on that app's page in Zellij (select.ts
-  // pageOf, Diego 2026-11-23). Each lookup answers nothing at once for an agent in none of its panes, and
-  // places only one on a terminal its host made, so at most one names an app. herdr's first: with its client in a
+  // app a tap brings forward: on that app's page, and on herdr's or tmux's too (select.ts pagesOf, Diego 2026-11-26).
+  // Each lookup answers nothing at once for an agent in none of its panes, and places only one on a terminal its host
+  // made, so at most one names an app. herdr's first: with its client in a
   // terminal with no page, a process is kept for the raise when neither other names an app: on Linux the client's own,
   // whose raise finds the window above it; on Windows the terminal's, which owns that window.
   firstOuter(createHerdrOuter({ ...outerDeps, atime: ttyAtime, tty: readTtyName, onPath: apps.onPath, sockets: procSockets,
@@ -1011,7 +1087,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // The command a hooked agent's tap runs (Q6): the dial's move is noted as every tap's is. Only a shown pane is true:
     // herdr's adapter never refuses one, though the noted copy is typed as any adapter's.
     focus: async (paneId) => (await herdrNoted.focus({ adapter: herdrAdapter.id, id: paneId })) === true,
-    // The pane herdr says took its focus turns the dials (herdrFocused, below).
+    // The pane herdr says took its focus moves the dial on the page shown (herdrFocused, below).
     onFocus: (paneId) => part.call('herdr', () => herdrFocused(observed, paneId)),
     after: timerIn('herdr'),
     now: Date.now,
@@ -1126,6 +1202,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // notes the dial's own switch, so the title the app then shows is its echo.
     openThread: (threadId, agentId) => codexNoted.show!(codexPane(threadId), agentId),
     queue: codexQueue,
+    // The ChatGPT app's threads run in its own home, which its source offers voice for only when it is this one.
+    codexHome: env.CODEX_HOME,
     monotonic,
     log,
     count: voiced,
@@ -1420,7 +1498,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       core.clients.dialWatching(on)
       // Before the scan the attach starts, so that scan finds the dial recorded; and before each editor's pass, which
       // reads it.
-      if (on && skill) part.call('skill', () => skill.attached())
+      if (on && skill) part.call('skill', () => skillPassed(skill.attached()))
       if (on && vscodeSetup) part.call('vscodeExtension', () => vscodeSetup.pass())
       if (on && cursorSetup) part.call('cursorExtension', () => cursorSetup.pass())
       if (on && orcaSetup) part.call('orcaPlugin', () => orcaSetup.pass())
@@ -1541,11 +1619,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         part.call('dial', remind)
       })
     },
-    // Before the settle of the app in front shows anything: the tab report waiting on it is judged, and its agent's page
-    // shown, so the settle shows tmux's or herdr's page directly (Diego's decision 4, 2026-11-23).
-    appSettling: (app) => part.call('dial', () => tabSettling(app)),
     // The settle of the app in front: the Claude app's turns the dial to the session it last attached
-    // (docs/specs/2026-11-15-dial-claude-app-follow.md), and any app's follows the tab report its settling judged. Each
+    // (docs/specs/2026-11-15-dial-claude-app-follow.md), and any app's judges the tab report waiting on it. Each
     // guarded on its own: the filter drops what this answers, so a follow that rejects would go unseen, and one that throws
     // would cost the other its settle.
     appSettled: (app) => {
@@ -1557,11 +1632,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (app === 'orca' && orcaSetup) part.call('orcaPlugin', () => orcaSetup.pass())
       // Behind another app cmux's log was not read: the read as cmux comes forward catches up.
       if (app === 'cmux') part.call('cmux', () => cmuxRead(true))
-      part.call('dial', tabSettled)
+      part.call('dial', () => tabSettled(app))
       part.call('dial', () => threadSettled(app))
       part.call('dial', () => editorSettled(app))
-      // Before the poll reads it: the person coming back to an app is on whichever tab its next report names.
-      part.call('dial', () => { for (const tabApp of lastTabs.keys()) if (tabApp !== app) lastTabs.delete(tabApp) })
+      // Before the poll reads it: the person coming back to an app is on whichever tab its next report names, or
+      // terminal its next focus does.
+      part.call('dial', () => {
+        for (const tabApp of lastTabs.keys()) if (tabApp !== app) lastTabs.delete(tabApp)
+        for (const editor of editorClients.keys()) if (editor !== app) editorClients.delete(editor)
+      })
       part.call('pane', () => {
         paneFocusFailing = false
         placeFails.clear()
@@ -1580,6 +1659,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     appBrought: bring && ((app) => {
       void bring(app).then((outcome) => { if (outcome) log(`[device] app filter: bring · ${outcome}`) })
     }),
+    // A pick of tmux's or herdr's page brings the landed agent's app: the same measure, with `none` when no agent there
+    // has one (docs/plans/2026-11-26-dial-mux-host-pages-design.md, Measures).
+    appPickBrought: (outcome) => log(`[device] app filter: bring · ${outcome}`),
+    appDialFront: () => log('[device] app filter: front · dial'),
     // A tap on a Harness agent with no window starts Desktop, on macOS and, through its launcher, on Windows
     // (docs/specs/2026-11-15-device-wave1-checks.md, F2).
     launchDesktop: opener.desktop,
@@ -1646,7 +1729,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   type Reading = { input?: number; cached?: number; output?: number } | null
   /** Each agent's reading from when its turn started, until the turn ends. */
   const starts = new Map<string, Promise<Reading>>()
-  /** When each agent's turn began (the first `processing`), for the summary's duration. */
+  /** When each agent's turn began (the first `processing`), for the summary's duration and whether the person is with it. */
   const began = new Map<string, number>()
   /** The turn that just ended, kept for the `summary` that follows its `done`. */
   const ended = new Map<string, { durationS: number | null; stats: TierInput['stats'] }>()
@@ -1673,6 +1756,27 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     } finally { clearTimeout(timer) }
   }
 
+  // ── whether the person is with an agent (docs/plans/2026-11-26-needs-you-right-design.md, Part 2) ────────────
+  //
+  // Read from what the devices already hold, with no wait. Anything unknown is not present, and rings as before.
+  /** Each outside agent's last prompt by the person, or by the dial for them, on the monotonic clock, oldest first. */
+  const prompted = new Map<string, number>()
+  /** At most PRESENT_MS before [now], and not after it: a wall clock set back since reads not present. */
+  const recent = (at: number | undefined, now: number): boolean => at !== undefined && at <= now && now - at <= PRESENT_MS
+  /** The person prompted it lately, its own app is known and is the one in front, and the dial that moved last shows it:
+   *  of five agents in one app, only the one the person is on. */
+  const outsidePresent = ({ agent }: HostEntry): boolean => recent(prompted.get(agent.id), monotonic())
+    && !agent.appPending && agent.app !== UNKNOWN_APP && cableHost.latestFront() === agent.app
+    && cableHost.shownAgentId() === agent.id
+  /** Its turn began lately and its tile is on the window in front: who started that turn only the core knows. */
+  const harnessPresent = (agentId: string): boolean => recent(began.get(agentId), Date.now()) && alreadyOnScreen(agentId)
+  /** Whether the person is with that agent now. An id no outside row holds takes the Harness rule, so a caller no list
+   *  holds, with no turn and no tile, never is. */
+  const present = (agentId: string): boolean => {
+    const entry = outside(agentId)
+    return entry ? outsidePresent(entry) : harnessPresent(agentId)
+  }
+
   /** A finished turn the dial rang or listed, for the value counts: a silent one told the person nothing. */
   const announced = (agentId: string, tier: Tier): void => {
     if (tier !== 'silent') count((usage) => usage.turnAnnounced(agentId))
@@ -1692,6 +1796,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     } else if (event.kind === 'done') {
       const fields = stats.take(event.agentId)
       const at = began.get(event.agentId)
+      // Read while the turn's start is kept, which a Harness agent's presence reads. A sub-agent's or a given-up turn's
+      // end is not its agent's, and a failed turn rang as one.
+      const rouse = !event.subagent && !failedLast.has(event.agentId) && notices.quiet(event.agentId) && !present(event.agentId)
       began.delete(event.agentId)
       ended.set(event.agentId, { durationS: at === undefined ? null : Math.round((Date.now() - at) / 1000),
         stats: { testsPassed: fields.testsPassed, testsFailed: fields.testsFailed, commits: fields.commits } })
@@ -1701,6 +1808,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         const all = { ...fields, ...tokens }
         if (Object.keys(all).length) void cable.turnStats(event.agentId, all)
         void cable.turnDone(event.agentId)
+        // After the done, which may wait for its tokens: a next turn started meanwhile ended the card, and none is asked.
+        if (rouse) rouseNotice(event.agentId)
       }
       if (!start || !cable.wantsStats()) return finish({})
       return turnTokens(event.agentId, start).then(finish)
@@ -1720,6 +1829,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its notice rang for this turn: the dial keeps one drawer row an agent, so a summary that rang or listed would
       // replace the notice's line. A failed turn still rings (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md).
       if (event.failed !== true && notice) { noted('silent', 'notice'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
+      // The person watched an outside agent end: its tile alone, in Needs you too. A Harness agent's keeps `onScreen`.
+      const row = outside(agentId)
+      if (event.failed !== true && row && outsidePresent(row)) { noted('silent', 'present'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
       const who = cableHost.describe(agentId)
       const needsYou = notifyMode.get() === 'you'
       // Needs you: an ordinary finished turn draws its tile alone, with no drawer row, however its tier was decided.
@@ -1911,6 +2023,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (entry) return { agentId: entry.agent.id, keys: noticeKeys(entry.agent), host: entry.agent.host }
     return { agentId: observedAgentId(engine, sessionId), keys: [], host: '', who: { ...who, engine } }
   }
+  const noticeTally = createEngineTally('[device] notify', ['claude', 'codex', 'agent'], ['shown', 'no dial', 'limited'], log)
   const noticeFile = new NoticeFile({ file: join(core.dataDir, NOTICES_FILE), cards: () => notices.stored(), after: timerIn('notices'), log })
   // Typed, or its type would be read from itself: the cable host's wiring reads it, and it reads the cable built on that host.
   const notices: Notices = new Notices({
@@ -1924,7 +2037,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     now: monotonic,
     clock: Date.now,
     changed: () => noticeFile.changed(),
-    count: createEngineTally('[device] notify', ['claude', 'codex', 'agent'], ['shown', 'no dial', 'limited'], log),
+    present,
+    // The log's tally stays beside the usage counts: the end-to-end checks read its line, whose last word says a card was
+    // held quiet.
+    count: (engine, result, kind, quiet) => {
+      noticeTally(engine, result, quiet ? `${kind} · present` : kind)
+      count((usage) => usage.noticed(engine, result, kind))
+    },
     restored: noticeFile.load(),
     log,
     // Behind every send those agents' order holds, their holds among them: a close that came after would drop the row.
@@ -1942,12 +2061,26 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     part.call('notices', () => notices.ended(agentId))
     count((usage) => usage.waitEnded(`notice:${agentId}`, end))
   }
-  /** A notice shown is a wait on the person unless its agent says it proceeds (Decision 8). One that takes the place of
-   *  the agent's own: proceeding, the person most likely acted, so that wait is answered; waiting, it is the same wait. */
+  /** A notice shown is a wait on the person unless its agent says it proceeds (Decision 8), or it was held quiet: the
+   *  waits count the dial's rings. One that takes the place of the agent's own: proceeding, the person most likely acted,
+   *  so that wait is answered; waiting, it is the same wait. Of every kind, the person's next prompt to that agent within
+   *  10 min answers it. */
   const noticeShown = (ask: NoticeAsk): void => count((usage) => {
     const { agentId } = noticeCaller(ask)
+    const quiet = notices.quiet(agentId)
+    usage.noticeShown(agentId, quiet)
     if (noticeKind(ask.text) === 'proceeding') usage.waitEnded(`notice:${agentId}`, 'answered')
-    else usage.waitOpened(`notice:${agentId}`, agentId)
+    else if (!quiet) usage.waitOpened(`notice:${agentId}`, agentId)
+  })
+  /** Its turn ended with the person gone: its quiet card is asked (cable/notices.ts `rouse`), counted, and from then a
+   *  wait on the person as a rung notice is, unless it proceeds (docs/plans/2026-11-26-needs-you-right-design.md, Part 2b). */
+  const rouseNotice = (agentId: string): void => part.call('notices', () => {
+    const kind = notices.rouse(agentId)
+    if (!kind) return
+    count((usage) => {
+      usage.noticeRoused()
+      if (kind !== 'proceeding') usage.waitOpened(`notice:${agentId}`, agentId)
+    })
   })
   /** Another question of that agent closed: its notice, covered or held back by it, is asked again. */
   const reaskNotice = (agentId: string): void => part.call('notices', () => notices.reask(agentId))
@@ -2002,6 +2135,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const id of told.keys()) {
       if (ids.has(id)) continue
       told.delete(id)
+      prompted.delete(id)
       endNotice(id, 'gone')
     }
     for (const entry of entries) {
@@ -2160,31 +2294,57 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    * holds, when it is the only one such and the agent the only one with none there; anything else places nobody. For its
    * order, its tab's name, and the terminal a rest or a tap switches to: never its pane, so no words reach it and no focus
    * line finds it.
+   * Agents under tmux are placed by their client (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md §1): two panes
+   * of one engine under one tmux in one Orca tab are two candidates for its terminal, which the rule above leaves both
+   * unplaced, so off the ring of the worktree on screen. When every candidate of that only terminal runs under tmux on one
+   * client, the client is placed there, and with it every agent of that client in that folder, whatever its engine. A
+   * candidate with no client or another one, or a client two terminals would take, places nobody: the dial never guesses
+   * a session (decision 2). The clients placed, by handle, are returned beside the agents.
    */
-  const placeInOrca = (source: ObservedSource, terminals: readonly OrcaTerminal[]): Map<string, string> => {
+  const placeInOrca = (source: ObservedSource, terminals: readonly OrcaTerminal[]): { placed: Map<string, string>; clients: Map<string, string> } => {
+    const add = <T>(to: Map<string, T[]>, key: string, value: T): void => { to.set(key, [...to.get(key) ?? [], value]) }
     // By folder and engine: the agent's, and the terminal's worktree and the agent Orca saw there, compared as they are.
-    const add = (to: Map<string, string[]>, folder: string, engine: string, value: string): void => {
-      const at = JSON.stringify([folder, engine])
-      to.set(at, [...to.get(at) ?? [], value])
-    }
+    const at = (folder: string, engine: string): string => JSON.stringify([folder, engine])
     const held = new Set<string>()
-    const unplaced = new Map<string, string[]>()
-    for (const { id, cwd, engine } of orcaAgents(source)) {
+    /** Each agent with no Orca pane, by folder and engine, with the tty of its tmux client when it runs under tmux. */
+    const unplaced = new Map<string, Array<{ id: string; client?: string }>>()
+    /** The agents with no Orca pane under each tmux client, by its tty. */
+    const onClient = new Map<string, Array<{ id: string; cwd: string }>>()
+    for (const { id, cwd, engine, nest } of orcaAgents(source)) {
       const pane = source.paneOf(id, 'orca')
       if (pane !== undefined) held.add(pane)
-      else if (cwd !== undefined) add(unplaced, cwd, engine, id)
+      else if (cwd !== undefined) {
+        const client = nest === 'tmux' ? source.tabTty(id) : undefined
+        add(unplaced, at(cwd, engine), { id, client })
+        if (client !== undefined) add(onClient, client, { id, cwd })
+      }
     }
-    const free = new Map<string, string[]>()
-    for (const { handle, worktreePath, agentIdentity } of terminals) if (!held.has(handle)) add(free, worktreePath, agentIdentity, handle)
+    const free = new Map<string, OrcaTerminal[]>()
+    for (const terminal of terminals) if (!held.has(terminal.handle)) add(free, at(terminal.worktreePath, terminal.agentIdentity), terminal)
     const placed = new Map<string, string>()
-    for (const [at, ids] of unplaced) {
-      const handles = free.get(at)
-      if (ids.length === 1 && handles?.length === 1) placed.set(ids[0], handles[0])
+    /** The terminals each client would be placed at. */
+    const wanted = new Map<string, OrcaTerminal[]>()
+    for (const [key, agents] of unplaced) {
+      const terminal = free.get(key)
+      if (terminal?.length !== 1) continue
+      const ttys = new Set(agents.map(({ client }) => client))
+      const [client] = ttys
+      if (agents.length === 1 && client === undefined) placed.set(agents[0].id, terminal[0].handle)
+      else if (ttys.size === 1 && client !== undefined) add(wanted, client, terminal[0])
     }
-    return placed
+    const clients = new Map<string, string>()
+    for (const [client, [terminal, ...more]] of wanted) {
+      if (more.length) continue
+      clients.set(terminal.handle, client)
+      for (const { id, cwd } of onClient.get(client)!) if (cwd === terminal.worktreePath) placed.set(id, terminal.handle)
+    }
+    return { placed, clients }
   }
   /** Orca's terminal agents at their tab places, from the last order read that landed, and how many tabs it held. */
   let orcaTabRank: { rank: ReadonlyMap<string, number>; places: number } = { rank: new Map(), places: 0 }
+  /** From the last order read that landed: the tmux client placed at each Orca terminal, by handle, and each agent placed
+   *  there by that client (agent id → handle). Orca's told client and the tmux pane poll read it (the spec's §2 and §3). */
+  let orcaTmux: { clients: ReadonlyMap<string, string>; agents: ReadonlyMap<string, string> } = { clients: new Map(), agents: new Map() }
   /** Orca's rank: its terminals at their tab places, then its chats in Orca's list's order, each after every tab
    *  (decided 6): Orca tells no order of its chat tabs, and a chat has no place among the terminals'. A new rank each
    *  time, which the ring is put in order by (select.ts). Nothing is pushed: the dials read the reordered ring on their
@@ -2205,7 +2365,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       log('[device] orca order · read')
       orcaWorktrees = listed.worktrees
       const place = new Map(listed.tabs.map(({ handle }, at) => [handle, at]))
-      const placed = placeInOrca(source, listed.terminals)
+      const { placed, clients } = placeInOrca(source, listed.terminals)
       const rank = new Map<string, number>()
       for (const id of orcaIds(source)) {
         // An agent in a multiplexer inside Orca has no Orca pane, and one Orca did not lay out has no place: both come
@@ -2216,10 +2376,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
       orcaTabRank = { rank, places: listed.tabs.length }
       rankOrca(orcaChats!)
+      // Before the names: their change can start the tmux pane poll, which reads it (the spec's §3).
+      orcaTmux = { clients, agents: new Map([...placed].filter(([, handle]) => clients.has(handle))) }
+      // A terminal two or more agents are placed at names none of them: each keeps its session's name, else its folder's,
+      // so one tab's name is not given to several rows (the spec's §1, decision 3).
+      const once = new Set<string>()
+      const shared = new Set<string>()
+      for (const handle of placed.values()) (once.has(handle) ? shared : once).add(handle)
       // The same read names Orca's agents by their tabs (the design's section 4). After the rank: the rename's change
       // lists the ring already in tab order.
       source.setPaneNames('orca', new Map(listed.tabs.flatMap(({ handle, title, renamed }) =>
-        title === undefined ? [] : [[handle, { title, renamed: renamed === true }]])), placed)
+        title === undefined || shared.has(handle) ? [] : [[handle, { title, renamed: renamed === true }]])), placed)
+      // The names change nothing when a client lands for an agent elimination had placed at that terminal before its
+      // lookup landed, so no change starts the poll: it is checked here too (the spec's §3).
+      part.call('pane', checkPaneFocus)
     }).finally(() => {
       ordering = false
       if (!orcaRing.again) return
@@ -2227,12 +2397,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('orca', () => readOrcaOrder(source))
     })
   }
-  /** Asks for a read when Orca's ring has other members, or a member another Orca pane, than at the last check: one the
-   *  attach scan found learns its pane at its first hook, and a session resumed in another Orca terminal keeps its id. With
-   *  none, the last order is kept. */
+  /** Asks for a read when Orca's ring has other members, or a member another Orca pane or tmux client, than at the last
+   *  check: one the attach scan found learns its pane at its first hook, a session resumed in another Orca terminal keeps
+   *  its id, and tmux's lookup of a client can land after the read its agent's start asked for, while an agent under tmux
+   *  is placed by its client (placeInOrca). With none, the last order is kept. */
   const orcaMembers = (source: ObservedSource): Promise<void> | undefined => {
     if (!dialOn) return
-    const members = new Set(orcaIds(source).map((id) => `${id} ${source.paneOf(id, 'orca') ?? ''}`))
+    const members = new Set(orcaIds(source).map((id) => `${id} ${source.paneOf(id, 'orca') ?? ''} ${source.tabTty(id) ?? ''}`))
     const was = orcaRing.members
     orcaRing.members = members
     if (members.size === 0 || (was?.size === members.size && [...was].every((id) => members.has(id)))) return
@@ -2253,8 +2424,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Rex's ring as the attached dial has it, as orcaRing. */
   let rexRing: { members?: ReadonlySet<string>; again: boolean } = { again: false }
   let rexOrdering = false
-  /** The agents on Rex's page: an agent in tmux inside a Rex block is on tmux's (select.ts pageOf). */
-  const rexAgents = (): HostAgent[] => registry.entries().filter(({ agent }) => pageOf(agent) === 'rex').map(({ agent }) => agent)
+  /** The agents on Rex's page: an agent in tmux inside a Rex block is on it too (select.ts pagesOf). */
+  const rexAgents = (): HostAgent[] => registry.entries().filter(({ agent }) => pagesOf(agent).includes('rex')).map(({ agent }) => agent)
   const readRexOrder = (source: ObservedSource): Promise<void> => {
     const read = rexReads.layout()
     rexOrdering = true
@@ -2478,6 +2649,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The watch while one runs: the latest pane it told (null for none in focus), kept for Orca's next settle, and whether
    *  its first line is still to come. That one is the focus as Orca settled, followed as the settle. */
   let focusWatch: { running: OrcaFocusWatch; pane?: string | null; first: boolean } | undefined
+  /** Orca's told client: the tmux client placed at the terminal the watch told last (orcaTmux.clients); none before a
+   *  line, for any other terminal, and once the watch ends or the dial goes, as each drops the watch. Orca reports no tabs
+   *  to the tmux pane poll, so its watch tells it which client is in front, as VS Code's terminal focus does
+   *  (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md §2). Worked out from the watch and the last placement at
+   *  each read, so a focus line, Orca's settle and a placement landing after the line each tell it at once. */
+  const orcaClient = (): string | undefined => focusWatch?.pane ? orcaTmux.clients.get(focusWatch.pane) : undefined
   /** Orca's CLI is asked whether it watches focus: a settle meanwhile asks nothing more, so at most one watch starts. */
   let probing = false
   /** Turns the dials to the agent in a pane Orca says has focus; `settle` for the focus as Orca settled. With no dial
@@ -2498,6 +2675,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const settle = watch.first
     watch.first = false
     watch.pane = pane
+    // A terminal with a placed client moves the dial through the tmux pane poll alone, which reads that client
+    // (orcaClient). Its next read is a change, also after the person was away from that tab for less than one read; and
+    // the watch's first line is the focus as Orca settled, whose read must not turn back a dial turned as Orca came
+    // forward (#4311): the poll's own first answer came before the line, with no client told.
+    if (orcaClient() !== undefined && paneFocus?.app === 'orca') {
+      paneFocus.last = new Map(paneFocus.last).set(tmux.id, null)
+      if (settle) paneFocus.first = true
+    }
     if (pane === null) return
     if (cableHost.settledApp() !== 'orca') {
       if (cable.isConnected) log('[device] focus · skipped · not in front')
@@ -2560,6 +2745,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // either changes (from what it found, when only the adapters did). A read asks each adapter at once, and one whose read
   // failed keeps its places' last answer: a tmux that fails, or hangs to its timeout, costs WezTerm's and kitty's follow
   // nothing but that wait, and after FOCUS_FAILS_MAX in a row not even that until the next settle.
+  //
+  // In Orca, tmux's place reads the client placed at the Orca terminal Orca's watch told last (orcaClient): Orca's tab
+  // switch and a tmux pane switch in that tab each change the pane that client shows, which the watch alone cannot see
+  // (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md §2 and §3). With no client told, a read runs no tmux: Orca
+  // on a plain tab costs nothing.
   /** A pane focused in a place: the adapter whose pane it is, and the agent's pane id there (tmux's in full, `%3:100:iterm`). */
   type FocusedPane = { adapter: string; id: string }
   /** A read's answer: per place with a focus of its own (`wezterm`, each kitty's socket, `tmux`), the agent's pane focused
@@ -2575,13 +2765,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  more till then, as a poll that stopped itself is not started (a tmux that hangs beside WezTerm's good reads would
    *  cost a run to its timeout every read). */
   const placeFails = new Map<string, number>()
-  /** The live agents on tmux's page whose tmux pane, their own or the one the scan placed them at (shownAt: paneOf reads
+  /** The live agents in tmux whose tmux pane, their own or the one the scan placed them at (shownAt: paneOf reads
    *  their own alone), names [app]: the app holding the client that shows its session, on the tab [tty]. One in tmux
-   *  inside Orca is on Orca's page, whose own focus covers it. */
+   *  inside Orca only when its client placed it at an Orca terminal (orcaTmux): Orca's focus finds no agent in that
+   *  terminal, as none has it for its own pane, and its watch tells the poll when that client is in front
+   *  (docs/plans/2026-11-27-orca-tmux-follow-focus-design.md §3). Any other there is followed by nothing: which Orca tab
+   *  shows it is not known. */
   const tmuxPanes = (source: ObservedSource, app: string): Array<{ agent: HostAgent; full: string; pane: string; tty: string | undefined }> =>
     source.list().flatMap((agent) => {
       const full = source.shownAt(agent.id, tmux.id)
-      if (full === undefined || pageOf(agent) !== 'tmux') return []
+      if (full === undefined || agent.nest !== 'tmux' || (agent.app === 'orca' && !orcaTmux.agents.has(agent.id))) return []
       const parts = tmuxPaneParts({ adapter: tmux.id, id: full })
       return parts?.app === app ? [{ agent, full, pane: parts.id, tty: source.tabTty(agent.id) }] : []
     })
@@ -2602,7 +2795,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The live agents on Rex's page with a block there, their own or the one Rex's layout placed them at (shownAt), and
    *  that block's session. */
   const rexPanes = (source: ObservedSource): Array<{ agent: HostAgent; id: string; session: string; block: string }> =>
-    source.list().filter((agent) => pageOf(agent) === 'rex').flatMap((agent) => {
+    source.list().filter((agent) => pagesOf(agent).includes('rex')).flatMap((agent) => {
       const id = source.shownAt(agent.id, rex.id) ?? ''
       const parts = rexPaneParts(id)
       return parts && !parts.held ? [{ agent, id, session: parts.session, block: parts.block }] : []
@@ -2628,15 +2821,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /**
    * tmux's place, with [app] settled in front: the full pane id of the one live agent at the pane its front client shows,
    * on that client's tab, else null; undefined when its clients' listing failed. The front client is the one on the tab
-   * [app] reported selected last, where it reports tabs: one with no tab reported yet has none, as the person may be on a
-   * plain tab of it, and its next report names theirs. Elsewhere it is the one client there showing an agent's session:
-   * with two, which the person looks at is not known. The agent's tab must be the client's too: a second tmux server's
-   * `%N` repeats, and its client is on another tab. With no agent's tab that could be the front client's, tmux is not
-   * asked: the person on a plain iTerm2 tab costs no run every FOCUS_POLL_MS.
+   * [app] reported selected last, where it reports tabs, or in the terminal VS Code or Cursor focused last
+   * (toldClients): a tab app that reported none yet has none, as the person may be on a plain tab of it, and its next
+   * report names theirs. Elsewhere, and in an editor that told none, it is the one client there showing an agent's
+   * session: with two, which the person looks at is not known. The agent's tab must be the client's too: a second tmux
+   * server's `%N` repeats, and its client is on another tab. With no agent's tab that could be the front client's, tmux
+   * is not asked: the person on a plain iTerm2 tab costs no run every FOCUS_POLL_MS.
    */
   const tmuxFocused = async (source: ObservedSource, app: string): Promise<FocusedPane | null | undefined> => {
     const panes = tmuxPanes(source, app)
-    const ttys = [...new Set(panes.flatMap(({ tty }) => tty !== undefined && (!reportsTabs(app) || tty === lastTabs.get(app)) ? [tty] : []))]
+    const ttys = toldClients(app, [...new Set(panes.map(({ tty }) => tty).filter((tty) => tty !== undefined))])
     if (!ttys.length) return null
     const clients = await tmux.clientPanes()
     if (clients === undefined) return undefined
@@ -2728,10 +2922,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!agent) { log('[device] pane · skipped · unknown agent'); return }
     // tmux's front client is the tab reported as the read started: the person may have selected another since.
     if (!onTabInFront(source, focus.app, agent.id)) { log('[device] pane · skipped · not in front'); return }
-    // An agent in tmux is on tmux's page, as a selected tab's is (Diego's decision 4, 2026-11-23; cableHost.ts
-    // followPage). WezTerm's and kitty's turn back to their app's own page, which a tmux follow inside one of their
-    // panes held on tmux's (the PM's decision, 2026-11-24).
-    cableHost.followPage(agent.id)
     return cable.followLocal(agent.id, 'pane')
   }
   /** The poll's app left the front, its last agent went, or the dial went: the poll and the dial's taps its answers are
@@ -2780,29 +2970,38 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // (docs/plans/2026-11-24-dial-tmux-pane-focus-follow-design.md, "herdr: the `pane.focused` event"), so its follow needs
   // no poll. herdr has one focus a server, and its event names no client: the app settled in front and its tab say whether
   // the person is looking at it. Each line is an outcome, never the pane, the tab or the agent.
-  /** The dials turn to the one live agent at the pane herdr says took the focus, on herdr's page, as to a tmux pane's.
-   *  With no dial linked nothing is followed or said. */
-  const herdrFocused = (source: ObservedSource, paneId: string): Promise<void> | undefined => {
-    if (!cable.isConnected) return
-    const key = herdrPaneKey(paneId)
-    // First: the dial's own `herdr agent focus` excuses its event whatever else of it holds, and that one event alone.
-    if (herdrFocuses.echo(key, monotonic())) { log('[device] herdr focus · skipped · echo'); return }
-    // Its own pane, or the one herdr's list placed it at (shownAt, as tmux's): the event names herdr's bare id.
+  /** The one live agent at herdr's pane [paneId], a bare id as herdr's focus names it, and the app its place names:
+   *  undefined when no agent is at a pane the herdr source's server lists, null when two are or the pane only holds its
+   *  agent. Read by herdr's own follow and by the focus of its client's terminal in VS Code or Cursor alike. */
+  const herdrAgentAt = (source: ObservedSource, paneId: string): { agent: HostAgent; app?: string } | null | undefined => {
+    // Its own pane, or the one herdr's list placed it at (shownAt, as tmux's).
     const at = source.list().flatMap((agent) => {
       const full = source.shownAt(agent.id, herdrAdapter.id)
       const parts = full !== undefined && herdrPaneParts({ adapter: herdrAdapter.id, id: full })
       return parts && parts.id === paneId ? [{ agent, parts }] : []
     })
-    // A pane with no agent is ordinary use, and says nothing. The event is the server's whose agents the herdr source
-    // lists (its own, which tells it): another server's agent, whose pane id repeats one of it, is at no pane listed.
-    if (at.length === 0 || !herdr!.list().some(({ paneKeys }) => paneKeys?.includes(key))) return
-    // Two there cannot say which one the person looks at; a held pane shows whatever runs in front of its agent; one in
-    // herdr inside Orca is on Orca's page, which Orca's own focus covers.
-    if (at.length !== 1 || at[0].parts.held || pageOf(at[0].agent) !== 'herdr') {
+    // herdr's focus is the server's whose agents the herdr source lists (its own, which tells it): another server's agent,
+    // whose pane id repeats one of it, is at no pane listed.
+    if (at.length === 0 || !herdr!.list().some(({ paneKeys }) => paneKeys?.includes(herdrPaneKey(paneId)))) return undefined
+    // Two there cannot say which one the person looks at; a held pane shows whatever runs in front of its agent.
+    return at.length === 1 && !at[0].parts.held ? { agent: at[0].agent, app: at[0].parts.app } : null
+  }
+  /** The dials turn to the one live agent at the pane herdr says took the focus, as to a tmux pane's. With no dial linked
+   *  nothing is followed or said. */
+  const herdrFocused = (source: ObservedSource, paneId: string): Promise<void> | undefined => {
+    if (!cable.isConnected) return
+    // First: the dial's own `herdr agent focus` excuses its event whatever else of it holds, and that one event alone.
+    if (herdrFocuses.echo(herdrPaneKey(paneId), monotonic())) { log('[device] herdr focus · skipped · echo'); return }
+    const at = herdrAgentAt(source, paneId)
+    // A pane with no agent is ordinary use, and says nothing.
+    if (at === undefined) return
+    // One in herdr inside Orca is left to Orca's own focus, which follows its panes. The nest check skips none it could
+    // follow: only herdr's own lookup, which sets the nest, names an app in a herdr place (a Herdr.app terminal has none).
+    if (at === null || at.agent.nest !== 'herdr' || at.agent.app === 'orca') {
       log('[device] herdr focus · skipped · unknown agent')
       return
     }
-    const [{ agent, parts: { app } }] = at
+    const { agent, app } = at
     // The app the person went to settles FRONT_SETTLE_MS after the switch. herdr's focus can move while the person is on
     // another tab of that app (a pane closing hands it on, a second client moves it): where the app reports tabs, the
     // agent's must be the one it reported last.
@@ -2810,7 +3009,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       log('[device] herdr focus · skipped · not in front')
       return
     }
-    cableHost.followPage(agent.id)
     return cable.followLocal(agent.id, 'pane')
   }
 
@@ -2878,7 +3076,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       log('[device] cmux focus · skipped · not in front')
       return
     }
-    // No followPage: cmux's agents are on cmux's own page.
     return cable.followLocal(agent.id, 'pane')
   }
   /** cmux's source stopped (the dial went, or cmux was not found): what was read of the log is forgotten, a read under way
@@ -2990,7 +3187,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // ── the mod's polls ────────────────────────────────────────────────────────────────────────────────
   //
-  // Guarded as the fleet is: a part that throws, or did not start, answers as with no dial, so the mod waits a minute. One
+  // Guarded as the fleet is: a part that throws, or did not start, answers off, so the mod waits a minute. One
   // switched off ends what it holds: the `gone` that would have ended a poll is swallowed from then on.
   const { inboxPoll, inboxGone } = DEVICES_FALLBACKS
   const inboxCalls = part.start('inbox', (): Pick<DeviceHookPort, 'inboxPoll' | 'inboxGone'> & { stop(): void } => ({
@@ -3081,6 +3278,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     tab: tabHandler((tab) => part.call('dial', () => tabReported(tab))),
     thread: threadHandler((title) => part.call('dial', () => threadReported(title))),
     tabs: tabs.handler,
+    wrote: tabs.wrote,
     dial: dial.handler,
     orcaFront: orcaFrontHandler(() => dial.isOpen(), (terminals, workspace) => part.call('orca', () => orcaFronted(terminals, workspace))),
     notify: notifyHandler((mode) => {
@@ -3214,8 +3412,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // Focus reaches an agent with an Orca pane; one in a multiplexer inside Orca has none, and its prompt still moves the
     // dial.
     if (focusWatch && observed?.paneOf(agentId, 'orca') !== undefined) { log('[device] prompt · skipped · focus followed'); return }
-    // Before the dials are asked: an agent in tmux or herdr turns them to that page (Diego's decision 4, 2026-11-23).
-    cableHost.followPage(agentId)
     if (orcaChats && observed?.paneOf(agentId, ORCA_CHAT_ADAPTER) !== undefined && orcaChats.worktreeOfAgent(agentId) === undefined) {
       chatPrompt = { agentId, source, at: monotonic(), moves: dialMoves }
     }
@@ -3293,17 +3489,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    * A tab selected in Terminal, iTerm2 or Ghostty turns the dials to its agent as a person's prompt does, once its app has
    * settled in front (docs/specs/2026-11-15-dial-terminal-follow.md, "2. Selecting a tab moves the dial"): Harness Device
    * reports as the app comes to the front, before it settles. The latest report waits for that settle, and another app
-   * settling drops it. An agent in tmux or herdr there turns the dials to tmux's or herdr's page first (Diego's decision
-   * 4, 2026-11-23; cableHost.ts followPage). Each line is an outcome, never the app, the tty or the agent.
+   * settling drops it. Each line is an outcome, never the app, the tty or the agent.
    */
   /** A tab report, when it came and how many moves the dial had made by then. */
   type TabReport = Tab & { at: number; moves: number }
   let tabReport: TabReport | undefined
-  /** The agent of the report its app's settling judged, followed once that settle has shown its page. */
-  let tabJudged: string | undefined
-  /** Uses up the report: its agent, the page shown turned to that agent's, or none. With no dial linked nothing is
-   *  followed or counted, as with a prompt. */
-  const tabAgent = (report: TabReport): string | undefined => {
+  /** Uses up the report: with no dial linked nothing is followed or counted, as with a prompt. */
+  const followTab = (report: TabReport): Promise<void> | undefined => {
     tabReport = undefined
     if (!cable.isConnected) return
     const { app, tty, at } = report
@@ -3315,12 +3507,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (selects.echo(tty, at)) { log('[device] tab · skipped · echo'); return }
     const agent = observed?.byTab(app, tty)
     if (!agent) { log('[device] tab · skipped · unknown agent'); return }
-    cableHost.followPage(agent.id)
-    return agent.id
-  }
-  const followTab = (report: TabReport): Promise<void> | undefined => {
-    const agentId = tabAgent(report)
-    return agentId === undefined ? undefined : cable.followLocal(agentId, 'tab')
+    return cable.followLocal(agent.id, 'tab')
   }
   const tabReported = (tab: Tab): Promise<void> | undefined => {
     // Every report, an echo's and one waiting for the settle too: it is the tab the person is on.
@@ -3329,25 +3516,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (cableHost.settledApp() === tab.app) return followTab(report)
     tabReport = report
   }
-  /** Before the settle shows anything, the report waiting on that app is judged: the settle then shows its agent's page
-   *  directly, never the app's first (the spec's "A follow turns the page"). */
-  const tabSettling = (app: string): void => {
-    tabJudged = tabReport?.app === app ? tabAgent(tabReport) : undefined
-  }
-  /** After the settle has shown its page and turned the view: the dials follow the agent its settling judged. A report
-   *  still waiting is another app's, and dropped. */
-  const tabSettled = (): Promise<void> | undefined => {
-    const agentId = tabJudged
-    tabJudged = undefined
-    if (agentId !== undefined) return cable.followLocal(agentId, 'tab')
+  /** After the settle has shown its page and turned the view: the report waiting on that app is judged, once, and its
+   *  agent followed on the page shown. One waiting on another app is dropped. */
+  const tabSettled = (app: string): Promise<void> | undefined => {
     if (!tabReport) return
+    if (tabReport.app === app) return followTab(tabReport)
     tabReport = undefined
     if (cable.isConnected) log('[device] tab · skipped · not in front')
   }
   /**
    * A terminal focused in VS Code or Cursor turns the dials to its agent as a selected tab does, once that editor has
-   * settled in front (docs/plans/2026-11-17-dial-vscode-extension-design.md, "PR B, decided now" 3). Each line is an
-   * outcome, never the editor, the window, the shell or the agent.
+   * settled in front (docs/plans/2026-11-17-dial-vscode-extension-design.md, "PR B, decided now" 3); one holding a tmux
+   * or herdr client, to the agent at the pane that client shows
+   * (docs/plans/2026-11-26-dial-mux-host-pages-design.md §7). Each line is an outcome, never the editor, the window, the
+   * shell or the agent.
    */
   /** A focus report: the agent, its editor and terminal, when its window's state came, whether that window came into
    *  focus on the terminal it had, and how many moves the dial had made by the time it was told. */
@@ -3369,17 +3551,65 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     return cable.followLocal(report.agentId, 'vscode')
   }
-  /** The person's latest focus replaces one waiting for the settle, a terminal no agent runs in too. */
-  const editorFocused = (pid: number | undefined, { window, shell }: VscodeTerminal, at: number, regained: boolean): Promise<void> | undefined => {
-    editorReport = undefined
-    if (!observed || pid === undefined) return
-    for (const { id } of observed.list()) {
-      const app = (['vscode', 'cursor'] as const).find((editor) => observed.paneOf(id, editor) === `term:${pid}`)
-      if (!app) continue
-      const report = { agentId: id, app, terminal: `${window} ${shell}`, at, regained, moves: dialMoves }
-      if (cableHost.settledApp() === app) return followEditor(report)
-      editorReport = report
+  /** Followed once its editor has settled in front; till then it waits for that settle. */
+  const editorReported = (report: EditorReport): Promise<void> | undefined => {
+    if (cableHost.settledApp() === report.app) return followEditor(report)
+    editorReport = report
+  }
+  /** Bumped at each focus: a client's pane read that lands after a newer focus is dropped, as that one is where the
+   *  person is now. */
+  let editorFocuses = 0
+  /** The one live agent at the pane the herdr client of [agents] shows: at the pane herdr said took its focus last
+   *  (herdrSource.ts focusedPane), as herdr's own follow checks it (herdrAgentAt), when it is one of [agents]. */
+  const herdrShows = (source: ObservedSource, agents: readonly HostAgent[]): HostAgent | undefined => {
+    const focused = herdr!.focusedPane()
+    const at = focused === undefined ? undefined : herdrAgentAt(source, focused)
+    return at && agents.some(({ id }) => id === at.agent.id) ? at.agent : undefined
+  }
+  /** The one live agent at the pane tmux's client kept for [app] shows, from one read of its clients (tmuxFocused);
+   *  none when not one is, or when a focus newer than [focus] came while it read. */
+  const tmuxShows = async (source: ObservedSource, app: string, focus: number): Promise<HostAgent | undefined> => {
+    const pane = await tmuxFocused(source, app)
+    if (focus !== editorFocuses) return
+    if (pane === undefined) {
+      log('[device] vscode · skipped · not read')
       return
+    }
+    // As the running poll's last answer for tmux's place: its next read of the same pane changes nothing, so the focus
+    // is followed once, and a hand's turn after it stands.
+    if (paneFocus?.app === app) paneFocus.last = new Map(paneFocus.last).set(tmux.id, pane)
+    return pane ? nestedAt(source, tmux.id, pane.id) : undefined
+  }
+  /** The person's latest focus replaces one waiting for the settle, a terminal no agent runs in too, and the client
+   *  kept for the last. */
+  const editorFocused = async (pid: number | undefined, { window, shell }: VscodeTerminal, at: number, regained: boolean): Promise<void> => {
+    editorReport = undefined
+    editorClients.clear()
+    const focus = ++editorFocuses
+    if (!observed || pid === undefined) return
+    // As the state came, before any read: a move of the dial while a client's pane is read sets it aside
+    // (followEditor).
+    const report = { terminal: `${window} ${shell}`, at, regained, moves: dialMoves }
+    const agents = observed.list()
+    for (const app of ['vscode', 'cursor'] as const) {
+      const own = agents.find(({ id }) => observed.paneOf(id, app) === `term:${pid}`)
+      if (own) {
+        // The editor told a terminal with no client: tmux's pane poll then follows none of its clients (toldClients).
+        editorClients.set(app, undefined)
+        return editorReported({ ...report, agentId: own.id, app })
+      }
+      // A multiplexer client's terminal (vscodeTerminals.ts tells its pid): an agent's own parents never hold its
+      // shell, the 23/11 known gap. Diego's point 1 named VS Code (docs/plans/2026-11-26-dial-mux-host-pages-design.md
+      // §7).
+      const held = agents.filter(({ id }) => observed.paneOf(id, `${app}-tab`) === `client:${pid}`)
+      if (!held.length) continue
+      editorClients.set(app, observed.tabTty(held[0].id))
+      // Behind no dial a read is for nothing; the client is kept all the same, for the poll once one links.
+      if (!cable.isConnected) return
+      // herdr's pane is known at once; tmux's is read, and a newer focus meanwhile wins (tmuxShows).
+      const shown = herdrShows(observed, held) ?? await tmuxShows(observed, app, focus)
+      if (!shown) return
+      return editorReported({ ...report, agentId: shown.id, app })
     }
   }
   const editorSettled = (app: string): Promise<void> | undefined => {
@@ -3446,12 +3676,18 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(observedAgentId(event.engine, event.sessionId)))
         if (event.event === 'turn-start') {
           const agentId = observedAgentId(event.engine, event.sessionId)
+          // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no prompt
+          // event (agy, commandcode).
+          const byPerson = source === 'person' || source === 'dial'
+          // Any other start drops its time: the turn under way is not the person's. Set after the delete, so the map stays
+          // oldest first.
+          prompted.delete(agentId)
+          if (byPerson) prompted.set(agentId, monotonic())
+          if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
           // a dial on counts where, so with none the registry is not merged for it.
           count((usage) => {
-            // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no
-            // prompt event (agy, commandcode).
-            usage.turnStarted(agentId, source === 'person' || source === 'dial')
+            usage.turnStarted(agentId, byPerson)
             if (!dialOn) return
             const entries = registry.entries()
             // Its own row, or the row of the agent that holds its session: a Harness agent's, which the dial shows for it.
@@ -3569,8 +3805,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       for (const timer of [...endings.values(), ...leavings.values()]) clearTimeout(timer)
       for (const timer of pending) clearTimeout(timer)
       tabReport = undefined
-      tabJudged = undefined
       lastTabs.clear()
+      editorClients.clear()
       selects.clear()
       threadReport = undefined
       codexSwitches.clear()

@@ -6,26 +6,29 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
-import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, claudePluginState, ownDirectory, ownWindowsPath, readClaudePlugin, refreshSkill, removeSkill, skillsFolderOf, writeSkill } from './dialSkill.js'
+import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, claudePluginState, installedSkills, ownDirectory, ownWindowsPath, readClaudePlugin, refreshSkill, removeSkill, skillsFolderOf, writeSkill } from './dialSkill.js'
+import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, writeRemoved, writeSetup } from './dialSkillFiles.js'
 
 const MARKER = '# Written by Harness. Remove it with harness device claude disable or harness device codex disable.'
 /** The line 0.6.58 wrote: files in people's homes still hold it. */
 const OLD_MARKER = '# Written by Harness. Turn off the agent in Harness Device to remove it.'
 const uid = process.getuid!()
 
-/** A step run just before the named file call: another remover taking the file first, or a write that fails. */
-const before = vi.hoisted(() => new Map<string, () => void>())
+/** A step run just before the named file call, given its arguments: another remover taking the file first, a write or a
+ *  removal that fails, a count of the folders a check looks at, or a record of what was opened. */
+const before = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>())
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>()
   const hooked = <T extends (...args: never[]) => unknown>(name: string, call: T): T =>
     ((...args: Parameters<T>) => {
-      before.get(name)?.()
+      before.get(name)?.(...args)
       return call(...args)
     }) as T
-  return { ...fs, renameSync: hooked('renameSync', fs.renameSync), unlinkSync: hooked('unlinkSync', fs.unlinkSync) }
+  return { ...fs, lstatSync: hooked('lstatSync', fs.lstatSync), renameSync: hooked('renameSync', fs.renameSync),
+    unlinkSync: hooked('unlinkSync', fs.unlinkSync), openSync: hooked('openSync', fs.openSync), rmSync: hooked('rmSync', fs.rmSync) }
 })
 
 const cleanup: string[] = []
@@ -70,33 +73,57 @@ describe('the dial skill', () => {
     expect(file).not.toBeNull()
     expect(parse(file![1])).toEqual({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
     expect(DIAL_SKILL.split('\n')[3]).toBe(MARKER)
-    expect(file![2]).toContain('\n    harness device notify "<the question, in one line>" --suggest "<your recommendation, a few words>" --proceeding\n')
-    expect(Buffer.byteLength(DIAL_SKILL)).toBeLessThanOrEqual(4096)
+    expect(file![2]).toContain('\n    harness device notify "<the ask, in one line>" --suggest "<your recommendation, a few words>" --waiting\n')
   })
 
-  it('the skill is the needs-you text, byte for byte', () => {
+  it('the skill is the v1 text, byte for byte', () => {
+    expect(DIAL_SKILL_DESCRIPTION).toBe('Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, one line]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.')
     expect(DIAL_SKILL).toBe(`---
 name: dial
 description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
 ${MARKER}
 ---
 
-When the task needs a decision or an action only the person can take, ring their dial once and keep working:
+The person has a Harness dial on their desk. It tells them an agent needs them, so they never have to ask.
 
-    harness device notify "<the question, in one line>" --suggest "<your recommendation, a few words>" --proceeding
+Before you end a turn that leaves the person something to decide, answer or do, run once:
 
+    harness device notify "<the ask, in one line>" --suggest "<your recommendation, a few words>" --waiting
+
+When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
+working.
+
+- Every such turn, a short one too, and also when the person has just written to you: Harness decides whether the
+  dial sounds.
 - Never block on the person: no question form or tool (AskUserQuestion, request_user_input) for this. Ask in text.
-- \`--proceeding\`: go on with your recommendation meanwhile. Use it unless the next rule says wait.
 - \`--waiting\`: when the person's own instructions say this must wait for them; when you cannot go on without them (a
   key, a code, a VPN, a sign-in); or when the step cannot be taken back or others see it (deleting data, a deploy, a
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
-- Never for progress, and never for "done": only when the person must decide or act.
+- Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
+  the task to go on.
 - One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
 - In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
   what you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\`: whichever it
   prints, your answer carries the ask.
 `)
+  })
+
+  it('the description is one JSON-quoted line of at most 600 characters', () => {
+    expect(DIAL_SKILL.split('\n')[2]).toBe(`description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}`)
+    expect(DIAL_SKILL_DESCRIPTION).not.toMatch(/[\r\n]/)
+    expect(JSON.stringify(DIAL_SKILL_DESCRIPTION).length).toBeLessThanOrEqual(600)
+  })
+
+  // Claude Code 2.1.332 HTML-escapes these in its skill listing, so the model would read &lt; and &gt; for them.
+  it('the description holds no <, > or &', () => {
+    expect(DIAL_SKILL_DESCRIPTION).not.toMatch(/[<>&]/)
+  })
+
+  // Harness reads a file at the skill's path only up to 4096 bytes: a longer one is the person's. The spec keeps the
+  // text under that line.
+  it('the skill is under 4096 bytes', () => {
+    expect(Buffer.byteLength(DIAL_SKILL)).toBeLessThan(4096)
   })
 
   it('the text the previous release wrote is ours, and is written over', () => {
@@ -478,6 +505,24 @@ When the task stops on a step only the person can take, ring their dial before y
     expect(readFileSync(join(held, 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILL)
   })
 
+  it('a write whose temporary cannot be removed still says failed, and the temporary left is no skill', () => {
+    const skills = skillsAt()
+    // A file Windows still holds: the removal's EBUSY must not replace the failure of the write.
+    const busy = () => { throw Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' }) }
+    before.set('renameSync', () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) })
+    before.set('rmSync', busy)
+    before.set('unlinkSync', busy)
+    expect(writeSkill(skills)).toBe('failed')
+    before.clear()
+
+    const left = readdirSync(join(skills, 'dial'))
+    expect(left).toHaveLength(1)
+    expect(left[0]).toMatch(/^\.SKILL\.md\..*\.tmp$/)
+    expect(refreshSkill(skills)).toBe('gone')
+    expect(writeSkill(skills)).toBe('written')
+    expect(readFileSync(join(skills, 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILL)
+  })
+
   it('claudePluginState: on, off once disabled or uninstalled, unknown when the file says nothing', () => {
     const dir = folder()
     const at = (name: string, text: string): string => {
@@ -512,6 +557,21 @@ When the task stops on a step only the person can take, ring their dial before y
     for (const [what, path] of unknown) expect(claudePluginState(path), what).toBe('unknown')
   })
 
+  // The path is a hook's to give (cable/hosts/observed.ts): opening a device has effects of its own, such as a serial
+  // port's DTR, and a FIFO's open may wait for a writer.
+  it('claudePluginState opens no FIFO, folder or device: it looks first', () => {
+    const dir = folder()
+    mkdirSync(join(dir, 'folder.json'))
+    execFileSync('mkfifo', [join(dir, 'fifo.json')])
+    writeFileSync(join(dir, 'on.json'), '{"enabledPlugins":{"harness-device@openharness":true}}')
+    const opened: unknown[] = []
+    before.set('openSync', (path) => { opened.push(path) })
+    for (const path of [join(dir, 'fifo.json'), join(dir, 'folder.json'), '/dev/null']) expect(claudePluginState(path), path).toBe('unknown')
+    expect(opened).toEqual([])
+    expect(claudePluginState(join(dir, 'on.json'))).toBe('on')
+    expect(opened).toEqual([join(dir, 'on.json')])
+  })
+
   it('readClaudePlugin: the person\'s off told from an entry gone, in one read', () => {
     const dir = folder()
     const at = (name: string, text: string): string => {
@@ -543,5 +603,136 @@ When the task stops on a step only the person can take, ring their dial before y
     }
     visit(new URL('./dialSkill.ts', import.meta.url))
     expect(nodeModules.length).toBeGreaterThan(0)
+  })
+})
+
+describe('installedSkills', () => {
+  /** Default homes with nothing in them, as the dial setup's own homes are before a first pass. */
+  const emptyHomes = (): { claude: string; codex: string } => ({ claude: folder(), codex: folder() })
+
+  const record = (dataDir: string, homes: { claude?: string[]; codex?: string[] }): void => {
+    expect(writeSetup(dataDir, { dial: true, homes: { claude: homes.claude ?? [], codex: homes.codex ?? [] }, pluginHomes: [] })).toBeUndefined()
+  }
+
+  it('finds Harness\'s skill in a folder dial-setup.json records', () => {
+    const dataDir = folder()
+    const skills = skillsAt()
+    expect(writeSkill(skills)).toBe('written')
+    record(dataDir, { codex: [skills] })
+    expect(installedSkills(dataDir, emptyHomes())).toEqual(['codex'])
+  })
+
+  it('in a folder the command recorded in dial-skill.json', () => {
+    const dataDir = folder()
+    const skills = skillsAt()
+    // An older release's text is Harness's too.
+    skillOf(skills, `---\nname: dial\n${OLD_MARKER}\n---\n`)
+    expect(writeRemoved(dataDir, 'claude', false, [skills])).toBeUndefined()
+    expect(installedSkills(dataDir, emptyHomes())).toEqual(['claude'])
+  })
+
+  it('in the default home\'s skills, through its link', () => {
+    const shared = folder()
+    writeSkill(realpathSync(shared))
+    const homes = emptyHomes()
+    symlinkSync(shared, join(homes.claude, 'skills'))
+    expect(installedSkills(folder(), homes)).toEqual(['claude'])
+    // Both engines' homes may point at one folder.
+    symlinkSync(shared, join(homes.codex, 'skills'))
+    expect(installedSkills(folder(), homes)).toEqual(['claude', 'codex'])
+  })
+
+  it('not the person\'s file, a CRLF copy, a link at dial or at SKILL.md, nor a file past 4 KiB', () => {
+    const cases: Array<[string, (skills: string) => void]> = [
+      ['no marker', (skills) => skillOf(skills, '---\nname: dial\ndescription: mine\n---\n\nMine.\n')],
+      ['a CRLF copy', (skills) => skillOf(skills, DIAL_SKILL.replaceAll('\n', '\r\n'))],
+      ['a link at dial', (skills) => {
+        const elsewhere = skillsAt()
+        writeSkill(elsewhere)
+        symlinkSync(join(elsewhere, 'dial'), join(skills, 'dial'))
+      }],
+      ['a link at SKILL.md', (skills) => {
+        const target = join(folder(), 'SKILL.md')
+        writeFileSync(target, DIAL_SKILL)
+        mkdirSync(join(skills, 'dial'))
+        symlinkSync(target, join(skills, 'dial', 'SKILL.md'))
+      }],
+      ['a marked file past 4 KiB', (skills) => skillOf(skills, DIAL_SKILL + 'x'.repeat(4096))],
+    ]
+    for (const [what, place] of cases) {
+      // Recorded for Claude Code, in the default home for Codex.
+      const dataDir = folder()
+      const recorded = skillsAt()
+      place(recorded)
+      record(dataDir, { claude: [recorded] })
+      const homes = emptyHomes()
+      place(skillsAt(homes.codex))
+      expect(installedSkills(dataDir, homes), what).toEqual([])
+    }
+  })
+
+  it('not a skill deleted by hand from a recorded folder', () => {
+    const dataDir = folder()
+    const skills = skillsAt()
+    writeSkill(skills)
+    record(dataDir, { claude: [skills] })
+    expect(writeRemoved(dataDir, 'codex', false, [skills])).toBeUndefined()
+    expect(installedSkills(dataDir, emptyHomes())).toEqual(['claude', 'codex'])
+    rmSync(join(skills, 'dial'), { recursive: true })
+    expect(installedSkills(dataDir, emptyHomes())).toEqual([])
+  })
+
+  it('a record that cannot be read reads as none, and the default home is still read', () => {
+    const dataDir = folder()
+    const recorded = skillsAt()
+    writeSkill(recorded)
+    record(dataDir, { claude: [recorded] })
+    const homes = emptyHomes()
+    writeSkill(skillsAt(homes.codex))
+    expect(installedSkills(dataDir, homes)).toEqual(['claude', 'codex'])
+    chmodSync(join(dataDir, DIAL_SETUP_FILE), 0o000)
+    expect(installedSkills(dataDir, homes)).toEqual(['codex'])
+  })
+
+  it('a default home not this user\'s is not read', () => {
+    const homes = emptyHomes()
+    writeSkill(skillsAt(homes.claude))
+    writeSkill(skillsAt(homes.codex))
+    expect(installedSkills(folder(), homes)).toEqual(['claude', 'codex'])
+    expect(installedSkills(folder(), homes, uid + 1)).toEqual([])
+    // On Windows: outside the profile.
+    expect(installedSkills(folder(), homes, -1, [realpathSync(folder())])).toEqual([])
+    expect(installedSkills(folder(), homes, -1, [realpathSync(homes.codex)])).toEqual(['codex'])
+  })
+
+  it('stops at the first folder that holds it', () => {
+    const dataDir = folder()
+    const [first, second, third] = [skillsAt(), skillsAt(), skillsAt()]
+    writeSkill(first)
+    writeSkill(third)
+    record(dataDir, { claude: [first, second, third] })
+    const looked: unknown[] = []
+    before.set('lstatSync', (path) => {
+      if (typeof path === 'string' && basename(path) === 'dial') looked.push(path)
+    })
+    expect(installedSkills(dataDir, emptyHomes())).toEqual(['claude'])
+    expect(looked).toEqual([join(first, 'dial')])
+  })
+
+  it('writes nothing', () => {
+    const dataDir = folder()
+    const recorded = skillsAt()
+    record(dataDir, { claude: [recorded] })
+    expect(writeRemoved(dataDir, 'codex', false, [recorded])).toBeUndefined()
+    const records = [readFileSync(join(dataDir, DIAL_SETUP_FILE)), readFileSync(join(dataDir, DIAL_SKILL_FILE))]
+    const homes = emptyHomes()
+    // Codex's home has its skills folder, Claude Code's has none.
+    const skills = skillsAt(homes.codex)
+    expect(installedSkills(dataDir, homes)).toEqual([])
+    expect(readdirSync(homes.claude)).toEqual([])
+    expect(readdirSync(skills)).toEqual([])
+    expect(readdirSync(recorded)).toEqual([])
+    expect(readdirSync(dataDir).sort()).toEqual([DIAL_SETUP_FILE, DIAL_SKILL_FILE].sort())
+    expect([readFileSync(join(dataDir, DIAL_SETUP_FILE)), readFileSync(join(dataDir, DIAL_SKILL_FILE))]).toEqual(records)
   })
 })
