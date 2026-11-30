@@ -344,9 +344,13 @@ function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, proble
       handover.done = true
       let left: StillThere[]
       try { left = deps.removeInline(plan) } catch (error) {
-        // The last step is already started: what it removes is not known here, so neither "deleted" nor "not deleted".
-        problems.push(`Harness could not check what it left in ${root} (${clause(message(error))}): once this command has exited, look in ${root} and in ${final.log}`)
-        return true
+        if (!(error instanceof RemovalRefused)) {
+          // The last step is already started: what it removes is not known here, so neither "deleted" nor "not deleted".
+          problems.push(`Harness could not check what it left in ${root} (${clause(message(error))}): once this command has exited, look in ${root} and in ${final.log}`)
+          return true
+        }
+        // The last step was started on this plan, so all that the pass can refuse now is a root that became a link since.
+        left = [{ path: plan.root, code: 'ELOOP' }]
       }
       const links = becameLinks(plan, left)
       problems.push(...stillThere(deps, root, links, left))
