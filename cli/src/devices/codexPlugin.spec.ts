@@ -9,16 +9,19 @@ import { tmpdir } from 'node:os'
 import { delimiter, join, relative, sep } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { hooks } from '../engines/codex/hookContract.js'
 import { reviewHash } from '../engines/kit/hookReview.js'
 import type { EngineHold, RunningCommand } from '../lib/engineRuns.js'
-import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from './claudePlugin.js'
+import { claudeRun, type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun } from './claudePlugin.js'
 import { filesContentHash, pluginContentHash, pluginTrustRecords } from './codexPluginTrust.js'
 import * as pluginFolder from './pluginFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { fakeEngineProgram, type FakeEngineProgram } from '../testing/fakeEngineProgram.js'
+import { alive } from '../testing/spawnedRuns.js'
 import {
-  carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexRemove,
-  codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
+  carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexPointed,
+  codexRemove, codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
@@ -52,13 +55,14 @@ const carried = (device: Readonly<Record<string, string>> = DEVICE): ClaudePlugi
 })
 const FILES = carried()
 
-const cleanup: Array<() => void> = []
-afterEach(() => {
+const cleanup: Array<() => unknown> = []
+afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-  for (const step of cleanup.splice(0).reverse()) step()
-})
+  for (const step of cleanup.splice(0).reverse()) await step()
+  // Time for a failed case's fake to be waited for, and then ended.
+}, 30_000)
 const temp = (): string => {
   const dir = mkdtempSync(join(tmpdir(), 'harness-codex-'))
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
@@ -787,6 +791,110 @@ describe('the codex binary', () => {
     vi.stubEnv('CODEX_PATH', '')
     expect(await codexFound(join(dir, '.codex'), false)).toBeNull()
     expect(codexRunIn(join(dir, '.codex'))).toBeNull()
+  })
+})
+
+// On Windows its fake is behind npm's shim: lib/windows/engineCommand.windows.real.spec.ts has it there.
+describe.skipIf(onWindows)('a codex past its time', () => {
+  const NONE = { code: null, stdout: '', stderr: '' }
+  /** A call that looks like one of Codex's, in which the fake waits. */
+  const WAIT = ['plugin', 'add', 'wait']
+  const LIMIT_MS = 300
+  /** The record of what runs, in this file's own throwaway data folder. */
+  const recorded = (): unknown[] => JSON.parse(readFileSync(join(env.ADAPTER_DATA_DIR, 'engine-runs.json'), 'utf8')) as unknown[]
+  const noneRecorded = () => vi.waitFor(() => expect(recorded()).toEqual([]), { timeout: 10_000 })
+
+  /** A throwaway folder as PATH and HOME, and a fake codex on it, gone by the test's end, one that has not got as far as
+   *  noting its start too. */
+  function codexWaits(): { dir: string; fake: FakeEngineProgram } {
+    const dir = temp()
+    vi.stubEnv('PATH', dir)
+    vi.stubEnv('HOME', dir)
+    vi.stubEnv('CODEX_PATH', '')
+    const fake = fakeEngineProgram(join(dir, 'fake-codex'))
+    cleanup.push(async () => {
+      fake.go()
+      await noneRecorded().finally(() => fake.cleanup())
+    })
+    symlinkSync(fake.bin, join(dir, 'codex'))
+    return { dir, fake }
+  }
+
+  it('is left: named, no signal, its own end', async () => {
+    const { dir, fake } = codexWaits()
+    const answer = await codexRunIn(join(dir, 'profile-a'))!(WAIT, LIMIT_MS)
+    expect(answer).toEqual({
+      ...NONE, timedOut: true, running: { engine: 'codex', words: 'plugin add', pid: expect.any(Number), began: expect.any(Number), left: true },
+    })
+    const pid = await fake.pid()
+    expect(answer.running!.pid).toBe(pid)
+    expect(recorded()).toMatchObject([{ engine: 'codex', words: 'plugin add', pid }])
+    fake.go()
+    expect(await fake.ended()).toBe('wrote it all')
+    await noneRecorded()
+    expect(fake.signals()).toBeNull()
+  })
+
+  it('makes a second call, with another CODEX_HOME too, busy at once', async () => {
+    const { dir, fake } = codexWaits()
+    const { running, timedOut } = await codexRunIn(join(dir, 'profile-a'))!(WAIT, LIMIT_MS)
+    expect(timedOut).toBe(true)
+    const asked = Date.now()
+    for (const run of [codexRunIn(join(dir, 'profile-a'))!, codexRunIn(join(dir, 'profile-b'))!, (await codexFound(join(dir, 'profile-c'), false))!]) {
+      expect(await run(['plugin', 'list'], 15_000)).toEqual({ ...NONE, busy: true, running })
+      expect(await run.hold!()).toEqual({ busy: running })
+      expect(realpathSync(run.bin!)).toBe(realpathSync(fake.bin))
+    }
+    // Not after the 15 s a call waits for a command that is in time.
+    expect(Date.now() - asked).toBeLessThan(10_000)
+  })
+
+  it("keeps none of Claude Code's from running", async () => {
+    const { dir } = codexWaits()
+    const other = fakeEngineProgram(join(dir, 'fake-claude'))
+    cleanup.push(() => other.cleanup())
+    symlinkSync(other.bin, join(dir, 'claude'))
+    expect(await codexRunIn(join(dir, 'profile-a'))!(WAIT, LIMIT_MS)).toMatchObject({ timedOut: true, running: { engine: 'codex' } })
+    const claude = claudeRun()!
+    expect(await claude.hold!()).toBeNull()
+    expect(await claude(['plugin', 'list'], 15_000)).toMatchObject({ code: 3 })
+  })
+
+  it('that ignores TERM is never sent one', async () => {
+    const { dir, fake } = codexWaits()
+    const run = codexRunIn(join(dir, 'profile-a'))!
+    const { running, timedOut } = await run(WAIT, LIMIT_MS)
+    expect(timedOut).toBe(true)
+    expect(await run(['--version'], LIMIT_MS, 0)).toMatchObject({ busy: true })
+    expect(alive(running!.pid!)).toBe(true)
+    expect(await fake.pid()).toBe(running!.pid)
+    fake.go()
+    expect(await fake.ended()).toBe('wrote it all')
+    expect(fake.signals()).toBeNull()
+  })
+
+  // `harness device codex` and the uninstall say their own line, where the devices have only their log.
+  it('is logged by the devices\' own run alone', async () => {
+    const { dir, fake } = codexWaits()
+    const home = join(dir, 'profile-a')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const leaves = async (run: CodexRun | null): Promise<number> => {
+      const { running, timedOut } = await run!(WAIT, LIMIT_MS)
+      expect(timedOut).toBe(true)
+      fake.go()
+      await noneRecorded()
+      rmSync(join(dir, 'fake-codex', 'go'))
+      return running!.pid!
+    }
+    for (const run of [codexRunIn(home), codexPointed(join(dir, 'codex'), home)]) await leaves(run)
+    expect(log).not.toHaveBeenCalled()
+    for (const shell of [false, true]) {
+      log.mockClear()
+      const pid = await leaves(await codexFound(home, shell))
+      expect(log.mock.calls).toEqual([
+        [`[engine] codex plugin add left running after 0 s · pid ${pid}`], [`[engine] codex plugin add ended after 1 minute · pid ${pid}`],
+      ])
+    }
   })
 })
 

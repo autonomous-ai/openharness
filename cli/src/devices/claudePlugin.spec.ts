@@ -3,24 +3,25 @@
  * one real script on a throwaway PATH and HOME stands in for the binary `claudeRun`, `claudeRunIn` and `claudeFound` find. The real
  * `claude` and ~/.claude are never touched.
  */
-import * as childProcess from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
-import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import * as engineBin from '../lib/engineBin.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import {
   carriedClaudePlugin, claudeDisable, claudeEnable, claudeFound, claudeHomeDisable, claudeHomeEnable, claudeMarketplace,
-  claudeMarketplaceRemove, claudeRun, claudeRunIn, claudeSetUp, claudeStatus, claudeRunner, claudeUpdate, failureReason, failureWords,
-  type ClaudeAnswer, type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun,
+  claudeMarketplaceRemove, claudePointed, claudeRun, claudeRunIn, claudeSetUp, claudeStatus, claudeRunner, claudeUpdate, failureReason,
+  failureWords, type ClaudeAnswer, type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun,
 } from './claudePlugin.js'
+import { codexRunIn } from './codexPlugin.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { fakeEngineProgram, type FakeEngineProgram } from '../testing/fakeEngineProgram.js'
+import { alive } from '../testing/spawnedRuns.js'
 
 // A copy of the module, so a test can watch whether the lookup that starts the login shell ran.
 vi.mock('../lib/engineBin.js', async (original) => ({ ...await original<object>() }))
-// A copy of the module, so a test can watch what the runner starts on Windows.
-vi.mock('node:child_process', async (original) => ({ ...await original<object>() }))
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
@@ -90,12 +91,13 @@ const NOT_OVER: Array<{ answer(): Answer; failed: Record<string, unknown> }> = [
   },
 ]
 
-const cleanup: Array<() => void> = []
-afterEach(() => {
+const cleanup: Array<() => unknown> = []
+afterEach(async () => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-  for (const step of cleanup.splice(0).reverse()) step()
-})
+  for (const step of cleanup.splice(0).reverse()) await step()
+  // Time for a failed case's fake to be waited for, and then ended.
+}, 30_000)
 
 /** `<throwaway>/claude-marketplace`, not there yet. */
 function marketplaceFolder(): string {
@@ -1061,6 +1063,24 @@ function throwawayPath(): string {
   return dir
 }
 
+/** The record of what runs, in this file's own throwaway data folder. */
+const recorded = (): unknown[] => JSON.parse(readFileSync(join(env.ADAPTER_DATA_DIR, 'engine-runs.json'), 'utf8')) as unknown[]
+const noneRecorded = () => vi.waitFor(() => expect(recorded()).toEqual([]), { timeout: 10_000 })
+/** A fake [engine] on the PATH of [dir], gone by the test's end, one that has not got as far as noting its start too. */
+function fakeOnPath(dir: string, engine: 'claude' | 'codex'): FakeEngineProgram {
+  const fake = fakeEngineProgram(join(dir, `fake-${engine}`))
+  cleanup.push(async () => {
+    fake.go()
+    await vi.waitFor(() => expect(recorded()).not.toContainEqual(expect.objectContaining({ engine })), { timeout: 10_000 }).finally(() => fake.cleanup())
+  })
+  symlinkSync(fake.bin, join(dir, engine))
+  return fake
+}
+const NONE = { code: null, stdout: '', stderr: '' }
+/** A call that looks like one of Claude Code's, in which the fake waits. */
+const WAIT = ['plugin', 'install', 'wait']
+const LIMIT_MS = 300
+
 describe('claudeRun', () => {
   it('runs the claude on PATH and gives its code and output', async () => {
     const dir = throwawayPath()
@@ -1072,43 +1092,58 @@ describe('claudeRun', () => {
       .toEqual({ code: 3, stdout: 'args: plugin list --json\n', stderr: 'warned\n' })
   })
 
-  it('a call past its time ends with no code', async () => {
+  it('a call past its time is left: named, no signal, its own end', async () => {
+    const fake = fakeOnPath(throwawayPath(), 'claude')
+    const answer = await claudeRun()!(WAIT, LIMIT_MS)
+    expect(answer).toEqual({
+      ...NONE, timedOut: true, running: { engine: 'claude', words: 'plugin install', pid: expect.any(Number), began: expect.any(Number), left: true },
+    })
+    const pid = await fake.pid()
+    expect(answer.running!.pid).toBe(pid)
+    expect(recorded()).toMatchObject([{ engine: 'claude', words: 'plugin install', pid }])
+    fake.go()
+    expect(await fake.ended()).toBe('wrote it all')
+    await noneRecorded()
+    expect(fake.signals()).toBeNull()
+  })
+
+  it('a second call, in another home too, is busy at once', async () => {
     const dir = throwawayPath()
-    const script = join(dir, 'claude')
-    writeFileSync(script, '#!/bin/sh\nexec /bin/sleep 30\n')
-    chmodSync(script, 0o755)
-    expect(await claudeRun()!(['--version'], 200)).toMatchObject({ code: null, timedOut: true })
+    fakeOnPath(dir, 'claude')
+    const { running, timedOut } = await claudeRun()!(WAIT, LIMIT_MS)
+    expect(timedOut).toBe(true)
+    const asked = Date.now()
+    for (const run of [claudeRun()!, claudeRunIn(join(dir, 'profile-a'))!, (await claudeFound(join(dir, 'profile-b'), false))!]) {
+      expect(await run(['plugin', 'list', '--json'], 15_000)).toEqual({ ...NONE, busy: true, running })
+      expect(await run.hold!()).toEqual({ busy: running })
+    }
+    // Not after the 15 s a call waits for a command that is in time.
+    expect(Date.now() - asked).toBeLessThan(10_000)
   })
 
-  // A `claude` that does not end on TERM (a shell trapping it, a node stuck in a synchronous call) ends at its time too.
-  it('a call past its time ends though claude ignores TERM', async () => {
+  it("the other engine's runs", async () => {
     const dir = throwawayPath()
-    const script = join(dir, 'claude')
-    writeFileSync(script, "#!/bin/sh\ntrap '' TERM\n/bin/sleep 5\n")
-    chmodSync(script, 0o755)
-    const started = Date.now()
-    // A second for the shell to set its trap before the time runs out, however slow the computer is to start it.
-    expect(await claudeRun()!(['--version'], 1_000)).toMatchObject({ code: null, timedOut: true })
-    expect(Date.now() - started).toBeLessThan(4_000)
+    fakeOnPath(dir, 'claude')
+    fakeOnPath(dir, 'codex')
+    expect(await claudeRun()!(WAIT, LIMIT_MS)).toMatchObject({ timedOut: true, running: { engine: 'claude' } })
+    const codex = codexRunIn(join(dir, '.codex'))!
+    expect(await codex.hold!()).toBeNull()
+    expect(await codex(['plugin', 'list'], 15_000)).toMatchObject({ code: 3 })
   })
 
-  // A claude stuck where even SIGKILL waits never closes: the setup must not wait with it, as orcaHomes' run does not.
-  it('a call past its time ends though claude never closes after the kill', async () => {
-    const kill = vi.fn(() => true)
-    vi.spyOn(childProcess, 'execFile').mockImplementation((() => ({ stdin: { end: () => {} }, kill })) as never)
-    expect(await claudeRunner('/nowhere/claude', {}, 'darwin')(['--version'], 200)).toEqual({ code: null, stdout: '', stderr: '', timedOut: true })
-    expect(kill).toHaveBeenCalledWith('SIGKILL')
-  })
-
-  // execFile throws rather than emits for a start the system refuses at once (ENOTDIR, EINVAL): its time must not be
-  // left to fire on a child that never was, which would throw in a timer and end the process (on Windows, the core's).
-  it('a start that throws is no answer, and leaves no time running', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => { vi.useRealTimers() })
-    vi.spyOn(childProcess, 'execFile').mockImplementation((() => { throw Object.assign(new Error('spawn ENOTDIR'), { code: 'ENOTDIR' }) }) as never)
-    const ran = claudeRunner('/nowhere/claude', {}, 'darwin')(['--version'], 200)
-    expect(() => vi.advanceTimersByTime(200)).not.toThrow()
-    expect(await ran).toEqual({ code: null, stdout: '', stderr: '' })
+  // A save can wait on a person: however long one runs, nothing so much as asks it to end.
+  it('a claude that ignores TERM is never sent one', async () => {
+    const dir = throwawayPath()
+    const fake = fakeOnPath(dir, 'claude')
+    const run = claudeRun()!
+    const { running, timedOut } = await run(WAIT, LIMIT_MS)
+    expect(timedOut).toBe(true)
+    expect(await run(['--version'], LIMIT_MS, 0)).toMatchObject({ busy: true })
+    expect(alive(running!.pid!)).toBe(true)
+    expect(await fake.pid()).toBe(running!.pid)
+    fake.go()
+    expect(await fake.ended()).toBe('wrote it all')
+    expect(fake.signals()).toBeNull()
   })
 
   it('is null when no claude is found', () => {
@@ -1175,6 +1210,31 @@ describe('claudeFound', () => {
     expect(await run!(['--version'], 15_000)).toEqual({ code: 0, stdout: `args: --version\nhome: none\nfirst: ${bin}\n`, stderr: '' })
   })
 
+  // `harness device claude` and the uninstall say their own line, where the devices have only their log.
+  it('a command left is logged by the devices\' own run alone', async () => {
+    const dir = throwawayPath()
+    const fake = fakeOnPath(dir, 'claude')
+    const home = join(dir, 'profile-a')
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const leaves = async (run: ClaudeRun | null): Promise<number> => {
+      const { running, timedOut } = await run!(WAIT, LIMIT_MS)
+      expect(timedOut).toBe(true)
+      fake.go()
+      await noneRecorded()
+      rmSync(join(dir, 'fake-claude', 'go'))
+      return running!.pid!
+    }
+    for (const run of [claudeRun(), claudeRunIn(home), claudePointed(join(dir, 'claude'), home)]) await leaves(run)
+    expect(log).not.toHaveBeenCalled()
+    for (const shell of [false, true]) {
+      log.mockClear()
+      const pid = await leaves(await claudeFound(home, shell))
+      expect(log.mock.calls).toEqual([
+        [`[engine] claude plugin install left running after 0 s · pid ${pid}`], [`[engine] claude plugin install ended after 1 minute · pid ${pid}`],
+      ])
+    }
+  })
+
   it('claudeFound is null when no claude is found', async () => {
     const dir = throwawayPath()
     expect(await claudeFound(join(dir, '.claude'), true)).toBeNull()
@@ -1225,47 +1285,12 @@ function asWindows(): void {
 }
 
 describe('claudeRunner on Windows', () => {
-  /** Claude Code as npm installs it on Windows, its shim the real one's form, and a node.exe in another PATH folder. */
-  function npmClaude() {
-    const dir = throwawayPath()
-    const npm = join(dir, 'npm'), nodeDir = join(dir, 'nodejs')
-    const script = join(npm, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js')
-    mkdirSync(dirname(script), { recursive: true })
-    mkdirSync(nodeDir)
-    writeFileSync(script, '')
-    const node = join(nodeDir, 'node.exe')
-    writeFileSync(node, '')
-    const shim = join(npm, 'claude.cmd')
-    writeFileSync(shim, readFileSync(join(import.meta.dirname, '..', 'lib', 'windows', 'fixtures', 'npm-codex.cmd'), 'utf8')
-      .replace('@openai\\codex\\bin\\codex.js', '@anthropic-ai\\claude-code\\cli.js'))
-    return { shim, node, script, env: { PATH: `${nodeDir};${npm}` } }
-  }
-
-  it('starts the program the shim runs, hidden, with no shell', async () => {
-    const { shim, node, script, env } = npmClaude()
-    const started = vi.spyOn(childProcess, 'execFile').mockImplementation(((_file: string, _args: string[], _options: object,
-      done: (error: null, stdout: string, stderr: string) => void) => {
-      done(null, '2.1.300 (Claude Code)\n', '')
-      return { stdin: { end: () => {} } }
-    }) as never)
-
-    expect(await claudeRunner(shim, env, 'win32')(['--version'], 15_000)).toEqual({ code: 0, stdout: '2.1.300 (Claude Code)\n', stderr: '' })
-
-    expect(started).toHaveBeenCalledOnce()
-    const [file, args, options] = started.mock.calls[0] as unknown as [string, string[], Record<string, unknown>]
-    expect([file, args]).toEqual([node, [script, '--version']])
-    expect(options).toMatchObject({ windowsHide: true })
-    expect(options.shell).toBeUndefined()
-    expect(options.detached).toBeUndefined()
-  })
-
-  it('a batch file it does not know is refused, and nothing is started', async () => {
+  it('a batch file it does not know is refused, and leaves no entry', async () => {
     const dir = throwawayPath()
     const batch = join(dir, 'claude.cmd')
     writeFileSync(batch, '@echo off\r\nstart calc %*\r\n')
-    const started = vi.spyOn(childProcess, 'execFile')
-    expect(await claudeRunner(batch, undefined, 'win32')(['--version'], 15_000)).toEqual({ code: null, stdout: '', stderr: '', refused: true })
-    expect(started).not.toHaveBeenCalled()
+    expect(await claudeRunner(batch, undefined, 'win32')(['--version'], 15_000)).toEqual({ ...NONE, refused: true })
+    expect(recorded()).toEqual([])
   })
 })
 
