@@ -200,6 +200,20 @@ describe('what a read asks, and what it makes of the answer', () => {
     expect(await read(fakeStart(answering()))).toEqual(ANSWER)
   })
 
+  it.each<[string, unknown[], number, string[]]>([
+    ['initialize', [], 1, ['initialize']],
+    ['the read', [INITIALIZED], 2, ['initialize', 'initialized', 'account/rateLimits/read']],
+  ])('takes no message of codex\'s own for its answer to %s, whatever its id', async (_, before, id, requests) => {
+    const codex = fakeStart()
+    const first = outcome(read(codex))
+    for (const message of before) codex.say(message)
+    codex.say({ id, method: 'x' })
+    await advance(0)
+    expect(codex.requests.map(({ method }) => method)).toEqual(requests)
+    expect(codex.inputEnded()).toBe(false)
+    expect(first.value).toBeUndefined()
+  })
+
   it('takes an answer written just before the exit, and read after it', async () => {
     const codex = fakeStart()
     const first = outcome(read(codex))
