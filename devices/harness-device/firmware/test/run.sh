@@ -175,6 +175,15 @@ cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bou
    -o "$out/test_draft" "$here/test_draft.c" "$here/../main/ui/habitat/draft.c"
 "$out/test_draft"
 
+# The needs rows with no renderer and no RTOS beside them; again under the address sanitizer, as each list is copied over
+# the rows the page, a send and the bell point at.
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${SANITIZERS:-undefined,bounds}" \
+   -o "$out/test_needs" "$here/test_needs.c" "$here/../main/ui/habitat/needs.c"
+"$out/test_needs"
+cc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize="${PET_SANITIZERS:-address,undefined}" \
+   -o "$out/test_needs_asan" "$here/test_needs.c" "$here/../main/ui/habitat/needs.c"
+"$out/test_needs_asan"
+
 python3 "$here/test_search_ui.py"
 python3 "$here/test_draft_ui.py"
 python3 "$here/test_question_ui.py"
