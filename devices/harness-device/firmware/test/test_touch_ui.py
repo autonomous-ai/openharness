@@ -227,6 +227,11 @@ static char opened_row[16];
 static void cable_client_send_open(const char *id, const char *reason, const char *row) {
     assert(id[0] && !reason); COPY(opened_row, row ? row : "none");
 }
+static int clarifies; static char clarified[16], clarify_request[48]; static bool clarify_down;
+static bool cable_client_clarify(const char *id, const char *request) {
+    if (clarify_down) return false;
+    clarifies++; COPY(clarified, id); COPY(clarify_request, request); return true;
+}
 static uint32_t fake_ms;
 static char stopped_agent[64];   // the last agent a Stop asked to stop
 static uint32_t ms(void) { return fake_ms ? fake_ms : gesture.began+75; }
@@ -266,7 +271,7 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
@@ -290,6 +295,8 @@ desktop_actions=source.split('    case A_DESKTOP:',1)[1].split('    case A_UP:',
 code+='static void desktop_action(action_t a) { switch(a.kind) { case A_DESKTOP:'+desktop_actions+'default: break; } }\n'
 desktop_worker=source.split('static void worker(',1)[1].split('        case A_DESKTOP:',1)[1].split('        case A_NOTICE_READ:',1)[0]
 code+='static void desktop_work(action_t a) { switch(a.kind) { case A_DESKTOP:'+desktop_worker+'default: break; } }\n'
+needs_worker=source.split('static void worker(',1)[1].split('        case A_NEED_SEND: {',1)[1].split('        case A_TAB: {',1)[0]
+code+='static void needs_work(action_t a) { switch(a.kind) { case A_NEED_SEND: {'+needs_worker+'default: break; } }\n'
 visit_worker=source.split('static void worker(',1)[1].split('        case A_VISIT_SEND:',1)[1].split('        case A_SELECT_SEND:',1)[0]
 code+='static void visit_work(action_t a) { switch(a.kind) { case A_VISIT_SEND:'+visit_worker+'default: break; } }\n'
 carry_actions = source.split('case A_CARRY:\n',1)[1].split('case A_NAP:',1)[0]
@@ -432,6 +439,7 @@ static void reset(void) {
     down_reports = moves = ups = travel = 0; target[0] = 0;
     desktop_opens=0; opened_agent[0]=0; notice_reads_sent=0; stopped_agent[0]=0;
     queued=presses=refused=0; asked_agent[0]=opened_row[0]=0; fake_updating=needs_speaks=false; slots=8;
+    clarifies=0; clarified[0]=clarify_request[0]=0; clarify_down=false;
     scene_take();
 }
 static void workspace_setup(void) {
@@ -2957,6 +2965,237 @@ static void needs_message_checks(void) {
     reset();
     puts("needs: a message over the page is not its end PASS");
 }
+/*
+ * CLARIFY, PRESSED (Diego, 2026-11-30: one tap sends, with no undo). Its pill is there for a row that says `c`, which no
+ * daemon says while Clarify is off. The dial names the card and the press; the words are the daemon's.
+ */
+static bool clarifying(const char *id) {
+    return !strcmp(needs.sending,id) && needs.sending_kind==HT_NEED_CLARIFY && !needs.line_id[0];
+}
+// The page is up with both its buttons on, and that line or none.
+static bool clarify_over(const char *id, const char *line) {
+    scene_take();
+    return needs_page_is(id) && !needs.sending[0] && voice_pill(97,"Voice",true) && clarify_pill("Clarify",true) &&
+        (line ? !!drawn(line) : !needs.line_id[0] && drawn_anywhere("just now"));
+}
+// The screen from the bell over SETTINGS, two rows down, on that row of the list; Clarify pressed there and sent.
+static void clarify_up(const char *letters, const char *id) {
+    needs_at(SETTINGS); needs_rows(letters,10000); ui_notif_open(); needs_speaks=true;
+    while(strcmp(ht_needs_page(&needs)->id,id)) assert(ht_needs_turn(&needs,1));
+    ht_tab_carousel_reset(&needs_carousel,needs.count,needs.index); scene_take(); assert(needs_page_is(id));
+    s.active=1; needs_touch(11000,300,386); needs_work(last_queued); assert(clarifying(id) && clarifies==1 && queued==1);
+}
+static void clarify_said(const char *id, bool ok, const char *line, uint32_t t) {
+    fake_ms=t; ui_clarify_result(id,clarify_request,ok,line); scene_take();
+}
+static bool clarify_back(void) { needs_closed(); return s.view==SETTINGS && s.offset==2 && s.active==1; }
+static void needs_clarify_checks(void) {
+    // A row with `v` alone has no target for it, and a press that names it there sends nothing; nor does a row with neither.
+    for(int act=0;act<2;act++) {
+        needs_at(SETTINGS); ht_need_t row=needs_card(); row.act=act ? HT_NEED_VOICE : 0;
+        ui_needs_replace(&row,1,1); ui_notif_open(); scene_take(); needs_speaks=true;
+        assert(!target_of(A_NEED_SEND,HT_NEED_CLARIFY) && !drawn("Clarify"));
+        needs_touch(11000,380,386); assert(!presses);
+        dispatch((action_t){.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="3fa91c2e"});
+        assert(presses==1 && !queued && !needs.sending[0] && !needs.line_id[0] && needs_page_is("3fa91c2e"));
+    }
+    // One tap, one clarify: its row's id and a request the result can name back. The page stays, both its buttons off.
+    for(int on=0;on<2;on++) {
+        const char *id=on ? "a" : "z";   // on the roster, and off it
+        needs_at(SETTINGS); needs_rows(on ? "ab" : "zb",10000); ui_notif_open(); scene_take(); needs_speaks=true; s.nap=true;
+        COPY(needs.line_id,id); COPY(needs.line,"Still sending.");
+        needs_finger(true,300,386,11000); changes=0; needs_finger(false,300,386,11075); assert(changes); scene_take();
+        assert(presses==1 && press.value==HT_NEED_CLARIFY && queued==1 && last_queued.kind==A_NEED_SEND && !strcmp(last_queued.text,id));
+        assert(last_queued.id[0] && strlen(last_queued.id)<=23 && !strcmp(needs.request,last_queued.id) && clarifying(id));
+        assert(needs_page_is(id) && voice_pill(97,"Voice",false) && clarify_pill("Sending",false) && drawn("1/2"));
+        needs_work(last_queued);
+        assert(clarifies==1 && !strcmp(clarified,id) && !strcmp(clarify_request,needs.request) && !needs.line_id[0]);
+        // The next taps, on either button, here and on another page, and one that names it: nothing more.
+        needs_touch(11200,300,386); needs_touch(11400,160,386); assert(presses==1);
+        dispatch((action_t){.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="b"}); COPY(press.text,id); dispatch(press);
+        ht_needs_turn(&needs,1); ht_tab_carousel_reset(&needs_carousel,2,1); scene_take();
+        assert(voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
+        needs_touch(11600,300,386); dispatch((action_t){.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="b"});
+        assert(queued==1 && clarifies==1 && clarifying(id));
+        // It is no use of the dial and no voice, and it moves nothing: the agent on the face, the nap, the glass.
+        assert(!starts && !stops && !switches && !desktop_opens && !notice_reads_sent && !refused && !wakes && s.nap && s.active==0);
+    }
+    // Each press has a request of its own.
+    clarify_up("a","a"); char first[48]; COPY(first,clarify_request); clarify_said("a",false,NULL,12000); fake_random=124;
+    needs_touch(13000,300,386); needs_work(last_queued); assert(clarifies==2 && strcmp(first,clarify_request));
+    // A press that is not of the page as it is: nothing at all.
+    for(int k=0;k<6;k++) {
+        needs_up("ab",false); needs_speaks=true; action_t a={.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="a"};
+        if(k==0) strcpy(a.text,"b");
+        else if(k==1) a.text[0]=0;
+        else if(k==2) needs.row[0].act=HT_NEED_VOICE;
+        else if(k==3) assert(ht_needs_send(&needs,"a",HT_NEED_VOICE,"",10000));
+        else if(k==4) s.connected=false;
+        else view(HOME);
+        dispatch(a); assert(!queued && !needs.request[0] && !needs.line_id[0] && s.view==(k==5 ? HOME : NEEDS));
+    }
+    // Within 0.7 s of a page that came by itself, by a finger that moves off it, over a button its row lost meanwhile, and
+    // over a page that came in its place: nothing.
+    needs_up("A",true); needs_speaks=true; needs_touch(10000+HT_NEEDS_DEAD_MS-1,300,386); assert(!queued);
+    needs_touch(10000+HT_NEEDS_DEAD_MS,300,386); assert(queued==1 && clarifying("a"));
+    needs_up("a",false); needs_speaks=true; needs_drag(11000,300,386,300,366); assert(!queued && !presses);
+    needs_up("a",false); needs_speaks=true; needs_finger(true,300,386,11000); ht_need_t lost=needs.row[0]; lost.act=HT_NEED_VOICE;
+    ui_needs_replace(&lost,1,1); scene_take(); needs_finger(false,300,386,11075); assert(!queued && !needs.sending[0]);
+    needs_up("ab",false); needs_speaks=true; needs_finger(true,300,386,11000); needs_rows("b",11030); scene_take();
+    needs_finger(false,300,386,11075); assert(!queued && needs_page_is("b"));
+
+    // The words reached: the list without the row comes first, then the result. The next row's page, also one that was set
+    // aside or never seen, else the view the screen came from, never the agent's face. With the list lost the same.
+    static const struct { const char *rows, *id, *after, *page; } reached[]={{"ab","a","b","b"},{"ba","a","b","b"},
+        {"cab","a","cb","b"},{"aB","a","B","b"},{"xz","z","x","x"},{"a","a","",NULL},{"z","z","",NULL}};
+    for(unsigned k=0;k<sizeof reached/sizeof reached[0];k++) for(int none=0;none<2;none++) for(int aside=0;aside<2;aside++) {
+        clarify_up(reached[k].rows,reached[k].id);
+        if(aside) for(int i=0;i<needs.count;i++) if(i!=needs.index) needs.row[i].state=HT_NEED_ASIDE;
+        if(!none) needs_rows(reached[k].after,12000);
+        clarify_said(reached[k].id,true,NULL,12000); needs_tick(12010); scene_take();
+        assert(!needs.sending[0] && !needs.line_id[0] && queued==1 && !starts && !switches && !wakes);
+        if(reached[k].page) {
+            assert(clarify_over(reached[k].page,NULL) && needs_state(reached[k].page)==HT_NEED_OPENED && s.active==1);
+            assert(ht_tab_carousel_index(&needs_carousel)==needs.index && needs_carousel.count==needs.count);
+            // It came by itself: for 0.7 s it takes no touch (P2).
+            needs_touch(12000+HT_NEEDS_DEAD_MS-1,300,386); assert(presses==1);
+            needs_touch(12000+HT_NEEDS_DEAD_MS,300,386); assert(presses==2 && clarifying(reached[k].page));
+        } else {
+            assert(clarify_back());
+            // A card whose list was lost is behind the bell, and does not come by itself.
+            if(none) assert(needs_state(reached[k].id)==HT_NEED_ASIDE);
+            needs_tick(20000); assert(clarify_back());
+        }
+    }
+    // From every view.
+    for(int k=0;k<NEEDS_VIEWS;k++) for(int none=0;none<2;none++) {
+        needs_at(needs_views[k]); int offset=s.offset; needs_rows("A",10000); needs_tick(10000); scene_take(); needs_speaks=true;
+        needs_touch(11000,300,386); needs_work(last_queued); assert(clarifying("a"));
+        if(!none) needs_rows("",12000);
+        clarify_said("a",true,NULL,12000); assert(s.view==needs_views[k] && s.offset==offset && queued==1);
+    }
+    // The finger on a pill as it reaches presses nothing on the page that is there then, nor talks on the face.
+    for(int none=0;none<2;none++) for(int more=0;more<2;more++) {
+        clarify_up(more ? "ab" : "a","a"); if(!more) s.needs_from=HOME;
+        needs_finger(true,300,386,11990); if(!none) needs_rows(more ? "b" : "",12000);
+        clarify_said("a",true,NULL,12000); needs_finger(false,300,386,12060); scene_take();
+        assert(presses==1 && queued==1 && !starts && (more ? needs_page_is("b") : s.view==HOME));
+    }
+    // It ended for another reason while it was on its way: what is said then is of a page that is gone.
+    clarify_up("ab","a"); needs_rows("b",12000); clarify_said("a",false,"Answered elsewhere.",12000); assert(clarify_over("b",NULL));
+
+    // Not sent: the daemon's line, or the dial's own when there is none, on the page as it is, both buttons on.
+    for(int said=0;said<3;said++) {
+        static const char *const lines[]={"Not sent. Its session changed.",NULL,""};
+        clarify_up("ab","a"); clarify_said("a",false,lines[said],12000);
+        assert(clarify_over("a",said ? "Not sent. Try again." : lines[0]) && drawn("1/2") && queued==1);
+        needs_touch(13000,300,386); needs_work(last_queued);   // the next press takes the line away
+        assert(clarifies==2 && clarifying("a") && !drawn_anywhere("Not sent") && clarify_pill("Sending",false));
+        clarify_said("a",false,"Still sending.",14000); assert(clarify_over("a","Still sending."));
+        needs_touch(15000,160,386); assert(starts==1 && s.view==VOICE && voice_action.value==8 && !strcmp(voice_action.text,"a"));
+    }
+    // The cable took nothing: at once, and not after 80 s.
+    needs_up("a",false); needs_speaks=true; clarify_down=true; needs_touch(11000,300,386); assert(clarifying("a"));
+    needs_work(last_queued); assert(!clarifies && clarify_over("a","Not sent. Try again."));
+    // No room in the queue, a slot left for the rest: the page stays and says so, and no message screen comes.
+    for(unsigned room=0;room<3;room++) {
+        needs_up("ab",false); needs_speaks=true; COPY(s.title,"Harness"); congestion=!room; slots=room ? room : 8;
+        needs_touch(11000,300,386);
+        if(room<2) {
+            assert(clarify_over("a","Not sent. Try again.") && !queued && !refused && !strcmp(s.title,"Harness"));
+            congestion=false; slots=8; needs_touch(12000,300,386);   // there is room again
+        }
+        needs_work(last_queued); assert(queued==1 && clarifies==1 && clarifying("a") && needs_page_is("a"));
+    }
+    // What the queue still holds of a send that is over goes nowhere: its row went, 80 s passed, the session ended, or it is
+    // another row's or another press's.
+    for(int k=0;k<5;k++) {
+        needs_up("ab",false); needs_speaks=true; needs_touch(11000,300,386); action_t held=last_queued; assert(queued==1);
+        if(k==0) needs_rows("b",12000);
+        else if(k==1) needs_tick(11075+HT_NEEDS_CLARIFY_MS);
+        else if(k==2) { ui_needs_forget(); needs_rows("ab",12000); }
+        else if(k==3) strcpy(held.text,"b");
+        else { needs_tick(11075+HT_NEEDS_CLARIFY_MS); fake_random=124; scene_take(); needs_touch(100000,300,386); }
+        needs_work(held); assert(!clarifies);
+        if(k==4) { needs_work(last_queued); assert(clarifies==1 && clarifying("a")); }
+    }
+
+    // 80 s from the press, also over the clock's wrap: the dial's own line, both buttons on.
+    for(int wrap=0;wrap<2;wrap++) {
+        uint32_t at=wrap ? 0u-40000u : 11000, over=at+HT_NEEDS_CLARIFY_MS;
+        needs_up("ab",false); needs_speaks=true; needs_rows("ab",at-1000); needs_touch(at-75,300,386); needs_work(last_queued);
+        needs_tick(over-1); scene_take(); assert(clarifying("a") && clarify_pill("Sending",false));
+        unsigned was=changes; needs_tick(over);
+        assert(changes!=was && clarify_over("a","No answer. Check your computer.") && queued==1 && !refused && !wakes);
+        // A late answer changes nothing: the rows say the truth.
+        for(int ok=0;ok<2;ok++) {
+            clarify_said("a",ok,"Too late.",over+1000);
+            assert(clarify_over("a","No answer. Check your computer."));
+        }
+        // Nor does one that comes while the next press is on its way. That one is answered by its own.
+        char late[48]; COPY(late,clarify_request); fake_random=124;
+        needs_touch(over+2000,300,386); needs_work(last_queued); assert(clarifies==2 && strcmp(late,clarify_request));
+        ui_clarify_result("a",late,true,NULL); assert(clarifying("a") && needs_page_is("a"));
+        clarify_said("a",false,"Still sending.",over+2100); assert(clarify_over("a","Still sending."));
+        needs_rows("b",over+3000); assert(clarify_over("b",NULL));
+    }
+    // A late one, the list first as it comes: the row is gone with it.
+    clarify_up("a","a"); needs_tick(11075+HT_NEEDS_CLARIFY_MS); needs_rows("",95000); clarify_said("a",true,NULL,95000); assert(clarify_back());
+
+    // The page turned meanwhile stays, with nothing said on it: what is said is on the row's own page.
+    enum { REACHED, REACHED_LOST, REFUSED, TIMED_OUT, CLARIFY_ENDS };
+    for(int end=0;end<CLARIFY_ENDS;end++) for(int to=0;to<2;to++) {
+        const char *page=to ? "c" : "b";
+        clarify_up("cab","a"); needs_drag(12000,to ? 180 : 290,233,to ? 290 : 180,233); assert(needs_page_is(page) && clarifying("a"));
+        int at=needs_carousel.position;
+        if(end==REACHED) needs_rows("cb",13000);
+        if(end==TIMED_OUT) needs_tick(11075+HT_NEEDS_CLARIFY_MS);
+        else clarify_said("a",end!=REFUSED,"Still sending.",13000);
+        scene_take(); assert(needs_page_is(page) && !needs.sending[0] && clarify_pill("Clarify",true) && !needs.by_itself);
+        assert(end==REACHED ? ht_tab_carousel_index(&needs_carousel)==needs.index : needs_carousel.position==at);
+        assert(!drawn_anywhere("Still sending") && !drawn_anywhere("No answer"));
+        if(end==REACHED) { assert(needs_state("a")<0); continue; }
+        needs_drag(100000,to ? 290 : 180,233,to ? 180 : 290,233); assert(needs_page_is("a"));
+        assert(!!drawn("Still sending.")==(end==REFUSED) && !!drawn("No answer. Check your computer.")==(end==TIMED_OUT));
+    }
+    // Set aside meanwhile it stays aside, wherever the person is, and what is said waits for the bell.
+    for(int end=0;end<CLARIFY_ENDS;end++) for(int how=0;how<WAYS_ASIDE;how++) for(int there=0;there<2;there++) {
+        clarify_up("a","a"); needs_put_aside(how,12000); assert(clarify_back() && clarifying("a"));
+        if(there) view(AGENT);
+        if(end==REACHED) needs_rows("",14000);
+        if(end==TIMED_OUT) needs_tick(11075+HT_NEEDS_CLARIFY_MS);
+        else clarify_said("a",end!=REFUSED,"Still sending.",14000);
+        needs_tick(95000); assert(s.view==(there ? AGENT : SETTINGS) && queued==1 && !needs.sending[0] && !wakes);
+        if(end==REACHED) { assert(!needs.count); continue; }
+        assert(needs_state("a")==HT_NEED_ASIDE); ui_notif_open(); scene_take();
+        assert(needs_page_is("a") && clarify_pill("Clarify",true));
+        assert(!!drawn("Still sending.")==(end==REFUSED) && !!drawn("No answer. Check your computer.")==(end==TIMED_OUT));
+    }
+    // The screen closed just as it ended, with no tick between: the line is not taken away with the page.
+    for(int end=REFUSED;end<=TIMED_OUT;end++) {
+        clarify_up("a","a"); view(HOME);
+        if(end==TIMED_OUT) needs_tick(11075+HT_NEEDS_CLARIFY_MS); else clarify_said("a",false,"Still sending.",14000);
+        needs_tick(95000); assert(needs_state("a")==HT_NEED_ASIDE && !strcmp(needs.line_id,"a"));
+    }
+    // Under a message: the page it gives way to is as it is by then, and it closes with its row.
+    for(int end=0;end<CLARIFY_ENDS;end++) for(int more=0;more<2;more++) {
+        clarify_up(more ? "ab" : "a","a"); needs_over(TOAST);
+        if(end==REACHED) needs_rows(more ? "b" : "",14000);
+        if(end==TIMED_OUT) needs_tick(11075+HT_NEEDS_CLARIFY_MS);
+        else clarify_said("a",end!=REFUSED,"Still sending.",14000);
+        assert(s.view==MESSAGE && !strcmp(s.message,over_says[TOAST]) && !needs.sending[0]);
+        needs_over_ends(BY_TAP,95000);
+        if(end==REFUSED || end==TIMED_OUT) assert(needs_page_is("a") && drawn(end==REFUSED ? "Still sending." : "No answer. Check your computer."));
+        else assert(clarify_back());
+        assert(queued==1);
+    }
+    // Unplugged while it is on its way: the rows go with the session, and its answer, if it comes, is nobody's.
+    clarify_up("ab","a"); ui_needs_forget(); ui_set_connected(false); assert(clarify_back() && !needs.sending[0]);
+    ui_set_connected(true); needs_rows("ab",20000); clarify_said("a",true,NULL,20000); needs_tick(30000);
+    assert(clarify_back() && needs_state("a")==HT_NEED_BEHIND && !needs.line_id[0]);
+    reset();
+    puts("needs: Clarify's press, each end of it PASS");
+}
 // A dial whose daemon says no `needs`: no view is left, woken or looked at sooner for a row that is not there.
 static void needs_never_checks(void) {
     for(int had=0;had<2;had++) for(int k=0;k<NEEDS_VIEWS;k++) {
@@ -4701,6 +4940,7 @@ int main(int argc, char **argv) {
     needs_full_checks();
     needs_talk_checks();
     needs_message_checks();
+    needs_clarify_checks();
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''

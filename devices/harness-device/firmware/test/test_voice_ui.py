@@ -76,6 +76,7 @@ static agent_t *active(void) { return &s.agents[0]; }
 #define COPY(dst, src) snprintf(dst, sizeof(dst), "%s", (src) ? (src) : "")
 #define ESP_LOGI(...) ((void)0)
 uint32_t ms(void) { return now; }
+uint32_t esp_random(void) { return 122; }
 void change(void) {}
 void surface_tick(uint32_t value) { (void)value; }
 void display_lock(void) {}
@@ -146,7 +147,7 @@ void notice_sync_view(void) {}
 '''
 harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('view') + function('voice_close') + function('workspace_failed')
 for name in ['recap_preview', 'needs_closed', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
-             'needs_return', 'needs_resume', 'needs_reached', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
+             'needs_return', 'needs_resume', 'needs_reached', 'needs_clarify', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
     harness += function(name)
 dispatch = source.split('case A_VOICE:\n', 1)[1].split('case A_PET:', 1)[0]
 home = source.split('    case A_HOME:\n', 1)[1].split('    case A_AGENTS: {', 1)[0]
@@ -250,7 +251,7 @@ static void needs_voice_checks(void) {
     needs_up("A"); carry.active = true; strcpy(carry.id, "carry-test"); said("A"); needs_list(""); routed(true);
     assert(carry.active && !strcmp(started_card, "A"));   // the text in hand was not for this
     // A press that is not of the page as it is: nothing at all.
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 7; k++) {
         needs_up("Ab"); action_t a = {.kind = A_NEED_SEND, .value = HT_NEED_VOICE, .text = "A"};
         int v = NEEDS;
         if (k == 0) strcpy(a.text, "b");
@@ -259,7 +260,6 @@ static void needs_voice_checks(void) {
         else if (k == 3) assert(ht_needs_send(&needs, "A", HT_NEED_CLARIFY, "c-1", now));
         else if (k == 4) s.connected = false;
         else if (k == 5) { view(v = HOME); needs_closed(); }
-        else if (k == 6) a.value = HT_NEED_CLARIFY;
         else a = (action_t){.kind = A_VOICE, .value = 8, .id = "other", .text = "A"};   // another agent's
         dispatch(a);
         assert(s.view == v && !sends && !s.voice_open && !starts && !needs.line_id[0] && strcmp(needs.sending, k == 3 ? "" : "A"));
