@@ -392,10 +392,13 @@ static void needs_voice_checks(void) {
     assert(stops == 1 && s.voice_waiting && s.view == VOICE); finish_audio(); now = s.voice_wait_until - 1; habitat_tick();
     needs_list("b"); routed(true); assert(came_back("b"));
 
-    // The card ends while it records: the recording goes on and is sent as it was pinned.
-    for (int others = 0; others < 2; others++) for (int on = 0; on < 2; on++) for (int end = 0; end < 6; end++) {
+    // The card ends while it records: the recording goes on and is sent as it was pinned. Reached, the next page; else one
+    // that was up before it. What is behind the bell or was set aside stays there (decision 2).
+    for (int others = 0; others < 4; others++) for (int on = 0; on < 2; on++) for (int end = 0; end < 6; end++) {
         const char *id = on ? "A" : "a";
-        needs_up(on ? others ? "Ab" : "A" : others ? "ab" : "a"); s.active = -1; talk(id);
+        needs_up(on ? others ? "Ab" : "A" : others ? "ab" : "a"); s.active = -1;
+        if (others > 1) needs.row[1].state = others == 2 ? HT_NEED_OPENED : HT_NEED_ASIDE;
+        talk(id);
         needs_list(others ? "b" : ""); habitat_tick(); needs_closed();
         assert(s.view == VOICE && recording && s.voice_open && !stops && !aborts && !needs.sending[0]);
         if (end != 0) { done(); finish_audio(); }
@@ -407,10 +410,14 @@ static void needs_voice_checks(void) {
         else if (end == 4) { now = s.voice_wait_until; habitat_tick(); assert(s.view == MESSAGE); tap_away(); }
         else routed(on);
         assert(!s.voice_open);
-        if (others) { assert(came_back("b") && strcmp(needs.again, "b") && !needs.line_id[0]); }
+        if (others == 2 || (others && end == 5)) { assert(came_back("b") && strcmp(needs.again, "b") && !needs.line_id[0]); }
+        else if (others) assert(back_where_it_came_from() && needs_row("b")->state == (others == 1 ? HT_NEED_BEHIND : HT_NEED_ASIDE));
         else if (end == 5 && on) { needs_closed(); assert(s.view == AGENT && s.active == 0); }
         else assert(back_where_it_came_from());
     }
+    // A page that was up before it is set aside with the screen, also where the voice's own went and it ends with no page.
+    needs_up("Abc"); needs.row[2].state = HT_NEED_OPENED; talk("A"); needs_list("bc"); assert(needs_row("c")->state == HT_NEED_OPENED);
+    finish_audio(); ui_ota_boot_show("1"); needs_closed(); assert(s.view == OTA && needs_row("c")->state == HT_NEED_ASIDE);
     // Cancelled with one that proceeds alone left: no page comes.
     needs_up("Ap"); talk("A"); needs_list("p"); boot_tap();
     assert(back_where_it_came_from() && needs_row("p")->state == HT_NEED_BEHIND);
