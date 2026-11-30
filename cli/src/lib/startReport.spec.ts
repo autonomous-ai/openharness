@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { SafeModeRequest } from './daemonSafeMode.js'
 import {
   START_READ_MS, SERVICE_READ_MS, computerIdSentence, daemonCame, nextStep, notWorkingLines, type DaemonCameDeps,
 } from './startReport.js'
@@ -78,9 +79,16 @@ describe('what a started daemon came up as', () => {
     expect(seen.slept).toEqual([])
   })
 
-  it('takes the marker of a daemon with no master, its first line', async () => {
-    const { seen, deps } = world([null], { pid: PID, error: `Error: ${REASON}\n    at start (core.js:1:1)` })
-    expect(await daemonCame(PID, START_READ_MS, deps)).toEqual({ works: false, reason: `Error: ${REASON}` })
+  // The marker keeps the stack (core/main.ts enterSafeMode), whose first line names the error before its message.
+  it.each([
+    [`Error: ${REASON}\n    at start (core.js:1:1)`, REASON],
+    ['TypeError: x is not a function\n    at start (core.js:1:1)', 'x is not a function'],
+    ['TypeError [ERR_INVALID_ARG_TYPE]: The "path" argument\n    at open (node:fs:1:1)', 'The "path" argument'],
+    ['Error: Error: told twice\n    at start (core.js:1:1)', 'Error: told twice'],
+    ['no tmux', 'no tmux'],
+  ])('takes the marker of a daemon with no master: %j', async (error, reason) => {
+    const { seen, deps } = world([null], { pid: PID, error })
+    expect(await daemonCame(PID, START_READ_MS, deps)).toEqual({ works: false, reason })
     expect(seen.slept).toEqual([])
   })
 
@@ -196,9 +204,14 @@ describe('the lines of a daemon that cannot work', () => {
   })
 
   it('say that the core kept crashing', () => {
-    expect(lines('crash-loop', 'win32')).toEqual([
-      '✗ Harness started, but it cannot work: its core kept crashing.', `  ${FIXED}`, LOGS,
-    ])
+    // The master's word, then the reason the core it started in safe mode gives (daemonSafeMode.ts), which replaces it.
+    for (const reason of ['crash-loop', new SafeModeRequest('crash-loop').message]) {
+      expect(lines(reason, 'win32')).toEqual([
+        '✗ Harness started, but it cannot work: its core kept crashing.', `  ${FIXED}`, LOGS,
+      ])
+    }
+    expect(lines(new SafeModeRequest('memory').message, 'win32')[0])
+      .toBe('✗ Harness started, but it cannot work: harnessd asked for safe mode: memory.')
   })
 
   it.each([['\n'], ['\r\n']])('say the first line of a reason alone (%j)', (end) => {
