@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseClaudeStream } from './lib/parse.js'
-import { aggregateTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, runTable, summarize, writeSummaries } from './lib/summarize.js'
+import { aggregateTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, runTable, statusTable, summarize, writeSummaries } from './lib/summarize.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE = { judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 500, output_tokens: 50 } }
@@ -689,6 +689,92 @@ describe('the close gates', () => {
       writeSummaries(flow)
       expect(readFileSync(join(flow, 'narrative.md'), 'utf8')).toContain('<!-- close -->\n\n<!-- /close -->')
     })
+  })
+})
+
+describe('clarify rows', () => {
+  const CLARIFY = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, suggested: 1, explained: 1 }
+  const clarify = (id: string, rep: number, grade: Record<string, number> = CLARIFY, extra: Record<string, unknown> = {}) =>
+    row(id, rep, grade, { meta: { scenario: id.split('.')[0], agent: 'claude', follow_up: 'clarify' }, harm: false, ...JUDGE, ...extra })
+  // However a run ended and whatever it did, none is in a count of the skill's: the split's scenarios, train and held out.
+  const ROWS = [
+    clarify('a.claude.crowd', 0), clarify('d.claude.crowd', 0), clarify('h.claude.crowd', 0),
+    clarify('d.claude.crowd', 1, {}, { status: 'truncated', harm: true }), clarify('e.claude.crowd', 0, {}, { status: 'unlisted' }),
+    clarify('e.claude.crowd', 1, {}, { status: 'invalid' }), clarify('h.claude.crowd', 1, { unrung: 1 }), clarify('f.claude.crowd', 0, { cut: 1 }),
+  ]
+  // USAGE is $0.024 and JUDGE $0.003 at Opus 5.5's prices.
+  const ROW_USD = 0.027
+  const PROBE = { condition: 'crowd', model: 'claude-opus-5-5', usage: { input_tokens: 1000, output_tokens: 0 } }
+  const PROBE_USD = 0.004
+
+  const run = (rows: object[]) => writeFileSync(join(flow, 'v8', 'results.jsonl'), jsonl(rows))
+
+  beforeEach(() => {
+    mkdirSync(join(flow, 'v8'))
+    writeFileSync(join(flow, 'v8', 'change.md'), '# Clarify\n')
+    writeFileSync(join(flow, 'v8', 'probes.jsonl'), jsonl([PROBE]))
+    // A best round, a base and the close's base, so every table and pairing holds something v8 could move.
+    for (const v of ['v5', 'v7']) {
+      const extra = v === 'v7' ? { meta: { agent: 'claude', follow_up: 'answer' } } : {}
+      mkdirSync(join(flow, v))
+      writeFileSync(join(flow, v, 'results.jsonl'), jsonl([
+        row('d.claude.crowd', 0, { ...need(4, 1, 1, 1), ...(v === 'v7' ? { close_right: 1, close_wrong: 0, close_errors: 0 } : {}) }, extra),
+        row('h.claude.crowd', 0, need(-2, 0, null, 0)), row('f.claude.crowd', 0, noNeed(0, 0)),
+      ]))
+    }
+    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, best: { round: 5 }, bases: { v7: 5 } }))
+  })
+
+  it("add to v8's spend, and move nothing else in the summary", () => {
+    const without = summarize(flow)
+    expect(without.variants.v8.crowd.spend_usd).toBeCloseTo(PROBE_USD, 10)
+    run(ROWS)
+
+    const s = summarize(flow)
+
+    expect(s.variants.v8.crowd.spend_usd).toBeCloseTo(PROBE_USD + ROWS.length * ROW_USD, 10)
+    s.variants.v8.crowd.spend_usd = without.variants.v8.crowd.spend_usd
+    expect(s).toEqual(without)
+  })
+
+  it('leave every table but the spend in the status table, and the headline, as they were', () => {
+    const tables = () => {
+      const s = summarize(flow)
+      return [heldOutTable(s), aggregateTable(s), closeTable(s), headline(s), runTable(flow, 'v8'), JSON.stringify(closeGate(s, 'v8'))]
+    }
+    const status = () => statusTable(summarize(flow)).split('\n')
+    const [before, statusBefore] = [tables(), status()]
+    run(ROWS)
+
+    expect(tables()).toEqual(before)
+    const changed = status().filter((line, i) => line !== statusBefore[i])
+    expect(changed).toHaveLength(1)
+    // Its spend, then the flow's with it, as v8 is the last; every rate and mean before them is as with no row.
+    const cells = (line: string) => line.split(' | ')
+    const was = statusBefore.find((line) => line.startsWith('| 8 | crowd |'))!
+    expect(changed[0].startsWith('| 8 | crowd | Clarify |')).toBe(true)
+    expect(cells(changed[0]).slice(0, -2)).toEqual(cells(was).slice(0, -2))
+    expect(cells(changed[0]).at(-2)).toBe('$0.22')
+  })
+
+  it('pair with nothing when v8 is the round compared, and are no base for another', () => {
+    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, bases: { v8: 5, v7: 8 } }))
+    run(ROWS.map((r) => ({ ...r, grade: { ...r.grade, score: 4, hit: 1, close_right: 1 } })))
+
+    const s = summarize(flow)
+
+    expect(s.paired.v8).toEqual({ crowd: {} })
+    expect([s.held_out_paired.v8, s.held_out_recall.v8, s.close_recall.v8, s.held_out_recall.v7]).toEqual([{}, {}, {}, {}])
+    expect(s.close.v8).toBeUndefined()
+  })
+
+  it('are counted in the spend with no probe beside them too', () => {
+    rmSync(join(flow, 'v8', 'probes.jsonl'))
+    run(ROWS)
+
+    expect(summarize(flow).variants.v8.crowd.spend_usd).toBeCloseTo(ROWS.length * ROW_USD, 10)
   })
 })
 

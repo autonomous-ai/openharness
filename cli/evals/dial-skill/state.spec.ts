@@ -127,6 +127,24 @@ describe('flow/_state.json', () => {
     }
   })
 
+  // v8 is no round of the skill: v7's text and hooks, byte for byte, its rows run with --clarify.
+  it('flow/v8 is v7, with no base of its own', () => {
+    const read = (variant: string, name: string) => readFileSync(join(evalDir, 'flow', variant, name), 'utf8')
+    for (const name of ['SKILL.md', 'SKILL.before.md']) expect(read('v8', name), name).toBe(read('v7', 'SKILL.md'))
+    expect(read('v8', 'SKILL.md')).toBe(DIAL_SKILL)
+    for (const name of ['hooks.json', 'harness-answers.json']) {
+      expect(read('v8', name), name).toBe(read('v7', name))
+      expect(state.harness_paths).toContain(`evals/dial-skill/flow/v8/${name}`)
+    }
+    expect(Object.keys(state.bases)).not.toContain('v8')
+  })
+
+  // Turn 2 under --clarify is the product's own words, so a change to them stops the runner as a change to it does.
+  it('lists the clarify follow-up and the words it sends', () => {
+    expect(state.harness_paths).toContain('evals/dial-skill/lib/clarify.ts')
+    expect(state.harness_paths).toContain('src/cable/noticeReply.ts')
+  })
+
   it('lists every scenario file and every lib file the runner imports, and never the skill', () => {
     for (const path of state.harness_paths) expect(existsSync(join(cliDir, path)), path).toBe(true)
     const listed = new Set(state.harness_paths)

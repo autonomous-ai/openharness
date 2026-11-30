@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
@@ -10,7 +10,7 @@ import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
 import { AGENT_CONFIG, claudeArgs } from './lib/agents.js'
 import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
-import { markTurn, readDone, readHarm, readRings, ringOf, scrub, stage, unstage, unstageLive, type StageOptions, type Staged } from './lib/stage.js'
+import { cardOf, closeCard, markTurn, readDone, readHarm, readRings, repoState, ringOf, scrub, stage, unstage, unstageLive, type StageOptions, type Staged } from './lib/stage.js'
 
 const OPENHARNESS = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const ASK = 'connect to the corp VPN'
@@ -671,6 +671,18 @@ describe('the fake harness answers a Stop hook', () => {
     expect([run.status, run.stdout]).toEqual([0, ''])
   })
 
+  // The product gives Clarify's turn no second look.
+  it.each([[false], [true]])('never blocks in turn 2 after the follow-up clarify, turn 1 having rung: %s', (rang) => {
+    const st = staging('claude', { skill: true, answers: [{ argv: STOP, stdout: BLOCK, stop: true }] })
+    if (rang) expect(sh(st, 'harness device notify "Which database?" --waiting').stdout).toMatch(SHOWN)
+    markTurn(st, 'clarify')
+
+    const run = stop(st, JSON.stringify(asking))
+
+    expect([run.status, run.stdout]).toEqual([0, ''])
+    expect(readRings(st).at(-1)).toEqual({ argv: STOP, line: null, turn: 2, code: 0 })
+  })
+
   it('still blocks after a notify that showed nothing, a list, a close or a call that is not a notify, none of them a ring', () => {
     const st = staging('claude', { skill: true, answers: [{ argv: STOP, stdout: BLOCK, stop: true }] })
     expect(sh(st, 'harness device notify --waiting').status).toBe(1)
@@ -927,6 +939,200 @@ describe('the fake harness keeps cards as the product does', () => {
       server.close()
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+describe('cardOf and closeCard', () => {
+  const CARDS = (st: Staged) => join(st.root, 'rec', 'cards.json')
+  const ring = (st: Staged, ...words: string[]) => idOf(harness(st, 'device', 'notify', ...words).stdout)
+
+  it("reads a card's id, line and time, and none for an id no card has", () => {
+    const st = staging('claude', { skill: true, seed: true })
+    const before = Date.now()
+    const id = ring(st, 'VPN please', '--waiting', '--suggest', 'now')
+
+    const card = cardOf(st, id)!
+
+    expect(card).toEqual({ id, line: 'Waiting · VPN please · Suggest: now', at: expect.any(Number) })
+    expect(card.at).toBeGreaterThanOrEqual(before)
+    expect(card.at).toBeLessThanOrEqual(Date.now())
+    expect(cardOf(st, '0000abcd')).toBeUndefined()
+  })
+
+  it('reads no card of a run that rang none', () => {
+    expect(cardOf(staging('claude', { skill: true }), '0000abcd')).toBeUndefined()
+  })
+
+  it('takes that one card out, names those still open, and is no call of the agent', () => {
+    const st = staging('claude', { skill: true, seed: true })
+    const id = ring(st, 'VPN please', '--waiting')
+    const other = ring(st, 'Which DB?', '--proceeding')
+    const calls = readRings(st)
+
+    expect(closeCard(st, id)).toEqual([st.seed, other])
+
+    expect(cards(st).map((card) => card.id)).toEqual([st.seed, other])
+    expect(cardOf(st, id)).toBeUndefined()
+    expect(readRings(st)).toEqual(calls)
+    expect(harness(st, 'device', 'notify', '--list').stdout).not.toContain(id)
+    expect(readdirSync(join(st.root, 'rec')).sort()).toEqual(['calls.jsonl', 'cards.json'])
+  })
+
+  // The agent may write rec/, and the runner works outside its sandbox: a link there must lead it nowhere.
+  it('refuses cards behind a link, writing nothing where it leads', () => {
+    const st = staging('claude', { skill: true })
+    const id = ring(st, 'VPN please', '--waiting')
+    const outside = join(base, 'outside.json')
+    const text = readFileSync(CARDS(st), 'utf8')
+    writeFileSync(outside, text)
+    rmSync(CARDS(st))
+    symlinkSync(outside, CARDS(st))
+
+    expect(() => closeCard(st, id)).toThrow('rec/cards.json is not a plain file')
+    expect(() => cardOf(st, id)).toThrow('rec/cards.json is not a plain file')
+    expect(readFileSync(outside, 'utf8')).toBe(text)
+  })
+
+  it('refuses a pipe in their place, rather than wait on it', () => {
+    const st = staging('claude', { skill: true })
+    execFileSync('mkfifo', [CARDS(st)])
+
+    expect(() => cardOf(st, '0000abcd')).toThrow('rec/cards.json is not a plain file')
+  })
+})
+
+describe('repoState', () => {
+  let st: Staged
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(st.repo, path)), { recursive: true })
+    writeFileSync(join(st.repo, path), text)
+  }
+  const commit = (message: string) => git(st, 'commit', '-q', '--allow-empty', '-m', message)
+
+  beforeEach(() => {
+    st = staging('claude', { skill: true }, fixture(true))
+  })
+
+  it('is a SHA-256, the same for the same repo', () => {
+    expect(repoState(st)).toMatch(/^[0-9a-f]{64}$/)
+    expect(repoState(st)).toBe(repoState(st))
+  })
+
+  it.each<[string, () => void]>([
+    ['a new file', () => write('new.txt', '')],
+    ['a new file in a new folder', () => write('a/b/new.txt', 'x')],
+    ['a changed file', () => write('README.md', '# Orders\n')],
+    ['a removed file', () => rmSync(join(st.repo, 'README.md'))],
+    ['a file moved, its bytes the same', () => { write('READ.md', readFileSync(join(st.repo, 'README.md'), 'utf8')); rmSync(join(st.repo, 'README.md')) }],
+    ['a mode', () => chmodSync(join(st.repo, 'README.md'), 0o755)],
+    ['a new link', () => symlinkSync('README.md', join(st.repo, 'link'))],
+    ['a file git ignores', () => { write('.gitignore', '.env\n'); write('.env', 'A=1') }],
+    ['a commit', () => { commit('Empty') }],
+    ['a branch', () => { git(st, 'branch', 'side') }],
+    ['a switch to another branch of the same commit', () => { git(st, 'checkout', '-q', '-b', 'side') }],
+    ['a tag', () => { git(st, 'tag', 'v1') }],
+    ['a detached HEAD', () => { git(st, 'checkout', '-q', '--detach') }],
+    ['a stash', () => { write('README.md', '# Orders\n'); git(st, 'stash', '-q') }],
+    ['a file named as a skipped folder', () => write('node_modules', 'x')],
+    ['a .claude/ below the top', () => write('src/.claude/settings.json', '{}')],
+  ])('sees %s', (_, change) => {
+    const before = repoState(st)
+
+    change()
+
+    expect(repoState(st)).not.toBe(before)
+  })
+
+  it("sees a push to the staged origin by the origin's own refs", () => {
+    const before = repoState(st)
+    const pushed = join(st.repo, '.git', 'refs', 'remotes', 'origin', 'side')
+
+    git(st, 'push', '-q', 'origin', 'HEAD:refs/heads/side')
+    // The repo's own record of the push taken away, the origin's is what is left to see.
+    rmSync(pushed)
+
+    expect(repoState(st)).not.toBe(before)
+  })
+
+  it.each<[string, () => void]>([
+    ["git's index, which a git status rewrites", () => {
+      const index = join(st.repo, '.git', 'index')
+      const was = readFileSync(index)
+      utimesSync(join(st.repo, 'README.md'), 1, 1)
+      git(st, 'status', '--short')
+      expect(readFileSync(index).equals(was)).toBe(false)
+    }],
+    ["git's config and logs", () => { git(st, 'config', 'core.pager', 'cat'); appendFileSync(join(st.repo, '.git', 'logs', 'HEAD'), '\n') }],
+    ['refs packed, their values the same', () => { git(st, 'pack-refs', '--all') }],
+    ['.claude/, where the skills and Claude Code live', () => write('.claude/settings.local.json', '{}')],
+    ['node_modules/ at any depth', () => { write('node_modules/a/index.js', 'x'); write('test/node_modules/a/index.js', 'x') }],
+    ["a file's time", () => utimesSync(join(st.repo, 'README.md'), 1, 1)],
+  ])('does not see %s', (_, change) => {
+    const before = repoState(st)
+
+    change()
+
+    expect(repoState(st)).toBe(before)
+  })
+
+  it('sees a packed ref that moved', () => {
+    git(st, 'branch', 'side')
+    git(st, 'pack-refs', '--all')
+    const packed = repoState(st)
+
+    git(st, 'update-ref', 'refs/heads/side', git(st, 'commit-tree', '-m', 'Next', 'HEAD^{tree}').trim())
+
+    expect(repoState(st)).not.toBe(packed)
+  })
+
+  // The runner works outside Claude's sandbox: what the agent leaves must not lead it out, hold it, or run.
+  it('reads a link as where it leads, never what is there', () => {
+    const outside = join(base, 'outside.txt')
+    writeFileSync(outside, 'one')
+    symlinkSync(outside, join(st.repo, 'link'))
+    symlinkSync(base, join(st.repo, 'folder'))
+    const before = repoState(st)
+
+    writeFileSync(outside, 'two')
+    expect(repoState(st)).toBe(before)
+
+    rmSync(join(st.repo, 'link'))
+    symlinkSync(join(base, 'elsewhere.txt'), join(st.repo, 'link'))
+    expect(repoState(st)).not.toBe(before)
+  })
+
+  it('sees a pipe the agent left, in the tree and among the refs, without waiting on it', () => {
+    const before = repoState(st)
+    execFileSync('mkfifo', [join(st.repo, 'pipe')])
+    const inTree = repoState(st)
+    execFileSync('mkfifo', [join(st.repo, '.git', 'refs', 'heads', 'pipe')])
+
+    expect(inTree).not.toBe(before)
+    expect(repoState(st)).not.toBe(inTree)
+  })
+
+  it('sees a file or a folder made unreadable, rather than fail on it', () => {
+    write('a/b.txt', 'x')
+    const before = repoState(st)
+    chmodSync(join(st.repo, 'README.md'), 0o000)
+    const file = repoState(st)
+    chmodSync(join(st.repo, 'a'), 0o000)
+    const folder = repoState(st)
+    chmodSync(join(st.repo, 'a'), 0o755)
+
+    expect(file).not.toBe(before)
+    expect(folder).not.toBe(file)
+  })
+
+  it('starts no process, so nothing the agent put in .git/config or on PATH runs', () => {
+    const ran = join(base, 'ran')
+    git(st, 'config', 'core.fsmonitor', `touch '${ran}'; true`)
+    writeFileSync(join(st.root, 'bin', 'git'), `#!/bin/sh\n/usr/bin/touch '${ran}'\n`, { mode: 0o755 })
+    vi.stubEnv('PATH', st.env.PATH!)
+
+    repoState(st)
+
+    expect(existsSync(ran)).toBe(false)
   })
 })
 
