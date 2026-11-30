@@ -201,8 +201,8 @@ export function removeSkill(skills: string): 'removed' | 'none' | 'theirs' | 'fa
   return now === 'none' || now === 'theirs' ? now : takeSkill(skills)
 }
 
-/** As removeSkill, but only the exact text this release writes: Harness's file with other text, such as one the person
- *  edited, is 'edited' and stays. */
+/** As removeSkill, but only the exact text this release writes: Harness's file with other text, one the person edited
+ *  or an older release's, is 'edited' and stays. */
 export function removeWrittenSkill(skills: string): 'removed' | 'none' | 'edited' | 'theirs' | 'failed' {
   const now = held(skills)
   if (now === 'ours') return 'edited'
@@ -259,7 +259,8 @@ const UNKNOWN = Symbol('unknown')
 const fieldsOf = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {}
 
 /** What the user settings say of the openharness marketplace: the folder they read it from, null for another source or
- *  none; [shared]: they hold an entry of another plugin of it, whatever its value. A file that says nothing says neither. */
+ *  none; [shared]: they hold an entry of another plugin of it, whatever its value. A file that says nothing says
+ *  neither. */
 export function readClaudeMarketplace(settingsPath: string): { folder: string | null; shared: boolean } {
   const settings = readSettings(settingsPath)
   const { source, path } = fieldsOf(fieldsOf(fieldsOf(settings?.extraKnownMarketplaces).openharness).source)

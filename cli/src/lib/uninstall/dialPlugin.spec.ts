@@ -509,7 +509,7 @@ describe('Claude Code', () => {
     r.setup({ plugin: VERSION })
     const work = r.claude(r.at('work'))
     r.setup({ plugin: VERSION, pluginHomes: [work] })
-    // On in the settings with nothing installed under it: Claude Code lists nothing to uninstall, and only a disable ends it.
+    // On in the settings with nothing installed under it: Claude Code lists nothing to uninstall.
     for (const home of ['~/.claude', '~/work']) r.answers.set(`claude ${home}: ${LIST}`, { code: 0, stdout: '[]' })
     expect(await r.run()).toEqual({
       ...NOTHING, problems: [
@@ -751,7 +751,7 @@ describe('the dial skill', () => {
     writeRemoved(r.dataDir, 'codex', false, [command, theirs, setup])
     const removal = await r.run()
     expect(removal.done.sort()).toEqual(['~/.claude/skills', '~/.codex/skills', '~/a/skills', '~/b/skills'].map((folder) => `removed the dial skill from ${folder}`))
-    expect(removal).toMatchObject({ notes: ['left ~/c/skills/dial/SKILL.md: it was edited, so it is yours now'], problems: [] })
+    expect(removal).toMatchObject({ notes: ["left ~/c/skills/dial/SKILL.md: it is not this version's text. Delete it if you do not want it"], problems: [] })
     expect(existsSync(join(setup, 'dial'))).toBe(false)
     expect(textOf(join(edited, 'dial', 'SKILL.md'))).toBe(OLD_SKILL)
     expect(textOf(join(theirs, 'dial', 'SKILL.md'))).toBe('---\nname: dial\n---\nmine\n')

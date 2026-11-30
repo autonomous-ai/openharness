@@ -116,8 +116,8 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
       const { claudePointed, engineLookup } = await import('../../devices/claudePlugin.js')
       const { codexPointed } = await import('../../devices/codexPlugin.js')
       const { removeDialPlugin } = await import('./dialPlugin.js')
-      // Found as the devices found the engine they set up, the login shell's PATH read too: at most once each, for a home
-      // that needs a command.
+      // Found as the devices found the engine they set up, the login shell's PATH read too: at most once each, for a
+      // home that needs a command.
       let claude: Promise<string | null> | undefined
       let codex: Promise<string | null> | undefined
       return removeDialPlugin({

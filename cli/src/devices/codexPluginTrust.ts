@@ -11,7 +11,8 @@
  * config.toml has other writers (Codex, Harness's own hook review, the person): only the plugin's own tables change,
  * the way hookReview.ts edits the file (through a link, crash-safe, never a table defined twice), and a file that
  * changed since it was read is read again and redone, at most 3 times, so another writer's change is never dropped.
- * A failure is said by its kind alone.
+ * One thing more goes with a write: a leading BOM, which the file is read without (readConfigText) and Codex does not
+ * need. A failure is said by its kind alone.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, writeFileSync } from 'node:fs'

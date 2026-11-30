@@ -72,7 +72,8 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
   const at = (...names: string[]): string => join(home, ...names)
   const [log, dataDir, claudeHome, codexHome, orca] = [at('calls.jsonl'), at('data'), at('.claude'), at('.codex'), at('orca')]
   for (const [name, value] of Object.entries({
-    HOME: home, USERPROFILE: home, ADAPTER_DATA_DIR: dataDir, CLAUDE_PATH: script('claude', log), CODEX_PATH: script('codex', log),
+    HOME: home, USERPROFILE: home, ADAPTER_DATA_DIR: dataDir, CODEX_HOME: codexHome, CLAUDE_PROJECTS_DIR: join(claudeHome, 'projects'),
+    CLAUDE_PATH: script('claude', log), CODEX_PATH: script('codex', log),
     // An Orca terminal's, where the command may be typed: not a home of the step's.
     CLAUDE_CONFIG_DIR: at('terminal'),
     // The system's alone, which hold no engine; on Windows the shim runs the node it finds there too.

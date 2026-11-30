@@ -4,15 +4,16 @@
  * sets them up again, with what `harness device claude|codex disable` is made of, in each home Harness recorded and in
  * the default ones.
  *
- * What is there is read from each home's own file first: where neither the plugin nor Harness's marketplace is, no process
- * starts. Only what is Harness's goes, by its records or by its marketplace being Harness's own folder. No step stops
- * another, the engines' calls are bounded one by one and together, and what an engine wrote is never said: its line can
- * name a path.
+ * What is there is read from each home's own file first: where neither the plugin nor Harness's marketplace is, no
+ * process starts. Only what is Harness's goes, by its records or by its marketplace being Harness's own folder. No step
+ * stops another, the engines' calls are bounded one by one and together, and what an engine wrote is never said: its
+ * line can name a path.
  *
- * The removal marks in dial-skill.json are the person's word and stay. What was taken out leaves both records, so a later
- * install that finds them sets it up again: without --keep-data too, as the data can outlive the uninstall. What the
- * person had turned off or removed keeps its record, and with --keep-data a plugin they turned off that has none stays as
- * it is. An Orca account's home is only turned off, which a later install takes as the person's: that is said.
+ * The removal marks in dial-skill.json are the person's word and stay. What was taken out leaves both records, so a
+ * later install that finds them sets it up again: without --keep-data too, as the data can outlive the uninstall. What
+ * the person had turned off or removed keeps its record, and with --keep-data a plugin they turned off that has no
+ * version recorded stays as it is. An Orca account's home is only turned off, which a later install takes as the
+ * person's: that is said.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -31,8 +32,8 @@ export interface DialPluginDeps {
   /** The default homes. */
   claudeHome: string
   codexHome: string
-  /** The engine pointed at [home] and run in it, on that child alone; null when it is not on this computer. In it: a
-   *  marketplace's removal goes over the project settings of where it runs too, such as a repository the person is in. */
+  /** The engine pointed at [home] and run in it, on that child alone; null when it is not on this computer. In it, as a
+   *  marketplace's removal edits the project settings of where it runs too: a repository the person is in. */
   claudeIn(home: string): Promise<ClaudeRun | null>
   codexIn(home: string): Promise<CodexRun | null>
   /** Once, right before the first command an engine is asked: the step can take as long as its bounds. */
@@ -172,14 +173,14 @@ async function reasonOf(work: () => Promise<string | undefined>): Promise<string
 }
 
 /**
- * Homes that share the default's `plugins/` (Orca's accounts) are turned off first and never uninstalled in: an uninstall
- * takes the files they all name. One that fails does not keep the default from going, as it does in `disable`
+ * Homes that share the default's `plugins/` (Orca's accounts) are turned off first and never uninstalled in: an
+ * uninstall takes the files they all name. One that fails does not keep the default from going, as it does in `disable`
  * (deviceClaude/command.ts): Harness goes either way, and its problem line names the command that turns it off.
  *
  * The plugin is Harness's, whatever its marketplace, where the devices or the command recorded it: the default home's
- * version, a home in either list, and the home whose own skills folder the command wrote into. A skills folder the devices
- * wrote into only says where to look, as they write the skill whosever the plugin is: there its marketplace decides. What
- * is so of the default home is so of the homes that share its files.
+ * version, a home in either list, and the home whose own skills folder the command wrote into. A skills folder the
+ * devices wrote into only says where to look, as they write the skill whosever the plugin is: there its marketplace
+ * decides. What is so of the default home is so of the homes that share its files.
  */
 async function takeFromClaude(step: Step, { setup, written, orca }: Records): Promise<void> {
   const { deps, removal: { notes, problems }, taken } = step
@@ -307,9 +308,9 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
 }
 
 /**
- * Harness's marketplace taken out of [home], once the plugin is out of it or was not there, only where the home's own file
- * names Harness's folder. One another plugin comes from stays, as its removal takes every plugin it gave; its folder goes
- * with Harness's files unless the data is kept, which is said.
+ * Harness's marketplace taken out of [home], once the plugin is out of it or was not there, only where the home's own
+ * file names Harness's folder. One another plugin comes from stays, as its removal takes every plugin it gave; unless
+ * the data is kept its folder goes all the same, and that is said.
  */
 async function dropMarketplace(step: Step, engine: DialEngine, home: Home, named: { harness: boolean; shared: boolean },
   remove: () => Promise<{ ok: true; removed: boolean; shared?: true } | { ok: false; step: string; reason?: string }>): Promise<undefined> {
@@ -339,13 +340,13 @@ function removeSkills({ deps, removal, taken }: Step, { setup, written }: Record
     if (result === 'removed') {
       taken.skills.add(skills)
       removal.done.push(`removed the dial skill from ${deps.tildify(skills)}`)
-    } else if (result === 'edited') removal.notes.push(`left ${file}: it was edited, so it is yours now`)
+    } else if (result === 'edited') removal.notes.push(`left ${file}: it is not this version's text. Delete it if you do not want it`)
     else if (result === 'failed') removal.problems.push(`could not remove ${file}: delete it yourself`)
   }
 }
 
-/** What was taken out leaves both records, each written only when it holds some of it. Not saved, it fails the uninstall
- *  only with --keep-data: without it the files go next, and each one that stays is said then. */
+/** What was taken out leaves both records, each written only when it holds some of it. Not saved, it fails the
+ *  uninstall only with --keep-data: without it the files go next, and each one that stays is said then. */
 function forget({ deps, keepData, removal, taken }: Step, { setup, written, orca, removed, unread }: Records): void {
   const { dataDir } = deps
   const stays = (what: keyof Step['taken']) => (path: string): boolean => !holds(taken[what], path)

@@ -77,9 +77,9 @@ const NO_ANSWER = 'Claude Code did not answer.'
 const UNLISTED = 'Claude Code did not list its plugins.'
 
 /** [bin] run with no shell, its stdin closed; [env] the child's environment and [cwd] its folder, the process's own by
- *  default. Its time ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would hold
- *  the pass. On Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that is not
- *  such a shim only cmd.exe could run, and is refused. */
+ *  default. Its time ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would
+ *  hold the pass. On Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that
+ *  is not such a shim only cmd.exe could run, and is refused. */
 export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string): ClaudeRun {
   return (args, timeoutMs) => new Promise((resolve) => {
     let program
@@ -151,7 +151,7 @@ function pointedAt(home: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * [engine]'s binary as the daemon finds it for its own agents; null when it is not on this computer or the lookup failed.
+ * [engine]'s binary as the daemon finds it for its own agents; null when it is not here or the lookup failed.
  * With [shell] the lookup reads the person's interactive PATH, which the devices' own (launchd's bare one) may lack, by
  * starting their login shell; without it, it looks only where no shell is started. Windows has no login shell to read,
  * and the devices there have the person's own PATH: both look where no shell is started (claudeInstalled).
@@ -426,9 +426,9 @@ export async function claudeMarketplace(deps: ClaudeDeps, folder: string): Promi
   return typeof run === 'function' ? marketplaceOwner(run, folder) : run
 }
 
-/** Removes the marketplace only when its source is [folder] and no other plugin of it is listed, in any scope ([shared]:
- *  one is): a remove uninstalls every plugin it gave. Harness installs its own for the user alone, so a project's entry of
- *  it is another. */
+/** Removes the marketplace only when its source is [folder] and no other plugin of it is listed, in any scope
+ *  ([shared]: one is): a remove uninstalls every plugin it gave. Harness installs its own for the user alone, so a
+ *  project's entry of it is another. */
 export async function claudeMarketplaceRemove(deps: ClaudeDeps, folder: string): Promise<{ ok: true; removed: boolean; shared?: true } | ClaudeFailure> {
   const run = await claudeCodeRun(deps)
   if (!run) return { ok: true, removed: false }
