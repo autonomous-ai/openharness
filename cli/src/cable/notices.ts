@@ -94,7 +94,8 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'sixth' | 'full' | 'replaced' | 'tapped' | 'gone' | 'detached' | 'expired'
+export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'sixth' | 'full' | 'replaced' | 'tapped' | 'gone' | 'detached'
+  | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when it was asked now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
@@ -103,8 +104,8 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
-  done: 'done', prompted: 'typed', spoken: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone', expired: 'expired',
-  sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+  done: 'done', prompted: 'typed', spoken: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone',
+  expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
@@ -152,6 +153,20 @@ interface Pending {
 
 /** What an agent shows on the dial: its oldest waiting card, else its other card, and how many cards it holds. */
 interface Face { card: Pending; m: number }
+
+/** Whether that card's keys name a session: its first is then `<engine>:<sessionId>` (noticeKeys). A Harness agent has no
+ *  other key with a colon. */
+const namesSession = ({ keys }: Pending): boolean => keys[0]?.includes(':') === true
+
+/** Whether that card's conversation is over in its pane: its agent's entry names a session, the card one of the same
+ *  engine, and it is another, as after `/clear` or `/new`, where what the one before asked is nobody's to answer (Diego,
+ *  2026-11-30). A fork, or an engine's resume under a new session id, reads the same (P12). Anything unknown keeps it. */
+const newConversation = ({ keys }: Pending, entry: ListedAgent | undefined): boolean => {
+  const session = entry?.session
+  if (!session || keys.includes(session)) return false
+  const engine = session.slice(0, session.indexOf(':') + 1)
+  return keys.some((key) => key.startsWith(engine))
+}
 
 /** Who names its own cards: its agent, and the keys that find its restored ones. */
 type Mine = Pick<NoticeCaller, 'agentId' | 'keys'>
@@ -293,11 +308,17 @@ export class Notices {
    *  by a pane, for one that names none, so a card never moves to another session in the same pane. Found, in a turn
    *  or not, it is that agent's, under the agent's id, among its other cards and under the same caps: a turn is no
    *  answer (2026-11-27). Its rows are shown by one drawer replace however many were found. A card found is not looked
-   *  for again; with none waiting, the list is not read. */
+   *  for again. Among the core's agents, each card whose pane has a new conversation ends (newConversation), a restored
+   *  one before it shows. With none waiting, and no Harness card that names a session, the list is not read. */
   look(harness: boolean, listed: () => readonly ListedAgent[]): void {
-    const unfound = [...this.cards.values()].filter((card) => card.unfound && (card.host === 'harness') === harness)
-    if (unfound.length === 0) return
+    const cards = [...this.cards.values()].filter(({ host }) => (host === 'harness') === harness)
+    const named = harness ? cards.filter(namesSession) : []
+    if (named.length === 0 && !cards.some(({ unfound }) => unfound)) return
     const agents = listed()
+    const cleared = named.filter((card) => newConversation(card, agents.find(({ agentId }) => agentId === card.agentId)))
+    this.drop(cleared, 'cleared')
+    const unfound = cards.filter((card) => card.unfound && !cleared.includes(card))
+    if (unfound.length === 0) return
     this.change(() => {
       for (const card of unfound) {
         const agent = agents.find((other) => other.agentId === card.agentId)
