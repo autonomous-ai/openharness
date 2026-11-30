@@ -440,11 +440,12 @@ interface Sending {
 interface WordsOut {
   /** The sends not answered yet. */
   readonly open: Set<Sending>
-  /** What the answered ones are, the refused left out. */
-  readonly sent: Set<SendKind>
-  /** When the latest of those was answered. */
-  answeredAt: number
-  /** When the latest with no record in line (Entry.dialPrompts) was sent, until a start that may be theirs is heard. */
+  /** When the latest answered one was answered, the refused left out; none before the first. */
+  answeredAt?: number
+  /** When the latest of those that is a card's was sent. */
+  cardAt?: number
+  /** When the latest of those with no record in line (Entry.dialPrompts) was sent, until a start that may be theirs is
+   *  heard. */
   unstartedAt?: number
 }
 
@@ -631,7 +632,7 @@ export class ObservedSource implements HostSource {
    */
   wordsOut(agentId: string, what: SendKind): (refused: boolean, recorded?: boolean) => void {
     this.dropRested(agentId)
-    const out: WordsOut = this.onTheirWay.get(agentId) ?? { open: new Set(), sent: new Set(), answeredAt: 0 }
+    const out: WordsOut = this.onTheirWay.get(agentId) ?? { open: new Set() }
     const mark: Sending = { what, at: this.deps.now() }
     out.open.add(mark)
     // Set again, so the first stays the one sent to longest ago.
@@ -641,21 +642,26 @@ export class ObservedSource implements HostSource {
     return (refused, recorded) => {
       out.open.delete(mark)
       if (!refused) {
-        out.sent.add(what)
         out.answeredAt = this.deps.now()
+        if (what !== 'plain') out.cardAt = Math.max(out.cardAt ?? 0, mark.at)
         if (!recorded && !mark.started) out.unstartedAt = Math.max(out.unstartedAt ?? 0, mark.at)
-      } else if (!out.open.size && !out.sent.size && this.onTheirWay.get(agentId) === out) this.onTheirWay.delete(agentId)
+      } else if (!out.open.size && out.answeredAt === undefined && this.onTheirWay.get(agentId) === out) {
+        this.onTheirWay.delete(agentId)
+      }
     }
   }
 
   /** Whether words of a card, Voice's or Clarify's, are on their way to that agent, or next in line there: a turn can start
-   *  for them long after it rested (`/compact`, a cold wake, a long Stop hook). */
+   *  for them long after it rested (`/compact`, a cold wake, a long Stop hook). Once answered, for DIAL_PROMPT_TTL_MS from
+   *  the send at most: an agent that keeps working never rests, and the person's next words answer its other card again. */
   cardWordsOut(agentId: string): boolean {
     this.dropRested(agentId)
-    const next = this.entries.get(agentId)?.dialPrompts.find(({ at }) => this.deps.now() - at < DIAL_PROMPT_TTL_MS)
+    const lately = (at: number): boolean => this.deps.now() - at < DIAL_PROMPT_TTL_MS
+    const next = this.entries.get(agentId)?.dialPrompts.find(({ at }) => lately(at))
     if (next && next.what !== 'plain') return true
     const out = this.onTheirWay.get(agentId)
-    return !!out && [...out.sent, ...Array.from(out.open, ({ what }) => what)].some((what) => what !== 'plain')
+    if (!out) return false
+    return (out.cardAt !== undefined && lately(out.cardAt)) || [...out.open].some(({ what }) => what !== 'plain')
   }
 
   /**
@@ -664,8 +670,8 @@ export class ObservedSource implements HostSource {
    * no, and the cards stay:
    * - an agent that is not listed, has ended, is no Claude Code or Codex, or that no hook told of yet (P4);
    * - one in a turn, its stop held too, or at a prompt, or whose last start was heard in one (Entry.queued): a message is
-   *   heard as it is queued, and may be heard again at its delivery, behind a ring the person has not seen (P7); nor one
-   *   whose last stop was heard in none (Entry.queued too), as more of its turns may have no start to hear;
+   *   heard as it is queued, and may be heard again at its delivery, behind a ring the person has not seen (P7);
+   * - one whose last stop was heard in no turn (Entry.queued too): more of its turns may have no start to hear;
    * - one the dial's words are on their way to, whichever they are: their own start may read `person` (wordsOut);
    * - a Claude Code whose last stop did not say it has no scheduled prompt: the round of a cron or a `/loop` reads as typed
    *   (P10). Nothing Codex submits itself was seen to run its prompt hook (#4690).
@@ -693,7 +699,7 @@ export class ObservedSource implements HostSource {
     if (!out || out.open.size || !e || e.agent.state === 'working' || e.agent.state === 'needs-you') return
     const now = this.deps.now()
     if (out.unstartedAt !== undefined && now - out.unstartedAt < DIAL_PROMPT_TTL_MS) return
-    if (now - Math.max(e.since, out.answeredAt) >= WORDS_SETTLE_MS) this.onTheirWay.delete(agentId)
+    if (now - Math.max(e.since, out.answeredAt ?? 0) >= WORDS_SETTLE_MS) this.onTheirWay.delete(agentId)
   }
 
   /** A start that may be the turn of the words on their way to it. */
