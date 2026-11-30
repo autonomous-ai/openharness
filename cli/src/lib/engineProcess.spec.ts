@@ -4,6 +4,7 @@
  * Windows' way of starting one runs on macOS and Linux too, all but the window.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
@@ -16,9 +17,12 @@ import { WindowsProgramRefused } from './windows/program.js'
 
 // The next spawn fails as Node's does out of fds (EMFILE): a child never started, with no stdio, its error a tick later.
 const outOfFds = vi.hoisted(() => ({ next: false }))
+/** What the last spawn was given. */
+const spawned = vi.hoisted(() => ({ last: [] as unknown[] }))
 vi.mock('node:child_process', async (load) => {
   const real = await load<typeof import('node:child_process')>()
   const spawn = (...args: unknown[]) => {
+    spawned.last = args
     if (!outOfFds.next) return (real.spawn as (...args: unknown[]) => ChildProcess)(...args)
     outOfFds.next = false
     const child = new real.ChildProcess()
@@ -111,6 +115,8 @@ function other(): string {
   return at('other')
 }
 const start = (options: Partial<EngineStart> & { file: string }) => startEngine({ args: ['echo'], stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', ...options })
+/** Spawn options that end a child, with the signal no engine outlives. */
+const enders = (signal = new AbortController().signal) => ({ signal, killSignal: 'SIGKILL', timeout: 1 })
 /** The file's last part alone is named: a log must hold no path under a home. */
 const notFound = (name: string) => expect.objectContaining({ code: 'ENOENT', message: `spawn ${name} ENOENT` })
 
@@ -239,6 +245,23 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
     expect(pids('pid')).toHaveLength(1)
   })
 
+  // A timeout, a killSignal or an AbortSignal would end the engine.
+  const OPTIONS = ['cwd', 'detached', 'env', 'stdio', 'windowsHide']
+  it.each(PLATFORMS)('gives spawn no option that can end it, whatever it is given (as %s)', async (platform) => {
+    await start({ file: engine(platform), cwd: dir, env: { PATH: dir }, platform, ...enders() }).ended
+    expect(Object.keys(spawned.last[2] as object).sort()).toEqual(OPTIONS)
+  })
+
+  it.each(PLATFORMS)('goes on, with no signal, once what it is given is aborted and timed out (as %s)', async (platform) => {
+    const abort = new AbortController()
+    const { ended } = start({ file: engine(platform), args: ['wait'], platform, ...enders(abort.signal) })
+    await started(1)
+    abort.abort()
+    go()
+    expect(await ended).toBe(0)
+    expect(read('signals')).toBeNull()
+  })
+
   it.each(PLATFORMS)('a path is looked for from the cwd it is given (as %s)', async (platform) => {
     engine(platform, at('bin'))
     expect(await start({ file: 'bin/codex', cwd: dir, platform }).ended).toBe(7)
@@ -294,6 +317,14 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
       child.stdin!.end()
       expect(await ended).toBe(7)
       expect(alive(pid!)).toBe(false)
+    })
+
+    it('the runner gives spawn no option that can end the engine', async () => {
+      await start({ file: engine(platform), platform }).ended
+      const [, runner] = spawned.last[1] as string[]
+      const inner = vi.fn<(file: string, args: string[], options: object) => EventEmitter>(() => new EventEmitter())
+      new Function('require', 'process', runner!)(() => ({ spawn: inner }), { argv: ['', 'codex.exe'], env: {}, exit: () => {} })
+      expect(inner.mock.calls.map(([, , options]) => Object.keys(options).sort())).toEqual([['env', 'stdio', 'windowsHide']])
     })
 
     it('an engine that cannot start is null', async () => {
