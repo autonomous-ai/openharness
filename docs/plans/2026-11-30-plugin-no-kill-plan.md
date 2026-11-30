@@ -183,7 +183,7 @@ export interface EngineRuns {
   look(): Promise<number>
 }
 export function engineRuns(dataDir: string, log?: (line: string) => void, deps?: Partial<EngineRunsDeps>): EngineRuns
-export function outputFolder(id: string): string
+export function outputFolder(dataDir: string, id: string): string
 // testing/engineRunRecord.ts: an entry that reads as running, its pid this test's own process
 export function recordRunning(dataDir: string, of: { engine: EngineName; words: string; minutes?: number; inTime?: boolean }): () => void
 ```
