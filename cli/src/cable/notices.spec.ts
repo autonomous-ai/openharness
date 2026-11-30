@@ -1184,80 +1184,6 @@ describe('several cards an agent', () => {
     expect(back.notices.pending('old')).toBe(false)
   })
 
-  // Diego, 2026-11-30: a prompt the person is known to have typed answers all its agent asked, its waiting cards too.
-  it('a typed prompt closes every card of its agent, and no other agent\'s', () => {
-    const rig = desk({ hosts: { a: 'ghostty', b: 'ghostty' } })
-    say(rig, W(1))
-    say(rig, W(2))
-    say(rig, VPN)
-    say(rig, W(4), 'b')
-    clear(rig)
-    rig.notices.typed(by('a'))
-    expect(rig.ends).toEqual([
-      ['a', cid(1), 'waiting', 'typed'], ['a', cid(2), 'waiting', 'typed'], ['a', cid(3), 'plain', 'typed'],
-    ])
-    expect(rig.notices.closes()).toEqual(went({ typed: 3 }))
-    expect(lines(rig)).toEqual([])
-    expect(lines(rig, 'b')).toEqual([W(4)])
-    // With one replace: nothing that was behind the card shown comes up.
-    expect(rig.calls.map(([call, , id]) => [call, id])).toEqual([['close', qid(1)], ['close', qid(2)], ['close', qid(3)]])
-    expect(rig.state.redraws).toEqual([['a']])
-  })
-
-  // A pane's start does not say who wrote it (P4): what closes there is what did before.
-  it('a typed prompt closes no card of a Harness agent', () => {
-    const rig = desk({ host: 'harness' })
-    say(rig, W(1))
-    say(rig, P(2))
-    clear(rig)
-    const { changes } = rig.state
-    rig.notices.typed(by('a'))
-    expect(lines(rig)).toEqual([W(1), P(2)])
-    expect(rig.state.changes).toBe(changes)
-    expect(rig.calls).toEqual([])
-    expect(rig.ends).toEqual([])
-  })
-
-  it('a typed prompt to an agent with no card changes and writes nothing', () => {
-    const rig = desk()
-    say(rig, W(1))
-    clear(rig)
-    const { changes } = rig.state
-    rig.notices.typed(by('b'))
-    expect(lines(rig)).toEqual([W(1)])
-    expect(rig.state.changes).toBe(changes)
-    expect([rig.state.redraws, rig.calls, rig.logs]).toEqual([[], [], []])
-  })
-
-  // As the devices run the two: a session taken up in a pane may have rung outside it before, and the card it rang there is
-  // its caller's by its keys.
-  it('a typed prompt takes its caller\'s restored outside card, and leaves its pane\'s other card to the person\'s prompt', () => {
-    const NOW = 1_800_000_000_000
-    const rig = desk({
-      host: 'harness', clock: NOW,
-      restored: [{ agentId: 'old', keys: ['claude:s1'], id: 'shown:k1', line: W(9), host: 'orca', at: NOW - 60_000 }],
-    })
-    const caller = { agentId: 'a', keys: ['claude:s1'] }
-    const [waiting, other] = [W(1), P(2)].map((line) => say(rig, line).card!.id)
-    rig.notices.typed(caller)
-    expect(rig.ends).toEqual([['old', 'k1', 'waiting', 'typed']])
-    rig.notices.prompted(caller)
-    expect(rig.ends.slice(1)).toEqual([['a', other, 'proceeding', 'prompted']])
-    expect(rig.notices.list(caller).map(({ id }) => id)).toEqual([waiting])
-  })
-
-  // A press that began before it is sent as pinned, and no second one is let in meanwhile.
-  it('a typed prompt leaves a card\'s claim to its release', () => {
-    const rig = desk()
-    const { id } = say(rig, W(1)).card!
-    const release = rig.notices.claim(id)
-    rig.notices.typed(by('a'))
-    expect(lines(rig)).toEqual([])
-    expect(rig.notices.claim(id)).toBeUndefined()
-    release!()
-    expect(rig.notices.claim(id)).toBeTypeOf('function')
-  })
-
   it('ids are unique among pending cards', () => {
     const rig = desk({ uuids: ['3f9a1c2e-0001', '3f9a1c2e-0002', '0b1c2d3e-0003'] })
     expect(say(rig, W(1)).card?.id).toBe('3f9a1c2e')
@@ -1536,7 +1462,6 @@ describe('closed is told once for each card that goes, with why', () => {
     }],
     replaced: [P(1), 'proceeding', {}, (rig) => say(rig, P(2))],
     prompted: [P(1), 'proceeding', {}, (rig) => rig.notices.prompted(by('a'))],
-    typed: [W(1), 'waiting', {}, (rig) => rig.notices.typed(by('a'))],
     spoken: [W(1), 'waiting', {}, (rig) => rig.notices.spoken('a')],
     replied: [W(1), 'waiting', {}, (rig) => { rig.notices.replied(cid(1)) }],
     clarified: [W(1), 'waiting', {}, (rig) => { rig.notices.clarified(cid(1)) }],
@@ -1566,8 +1491,8 @@ describe('closed is told once for each card that goes, with why', () => {
   })
 
   const REASON: Record<NoticeEnd, NoticeReason> = {
-    done: 'done', prompted: 'typed', typed: 'typed', spoken: 'voice', replied: 'voice', clarified: 'clarify', gone: 'gone',
-    detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+    done: 'done', prompted: 'typed', spoken: 'voice', replied: 'voice', clarified: 'clarify', gone: 'gone', detached: 'gone',
+    tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
   }
 
   // Diego, 2026-11-30: every close keeps its reason, in fixed words, so that what took a card can be read from the log.
@@ -1585,8 +1510,7 @@ describe('closed is told once for each card that goes, with why', () => {
 
   it.each(Object.keys(ENDS) as NoticeEnd[])('%s says whether the person answered', (end) => {
     expect(NOTICE_REASON[end]).toBe(REASON[end])
-    expect(noticeAnswered(end)).toBe(
-      end === 'done' || end === 'prompted' || end === 'typed' || end === 'spoken' || end === 'replied')
+    expect(noticeAnswered(end)).toBe(end === 'done' || end === 'prompted' || end === 'spoken' || end === 'replied')
   })
 
   // Built from local time, so a day is the person's day whatever the zone the test runs in.

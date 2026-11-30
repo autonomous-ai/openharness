@@ -11,8 +11,8 @@ const card = (over: Partial<NeedCard> = {}): NeedCard => ({
 })
 
 /** The rules as they ship, and with Clarify on. */
-const OFF: NoticeRules = { clarify: false, typed: false }
-const ON: NoticeRules = { clarify: true, typed: false }
+const OFF: NoticeRules = { clarify: false }
+const ON: NoticeRules = { clarify: true }
 
 function desk(cards: NeedCard[] = [], rules = OFF) {
   const state = {

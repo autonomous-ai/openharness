@@ -100,8 +100,8 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'typed' | 'spoken' | 'replied' | 'clarified' | 'sixth' | 'full' | 'replaced'
-  | 'tapped' | 'gone' | 'detached' | 'cleared' | 'expired'
+export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'replied' | 'clarified' | 'sixth' | 'full' | 'replaced' | 'tapped'
+  | 'gone' | 'detached' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when a dial rings for it now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
@@ -113,8 +113,8 @@ export interface RousedCard { id: string; kind: NoticeKind; present: boolean }
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
-  done: 'done', prompted: 'typed', typed: 'typed', spoken: 'voice', replied: 'voice', clarified: 'clarify', gone: 'gone',
-  detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+  done: 'done', prompted: 'typed', spoken: 'voice', replied: 'voice', clarified: 'clarify', gone: 'gone', detached: 'gone',
+  tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
@@ -311,13 +311,6 @@ export class Notices {
    *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5). */
   prompted(caller: Mine): void {
     this.drop(this.mine(caller).filter(({ kind }) => kind !== 'waiting'), 'prompted')
-  }
-
-  /** The person's own prompt to that agent, typed, as far as that can be told (hosts/observed.ts typedByPerson): its cards
-   *  of every kind go, its waiting ones too, as at words from the dial that reached it (spoken; Diego, 2026-11-30). Never a
-   *  pane's, whose turn's start says nothing of who wrote it (P4). */
-  typed(caller: Mine): void {
-    this.drop(this.mine(caller).filter((card) => this.heardHere(card)), 'typed')
   }
 
   /** The person's words from the dial reached that agent: its cards of every kind go, its waiting ones too. It turns rule

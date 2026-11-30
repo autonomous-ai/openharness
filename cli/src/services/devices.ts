@@ -2220,7 +2220,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     hold: (agentId, id, questions) => inOrder(agentId, () => { void cable.hold(agentId, id, questions) }),
     after: timerIn('notices'),
     // Its wait ends as it goes, answered by an end that says the person answered it (noticeAnswered): its agent closed it,
-    // the dial's words reached that agent, the person's own prompt closed it, or a Harness agent's next turn closed an other
+    // the dial's words reached that agent, or the person's own prompt, or a Harness agent's next turn, closed an other
     // card. A card replaced leaves its wait to the card that took its key (noticeShown).
     closed: (agentId, card, end) => {
       if (end === 'replaced') return
@@ -3941,10 +3941,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // ended session hands its row to another source's live copy of it. Only Claude Code and Codex ring or are nudged.
         const caller = (event.event === 'turn-start' || event.event === 'session-end') && (event.engine === 'claude' || event.engine === 'codex')
           ? callerOf(event.engine, event.sessionId) : undefined
-        // Both asked before the source takes the event: a start ends the rest by which the words are over, and by which it is
-        // told who typed.
+        // Asked before the source takes the event: a start ends the rest by which the words are over.
         const cardOut = observed.cardWordsOut(hooked)
-        const typed = NOTICE_RULES.typed && observed.typedByPerson(hooked)
         const source = observed.ingest(event)
         // The person's prompt to it, by the dial too but never another session's message, or its end: what it rang and the
         // yes it had were before this turn.
@@ -3956,15 +3954,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           if (source === 'clarify') noteNudged(caller, event.engine as NudgeAsk['engine'], 'over')
         }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
-        // card goes, as before; its waiting cards stay until it closes them (rule 5), or go too where it is told that the
-        // person typed it (Diego, 2026-11-30). Not while a card's words are on their way to it: those close that card alone,
-        // and this start may be theirs. Found as its notice found it; only Claude Code and Codex ring.
+        // card goes, as before; its waiting cards stay until it closes them (rule 5). Not while a card's words are on their
+        // way to it: those close that card alone, and this start may be theirs (Diego, 2026-11-30). Found as its notice found
+        // it; only Claude Code and Codex ring.
         if (!cardOut && (source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
-          part.call('notices', () => {
-            if (typed && source === 'person') notices.typed(found)
-            notices.prompted(found)
-          })
+          part.call('notices', () => notices.prompted(found))
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))
