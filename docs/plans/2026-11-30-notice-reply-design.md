@@ -228,7 +228,10 @@ The daemon writes every word but the person's own. The dial sends an id and whic
    `Answered elsewhere.` (a Voice whose card went meanwhile is still sent, as pinned);
 3. the words go to `agentId` by its own route, never to the window's selection (`plain` in `voice.begin`,
    `cableSession.ts:2051`, is false whenever `replyId` is present, well formed or not). A malformed `replyId`, or one
-   beside another purpose, is refused at Done with nothing uploaded, as today's purposes are.
+   beside another purpose, is refused at Done with nothing uploaded, as today's purposes are;
+4. (the final review) the list says which session an agent id is, not which one a terminal holds. A route that types asks
+   that too, after its own last look and before its Enter, and one that cannot say refuses the words and keeps the card:
+   "Routes". Plain voice goes as it did.
 
 ### The text
 
@@ -263,7 +266,9 @@ negative. `<quote>`: `JSON.stringify(line)` of the desk's own line.
   becomes a space after the text is composed (`hosts/text.ts`), so the quote cannot press Enter or end a paste.
 - **Be taken for an engine's own prompt.** #4690's marks and `<cross-session-message ` are read from the prompt's start.
 - **Grow.** At most 120 letters and 239 bytes, beside 20,000 for any route. The line is cut by the desk between letters.
-- **Reach another session.** The pin above; the quote goes only to the session that rang the card.
+- **Reach another session.** The pin above, and what each route that types asks right before it does ("Routes"); the quote
+  goes only to the session that rang the card. Left: the moment between `/clear` and its hook being heard, for a terminal
+  typed into in it, and words Claude Code took and holds behind a turn, which are the person's queue there.
 - **Show what the round dial cannot draw.** The line is `roundDrawable` already: such a letter is `?`, also in the quote.
 
 ### Routes
@@ -271,17 +276,19 @@ negative. `<quote>`: `JSON.stringify(line)` of the desk's own line.
 | Agent | Buttons | Reached when | Busy | Refused, and what the dial says |
 |---|---|---|---|---|
 | Claude Code, plugin's mod polling | `vc` | the mod took the text (`toMod` `taken`) | taken now, run after the turn | `busy`: "… has not taken your last words yet."; no poll in 5 s: typed if it can, else "… is not listening yet. …" |
-| Codex, its own queue | `vc` | `codex queue` said queued | queued | timed out: **unknown**, so "… did not answer." and the card stays |
-| Orca, herdr, cmux, tabs, other apps that type | `vc` | the adapter's `type` said `true` | refused: "… is busy. Say it when it is done." | their own sentences |
-| opencode, the Claude app, the ChatGPT app at rest | `vc` | the source's `send` said ok | the source's own | the source's own |
+| Codex, its own queue | `vc` | `codex queue` said queued | queued | timed out: **unknown**, so "… did not answer." and the card stays; failed, missing, or a home Harness does not trust: "Codex could not take it. Try again." (the app's: "Update ChatGPT, then try again."), and never typed: `/new` sends no hook before the new thread's first turn. No queue: no button |
+| Claude Code whose hooks are heard, typed into by Orca, tabs, kitty, WezTerm, Zellij, Rex, VS Code, Cursor or cmux | `vc` | the adapter's `type` said `true` | refused: "… is busy. Say it when it is done." | their own sentences; another session that started or took a prompt in its process or terminal since it last did: "… did not answer.", asked again after the adapter's last look and before its Enter |
+| Claude Code in herdr, hooked or not | `vc` | herdr took the prompt | refused, the same | herdr's read of the pane right before it (`agent.get`) does not name the session that rang, or names none: "… did not answer." A row with no session, or Codex's: no button |
+| Herdr's and cmux's own rows; Claude Code in Herdr with no mod; Claude Code with no mod that only the scan found | none | | | `Answer in <app>`: nothing there says which conversation the words would reach |
+| opencode, the Claude app, the ChatGPT app at rest, each by its session's own id | `vc` | the source's `send` said ok | the source's own | the source's own |
 | Harness pane | none until Q5 is answered (`PROPOSED P6`) | the core's delivery said `delivered` or `started` | taken back after 20 s: "… is busy. Say it when it is done." | `rejected`: `Not sent. Try again.`; `unknown`: "… did not answer.", the card stays |
 | Claude Code no route reaches (`voiceRefusal`), an app that only holds words (`held`), caps without `v` | none | | | `Answer in <app>` |
 | A caller with no session, a card no list holds (`who`) | none (`PROPOSED P5`) | | | `Answer in the app` |
 | Another computer, cloud | no card exists | | | |
 
-`act` is computed from the source's `capabilities` and `voiceRefusal` for the agent's own entry (`outside(agentId)`), not
-from the ring the dial holds: with a window open on its tab an outside agent is on no ring, and its card still has
-buttons. `voiceRefusal` reads one settings file at most; it is asked when the rows are built, at most once a second.
+`act` is computed from what the source says of its own route for a card (`HostSource.takesCard`) for the agent's own entry,
+read once for all the rows, not from the ring the dial holds: with a window open on its tab an outside agent is on no ring,
+and its card still has buttons. It chooses no sentence and reads no file; a source that does not say takes no card's words.
 
 A Codex timeout may have queued the words. The card stays, and pressing again can send them twice. That is the price of
 never closing on a guess (decision 4); the sentence says it did not answer, not that it failed.
@@ -563,8 +570,8 @@ Reviewed revision: ______  Reviewer: ______
 2. **Concurrency.** One process, one desk; a press claims its card synchronously before the route is awaited, and every
    send re-reads the pin in the tick it calls the route. Ends are idempotent: a card gone is gone.
 3. **Read cost.** Rows are built from the desk's map (20) and the entries held; a `needs` frame is 8 × about 800 B at
-   worst, 7,936 B, and is sent only when it changed but for its ages. `voiceRefusal` reads at most one settings file an
-   agent with a card, at most once a second.
+   worst, 7,936 B, and is sent only when it changed but for its ages. Whether a card has a route is asked at most once a
+   second an agent, over one merge of the list for all the rows, and reads no file.
 4. **Scale.** 10x: 200 cards is past the cap of 20, which holds. The rows a frame cannot hold are said by `total`.
 5. **Compatibility.** The table above. Readers of `NoticeEnd`, `PromptSource`, `nudge` and `notif.replace` are listed in
    the plan's tasks, each with a test.
