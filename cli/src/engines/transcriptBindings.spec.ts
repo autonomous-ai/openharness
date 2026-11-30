@@ -2,6 +2,8 @@ import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { notAFile } from '../testing/notAFile.js'
+import { TRANSCRIPT_REPLACED } from './kit/identityScan.js'
 import { NativeFiles } from './kit/nativeFiles.js'
 import { NativeEvidenceBudget } from './kit/nativeEvidence.js'
 
@@ -139,6 +141,12 @@ it('does not treat an existing unreadable derived transcript as an unwritten loc
     return Reflect.apply(actual.openSync, actual, [at, ...args])
   }) as typeof fs.openSync)
   expect(() => bindings.transcriptEvidence('commandcode', path, undefined, 'derived')).toThrow('could not be read')
+})
+it.skipIf(process.platform === 'win32').each(['other', 'folder'])('a transcript that is not a regular file is held in the words its agent shows: %s', kind => {
+  fs.rmSync(file)
+  if (kind === 'folder') fs.mkdirSync(file)
+  else notAFile(file)
+  expect(() => proof()).toThrow(expect.objectContaining({ code: 'IDENTITY_UNAVAILABLE', message: TRANSCRIPT_REPLACED }))
 })
 it.each(['', '{', record().slice(0, -4), ' '.repeat(128 * 1024) + record(), record(A, { future: 'unknown' })])('holds an incomplete or unknown native header', text => {
   fs.writeFileSync(file, text)

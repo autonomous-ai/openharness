@@ -1,7 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { inChild } from '../../testing/inChild.js'
+import { notAFile } from '../../testing/notAFile.js'
 import { transcriptProject } from '../discoveries.js'
 
 // The former lib/claudeProject.spec.ts, its cases unchanged, against Claude Code's declared rule (`projectFolder` in
@@ -78,6 +80,11 @@ describe('claudeTranscriptCwd', () => {
     const plain = join(root, 'plain'); mkdirSync(plain)
     const notProject = join(plain, 's.jsonl'); writeFileSync(notProject, JSON.stringify({ cwd: project }) + '\n')
     expect(claudeTranscriptCwd(notProject)).toBeNull()
+  })
+  it.skipIf(process.platform === 'win32')('a transcript that is not a regular file names no folder', () => {
+    const path = join(scratch(), '-repo', 's.jsonl'); mkdirSync(dirname(path)); notAFile(path)
+    const run = inChild(`const { transcriptProject } = await src('engines/discoveries.ts'); say({ folder: transcriptProject('claude').cwdOf(args[0]) })`, [path], 8_000)
+    expect(run).toMatchObject({ ended: true, said: { folder: null } })
   })
   it('matches a folder whose name has multi-byte characters even when a chunk boundary splits one', () => {
     const root = scratch()
