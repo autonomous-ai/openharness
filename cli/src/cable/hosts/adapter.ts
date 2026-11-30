@@ -106,8 +106,11 @@ export interface HostAdapter {
    *  pane. The source decides that the prompt is free from the hooks; an app that knows better says `'busy'` or
    *  `'waiting'`, or refuses in a fixed sentence of its own, which the dial shows as it is. Only `true` was sent.
    *  `atPrompt` is the source's check that the agent is still at its prompt in that very pane, for an adapter that waits
-   *  before its words or between them and their Enter: false then, it sends nothing more. */
-  type?(pane: Pane, text: string, engine: string, atPrompt?: () => boolean): Promise<TypeResult>
+   *  before its words or between them and their Enter: false then, it sends nothing more. `session` is the one a card's
+   *  words are for, and none for plain words: an adapter that `pins` types them into that conversation or not at all. */
+  type?(pane: Pane, text: string, engine: string, atPrompt?: () => boolean, session?: string): Promise<TypeResult>
+  /** Its `type` holds a card's words to their session, right up to what submits them. One without it is given none. */
+  pins?: true
   /** Whether `type` can reach the pane now (its app's socket there): asked at each look. One that cannot leaves the words
    *  to the agent's next pane whose app types. */
   canType?(pane: Pane): boolean
