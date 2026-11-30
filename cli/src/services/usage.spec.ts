@@ -181,6 +181,19 @@ describe('the usage service', () => {
     expect(codex).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['failed', 'missing', 'signedOut'] as const)('usage_read: a Codex read that comes in time is kept 3 minutes, whatever it says (%s)', async (reason) => {
+    let now = NOW
+    const codex = vi.fn<UsageDeps['codex']>(async () => ({ ok: false, reason }))
+    const { requests } = usage({ codex, now: () => now })
+    const said = await codexSaid(requests)
+    now += 3 * MINUTE - 1
+    expect(await codexSaid(requests)).toEqual(said)
+    expect(codex).toHaveBeenCalledOnce()
+    now += 1
+    await codexSaid(requests)
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
   it('usage_read: the clock set back keeps no Codex answer longer', async () => {
     let now = NOW
     const codex = vi.fn(async () => CODEX)

@@ -166,6 +166,9 @@ describe('what a read asks, and what it makes of the answer', () => {
     const refused = fakeStart(refusing)
     expect(await read(refused, '/fixture/two')).toEqual(FAILED)
     expect(refused.requests).toHaveLength(1)
+    // Whatever its words: the login is not asked for there.
+    const worded = fakeStart(() => ({ id: 1, error: { code: -32600, message: 'client not authorized: log in' } }))
+    expect(await read(worded, '/fixture/three')).toEqual(FAILED)
   })
 
   it.each<[string, () => Error, CodexRateLimits]>([
@@ -328,6 +331,19 @@ describe('how a read ends', () => {
     expect(second.starts).toEqual([])
     await codex.end()
     expect(await read(second)).toEqual(ANSWER)
+  })
+
+  it('one that ended, its output held open by what it started, is late at 10 s and has failed by 3 minutes', async () => {
+    const codex = fakeStart()
+    const first = outcome(read(codex))
+    codex.exit(0)
+    await advance(10 * SECOND)
+    const settled = outcome(settledOf(first.value))
+    await advance(3 * MINUTE - 10 * SECOND)
+    expect(settled.value).toEqual(FAILED)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(await read(fakeStart(answering()))).toEqual(ANSWER)
+    expect(log).toEqual([])
   })
 
   it('one unanswered at 3 minutes beside an older one that lingers: busy since the older one, and its own start after that', async () => {
@@ -542,6 +558,41 @@ describe('how many readers there are', () => {
     expect(log).toEqual(['[usage] codex read ended · pid 101'])
   })
 
+  it('with 8 left, what a home is told comes first, and where none may start the oldest left one says since when', async () => {
+    const lingering = (): ReturnType<typeof fakeStart> => fakeStart(answering())
+    // Seven left: the oldest at T0, one alone in its home, and one with a second beside it.
+    for (const home of ['1', '2', '3', '4']) await read(lingering(), home)
+    await advance(SECOND)
+    await read(lingering(), 'alone')
+    await read(lingering(), 'two')
+    await advance(SECOND)
+    void read(fakeStart(), 'unanswered')
+    await advance(98 * SECOND)
+    await read(lingering(), 'two')
+    // The eighth is the unanswered one, 60 s after the 3 minutes. Just before it, two more homes start.
+    await advance(141 * SECOND)
+    expect(log).toHaveLength(7)
+    const ended = fakeStart(answering()), asked = fakeStart()
+    await read(ended, 'fresh')
+    await ended.end()
+    const first = outcome(read(asked, 'asked'))
+    await advance(SECOND)
+    expect(log).toHaveLength(8)
+
+    const none = fakeStart(answering())
+    expect(await read(none, 'fresh')).toEqual(ANSWER)
+    const joined = outcome(read(none, 'asked'))
+    asked.say(INITIALIZED)
+    asked.say(ANSWERED)
+    await advance(0)
+    expect([first.value, joined.value]).toEqual([ANSWER, ANSWER])
+    expect(await read(none, 'two')).toEqual(busy(T0 + SECOND))
+    expect(await read(none, 'unanswered')).toEqual(busy(T0 + 2 * SECOND))
+    expect(await read(none, 'alone')).toEqual(busy(T0))
+    expect(await read(none, 'new')).toEqual(busy(T0))
+    expect(none.starts).toEqual([])
+  })
+
   it('two homes are read apart', async () => {
     const unanswered = fakeStart(), codex = fakeStart(answering())
     void read(unanswered)
@@ -642,5 +693,7 @@ describe.skipIf(process.platform === 'win32')('on real processes', () => {
     expect(noted('signals')).toBeNull()
     process.kill(pid, 'SIGKILL')
     await soon(() => expect(log.slice(1)).toEqual([`[usage] codex read ended · pid ${pid}`]))
+    // Killed, it noted no end: its pid may be another process's by the cleanup.
+    rmSync(join(dir, 'pid'))
   })
 })
