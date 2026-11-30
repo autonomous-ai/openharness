@@ -150,7 +150,7 @@ static int audio_capture_read(uint8_t *out,int capacity) {
 }
 static void audio_capture_stop(void) {stops++;}
 static bool audio_stream_begin(const char *id,const char *cmd,const char *lang,int rate) {
-    assert(id&&!strcmp(id,expected_agent)&&!strcmp(cmd,"")&&!strcmp(lang,"en")&&rate==16000);begins++;
+    assert(!strcmp(id?id:"",expected_agent)&&!strcmp(cmd,"")&&!strcmp(lang,"en")&&rate==16000);begins++;
     cancels_at_begin=atomic_load(&cancels);
     if(mode==OVERFLOW)while(!atomic_load(&abort_requested))sched_yield();
     return mode!=BEGIN_FAIL;
@@ -177,11 +177,15 @@ static void wait_idle(void) {
         assert(!pthread_mutex_unlock(&sender_task->lock));assert(!pthread_mutex_unlock(&capture_task->lock));
     }
 }
-static void session(unsigned m,char id[24]) {
+static void prepare(unsigned m,const char *agent_id) {
     assert(!audio_client_active());mode=m;session_number++;
     raw_bytes=reads=sent_bytes=pcm_calls=starts=stops=begins=ends=aborts=0;
     atomic_store(&overruns,0);atomic_store(&start_gate,false);atomic_store(&first_read,false);
-    snprintf(expected_agent,sizeof expected_agent,"offline-agent-%u",session_number);
+    snprintf(expected_agent,sizeof expected_agent,"%s",agent_id);
+}
+static void session(unsigned m,char id[24]) {
+    char agent_id[ID_MAX];snprintf(agent_id,sizeof agent_id,"offline-agent-%u",session_number+1);
+    prepare(m,agent_id);
     assert(audio_client_start_cable(expected_agent,VOICE_CMD_NONE)&&audio_client_active());
     audio_client_copy_upload_id(id,24);
 }
@@ -200,6 +204,51 @@ static void wait_finished(void) {
         assert(!pthread_mutex_unlock(&sender_task->lock));assert(!pthread_mutex_unlock(&capture_task->lock));
         assert(!stuck&&"both workers sleep forever while the session is active");
     }
+}
+static const char *reply(void) {
+    static char out[16];
+    snprintf(out,sizeof out,"unwritten");audio_client_copy_reply(out,sizeof out);return out;
+}
+static void finish(void) {atomic_store(&start_gate,true);wait_finished();}
+static void start_reply(const char *card) {
+    prepare(HEALTHY,"reply-agent");assert(audio_client_start_reply("reply-agent",card)&&audio_client_active());
+}
+enum { CABLE, FORM, SELECTION, CARRY, QUESTION, DRAFT, SEARCH, STARTS };
+static bool start_other(unsigned kind) {
+    prepare(HEALTHY,kind==FORM||kind==DRAFT?"":"other-agent");
+    switch(kind) {
+    case CABLE: return audio_client_start_cable("other-agent",VOICE_CMD_NONE);
+    case FORM: return audio_client_start_form("form",1);
+    case SELECTION: return audio_client_start_selection("other-agent","selection",1);
+    case CARRY: return audio_client_start_carry("other-agent","carry");
+    case QUESTION: return audio_client_start_question("other-agent","token",0);
+    case DRAFT: return audio_client_start_draft("draft",1,false);
+    default: return audio_client_start_search("other-agent","selection",1);
+    }
+}
+// The card a voice turn replies to belongs to that turn alone.
+static void replies(void) {
+    char out[4];
+    assert(start_other(SELECTION));finish();
+    start_reply("0123abcd");
+    audio_client_copy_selection(out,sizeof out,NULL);assert(!out[0]); // a reply is its turn's only purpose
+    assert(!audio_client_start_reply("other-agent","ffffffff")); // refused while this one runs
+    assert(!strcmp(reply(),"0123abcd")&&!*reply()); // handed out once
+    finish();
+    start_reply("0123abcd");audio_client_copy_reply(NULL,0); // no room takes nothing
+    assert(!strcmp(reply(),"0123abcd"));finish();
+    for(unsigned kind=0;kind<STARTS;kind++) {
+        start_reply("0123abcd");finish(); // its card is never read
+        assert(start_other(kind)&&!*reply());finish();
+    }
+    start_reply("0123abcd");finish();start_reply("89abcdef");
+    assert(!strcmp(reply(),"89abcdef"));finish();
+    // An empty agent or card starts nothing, and neither does an id the buffer would cut.
+    assert(!audio_client_start_reply(NULL,"0123abcd")&&!audio_client_start_reply("","0123abcd"));
+    assert(!audio_client_start_reply("reply-agent",NULL)&&!audio_client_start_reply("reply-agent",""));
+    assert(!audio_client_start_reply("reply-agent","0123456789abcdef"));
+    assert(!audio_client_active()&&!*reply());
+    start_reply("0123456789abcde");assert(!strcmp(reply(),"0123456789abcde"));finish();
 }
 int main(void) {
     audio_client_init();assert(storage&&capture_task&&sender_task);
@@ -260,8 +309,9 @@ int main(void) {
         atomic_store(&stalled,false);atomic_store(&start_gate,true);wait_finished();
         assert(ends==1&&cancels_at_begin==before+1&&!strcmp(cancelled,ended));
     }
+    replies();
     vTaskDelete(capture_task);vTaskDelete(sender_task);free(storage);
-    puts("Audio threads: 1000 concurrent offline sessions; exact PCM, pinned targets, explicit stop/abort, start/read/USB/overflow failures, immediate restart and one host abort per discard, before the next voice.begin PASS");
+    puts("Audio threads: 1000 concurrent offline sessions; exact PCM, pinned targets, explicit stop/abort, start/read/USB/overflow failures, immediate restart and one host abort per discard, before the next voice.begin; a reply card handed out once, to its own turn PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-audio-threads-') as d:
