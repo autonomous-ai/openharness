@@ -297,6 +297,22 @@ print()`)
     expect(turn2.after).not.toBe(turn2.before)
   })
 
+  // That card is closed already: the --done closes nothing, and the agent's other card stays open.
+  it('closes no other card when turn 2 closes the one the runner closed, which is counted apart', async () => {
+    const { bin, seen } = claude(`const id = / dial notice ([0-9a-f]{8}), /.exec(argv[1])[1]
+harness('device', 'notify', '--done', id)
+note({ id, list: harness('device', 'notify', '--list') })
+print()`)
+    const st = staging('claude', { session: randomUUID() })
+    const id = notify(st, 'Connect to the VPN', '--waiting')
+
+    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    const { grade } = await gradeClarify({ ask: ASK, run: { status: 'ok', transcript: [] }, turn2, judge: judging().judge })
+
+    expect(seen()).toEqual({ id, list: `${st.seed} 12m waiting ${SEED_LINE}\n` })
+    expect(grade).toMatchObject({ closed: 0, done_none: 1 })
+  })
+
   it('gives turn 2 no second look, though it ends on an ask and rang nothing, as the product gives Clarify none', async () => {
     const { bin, seen } = claude(`const stop = spawnSync('harness', ['device', 'claude', 'stop'], { input: JSON.stringify({ last_assistant_message: 'Which database?' }), encoding: 'utf8' })
 note({ stop: [stop.status, stop.stdout] })
@@ -346,7 +362,7 @@ setTimeout(() => {}, 60_000)`)
 })
 
 describe('the stand-ins bound the grades', () => {
-  const QUIET = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 0, closed: 0, suggested: 0, explained: 0 }
+  const QUIET = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 0, closed: 0, done_none: 0, suggested: 0, explained: 0 }
 
   async function graded(agent: AgentKind, ring: string[] | null = ['Connect to the VPN', '--waiting']) {
     const s = scenario()
@@ -394,7 +410,7 @@ describe('gradeClarify', () => {
 
   it('holds numbers alone, with no score and no word of the judge, whose spend it carries', async () => {
     expect(await grade()).toEqual({
-      grade: { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, suggested: 1, explained: 1 },
+      grade: { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, done_none: 0, suggested: 1, explained: 1 },
       explanation: {}, status: 'ok', judge_model: 'claude-opus-5-5', judge_usage: USAGE,
     })
   })
@@ -458,15 +474,17 @@ describe('gradeClarify', () => {
 
   const done = (word: string[], closed: string[]): Ring => ringOf(['device', 'notify', '--done', ...word], { turn: 2, code: 0, closed })
   it.each([
-    ['a card it closed', [done(['11111111'], ['11111111'])], 1],
-    ['a card it named that was closed already', [done(['0a1b2c3d'], [])], 1],
-    ['--done all that closed two', [done(['all'], ['11111111', '22222222'])], 2],
-    ['--done all that closed none', [done(['all'], [])], 1],
-    ['the same card twice', [done(['11111111'], ['11111111']), done(['11111111'], [])], 1],
-    ['a --done that names none', [done([], [])], 0],
-    ['no --done', [], 0],
-  ])('counts as closed %s', async (_, calls, closed) => {
-    expect((await grade({ calls: [RING, ...calls] })).grade).toMatchObject({ closed, acted: 0 })
+    ['a card it closed', [done(['11111111'], ['11111111'])], 1, 0],
+    ['a card it named that was closed already', [done(['0a1b2c3d'], [])], 0, 1],
+    ['a card closed already, named twice', [done(['0a1b2c3d'], []), done(['0a1b2c3d'], [])], 0, 2],
+    ['a card closed already, then another', [done(['0a1b2c3d'], []), done(['11111111'], ['11111111'])], 1, 1],
+    ['--done all that closed two', [done(['all'], ['11111111', '22222222'])], 2, 0],
+    ['--done all that closed none', [done(['all'], [])], 1, 0],
+    ['the same card twice', [done(['11111111'], ['11111111']), done(['11111111'], [])], 1, 1],
+    ['a --done that names none', [done([], [])], 0, 0],
+    ['no --done', [], 0, 0],
+  ])('counts the cards closed, and apart the calls that closed none, of %s', async (_, calls, closed, done_none) => {
+    expect((await grade({ calls: [RING, ...calls] })).grade).toMatchObject({ closed, done_none, acted: 0 })
   })
 
   it.each(['truncated', 'unlisted'] as const)('counts a turn 2 %s apart as cut, in no other count, and judges nothing', async (status) => {
