@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commandWords, howLong, listed, notRecorded, stillBusy, stillWorking } from './engineLines.js'
+import { commandWords, howLong, listed, notRecorded, stillWorking, working } from './engineLines.js'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -8,28 +8,30 @@ const NOW = Date.UTC(2026, 10, 30)
 const ago = (ms: number) => ({ words: 'plugin add', began: NOW - ms })
 
 describe.each([['codex', 'Codex'], ['claude', 'Claude Code']] as const)('what is said of %s', (engine, name) => {
-  it('says what is still working, and asks for a minute, up to 10 minutes', () => {
-    expect(stillWorking(engine, ago(0), NOW)).toBe(`${name} is still working (plugin add). Try again in a minute.`)
-    expect(stillWorking(engine, ago(10 * MINUTE), NOW)).toBe(`${name} is still working (plugin add). Try again in a minute.`)
+  it.each([
+    { ran: -MINUTE, said: '1 minute' },
+    { ran: 0, said: '1 minute' },
+    { ran: MINUTE, said: '1 minute' },
+    { ran: 3 * MINUTE, said: '3 minutes' },
+    { ran: 10 * MINUTE, said: '10 minutes' },
+  ])('says what is working and how long, and asks for a minute, up to 10 minutes: $ran ms', ({ ran, said }) => {
+    expect(stillWorking(engine, ago(ran), NOW)).toBe(`${name} has been working (plugin add) for ${said}. Try again in a minute.`)
   })
 
-  it('says how long it has been working, and the way out, over 10 minutes', () => {
-    expect(stillWorking(engine, ago(10 * MINUTE + 1), NOW))
-      .toBe(`${name} has been working (plugin add) for 10 minutes. If it does not end, restart this computer.`)
-    expect(stillWorking(engine, ago(3 * HOUR), NOW))
-      .toBe(`${name} has been working (plugin add) for 3 hours. If it does not end, restart this computer.`)
+  it.each([
+    { ran: 10 * MINUTE + 1, said: '10 minutes' },
+    { ran: 3 * HOUR, said: '3 hours' },
+  ])('says what is working and how long, and the way out, over 10 minutes: $ran ms', ({ ran, said }) => {
+    expect(stillWorking(engine, ago(ran), NOW))
+      .toBe(`${name} has been working (plugin add) for ${said}. If it does not end, restart this computer.`)
   })
 
-  it('says it is busy, and asks for a minute, up to 10 minutes', () => {
-    expect(stillBusy(engine, ago(0), NOW)).toBe(`${name} is still working. Try again in a minute.`)
-    expect(stillBusy(engine, ago(10 * MINUTE), NOW)).toBe(`${name} is still working. Try again in a minute.`)
-  })
-
-  it('says how long it has been busy, and the way out, over 10 minutes', () => {
-    expect(stillBusy(engine, ago(10 * MINUTE + 1), NOW))
-      .toBe(`${name} has been busy for 10 minutes. If it does not end, restart this computer.`)
-    expect(stillBusy(engine, ago(3 * HOUR), NOW))
-      .toBe(`${name} has been busy for 3 hours. If it does not end, restart this computer.`)
+  it.each([
+    { ran: -MINUTE, said: '1 minute' },
+    { ran: 3 * MINUTE, said: '3 minutes' },
+    { ran: 3 * HOUR, said: '3 hours' },
+  ])('names what is working and how long, with no advice, as a sentence alone: $ran ms', ({ ran, said }) => {
+    expect(working(engine, ago(ran), NOW)).toBe(`${name} has been working (plugin add) for ${said}.`)
   })
 
   it('says why it was not run', () => {
