@@ -8,6 +8,7 @@
  * own process; elsewhere never the core's.
  */
 import { type ChildProcess, execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
@@ -50,6 +51,9 @@ export interface ClaudeStatus {
   enabled: boolean
   claudeVersion: string | null
 }
+
+/** Whose `openharness` marketplace a home has: Harness's folder, the person's own, or none. */
+export type MarketplaceOwner = 'harness' | 'own' | 'none'
 
 /** Which call failed: a fixed word the devices count, where Claude Code's own line could name a path. */
 export type ClaudeStep = 'unsupported' | 'launcher' | 'list' | 'folder' | 'marketplace' | 'install' | 'enable' | 'disable' | 'uninstall' | 'update'
@@ -379,6 +383,48 @@ export async function claudeDisable(deps: ClaudeDeps): Promise<ClaudeResult> {
   if (!listed.ok) return listed
   if (!listed.entry) return { ok: true }
   return await change(run, ['plugin', 'uninstall', DIAL_PLUGIN_ID, '--scope', 'user'], LOCAL_MS, 'uninstall') ?? { ok: true }
+}
+
+/** [path]'s real path; as it is spelled for one that is gone. */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return path
+  }
+}
+
+/** Claude Code lists a local marketplace's folder as it was added, so [folder] is compared by its real path. */
+async function marketplaceOwner(run: ClaudeRun, folder: string): Promise<{ ok: true; owner: MarketplaceOwner } | ClaudeFailure> {
+  const marketplaces = await jsonList(run, ['plugin', 'marketplace', 'list', '--json'])
+  if (!Array.isArray(marketplaces)) return marketplaces
+  const marketplace = marketplaces.find(({ name }) => name === MARKETPLACE)
+  if (!marketplace) return { ok: true, owner: 'none' }
+  const { source, path } = marketplace
+  return { ok: true, owner: source === 'directory' && typeof path === 'string' && realPath(path) === realPath(folder) ? 'harness' : 'own' }
+}
+
+/** Whose `openharness` marketplace Claude Code has. */
+export async function claudeMarketplace(deps: ClaudeDeps, folder: string): Promise<{ ok: true; owner: MarketplaceOwner } | ClaudeFailure> {
+  const run = await claudeCodeRun(deps)
+  if (!run) return { ok: true, owner: 'none' }
+  return typeof run === 'function' ? marketplaceOwner(run, folder) : run
+}
+
+/** Removes the marketplace only when its source is [folder] and no other plugin of it is listed, in any scope: a remove
+ *  uninstalls every plugin it gave. Harness installs its own for the user alone, so a project's entry of it is another. */
+export async function claudeMarketplaceRemove(deps: ClaudeDeps, folder: string): Promise<{ ok: true; removed: boolean } | ClaudeFailure> {
+  const run = await claudeCodeRun(deps)
+  if (!run) return { ok: true, removed: false }
+  if (typeof run !== 'function') return run
+  const marketplace = await marketplaceOwner(run, folder)
+  if (!marketplace.ok) return marketplace
+  if (marketplace.owner !== 'harness') return { ok: true, removed: false }
+  const plugins = await jsonList(run, ['plugin', 'list', '--json'])
+  if (!Array.isArray(plugins)) return plugins
+  const other = plugins.some(({ id, scope }) => typeof id === 'string' && id.endsWith(`@${MARKETPLACE}`) && !(id === DIAL_PLUGIN_ID && scope === 'user'))
+  if (other) return { ok: true, removed: false }
+  return await change(run, ['plugin', 'marketplace', 'remove', MARKETPLACE], LOCAL_MS, 'marketplace') ?? { ok: true, removed: true }
 }
 
 /*
