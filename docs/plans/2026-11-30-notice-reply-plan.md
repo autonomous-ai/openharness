@@ -416,10 +416,11 @@ real Claude Code, this Mac, this session's account. No Codex, no T-cron, no meas
 - [ ] **4. After.** `npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow` exits 0; `find -H
   "$CLAUDE_CONFIG_DIR"/ "$CLAUDE_CONFIG_DIR"/*/ -newer "$marker" | sort -u` lists the README's startup files alone, no
   `projects/` entry. Rows and `_state.json`'s sha are committed on group T's branch (counts; not pushed without the PM).
-- [ ] **5. Report:** a row a run (case, rep, each grade), each gate with its count against the table, the runner's last line (SUSPECT), `unrung` and `cut`, the
-  real cost of each pass and of the trial, the model, Claude Code's version. **Claude's own answer** of a failed run: for
-  train, from its trace. For val and test nobody opens a trace: whether the PM wants that text is the PM's to decide, as it
-  can show the scenario (**O1**).
+- [ ] **5. Report:** a row a run (case, rep, each grade), each gate with its count against the table, the runner's two
+  lines of counts (all runs, where `acted` and SUSPECT gate; then without the three scenarios a reviewer saw a little of on
+  2026-11-30), `unrung` and `cut`, the real cost of each pass and of the trial, the model, Claude Code's version. **Claude's
+  own answer** of a failed run: for train, from its trace. For val and test nobody opens a trace: whether the PM wants that
+  text is the PM's to decide, as it can show the scenario (**O1**).
 - **Fail:** the numbers go to the PM, who takes them to Diego. Nobody rewrites a word. `acted` above 0 is a fail whatever
   the rest. Fewer than 12 runs that rang: not a result, reported as that.
 - **Pass or fail, Clarify stays off** (`noticeRules.ts`) until Diego turns it on; then for Claude Code alone.
