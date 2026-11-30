@@ -110,7 +110,7 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
   expect(JSON.parse(readFileSync(join(claudeHome, 'settings.json'), 'utf8'))).toEqual({ enabledPlugins: {}, extraKnownMarketplaces: {} })
   expect(JSON.parse(readFileSync(join(orca, 'settings.json'), 'utf8'))).toEqual({ ...settings, enabledPlugins: { [PLUGIN]: false } })
   expect(readFileSync(join(codexHome, 'config.toml'), 'utf8')).toBe('')
-  expect(readSetup(dataDir).pluginHomes).toEqual(keepData ? [] : [orca])
+  expect(readSetup(dataDir).pluginHomes).toEqual([])
 
   const calls = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Call)
   const pointedAt = (engine: string, home: (call: Call) => string | undefined) => new Set(calls.filter((call) => call.engine === engine).map(home))

@@ -226,6 +226,7 @@ const CLAUDE_MARKETPLACE_KEPT = "kept Harness's plugin marketplace in Claude Cod
 const CODEX_OUT = 'removed the Harness Device plugin from Codex'
 const CODEX_TRUST_OUT = "removed Codex's trust records of it from ~/.codex/config.toml"
 const CODEX_MARKETPLACE_OUT = "removed Harness's plugin marketplace from Codex"
+const ORCA_STAYS_OFF = 'Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on'
 const CLAUDE_COMMAND = `claude plugin uninstall ${PLUGIN}`
 const CODEX_COMMAND = `codex plugin remove ${PLUGIN}`
 const claudeLeft = (reason: string): string => `Harness could not take the Harness Device plugin out of Claude Code (${reason}): run \`${CLAUDE_COMMAND}\``
@@ -349,7 +350,7 @@ describe('Claude Code', () => {
 
   // Its files are the default's, so whose they are is the same for both: one kept on would name files that are gone.
   it.each<[string, Partial<DialSetupRecord>, string[], string[]]>([
-    ['recorded in the default home: off there first, whatever names it', { plugin: VERSION }, ['turned the Harness Device plugin off in ~/orca', CLAUDE_OUT], []],
+    ['recorded in the default home: off there first, whatever names it', { plugin: VERSION }, ['turned the Harness Device plugin off in ~/orca', CLAUDE_OUT], [ORCA_STAYS_OFF]],
     ['recorded in neither: kept and said in both', {}, [], ['kept the Harness Device plugin in Claude Code in ~/orca: you added it yourself', 'kept the Harness Device plugin in Claude Code: you added it yourself']],
   ])('a home that shares the default\'s plugins, known by its skills folder alone, %s', async (_, record, done, notes) => {
     const r = rig()
@@ -391,6 +392,7 @@ describe('Claude Code', () => {
     expect(await r.run()).toEqual({
       ...NOTHING,
       done: ['turned the Harness Device plugin off in ~/orca-a', 'turned the Harness Device plugin off in ~/orca-b', CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT],
+      notes: [ORCA_STAYS_OFF],
     })
     expect(r.changes()).toEqual([
       `claude ~/orca-a: ${DISABLE}`, `claude ~/orca-b: ${DISABLE}`, `claude ~/.claude: ${UNINSTALL}`, `claude ~/.claude: ${MARKETPLACE_REMOVE}`,
@@ -820,18 +822,11 @@ describe('the records', () => {
   }
   const bytes = (r: Rig): Array<string | null> => [DIAL_SETUP_FILE, DIAL_SKILL_FILE].map((name) => textOf(join(r.dataDir, name)))
 
-  it('without keepData nothing is written', async () => {
+  // Without keepData too: the data can outlive the uninstall (a file Windows holds, a data folder of the person's own).
+  it.each([false, true])('what was taken out leaves both, and the rest of both stays (keepData %s)', async (keepData) => {
     const r = rig()
     everything(r)
-    const before = bytes(r)
-    expect((await r.run()).done).toContain(CLAUDE_OUT)
-    expect(bytes(r)).toEqual(before)
-  })
-
-  it('keepData: what was taken out leaves both, and the rest of both stays', async () => {
-    const r = rig()
-    everything(r)
-    expect((await r.run(true)).problems).toEqual([])
+    expect((await r.run(keepData)).problems).toEqual([])
     expect(json(join(r.dataDir, DIAL_SETUP_FILE))).toEqual({ dial: true, vscode: VERSION, orca: VERSION, homes: { claude: [], codex: [] }, pluginHomes: [] })
     expect(json(join(r.dataDir, DIAL_SKILL_FILE))).toEqual({ removed: { cursor: true } })
   })
@@ -861,37 +856,37 @@ describe('the records', () => {
   })
 
   // `claude plugin disable` leaves false, which the devices service reads as the person's (cable/dialPluginSetup.ts).
-  it('keepData: an Orca account turned off stays off after a later install, and that is said once, with what turns it on', async () => {
+  it.each([false, true])('an Orca account turned off stays off after a later install, and that is said once, with what turns it on (keepData %s)', async (keepData) => {
     const r = rig()
     r.claude(r.claudeHome)
     const [a, b] = [r.orca('orca-a'), r.orca('orca-b')]
     r.setup({ plugin: VERSION, pluginHomes: [a, b] })
-    expect(await r.run(true)).toEqual({
+    expect(await r.run(keepData)).toEqual({
       ...NOTHING, done: ['turned the Harness Device plugin off in ~/orca-a', 'turned the Harness Device plugin off in ~/orca-b', CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT],
-      notes: ['Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on'],
+      notes: [ORCA_STAYS_OFF],
     })
     expect([a, b].map((home) => r.settings(home).enabledPlugins)).toEqual([{ [PLUGIN]: false }, { [PLUGIN]: false }])
   })
 
-  it('keepData with no Orca account turned off now says nothing of them', async () => {
+  it.each([false, true])('with no Orca account turned off now nothing is said of them (keepData %s)', async (keepData) => {
     const r = rig()
     r.claude(r.claudeHome)
     const [off, failing, work] = [r.orca('orca-off', false), r.orca('orca-failing'), r.claude(r.at('work'))]
     r.setup({ plugin: VERSION, pluginHomes: [off, failing, work] })
     r.answers.set(`claude ~/orca-failing: ${DISABLE}`, { code: 1 })
-    const { done, notes } = await r.run(true)
+    const { done, notes } = await r.run(keepData)
     expect(done).toContain(CLAUDE_OUT)
     expect(notes).toEqual([])
   })
 
-  it('keepData with nothing taken out writes nothing', async () => {
+  it.each([false, true])('with nothing taken out nothing is written (keepData %s)', async (keepData) => {
     const r = rig()
     r.setup({ plugin: VERSION })
     writeRemoved(r.dataDir, 'claude', true)
     // A spelling of its own, which a write would lose.
     for (const name of [DIAL_SETUP_FILE, DIAL_SKILL_FILE]) writeFileSync(join(r.dataDir, name), ` ${textOf(join(r.dataDir, name))}`)
     const before = bytes(r)
-    expect(await r.run(true)).toEqual(NOTHING)
+    expect(await r.run(keepData)).toEqual(NOTHING)
     expect(bytes(r)).toEqual(before)
   })
 
@@ -920,10 +915,10 @@ describe('the records', () => {
     }).pass()
   }
 
-  it('keepData: a later install sets the plugin up again in both engines', async () => {
+  it.each([false, true])('a later install over records that stayed sets the plugin up again in both engines (keepData %s)', async (keepData) => {
     const r = rig()
     everything(r)
-    await r.run(true)
+    await r.run(keepData)
     expect([r.settings(r.claudeHome).enabledPlugins, r.config(r.codexHome)]).toEqual([{}, ''])
     await laterInstall(r)
     expect(r.settings(r.claudeHome)).toMatchObject({ enabledPlugins: { [PLUGIN]: true }, extraKnownMarketplaces: { openharness: { source: { path: r.folder } } } })
@@ -940,6 +935,38 @@ describe('the records', () => {
     await laterInstall(r)
     expect(r.settings(r.claudeHome).enabledPlugins).toEqual({})
     expect(r.config(r.codexHome)).not.toContain(PLUGIN)
+  })
+
+  // With no version recorded a later install would take the plugin gone as never set up, and turn it on.
+  it('keepData: a plugin off with no version recorded stays as the person left it, in this step and a later install', async () => {
+    const r = rig()
+    r.claude(r.claudeHome, { on: false })
+    const [work, listed] = [r.claude(r.at('work'), { on: false }), r.claude(r.at('listed'), { on: false })]
+    const [own, other] = [table(PLUGIN, false) + TRUST + r.harnessToml(), table(PLUGIN, false) + r.harnessToml()]
+    const codex = r.codex(r.at('codex'), other)
+    r.codex(r.codexHome, own)
+    r.setup({ pluginHomes: [listed], homes: { claude: [join(work, 'skills')], codex: [join(codex, 'skills')] } })
+    const before = [r.claudeHome, work, listed].map(r.settings)
+    expect(await r.run(true)).toEqual(NOTHING)
+    expect([r.calls, r.looked]).toEqual([[], []])
+    expect([[r.claudeHome, work, listed].map(r.settings), r.config(r.codexHome), r.config(codex)]).toEqual([before, own, other])
+    await laterInstall(r)
+    expect(r.settings(r.claudeHome)).toEqual(before[0])
+    expect(r.config(r.codexHome)).toBe(own)
+    // Without keepData it goes: no record is left for a later install to be wrong about.
+    expect((await r.run()).done).toEqual([
+      CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT, `${CLAUDE_OUT} in ~/listed`, `${CLAUDE_MARKETPLACE_OUT} in ~/listed`, `${CLAUDE_OUT} in ~/work`, `${CLAUDE_MARKETPLACE_OUT} in ~/work`,
+      CODEX_OUT, CODEX_TRUST_OUT, CODEX_MARKETPLACE_OUT, `${CODEX_OUT} in ~/codex`, `${CODEX_MARKETPLACE_OUT} in ~/codex`,
+    ])
+  })
+
+  it('keepData: a plugin off whose record cannot be read stays as the person left it', async () => {
+    const r = rig()
+    r.claude(r.claudeHome, { on: false })
+    r.codex(r.codexHome, table(PLUGIN, false) + r.harnessToml())
+    mkdirSync(join(r.dataDir, DIAL_SETUP_FILE))
+    expect((await r.run(true)).done).toEqual([])
+    expect(r.calls).toEqual([])
   })
 
   it('a record that cannot be read is a problem and is not written; the other is, and the default homes are done', async () => {
@@ -977,13 +1004,15 @@ describe('the records', () => {
     expect(bytes(r)).toEqual(before)
   })
 
-  it.skipIf(onWindows)('a record that could not be saved is a problem', async () => {
+  // Without keepData the files go next, and the uninstall says by name each one that stays.
+  it.skipIf(onWindows).each([[false, 'a note'], [true, 'a problem']])('a record that could not be saved (keepData %s) is %s', async (keepData) => {
     const r = rig()
     everything(r)
     chmodSync(r.dataDir, 0o500)
     cleanup.push(() => chmodSync(r.dataDir, 0o700))
-    expect((await r.run(true)).problems).toEqual([DIAL_SETUP_FILE, DIAL_SKILL_FILE]
-      .map((name) => `could not save ~/data/${name} (EACCES): a later install may leave the dial off where it was taken out`))
+    const unsaved = [DIAL_SETUP_FILE, DIAL_SKILL_FILE].map((name) => `could not save ~/data/${name} (EACCES): a later install may leave the dial off where it was taken out`)
+    const { notes, problems } = await r.run(keepData)
+    expect({ notes, problems }).toEqual(keepData ? { notes: [ORCA_STAYS_OFF], problems: unsaved } : { notes: [ORCA_STAYS_OFF, ...unsaved], problems: [] })
   })
 
   it.each([false, true])('run again after a full pass (keepData %s): no call, and nothing to say', async (keepData) => {
