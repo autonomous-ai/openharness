@@ -567,7 +567,7 @@ export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult
 
 /** One a second on a connection: each Stop hook opens its own and sends once. */
 export const NUDGE_PER_SECOND = 1
-/** The longest nudge, with a 128-character session id, is under 200 bytes. */
+/** The longest nudge, with a 128-character session id, is 203 bytes. */
 export const NUDGE_MAX_BYTES = 256
 
 /** `crons`: whether Claude Code's Stop said the session has a scheduled prompt. Absent is unknown: Codex, an older plugin. */

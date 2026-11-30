@@ -105,10 +105,10 @@ of it PowerShell starting and Node loading the CLI. It comes back with a faster 
 It tells the devices nothing, and the turn ends as it would without Harness, for a headless run (`claude -p`,
 `codex exec`, Codex run as another agent's MCP tool), a session in Harness's data folder (Harness's own one-shots), or
 an engine whose dial skill is not on.
-Every other turn end is reported to the devices on this computer: the engine, the session's id, and whether the answer
-asks. The answer asks when its last 400 characters hold a question mark (`?` or `？`) and the stop does not already
-continue one. Once a session has reported, the devices wait for its report, at most 6 s, before the dial hears its
-turn is done. A session's first stop does not wait.
+Every other turn end is reported to the devices on this computer: the engine, the session's id, whether the answer
+asks and, for Claude Code, whether it has a scheduled prompt. The answer asks when its last 400 characters hold a
+question mark (`?` or `？`) and the stop does not already continue one. Once a session has reported, the devices wait for
+its report, at most 6 s, before the dial hears its turn is done. A session's first stop does not wait.
 
 The devices say yes only when all four hold:
 
@@ -150,6 +150,7 @@ What the person sees: one more round of the agent, and in Claude Code a "Stop ho
   The rest stays in the hook. The mod sends only the session's id.
 - It adds no other text to a session than that one line and, on a yes at a turn's end, that reason.
 - It never logs, keeps or sends the answer: the hook reads its last characters and tells the devices one bit.
+- Nor a scheduled prompt's text: a second bit says whether Claude Code has one.
 
 ## Install and remove
 
