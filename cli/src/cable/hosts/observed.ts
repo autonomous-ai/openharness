@@ -760,14 +760,19 @@ export class ObservedSource implements HostSource {
       if (typed === 'waiting') return waiting()
       // `false`, or an answer outside the type, says nothing: a refusal, or a reason not to send, is read only off an
       // object that holds one, and a reason only when it is a word of the list, so fixed words alone reach the log.
-      if (!typed || typeof typed !== 'object') return noAnswer()
+      const saysNothing = (): SendResult => {
+        // Nor whether it was before the write: an adapter says `false` after a write that failed, too.
+        lost()
+        return noAnswer()
+      }
+      if (!typed || typeof typed !== 'object') return saysNothing()
       if ('notSent' in typed) {
-        if (!isTabsReason(typed.notSent)) return noAnswer()
+        if (!isTabsReason(typed.notSent)) return saysNothing()
         if (MAYBE_TYPED.includes(typed.notSent)) lost()
         actions.count({ notSent: typer.adapter, reason: typed.notSent })
         return { ok: false, reason: `${name} did not answer.` }
       }
-      if (typeof typed.refused !== 'string') return noAnswer()
+      if (typeof typed.refused !== 'string') return saysNothing()
       actions.count({ refused: typer.adapter })
       return { ok: false, reason: typed.refused }
     }
