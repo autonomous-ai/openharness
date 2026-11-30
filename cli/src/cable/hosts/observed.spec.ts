@@ -8844,7 +8844,8 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(calls).toHaveLength(1)
   })
 
-  // Read by the adapter after its own last look, right before what submits them.
+  // Read by the adapter after its own last look, right before what submits them. It answers busy for that as for a turn that
+  // began there (Orca's, cmux's): who is told to say them when the agent is done would say them for nothing.
   it.each(REPLACED)('are no longer at their prompt once another session %s; plain ones still are', async (_what, other, event) => {
     for (const [what, after] of [['card', false], ['clarify', false], ['plain', true]] as const) {
       const seen: unknown[] = []
@@ -8855,9 +8856,18 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
         return 'busy'
       } })
       const { src, ev, agent } = rung(adapter)
-      expect(await src.send(agent(), 'yes', what)).toMatchObject({ ok: false })
+      expect(await src.send(agent(), 'yes', what)).toEqual(after ? { ok: false, reason: 'proj is busy. Say it when it is done.' } : SILENT)
       expect(seen, what).toEqual([true, after])
     }
+  })
+
+  it.each(CARDS)('keep the busy of a turn that began there meanwhile (%s)', async (what) => {
+    const { adapter } = typing({ pins: true, type: async () => {
+      src.ingest(ev('turn-start', at(HANDLE)))
+      return 'busy'
+    } })
+    const { src, ev, agent } = rung(adapter)
+    expect(await src.send(agent(), 'yes', what)).toEqual({ ok: false, reason: 'proj is busy. Say it when it is done.' })
   })
 
   // The poll it holds is of the session before, up to 25 s, and what is handed to it is submitted in the one that is there.
