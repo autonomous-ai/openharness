@@ -8777,8 +8777,9 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
   // Its hooks may not be installed, or it started before they were: nothing would say that it was cleared.
   it('are not for a session the scan found, until its first hook', async () => {
     const { calls, adapter } = typing({ pins: true, paneOf: () => ({ adapter: 'term', id: HANDLE }) })
-    const { src, open, owners, externals, ev, agent } = rung(adapter, [])
+    const { src, open, owners, externals, working, ev, agent } = rung(adapter, [])
     open.set('s1', 'terminal')
+    working.set('s1', false)
     owners.set('s1', { pid: 100, engine: 'claude' })
     externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
     await src.scanOpen()

@@ -420,6 +420,9 @@ interface Entry {
   queued?: boolean
   /** A session-start was heard and no turn-start since: where cursor-agent's idle is read (idleKnown). Never the scan's. */
   startedAtPrompt?: true
+  /** When its latest start was heard, a session's or a turn's, in the order of all of the source's (replaced). None heard
+   *  yet is before every one. */
+  begun: number
 }
 
 /** When the dial's words reached a session, and what they are. */
@@ -481,6 +484,8 @@ export class ObservedSource implements HostSource {
   private acted = 0
   /** The dial's words on their way, by agent id, listed or not; the agent sent to longest ago first. */
   private readonly onTheirWay = new Map<string, WordsOut>()
+  /** The starts heard, every session's and every turn's. */
+  private begins = 0
 
   constructor(private readonly deps: ObservedDeps) {}
 
@@ -533,7 +538,8 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     if (!e || !actions || !this.live(e)) return false
-    return e.agent.engine === 'codex' ? this.queueHome(e, actions) !== undefined : this.routed(e, actions)
+    if (e.agent.engine === 'codex') return this.queueHome(e, actions) !== undefined
+    return this.modReady(e, actions) || this.cardTyper(e) !== undefined
   }
 
   /**
@@ -587,6 +593,26 @@ export class ObservedSource implements HostSource {
   /** The first of its panes whose adapter can do it. */
   private first(e: Entry, can: (adapter: HostAdapter, pane: Pane) => boolean): Located | undefined {
     return e.panes.find(({ adapter, pane }) => can(adapter, pane))
+  }
+
+  /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and the
+   *  session is Claude Code's with a hook heard. No terminal says which conversation it holds: the hooks do, and for one the
+   *  scan found nothing tells that it has any. */
+  private cardTyper(e: Entry): Located | undefined {
+    const typer = this.first(e, words)
+    return typer?.adapter.pins && e.agent.engine === 'claude' && e.caller !== undefined ? typer : undefined
+  }
+
+  /** Whether another session started or took a prompt in its process, or in [pane], since it last did: its own conversation
+   *  is over there (`/clear`, `/resume`), though its session-end was lost or is still to come. An ended one counts until it is
+   *  dropped. Any other hook of its own is no word of where it is: one of the turn before can come late. */
+  private replaced(e: Entry, pane?: Pane): boolean {
+    for (const other of this.entries.values()) {
+      if (other === e || other.begun <= e.begun) continue
+      if (other.caller === (e.caller ?? e.pid)) return true
+      if (pane && other.panes.some(({ pane: { adapter, id } }) => adapter === pane.adapter && id === pane.id)) return true
+    }
+    return false
   }
 
   /**
@@ -728,6 +754,9 @@ export class ObservedSource implements HostSource {
    * `Codex could not take it. Try again.`; "did not answer" names nothing a person can do
    * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
+   *
+   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue alone, which
+   * names the thread, and to Claude Code by its mod, or typed where cardTyper says.
    * [lost] is told of a refusal whose words may have reached it.
    */
   private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void): Promise<SendResult> {
@@ -746,7 +775,7 @@ export class ObservedSource implements HostSource {
     const busy = (): SendResult => refuse('busy', `${name} is busy. Say it when it is done.`)
     const notQueued = (): SendResult =>
       refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
-    const typer = this.first(e, words)
+    const typer = what === 'plain' ? this.first(e, words) : this.cardTyper(e)
     const home = this.queueHome(e, actions)
     if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
@@ -775,6 +804,8 @@ export class ObservedSource implements HostSource {
     // turn (its SessionStart), so a terminal may hold another conversation than the one that rang.
     if (what !== 'plain' && e.agent.engine === 'codex') return notQueued()
     if (this.modReady(e, actions)) {
+      // A poll is held up to 25 s, and what it is given is submitted in the conversation its process is in by then.
+      if (what !== 'plain' && this.replaced(e)) return noAnswer()
       const delivery = await actions.toMod(e.agent.sessionId!, text)
       if (delivery === 'taken') {
         this.dialPrompt(e, what)
@@ -794,6 +825,9 @@ export class ObservedSource implements HostSource {
       const still = this.first(e, words)
       return this.live(e) && still?.pane.adapter === typer.pane.adapter && still.pane.id === typer.pane.id
         && still.pane.proof?.pid === typer.pane.proof?.pid && still.pane.proof?.start === typer.pane.proof?.start
+        // A card's words are for the session that rang: its entry is that one's for good, so only another that began there
+        // since says it left.
+        && (what === 'plain' || !this.replaced(e, typer.pane))
     }
     if (!there()) return noAnswer()
     // A prompt open in the terminal takes what is typed as its answer: Enter there would allow what the dial only shows,
@@ -807,7 +841,7 @@ export class ObservedSource implements HostSource {
     const atPrompt = (): boolean => there() && e.agent.state !== 'needs-you' && e.agent.state !== 'working' && this.idleKnown(e)
     // Recorded first: `orca terminal send` returns once the prompt is submitted, and its turn's hook can be heard before.
     const record = this.dialPrompt(e, what)
-    const typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt)
+    const typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt, ...(what === 'plain' ? [] : [e.agent.sessionId]))
     // Only `true` was sent: a refusal is an object, and truthy.
     if (typed !== true) {
       this.forgetDialPrompt(e, record)
@@ -1678,6 +1712,7 @@ export class ObservedSource implements HostSource {
     let source: PromptSource | undefined
     switch (e.event) {
       case 'session-start':
+        entry.begun = ++this.begins
         // Where cursor-agent's idle is read until a turn starts (idleKnown); a turn already under way stays busy by its
         // state.
         entry.startedAtPrompt = true
@@ -1686,6 +1721,7 @@ export class ObservedSource implements HostSource {
         // A start must not undo a state a faster event already set.
         break
       case 'turn-start':
+        entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
         this.dropStop(entry)
         entry.queued = a.state === 'working' || a.state === 'needs-you'
@@ -2035,6 +2071,7 @@ export class ObservedSource implements HostSource {
       pid: init.pid,
       hints: {},
       panes: [],
+      begun: 0,
       dialPrompts: [],
       subagents: 0,
       secondLook: {},
