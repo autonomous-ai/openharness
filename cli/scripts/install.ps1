@@ -514,7 +514,8 @@ function Add-HarnessPath {
 function Register-HarnessService {
   # The task that starts Harness at sign-in and keeps it running (harness service install, sub-project B3). A
   # computer whose policy forbids user tasks still has a working Harness, so a failure here is a sentence and
-  # not a failed install.
+  # not a failed install. It answers 'up' when the daemon works, 'did-not-start' when the task could not bring it up,
+  # and nothing when it cannot tell.
   param([string]$Command)
   $exit = 1
   $why = ''
@@ -527,6 +528,8 @@ function Register-HarnessService {
   # registered (the Windows install job, B5.12). harness service install has said what happened and what to run; this
   # adds nothing to it (re-review N1).
   if ($exit -eq 5 -and -not $why) { return }
+  # 6: no daemon works (SERVICE_STARTED_NOT_UP), and it has said why.
+  if ($exit -eq 6) { return 'did-not-start' }
   if ($exit -ne 0) {
     if (-not $why) { $why = "harness service install exited $exit" }
     Write-Host "  Harness could not set itself to start when you sign in ($why)."
@@ -534,6 +537,7 @@ function Register-HarnessService {
     return
   }
   try { & $Command status | ForEach-Object { Write-Host "  $_" } } catch { }
+  return 'up'
 }
 
 function Test-HarnessReady {
@@ -654,6 +658,7 @@ function Restart-HarnessDaemon {
   # them. It also restarts when only the terminal host moved: a daemon holds on to the host it started with, so a new
   # host is used only after a restart. Nothing happens when neither version changed, on a first install, or when no
   # daemon runs. An explicit install installs: pty-rejected.json is the updater's back-off and is not read here.
+  # It answers whether it moved the daemon, or 'did-not-start' when the new build did not start.
   param([string]$Command, [string]$Before, [string]$After, [string]$PtyBefore, [string]$PtyAfter)
   $cliMoved = $Before -and $Before -ne $After
   $ptyMoved = $PtyBefore -and $PtyBefore -ne $PtyAfter
@@ -685,6 +690,7 @@ function Restart-HarnessDaemon {
   if ($start.ExitCode -ne 0) {
     if ($cliMoved) { Write-Host "  Harness did not start again on version ${After}. Run 'harness start'." }
     else { Write-Host "  Harness did not start again on terminal host ${PtyAfter}. Run 'harness start'." }
+    return 'did-not-start'
   }
   return $true
 }
@@ -715,6 +721,30 @@ function Get-HarnessUnreadableFile {
     Start-Sleep -Milliseconds $WaitMs
     $paths = @($refused | ForEach-Object { $_.path })
   }
+}
+
+function Complete-HarnessInstall {
+  # The end of an install whose steps all ran: what Restart-HarnessDaemon and Register-HarnessService answered decides
+  # what it says and its exit code. The word is on the left of each -eq: $true -eq 'did-not-start' is true, and a
+  # restart that worked answers $true. In -Desktop mode the app starts the daemon itself and shows its state.
+  param([string]$Version, [string]$Root, $Restart, $Service, [switch]$Desktop, [switch]$NoService, [string]$Command)
+  if ('did-not-start' -eq $Restart -and 'up' -eq $Service) {
+    Write-Host "  Harness is running now: 'harness service install' started it."
+  } elseif ('did-not-start' -eq $Restart -or 'did-not-start' -eq $Service) {
+    # Never in the words of a step that failed: Desktop and Harness Device read those as an install that did not happen.
+    Write-Host ''
+    Write-Host "Harness $Version is installed, but it did not start." -ForegroundColor Red
+    Write-Host "  Its log: $Root\cli\data\harness.log"
+    if (-not $Desktop) {
+      Write-Host "  Fix what it says above, then run 'harness start'."
+      return 1
+    }
+    Write-HarnessDone -Version $Version -Desktop
+    return 0
+  }
+  Write-HarnessDone -Version $Version -Desktop:$Desktop -NoService:$NoService -Command $Command
+  Write-HarnessGitNote
+  return 0
 }
 
 function Install-Harness {
@@ -758,11 +788,12 @@ function Install-Harness {
     $said = [string](@(& $command version) | Select-Object -First 1)
     if ($LASTEXITCODE -ne 0 -or $said.Trim() -ne $version) { throw "harness version answered '$said' (exit code $LASTEXITCODE), not $version." }
     $step = 'Moving the running Harness to the new build'
-    # $null: Install-Harness returns a single integer (the guard takes the last value).
-    $null = Restart-HarnessDaemon -Command $command -Before $before -After $version -PtyBefore $ptyBefore -PtyAfter $ptyAfter
+    # Both answers are kept, not written: Install-Harness returns a single integer (the guard takes the last value).
+    $restart = Restart-HarnessDaemon -Command $command -Before $before -After $version -PtyBefore $ptyBefore -PtyAfter $ptyAfter
+    $service = ''
     if (-not $Desktop -and -not $NoService) {
       $step = 'Starting Harness when you sign in'
-      Register-HarnessService -Command $command
+      $service = Register-HarnessService -Command $command
     }
   } catch {
     Write-Host ''
@@ -771,9 +802,7 @@ function Install-Harness {
     Write-Host "  Nothing outside $root and your PATH was changed. Run the installer again, or send this message to Harness support."
     return 1
   }
-  Write-HarnessDone -Version $version -Desktop:$Desktop -NoService:$NoService -Command $command
-  Write-HarnessGitNote
-  return 0
+  return Complete-HarnessInstall -Version $version -Root $root -Restart $restart -Service $service -Desktop:$Desktop -NoService:$NoService -Command $command
 }
 
 function ConvertTo-HarnessVersionKey([string]$Version) {
