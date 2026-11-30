@@ -194,7 +194,7 @@ recording in which nothing was heard, until the page turns.
 
 One tap sends (Diego: no Undo). `clarify {id, requestId}`; the button reads `Sending`. `clarify.result` ok: the row is
 gone with the `needs` sent before it, and the dial goes to the next page, else back to the view it came from. Not ok: the
-page stays with the daemon's line under the buttons. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
+page stays with the daemon's line in the machine and age row. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
 `No answer. Check your computer.` on that line, both buttons on again; a press while the first still holds its claim is
 answered `Still sending.` A Voice keeps today's 65 s, which ends only the wait: the card still goes if the words reached.
 
