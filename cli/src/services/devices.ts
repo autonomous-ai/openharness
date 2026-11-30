@@ -2324,9 +2324,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     part.call('notices', () => { closed = notices.done(noticeCaller({ text: '', ...who }), id) })
     return closed
   }
-  /** Another question of that agent closed: its notice, covered or held back by it, is asked again, and its rows are back. */
+  /** Another question of that agent closed: its notice, covered or held back by it, is asked again, and its rows are back.
+   *  Each card that first rings by it is a wait on the person from now, as a roused one is. */
   const reaskNotice = (agentId: string): void => {
-    part.call('notices', () => notices.reask(agentId))
+    part.call('notices', () => {
+      const rung = notices.reask(agentId)
+      count((usage) => {
+        for (const card of rung) if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId)
+      })
+    })
     needsChanged()
   }
 

@@ -160,6 +160,8 @@ interface Pending {
   needQuiet?: true
   /** The monotonic time it became new there (NeedCard). */
   newAt?: number
+  /** Its ring was counted, as it was shown or since: one that is not takes its part of the hour as it first rings (reask). */
+  rang?: true
   /** Rung as Clarify asked: it takes no part of the hour, shown or roused. */
   excused?: true
 }
@@ -268,6 +270,7 @@ export class Notices {
       agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind: noticeKind(line), host: caller.host, who: caller.who,
       keys: caller.keys, at: this.deps.clock(), ...(reaches && present && { quiet: true as const }), ...(!reaches && { silent: true as const }),
       ...(present && { needQuiet: true as const }), ...(excused && { excused: true as const }),
+      ...(rang && { rang: true as const }),
     }
     this.renew(card)
     this.change(() => {
@@ -388,10 +391,20 @@ export class Notices {
   /** Another question of that agent closed, which took the card's place on the dial or held it back: the card shown is
    *  asked, under its id, when it never was, unless one is still open. Nothing for an agent with none. One asked
    *  already, a restored, quiet or silent one, comes back held, by a drawer replace, as no question frame carries it. Each
-   *  card held back and not new yet is new now. */
-  reask(agentId: string): void {
-    for (const card of this.of(agentId)) if (card.newAt === undefined) this.renew(card)
+   *  card held back and not new yet is new now; one that has not rung, only for a dial that says `needs`, and while the
+   *  hour has one left for it. Those that first ring by it, oldest first. */
+  reask(agentId: string): Array<{ id: string; kind: NoticeKind }> {
+    const rung: Pending[] = []
+    for (const card of this.of(agentId)) {
+      if (card.newAt !== undefined || !this.renews(card)) continue
+      if (!card.rang) {
+        if (!this.deps.needs() || !this.takeHour(card)) continue
+        rung.push(card)
+      }
+      this.renew(card)
+    }
     if (this.send(agentId)) this.deps.redraw([agentId])
+    return rung.map(({ id, kind }) => ({ id: cardId(id), kind }))
   }
 
   /** A dial attached: each agent's card shown is sent again, under its id, asked when it never was, else held. No
@@ -536,10 +549,15 @@ export class Notices {
     return [...this.cards.values()].filter((card) => card.agentId === agentId)
   }
 
-  /** That card is new from now, unless it is quiet, rang before a restart, or is behind another question of its agent,
-   *  whose close makes it so (reask). */
+  /** Whether that card may be new: not one that is quiet, rang before a restart, or is behind another question of its
+   *  agent, whose close makes it so (reask). */
+  private renews(card: Pending): boolean {
+    return !card.needQuiet && !card.restored && !this.deps.held(card.agentId)
+  }
+
+  /** That card is new from now, if it may be. */
   private renew(card: Pending): void {
-    if (!card.needQuiet && !card.restored && !this.deps.held(card.agentId)) card.newAt = this.deps.now()
+    if (this.renews(card)) card.newAt = this.deps.now()
   }
 
   /** Whether that agent's notice is excused: once, as it is its next. */
@@ -549,9 +567,12 @@ export class Notices {
     return at !== undefined && this.deps.now() - at < NOTICE_EXCUSE_MS
   }
 
-  /** Whether that quiet card may ring now: one of the hour's twenty, which an excused one takes no part of. */
+  /** Whether that card, whose ring is not counted yet, may ring now: one of the hour's twenty, which an excused one takes
+   *  no part of. */
   private takeHour(card: Pending): boolean {
-    return card.excused === true || this.limits.takeHour()
+    if (!card.excused && !this.limits.takeHour()) return false
+    card.rang = true
+    return true
   }
 
   /** Whether an answered send tells that the words reached that card's agent: never a Harness pane's, whose send answers
