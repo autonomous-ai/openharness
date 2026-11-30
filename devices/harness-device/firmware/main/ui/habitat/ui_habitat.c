@@ -790,14 +790,14 @@ static bool needs_resume(void)
     else needs_back();
     return true;
 }
-// Its words reached that agent: the next row's page, else the agent's face, else where the screen came from. The list
-// without the card comes first; where it was lost, its page does not show again as if nothing had been sent.
+// Its words reached that agent: the next Needs you row's page, else the agent's face, else where the screen came from. The
+// list without the card comes first; where it was lost, its page does not show again as if nothing had been sent.
 static bool needs_reached(const char *agent)
 {
     const ht_need_t *page = ht_needs_page(&needs);
     int i = find(agent);
     if (!s.needs_under) return false;
-    if (page && !strcmp(page->id, s.voice_need) && !ht_needs_turn(&needs, 1) && !ht_needs_turn(&needs, -1)) page = NULL;
+    if (page && (!strcmp(page->id, s.voice_need) || ht_need_proceeds(page)) && !ht_needs_next(&needs)) page = NULL;
     if (page) needs_return();
     else if (i >= 0) { s.active = i; view(AGENT); }
     else needs_back();
@@ -823,7 +823,7 @@ static void needs_clarified(const char *id)
     const ht_need_t *page = ht_needs_page(&needs);
     if (!page || strcmp(page->id, id)) return;
     if (s.view != NEEDS) ht_needs_aside(&needs);
-    else if (ht_needs_turn(&needs, 1) || ht_needs_turn(&needs, -1)) needs_return();
+    else if (ht_needs_next(&needs)) needs_return();
     else needs_back();
 }
 // The message's end, its own or the person's. False: it came over no page.

@@ -824,7 +824,7 @@ void ht_needs_forget(ht_needs_t *);
 `replace` keeps a row's state by its id; a new row is `AHEAD` with `take`, else `BEHIND`; an `AHEAD` row that lost `take` is
 `BEHIND`; an opened or set-aside one is never `AHEAD` again; a page whose row went moves to the next `OPENED` or `AHEAD`
 row, else to the nearest before, else none is open and the screen closes; one whose Voice or Clarify is on its way moves to
-the next row whatever it is, else to the nearest before.
+the next Needs you row, also one set aside and never a proceeding one, else to the nearest before.
 
 - [ ] **Step 1: Write `test_needs.c`:** each transition; each of the twelve guards alone; 1,999 and 2,000 ms, across `ms()`'s
   wrap; 699 and 700 ms, and a contact that began before; two `AHEAD`, the oldest first; `take` taken away while ahead; the

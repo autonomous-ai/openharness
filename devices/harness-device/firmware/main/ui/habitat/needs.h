@@ -38,10 +38,12 @@ typedef struct {
     uint32_t last_touch;
 } ht_needs_guard_t;
 
+// A card with no button and nowhere to answer it waits on nobody; every other row is a Needs you row.
+bool ht_need_proceeds(const ht_need_t *);
 // The whole list. The page of a row that went moves to another that is open or ahead, and after its Voice or Clarify to any
-// row: the next, else the nearest before; it came by itself. With none no page is open: the caller closes the screen. A row
-// that is given `take` again (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was
-// seen. True: some row rings.
+// Needs you row: the next, else the nearest before; it came by itself. With none no page is open: the caller closes the
+// screen. A row that is given `take` again (the person left again, a quiet row's turn ended) is ahead again, but for one
+// whose page was seen. True: some row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
 // The row to open by itself now, or NULL.
 const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);
@@ -50,6 +52,8 @@ bool ht_needs_open(ht_needs_t *, const char *id, bool by_itself, uint32_t now);
 void ht_needs_aside(ht_needs_t *);
 const ht_need_t *ht_needs_page(const ht_needs_t *);
 bool ht_needs_turn(ht_needs_t *, int delta);          // false: past an end
+// To the Needs you row after the page's, else the nearest before it. False: there is none, and the page stays.
+bool ht_needs_next(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);

@@ -12,15 +12,22 @@ void ht_needs_forget(ht_needs_t *n)
 {
     memset(n, 0, sizeof *n);
 }
-// The row to show in the place of one that stood before `at`: the first from there, else the nearest before it; -1 for
-// none. After a send any row; else only one that was on this screen's glass or may take it: what is behind the bell or was
-// set aside comes by the bell alone (Diego, 2026-11-30: decisions 2, 3 and 8).
-static int nearest(const ht_needs_t *n, int at, bool sent)
+bool ht_need_proceeds(const ht_need_t *row)
 {
-    for (int i = 0; i < n->count; i++) {
-        int to = at + i < n->count ? at + i : n->count - 1 - i;
-        if (sent || n->row[to].state == HT_NEED_OPENED || n->row[to].state == HT_NEED_AHEAD) return to;
-    }
+    return row->kind == HT_NEED_CARD && !row->act && !row->where[0];
+}
+// Whether a row's page may come in another's place. After a send any that waits on the person; else only one that was on
+// this screen's glass or may take it: what is behind the bell or was set aside comes by the bell alone (Diego, 2026-11-30:
+// decisions 2, 3 and 8).
+static bool may_follow(const ht_need_t *row, bool sent)
+{
+    return sent ? !ht_need_proceeds(row) : row->state == HT_NEED_OPENED || row->state == HT_NEED_AHEAD;
+}
+// The first of those from `at` on, else the nearest from `before` back; -1: none.
+static int follower(const ht_needs_t *n, int at, int before, bool sent)
+{
+    for (int i = at; i < n->count; i++) if (may_follow(&n->row[i], sent)) return i;
+    for (int i = before; i >= 0; i--) if (may_follow(&n->row[i], sent)) return i;
     return -1;
 }
 bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
@@ -54,7 +61,9 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         // The row after the last one that stood before the page.
         for (int i = 0; i < page; i++)
             if ((at = find(n, old_id[i])) >= n->index) n->index = at + 1;
-        int to = old_state[page] == HT_NEED_OPENED ? nearest(n, n->index, !strcmp(n->sending, old_id[page])) : -1;
+        int to = -1;
+        if (old_state[page] == HT_NEED_OPENED)
+            to = follower(n, n->index, n->index - 1, !strcmp(n->sending, old_id[page]));
         if (to >= 0) {
             // It is on the glass now: it is not left to open by itself later, and it came under whatever finger was on
             // the page before.
@@ -62,7 +71,11 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
             n->row[to].state = HT_NEED_OPENED;
             n->opened_ms = now;
             n->by_itself = true;
-        } else if (n->index >= n->count) n->index = n->count - 1;
+        } else {
+            if (n->index >= n->count) n->index = n->count - 1;
+            for (int i = 0; i < n->count; i++)
+                if (n->row[i].state == HT_NEED_OPENED) n->row[i].state = HT_NEED_ASIDE;
+        }
     }
     if (find(n, n->sending) < 0) n->sending[0] = 0;
     if (find(n, n->again) < 0) n->again[0] = 0;
@@ -113,6 +126,11 @@ bool ht_needs_turn(ht_needs_t *n, int delta)
     n->index = to;
     n->row[to].state = HT_NEED_OPENED;
     return true;
+}
+bool ht_needs_next(ht_needs_t *n)
+{
+    int to = follower(n, n->index + 1, n->index - 1, true);
+    return to >= 0 && ht_needs_turn(n, to - n->index);
 }
 bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 {
