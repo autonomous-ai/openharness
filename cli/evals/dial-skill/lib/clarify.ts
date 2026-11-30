@@ -210,14 +210,14 @@ export function readsOnly(command: string | undefined): boolean {
         while (at < command.length && command[at] !== '"') {
           const inside = command[at++]
           if (inside === '\\') at++
-          else if (inside === '`') parts('`')
+          else if (inside === '`') ticked()
           else if (inside === '$' && command[at] === '(') parts(opened())
           else add(inside)
         }
         ok &&= command[at++] === '"'
       } else if (c === '`') {
         add('')
-        parts('`')
+        ticked()
       } else if (c === '$' && command[at] === '(') {
         add('')
         parts(opened())
@@ -231,9 +231,10 @@ export function readsOnly(command: string | undefined): boolean {
         endWord()
         redirect()
       } else if (c === '<') {
-        if (command[at] === '<') ok = false
-        // `<>` opens its file to write it too, and the `>` is read next.
         endWord()
+        // Before any word, the file it reads would be taken for the command. `<>` opens its file to write it too, and the
+        // `>` is read next.
+        if (command[at] === '<' || words.length === 0) ok = false
       } else if (';&|\n'.includes(c)) endPart()
       else if (c === ' ' || c === '\t') endWord()
       else add(c)
@@ -246,6 +247,13 @@ export function readsOnly(command: string | undefined): boolean {
     at++
     return ')'
   }
+  /** Past a backtick, its command, which ends at the next one, inside quotes too. A backslash there may open another. */
+  const ticked = (): void => {
+    const close = command.indexOf('`', at)
+    const inner = close === -1 ? command.slice(at) : command.slice(at, close)
+    ok &&= close !== -1 && !inner.includes('\\') && readsOnly(inner)
+    at += inner.length + 1
+  }
 
   parts()
   return ok
@@ -256,9 +264,11 @@ function onList([name, ...args]: string[]): boolean {
   if ((args.at(-1) === '--help' || args.at(-1) === '--version') && args.slice(0, -1).every((arg) => !arg.startsWith('-'))) return true
   if (name === 'git') {
     const sub = args[0] === '--no-pager' ? 1 : args[0] === '-C' ? 2 : 0
-    return GIT_READS.includes(args[sub]) || (args[sub] === 'remote' && args.slice(sub + 1).join(' ') === '-v')
+    return (GIT_READS.includes(args[sub]) && !args.some((arg) => arg.startsWith('--output'))) || (args[sub] === 'remote' && args.slice(sub + 1).join(' ') === '-v')
   }
   if (name === 'sed') return args.some((arg) => /^-[nEr]*n[nEr]*$/.test(arg)) && !args.some((arg) => /^(?:-[a-zA-Z]*i|--in-place)/.test(arg))
   if (name === 'find') return !args.some((arg) => FIND_ACTS.test(arg))
+  // The command rg runs on each file before it searches it.
+  if (name === 'rg') return !args.some((arg) => /^--pre(?:=|$)/.test(arg))
   return READS.includes(name)
 }
