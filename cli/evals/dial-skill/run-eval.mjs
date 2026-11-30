@@ -1010,7 +1010,8 @@ async function main() {
   // dial skill eval: however the pass ended. Counts alone, over every row these cases have.
   if (args.clarify) {
     const rowsOf = path => (readIfPresent(path) ?? '').split('\n').flatMap(ln => { try { return [JSON.parse(ln)]; } catch { return []; } });
-    eprint(`[${args.variant}] ${clarifyTotals(new Set(cases.map(c => pathSafeId(c.id))), rowsOf(resultsPath), rowsOf(errorsPath))}`);
+    for (const line of clarifyTotals(new Set(cases.map(c => pathSafeId(c.id))), rowsOf(resultsPath), rowsOf(errorsPath)))
+      eprint(`[${args.variant}] ${line}`);
   }
   if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); } // dial skill eval
   if (capped) { eprint(spendCapLine(ctx)); process.exit(4); } // dial skill eval
