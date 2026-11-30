@@ -8271,6 +8271,7 @@ describe('the app filter', () => {
             }
             clear(port)
             const before = where === 'its turn after another follow' ? session.followApp('mac-local', 'g2') : undefined
+            if (before) await vi.waitFor(() => expect(reads).toBe(1))
             const followed = session.followApp('m2', 'g3')
             await vi.waitFor(() => expect(where === 'its machine' ? asked : reads).toBe(1))
             port.say({ t: 'agent.open', agentId: swiped })
