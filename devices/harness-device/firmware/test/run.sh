@@ -193,6 +193,7 @@ python3 "$here/test_brightness_ui.py"
 # The preferences the desktop app now owns, driven through the device's own read/apply/worker path.
 python3 "$here/test_device_settings.py"
 python3 "$here/test_touch_driver.py"
+python3 "$here/test_ptt.py"
 python3 "$here/test_render_guard.py"
 python3 "$here/test_display_power.py"
 python3 "$here/test_machine_ui.py"

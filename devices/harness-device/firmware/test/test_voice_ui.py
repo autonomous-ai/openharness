@@ -61,6 +61,7 @@ static struct {
     char hint[40];
     bool needs_under, needs_news; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
     char voice_need[16], selected_tab[64], stop_agent[64];
+    int boot_view; uint32_t boot_began;
     char title[80], message[256], voice_target[64], voice_engine[12], pending_focus[64], pending_machine[64], opening_notice[48], voice_upload[24];
     struct { bool valid, supported, loading, pending, uncertain; uint32_t revision, deadline; int index; char error[120],speech_error[96],agent[64],token[48],request[64]; struct { bool can_text; } item[4]; } q;
     agent_t agents[1];
@@ -157,7 +158,7 @@ harness += ('static void dispatch(action_t a) { switch (a.kind) { case A_VOICE:\
 worker = source.split('static void worker(', 1)[1].split('case A_VOICE:\n', 1)[1].split('case A_STOP_YES:', 1)[0]
 harness += 'static void work(action_t a) { switch (a.kind) { case A_VOICE:\n' + worker + '} }\n'
 for name in ['habitat_tick', 'ui_set_connected', 'ui_show_error', 'ui_cable_toast',
-             'ui_voice_error', 'ui_voice_routed', 'ui_question_close', 'ui_ota_boot_show', 'ui_boot_pressed']:
+             'ui_voice_error', 'ui_voice_routed', 'ui_question_close', 'ui_ota_boot_show', 'ui_boot_pressed', 'ui_boot_released']:
     harness += function(name)
 harness += r'''
 static void reset(void) {
@@ -170,6 +171,7 @@ static void reset(void) {
     starts = stops = aborts = cancels = confirms = 0; cancelled[0] = 0;
     sends = refused = wakes = 0; slots = 8; started_for[0] = started_card[0] = 0; ht_needs_forget(&needs);
 }
+static void boot_tap(void) { ui_boot_pressed(false); ui_boot_released(); }
 static void speak(void) { dispatch((action_t){.kind = A_VOICE, .id = "agent"}); }
 static void done(void) { dispatch((action_t){.kind = A_VOICE_STOP}); }
 static void discard(void) { dispatch((action_t){.kind = A_VOICE_ABORT}); }
@@ -313,18 +315,18 @@ static void needs_voice_checks(void) {
         needs_up(on ? "Ab" : "aB"); press(id); action_t start = queued;
         if (at) { work(queued); now += 5000; }
         if (at == 2) { done(); finish_audio(); audio_active = true; }
-        ui_boot_pressed(); assert(came_back(id) && !s.voice_open && !strcmp(needs.again, id) && !needs.line_id[0] && s.active == 0);
+        boot_tap(); assert(came_back(id) && !s.voice_open && !strcmp(needs.again, id) && !needs.line_id[0] && s.active == 0);
         assert(aborts == 1 && cancels == !!at && (!at || !strcmp(cancelled, "capture-1")));
         if (!at) { work(start); assert(!starts && page_is(id)); }
         // What was still on its way says nothing more.
         routed(on); ui_voice_error("Transcription failed"); assert(page_is(id) && !strcmp(needs.again, id));
-        now += HT_NEEDS_DEAD_MS - 1; ui_boot_pressed(); assert(page_is(id) && !strcmp(needs.again, id));
-        now++; ui_boot_pressed();
+        now += HT_NEEDS_DEAD_MS - 1; boot_tap(); assert(page_is(id) && !strcmp(needs.again, id));
+        now++; boot_tap();
         assert(back_where_it_came_from() && needs_row(id)->state == HT_NEED_ASIDE && !needs.again[0] && aborts == 1);
     }
     // Again is until the page turns, and it speaks.
-    needs_up("Ab"); talk("A"); ui_boot_pressed(); finish_audio(); talk("A"); assert(starts == 2 && !strcmp(started_card, "A"));
-    ui_boot_pressed(); finish_audio(); ht_needs_turn(&needs, 1); assert(!needs.again[0]);
+    needs_up("Ab"); talk("A"); boot_tap(); finish_audio(); talk("A"); assert(starts == 2 && !strcmp(started_card, "A"));
+    boot_tap(); finish_audio(); ht_needs_turn(&needs, 1); assert(!needs.again[0]);
 
     // Nothing heard: the page, Again, and not the face's own retry line.
     for (int reviewed = 0; reviewed < 2; reviewed++) for (int on = 0; on < 2; on++) {
@@ -341,9 +343,9 @@ static void needs_voice_checks(void) {
         const char *id = on ? "A" : "a";
         needs_up(on ? "Ab" : "aB"); said(id); ui_voice_error(sentences[k]); assert(told(sentences[k]));
         now += 60000; habitat_tick(); assert(told(sentences[k]));   // it stays until then
-        if (button) ui_boot_pressed(); else tap_away();
+        if (button) boot_tap(); else tap_away();
         assert(came_back(id) && !needs.again[0] && !needs.line_id[0] && needs.count == 2 && s.active == 0);
-        talk(id); ui_boot_pressed(); finish_audio(); assert(page_is(id));
+        talk(id); boot_tap(); finish_audio(); assert(page_is(id));
     }
     // 65 s without an answer, a recording that stopped, a start that did not take: today's sentences, then the page.
     for (int on = 0; on < 2; on++) {
@@ -357,7 +359,7 @@ static void needs_voice_checks(void) {
         assert(told("Recording stopped. Please try again.") && !cancels && !starts); tap_away(); assert(came_back(id));
     }
     // An Again that was there stays through an error: only a page turned takes it away.
-    needs_up("Ab"); talk("A"); ui_boot_pressed(); finish_audio(); said("A"); now = s.voice_wait_until; habitat_tick(); tap_away();
+    needs_up("Ab"); talk("A"); boot_tap(); finish_audio(); said("A"); now = s.voice_wait_until; habitat_tick(); tap_away();
     assert(came_back("A") && !strcmp(needs.again, "A"));
     // The words may have been taken all the same. The row goes with them, so there is no page to come back to, and the
     // next row was not on the glass; the transcript itself, late, changes nothing.
@@ -381,7 +383,7 @@ static void needs_voice_checks(void) {
         if (end != 0) { done(); finish_audio(); }
         assert(!strcmp(started_for, on ? "agent" : "gone") && !strcmp(started_card, id));
         now += 900;
-        if (end == 0 || end == 1) ui_boot_pressed();
+        if (end == 0 || end == 1) boot_tap();
         else if (end == 2) ui_voice_error("Didn't catch that");
         else if (end == 3) { ui_voice_error("Transcription failed"); assert(told("Transcription failed")); tap_away(); }
         else if (end == 4) { now = s.voice_wait_until; habitat_tick(); assert(s.view == MESSAGE); tap_away(); }
@@ -392,18 +394,18 @@ static void needs_voice_checks(void) {
         else assert(back_where_it_came_from());
     }
     // Cancelled with one that proceeds alone left: no page comes.
-    needs_up("Ap"); talk("A"); needs_list("p"); ui_boot_pressed();
+    needs_up("Ap"); talk("A"); needs_list("p"); boot_tap();
     assert(back_where_it_came_from() && needs_row("p")->state == HT_NEED_BEHIND);
     // It ended, and a new one came before the voice is over. Sent, that is the next page; otherwise it is no page the
     // person had up, and waits as any does.
     needs_up("A"); said("A"); needs_list(""); needs_list("c"); routed(true); assert(came_back("c"));
     for (int end = 0; end < 2; end++) {
         needs_up("A"); said("A"); needs_list(""); needs_list("c");
-        if (end) { ui_voice_error("Transcription failed"); tap_away(); } else ui_boot_pressed();
+        if (end) { ui_voice_error("Transcription failed"); tap_away(); } else boot_tap();
         assert(back_where_it_came_from() && needs_row("c")->state == HT_NEED_BEHIND);
     }
     // Another row while it records raises the count alone.
-    needs_up("A"); talk("A"); needs_list("Ab"); assert(s.view == VOICE); ui_boot_pressed(); assert(came_back("A") && needs.count == 2);
+    needs_up("A"); talk("A"); needs_list("Ab"); assert(s.view == VOICE); boot_tap(); assert(came_back("A") && needs.count == 2);
 
     // Unplugged, whatever it is at: nothing is sent, the rows go with the session, and the dial is at home as after any
     // voice. Plugged in again the card is behind the bell and nothing is on its way.
@@ -425,7 +427,7 @@ static void needs_voice_checks(void) {
     for (int end = 0; end < 3; end++) {
         needs_up("A"); said("A"); ui_needs_forget(); assert(s.view == VOICE && s.voice_open);
         if (end == 0) { routed(true); assert(s.view == AGENT); continue; }
-        if (end == 1) ui_boot_pressed(); else { ui_voice_error("Transcription failed"); tap_away(); }
+        if (end == 1) boot_tap(); else { ui_voice_error("Transcription failed"); tap_away(); }
         assert(back_where_it_came_from());
     }
     // An update ends it as it ends any voice, and the screen with it.
@@ -433,14 +435,14 @@ static void needs_voice_checks(void) {
     assert(s.view == OTA && !s.voice_open && cancels == 1 && !needs.sending[0] && needs_row("A")->state == HT_NEED_ASIDE);
 
     // A transcript or an error of an older clip: not of the page, not of the recording that goes on now.
-    needs_up("Ab"); talk("A"); ui_boot_pressed(); finish_audio(); routed(true); ui_voice_error("Transcription failed");
+    needs_up("Ab"); talk("A"); boot_tap(); finish_audio(); routed(true); ui_voice_error("Transcription failed");
     assert(page_is("A")); talk("A"); routed(true); ui_voice_error("Transcription failed"); ui_voice_error("Didn't catch that");
     assert(s.view == VOICE && recording && s.voice_open && starts == 2); needs_closed(); assert(needs_row("A")->state == HT_NEED_OPENED);
 
     // A hold: the review, when the daemon has it. A transcript cannot go past it, and the button leaves it for the page.
     needs_up("Ab"); talk("A"); dispatch((action_t){.kind = A_VOICE_STOP, .value = 1});
     assert(reviews == 1 && s.voice_review && s.voice_waiting); finish_audio(); routed(true); assert(s.view == VOICE && s.voice_open);
-    ui_boot_pressed(); assert(came_back("A") && !s.voice_review && !strcmp(needs.again, "A"));
+    boot_tap(); assert(came_back("A") && !s.voice_review && !strcmp(needs.again, "A"));
     needs_up("Ab"); host_features = 0; talk("A"); dispatch((action_t){.kind = A_VOICE_STOP, .value = 1});
     assert(!reviews && !s.voice_review && s.voice_waiting);
     // Its draft is read with the page under it, and so is a part of it spoken again: each end of that is the draft's own.
@@ -451,7 +453,7 @@ static void needs_voice_checks(void) {
         dispatch((action_t){.kind = A_VOICE, .value = 5, .revision = 3, .dy = 3, .text = "draft-test"}); work(queued);
         assert(s.view == VOICE && s.voice_return == DRAFT && !started_card[0]); now += 5000;
         if (end) { done(); finish_audio(); }
-        if (end == 0) ui_boot_pressed();
+        if (end == 0) boot_tap();
         else if (end == 1) ui_voice_error("Didn't catch that");
         else if (end == 2) ui_voice_error("Transcription failed");
         else { now = s.voice_wait_until; habitat_tick(); }
@@ -472,7 +474,7 @@ static void as_today_run(int dial, int value, int end) {
     reset(); strcpy(s.agents[0].engine, "claude"); memset(&selection, 0, sizeof selection); memset(&form, 0, sizeof form);
     if (dial == TODAY_ROWS) needs_list("ab");
     if (dial == TODAY_AFTER) {
-        needs_up("ab"); talk("a"); ui_boot_pressed(); finish_audio(); dispatch((action_t){.kind = A_NEED_ASIDE}); needs_closed();
+        needs_up("ab"); talk("a"); boot_tap(); finish_audio(); dispatch((action_t){.kind = A_NEED_ASIDE}); needs_closed();
         assert(!strcmp(s.voice_need, "a") && s.voice_return == NEEDS && s.needs_from == SETTINGS);
         assert(ht_needs_send(&needs, "a", HT_NEED_CLARIFY, "c-1", now));   // and it is not answered by another voice's end
         ht_needs_t rows = needs; view_t from = s.needs_from; char card[16]; COPY(card, s.voice_need);
@@ -502,7 +504,7 @@ static void as_today_run(int dial, int value, int end) {
     switch (end) {
     case BY_UNHEARD: ui_voice_error("Didn't catch that"); break;
     case BY_ERROR: ui_voice_error("Transcription failed"); break;
-    case BY_DISCARD: ui_boot_pressed(); break;
+    case BY_DISCARD: boot_tap(); break;
     case BY_TIMEOUT: now = s.voice_wait_until; habitat_tick(); break;
     case BY_DEATH: case BY_IGNORED: habitat_tick(); break;
     case BY_UNPLUG: ui_set_connected(false); break;
@@ -514,7 +516,7 @@ static void as_today_run(int dial, int value, int end) {
     assert(!strcmp(needs.sending, dial == TODAY_AFTER ? "a" : ""));
     for (int i = 0; i < needs.count; i++) assert(needs.row[i].state == (dial == TODAY_AFTER && !i ? HT_NEED_ASIDE : HT_NEED_BEHIND));
     // And its message ends at home, with a tap or the button.
-    if (s.view == MESSAGE) { if (value & 1) ui_boot_pressed(); else dispatch((action_t){.kind = A_HOME}); assert(s.view == HOME); }
+    if (s.view == MESSAGE) { if (value & 1) boot_tap(); else dispatch((action_t){.kind = A_HOME}); assert(s.view == HOME); }
 }
 static void as_today_checks(void) {
     static __typeof__(s) was;

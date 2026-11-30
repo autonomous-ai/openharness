@@ -81,6 +81,7 @@ static struct {
     int touch_far2;
     uint32_t touch_started, last_touch, coast_until, character_activity, pet_until, nap_until, last_celebration;
     view_t needs_from; int needs_offset; bool needs_news, needs_under;
+    view_t boot_view; uint32_t boot_began;
     uint32_t voice_retry_until, error_until;
     char hint[40];
     ui_link_hint_t link_hint;
@@ -278,7 +279,7 @@ code += function('ui_project_known') + function('ui_focus_project') + function('
 code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
 needs_page = ''.join(function(name) for name in ['inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_page', 'needs_pill', 'render_needs'])
 code += typedef('inbox_block_t', source) + defines('HT_NEEDS_LINES', source=source) + needs_page
-for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'ui_needs_replace', 'ui_needs_forget', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
+for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'ui_needs_replace', 'ui_needs_forget', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
     code += function(name)
 code += '#define ui_notify_task_done(a,b,c,d) ui_notify_summary(a,b,c,d,"alert",false,false)\n'
 for name in ['ui_project_set_host_caps', 'ui_fleet_set_view', 'ui_apps_replace', 'ui_apps_forget', 'event', 'ui_project_emit', 'ui_project_restore_event', 'ui_project_clear_event', 'ui_project_set_name', 'ui_project_remove', 'ui_project_clear_all', 'ui_project_apply_order']:
@@ -2337,12 +2338,14 @@ static void needs_up(const char *letters, bool by_itself) {
     if(by_itself) needs_tick(10000); else ui_notif_open();
     scene_take(); assert(s.view==NEEDS && needs.by_itself==by_itself);
 }
+// The button pressed and let go before it is held, on a glass that is on.
+static void boot_tap(void) { ui_boot_pressed(false); ui_boot_released(); }
 enum { BY_CROSS, BY_SWIPE, BY_BUTTON, WAYS_ASIDE };
 static void needs_put_aside(int how, uint32_t t) {
     fake_ms=t;
     if(how==BY_CROSS) needs_touch(t,233,32);
     else if(how==BY_SWIPE) needs_drag(t,233,440,233,330);
-    else ui_boot_pressed();
+    else boot_tap();
     needs_tick(t+500); scene_take();
 }
 // A row that may take the screen takes it from every view, goes back there, and never comes back by itself.
@@ -2447,7 +2450,7 @@ static void needs_guard_checks(void) {
         if(touched==0) { needs_finger(true,20,233,9900); needs_finger(false,20,233,10000); }
         else if(touched==1) { needs_finger(true,20,233,9900); fake_ms=10000; habitat_touch_cancel(); }
         else if(touched==2) { fake_asleep=true; habitat_touch_cancel(); fake_asleep=false; }
-        else { ui_boot_pressed(); view(SETTINGS); }
+        else { ui_boot_pressed(false); view(SETTINGS); }
         needs_tick(10000+HT_NEEDS_QUIET_MS-1); assert(s.view==SETTINGS && needs_state("a")==HT_NEED_AHEAD);
         needs_tick(10000+HT_NEEDS_QUIET_MS); assert(needs_page_is("a"));
     }
@@ -2473,7 +2476,7 @@ static void needs_dead_checks(void) {
         else if(spot==2) { needs_touch(t,233,32); assert((s.view==NEEDS)==!counts); }
         else if(spot==3) { needs_drag(t,300,233,180,233); assert(needs_page_is(counts ? "b" : "a")); }
         else if(spot==4) { needs_drag(t,233,440,233,330); assert((s.view==NEEDS)==!counts); }
-        else { fake_ms=t; ui_boot_pressed(); scene_take(); assert((s.view==NEEDS)==!counts && s.last_touch==t); }
+        else { fake_ms=t; boot_tap(); scene_take(); assert((s.view==NEEDS)==!counts && s.last_touch==t); }
         if(!counts) assert(!queued && needs_state("a")==HT_NEED_OPENED && needs_page_is("a"));
     }
     // A finger already on its way: felt before the screen opened, and read by the screen after.
@@ -2481,7 +2484,7 @@ static void needs_dead_checks(void) {
     fake_ms=10075; habitat_touch(false,160,386,10071); assert(!presses && needs_page_is("a"));
     // From the bell the person asked for it: it takes a finger at once.
     needs_up("A",false); needs_touch(10001,160,386); assert(presses==1);
-    needs_up("A",false); fake_ms=10001; ui_boot_pressed(); assert(s.view==HOME);
+    needs_up("A",false); fake_ms=10001; boot_tap(); assert(s.view==HOME);
     // The page that comes in the place of one that went came by itself, whoever opened the screen: a finger on the page
     // before presses nothing on it, nor does the next within 0.7 s. The page the person turned to is theirs at once.
     for(int bell=0;bell<2;bell++) for(int spot=0;spot<3;spot++) {
@@ -2491,7 +2494,7 @@ static void needs_dead_checks(void) {
         needs_finger(false,at[spot][0],at[spot][1],15075); scene_take();
         assert(needs_page_is("b") && !presses && !desktop_opens);
         needs_touch(15030+HT_NEEDS_DEAD_MS-1,160,386); assert(!presses);
-        fake_ms=15030+HT_NEEDS_DEAD_MS-1; ui_boot_pressed(); assert(needs_page_is("b"));
+        fake_ms=15030+HT_NEEDS_DEAD_MS-1; boot_tap(); assert(needs_page_is("b"));
         needs_touch(15030+HT_NEEDS_DEAD_MS,160,386); assert(presses==1 && !strcmp(press.text,"b"));
     }
     needs_up("ab",false); needs_drag(15000,300,233,180,233); assert(needs_page_is("b"));
@@ -2789,8 +2792,8 @@ static void needs_back_checks(void) {
     needs_at(SETTINGS); needs_rows("a",10000); scene_take(); dispatch((action_t){.kind=A_INBOX}); scene_take(); assert(needs_page_is("a"));
     needs_put_aside(BY_BUTTON,12000); assert(s.view==SETTINGS && s.offset==2 && !queued && !s.stop_agent[0]);
     // The button elsewhere is today's: home, or the stop question on a busy agent's face.
-    needs_at(AGENT); s.agents[0].busy=true; needs_rows("a",10000); ui_boot_pressed(); assert(s.view==STOP && !strcmp(s.stop_agent,"a"));
-    ui_boot_pressed(); assert(s.view==HOME); recording=true; view(VOICE); s.voice_open=true; ui_boot_pressed(); assert(!recording && !s.voice_open);
+    needs_at(AGENT); s.agents[0].busy=true; needs_rows("a",10000); boot_tap(); assert(s.view==STOP && !strcmp(s.stop_agent,"a"));
+    boot_tap(); assert(s.view==HOME); recording=true; view(VOICE); s.voice_open=true; boot_tap(); assert(!recording && !s.voice_open);
 
     // Closed in whatever way, its rows are set aside, and what is in the list then is new to nobody: a row that takes the
     // place of one that goes was never on the glass.
@@ -2906,7 +2909,7 @@ static void needs_over_ends(int how, uint32_t t) {
     switch(how) {
     case BY_TAP: needs_touch(t,233,330); break;
     case BY_BACK: needs_touch(t,110,86); break;   // its "<"
-    case BY_PRESS: fake_ms=t; ui_boot_pressed(); break;
+    case BY_PRESS: fake_ms=t; boot_tap(); break;
     case BY_SIDE: needs_finger(true,180,233,t); needs_finger(true,250,233,t+60); needs_finger(false,290,233,t+75); break;
     case BY_UP: needs_finger(true,233,440,t); needs_finger(true,233,380,t+60); needs_finger(false,233,330,t+75); break;
     case BY_TIME: needs_tick(left-1); assert(s.view==MESSAGE); needs_tick(left); break;
@@ -2948,7 +2951,7 @@ static void needs_message_checks(void) {
         assert(needs_page_is(page) && needs_state(page)==HT_NEED_OPENED && drawn("Again") && drawn("2/4") && needs_state("b")==HT_NEED_AHEAD);
         // It came by itself: for 0.7 s it takes no touch (P2).
         needs_touch(t+HT_NEEDS_DEAD_MS-1,160,386); needs_touch(t+HT_NEEDS_DEAD_MS-1,233,32); assert(!presses && needs_page_is(page));
-        fake_ms=t+HT_NEEDS_DEAD_MS-1; ui_boot_pressed(); assert(needs_page_is(page));
+        fake_ms=t+HT_NEEDS_DEAD_MS-1; boot_tap(); assert(needs_page_is(page));
         needs_touch(t+HT_NEEDS_DEAD_MS,160,386); assert(presses==1 && !strcmp(press.text,page));
         // Set aside then, it goes where it would have gone, and what waited comes once the dial was left alone.
         needs_put_aside(BY_CROSS,t+2000); assert(s.view==SETTINGS && s.offset==2 && needs_state(page)==HT_NEED_ASIDE);
@@ -3262,6 +3265,64 @@ static void needs_clarify_checks(void) {
     reset();
     puts("needs: Clarify's press, each end of it PASS");
 }
+/*
+ * THE BUTTON on a needs page, and on a message over it (Diego, 2026-11-30): the press that wakes the glass does nothing, and
+ * one that is held turns it off and does nothing else. So a tap counts when it is let go. Any other view takes it at the
+ * press, as it did, whatever the glass was.
+ */
+static void needs_button_checks(void) {
+    for(int over=0;over<2;over++) for(int what=0;what<OVERS;what++) {
+        if(!over && what) continue;
+        #define UP() do { needs_at(SETTINGS); needs_rows("aB",10000); ui_notif_open(); needs_tick(10000); scene_take(); if(over) needs_over(what); } while(0)
+        int v=over ? MESSAGE : NEEDS;
+        // It woke the glass: nothing, then or when it is let go. The next one is a tap.
+        UP(); fake_ms=12000; ui_boot_pressed(true); assert(s.view==v); fake_ms=12200; ui_boot_released(); needs_tick(12200);
+        assert(s.view==v && needs_state("a")==HT_NEED_OPENED && s.last_touch==12200);
+        if(over) assert(!strcmp(s.message,over_says[what]));
+        fake_ms=13000; boot_tap(); needs_tick(13000);
+        if(over) assert(needs_page_is("a")); else assert(s.view==SETTINGS && needs_state("a")==HT_NEED_ASIDE);
+        // Held: the glass turns off, and what was on it is there when it is on again.
+        UP(); fake_ms=12000; ui_boot_pressed(false); needs_tick(12800); fake_asleep=true; needs_tick(17000); fake_asleep=false;
+        assert(s.view==v && needs_state("a")==HT_NEED_OPENED && needs_state("b")==HT_NEED_AHEAD);
+        // It counts where it was pressed. The page gone meanwhile, with another in its place or none; a message over it, or
+        // the message that was over it gone.
+        for(int then=0;then<4;then++) {
+            UP(); fake_ms=12000; ui_boot_pressed(false); fake_ms=12100;
+            if(then==0) needs_rows("B",12100);
+            else if(then==1) needs_rows("",12100);
+            else if(then==2) { if(over) { assert(message_over()); } else ui_show_error("Harness","One."); }
+            else view(OTA);
+            int there=s.view; scene_take(); fake_ms=12200; ui_boot_released(); needs_tick(12200);
+            bool ended=over && then<2;   // the message itself is still there
+            if(!ended) assert(s.view==there); else assert(s.view==SETTINGS);
+            assert(!queued && !starts);
+        }
+        #undef UP
+    }
+    // Let go with nothing pressed, or once more: nothing.
+    needs_up("a",false); ui_boot_released(); assert(needs_page_is("a"));
+    boot_tap(); assert(s.view==HOME); ui_notif_open(); ui_boot_released(); assert(needs_page_is("a"));
+    // Every other view, with rows and with none, on a glass that was dark and one that was not: at the press, and the release
+    // does nothing, also to the page that is there by then.
+    for(int rows=0;rows<2;rows++) for(int woke=0;woke<2;woke++) {
+        for(int k=0;k<NEEDS_VIEWS;k++) {
+            needs_at(needs_views[k]); if(rows) needs_rows("a",10000);
+            ui_boot_pressed(woke); assert(s.view==HOME); ui_boot_released(); assert(s.view==HOME && !queued);
+        }
+        needs_at(AGENT); s.agents[0].busy=true; if(rows) needs_rows("a",10000); ui_boot_pressed(woke); assert(s.view==STOP);
+        ui_boot_released(); assert(s.view==STOP); ui_boot_pressed(woke); assert(s.view==HOME);
+        recording=true; view(VOICE); s.voice_open=true; ui_boot_pressed(woke); assert(!recording && !s.voice_open && s.view==HOME);
+        if(rows) ui_notif_open();
+        int v=s.view; ui_boot_released(); assert(s.view==v);
+    }
+    needs_up("A",true); s.voice_return=NEEDS; s.voice_open=recording=true; view(VOICE); fake_ms=20000; ui_boot_pressed(false);
+    assert(!recording); ui_notif_open(); assert(needs_page_is("a")); fake_ms=20100; ui_boot_released(); assert(needs_page_is("a"));
+    // The screen that opens while the button is down was not pressed.
+    needs_at(SETTINGS); needs_rows("A",9000); fake_ms=10000; ui_boot_pressed(false); s.last_touch=0; needs_tick(10100);
+    assert(needs_page_is("a")); fake_ms=12000; ui_boot_released(); assert(needs_page_is("a"));
+    reset();
+    puts("needs: the button, the press that wakes the glass and the one that turns it off PASS");
+}
 // A dial whose daemon says no `needs`: no view is left, woken or looked at sooner for a row that is not there.
 static void needs_never_checks(void) {
     for(int had=0;had<2;had++) for(int k=0;k<NEEDS_VIEWS;k++) {
@@ -3271,7 +3332,7 @@ static void needs_never_checks(void) {
         for(uint32_t t=10000;t<=60000;t+=500) { needs_tick(t); if(s.view!=INBOX) scene_take(); assert(s.view==needs_views[k] && s.offset==offset); }
         assert(!wakes && !queued && !needs.count && !presses);
         dispatch((action_t){.kind=A_NEED}); dispatch((action_t){.kind=A_NEED_ASIDE}); assert(s.view==needs_views[k] && !queued);
-        s.agents[0].busy=false; ui_boot_pressed(); assert(s.view==HOME);
+        s.agents[0].busy=false; ui_boot_pressed(k&1); assert(s.view==HOME); ui_boot_released(); assert(s.view==HOME);
     }
     reset();
     puts("needs: none, every view stays as it was PASS");
@@ -5008,6 +5069,7 @@ int main(int argc, char **argv) {
     needs_talk_checks();
     needs_message_checks();
     needs_clarify_checks();
+    needs_button_checks();
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''
