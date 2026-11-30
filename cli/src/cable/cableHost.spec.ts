@@ -1655,11 +1655,15 @@ describe('the dial that shows one app at a time', () => {
           expect(await list(host)).toEqual(narrowed)
         })
 
-        // Nothing settles and no page turns, so only the pick of Harness itself ends the pick of Orca here.
-        it.each([['the Pro', true], ['a round dial', false]])('Harness picked after it by %s, then the window closed: narrowed', async (_who, pro) => {
+        // Nothing settles and the filter's page stays Orca's, so only the turn to the tab ends the pick of Orca here.
+        it.each([
+          ['Harness picked after it by the Pro', (host: DaemonCableHost) => host.pickApp('harness', 'pick', true)],
+          ['Harness picked after it by a round dial', (host: DaemonCableHost) => host.pickApp('harness')],
+          ["a Harness agent's notice opened after it", (host: DaemonCableHost) => host.pickApp('harness', 'notice')],
+        ])('%s, then the window closed: narrowed', async (_what, turn) => {
           const { host } = await pickedOffTab()
           expect(await list(host)).toEqual(whole)
-          expect(pro ? host.pickApp('harness', 'pick', true) : host.pickApp('harness')).toBe('tabs')
+          expect(turn(host)).toBe('tabs')
           host.setSwarms(null)
           expect(await list(host)).toEqual(narrowed)
         })
