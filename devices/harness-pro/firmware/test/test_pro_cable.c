@@ -1209,6 +1209,22 @@ static void a_lost_ping_inside_a_list_tears_it(void)
     asks_every_2s();
 }
 
+// It restarts the count, not the list: the daemon's frames go between the rows of one it is sending.
+static void a_keepalive_welcome_inside_a_list(void)
+{
+    listed_session(SEQ_WELCOME);
+    heard("agents.begin"); heard_row("a1");
+    feed(SEQ_WELCOME); next_seq = 1;
+    heard_row("a2"); heard("agents.end");
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 2);
+    CHECK(asked_after(2000) == 0);
+    heard("agents.begin"); lost(); heard_row("a2");   // a gap before it stays the list's
+    feed(SEQ_WELCOME); next_seq = 1;
+    heard_row("a3"); heard("agents.end");
+    CHECK(nev == 0);
+    asks_every_2s();
+}
+
 static void torn_without_resync_asks_the_old_way(void)
 {
     listed_session("{\"t\":\"welcome\",\"seq\":0,\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}");
@@ -1572,6 +1588,7 @@ int main(void)
     a_whole_list_stops_the_asking();
     a_gap_before_the_begin_tears_nothing();
     a_lost_ping_inside_a_list_tears_it();
+    a_keepalive_welcome_inside_a_list();
     torn_without_resync_asks_the_old_way();
     torn_during_a_transfer();
     the_session_ends_the_asking();
