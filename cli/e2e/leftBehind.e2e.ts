@@ -126,7 +126,8 @@ describe('a daemon under test', () => {
     // This test's own group: the product ends no read.
     process.kill(-codex.pid, 'SIGKILL')
     await until('the log to say the read ended', () => d.log().includes(`[usage] codex read ended · pid ${codex.pid}`) || null, 10_000, 100)
-  })
+    // Its waits, each to its limit: the start 130 s, the read 100 s, the two lines 100 s.
+  }, 360_000)
 
   it('leaves a shared root to the daemon that owns it, and ends alone a process of the test\'s own that names it', async () => {
     const owner = daemon = await IsolatedDaemon.create()
