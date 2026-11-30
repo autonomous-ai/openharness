@@ -3848,6 +3848,66 @@ describe('ObservedSource and codex queue', () => {
     }
   })
 
+  // Codex sends no word of `/new` until the new thread's first turn: what a terminal holds then is not known, while its
+  // queue takes words for the thread by its id alone.
+  describe('a card\'s words', () => {
+    const ELSEWHERE = `/other/.codex/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl`
+    const inApp = { ...cx, hostHints: { __CFBundleIdentifier: 'com.openai.codex' } }
+    const TAKE = 'Codex could not take it. Try again.'
+    const refusals: Array<[string, Partial<ObservedHookEvent>, Partial<Fakes>, string[]]> = [
+      ['its queue fails', inOrca, { codexQueue: { can: () => true, send: async () => FAILED } }, ['codex-failed (exit 1 · path)', 'no-answer']],
+      ['its queue refuses', inOrca, { codexQueue: { can: () => true, send: async () => ({ outcome: 'failed', reason: 'refused' }) } },
+        ['codex-failed (refused)', 'no-answer']],
+      ['there is no queue', inOrca, { codexQueue: { can: () => false, send: async () => ({ outcome: 'queued' }) } }, ['no-answer']],
+      ['its home is none Harness trusts', { ...inOrca, transcriptPath: ELSEWHERE }, {}, ['no-answer']],
+      ['its home is none Harness trusts, in herdr', { ...cx, transcriptPath: ELSEWHERE, hostHints: { HERDR_PANE_ID: 'w1:p2' } }, {}, ['no-answer']],
+    ]
+
+    it.each(refusals.flatMap((row) => (['card', 'clarify'] as const).map((what) => [...row, what] as const)))(
+      'are never typed, and are refused in the queue\'s own sentence, when %s', async (_why, session, fakes, counts, what) => {
+        const { actions } = fakeActions(fakes)
+        const { src, ev } = setup({ actions })
+        src.ingest(ev('session-start', session))
+        expect(await src.send(src.list()[0], 'next', what)).toEqual({ ok: false, reason: TAKE })
+        expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls]).toEqual([])
+        expect(counted(actions.count)).toEqual(counts)
+      })
+
+    it.each(refusals)('plain voice is typed as it was when %s', async (_why, session, fakes) => {
+      const { actions } = fakeActions(fakes)
+      const { src, ev } = setup({ actions })
+      src.ingest(ev('session-start', session))
+      expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+      expect([...actions.orcaSend.mock.calls, ...actions.herdrPrompt.mock.calls]).toHaveLength(1)
+    })
+
+    it('are told to update ChatGPT when its queue fails in the app', async () => {
+      const { src, actions } = given(inApp)
+      actions.codexQueue.send.mockResolvedValue({ outcome: 'failed', reason: 'exit 127', ran: 'app' })
+      expect(await src.send(src.list()[0], 'next', 'card')).toEqual({ ok: false, reason: 'Update ChatGPT, then try again.' })
+    })
+
+    // T1's terminal holds another thread now, and no hook said so.
+    it('reach their own thread in every state, by its queue', async () => {
+      for (const state of ['idle', 'working', 'needs-you'] as const) {
+        const { src, actions } = given(inOrca, state)
+        expect(await src.send(src.list()[0], 'next', 'card')).toEqual({ ok: true })
+        expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
+        expect(actions.orcaSend).not.toHaveBeenCalled()
+      }
+    })
+
+    it('have a route where its queue does, whatever types into its terminal', () => {
+      const takes = (session: Partial<ObservedHookEvent>, can = true) => {
+        const { src, actions } = given(session)
+        actions.codexQueue.can.mockReturnValue(can)
+        return src.takesCard(src.list()[0])
+      }
+      expect([takes(cx), takes(inOrca), takes(inApp)]).toEqual([true, true, true])
+      expect([takes({ ...inOrca, transcriptPath: ELSEWHERE }), takes(inOrca, false), takes(cx, false)]).toEqual([false, false, false])
+    })
+  })
+
   it('a Codex session the open scan found takes voice before its first hook', async () => {
     const { actions } = fakeActions()
     const { src, open, owners, externals } = setup({ actions })
@@ -8688,7 +8748,6 @@ describe('ObservedSource and words on their way to a session', () => {
     ['its terminal', inOrca, {}],
     ['its terminal, its mod missing them', inOrca, { mod: true, fakes: toMod('missed') }],
     ['Codex\'s queue', cx, {}],
-    ['its terminal, Codex\'s queue failing', { ...cx, ...inOrca }, { fakes: queue(async () => FAILED) }],
   ])('a card\'s words are on their way from the send, and once %s took them', async (_route, session, over) => {
     const { src, agent, out } = given(session, over)
     expect(out()).toBe(false)
