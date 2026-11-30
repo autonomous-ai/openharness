@@ -97,11 +97,12 @@ the page turns to another app. After that, Orca in front by the person's hand na
 as today.
 
 - The state is one field in `cableHost` (the app a Pro picked), in memory. `settled(app)` of another app, a switch to
-  another page and a pick of another app on any dial clear it. Orca coming forward for the pick is not "another app", so it
-  does not clear it. A round dial's pick of Orca never sets it, and on Orca's page leaves the Pro's as it is.
+  another page (a window's tab is one) and a pick of another app on any dial clear it. Orca coming forward for the pick
+  is not "another app", so it does not clear it. A round dial's pick of Orca never sets it, and on Orca's page leaves the
+  Pro's as it is.
 - `appRing` asks it only for a read that says `whole`. A Pro's session says so from its first pick not ignored until it
-  unplugs (one flag, reset with its capabilities), for its lists alone. Every other read (a round dial's, the devices' own)
-  is scoped as before.
+  unplugs, or another dial greets on its port (one flag, reset with its capabilities), for its lists alone. Every other
+  read (a round dial's, the devices' own) is scoped as before.
 - Two dials on one computer: on Orca's page the Pro has the whole ring and the round dial the worktree's. A Pro unplugged
   and back has the worktree's until it picks again.
 - A pick answered `same` (Orca's page already shown, narrowed): the next tick's list is the whole ring.
