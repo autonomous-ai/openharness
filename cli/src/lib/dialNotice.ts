@@ -139,7 +139,7 @@ export const NOTICE_SAME_MS = 600_000
 export const NOTICE_HOUR_MS = 3_600_000
 export const NOTICE_HOUR_MAX = 20
 
-/** No [agent]: a rouse's entry, counted for the hour alone. */
+/** No [agent]: a rouse's entry or an excused one, counted for the hour alone. */
 interface Counted { agent?: string; line?: string; at: number; hour: boolean }
 
 export class NoticeLimits {
@@ -173,6 +173,14 @@ export class NoticeLimits {
     if (!this.hourLeft(at)) return false
     this.counted.push({ at, hour: true })
     return true
+  }
+
+  /** [agent]'s entries no longer refuse it: Clarify asked it to ring again (Diego, 2026-11-30), so its minute and its
+   *  repeated line must not. What rang still counts for the hour, and an entry that rang nothing has no other use. */
+  excuse(agent: string): void {
+    this.counted = this.counted
+      .filter((c) => c.hour || c.agent !== agent)
+      .map((c) => (c.agent === agent ? { at: c.at, hour: c.hour } : c))
   }
 
   /** Drops what no check reads any more; whether the hour has one left. */
