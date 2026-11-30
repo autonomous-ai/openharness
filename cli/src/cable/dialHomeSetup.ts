@@ -94,7 +94,8 @@ type Outcome = 'done' | 'refused' | 'off'
 const ENGINES: readonly DialEngine[] = ['claude', 'codex']
 const OTHER: Record<DialEngine, DialEngine> = { claude: 'codex', codex: 'claude' }
 
-/** Lines a run says once: the refused shape, a full list per engine, and each refused home, so the log stays bounded. */
+/** Lines a run says once: the refused shape, a temporary home, a full list per engine, and each refused home, so the log
+ *  stays bounded. */
 const MAX_SAID = 2 * MAX_HOMES
 /** A home that could not be written waits this long before a scan tries it again. */
 const RETRY_MS = 3_600_000

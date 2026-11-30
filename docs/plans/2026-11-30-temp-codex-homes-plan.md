@@ -119,7 +119,7 @@ export function samePath(a: string, b: string, temporary: TemporaryRoots): boole
   `startPass` sets `chosen = [deps.codexHome, ...adopted.codex]` right after `const adopted = deps.adopted()`.
 - In `scanned()`, after the `handled`/`isRefused`/no-place line and before `ownDirectory`: temporary when
   `temporaryPlace(home)` is a path and no chosen home is it (`samePath(realOr(chosenHome), place, deps.temporary)`). The
-  chosen homes are resolved only then. A temporary home is said once and skipped: not settled, not refused.
+  chosen homes are resolved only then, once a scan. A temporary home is said once and skipped: not settled, not refused.
 - `services/devices.ts`, in the `createDialSetup` call: `temporary: temporaryRoots({ platform: apps.platform, tmpdir:
   tmpdir(), home: homedir(), realpath: realpathSync })`, with its comment: once a process start, and `os.homedir()`
   honours `HOME`.
@@ -183,7 +183,7 @@ export function samePath(a: string, b: string, temporary: TemporaryRoots): boole
 
 **Produces:** in `startPass`'s filter of recorded folders, after the `missing` branch and the `state !== 'ok'` line and
 before `refreshSkill`: for `codex` alone, kept and not written when `temporaryPlace(dirname(skills))` is a path and no
-chosen home's `skillsFolderOf(home, false, deps.uid)` equals `skills`. Nothing is logged or counted there.
+chosen home's `skillsFolderOf(home, false, deps.uid)` is `skills` (`samePath`). Nothing is logged or counted there.
 
 - [ ] **Step 1: the failing specs**, in task 2's `describe`. `recorded()` is `temporaryHome()` with `OLD_SKILL` in its
   real skills folder and that folder in the record (`dialOnce`):
@@ -219,8 +219,9 @@ chosen home's `skillsFolderOf(home, false, deps.uid)` equals `skills`. Nothing i
   the record. The file's header comment gains: a Codex in a home under the daemon's temporary folder gets nothing in the
   same scans. The fake Codex is 0.160.0, so no plugin runs here in any home: that no `codex` runs is `dialSetup.spec.ts`'s.
 - [ ] **Step 2:** `cli/AGENTS.md`, devices row: "the dial skill in each Claude Code and Codex home" gains ", but a
-  temporary Codex home the scan found (`cable/codexTemporaryHome.ts`)". `docs/cli.md`, the `harness device codex` row:
-  "in each Codex home it knows" gains ", but one under the system's temporary folders". Nothing else in either line.
+  temporary Codex home the scan found (`cable/codexTemporaryHome.ts`),". `docs/cli.md`, the `harness device codex` row:
+  "in each Codex home it knows" gains ", but one it only found under the system's temporary folders". Nothing
+  else in either line.
 - [ ] **Step 3:** `npm run typecheck`. The e2e file is not run on the Mac. Commit.
 
 ---
@@ -269,8 +270,8 @@ Platforms: macOS and Linux change; Windows has no root and only runs the code. C
    person's own look after the release, not a check of this pull request.
 
 **PR body:** the red and green runs of tasks 1-3, Verification 2's red and green, the receipt, the platforms, that the
-core and the commands do not change, and that the scan's cost is one string comparison for a home under a root and one
-`realpath` more for another home until it is handled.
+core and the commands do not change, and that the scan's cost is one string comparison for a home under a root, the
+person's own homes resolved once in a scan that meets one, and one `realpath` more for another home until it is handled.
 
 **Release:** CLI only. Merges after 4685 (already on main) and on the orchestrator's word: the PR carries the `hold`
 label until then. `dial_hooked_codex_*` and `dial_notice_codex` may move on the release day and are not compared across

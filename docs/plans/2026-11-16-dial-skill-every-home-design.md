@@ -251,14 +251,15 @@ no Windows root. Whoever makes the scan give one adds the Windows roots in the s
 place in the record, and none of the 64 places this run keeps for handled and refused homes. The order in a scan: the
 path's shape; a home already handled or refused, or no place left; then temporary, before `ownDirectory` or anything
 else in the home is read. A home that is plainly under a root costs a string comparison; only another is resolved to its
-real path first. `lsof` names a real path, so a home already under a root needs no resolving to be judged.
+real path first. `lsof` names a real path, so a home already under a root needs no resolving to be judged. The homes
+that are the person's own are resolved at a scan's first temporary home, once a scan.
 
 **Temporary homes already recorded.** Not brought current any more, and not set up again after a CLI update. The record
 holds skills folders, so a recorded one is judged by its parent folder: it is left so when that folder is temporary and
 no default, adopted or Orca home's skills folder is the same one (a real `~/.codex/skills` can be a link into a temporary
 folder: it stays the person's). Nothing is taken out: `disable` still removes what Harness put there, and a home that is
 gone leaves the record's `homes` as today; its plugin version leaves with the pass that serves the home, so a temporary
-one's stays. No cleanup pass and no migration.
+one's stays, until a full record drops the homes that are gone. No cleanup pass and no migration.
 
 **The command is the exception.** `harness device … enable` is the person's own act: it still writes the recorded
 skills folders again and runs `codex plugin` in the recorded homes, temporary ones included.

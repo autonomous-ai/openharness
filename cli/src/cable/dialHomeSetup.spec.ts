@@ -1,8 +1,8 @@
 /**
  * The dial skill in each home, from the devices' own process, in throwaway homes and a throwaway data folder each:
  * nothing before a dial attached on this computer once; then the daemon's own and adopted homes at the service's start
- * and at each attach, each Codex home the open scan finds a session in, and every copy it wrote taken out again once
- * `disable` removed that engine. The person's ~/.claude and ~/.codex are never touched.
+ * and at each attach, each Codex home the open scan finds a session in but a temporary one, and every copy it wrote
+ * taken out again once `disable` removed that engine. The person's ~/.claude and ~/.codex are never touched.
  */
 import * as fs from 'node:fs'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
