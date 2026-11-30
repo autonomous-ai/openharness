@@ -48,6 +48,23 @@ describe('install.ps1, as written', () => {
     expect(code.filter((line) => /Get-FileHash|Expand-Archive|New-TemporaryFile|Format-Hex|Import-PowerShellDataFile/i.test(line))).toEqual([])
   })
 
+  // Measured on 5.1: with `2>&1` on the call, the first line a program wrote to stderr ended the script under Stop.
+  // Register-HarnessService then answered nothing for a daemon that did not start, and the install exited 0.
+  it('runs every program where a line on its stderr cannot end the installer, and reads its exit code after', () => {
+    const code = source.split(/\r?\n/).filter((line) => !line.trimStart().startsWith('#'))
+    const native = source.match(/^function Invoke-HarnessNative[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(native).toContain("  $ErrorActionPreference = 'Continue'\n  & $Run\n")
+    expect(code.filter((line) => line.includes("$ErrorActionPreference = 'Continue'"))).toHaveLength(1)
+    // $Action is a block of this file's own.
+    const calls = code.filter((line) => /& \$(?!Run\b|Action\b)/.test(line))
+    for (const program of ['$Tar -xf', '$node --version', '$Command service install', '$Command status', '$Command stop', '$Command auth status', '$command version']) {
+      expect(calls.filter((line) => line.includes(`& ${program}`)), program).not.toEqual([])
+    }
+    expect(calls.filter((line) => !/Invoke-HarnessNative \{ & \$[^}]*\}/.test(line))).toEqual([])
+    const register = source.match(/^function Register-HarnessService[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(register).toContain('} catch { $why = $_.Exception.Message }\n  $exit = if ($why) { 1 } else { $LASTEXITCODE }\n')
+  })
+
   it('tells the task registered but not running now (exit 5, serviceCommand.ts) from a failure', () => {
     expect(SERVICE_REGISTERED_NOT_RUNNING).toBe(5)
     expect(source).toContain('if ($exit -eq 5 -and -not $why) { return }')
@@ -93,7 +110,6 @@ describe('install.ps1, as written', () => {
     expect(ready).toContain("'^\\s*status\\s+(\\S+\\s+)?(running|started)\\b'")
     expect(ready).toContain('auth status --json 2>$null')
     expect(ready).toContain('& $Command status 2>$null')
-    expect(ready).toContain("$ErrorActionPreference = 'Continue'")
     const done = source.match(/^function Write-HarnessDone[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(done.indexOf('Test-HarnessReady -Command $Command')).toBeLessThan(done.indexOf('harness login'))
     expect(done).toContain('This computer is signed in and Harness is running: nothing more to set up.')
@@ -478,9 +494,10 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
    * Each manifest entry names its file relative to the manifest. [exeSuffix] makes a harness.exe with other bytes
    * that still runs (bytes after a program's end are ignored). [inbox] is the follower's inbox.mjs, named in the
    * manifest (with [inboxSha] in place of its digest); [rawInbox] is written as the manifest's `inbox` as it is, with
-   * the fake inbox.mjs beside it, so a rule that took it would find a file to install.
+   * the fake inbox.mjs beside it, so a rule that took it would find a file to install. [warns]: its CLI writes a line to
+   * stderr at every command.
    */
-  function build(platform: string, overrides: { cliSha?: string; exeSuffix?: string; ptyVersion?: string; inbox?: string; inboxSha?: string; rawInbox?: unknown } = {}) {
+  function build(platform: string, overrides: { cliSha?: string; exeSuffix?: string; ptyVersion?: string; inbox?: string; inboxSha?: string; rawInbox?: unknown; warns?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), 'harness-ps1-build-'))
     scratch.push(dir)
     const tar = join(process.env.SystemRoot!, 'System32', 'tar.exe')
@@ -495,6 +512,7 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     writeFileSync(join(dir, 'cli.js'), [
       "import { existsSync } from 'node:fs'",
       'const a = process.argv.slice(2)',
+      overrides.warns ? "console.error('a line on stderr')" : '',
       "if (a[0] === 'version') console.log('9.8.7')",
       "else if (a[0] === 'wait') { setInterval(() => { if (existsSync(a[1])) process.exit(0) }, 100); setTimeout(() => process.exit(9), 120000) }",
       "else { console.log(JSON.stringify(a)); process.exitCode = a.includes('fail') ? 7 : 0 }",
@@ -771,6 +789,17 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     const version = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-Command', `& '${command}' version; exit $LASTEXITCODE`], { encoding: 'utf8' })
     expect(version.status, version.stderr).toBe(0)
     expect(version.stdout.trim()).toBe('9.8.7')
+  })
+
+  it('installs by irm | iex with its error stream redirected, when the CLI it runs writes to stderr', async () => {
+    const home = profile()
+    const manifest = build(await platform(), { warns: true })
+    const text = `Get-Content -Raw -LiteralPath '${installer}' | Invoke-Expression 2>&1; Write-Output "after $LASTEXITCODE"`
+    const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(text, 'utf16le').toString('base64')], {
+      encoding: 'utf8', env: installEnv(home, freshKey(), { HARNESS_INSTALL_MANIFEST: manifest }), timeout: 300_000,
+    })
+    expect(run.stdout.trim().endsWith('after 0'), `${run.stdout}\n${run.stderr}`).toBe(true)
+    expect(run.stdout).toContain('a line on stderr')
   })
 
   // The dial's inbox follower runs on the version folder's own inbox.mjs (spec 2026-11-27-windows-follower-ram, section 4).
@@ -1056,6 +1085,33 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const run = await registers(failed.command)
     expect(run.stdout.split(/\r?\n/), run.stderr).toEqual(['Harness is in safe mode.', 'answers: 1 (did-not-start)'])
     expect(failed.calls()).toEqual(['service install'])
+  })
+
+  const WARNS = 'echo a line on stderr 1>&2'
+  /** What [call] gave with its error stream redirected, one line each, an error record as its text. */
+  const redirected = async (call: string) => {
+    const run = await ps(`@(${call} 2>&1) | ForEach-Object { "<$("$_".Trim())>" }`)
+    expect(run.status, run.stderr).toBe(0)
+    return run.stdout.split(/\r?\n/).filter((line) => line.startsWith('<'))
+  }
+
+  it('answers that the daemon did not start, its stderr shown, with the error stream redirected (exit 6)', async () => {
+    const failed = fakeHarness('stopped', [`if "%1"=="service" ${WARNS}`, 'if "%1"=="service" exit /b 6'])
+    expect(await redirected(`Register-HarnessService -Command '${failed.command}'`)).toEqual(['<a line on stderr>', '<did-not-start>'])
+  })
+
+  it('answers that the daemon is up when both commands write to stderr, with the error stream redirected', async () => {
+    const up = fakeHarness('running - backend connected', [WARNS])
+    expect(await redirected(`Register-HarnessService -Command '${up.command}'`)).toEqual(['<a line on stderr>', '<a line on stderr>', '<up>'])
+    expect(up.calls()).toEqual(['service install', 'status'])
+  })
+
+  it('restarts a running daemon when every command writes to stderr, with the error stream redirected', async () => {
+    const harness = fakeHarness('running - backend connected', [WARNS])
+    const answers = await redirected(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
+    expect(answers.at(-1)).toBe('<True>')
+    expect(answers).toContain('<a line on stderr>')
+    expect(harness.calls()).toEqual(['status', 'stop', 'start'])
   })
 
   /** A fake on a signed-in computer with a running daemon: the closing text is the short one. */
