@@ -3029,19 +3029,22 @@ static void dispatch(action_t a)
             change();
         }
         break;
-    case A_VOICE_ABORT:
+    case A_VOICE_ABORT: {
+        // Of the page under it: with none, voice_return may be left from an earlier voice.
+        bool page = s.needs_under && s.voice_return == NEEDS;
         audio_client_abort();
         // Not through the action queue, which can be full: the audio client's sender tells the host once, also
         // after capture has finished, and only about this voice's own upload.
         audio_client_cancel(s.voice_upload);
-        if (s.voice_open && s.voice_return == NEEDS && !a.value) COPY(needs.again, s.voice_need);
+        if (s.voice_open && page && !a.value) COPY(needs.again, s.voice_need);
         voice_close();
         ht_gesture_guard(&gesture, ms());
         // Value 1: it ended by itself, and the message that says so comes over the page.
-        if (s.voice_return == NEEDS && (a.value || needs_resume())) break;
+        if (page && (a.value || needs_resume())) break;
         view(s.voice_return == DRAFT && draft.page.active ? DRAFT : s.voice_return == FORM && form.id[0] ? FORM : question_view(s.voice_return) && s.q.valid ? s.voice_return : HOME);
         if (s.view == DRAFT) ht_draft_command(&draft, HT_DRAFT_STATE, draft.page.revision, 0, ms());
         break;
+    }
     case A_PET:
         s.nap = false;
         s.pet_pose = 1;
@@ -5295,7 +5298,7 @@ void ui_voice_error(const char *message)
         COPY(s.q.speech_error,message); view(s.voice_return);
     } else if (s.voice_return == FORM && form.id[0]) {
         COPY(form.page.error, message); form.poll = ms() + 6000; view(FORM);
-    } else if (unheard && s.voice_return == NEEDS) {
+    } else if (unheard && s.needs_under && s.voice_return == NEEDS) {
         COPY(needs.again, s.voice_need);
         needs_resume();
     } else if (unheard) {
