@@ -243,6 +243,7 @@ static EXT_RAM_BSS_ATTR struct {
     char app_shown[CABLE_APP_ID_MAX];   // the app whose agents the roster holds; may be no entry's id
     bool apps_known;         // an `apps` frame came this session: false from an older daemon
     char app_landing[CABLE_APP_ID_MAX];   // an app picked here whose ring has not landed: its first agent goes on the face
+    uint32_t app_deadline;   // a needs page waits for that ring until then
     model_item_t models[48];
     int model_count;
     bool model_request;
@@ -863,7 +864,10 @@ static void app_pick(int i)
     action_t a = {.kind = A_APP};
     COPY(a.id, s.apps[i].id);
     if (!queue(a)) return;
-    if (strcmp(a.id, s.app_shown)) COPY(s.app_landing, a.id);
+    if (strcmp(a.id, s.app_shown)) {
+        COPY(s.app_landing, a.id);
+        s.app_deadline = ms() + 6000;
+    }
     // A pick from the switch leaves the window's tab, so a tab a swipe is still opening is no longer waited for: its
     // roster never comes, and the view's turn, which sends no tabs, would read as that tab gone.
     if (workspace.phase != HT_WORKSPACE_IDLE) {
@@ -1241,7 +1245,8 @@ static ht_needs_guard_t needs_guard(void)
         .draft = draft.page.active || s.view == DRAFT || s.view == DRAFT_OPTIONS,
         .selecting = s.view == SELECTION || selection.active || carry.pending || carry.active,
         .stopping = s.view == STOP,
-        .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || s.app_landing[0] || visit.pending,
+        .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || visit.pending ||
+            (s.app_landing[0] && (int32_t)(ms() - s.app_deadline) < 0),
         // What became of the person's words: the messages of a voice, its draft or its answer to a question, and the face's
         // "Try again" after one that heard nothing.
         .told = s.voice_retry_until || (s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
