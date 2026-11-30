@@ -33,11 +33,12 @@ const MUCH = 512 * 1024
 /** In a process of the test's: it ends once the process that started it has gone, or lets it. */
 const ENDS_WITH_ITS_INPUT = "process.stdin.once('end', () => process.exit(0)).resume()"
 
-/** Says each visible window of a console's classes that was not there at its first look. It looks every 40 ms, a dot in the
- *  file LOOKS before each look, until there is a file STOP. First of all it says in the file SESSION whether a person can see
- *  its session, and that one's id: a session no person sees (SSH's, a service's) shows no window. Once there is a file
- *  PROCESS, it asks the console of the process named there whether it has a window, seen or not, says so when it has one or
- *  could not be asked, and makes the file ASKED. (To be confirmed on the Windows VM: so far it has run nowhere.) */
+/** Says in the file OPENED each visible window of a console's classes that was not there at its first look. It looks every
+ *  40 ms, a dot in the file LOOKS before each look, until there is a file STOP. First of all it says in the file SESSION
+ *  whether a person can see its session, and that one's id: a session no person sees (SSH's, a service's) shows no window.
+ *  Once there is a file PROCESS, it asks the console of the process named there whether it has a window, seen or not, has in
+ *  OPENED that it has one or could not be asked, and makes the file ASKED. What asks the console is to be confirmed on the
+ *  Windows VM: it has run nowhere so far. */
 const WATCHER = String.raw`
 $id = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
 $seen = if ([Environment]::UserInteractive -and $id -ne 0) { 'interactive' } else { 'not interactive' }
@@ -76,7 +77,7 @@ public static class ConsoleWindows {
     }, IntPtr.Zero);
     return shown;
   }
-  // A process has one console at most: this one lets go of its own, which it needs no more.
+  // A process has one console at most, so this one lets go of its own: from then on it writes to files alone.
   static string ConsoleOf(uint pid) {
     FreeConsole();
     if (!AttachConsole(pid)) return "the console of " + pid + " could not be asked: " + Marshal.GetLastWin32Error();
@@ -84,7 +85,7 @@ public static class ConsoleWindows {
     FreeConsole();
     return window == IntPtr.Zero ? null : "the console of " + pid + " has a window: " + window.ToInt64();
   }
-  public static string[] Opened(string looks, string process, string asked, string stop) {
+  public static void Look(string looks, string process, string asked, string stop, string said) {
     List<string> before = Shown();
     List<string> opened = new List<string>();
     DateTime giveUp = DateTime.UtcNow.AddSeconds(60);
@@ -93,15 +94,16 @@ public static class ConsoleWindows {
       Thread.Sleep(40);
       foreach (string window in Shown()) if (!before.Contains(window) && !opened.Contains(window)) opened.Add(window);
       if (!File.Exists(process) || File.Exists(asked)) continue;
-      string said = ConsoleOf(uint.Parse(File.ReadAllText(process)));
-      if (said != null) opened.Add(said);
+      string ofConsole = ConsoleOf(uint.Parse(File.ReadAllText(process)));
+      if (ofConsole != null) opened.Add(ofConsole);
       File.WriteAllText(asked, "");
     }
-    return opened.ToArray();
+    File.WriteAllLines(said, opened);
   }
 }
 '@
-[ConsoleWindows]::Opened($env:LOOKS, $env:PROCESS, $env:ASKED, $env:STOP)
+[ConsoleWindows]::Look($env:LOOKS, $env:PROCESS, $env:ASKED, $env:STOP, $env:OPENED)
+[Environment]::Exit(0)
 `
 
 let dir = ''
@@ -339,12 +341,13 @@ describe.runIf(process.platform === 'win32')('an engine\'s command on real Windo
 
   it('opens no window', async (context) => {
     let over: PowershellResult | null = null
-    const files = { SESSION: at('session'), LOOKS: at('looks'), PROCESS: at('process'), ASKED: at('asked'), STOP: at('stop') }
-    const opened = runPowershellAsync(`${modulesByPath()}\n${WATCHER}`, files, 100_000).then((result) => over = result)
-    toEnd.push(async () => {
+    const files = { SESSION: at('session'), LOOKS: at('looks'), PROCESS: at('process'), ASKED: at('asked'), STOP: at('stop'), OPENED: at('opened') }
+    const watcher = runPowershellAsync(`${modulesByPath()}\n${WATCHER}`, files, 100_000).then((result) => over = result)
+    const stopped = async (): Promise<PowershellResult> => {
       writeFileSync(files.STOP, '')
-      await opened
-    })
+      return await watcher
+    }
+    toEnd.push(stopped)
     const text = (file: string): string => existsSync(file) ? readFileSync(file, 'utf8') : ''
     const until = (said: () => boolean, waitMs?: number): Promise<boolean> => soon(() => {
       if (over) throw new Error(`no one looks: ${JSON.stringify(over)}`)
@@ -357,7 +360,10 @@ describe.runIf(process.platform === 'win32')('an engine\'s command on real Windo
     }
     await until(() => text(files.SESSION).endsWith('.'), 60_000)
     const session = text(files.SESSION)
-    if (!session.startsWith('interactive')) context.skip(`Nothing is proven of its windows: no person can see this session (${session})`)
+    if (!session.startsWith('interactive')) {
+      await stopped()
+      context.skip(`Nothing is proven of its windows: no person can see this session (${session})`)
+    }
     // PowerShell starts, and compiles what looks.
     await look(60_000)
     const answer = run(['plugin', 'add', 'wait'], MINUTE)
@@ -369,8 +375,8 @@ describe.runIf(process.platform === 'win32')('an engine\'s command on real Windo
     fake.go()
     expect(await answer).toMatchObject({ code: 0 })
     await look()
-    writeFileSync(files.STOP, '')
-    expect(await opened).toEqual({ status: 0, stdout: '', stderr: '' })
+    expect(await stopped()).toEqual({ status: 0, stdout: '', stderr: '' })
+    expect(text(files.OPENED)).toBe('')
     nothingLeft()
   }, 120_000)
 })

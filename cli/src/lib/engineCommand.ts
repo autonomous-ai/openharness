@@ -6,7 +6,7 @@
  * Its output goes to two files only this account reads, as a pipe would break under it once this process has gone.
  */
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { env } from '../config/env.js'
 import { commandWords, notRecorded, stillWorking, type EngineName } from './engineLines.js'
 import { startEngine } from './engineProcess.js'
@@ -44,11 +44,24 @@ const NONE: EngineAnswer = { code: null, stdout: '', stderr: '' }
 /** A command's output files, [stdout] and [stderr] open in this process. */
 interface Output { stdout: number; stderr: number; close(): void }
 
+const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException).code
+
+/** Makes [folder] in the one of them all, and that one when it is not there: never the data folder, which an uninstall may
+ *  have taken. The end of another command can take the one of them all, empty, between the two. */
+function makeFolder(folder: string): void {
+  for (let tries = 3; ; tries--) {
+    try { mkdirSync(dirname(folder), { mode: 0o700 }) } catch (error) { if (codeOf(error) !== 'EEXIST') throw error }
+    try {
+      mkdirSync(folder, { mode: 0o700 })
+      return
+    } catch (error) { if (codeOf(error) !== 'ENOENT' || tries === 1) throw error }
+  }
+}
+
 /** Opened to append: one that is emptied as the command writes goes on at its new end. */
-function openOutput(id: string): Output {
-  const folder = outputFolder(id)
+function openOutput(folder: string): Output {
   const open = (name: string): number => openSync(join(folder, name), 'ax+', 0o600)
-  mkdirSync(folder, { mode: 0o700 })
+  makeFolder(folder)
   const stdout = open('stdout')
   try {
     const stderr = open('stderr')
@@ -62,7 +75,8 @@ function openOutput(id: string): Output {
 function read(fd: number, maxBytes: number): { text: string; whole: boolean } {
   const { size } = fstatSync(fd)
   const bytes = Buffer.alloc(Math.min(size, maxBytes))
-  return { text: bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, 0)), whole: size <= maxBytes }
+  const got = readSync(fd, bytes, 0, bytes.length, 0)
+  return { text: bytes.toString('utf8', 0, got), whole: got === size }
 }
 
 function answerOf({ stdout, stderr }: Output, code: number | null, maxBytes: number): EngineAnswer {
@@ -77,12 +91,16 @@ function answerOf({ stdout, stderr }: Output, code: number | null, maxBytes: num
 /** The next look at each data folder's record, while one is left in it: one a folder, whoever asked for it. */
 const looks = new Map<string, NodeJS.Timeout>()
 
-async function look(dataDir: string, runs: EngineRuns): Promise<void> {
-  // A look that fails says nothing of what is left, and a full disk is when its output matters: there is another.
-  const left = await runs.look().catch(() => 1)
-  if (left === 0) return
+/** [left]: how many are known to be, before that look. */
+function lookLater(dataDir: string, runs: EngineRuns, left: number): void {
   clearTimeout(looks.get(dataDir))
-  looks.set(dataDir, setTimeout(() => { void look(dataDir, runs) }, LOOK_MS).unref())
+  looks.set(dataDir, setTimeout(() => { void look(dataDir, runs, left) }, LOOK_MS).unref())
+}
+
+async function look(dataDir: string, runs: EngineRuns, known = 0): Promise<void> {
+  // A look that fails says nothing of what is left, and a full disk is when its output matters: what was left still is.
+  const left = await runs.look().catch(() => known)
+  if (left > 0) lookLater(dataDir, runs, left)
 }
 
 /** One look at the record now and, while a command is left, one each minute in this process, which they do not hold. */
@@ -97,8 +115,8 @@ export function engineRunner(options: EngineRunnerOptions, deps: { start: StartE
   /** Under the record's lock. What has its answer already was not started. */
   function begin(id: string, args: string[]): { pid: null; answer: EngineAnswer } | { pid: number | null; ended: Promise<number | null>; output: Output } {
     let output: Output
-    try { output = openOutput(id) } catch (error) {
-      return { pid: null, answer: { ...NONE, unrecorded: (error as NodeJS.ErrnoException).code ?? errorKind(error) } }
+    try { output = openOutput(outputFolder(dataDir, id)) } catch (error) {
+      return { pid: null, answer: { ...NONE, unrecorded: codeOf(error) ?? errorKind(error) } }
     }
     const { stdout, stderr } = output
     try {
@@ -110,27 +128,41 @@ export function engineRunner(options: EngineRunnerOptions, deps: { start: StartE
     }
   }
 
+  /** [id]'s command is over, or none was started; whether its output had been emptied. An entry that could not be taken out
+   *  reads, for another process, as a command that runs: it is at a later look. */
+  async function isOver(id: string): Promise<boolean> {
+    const { emptied, owed } = await runs.ended(id)
+    if (owed) lookLater(dataDir, runs, 1)
+    return emptied
+  }
+
   const run = async (args: string[], timeMs: number, waitMs = TURN_WAIT_MS): Promise<EngineAnswer> => {
     const words = commandWords(args)
     const made = await runs.start({ engine, words, timeMs, waitMs }, (id) => begin(id, args))
     if (!('run' in made)) return heldAs(made)
-    if ('answer' in made.run) return made.run.answer
+    if ('answer' in made.run) {
+      await isOver(made.id)
+      return made.run.answer
+    }
     const { pid, ended, output } = made.run
     let timer: NodeJS.Timeout | undefined
-    const code = await Promise.race([ended, new Promise<'up'>((done) => { timer = setTimeout(() => done('up'), timeMs) })])
+    // Once this process has been held up past its time, its end may be there to be heard: it is, before that answer.
+    const up = new Promise<'up'>((done) => { timer = setTimeout(() => setImmediate(() => done('up')), timeMs) })
+    const code = await Promise.race([ended, up])
     clearTimeout(timer)
     if (code === 'up') {
       output.close()
       log(`[engine] ${engine} ${words} left running after ${Math.round(timeMs / 1000)} s · pid ${pid}`)
-      void look(dataDir, runs)
-      void ended.then(() => runs.ended(made.id))
+      // Whatever this look says of it: the record's time is the clock's, which may have been set back.
+      lookLater(dataDir, runs, 1)
+      void look(dataDir, runs, 1)
+      void ended.then(() => isOver(made.id))
       return { ...NONE, timedOut: true, running: { engine, words, pid, began: made.began, left: true } }
     }
     const answer = answerOf(output, code, maxBytes)
     output.close()
     // Asked once its output was read: whatever was emptied before that is in the record by now.
-    const { emptied } = await runs.ended(made.id)
-    return emptied ? { ...answer, code: null } : answer
+    return await isOver(made.id) ? { ...answer, code: null } : answer
   }
   return Object.assign(run, { hold: (waitMs = TURN_WAIT_MS) => runs.hold(engine, waitMs) })
 }

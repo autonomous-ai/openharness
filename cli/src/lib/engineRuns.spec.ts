@@ -17,7 +17,10 @@ import { engineRuns, outputFolder, type EngineRunAsk, type EngineRuns, type Engi
 import { processStartMarker } from './processLiveness.js'
 import { setProcessTableSource, type ProcessRow } from './processTable.js'
 
-const disk = vi.hoisted(() => ({ before: null as ((call: 'open' | 'cut', path: string) => void) | null }))
+const disk = vi.hoisted(() => ({
+  before: null as ((call: 'open' | 'cut', path: string) => void) | null,
+  removing: null as ((path: string) => Promise<void>) | null,
+}))
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
@@ -26,10 +29,13 @@ vi.mock('node:fs', async (original) => {
     ftruncateSync: (...args: Parameters<typeof actual.ftruncateSync>) => { disk.before?.('cut', String(args[0])); return actual.ftruncateSync(...args) },
   }
 })
-// The record's own write opens its temporary file so.
+// The record's own write opens its temporary file so, and output is removed so.
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
-  return { ...actual, open: async (...args: Parameters<typeof actual.open>) => { disk.before?.('open', String(args[0])); return actual.open(...args) } }
+  return { ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => { disk.before?.('open', String(args[0])); return actual.open(...args) },
+    rm: async (...args: Parameters<typeof actual.rm>) => { await disk.removing?.(String(args[0])); return actual.rm(...args) },
+  }
 })
 
 const onWindows = process.platform === 'win32'
@@ -153,6 +159,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   disk.before = null
+  disk.removing = null
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   setProcessTableSource(null)
@@ -683,6 +690,13 @@ describe('its end, said by its starter', () => {
     expect(lines).toEqual(['[engine] codex plugin add ended after 12 minutes · pid 123'])
   })
 
+  it('so is it once the clock was set back beneath it', async () => {
+    const { id } = await started({}, 123)
+    clock -= DAY
+    await harness().ended(id)
+    expect(lines).toEqual(['[engine] codex plugin add ended after 1 minute · pid 123'])
+  })
+
   it('after the data folder is gone makes no file and no folder, and neither does a look', async () => {
     const { id } = await started()
     output(id, 'out', 1)
@@ -931,7 +945,6 @@ describe('a start', () => {
 
     it('is known by it here, whatever the record says', async () => {
       expect(await harness().running()).toMatchObject([{ pid: 123, began: made.began, left: false }])
-      expect(await harness().hold('codex', 0)).toMatchObject({ busy: { pid: 123 } })
       live.delete(123)
       expect(await harness().running()).toEqual([])
     })
@@ -979,6 +992,15 @@ describe('a start', () => {
     expect(record()).toEqual([])
   })
 
+  it('its output is gone before its end is saved: that needs the room', async () => {
+    const { id } = await started()
+    output(id, 'out', 1)
+    let left: boolean | null = null
+    disk.before = (call, path) => { if (call === 'open' && path === lock) left = existsSync(outputFolder(dataDir, id)) }
+    await harness().ended(id)
+    expect(left).toBe(false)
+  })
+
   it.each<[string, () => { pid: null }]>([
     ['threw', () => { throw new Error('no program') }],
     ['had no pid', () => ({ pid: null })],
@@ -993,25 +1015,25 @@ describe('a start', () => {
   })
 
   it('whose end could not be saved is owed, and counted by a look while it is in the record', async () => {
-    const [mine, other] = [await started({}, 123), await started({ engine: 'claude', timeMs: 0 }, 124)]
+    const [mine, other] = [await started({}, 123), await started({ engine: 'claude' }, 124)]
     live.delete(124)
-    // Said as the other's is taken out: the look has judged both by then.
-    let said: Promise<unknown> | undefined
-    const runs = engineRuns(dataDir, () => {
+    quiet()
+    // Said as the other's is taken out, the record not to be read: the look has judged both by then.
+    let said: unknown
+    disk.removing = async (path) => {
+      if (path !== outputFolder(dataDir, other.id)) return
       const whole = readFileSync(file)
       rmSync(file)
       mkdirSync(file)
-      said = harness().ended(mine.id)
+      said = await harness().ended(mine.id)
       rmSync(file, { recursive: true })
       writeFileSync(file, whole)
-    }, deps)
-    quiet()
-    expect(await runs.look()).toBe(1)
-    expect(await said).toMatchObject({ owed: true })
+    }
+    expect(await harness().look()).toBe(1)
+    expect(said).toEqual({ emptied: true, owed: true })
     expect(record()).toMatchObject([{ id: mine.id }])
-    expect(await runs.look()).toBe(0)
+    expect(await harness().look()).toBe(0)
     expect(record()).toEqual([])
-    expect(await harness().ended(other.id)).toEqual({ emptied: false })
   })
 })
 

@@ -223,7 +223,11 @@ describe.skipIf(onWindows)('a command', () => {
     await soon(() => record()[0]?.pid !== null)
     await settled()
     fake.go()
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_500)
+    const cell = new Int32Array(new SharedArrayBuffer(4))
+    const [timeIsUp, giveUp] = [Date.now() + 2_000, Date.now() + 20_000]
+    while (Date.now() < timeIsUp || (!existsSync(join(at('codex'), 'ended')) && Date.now() < giveUp)) Atomics.wait(cell, 0, 0, 50)
+    // It ends right after it has noted that.
+    Atomics.wait(cell, 0, 0, 500)
     expect(await answer).toEqual({ code: 0, stdout: 'x'.repeat(MUCH), stderr: 'x'.repeat(MUCH) })
     nothingLeft()
   })
