@@ -155,12 +155,12 @@ export class AppWake {
       const opened = deps.monotonic()
       let phase: 'linking' | 'queueing' | 'over' = 'linking'
       // Before the link, which can start the thread.
-      const answered = deps.observed.wordsOut?.(target.agentId, what)
+      const answered = deps.observed.wordsOut(target.agentId, what)
       const end = (word: Word, result: SendResult, line: string = word, refused = false): void => {
         phase = 'over'
         cancel()
         this.running = undefined
-        answered?.(refused)
+        answered(refused)
         this.say('codex', word, line)
         resolve(result)
       }

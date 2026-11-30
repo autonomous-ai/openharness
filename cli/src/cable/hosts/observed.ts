@@ -719,7 +719,7 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agentId)
     // A hook's caller, which the scan's word and an hc terminal's pairing have none of.
     if (!e || !this.live(e) || e.caller === undefined || this.onTheirWay.has(agentId)) return false
-    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.heldStop !== undefined || e.queued) return false
+    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.queued) return false
     return e.agent.engine === 'codex' || (e.agent.engine === 'claude' && e.secondLook.crons === false)
   }
 
