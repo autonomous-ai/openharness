@@ -36,7 +36,7 @@ const SOURCE = new URL('./engineProcess.ts', import.meta.url).href
 const PLATFORMS: NodeJS.Platform[] = [process.platform, 'win32']
 
 const FAKE = String.raw`
-const { appendFileSync, existsSync, writeFileSync } = require('node:fs')
+const { appendFileSync, existsSync, writeFileSync, writeSync } = require('node:fs')
 const { join } = require('node:path')
 const at = (name) => join(DIR, name)
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => appendFileSync(at('signals'), signal + ' '))
@@ -53,9 +53,10 @@ if (args[0] === 'echo') {
     writeFileSync(at('eof'), 'eof')
     process.exit(7)
   })
-} else if (args[0] === 'wait') {
+} else if (args[0] === 'wait' || args[0] === 'save') {
   setInterval(() => {
     if (!existsSync(at('go'))) return
+    if (args[0] === 'save') for (const stream of [1, 2]) writeSync(stream, 'saving\n')
     writeFileSync(at('done'), 'done')
     process.exit(0)
   }, 20)
@@ -125,13 +126,16 @@ function folderOf(name: string): string {
   return at('folders')
 }
 
-/** A process that starts the fake in [mode] with three pipes, and then does [then] with its `child` and `ended`. It leads a
- *  group of its own, as a command in a terminal does. `ended` is its exit code, or the signal that ended it. */
-function starter(platform: NodeJS.Platform, then: string, mode = 'wait'): { pid: number; ended: Promise<unknown> } {
+/** A process that starts the fake in [mode] with three pipes, or its output on descriptors of the file [output], and then does
+ *  [then] with its `child` and `ended`. It leads a group of its own, as a command in a terminal does. `ended` is its exit code,
+ *  or the signal that ended it. */
+function starter(platform: NodeJS.Platform, then: string, { mode = 'wait', output }: { mode?: string; output?: string } = {}): { pid: number; ended: Promise<unknown> } {
   const script = `
+    const { openSync } = await import('node:fs')
     const { startEngine } = await import(${JSON.stringify(SOURCE)})
+    const output = ${output === undefined ? "'pipe'" : `openSync(${JSON.stringify(output)}, 'a')`}
     const { child, ended } = startEngine({
-      file: ${JSON.stringify(engine(platform))}, args: [${JSON.stringify(mode)}], platform: ${JSON.stringify(platform)}, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
+      file: ${JSON.stringify(engine(platform))}, args: [${JSON.stringify(mode)}], platform: ${JSON.stringify(platform)}, stdin: 'pipe', stdout: output, stderr: output,
     })
     ${then}
   `
@@ -167,6 +171,16 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
     expect(read('signals')).toBeNull()
   })
 
+  it.each(PLATFORMS)('its output on descriptors, it writes and saves once its starter is gone (as %s)', async (platform) => {
+    const { pid, ended } = starter(platform, WAITS, { mode: 'save', output: at('output') })
+    await started(1)
+    process.kill(pid, 'SIGKILL')
+    expect(await ended).toBe('SIGKILL')
+    go()
+    await done()
+    expect(read('output')).toBe('saving\nsaving\n')
+  })
+
   it.each(PLATFORMS)('lets its starter end, pipes and all (as %s)', async (platform) => {
     const { ended } = starter(platform, '')
     expect(await ended).toBe(0)
@@ -195,7 +209,7 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
       child.stdin.write(Buffer.alloc(4 * 1024 * 1024))
       await Promise.all([ended, closed])
       process.exit(child.stdin.errored ? 0 : 3)
-    `, 'die')
+    `, { mode: 'die' })
     expect(await ended).toBe(0)
   })
 
@@ -234,6 +248,8 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
     engine(platform, at('bin'))
     const env = { PATH: at('bin'), VARIABLE: 'its own' }
     vi.stubEnv('VARIABLE', 'this process\'s')
+    // So that no real one can be found by its name.
+    vi.stubEnv('PATH', at('nowhere'))
     expect(await start({ file: 'codex', args: ['echo', ...ODD], cwd: dir, env, platform }).ended).toBe(7)
     expect(given()).toEqual({ args: ['echo', ...ODD], cwd: dir, variable: 'its own' })
   })

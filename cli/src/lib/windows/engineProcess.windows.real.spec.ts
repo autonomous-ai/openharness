@@ -21,7 +21,7 @@ const SOURCE = new URL('../engineProcess.ts', import.meta.url).href
 
 // Its pid comes last: once it is noted, the fake has read and written what it does as it starts.
 const FAKE = String.raw`
-const { appendFileSync, existsSync, writeFileSync } = require('node:fs')
+const { appendFileSync, existsSync, writeFileSync, writeSync } = require('node:fs')
 const { join } = require('node:path')
 const at = (name) => join(DIR, name)
 process.on('exit', () => appendFileSync(at('exited'), process.pid + '\n'))
@@ -38,6 +38,7 @@ if (process.argv[2] === 'echo') {
 } else {
   setInterval(() => {
     if (!existsSync(at('go'))) return
+    if (process.argv[2] === 'save') for (const stream of [1, 2]) writeSync(stream, 'saving\n')
     writeFileSync(at('done'), 'done')
     process.exit(0)
   }, 20)
@@ -81,13 +82,14 @@ function start(options: Partial<EngineStart> = {}): EngineProcess {
   return engine
 }
 
-/** A process that starts the fake in [mode] with three pipes, and then does [then] with its `child` and `ended`. `ended` is
- *  its exit code, or the signal that ended it. */
-function starter(mode: 'wait' | 'echo' | 'end', then: string): { end: () => void; ended: Promise<unknown> } {
+/** A process that starts the fake in [mode] with three pipes, or its output on descriptors of the file [output], and then does
+ *  [then] with its `child` and `ended`. `ended` is its exit code, or the signal that ended it. */
+function starter(mode: 'wait' | 'save' | 'echo' | 'end', then: string, output?: string): { end: () => void; ended: Promise<unknown> } {
   const script = `
-    const { appendFileSync } = await import('node:fs')
+    const { appendFileSync, openSync } = await import('node:fs')
     const { startEngine } = await import(${JSON.stringify(SOURCE)})
-    const { child, pid, ended } = startEngine({ file: 'codex', args: [${JSON.stringify(mode)}], stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+    const output = ${output === undefined ? "'pipe'" : `openSync(${JSON.stringify(output)}, 'a')`}
+    const { child, pid, ended } = startEngine({ file: 'codex', args: [${JSON.stringify(mode)}], stdin: 'pipe', stdout: output, stderr: output })
     appendFileSync(${JSON.stringify(at('runner'))}, pid + '\\n')
     ${then}
   `
@@ -128,6 +130,17 @@ describe.runIf(process.platform === 'win32')('startEngine on real Windows', { ti
     expect(await ended).toBe(as)
     writeFileSync(at('go'), '')
     await soon(() => expect(read('done')).toBe('done'))
+    await gone(both)
+  })
+
+  it('its output on descriptors, it writes and saves once its starter is gone', async () => {
+    const { end, ended } = starter('save', WAITS, at('output'))
+    const both = await started()
+    end()
+    expect(await ended).toBe('SIGTERM')
+    writeFileSync(at('go'), '')
+    await soon(() => expect(read('done')).toBe('done'))
+    expect(read('output')).toBe('saving\nsaving\n')
     await gone(both)
   })
 
