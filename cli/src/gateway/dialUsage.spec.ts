@@ -215,6 +215,21 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     })
   })
 
+  // A voice or a tap late in a UTC day, whose wait ended past midnight, or an unplug before the send returned.
+  it('an answer on the dial on a day with no other use is a used day\'s, its other waits with it', () => {
+    const day = shift(TODAY, -1)
+    const answered = { dial_connected_installation_days: 1, dial_wait_dial_under_30s: 1, dial_wait_elsewhere_over_10m: 1, dial_wait_none: 1 }
+    const expected = { [`${day} dial_wait_used_day_installation_days`]: 1, [`${day} dial_wait_used_day_dial_under_30s`]: 1,
+      [`${day} dial_wait_used_day_elsewhere_over_10m`]: 1, [`${day} dial_wait_used_day_none`]: 1 }
+    const closed = merge(freshDialRecord(false), fileOf({ [day]: answered }), TODAY)
+    expect(totals(closed.adds, /^dial_(wait|used)_/)).toEqual(expected)
+    expect(closed.record.usedDays).toEqual([])
+    // The same from a series the file had before it was made again.
+    const one = merge(freshDialRecord(false), fileOf({ [day]: answered }, 1), day)
+    const two = merge(one.record, fileOf({ [day]: { dial_connected_installation_days: 1 } }, 2), TODAY)
+    expect(totals(two.adds, /^dial_(wait|used)_/)).toEqual(expected)
+  })
+
   it('a closed day adds nothing more', () => {
     const day = shift(TODAY, -1)
     const one = merge(freshDialRecord(false), fileOf({ [day]: { dial_connected_installation_days: 1, dial_open_ok: 1 } }), TODAY)
