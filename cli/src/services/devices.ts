@@ -1558,6 +1558,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         ...[...shown].map(([agentId, { line }]) => ({ agentId, machineId, question: true, text: line }))]
     },
     needRows: () => needRows(),
+    // A source that lists agents runs only beside the observed one.
+    wordsOut: (agentId, what) => observed!.wordsOut(agentId, what),
     notificationRead: (machineId, agentId, readToken) =>
       core.clients.sendLocal({ type: 'dial_notification_read', payload: { machineId, agentId, readToken } }),
     forked: (machineId, agentId, sourceAgentId) => core.clients.sendLocal({ type: 'dial_forked', payload: { machineId, agentId, sourceAgentId } }),

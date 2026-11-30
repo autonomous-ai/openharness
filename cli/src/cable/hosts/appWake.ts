@@ -41,8 +41,8 @@ export type WakeTarget =
 export interface AppWakeDeps {
   /** A Claude app session's tap link without its fallback; false when it definitely failed. */
   open(localId: string, agentId: string): Promise<boolean>
-  /** `wordsOut` is a ChatGPT thread's, which no send of the observed source marks; absent, its words are not marked. */
-  observed: Pick<ObservedSource, 'list' | 'onChange' | 'send'> & Partial<Pick<ObservedSource, 'wordsOut'>>
+  /** `wordsOut` is a ChatGPT thread's, which no send of the observed source marks. */
+  observed: Pick<ObservedSource, 'list' | 'onChange' | 'send' | 'wordsOut'>
   /** Called synchronously as the inbox holds a session's poll, with its Claude Code session id; its stop. */
   onPoll(listener: (sessionId: string) => void): () => void
   /** A timer; its cancel is returned. */

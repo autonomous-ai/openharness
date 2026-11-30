@@ -11542,7 +11542,7 @@ describe("a resting Claude app row's words (docs/plans/2026-11-21-dial-claude-ap
     const opens: string[] = []
     const wake = new AppWake({
       open: async (localId) => { opens.push(localId); return true },
-      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }) },
+      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }), wordsOut: () => () => {} },
       onPoll: () => () => {},
       after: (ms, run) => { timers.push({ ms, run }); return () => {} },
       // The ChatGPT app's: no ChatGPT row here.
@@ -11655,7 +11655,7 @@ describe("a resting ChatGPT row's words (docs/plans/2026-11-23-dial-chatgpt-voic
     const wake = new AppWake({
       // The Claude app's: no Claude row here.
       open: vi.fn(),
-      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }) },
+      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }), wordsOut: () => () => {} },
       onPoll: () => () => {},
       after: (ms, run) => { timers.push({ ms, run }); return () => {} },
       openThread: (threadId) => { opens.push(threadId); return new Promise<never>(() => {}) },

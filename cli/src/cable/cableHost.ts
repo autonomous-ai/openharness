@@ -45,6 +45,7 @@ import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd, type D
 import { HarnessSource } from './hosts/harness.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
 import { agentPlaceName, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
+import { observedAgentId } from './hosts/observed.js'
 import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
@@ -159,6 +160,9 @@ export interface CableHostWiring {
   voiceEnded?: (end: DialVoiceEnd) => void
   /** The person's words from the dial reached that agent: its notice cards close (cable/notices.ts `spoken`). */
   spoke?: (agentId: string) => void
+  /** Words go to that session, by its id in the observed source, from another source (ObservedSource.wordsOut). Absent, they
+   *  are not marked. */
+  wordsOut?: (agentId: string, what: SendKind) => (refused: boolean) => void
   /** Pins the card a voice answers (cable/notices.ts `pin`). Absent, no card is. */
   replyPin?: (id: string, agentId: string) => PinAnswer
   /** Sends the words that answer a pinned card (cable/replySends.ts). */
@@ -270,6 +274,9 @@ interface PendingPick { machineId: string; replaced: boolean; done: Promise<Mach
 
 /** A pick's end that says no about that machine and nothing about the lane (deviceFleet.ts select and codeFor). */
 const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING'])
+
+/** The sources whose own send marks its words on their way: the observed one, and the two apps' by their wake (appWake.ts). */
+const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
 export class DaemonCableHost implements CableHost {
   /**
@@ -1343,10 +1350,22 @@ export class DaemonCableHost implements CableHost {
     // settles in front, as a tap (focus) and a swipe (swipeEnded) do.
     const on = this.outsideEntry(agentId)
     if (on?.source.send) {
-      return on.source.send(on.agent, text, what).then((sent) => sent.ok ? sent : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
+      const answered = this.wordsOut(on, what)
+      return on.source.send(on.agent, text, what)
+        .then((sent) => sent.ok ? sent : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
+        .finally(answered)
     }
     if (this.outside(agentId)) return { ok: false, machine: this.wiring.machineName(), reason: 'it runs outside Harness' }
     return this.viaFleet((r) => r.sendTurn(agentId, text))
+  }
+
+  /** Marks words on their way to that agent's session where its source does not, as their start's hook, which the observed
+   *  source may hear, reads as the person's. Never as refused: such a source says the same of words it refused before it
+   *  typed them and of words it typed that were not answered, and nothing closes a card on a guess (Diego, 2026-11-30). */
+  private wordsOut({ agent: { engine, sessionId }, source }: HostEntry, what: SendKind = 'plain'): () => void {
+    const answered = sessionId && !MARKING_SOURCES.has(source.id)
+      ? this.wiring.wordsOut?.(observedAgentId(engine, sessionId), what) : undefined
+    return () => answered?.(false)
   }
 
   replyPin(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string } {
