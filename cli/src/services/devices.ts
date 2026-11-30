@@ -2113,12 +2113,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── an agent's notice ──────────────────────────────────────────────────────────────────────────────
   //
   // `harness device notify`: the agent's own one line for the person, a card every dial pins until that agent closes it,
-  // leaves, or the card is 24 hours old; a proceeding or plain one also goes at the person's next prompt to it, or a
-  // Harness agent's next turn (cable/notices.ts `prompted`). A tap that opens it in its app keeps it, so the dial's face of that agent
-  // still asks; a tap on a caller no list holds opens nothing and ends it. It takes its own path to the dials, never
-  // `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window open on its tab too, which
-  // holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does not hold
-  // (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
+  // leaves or starts a new conversation in its pane, a newer card takes its place, or the card is 24 hours old. A Voice on
+  // it that reached takes it, and any other words of the dial that reached an agent outside a pane take that agent's every
+  // card (`spoken`). A proceeding or plain one also goes at the person's next prompt to it, or a Harness agent's next turn
+  // (`prompted`), and a Harness agent's each go with the last dial (cable/notices.ts). A tap that opens it in its app keeps
+  // it, so the dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends it. It takes its
+  // own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window
+  // open on its tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does
+  // not hold (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
   /** Whose notice it is, read from what the devices hold, with no wait: the listener gives a connection 2 s. */
   const noticeCaller = ({ engine, sessionId, folder }: NoticeAsk): NoticeCaller => {
     const who = { name: folder ?? 'An agent', machine: core.machine.name() }
@@ -2263,16 +2265,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!stopped) part.call('notices', () => notices.ended(agentId))
   }
   /** A card shown is a wait on the person when it rang, unless its agent says it proceeds (Decision 8): the waits count
-   *  the dial's rings, so a card held quiet or queued behind another opens none. A proceeding card that takes the place of
-   *  the agent's other card answers that one's wait: the person most likely acted. */
+   *  the dial's rings, so a card held quiet, or queued behind another with no dial that says `needs`, opens none till it
+   *  rings (rouseNotice, reaskNotice). A proceeding card that takes the place of the agent's other card answers that one's
+   *  wait: the person most likely acted. */
   const noticeShown = (ask: NoticeAsk, card: NonNullable<NoticeOutcome['card']>): void => count((usage) => {
     const { agentId, host } = noticeCaller(ask)
     const key = noticeWait(agentId, card)
     usage.noticeShown(key, card.quiet)
     // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts; a Harness
     // agent's while its continuation runs, till that one's done, as the devices hold no stop of its: its reader continues
-    // the turn (rangInContinuation). A card that rang no dial, held quiet or queued behind its agent's waiting card, is
-    // none.
+    // the turn (rangInContinuation). A card that rang no dial, held quiet or queued as above, is none.
     const rang = !card.rang ? undefined : host === 'harness' ? rangInContinuation(agentId) : observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
     if (card.kind === 'proceeding') usage.waitEnded(key, 'answered')
