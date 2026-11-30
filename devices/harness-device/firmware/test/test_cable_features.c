@@ -37,9 +37,12 @@ int main(void)
     check("{\"features\":[\"Question.tier\",\"question.Tier\",\"question\",\"tier\",\"questionTier\",\"question.tier.2\"]}", 0);
     // The daemon's fullest round-dial welcome sets every bit.
     check("{\"features\":[\"voice.draft\",\"agents.refresh\",\"form\",\"selection\",\"visit\","
-          "\"question.review\",\"apps.switch\",\"question.tier\",\"settings\"]}", 511u);
+          "\"question.review\",\"apps.switch\",\"question.tier\",\"settings\",\"needs\"]}", 1023u);
     assert(!(CABLE_FEATURE_APPS_SWITCH & (CABLE_FEATURE_SETTINGS | 63u)));
     assert(!(CABLE_FEATURE_QUESTION_TIER & 255u));
+    check("{\"features\":[\"needs\"]}", CABLE_FEATURE_NEEDS);
+    check("{\"features\":[\"Needs\",\"NEEDS\",\"need\",\"needs.2\",\"needs \"]}", 0);
+    assert(!(CABLE_FEATURE_NEEDS & 511u));
     static const char *names[] = {"form", "selection", "visit", "voice.draft", "question.review", "agents.refresh"};
     for (unsigned mask=0; mask<64; mask++) {
         cJSON *root=cJSON_CreateObject(), *array=cJSON_AddArrayToObject(root,"features");
@@ -56,5 +59,17 @@ int main(void)
     assert(cJSON_AddItemToArray(array,cJSON_CreateString("form")));
     assert(cable_features_parse(root)==0);
     cJSON_Delete(root);
+    // A later daemon may say names this build does not know. Sixteen in all are read; a seventeenth takes all ten
+    // known ones away, so the daemon holds its count under that.
+    static const char *known[] = {"voice.draft","agents.refresh","form","selection","visit","question.review",
+        "apps.switch","question.tier","settings","needs"};
+    for (int unknown=6; unknown<=7; unknown++) {
+        root=cJSON_CreateObject(); array=cJSON_AddArrayToObject(root,"features");
+        assert(root && array);
+        for (int i=0;i<unknown;i++) assert(cJSON_AddItemToArray(array,cJSON_CreateString("future")));
+        for (int i=0;i<10;i++) assert(cJSON_AddItemToArray(array,cJSON_CreateString(known[i])));
+        assert(cable_features_parse(root)==(unknown==6 ? 1023u : 0));
+        cJSON_Delete(root);
+    }
     puts("host features: PASS (legacy default, 64 combinations, unknown/type/size bounds, no allocations)");
 }

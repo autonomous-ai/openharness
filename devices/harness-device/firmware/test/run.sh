@@ -225,5 +225,6 @@ if [[ -n "${IDF_PATH:-}" ]]; then
     python3 "$here/test_cable_identity.py"
     python3 "$here/test_cable_models.py"
     python3 "$here/test_cable_outbound.py"
+    python3 "$here/test_cable_needs.py"
 fi
 

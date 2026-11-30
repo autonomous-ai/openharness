@@ -81,9 +81,31 @@ static unsigned hint_calls;
 static bool usb_serial_jtag_is_connected(void) { return usb_host; }
 static void ui_set_link_hint(ui_link_hint_t hint) { hint_calls++; hint_shown = hint; }
 static void ui_set_connected(bool value) { connected = value; }
-static void session_down(const char *why) {
-    (void)why; assert(owner == 1); down_count++; s_session = false; connected = false;
-}
+// The real end of a session, on its one owner: nothing the daemon vouched for outlives it, the needs rows among them.
+#define portMAX_DELAY 0
+static atomic_uint s_features;
+static int s_agent_count, s_agents_total;
+static bool s_has_window, s_agents_machine_view, s_agents_building;
+static char s_agents_tab[48], s_machine_name[40], s_machine_id[48];
+static uint32_t s_agents_generation;
+static unsigned needs_forgotten;
+static void xSemaphoreTake(void *lock,int wait) { (void)lock; (void)wait; }
+static void xSemaphoreGive(void *lock) { (void)lock; }
+static void ui_request_agent_reload(void) {}
+static void cable_machines_clear(int *m) { assert(m == &s_machines); }
+static void ui_machines_clear(void) { assert(owner == 1); down_count++; }
+static void ui_apps_forget(void) {}
+static void ui_needs_forget(void) { assert(owner == 1 && !s_session && !s_features && connected); needs_forgotten++; }
+static void cable_link_set_log_framing(bool on) { assert(!on); }
+static void fw_update_abort(const char *why) { assert(why); }
+static void pet_forget_transfer(void) {}
+#undef ESP_LOGI
+#define ESP_LOGI(tag,...) ((void)(0 && printf(__VA_ARGS__)))
+'''
+code += function(client, 'session_down')
+code += '''
+#undef ESP_LOGI
+#define ESP_LOGI(...) ((void)0)
 '''
 code += function(client, 'session_tick')
 code += r'''
@@ -167,7 +189,7 @@ int main(void) {
     unsigned calls=attempts;assert(cable_client_start());assert(calls==attempts&&notifications==1);
     s_tick = counted_tick; owner = 1;
     if (!setjmp(loop_done)) reader_task(NULL);
-    assert(ticks == 4 && frames == 3 && down_count == 1);
+    assert(ticks == 4 && frames == 3 && down_count == 1 && needs_forgotten == 1);
     // The wordmark's hint: one call per change, never one per tick.
     int64_t t = INT64_C(100000000);
     s_session = false; hint_calls = 0; usb_host = false;
@@ -182,7 +204,9 @@ int main(void) {
     session_tick(NULL); assert(hint_shown == UI_LINK_HINT_NONE && hint_calls == 4);
     now = t + 100000; session_tick(NULL); assert(hint_calls == 4);
     // Silence ends the session: the 5 s count starts there, not at the last frame.
+    connected = true; s_features = 1023;
     now = t += 15000001; session_tick(NULL); assert(!s_session && down_count == 2 && hint_calls == 4);
+    assert(needs_forgotten == 2);
     now = t + 4900000; session_tick(NULL); assert(hint_calls == 4);
     now = t + 5000000; session_tick(NULL); assert(hint_shown == UI_LINK_HINT_OPEN_APP && hint_calls == 5);
     owner = 0; s_running = false; connected = false;
@@ -195,7 +219,7 @@ int main(void) {
     free(s_agents);
     vSemaphoreDelete(s_agents_lock);vSemaphoreDelete(s_models_sem);vTaskDelete(hello_handle);
     assert(!live&&!hellos);
-    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap and the wordmark hint PASS");
+    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten and the wordmark hint PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-cable-session-') as folder:
