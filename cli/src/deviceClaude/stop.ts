@@ -3,10 +3,11 @@
  * to the person, while a dial is attached, the person is away and the agent rang nothing, is stopped once and asked to
  * decide: ring the dial with `harness device notify`, or end (docs/plans/2026-11-26-needs-you-right-design.md, Part 5).
  *
- * It reads four fields of the hook's input: `session_id`, `cwd`, `stop_hook_active` and `last_assistant_message`, and
- * for Codex `transcript_path`, whose first line alone it reads. The answer's last characters and that line never leave
- * this process: they are not sent, logged, printed or kept. The devices get the engine, the session id and one bit,
- * whether the answer's tail asks.
+ * It reads four fields of the hook's input: `session_id`, `cwd`, `stop_hook_active` and `last_assistant_message`; for
+ * Codex `transcript_path`, whose first line alone it reads, and for Claude Code whether `session_crons` is empty. The
+ * answer's last characters, that line and the scheduled prompts never leave this process: they are not sent, logged,
+ * printed or kept. The devices get the engine, the session id, whether the answer's tail asks and, for Claude Code,
+ * whether a prompt is scheduled.
  *
  * A session in the data folder (Harness's own one-shots), a headless run (`claude -p`, `codex exec`, Codex run as
  * another agent's MCP tool: nobody is there to ring) and an engine whose skill is not on tell the devices nothing. Every
@@ -45,6 +46,16 @@ export function endsOnAsk(message: string): boolean {
 export function asksOf(input: Record<string, unknown>): boolean {
   const message = input.last_assistant_message
   return input.stop_hook_active !== true && typeof message === 'string' && endsOnAsk(message)
+}
+
+/**
+ * Whether Claude Code has a scheduled prompt; nothing said when its list is missing or not one, or for Codex. A
+ * scheduled round's prompt hook reads as the person's own, so the person's typing may close their cards only where no
+ * round can come (Diego, 2026-11-30; docs/plans/2026-11-30-notice-reply-design.md, Typing).
+ */
+function cronsOf(engine: StopDeps['engine'], input: Record<string, unknown>): { crons?: boolean } {
+  const list = input.session_crons
+  return engine === 'claude' && Array.isArray(list) ? { crons: list.length > 0 } : {}
 }
 
 /**
@@ -107,7 +118,7 @@ export interface StopDeps {
   /** Whether the dial is set up for this engine: its plugin on, not removed, and Harness's skill in its home. */
   acts(): boolean
   /** The devices' answer to the report, or a status or null for none: bounded by NUDGE_ANSWER_MS. */
-  ask(message: { type: 'nudge'; engine: 'claude' | 'codex'; sessionId: string; ask: boolean }): Promise<Record<string, unknown> | number | null>
+  ask(message: { type: 'nudge'; engine: 'claude' | 'codex'; sessionId: string; ask: boolean; crons?: boolean }): Promise<Record<string, unknown> | number | null>
   out(line: string): void
 }
 
@@ -124,7 +135,7 @@ export async function runStop(deps: StopDeps): Promise<0> {
     if (typeof cwd !== 'string' || within(deps.dataDir, cwd)) return 0
     if (deps.headless(input) || !deps.acts()) return 0
     const ask = asksOf(input)
-    const answer = await deps.ask({ type: 'nudge', engine: deps.engine, sessionId, ask })
+    const answer = await deps.ask({ type: 'nudge', engine: deps.engine, sessionId, ask, ...cronsOf(deps.engine, input) })
     if (ask && isYes(answer)) deps.out(stopOutput())
   } catch {
     // Nothing printed: the turn ends as it would without Harness.
