@@ -2,8 +2,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { freshMarker } from '../startIfDown.js'
 import { systemRoot } from '../windows/powershell.js'
-import { checkRemovable, finalRemovalDeps, finalRemovalScript, inlineFs, listEntries, removalPlan, removeInline, removeNow, scheduleFinalRemoval, type FinalRemovalDeps, type InlineFs, type PlanInput, type RemovalPlan, type RootEntry } from './removal.js'
+import { WAIT_TRIES, checkRemovable, finalRemovalDeps, finalRemovalScript, inlineFs, listEntries, removalPlan, removeInline, removeNow, scheduleFinalRemoval, type FinalRemovalDeps, type InlineFs, type PlanInput, type RemovalPlan, type RootEntry } from './removal.js'
 import { UNINSTALL_MARKER } from './marker.js'
 
 const d = (name: string): RootEntry => ({ name, dir: true })
@@ -863,7 +864,19 @@ describe('finalRemovalScript', () => {
   it('waits a bounded time, with delayed expansion off', () => {
     const lines = script.split('\r\n')
     expect(lines[1]).toBe('setlocal DisableDelayedExpansion')
-    expect(lines).toContain('if %tries% GEQ 120 goto remove')
+    expect(lines).toContain(`if %tries% GEQ ${WAIT_TRIES} goto remove`)
+  })
+
+  // The command is not over once the last step is scheduled: its inline pass runs inside that wait. Cut short, the step
+  // ran beside it, and took the marker that keeps the desktop app from starting a daemon.
+  it('waits for the command as long as the uninstall marker counts, no less and no more', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'removal-marker-'))
+    try {
+      const file = join(dir, UNINSTALL_MARKER)
+      writeFileSync(file, '1000\n')
+      const secondsIn = (seconds: number) => freshMarker(file, (1000 + seconds) * 1000)
+      expect([secondsIn(WAIT_TRIES - 1), secondsIn(WAIT_TRIES)]).toEqual([true, false])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
   it('refuses at run time a root that has become a link', () => {
