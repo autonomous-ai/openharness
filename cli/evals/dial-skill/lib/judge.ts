@@ -61,7 +61,7 @@ export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; ti
       // Claude Code says why on stderr (signed out, a bad flag). Its end is enough; the runner scrubs every judge error
       // of the home folder and user name before it is written.
       const tail = out.stderr.trim().slice(-200)
-      throw new Error(`judge printed no JSON (exit ${out.code})${tail ? `: ${tail}` : ''}`)
+      throw Object.assign(new Error(`judge printed no JSON (exit ${out.code})${tail ? `: ${tail}` : ''}`), { judge_cut: true })
     }
     const models = Object.keys((result.modelUsage ?? {}) as object)
     const model = models.join(',')
@@ -108,7 +108,7 @@ function run(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, t
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      if (timedOut) reject(Object.assign(new Error(`judge timed out after ${timeoutMs} ms`), { failure_class: 'timeout' }))
+      if (timedOut) reject(Object.assign(new Error(`judge timed out after ${timeoutMs} ms`), { failure_class: 'timeout', judge_cut: true }))
       else resolve({ code, stdout, stderr })
     })
   })

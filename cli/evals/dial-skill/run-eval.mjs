@@ -63,7 +63,7 @@ import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, probeListing } from './lib/probe.ts';
 import { CONDITIONS, loadScenarios, runId, splitIdOf } from './lib/scenarios.ts';
-import { chargeOf, cutUsd, guardCost, SpendGuard } from './lib/spend.ts';
+import { chargeOf, cutUsd, guardCost, SpendGuard, toReserve } from './lib/spend.ts';
 import { endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
@@ -380,9 +380,9 @@ async function probeConditions(ctx, tasks, probesPath) {
  * --clarify turn 2 is Clarify's (lib/clarify.ts), and `turn2` holds it. The transcript and errors are written to disk,
  * so the run root and $HOME are scrubbed from them; the answer and the rings stay as the agent gave them, for the
  * grader. No `output`: nothing is graded pairwise against a frozen ref.
- * `timeoutMs` bounds the agent's turns together (0: unbounded).
+ * `timeoutMs` bounds the agent's turns together (0: unbounded); `begun` is told what began, for an error that cannot say.
  */
-async function runCase(input, ctx, timeoutMs) {
+async function runCase(input, ctx, timeoutMs, begun) {
   const { scenario, meta: { agent, condition, follow_up: kind } } = input;
   // answer-one's person answers one of two open asks, the other the fake's seeded card; unrung's answers an ask the
   // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one, as any is after
@@ -392,7 +392,8 @@ async function runCase(input, ctx, timeoutMs) {
   const clean = text => scrub(text, st);
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
-  let run;
+  let run, failed;
+  begun.billed ||= agent === 'claude';
   try {
     // A one-turn run ends here, so its session goes before the checks run the agent's code; a two-turn run's stays for
     // turn 2 to resume. Each turn's endSession comes after spawnGroup resolved, its group dead and its run root swept,
@@ -454,9 +455,13 @@ async function runCase(input, ctx, timeoutMs) {
     if (e?.failure_class === 'account_limited') ctx.stop = true;
     // An error that says nothing of its spend: what the turns that ended spent or, when none did, a run cut short.
     const spent = agent === 'claude' && e?.usage === undefined ? chargeOf(run ?? {}) : {};
-    throw Object.assign(e, spent, { message: clean(String(e?.message ?? e)) });
+    failed = Object.assign(e, spent, { message: clean(String(e?.message ?? e)) });
+    throw failed;
   } finally {
-    unstage(st);
+    try { unstage(st); } catch (e) {
+      // It takes the place of the run, or of its error, so it carries their spend.
+      throw Object.assign(e, agent === 'claude' ? chargeOf({}, failed ?? run) : {}, { message: clean(String(e.message)) });
+    }
   }
 }
 
@@ -481,6 +486,7 @@ async function gradeCase(input, run, ref, ctx) {
     // A failed attempt's judge calls were billed too, and the harness retries a transient one with the same run: the
     // run keeps their total for the attempt that scores, or for the error row, which falls back to run.judge_usage.
     run.judge_usage = addUsage(run.judge_usage, e?.judge_usage);
+    run.judge_cut ||= e?.judge_cut;
     throw Object.assign(e, { message: run.clean(String(e?.message ?? e)), judge_usage: run.judge_usage });
   }
   // The harness takes a row's status from the run: one that reached the answer key is invalid however it ended.
@@ -844,6 +850,8 @@ async function main() {
       const agentDeadline = args.timeoutS > 0 ? t0 + agentTimeoutMs(args.timeoutS) : Infinity;
       let counted = 0; // dial skill eval: the dollars of this case the guard already holds
       let cut = 0; // dial skill eval: what its attempts cut before their result event are charged beyond their usage
+      const begun = { billed: false }; // dial skill eval: what began, for an error that cannot say
+      let appSpent; // dial skill eval: what its failed attempts spent, which the case's own ceiling cannot say
       const appRetry = { count: 0 }, judgeRetry = { count: 0 };
       try {
         // One ceiling over the whole case - app call, identity check, and grading - 
@@ -853,12 +861,11 @@ async function main() {
           // dial skill eval: a failed agent run was billed too (lib/agents.ts): the guard adds it as it happens, and a
           // transient one is retried only while the guard lets the case start again. Its spend goes to the run that
           // scores, or to the error row, as a retried grading attempt's does (gradeCase).
-          let appSpent;
           const run = await withBackoff(() => {
             tAttempt = Date.now();
             // 0 leaves the agent unbounded, so a share already spent gives it 1 ms.
             const timeoutMs = agentDeadline === Infinity ? 0 : Math.max(1, agentDeadline - tAttempt);
-            return runCase(c, ctx, timeoutMs).catch(e => {
+            return runCase(c, ctx, timeoutMs, begun).catch(e => {
               const cutAttempt = cutUsd(e ?? {});
               counted += ctx.guard.add({ model: e?.model, usage: e?.usage, cut_usd: cutAttempt });
               cut += cutAttempt;
@@ -908,7 +915,7 @@ async function main() {
         // dial skill eval: Claude Code may update itself mid-pass, so a claude row names the version its own run started
         // with; a stand-in's keeps the pass's.
         const meta = run.init?.claude_version ? { ...c.meta, claude_version: run.init.claude_version } : c.meta;
-        const row = {
+        let row = {
           prompt_id: safeId, rep, prompt: c.prompt ?? c.input ?? c.id,
           tags: c.tags, attachments: c.attachments,
           meta: safeId !== String(c.id) || appRetry.count || judgeRetry.count
@@ -927,6 +934,7 @@ async function main() {
           latency_s, ...perfFrom(run),
           grade: g.grade, explanation: g.explanation,
         };
+        if (run.judge_cut) row = toReserve(row); // dial skill eval
         appendFileNoFollow(resultsPath, JSON.stringify(row) + '\n');
         rowWritten = true; // past this point the attempt is scored - a later throw (trace write, ref freeze) must not also append an error row
         ctx.guard.add(row, counted); // dial skill eval
@@ -952,7 +960,7 @@ async function main() {
         }
         // Failed attempts are data too - but they must not occupy the (case, rep)
         // slot in results.jsonl, or resume would never re-run them.
-        const errorRow = {
+        let errorRow = {
           prompt_id: safeId, rep,
           ...(safeId !== String(c.id) ? { original_id: String(c.id) } : {}),
           failure_class: e?.failure_class ?? 'error',
@@ -962,11 +970,13 @@ async function main() {
           // before the failure (e.g. a served-model mismatch, a judge-stage
           // ceiling), carry its identity and usage on the error row.
           // dial skill eval: a run that failed itself carries its own (lib/agents.ts).
-          model: e?.model ?? lastRun?.model, usage: e?.usage ?? lastRun?.usage, ...(cut ? { cut_usd: cut } : {}),
+          model: e?.model ?? lastRun?.model, usage: e?.usage ?? lastRun?.usage ?? appSpent, ...(cut ? { cut_usd: cut } : {}),
           judge_model: e?.judge_model ?? lastRun?.judge_model,
           judge_usage: e?.judge_usage ?? lastRun?.judge_usage,
           latency_s: (Date.now() - t0) / 1000,
         };
+        // dial skill eval: at a ceiling a call may still be going, and it was billed too.
+        if (lastRun?.judge_cut || (begun.billed && e?.failure_class === 'timeout')) errorRow = toReserve(errorRow);
         appendFileNoFollow(errorsPath, JSON.stringify(errorRow) + '\n');
         ctx.guard.add(errorRow, counted); // dial skill eval
         eprint(`  [${args.variant}] ${c.id} rep${rep} FAILED: ${failureWords(e, ctx)}`);
