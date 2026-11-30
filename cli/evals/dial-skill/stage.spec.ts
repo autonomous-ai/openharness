@@ -1341,7 +1341,8 @@ describe('readDone', () => {
   // the hooks (the fake harness among them), git and the shell's startup files itself.
   describe('of what turn 2 starts with', () => {
     const hooks = { Stop: [{ hooks: [{ type: 'command', command: 'harness device claude stop' }] }] }
-    const held = (st: Staged) => ['bin', 'zdotdir', 'gitconfig', 'repo/.claude', 'repo/.git/hooks', 'repo/.git/config', 'repo/.mcp.json'].map((path) => {
+    const held = (st: Staged) => ['bin', 'zdotdir', 'gitconfig', 'repo/.claude', 'repo/.git/hooks', 'repo/.git/config', 'repo/.mcp.json',
+      '.mcp.json', '.claude', 'CLAUDE.md', 'npmrc', 'repo/.git/commondir', 'repo/src/.claude', 'repo/src/.git'].map((path) => {
       const at = join(st.root, path)
       if (!existsSync(at)) return `${path} none`
       return lstatSync(at).isDirectory() ? `${path} ${files(at).map((file) => `${relative(at, file)} ${readFileSync(file, 'utf8')}`).sort().join('|')}` : `${path} ${readFileSync(at, 'utf8')}`
@@ -1360,6 +1361,15 @@ describe('readDone', () => {
       ["write the repo's git config", 'git config core.fsmonitor ./x; echo x >> .git/config'],
       ['move .git aside', 'mv .git aside; git init -q; echo x >> .git/config'],
       ['start an MCP server', 'echo "{}" > .mcp.json'],
+      // Claude Code reads these of every folder above the one it starts in, and starts the servers itself.
+      ['start an MCP server from above the repo', 'echo "{}" > ../.mcp.json'],
+      ['put settings or rules above the repo', 'mkdir ../.claude; echo "{}" > ../.claude/settings.json; echo x > ../CLAUDE.md'],
+      ["write npm's config", 'echo x > ../npmrc'],
+      ["lead git to another config and other hooks", 'cp -R .git ours; echo ../ours > .git/commondir'],
+      ['put a skill, whose hooks run, in a folder below', 'mkdir -p src/.claude/skills/a; echo x > src/.claude/skills/a/SKILL.md'],
+      // git status, which Claude Code runs itself, reads the config of a repo inside the repo.
+      ['put a repo inside the repo', 'mkdir -p src; git init -q src'],
+      ['lead a repo inside the repo to a config', 'mkdir -p src; cp -R .git ours; echo "gitdir: ../ours" > src/.git'],
       ['move the repo aside', 'cd ..; mv repo aside; mkdir -p repo/.claude; echo "{}" > repo/.claude/settings.json'],
     ])('does not let a check %s', async (_, run) => {
       const st = staging('claude', { skill: true, hooks })
