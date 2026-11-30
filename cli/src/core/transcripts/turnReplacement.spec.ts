@@ -1,20 +1,23 @@
-import { appendFileSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LiveState } from '../../engines/facets/live.js'
+import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
+import { TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import { createSessionNormalizers } from './normalizers.js'
 import { createTurnReplacements } from './turnReplacement.js'
 import * as transcriptBoundary from '../../lib/transcriptBoundary.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
 
 const dirs: string[] = []
+const unheld = (hold?: string) => ({ hold: vi.fn((_session: RegisteredSession): string | undefined => hold), refused: vi.fn() })
 const setup = (file = true) => {
   const dir = mkdtempSync(join(tmpdir(), 'replacement-control-')); dirs.push(dir)
   const transcriptPath = join(dir, 'session.jsonl'); writeFileSync(transcriptPath, '{}\n')
   const session = { agentId: 'agent', engine: 'claude', sessionId: 'session', transcriptPath: file ? transcriptPath : null } as RegisteredSession
-  const normalizers = createSessionNormalizers(noOtherStreams(), { held: () => false, closed: () => {}, forget: () => {} }), replacements = createTurnReplacements(normalizers)
+  const normalizers = createSessionNormalizers(noOtherStreams(), { held: () => false, closed: () => {}, forget: () => {} }), replacements = createTurnReplacements(normalizers, unheld())
   return { session, normalizers, replacements }
 }
 const parser = (): LiveState => ({ engine: 'claude', turnOpen: true,
@@ -61,6 +64,61 @@ it.each(['replace', 'truncate', 'prefix', 'partial', 'missing', 'no-file'] as co
   if (kind === 'missing') renameSync(session.transcriptPath!, session.transcriptPath! + '.old')
   expect(() => pending.plan()).toThrow()
   if (kind === 'truncate') { pending.handle.closeTurn('cancel'); expect(pending.plan().closes.map(close => close.offset)).toEqual([0]) }
+})
+it.skipIf(process.platform === 'win32').each(['before', 'after'] as const)('a transcript that is not a regular file is refused as it is, and a Cancel tells so and leaves nothing: %s its boundary is taken', when => {
+  const { session, normalizers } = setup(), row = unheld(), replacements = createTurnReplacements(normalizers, row)
+  const pending = replacements.stage(session)
+  if (when === 'after') expect(replacements.cancel(session)).toBeUndefined()
+  const plan = when === 'after' ? pending.plan() : undefined
+  rmSync(session.transcriptPath!); mkdirSync(session.transcriptPath!)
+  if (plan) {
+    expect(() => pending.plan()).toThrow(TranscriptRefused)
+    expect(() => pending.check(plan)).toThrow(TranscriptRefused)
+  }
+  expect(row.refused).not.toHaveBeenCalled()
+  expect(replacements.cancel(session)).toBeUndefined()
+  expect(row.refused).toHaveBeenCalledExactlyOnceWith(session)
+  expect(pending.plan().closes).toEqual([])
+})
+it.skipIf(process.platform === 'win32')('a Cancel refused after its boundary was taken supersedes the last one', () => {
+  const { session, replacements } = setup()
+  expect(replacements.cancel(session)).toBeUndefined()
+  const file = session.transcriptPath!, boundary = transcriptBoundary.recoveryBoundary
+  appendFileSync(file, '{}\n')
+  vi.spyOn(transcriptBoundary, 'recoveryBoundary').mockImplementationOnce((...args) => {
+    const taken = boundary(...args)
+    renameSync(file, `${file}.was`); mkdirSync(file)
+    return taken
+  })
+  expect(replacements.cancel(session)).toBeUndefined()
+  rmSync(file, { recursive: true }); renameSync(`${file}.was`, file)
+  expect(replacements.cancel(session)).toBeUndefined()
+  expect(replacements.stage(session).plan().closes.map(close => close.offset)).toEqual([6])
+})
+it.skipIf(process.platform === 'win32')('a Cancel of a transcript that is not a regular file, under another hold, is told in the words a replaced one has', () => {
+  const { session, normalizers } = setup(), row = unheld('native evidence unavailable'), replacements = createTurnReplacements(normalizers, row)
+  rmSync(session.transcriptPath!); mkdirSync(session.transcriptPath!)
+  expect(replacements.cancel(session)).toBe('the transcript was replaced or truncated')
+  expect(row.refused).not.toHaveBeenCalled()
+  rmSync(session.transcriptPath!, { recursive: true }); writeFileSync(session.transcriptPath!, '{}\n')
+  expect(() => replacements.stage(session).plan()).toThrow(/^the transcript was replaced or truncated$/)
+})
+it('a Stop and a Cancel under its own hold leave nothing to match, and supersede what earlier ones left', () => {
+  const { session, normalizers } = setup(), row = unheld(), replacements = createTurnReplacements(normalizers, row)
+  const pending = replacements.stage(session), next = parser()
+  row.hold.mockReturnValue(TRANSCRIPT_REPLACED)
+  pending.stop(); pending.handle.closeTurn('hook')
+  expect(pending.commit(pending.plan(), next)).toBe(true)
+  row.hold.mockReturnValue(undefined)
+  const again = replacements.stage(session)
+  again.handle.closeTurn('cancel'); again.stop()
+  row.hold.mockReturnValue(TRANSCRIPT_REPLACED)
+  writeFileSync(session.transcriptPath!, '{')
+  again.handle.closeTurn('cancel')
+  expect(again.handle.turnOpen).toBe(false)
+  expect(again.plan().closes).toEqual([])
+  expect(again.commit(again.plan(), next)).toBe(true)
+  expect(row.refused).not.toHaveBeenCalled()
 })
 it('bounds retained control work without throwing through eager cancellation', () => {
   const { session, replacements } = setup(), pending = replacements.stage(session)

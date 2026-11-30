@@ -1,5 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
+import { inChild } from '../../testing/inChild.js'
 import type { Watcher } from '../../watcher/watcher.js'
 import type { LiveSessionDeps } from './liveSessions.js'
 import { createLiveWatcher } from './liveWatcher.js'
@@ -145,5 +149,63 @@ describe('live file signals', () => {
     p.events.get('change')!('/hxdialtest/after')
     expect(p.remote.changed).toHaveBeenLastCalledWith('/hxdialtest/after')
     await p.watcher.stop()
+  })
+})
+
+/** With chokidar as it is: a followed transcript is heard, replaced until chokidar asks to watch it again, and put back.
+ *  Whether it is heard after, of itself, once it is read or followed as the [kind] says. */
+const REPLACED = `
+  const fs = await import('node:fs'), { once } = await import('node:events'), [file, kind] = args, { default: chokidar } = await import('chokidar')
+  const { notAFile } = await src('testing/notAFile.ts'), { Watcher } = await src('watcher/watcher.ts')
+  const { createLiveWatcher } = await src('core/engines/liveWatcher.ts'), { EngineLiveError } = await src('core/engines/liveTransport.ts')
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms)), watch = chokidar.watch
+  const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await wait(50) }
+  let signals, heard = 0, good = 0, refused = 0, answer = () => {}
+  chokidar.watch = (...given) => signals = watch(...given)
+  const session = { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: file, boundAt: 1, cwd: '/', model: null, cliVersion: null }
+  const transport = { connected() {}, disconnected() {}, close() {}, forget: async () => {}, pull: async (ask) => {
+    try { answer() } catch (error) { refused++; throw error }
+    good++
+    return { frames: [], prepared: true, content: false, more: false, records: 0, turnFrom: 0, profileFrom: 0, end: 10, lastStarted: null,
+      cursor: { serial: 1, origin: 10, offset: 10, turn: { identity: 't', turnOpen: false, continued: false }, closed: false, prepareEnd: null, completeUntil: null, stamp: null } }
+  } }
+  const attach = async () => { live.install(await live.prepare(session, { live: false }, () => {})) }
+  const { live, watcher } = createLiveWatcher(new Watcher(), { handles: () => true, transport, bySession: () => session, frame() {}, log() {},
+    reattach: async () => { const hold = await watcher.hold('s', file); await attach(); hold.release() } }, { drain: async () => {}, drainAll: async () => {} })
+  fs.writeFileSync(file, 'a\\n')
+  watcher.start()
+  await attach(); await watcher.addSession(session)
+  const handler = signals._nodeFsHandler, next = handler._watchWithNodeFs.bind(handler), asked = []
+  handler._watchWithNodeFs = (path, listener) => { const closer = next(path, listener); if (path === file) asked.push(closer !== undefined); return closer }
+  signals.on('change', () => { heard++ })
+  const hears = async () => { const before = heard; for (let i = 0; i < 30 && heard === before; i++) { fs.appendFileSync(file, 'c\\n'); await wait(100) } return heard > before }
+  const first = await hears()
+  asked.length = 0
+  if (kind === 'refused') answer = () => { if (!fs.statSync(file).isFile()) throw new EngineLiveError('ENGINE_TRANSCRIPT_REFUSED') }
+  for (let i = 0; i < 5 && !asked.length; i++) {
+    notAFile(file)
+    for (let j = 0; j < 20 && !asked.length; j++) await wait(50)
+  }
+  const watched = asked[0]
+  if (kind === 'refused') await until(() => refused)
+  fs.writeFileSync(file + '.n', 'b\\n'); fs.renameSync(file + '.n', file)
+  if (kind === 'changed') {
+    answer = () => { answer = () => {}; throw new EngineLiveError('ENGINE_TRANSCRIPT_CHANGED') }
+    await watcher.pollSession('s').catch(() => {})
+  }
+  const reads = good
+  if (kind === 'followed again') await watcher.addSession(session)
+  else await until(() => good > reads) // Its next read or re-attach, a second later, and the tail's after it.
+  await watcher.pollSession('s')
+  say({ first, watched, refused: refused > 0, again: await hears() })
+  await watcher.stop()`
+
+describe.skipIf(process.platform === 'win32')('a followed transcript that was not a regular file', () => {
+  it.each(['refused', 'changed', 'followed again'])('is heard again once it is one: %s', kind => {
+    const dir = mkdtempSync(join(tmpdir(), 'live-watcher-'))
+    try {
+      expect(inChild(REPLACED, [join(dir, 's.jsonl'), kind], 25_000))
+        .toMatchObject({ ended: true, said: { first: true, watched: false, refused: kind !== 'followed again', again: true } })
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
