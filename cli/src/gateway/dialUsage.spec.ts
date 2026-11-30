@@ -234,6 +234,34 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     expect(totals(two.adds, /^dial_(wait|used)_/)).toEqual(expected)
   })
 
+  // An invariant, green before the spoken time came and after it.
+  describe('every kind of day closed', () => {
+    const DIAL_WAITS = { dial_wait_dial_under_30s: 1, dial_wait_dial_over_10m: 2 }
+    const ELSEWHERE_WAITS = { dial_wait_elsewhere_under_30s: 4, dial_wait_elsewhere_2m_to_10m: 8 }
+    const NO_ANSWER = { dial_wait_none: 16 }
+    const kinds = [false, true].flatMap(used => [false, true].flatMap(dial => [false, true].flatMap(elsewhere => [false, true].map(none => ({
+      name: [used && 'used', dial && 'dial', elsewhere && 'elsewhere', none && 'none'].filter(Boolean).join(', '),
+      used: used ? { dial_used_installation_days: 1 } : {},
+      waits: { ...(dial ? DIAL_WAITS : {}), ...(elsewhere ? ELSEWHERE_WAITS : {}), ...(none ? NO_ANSWER : {}) },
+    })))))
+    const day = shift(TODAY, -1)
+    const closedWaits = ({ used, waits }: typeof kinds[number]) =>
+      merge(freshDialRecord(false), fileOf({ [day]: { dial_connected_installation_days: 1, ...used, ...waits } }), TODAY).adds
+        .filter(({ metric }) => /^dial_wait_(used|unused)_day_/.test(metric))
+
+    it.each(kinds)('is in one group only: $name', (kind) => {
+      const groups = new Set(closedWaits(kind).map(({ metric }) => metric.split('_')[2]))
+      expect(groups.size).toBe(Object.keys(kind.waits).length ? 1 : 0)
+    })
+
+    // The rule before 093cc4083b differed only by the dial_wait_dial_* it dropped of a day with no dial_used.
+    it.each(kinds)('reports the waits it held: $name', (kind) => {
+      const held: number[] = Object.values(kind.waits)
+      const reported = closedWaits(kind).filter(({ metric }) => !metric.endsWith('_installation_days')).map(({ value }) => value)
+      expect(reported.sort((a, b) => a - b)).toEqual(held.sort((a, b) => a - b))
+    })
+  })
+
   it('a closed day adds nothing more', () => {
     const day = shift(TODAY, -1)
     const one = merge(freshDialRecord(false), fileOf({ [day]: { dial_connected_installation_days: 1, dial_open_ok: 1 } }), TODAY)
@@ -324,7 +352,7 @@ describe('an answer on the dial whose wait is counted past UTC midnight', () => 
   })
   afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
 
-  const voice = (usage: DialUsage, since = Date.now()): void => usage.voiceEnded({ outcome: 'sent', agentId: 'a', since })
+  const voice = (usage: DialUsage, since = Date.now()): void => usage.voiceEnded({ outcome: 'sent', agentId: 'a', since, spoken: since })
   /** Its agent closes the card, as the devices say it. */
   const closed = (usage: DialUsage): void => { usage.waitEnded('k', 'answered'); usage.noticeEnded('k', true) }
   it.each<[string, string[], (usage: DialUsage) => void]>([

@@ -17326,11 +17326,11 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     vi.useFakeTimers()
     const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
     await attach(port)
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
     await vi.advanceTimersByTimeAsync(9_999)
     port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
     // The next one hears no turn.
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
     await vi.advanceTimersByTimeAsync(10_000)
     expect(await counted(port)).toMatchObject({
       dial_voice_installation_days: 1, dial_voice_host_harness_installation_days: 1,
@@ -17345,7 +17345,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
     await attach(port)
     port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
     await vi.advanceTimersByTimeAsync(10_000)
     const counts = await counted(port)
     expect(counts).toMatchObject({ dial_voice_queued: 1, dial_voice_host_harness_queued: 1 })
@@ -17356,7 +17356,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     const { port } = start({ faults: ['fleet'] })
     port.observed(hook('session-start'))
     await attach(port)
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: Date.now(), spoken: Date.now() })
     port.observed(hook('turn-start'))
     expect(await counted(port)).toMatchObject({ dial_voice_delivered: 1, dial_voice_host_orca_delivered: 1 })
   })
@@ -17366,14 +17366,14 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     const { port } = start({ core: harnessAgent() })
     seen.host.watching!(true)
     const card = (kind: 'processing' | 'done') => seen.fleet!.events!({ machineId: 'm2', kind, agentId: 'b1', text: '', recap: '' })
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'b1', since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'b1', since: Date.now(), spoken: Date.now() })
     card('processing')
     // Sent while that turn runs: the turn's next card is not its delivery.
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'b1', since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'b1', since: Date.now(), spoken: Date.now() })
     card('processing')
     await vi.advanceTimersByTimeAsync(10_000)
     card('done')
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'b1', since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: 'b1', since: Date.now(), spoken: Date.now() })
     card('processing')
     // The one sent while its turn ran was queued behind it.
     const counts = await counted(port)
@@ -17459,7 +17459,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     port.observed(hook('session-start', zed))
     await attach(port)
     port.swarms({ active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] })
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: Date.now(), spoken: Date.now() })
     port.observed(hook('turn-start'))
     port.observed(hook('turn-start', zed))
     expect(await counted(port)).toMatchObject({
@@ -17490,7 +17490,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     seen.host.dialStatus!({ attached: true, id: 'canary-serial', mac: 'canary-mac' })
     host().dialShows({}, { name: 'canary-name', app: 'harness' }, harness.agentId)
     host().dialShows({}, { name: 'canary-folder', app: 'Orca' }, outside)
-    seen.host.voiceEnded!({ outcome: 'sent', agentId: outside, since: Date.now() })
+    seen.host.voiceEnded!({ outcome: 'sent', agentId: outside, since: Date.now(), spoken: Date.now() })
     port.observed(hook('turn-start', canary))
     seen.host.openEnded!(harness.agentId, { outcome: 'ok' })
     await port.stop()
@@ -17668,7 +17668,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     })
 
     describe('answered by a voice from the dial', () => {
-      const voice = (agentId: string) => seen.host.voiceEnded!({ outcome: 'sent', agentId, since: Date.now() })
+      const voice = (agentId: string, spoken = Date.now()) => seen.host.voiceEnded!({ outcome: 'sent', agentId, since: Date.now(), spoken })
       const turn = (port: DevicesPort) => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
 
       it('an outside agent\'s wait closed by the turn its voice started is the dial\'s', async () => {
@@ -17682,6 +17682,21 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         voice(ID)
         port.observed(hook('turn-start'))
         expect(await waits(port)).toEqual({ dial_wait_dial_under_30s: 1 })
+      })
+
+      it('an outside agent\'s wait opened after the person finished speaking, closed by the turn the voice started, is elsewhere', async () => {
+        vi.useFakeTimers()
+        const { port } = start({ faults: ['fleet'] })
+        port.observed(hook('session-start'))
+        await attach(port)
+        port.observed(hook('turn-start'))
+        const spoken = Date.now()
+        await vi.advanceTimersByTimeAsync(1_000)
+        port.observed(asked())
+        await vi.advanceTimersByTimeAsync(1_000)
+        voice(ID, spoken)
+        port.observed(hook('turn-start'))
+        expect(await waits(port)).toEqual({ dial_wait_elsewhere_under_30s: 1 })
       })
 
       it('an other notice card closed by that turn is the dial\'s, an outside agent\'s and a Harness agent\'s', async () => {
@@ -17743,7 +17758,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       const { port } = start({ faults: ['fleet'] })
       port.observed(hook('session-start'))
       await attach(port)
-      seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: Date.now() })
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: ID, since: Date.now(), spoken: Date.now() })
       port.observed(hook('turn-start'))
       await vi.advanceTimersByTimeAsync(9_999)
       port.observed(hook('turn-aborted'))
@@ -17793,7 +17808,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         cards++
         await vi.waitFor(() => expect(calls('summary').length + calls('turnError').length).toBe(cards))
         expect(calls(sent).length).toBeGreaterThan(0)
-        seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now() })
+        seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
         port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
       }
       await prompted({ kind: 'summary', text: 'done', tier: 'list' })
@@ -17814,7 +17829,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       host().front('vscode')
       port.desk(['h1'], true)
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'done', tier: 'alert' } })
-      seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now() })
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
       expect(await values(port)).toEqual({})
     })
@@ -17839,7 +17854,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       host().front('harness')
       ev({ kind: 'summary', text: 'done', tier: 'alert' })
       await vi.waitFor(() => expect(calls('summary')).toHaveLength(2))
-      seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now() })
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
       ev({ kind: 'turn_started' })
       expect(await values(port)).toEqual({})
     })
@@ -17948,7 +17963,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       outsideNotice(listener, 'Waiting · Connect the VPN')
       port.observed(hook('turn-start'))
       notice(listener, 'h1', 'Waiting · Connect the VPN')
-      seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now() })
+      seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
       expect(await answered(port)).toBe(0)
     })
