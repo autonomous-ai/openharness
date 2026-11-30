@@ -5344,7 +5344,7 @@ void ui_boot_pressed(void)
     display_lock();
     s.last_touch = ms();
     if (s.view == NEEDS) {   // also while the clip of a voice cancelled from it is being ended
-        dispatch((action_t){.kind = A_NEED_ASIDE});
+        if (!ht_needs_dead(&needs, ms(), ms())) dispatch((action_t){.kind = A_NEED_ASIDE});
     } else if (message_over()) {
         // It is the needs page again.
     } else if (s.voice_open || audio_client_active()) {
