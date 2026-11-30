@@ -847,7 +847,8 @@ export class ObservedSource implements HostSource {
     // Only `true` was sent: a refusal is an object, and truthy.
     if (typed !== true) {
       this.forgetDialPrompt(e, record)
-      if (typed === 'busy') return busy()
+      // Orca's and cmux's answer too for a card's session that is no longer there, which will not be done there.
+      if (typed === 'busy') return what !== 'plain' && !there() ? noAnswer() : busy()
       if (typed === 'waiting') return waiting()
       // `false`, or an answer outside the type, says nothing: a refusal, or a reason not to send, is read only off an
       // object that holds one, and a reason only when it is a word of the list, so fixed words alone reach the log.
