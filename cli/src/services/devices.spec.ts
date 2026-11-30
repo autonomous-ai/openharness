@@ -8521,6 +8521,26 @@ describe('selecting a tmux client\'s tab moves the dial on the terminal app\'s p
       expect(switches().at(-1)).toBe('[device] app filter: switched · front')
       expect((await read()).apps?.shown).toBe('iterm')
     })
+
+    // Two quick swipes across two apps (docs/plans/2026-11-30-pro-app-swipe-design.md §7).
+    it('two opens, both apps brought before either came forward, keep tmux\'s page', async () => {
+      const { listener, settle } = await dialWith()
+      await settle('ghostty')
+      expect(host().pickApp('tmux')).toBe('switched')
+      const runs = orcaRuns.length
+      expect(await host().openAgent(observedAgentId('claude', 'sess-t'))).toBeUndefined()
+      expect(await host().openAgent(PLAIN)).toBeUndefined()
+      expect(orcaRuns.slice(runs)).toEqual([
+        ['/usr/bin/open', ['-b', 'com.apple.Terminal'], 10_000], ['/usr/bin/open', ['-b', 'com.googlecode.iterm2'], 10_000],
+      ])
+      expect(listener.front('terminal-app')).toBeUndefined()
+      await settle('iterm')
+      expect(logs.filter((line) => line === '[device] app filter: front · dial')).toHaveLength(1)
+      expect((await read()).apps?.shown).toBe('tmux')
+      // The person's own switch after it turns the page.
+      await settle('terminal-app')
+      expect((await read()).apps?.shown).toBe('terminal-app')
+    })
   })
 
   it('with a window open on its tab and iTerm2 holding only the tmux agent, its settle turns the view to apps, and the follow keeps its page', async () => {
