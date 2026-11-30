@@ -64,15 +64,19 @@ whatever the holder.
   it, so the scheduled task's `--if-down` and a person's start see the same thing in the same place.
 - **`harness start` reports what came up (every OS).** Once the pid is found, it reads the master's status file (with no
   master, the safe-mode marker) until it says ready or safe mode, for at most 1 s: a core that fails before it binds says
-  so in the same moment as it is claimed. Only safe mode is a failure: exit 1, the reason, the next step and the log.
+  so in the same moment as it is claimed. Only safe mode is a failure: the reason, the next step and the log, on stderr,
+  and exit 1 when stdout is a terminal. With stdout captured it exits 0 as before: the released Desktop (v1.4.54,
+  `ensureRunning` returns its probe from before the spawn and starts no supervision on a non-zero exit) and Harness
+  Device (`start --if-down`) both capture it, and the CLI updates without them. install.ps1 does not lean on it: after a
+  start that exited 0 it reads `harness status`.
   Anything else, a core still starting or restarting, is "started", as today, and the owner's rule that a start does not
   hold the window stays: measure a healthy start before and after. A start that finds a daemon running reads once, with
   no wait. `login`, `update` and `service uninstall`, which start the daemon on their way, print the same words and keep
   their own exit codes. The daemon's HTTP answer is not used: in safe mode it cannot be proven this daemon's.
 - **The next step in those words.** A reason that names a file that could not be read (EPERM, EACCES, EBUSY) on Windows:
-  restart this computer, then `harness start`; if it still cannot be opened, check its permissions (never "delete it":
-  `computer-id` is what the backend binds this computer by). Any other reason: the log, and `harness start` once it is
-  fixed.
+  restart this computer, then `harness start --restart` (a plain start only reads a daemon in safe mode); if it still cannot be opened, check its permissions (never "delete it":
+  `computer-id` is what the backend binds this computer by). Any other reason: the log, and `harness start --restart` once it
+  is fixed.
 - **`harness service install` (Windows).** "The task ran and the daemon did not come up", and "it came up in safe mode"
   (read for up to 10 s here: nobody's window waits on it), get their own exit code, 6. 5 keeps meaning registered, not
   started now. An install over a daemon that already runs in safe mode is 6 too.
