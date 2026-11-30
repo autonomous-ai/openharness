@@ -1657,6 +1657,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A measure: the app's name only.
     desktopTimedOut: () => log('[device] open · harness · no window'),
     voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
+    spoke: (agentId) => part.call('notices', () => notices.spoken(agentId)),
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
     // With a window open, the tab or the shown app's ring: a measure as `switched` is, a view and a cause, never an app.
     // After the list read that can turn it, as a switch: every dial gets its tabs and list at once, the outside agents'

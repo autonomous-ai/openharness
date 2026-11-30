@@ -94,7 +94,7 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'sixth' | 'full' | 'replaced' | 'tapped' | 'gone' | 'detached' | 'expired'
+export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'sixth' | 'full' | 'replaced' | 'tapped' | 'gone' | 'detached' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when it was asked now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
@@ -103,7 +103,7 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
-  done: 'done', prompted: 'typed', gone: 'gone', detached: 'gone', tapped: 'gone', expired: 'expired',
+  done: 'done', prompted: 'typed', spoken: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone', expired: 'expired',
   sixth: 'dropped', full: 'dropped', replaced: 'dropped',
 }
 
@@ -241,6 +241,14 @@ export class Notices {
     this.drop(this.mine(caller).filter(({ kind }) => kind !== 'waiting'), 'prompted')
   }
 
+  /** The person's words from the dial reached that agent: its cards of every kind go, its waiting ones too. It turns rule
+   *  5 of 2026-11-27 around, by which a waiting card stayed until its agent closed it (Diego, 2026-11-30): that rule held
+   *  because a turn's start cannot say who wrote it, and these words are known to be the person's own and to have
+   *  arrived, so who has answered is rung no more. */
+  spoken(agentId: string): void {
+    this.drop(this.of(agentId).filter((card) => this.heardHere(card)), 'spoken')
+  }
+
   /** That agent's cards, oldest first, each with its own line. */
   list(caller: Mine): Array<{ id: string; at: number; kind: NoticeKind; line: string }> {
     this.expire()
@@ -376,6 +384,12 @@ export class Notices {
   /** That agent's cards, oldest first. */
   private of(agentId: string): Pending[] {
     return [...this.cards.values()].filter((card) => card.agentId === agentId)
+  }
+
+  /** Whether an answered send tells that the words reached that card's agent: never a Harness pane's, whose send answers
+   *  ok whatever came of it and whose turn's start says nothing of who wrote it. */
+  private heardHere(card: Pending): boolean {
+    return card.host !== 'harness'
   }
 
   /** What each agent shows: its oldest waiting card, else its other card. */

@@ -520,6 +520,9 @@ export interface CableHost {
    *  sent, failed by code, cancelled, or other (a draft, a form field, a search). A reviewed draft's send is told too,
    *  apart from its recording's `other`. */
   voiceEnded?(end: DialVoiceEnd): void
+  /** The person's words from the dial reached that agent, once a send that answered ok: its notice cards close. Never for
+   *  a question's answer, a form, a search or a draft's edit. Told after the words' voiceEnded and before the dial is. */
+  spoke?(agentId: string): void
   focus(agentId: string): void
   /**
    * "Put this one in front of me" — a NOTIFICATION was tapped.
@@ -2555,6 +2558,12 @@ export class CableSession {
     try { this.host.voiceEnded?.(end) } catch (error) { this.log(`cable: voice end not counted · ${errorKind(error)}`) }
   }
 
+  /** The person's words reached that agent. What its cards do never changes what the dial is told. After voiceEnded: a
+   *  card's wait ends by its close, and the count must hold these words already to call it the dial's. */
+  private spoke(agentId: string): void {
+    try { this.host.spoke?.(agentId) } catch (error) { this.log(`cable: cards not closed · ${errorKind(error)}`) }
+  }
+
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
    *  carry, the port closing or the length cap took it. A voice.end already taken says its own (finishVoice). */
   private dropRecording(code?: DialVoiceFailure): void {
@@ -2773,7 +2782,10 @@ export class CableSession {
         ? await this.host.routeInWindow(transcript, turn.cmd)
         : ({ t: 'unavailable' } as const)
       // Sent whatever happened here meanwhile: an abort or a newer recording does not take back what the window delivered.
-      if (inWindow.t === 'sent') decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken })
+      if (inWindow.t === 'sent') {
+        decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken })
+        this.spoke(inWindow.agentId)
+      }
       if (!current()) return
       if (inWindow.t === 'sent') {
         this.log(`cable: the window routed the spoken task → ${inWindow.agentId.slice(0, 8)}`)
@@ -2850,6 +2862,7 @@ export class CableSession {
           const result = await this.host.sendTurn(recipient, text)
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
           this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since })
+          this.spoke(recipient)
           if (carried) this.passageCarry.clear(carried.id)
           return { ok: true }
         } })
@@ -2880,6 +2893,7 @@ export class CableSession {
       return
     }
     decide({ outcome: 'sent', agentId, since, spoken })
+    this.spoke(agentId)
     if (carried) {
       this.passageCarry.clear(carried.id)
       this.voiceCarryId = undefined

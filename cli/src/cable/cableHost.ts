@@ -151,6 +151,8 @@ export interface CableHostWiring {
   /** How a voice turn ended, once a turn: the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md). A
    *  reviewed draft's send is told too, apart from its recording's `other`. */
   voiceEnded?: (end: DialVoiceEnd) => void
+  /** The person's words from the dial reached that agent: its notice cards close (cable/notices.ts `spoken`). */
+  spoke?: (agentId: string) => void
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
   /** The dial answered a Harness agent's question, told before the answer is routed, for the same counts: with the fleet
@@ -922,6 +924,10 @@ export class DaemonCableHost implements CableHost {
 
   voiceEnded(end: DialVoiceEnd): void {
     this.wiring.voiceEnded?.(end)
+  }
+
+  spoke(agentId: string): void {
+    this.wiring.spoke?.(agentId)
   }
 
   /** How a person's tap ended, for the dial's usage counts. A count never changes what the tap does. */
