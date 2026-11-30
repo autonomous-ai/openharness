@@ -33,7 +33,7 @@ measurements (containers, dummy logins, once a case unless said; nobody has seen
 | Whether a kill of a plugin command has lost a login | not shown |
 | Claude Code 2.1.332 renews in `plugin list|install|enable|disable|uninstall`, `plugin marketplace list|add`, `mcp list` and `auth status`; not in `--version` | measured |
 | `claude mcp list` waits for the renewal and saves it, 25 s | measured |
-| A `claude plugin` command gives up a slow renewal by itself at about 8.5 s and exits 0, however its stdin is given | measured; Claude Code's own, not ours to change |
+| A `claude plugin` command gives up a slow renewal by itself at about 8.5 s and exits 0, however its stdin is given | measured (`plugin list` 5 of 5, the others once; Linux arm64); Claude Code's own, not ours to change |
 
 Where Harness ends or cuts off such a command today: at its time (SIGKILL in `devices/claudePlugin.ts`, SIGTERM in
 `lib/connectors/elsewhere.ts`); when it writes too much (both); by Ctrl-C or a closed terminal (the process group); when
