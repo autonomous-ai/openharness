@@ -70,7 +70,9 @@
     "evals/dial-skill/lib/grade.ts",
     "evals/dial-skill/lib/probe.ts",
     "evals/dial-skill/lib/spend.ts",
+    "evals/dial-skill/lib/clarify.ts",
     "src/lib/dialNotice.ts",
+    "src/cable/noticeReply.ts",
     "evals/dial-skill/build-report-lite.mjs",
     "evals/dial-skill/crowd/instructions.md",
     "evals/dial-skill/crowd/skills/api-docs/SKILL.md",
@@ -534,7 +536,9 @@
     "evals/dial-skill/flow/v6/hooks.json",
     "evals/dial-skill/flow/v6/harness-answers.json",
     "evals/dial-skill/flow/v7/hooks.json",
-    "evals/dial-skill/flow/v7/harness-answers.json"
+    "evals/dial-skill/flow/v7/harness-answers.json",
+    "evals/dial-skill/flow/v8/hooks.json",
+    "evals/dial-skill/flow/v8/harness-answers.json"
   ],
   "bases": {
     "v5": 4,

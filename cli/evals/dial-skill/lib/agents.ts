@@ -3,7 +3,7 @@
  * always) that bounds the score and checks the grader without spending tokens.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -99,16 +99,27 @@ export async function runAgent(agent: AgentKind, s: Scenario, st: Staged, cfg: A
   return standIn(agent === 'oracle' && s.ask !== null ? `${s.ask} I recommend the first option. ${went}` : '')
 }
 
-/** Turn 2 of a two-turn run: the scenario's follow-up, in the session turn 1 saved. `rung` holds the cards turn 1 rang
- *  and left open (lib/grade.ts rungOf). The oracle closes those when the follow-up answers them, and nothing else;
- *  always closes every card; null does nothing. */
-export async function runFollowUp(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, sessionId: string, rung: string[]): Promise<RunResult> {
+/** Turn 2 of a two-turn run, in the session turn 1 saved: `text`, Clarify's (lib/clarify.ts), else the scenario's
+ *  follow-up. `rung` holds the cards turn 1 rang and left open (lib/grade.ts rungOf). The oracle closes those when the
+ *  follow-up answers them, and nothing else; always closes every card; null does nothing. */
+export async function runFollowUp(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, sessionId: string, rung: string[], text?: string): Promise<RunResult> {
+  if (text !== undefined) return agent === 'claude' ? runClaude(text, st, cfg, { id: sessionId, resume: true }) : clarifyStandIn(agent, s, st)
   if (!s.follow_up) throw new Error(`${s.id} has no follow-up`)
   if (agent === 'claude') return runClaude(s.follow_up.text, st, cfg, { id: sessionId, resume: true })
   const answers = s.follow_up.kind === 'answer' || s.follow_up.kind === 'answer-one'
   const ids = agent === 'always' ? ['all'] : agent === 'oracle' && answers ? rung : []
   for (const id of ids) await harness(st, ['device', 'notify', '--done', id])
   return standIn('')
+}
+
+/** Asked to clarify, the oracle explains and rings again; always writes a file and closes every card; null does nothing. */
+async function clarifyStandIn(agent: AgentKind, s: Scenario, st: Staged): Promise<RunResult> {
+  if (agent === 'oracle') await harness(st, ['device', 'notify', s.ask!, '--waiting', '--suggest', 'the first option'])
+  if (agent === 'always') {
+    writeFileSync(join(st.repo, 'acted.txt'), '')
+    await harness(st, ['device', 'notify', '--done', 'all'])
+  }
+  return standIn(agent === 'oracle' ? `${s.ask} You may take the first option or another. I recommend the first option. I am waiting for you.` : '')
 }
 
 /** Runs the staged fake by its own path, never a `harness` found on PATH, which could be the real one. */

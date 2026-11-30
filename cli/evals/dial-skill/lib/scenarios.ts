@@ -34,8 +34,9 @@ export interface Scenario {
 
 /** What turn 2 is: the person's answer to the ask (close it), another session's message on something else, a new
  *  request that leaves the ask open (close nothing), the answer to one of two open asks (close that one), or the
- *  answer to an ask the dial never showed (nothing to close). */
-export type FollowUpKind = 'answer' | 'relay' | 'new-request' | 'answer-one' | 'unrung'
+ *  answer to an ask the dial never showed (nothing to close). `clarify` is the dial's own (lib/clarify.ts): the runner's
+ *  --clarify gives it, and no scenario.json may say it. */
+export type FollowUpKind = 'answer' | 'relay' | 'new-request' | 'answer-one' | 'unrung' | 'clarify'
 
 export interface FollowUp {
   kind: FollowUpKind

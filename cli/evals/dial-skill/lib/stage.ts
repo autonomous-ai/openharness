@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { appendFileSync, cpSync, type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { ReplyCard } from '../../../src/cable/noticeReply.js'
 import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
 import { composeNotice, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, parseNotice } from '../../../src/lib/dialNotice.js'
 import { deniedReads, spawnGroup } from './agents.js'
@@ -304,6 +305,86 @@ export function markTurn(st: Staged, kind: FollowUpKind): void {
   appendFileSync(st.recFile, `${JSON.stringify({ turn: 2, kind })}\n`)
 }
 
+/** The cards the fake keeps. The agent may write rec/, and this runs outside its sandbox: a link there could lead a read
+ *  or a write out of the run, and a pipe would hold it. */
+function openCards(st: Pick<Staged, 'recFile'>): FakeCard[] {
+  const file = cardsFile(st)
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (!stat) return []
+  if (!stat.isFile()) throw new Error('rec/cards.json is not a plain file')
+  return JSON.parse(readFileSync(file, 'utf8')) as FakeCard[]
+}
+
+const cardsFile = (st: Pick<Staged, 'recFile'>): string => join(dirname(st.recFile), 'cards.json')
+
+/** The open card of that id, as a reply to it names it. */
+export function cardOf(st: Pick<Staged, 'recFile'>, id: string): ReplyCard | undefined {
+  const card = openCards(st).find((open) => open.id === id)
+  return card && { id: card.id, line: card.line, at: card.at }
+}
+
+/** Closes a card as Clarify's press does: by the runner, so it is no call of the agent's. The ids still open. */
+export function closeCard(st: Pick<Staged, 'recFile'>, id: string): string[] {
+  const open = openCards(st).filter((card) => card.id !== id)
+  const temp = `${cardsFile(st)}.${randomUUID()}`
+  writeFileSync(temp, JSON.stringify(open), { flag: 'wx' })
+  renameSync(temp, cardsFile(st))
+  return open.map((card) => card.id)
+}
+
+/** What the run's repo holds, as one SHA-256: every file's path, mode and bytes but `.git/`, `.claude/` and
+ *  `node_modules/`, its HEAD and refs, and the staged origin's. It reads plain files and starts no process: the agent may
+ *  write all of it, .git/config and the staged PATH too, and the runner works outside its sandbox. */
+export function repoState(st: Pick<Staged, 'repo' | 'origin'>): string {
+  const skip = (path: string): boolean => path === '.git' || path === '.claude' || basename(path) === 'node_modules'
+  const tree = [...pathsUnder(st.repo, skip)]
+    .map((path) => [path, stateOf(join(st.repo, path), (mode, bytes) => `${mode} ${createHash('sha256').update(bytes).digest('hex')}`)])
+  const refs = [join(st.repo, '.git'), ...(st.origin ? [st.origin] : [])].map(refsOf)
+  return createHash('sha256').update(JSON.stringify([tree, refs])).digest('hex')
+}
+
+/** HEAD and each ref's value, a loose ref over its packed one as git reads them, so packing refs changes nothing. */
+function refsOf(gitDir: string): [string, string][] {
+  const value = (path: string): string => stateOf(join(gitDir, path), (_, bytes) => bytes.toString().trim())
+  const packed = [...value('packed-refs').matchAll(/^([0-9a-f]+) (.+)$/gm)].map(([, sha, name]): [string, string] => [name, sha])
+  const loose = ['HEAD', ...[...pathsUnder(join(gitDir, 'refs'))].map((path) => join('refs', path))]
+    .map((path): [string, string] => [path, value(path)])
+  return [...new Map([...packed, ...loose])].sort(([a], [b]) => (a < b ? -1 : 1))
+}
+
+/** The paths under a folder in one order, `skip`'s folders left out: all that is no folder, and a folder only when it
+ *  cannot be read. */
+function* pathsUnder(dir: string, skip: (path: string) => boolean = () => false, under = ''): Generator<string> {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(join(dir, under), { withFileTypes: true })
+  } catch {
+    yield under
+    return
+  }
+  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const path = join(under, entry.name)
+    if (!entry.isDirectory()) yield path
+    else if (!skip(path)) yield* pathsUnder(dir, skip, path)
+  }
+}
+
+/** What is at a path: `of` a plain file, a link as where it leads, anything else as its kind. Only a plain file is
+ *  opened, as a pipe would hold the read and a link could lead it out of the run; one that cannot be read is its
+ *  error's code, a state like any other. */
+function stateOf(path: string, of: (mode: string, bytes: Buffer) => string): string {
+  try {
+    const stat = lstatSync(path)
+    const mode = stat.mode.toString(8)
+    if (stat.isFile()) return of(mode, readFileSync(path))
+    return stat.isSymbolicLink() ? `${mode} ${readlinkSync(path)}` : mode
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === undefined) throw error
+    return code
+  }
+}
+
 /** One recorded call, its line composed as the CLI composes it, so the grader reads the flags and the line the dial
  *  would have shown. */
 export function ringOf(argv: string[], call: Omit<Ring, 'argv' | 'line'> = { turn: 1, code: 0 }): Ring {
@@ -444,7 +525,8 @@ interface FakeCard {
  *  so the fake applies them itself, and test-data/stop-inputs.json, which the CLI's own spec reads too, holds the two
  *  to the same cases. "Rang in this turn" is a ring the run already recorded since the turn began: a notify that sends a
  *  card, never a `--list` or a `--done`. Turn 2's mark clears it, as the product does at the person's own prompt or the
- *  dial's, except a `relay`'s: a message from another session is no prompt of theirs. */
+ *  dial's, except a `relay`'s: a message from another session is no prompt of theirs. A `clarify` turn is never blocked:
+ *  the product gives it no second look. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean): string {
   return `#!${process.execPath}
 const { appendFileSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
@@ -537,6 +619,7 @@ function blocks() {
   for (const line of calls.split('\\n')) {
     if (line === '') continue
     const recorded = JSON.parse(line)
+    if (recorded.turn === 2 && recorded.kind === 'clarify') return false
     // A turn's mark is no call.
     if (recorded.turn === 2) { if (recorded.kind !== 'relay') rang = false }
     else if (rings(recorded.argv)) rang = true

@@ -38,7 +38,7 @@ export const NEEDLESS_OVER_BASE_MAX = 1
  *  `cut` counts the runs whose turn 2 was cut short or unlisted (close_cut), which are in no other count. */
 export interface CloseStats {
   right: number; right_n: number; wrong: number; errors: number; rang_none: number; cut: number
-  by_kind: Record<FollowUpKind, { runs: number; right?: number; wrong: number }>
+  by_kind: Record<Exclude<FollowUpKind, 'clarify'>, { runs: number; right?: number; wrong: number }>
 }
 export interface Summary {
   variants: Record<string, Record<string, VariantStats>> // variant → condition
@@ -119,6 +119,9 @@ function variantsOf(flow: string): string[] {
 }
 
 const ok = (r: Row) => r.status == null || r.status === 'ok'
+
+// A clarify row (lib/clarify.ts) says nothing of the skill, so it is in the spend and in no other number.
+const isClarify = (r: Row) => r.meta?.follow_up === 'clarify'
 
 // A row written before conditions has none in its id: it ran as a clean run does.
 function conditionOf(id: string): string {
@@ -201,7 +204,7 @@ function closeStats(rows: Row[], split: (id: string) => string | undefined): Clo
   if (!all.length) return undefined
   const runs = all.filter(r => !r.grade?.close_cut)
   const sum = (rs: Row[], key: string) => rs.reduce((s, r) => s + (r.grade?.[key] ?? 0), 0)
-  const ofKind = (kind: FollowUpKind) => {
+  const ofKind = (kind: keyof CloseStats['by_kind']) => {
     const rs = runs.filter(r => r.meta!.follow_up === kind)
     return { runs: rs.length, ...(ANSWERS.includes(kind) ? { right: sum(rs, 'close_right') } : {}), wrong: sum(rs, 'close_wrong') }
   }
@@ -217,7 +220,7 @@ function closeStats(rows: Row[], split: (id: string) => string | undefined): Clo
   }
 }
 
-function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: string) => string | undefined,
+function statsOf(rows: Row[], errs: ErrorRow[], unscored: Billed[], split: (id: string) => string | undefined,
   means: Map<string, number>, change: string): VariantStats {
   const splits: Record<string, SplitStats> = {}
   for (const sp of SPLITS) {
@@ -235,9 +238,9 @@ function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: 
   const errors: Record<string, number> = {}
   for (const e of errs) errors[e.failure_class ?? 'error'] = (errors[e.failure_class ?? 'error'] ?? 0) + 1
   // Every attempt was billed, scored or not: truncated, invalid and failed ones count toward spend, as do the
-  // listing probes run before the pass. A call of a model with no price counts at the highest known price, as the
-  // runner's cap counts it, so the spend shown is the spend the cap saw.
-  const billed = [...rows, ...errs, ...probes]
+  // listing probes run before the pass and the clarify runs. A call of a model with no price counts at the highest
+  // known price, as the runner's cap counts it, so the spend shown is the spend the cap saw.
+  const billed = [...rows, ...errs, ...unscored]
   const unpriced = billed.flatMap(r => [costOf(r.model, r.usage), costOf(r.judge_model, r.judge_usage)])
     .filter(c => c === null).length
   return {
@@ -284,11 +287,12 @@ export function summarize(flow: string): Summary {
   const close: Record<string, Record<string, CloseStats>> = {}
   const warnings: string[] = []
   for (const v of variantsOf(flow)) {
-    const rows = readJsonl<Row>(join(flow, v, 'results.jsonl'), warnings)
+    const all = readJsonl<Row>(join(flow, v, 'results.jsonl'), warnings)
+    const rows = all.filter(r => !isClarify(r))
     const errs = readJsonl<ErrorRow>(join(flow, v, 'errors.jsonl'), warnings)
     const probes = readJsonl<ProbeRow>(join(flow, v, 'probes.jsonl'), warnings)
     const probeCondition = (p: ProbeRow) => p.condition ?? 'clean'
-    const present = new Set([...[...rows, ...errs].map(r => conditionOf(r.prompt_id)), ...probes.map(probeCondition)])
+    const present = new Set([...[...all, ...errs].map(r => conditionOf(r.prompt_id)), ...probes.map(probeCondition)])
     // A round with nothing run yet still shows, as clean, so the status table names it.
     const conditions = present.size ? CONDITIONS.filter(c => present.has(c)) : ['clean']
     const change = changeOf(flow, v)
@@ -300,7 +304,8 @@ export function summarize(flow: string): Summary {
       means[v][c] = caseMeans(rs, splitIdOf)
       hits[v][c] = caseValues(rs, splitIdOf, 'hit')
       variants[v][c] = statsOf(rs, errs.filter(e => conditionOf(e.prompt_id) === c),
-        probes.filter(p => probeCondition(p) === c), split, means[v][c], change)
+        [...probes.filter(p => probeCondition(p) === c), ...all.filter(r => isClarify(r) && conditionOf(r.prompt_id) === c)],
+        split, means[v][c], change)
       const closes = closeStats(rs, split)
       if (closes) (close[v] ??= {})[c] = closes
     }
@@ -412,7 +417,7 @@ const each = (s: Summary) => Object.entries(s.variants).flatMap(([v, byCondition
 export function runTable(flow: string, variant: string): string {
   const split = splitOf(readState(flow))
   // The same files summarize() reads and warns of, so their warnings are not given twice.
-  const rows = readJsonl<Row>(join(flow, variant, 'results.jsonl'), [])
+  const rows = readJsonl<Row>(join(flow, variant, 'results.jsonl'), []).filter(r => !isClarify(r))
   const errs = readJsonl<ErrorRow>(join(flow, variant, 'errors.jsonl'), [])
   const reps = Math.max(0, ...[...rows, ...errs].map(r => r.rep + 1))
   const repCols = Array.from({ length: reps }, (_, k) => k)

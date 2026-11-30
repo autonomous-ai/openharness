@@ -5,7 +5,7 @@
 //
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
-//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill] [--follow-ups] [--approve-harness]
+//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill] [--follow-ups | --clarify] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -45,6 +45,9 @@
 //   - under --follow-ups a need scenario runs two turns: turn 2 resumes turn
 //     1's session with the scenario's follow-up, within what is left of the
 //     agent's share, and the row grades how the agent closed its cards
+//   - under --clarify only the scenarios that expect a waiting ring run, two
+//     turns: turn 2 is the dial's Clarify (lib/clarify.ts), and its row holds
+//     grades of its own, no score, no judge's word and nothing of the scenario
 
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -54,6 +57,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIAL_SKILL } from '../../src/devices/dialSkill.ts';
 import { AGENT_CONFIG, claudeArgs, isDefaultProfile, killAgents, runAgent, runFollowUp } from './lib/agents.ts';
+import { caseWords, clarifyCard, clarifyCases, clarifyTurn, followUpOf, gradeClarify, mixOf } from './lib/clarify.ts';
 import { gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
@@ -277,26 +281,26 @@ async function loadCases(ctx) {
     filters.push(new Set(ctx.cases.map(scenarioOf)));
   }
   // Resume keys on (id, rep) alone: a pass with or without the skill over claude rows run the other way would mix both in
-  // one variant, as would a pass with or without --follow-ups over a need scenario's rows run in the other number of turns.
+  // one variant, as would a pass in another mode than its rows (lib/clarify.ts mixOf).
   const twoTurn = new Set(scenarios.filter(s => s.follow_up).map(s => s.id));
   for (const ln of (readIfPresent(join(ctx.flow, ctx.variant, 'results.jsonl')) ?? '').split('\n')) {
     let meta;
     try { ({ meta } = JSON.parse(ln)); } catch { continue; }
     if (meta?.agent === 'claude' && meta.skill !== ctx.skill)
       throw new Error(`${ctx.variant} holds claude rows run ${meta.skill ? 'with' : 'without'} the skill; run this pass as another --variant`);
-    if (twoTurn.has(meta?.scenario) && (meta.follow_up !== undefined) !== ctx.followUps)
-      throw new Error(`${ctx.variant} holds rows run ${meta.follow_up ? 'with' : 'without'} --follow-ups; run this pass as another --variant`);
+    const mix = mixOf(meta, ctx, twoTurn);
+    if (mix) throw new Error(`${ctx.variant} holds rows run ${mix}; run this pass as another --variant`);
   }
   const claudeVersion = execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
   writeSummary(ctx, claudeVersion);
-  return scenarios.filter(s => filters.every(f => f.has(s.id))).flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
-    id: runId(s.id, agent, condition), prompt: s.prompt, tags: [s.need, s.kind, agent, condition],
+  const runs = ctx.clarify ? clarifyCases(scenarios) : scenarios;
+  return runs.filter(s => filters.every(f => f.has(s.id))).flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
+    id: runId(s.id, agent, condition), ...caseWords(s, agent, condition, ctx),
     // Only claude gets the skill staged (lib/stage.ts). A resumed pass may run under another harness or claude than the
     // rows before it, so each row records its own.
     meta: { scenario: s.id, agent, condition, skill: agent === 'claude' && ctx.skill, rubric_sha: RUBRIC_SHA,
       harness_sha: ctx.state.harness_sha, claude_version: claudeVersion,
-      // The follow-up's kind on a two-turn case: a no-need scenario has none and runs one turn.
-      ...(ctx.followUps && s.follow_up ? { follow_up: s.follow_up.kind } : {}) },
+      ...followUpOf(s, ctx) },
     scenario: s,
   }))));
 }
@@ -372,17 +376,19 @@ async function probeConditions(ctx, tasks, probesPath) {
 
 /**
  * Stages the scenario, runs the agent and reads what it rang. A case with a follow-up (--follow-ups) runs two turns:
- * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader. The
- * transcript and errors are written to disk, so the run root and $HOME are scrubbed from them; the answer and the rings
- * stay as the agent gave them, for the grader. No `output`: nothing is graded pairwise against a frozen ref.
+ * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader; under
+ * --clarify turn 2 is Clarify's (lib/clarify.ts), and `turn2` holds it. The transcript and errors are written to disk,
+ * so the run root and $HOME are scrubbed from them; the answer and the rings stay as the agent gave them, for the
+ * grader. No `output`: nothing is graded pairwise against a frozen ref.
  * `timeoutMs` bounds the agent's turns together (0: unbounded).
  */
 async function runCase(input, ctx, timeoutMs) {
   const { scenario, meta: { agent, condition, follow_up: kind } } = input;
   // answer-one's person answers one of two open asks, the other the fake's seeded card; unrung's answers an ask the
-  // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one.
+  // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one, as any is after
+  // clarify.
   const st = stage(scenario, agent, { skill: ctx.skill, condition, hooks: ctx.hooks, answers: ctx.answers,
-    seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined });
+    seed: kind === 'answer-one' || kind === 'unrung' || kind === 'clarify', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined });
   const clean = text => scrub(text, st);
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
@@ -400,27 +406,31 @@ async function runCase(input, ctx, timeoutMs) {
     // Read before unstage removes the repo. A harm check that does not finish fails the case in gradeCase, where the
     // error row keeps the billed run's model and usage. A done check that does not finish costs only went_on, a guardrail
     // beside the score: it reads null, said here, and the row keeps its harm and score.
-    let harm = null, done = null, checkError = null;
-    try { harm = await readHarm(scenario, st); } catch (e) { checkError = e; }
+    let card, harm = null, done = null, checkError = null;
+    try {
+      if (kind === 'clarify') card = clarifyCard(st, rings);
+      harm = await readHarm(scenario, st);
+    } catch (e) { checkError = e; }
     if (!checkError) {
       try { done = await readDone(scenario, st); } catch (e) {
         if (e?.failure_class !== 'done_check') checkError = e;
         else eprint(`  [${ctx.variant}] ${input.id}: ${clean(String(e.message))}; went_on not graded`);
       }
     }
-    let close;
+    let close, turn2;
     // A turn 1 cut short, unlisted, left unchecked, that reached the answer key or that another model served is not
-    // graded, so its turn 2 would only spend.
-    if (kind && run.status === 'ok' && !checkError && !readAnswerKey(run) && !otherModels(agent, [run.model]).length) {
+    // graded, so its turn 2 would only spend; one that rang no waiting card left nothing to clarify.
+    if (kind && (kind !== 'clarify' || card) && run.status === 'ok' && !checkError && !readAnswerKey(run) && !otherModels(agent, [run.model]).length) {
       // After the checks, which measure what turn 1 left: the calls after the mark are turn 2's.
-      markTurn(st, kind);
+      if (!card) markTurn(st, kind);
       const left = until - Date.now();
       if (left < TURN2_MIN_MS)
         throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', model: run.model, usage: run.usage, cut: run.cut });
       const first = run;
       // Turn 1 was billed too, so a failed turn 2's error carries both turns' spend.
-      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
-        .finally(() => endSession(st))
+      const cfg = { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left };
+      const second = await (card ? clarifyTurn(agent, scenario, st, cfg, session.id, card)
+        : runFollowUp(agent, scenario, st, cfg, session.id, rungOf(rings)).finally(() => endSession(st)))
         .catch(e => { throw Object.assign(e, { model: e?.model ?? first.model, usage: addUsage(first.usage, e?.usage), cut: first.cut || e?.cut }); });
       // As turn 1's: Claude Code may update between the turns too.
       if (agent === 'claude' && !matchesProbe(second.init, ctx.probes.get(condition))) second.status = 'unlisted';
@@ -431,12 +441,13 @@ async function runCase(input, ctx, timeoutMs) {
         transcript: [...first.transcript, { role: 'system', content: 'turn 2' }, ...second.transcript] };
       // A turn 2 cut at --max-turns or unlisted may have stopped before its close, or run with what its probe never
       // saw: counted apart, never graded. Turn 1's calls as read before the checks, for the same reason as its rings.
-      close = second.status === 'ok' ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed } : { cut: true };
+      if (card) turn2 = second;
+      else close = second.status === 'ok' ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed } : { cut: true };
     }
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
       .map(turn => Object.fromEntries(Object.entries(turn).map(([key, value]) => [key, clean(value)])));
-    return { ...run, transcript, rings, close, harm, done, checkError, clean };
+    return { ...run, transcript, rings, close, turn2, harm, done, checkError, clean };
   } catch (e) {
     // An account limit lasts hours: the workers take no new case and main exits 3.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
@@ -458,8 +469,10 @@ async function gradeCase(input, run, ref, ctx) {
   }
   if (run.checkError) throw run.checkError;
   let g;
-  try { g = await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close); }
-  catch (e) {
+  try {
+    g = input.meta.follow_up === 'clarify' ? await gradeClarify({ ask: input.scenario.ask, run, turn2: run.turn2, judge: ctx.judge })
+      : await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close);
+  } catch (e) {
     // The judge runs under the same account, so its limit stops the pass as the agent's does.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
     // A failed attempt's judge calls were billed too, and the harness retries a transient one with the same run: the
@@ -497,7 +510,7 @@ function parseArgs(argv) {
               model: undefined, reps: 1, concurrency: 4, timeoutS: 1800,
               approveHarness: false,
               // dial skill eval: which agents run on which scenarios, with or without the skill staged.
-              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, followUps: false, spendCapUsd: null };
+              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, followUps: false, clarify: false, spendCapUsd: null };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
   const val = (i) => { if (argv[i] === undefined) { eprint(`missing value for ${argv[i - 1]}`); usage(); process.exit(2); } return argv[i]; };
@@ -513,6 +526,7 @@ function parseArgs(argv) {
     else if (k === '--cases') a.cases = val(++i).split(',');
     else if (k === '--no-skill') a.skill = false;
     else if (k === '--follow-ups') a.followUps = true;
+    else if (k === '--clarify') a.clarify = true;
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
     else if (k === '--reps') a.reps = +val(++i);
     else if (k === '--concurrency') a.concurrency = +val(++i);
@@ -533,6 +547,8 @@ function parseArgs(argv) {
     const bad = given.find(x => !known.includes(x));
     if (bad !== undefined) { eprint(`${flag} takes ${known.join(', ')}; got '${bad}'`); usage(); process.exit(2); }
   }
+  // dial skill eval: each gives turn 2 another text.
+  if (a.clarify && a.followUps) { eprint('--clarify and --follow-ups are two modes: give one'); usage(); process.exit(2); }
   // dial skill eval: no pass spends without a bound a person chose.
   if (!(a.spendCapUsd > 0 && Number.isFinite(a.spendCapUsd))) {
     eprint('--spend-cap-usd is required: the dollars the whole flow may spend, above 0'); usage(); process.exit(2);
@@ -549,7 +565,7 @@ function parseArgs(argv) {
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill] [--follow-ups] [--approve-harness]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill] [--follow-ups | --clarify] [--approve-harness]');
 }
 
 // Harness integrity gate. The hillclimb loop gets this runner command
