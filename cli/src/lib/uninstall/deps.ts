@@ -1,7 +1,7 @@
 /** This computer's side of `harness uninstall` (command.ts): every module it needs, loaded only when it runs. */
 import { existsSync, readFileSync, rmSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { env } from '../../config/env.js'
 import { HARNESS_ENTRIES, harnessPath, harnessRoot, harnessRoots, legacyHarnessHome } from '../../config/harnessHome.js'
 import { openDaemon, whereFor } from '../../agentClient/daemon.js'
@@ -25,7 +25,7 @@ import { removeLoginEntry } from './loginEntry.js'
 import { UNINSTALL_MARKER } from './marker.js'
 import { endPtyHosts, ptyHostsDeps } from './ptyHosts.js'
 import { filesWithHarnessPathLines, removeHarnessPathLines } from './rcFiles.js'
-import { checkRemovable, finalRemovalDeps, listEntries, removeNow, scheduleFinalRemoval } from './removal.js'
+import { checkRemovable, finalRemovalDeps, listEntries, removeInline, removeNow, scheduleFinalRemoval } from './removal.js'
 import { removeUserPathEntry } from './windowsPath.js'
 
 const SERVICE_NAMES: Record<string, string> = { launchd: 'launchd', systemd: 'systemd', taskscheduler: 'Task Scheduler' }
@@ -112,6 +112,28 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
       }
       return (await removeEngineHooks(targets)).map((hook) => labelHookRemoval(hook, labels))
     },
+    removeDialPlugin: async (keepData, starting) => {
+      const { claudePointed, engineLookup } = await import('../../devices/claudePlugin.js')
+      const { codexPointed } = await import('../../devices/codexPlugin.js')
+      const { removeDialPlugin } = await import('./dialPlugin.js')
+      // Found as the devices found the engine they set up, the login shell's PATH read too: at most once each, for a
+      // home that needs a command, and each command is run to its own end.
+      let claude: Promise<string | null> | undefined
+      let codex: Promise<string | null> | undefined
+      return removeDialPlugin({
+        platform: process.platform, dataDir: env.ADAPTER_DATA_DIR, folder: harnessPath('claude-marketplace', home),
+        claudeHome: dirname(env.CLAUDE_PROJECTS_DIR), codexHome: env.CODEX_HOME,
+        claudeIn: async (engineHome) => {
+          const bin = await (claude ??= engineLookup('claude', true))
+          return bin === null ? null : claudePointed(bin, engineHome, engineHome, true)
+        },
+        codexIn: async (engineHome) => {
+          const bin = await (codex ??= engineLookup('codex', true))
+          return bin === null ? null : codexPointed(bin, engineHome, engineHome, true)
+        },
+        starting, now: Date.now, tildify: options.tildify,
+      }, { keepData })
+    },
     // The managed tmux link points into runtime, under the root the table gives it.
     removeLaunchers: () => ownedBinEntries(env.HARNESS_BIN_DIR, join(env.ADAPTER_CLI_DIR, 'cli.js'), harnessRoot(HARNESS_ENTRIES.runtime, home)).map((path) => {
       // Unlinked, never followed (ownedBinEntries): rmSync without recursive removes a link, not what it names.
@@ -144,6 +166,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
     checkRemovable: (plan) => { checkRemovable(plan, process.platform === 'win32' ? { tempDir: finalRemovalDeps().tempDir } : {}) },
     removeNow: (plan) => removeNow(plan),
     scheduleFinalRemoval: (plan) => scheduleFinalRemoval(plan, finalRemovalDeps()),
+    removeInline: (plan) => removeInline(plan),
     // Not `warnIfGridSignInRemains`: its `harness grid logout` is a command this one has just removed.
     afterword: () => {
       if (gridCredentialsExist()) out(`· left your Grid sign-in in ${options.tildify(gridCredentialsPath())}: it is Grid's, not Harness's. Delete it if you no longer use Grid.`)

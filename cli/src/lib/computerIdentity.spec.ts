@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { adoptComputerId, readOrMintComputerId } from './computerIdentity.js'
+import { ComputerIdUnreadable, adoptComputerId, readOrMintComputerId } from './computerIdentity.js'
 
 /** A second command that runs while the first is publishing its new id: `during`, run once, at the moment it lands. */
 const race = vi.hoisted(() => {
@@ -145,6 +145,20 @@ describe('readOrMintComputerId', () => {
     race.state.readFails = undefined
     expect(readOrMintComputerId(canonical())).toBe('bound-id')
     expect(existsSync(`${canonical()}.unreadable`)).toBe(false)
+  })
+
+  it('an id file that cannot be read says which file and why, in its own error', () => {
+    seed(canonical(), 'bound-id')
+    race.state.file = canonical()
+    race.state.readFails = 'EPERM'
+    let thrown: unknown
+    try { readOrMintComputerId(canonical()) } catch (err) { thrown = err }
+    // The core's safe-mode reason carries the message.
+    expect(thrown).toMatchObject({
+      file: canonical(), failure: 'EPERM',
+      message: `could not establish a computer id at ${canonical()}: it cannot be read (EPERM)`,
+    })
+    expect(thrown).toBeInstanceOf(ComputerIdUnreadable)
   })
 
   // Windows cannot flush a folder, so a publish there is never left unconfirmed.

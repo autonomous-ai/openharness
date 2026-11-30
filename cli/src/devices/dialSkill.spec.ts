@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
-import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, claudePluginState, installedSkills, ownDirectory, ownWindowsPath, readClaudePlugin, refreshSkill, removeSkill, skillsFolderOf, writeSkill } from './dialSkill.js'
+import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, claudePluginState, installedSkills, ownDirectory, ownWindowsPath, readClaudeMarketplace, readClaudePlugin, refreshSkill, removeSkill, removeWrittenSkill, skillsFolderOf, writeSkill } from './dialSkill.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, writeRemoved, writeSetup } from './dialSkillFiles.js'
 
 const MARKER = '# Written by Harness. Remove it with harness device claude disable or harness device codex disable.'
@@ -330,6 +330,69 @@ When the task stops on a step only the person can take, ring their dial before y
     expect(removeSkill(skills)).toBe('none')
   })
 
+  it('removeWrittenSkill removes exactly the text Harness writes, then the empty dial folder, never skills', () => {
+    const skills = skillsAt()
+    expect(writeSkill(skills)).toBe('written')
+    expect(removeWrittenSkill(skills)).toBe('removed')
+    expect(readdirSync(skills)).toEqual([])
+    expect(removeWrittenSkill(skills)).toBe('none')
+  })
+
+  it('removeWrittenSkill leaves a file of the person\'s beside the skill, and its folder', () => {
+    const skills = skillsAt()
+    skillOf(skills, DIAL_SKILL)
+    writeFileSync(join(skills, 'dial', 'notes.md'), 'mine')
+    expect(removeWrittenSkill(skills)).toBe('removed')
+    expect(readdirSync(join(skills, 'dial'))).toEqual(['notes.md'])
+    expect(readFileSync(join(skills, 'dial', 'notes.md'), 'utf8')).toBe('mine')
+  })
+
+  it('removeWrittenSkill leaves Harness\'s file with other text, an older release\'s or the person\'s edit', () => {
+    for (const text of [DIAL_SKILL.replace(MARKER, OLD_MARKER), `${DIAL_SKILL}- My own rule.\n`]) {
+      const skills = skillsAt()
+      const path = skillOf(skills, text)
+      const at = stamp(path)
+      expect(removeWrittenSkill(skills)).toBe('edited')
+      expect(readFileSync(path, 'utf8')).toBe(text)
+      expect(stamp(path)).toEqual(at)
+    }
+  })
+
+  it('removeWrittenSkill leaves what is the person\'s: no marker, or a link at SKILL.md or at dial', () => {
+    const mine = '---\nname: dial\n---\n\nmine\n'
+    const unmarked = skillsAt()
+    const path = skillOf(unmarked, mine)
+    expect(removeWrittenSkill(unmarked)).toBe('theirs')
+    expect(readFileSync(path, 'utf8')).toBe(mine)
+
+    const linked = skillsAt()
+    const target = join(folder(), 'SKILL.md')
+    writeFileSync(target, DIAL_SKILL)
+    mkdirSync(join(linked, 'dial'))
+    symlinkSync(target, join(linked, 'dial', 'SKILL.md'))
+    expect(removeWrittenSkill(linked)).toBe('theirs')
+    expect(lstatSync(join(linked, 'dial', 'SKILL.md')).isSymbolicLink()).toBe(true)
+    expect(readFileSync(target, 'utf8')).toBe(DIAL_SKILL)
+
+    const linkedFolder = skillsAt()
+    const elsewhere = folder()
+    writeFileSync(join(elsewhere, 'SKILL.md'), DIAL_SKILL)
+    symlinkSync(elsewhere, join(linkedFolder, 'dial'))
+    expect(removeWrittenSkill(linkedFolder)).toBe('theirs')
+    expect(readFileSync(join(elsewhere, 'SKILL.md'), 'utf8')).toBe(DIAL_SKILL)
+  })
+
+  it('removeWrittenSkill says failed when the file cannot be removed, and none when another remover took it first', () => {
+    for (const [code, result] of [['EPERM', 'failed'], ['ENOENT', 'none']] as const) {
+      const skills = skillsAt()
+      skillOf(skills, DIAL_SKILL)
+      before.set('unlinkSync', () => {
+        throw Object.assign(new Error(code), { code })
+      })
+      expect(removeWrittenSkill(skills)).toBe(result)
+    }
+  })
+
   it('a linked skills folder is followed, and two homes linked to one folder are one', () => {
     const shared = folder()
     const [first, second] = [folder(), folder()]
@@ -593,6 +656,46 @@ When the task stops on a step only the person can take, ring their dial before y
     expect(readClaudePlugin(at('absent.json', '{"enabledPlugins":{"other@x":false}}'))).toBe('off')
     expect(readClaudePlugin(at('string.json', '{"enabledPlugins":{"harness-device@openharness":"false"}}'))).toBe('off')
     expect(readClaudePlugin(at('bad.json', '{"enabledPlugins":{"harness-device@openharness":fa'))).toBe('unknown')
+  })
+
+  it('readClaudeMarketplace: the folder the user settings\' own openharness entry names', () => {
+    const dir = folder()
+    const path = join(dir, 'settings.json')
+    const read = (text: string | Buffer) => {
+      writeFileSync(path, text)
+      return readClaudeMarketplace(path).folder
+    }
+    const named = (source: unknown) => JSON.stringify({ extraKnownMarketplaces: { openharness: { source } } })
+    const entry = named({ source: 'directory', path: '/x' })
+    expect(read(entry)).toBe('/x')
+    for (const text of ['{}', '[]', 'null', 'not json', Buffer.concat([Buffer.from(entry), Buffer.from([0xff])]),
+      '{"extraKnownMarketplaces":null}', '{"extraKnownMarketplaces":"openharness"}', '{"extraKnownMarketplaces":{"openharness":null}}',
+      '{"extraKnownMarketplaces":{"other":{"source":{"source":"directory","path":"/x"}}}}', '{"enabledPlugins":{"openharness":true}}',
+      named(undefined), named('/x'), named({ source: 'github', repo: 'autonomous-ai/openharness' }), named({ source: 'file', path: '/x' }),
+      named({ source: 'directory', path: 1 })]) {
+      expect(read(text), text.toString()).toBe(null)
+    }
+    // A file at the bound is read; one a byte past it is not.
+    expect(read(entry.padEnd(1024 * 1024))).toBe('/x')
+    expect(read(entry.padEnd(1024 * 1024 + 1))).toBe(null)
+    expect(readClaudeMarketplace(join(dir, 'none.json'))).toEqual({ folder: null, shared: false })
+    execFileSync('mkfifo', [join(dir, 'fifo.json')])
+    const opened: unknown[] = []
+    before.set('openSync', (at) => opened.push(at))
+    expect(readClaudeMarketplace(join(dir, 'fifo.json'))).toEqual({ folder: null, shared: false })
+    expect(opened).toEqual([])
+  })
+
+  it('readClaudeMarketplace: shared while another plugin of it has an entry, whatever its value', () => {
+    const path = join(folder(), 'settings.json')
+    const shared = (enabledPlugins: unknown) => {
+      writeFileSync(path, JSON.stringify({ enabledPlugins }))
+      return readClaudeMarketplace(path).shared
+    }
+    for (const value of [true, false, null, 'x', ['1.0.0']]) expect(shared({ 'harness-device@openharness': true, 'harness@openharness': value }), String(value)).toBe(true)
+    for (const none of [undefined, null, 'x', {}, { 'harness-device@openharness': false }, { 'harness@my-openharness': true, openharness: true, 'harness@other': true }]) {
+      expect(shared(none), JSON.stringify(none)).toBe(false)
+    }
   })
 
   it('it loads only node modules', () => {

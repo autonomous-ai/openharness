@@ -46,7 +46,8 @@ The rules:
   unless that file lists it with the reason.
 - **A process that must outlive Node** (Node ends a child that is not detached when Node exits) starts through
   `bin\harness-launch.exe` (`cli/src/lib/windows/launcher.ts`), which uses `CREATE_NO_WINDOW`, or through a small
-  detached runner that starts the real work hidden (`cli/src/engines/kit/windowsInstall.ts`).
+  detached runner that starts the real work hidden (`cli/src/engines/kit/windowsInstall.ts`,
+  `cli/src/devices/runToEnd.ts`).
 - **Desktop (Dart): use `startHidden` and `runHidden`** (`desktop/lib/core/hidden_process.dart`). Plain
   `Process.start` and `Process.run` in normal mode are hidden too. `ProcessStartMode.detached` is only for a GUI
   program (`explorer.exe`, the launcher). `inheritStdio` and `runInShell` are not for a console program.
@@ -247,6 +248,13 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   path with a `~`, as every short name Windows makes has, is watched by its long name; any other as given. Tests:
   `cli/src/lib/pathToWatch.spec.ts` and the "on Windows" cases of `watcher/watcher.spec.ts`,
   `core/engines/liveWatcher.spec.ts`, `cable/hosts/folderWatch.spec.ts`, `dsh/verdict.spec.ts` and `dsh/viewer.spec.ts`.
+- **A deleted file's name can stay listed.** After an uninstall one file stayed `STATUS_DELETE_PENDING` (0xC0000056):
+  `hook-token` at 0.6.87, `computer-id` at 0.7.3 (2026-11-30). No process held it, and a restart of the computer freed
+  it once; why is not known. Until then the folder still lists the name, and every open of it fails with
+  EPERM. So a failed `lstat` or open is never "gone", and neither is a delete that returned: read the parent folder's
+  listing (`removeInline` in `cli/src/lib/uninstall/removal.ts`). Tests: the `removeInline` cases of
+  `cli/src/lib/uninstall/removal.spec.ts`, and "the inline removal pass" in `removal.real.spec.ts`, which deletes a
+  file another process holds open.
 
 ## 4. Screens a person sees
 

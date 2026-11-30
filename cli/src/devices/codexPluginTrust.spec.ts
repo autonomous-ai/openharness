@@ -13,7 +13,7 @@ import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hooks } from '../engines/codex/hookContract.js'
 import { reviewHash } from '../engines/kit/hookReview.js'
-import { filesContentHash, pluginContentHash, pluginTrustRecords, readConfigText, replaceConfigText, writePluginTrust } from './codexPluginTrust.js'
+import { filesContentHash, pluginContentHash, pluginTrustRecords, readConfigText, removePluginTrust, replaceConfigText, writePluginTrust } from './codexPluginTrust.js'
 
 // A copy of the module, so a test can watch, or break, the file calls a write makes.
 vi.mock('node:fs', async (original) => ({ ...await original<object>() }))
@@ -446,5 +446,174 @@ describe('writePluginTrust', () => {
       expect(writePluginTrust(home, folder, pluginContentHash(folder)), String(hooksFile)).toStrictEqual({ ok: false, kind: 'plugin' })
     }
     expect(configOf(home)).toBe('model = "gpt-5"\n')
+  })
+})
+
+describe('removePluginTrust', () => {
+  const FIELDS = 'trusted_hash = "sha256:a"\ntrusted_content_hash = "sha256:b"\n'
+  const RECORD = `${header(PERMISSION_KEY)}\n${FIELDS}`
+  const MODEL = 'model = "gpt-5"\n\n'
+  const PROJECT = '[projects."/home/person/repo"]\ntrust_level = "trusted"\n'
+
+  it("takes the plugin's tables out, with the blank lines after each, and leaves the rest byte for byte", () => {
+    const before = '# my settings\nmodel = "gpt-5"  # the newest\n\n'
+    const after = `# my repository\n${PROJECT}\n\n[tui]\ntheme = 'dark'\n\n`
+    const home = codexHome(`${before}${RECORD}\n${header(STOP_KEY)} # reviewed\n\n# the two hashes\n${FIELDS}\n\n${after}`)
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 2 })
+    expect(configOf(home)).toBe(before + after)
+    expect(readdirSync(home)).toEqual(['config.toml'])
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 0 })
+    expect(configOf(home)).toBe(before + after)
+  })
+
+  it('takes out what writePluginTrust wrote', () => {
+    const home = codexHome('model = "gpt-5"\n')
+    expect(writePluginTrust(home, tree(), FINGERPRINT)).toStrictEqual({ ok: true, changed: true })
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 2 })
+    expect(parseToml(configOf(home))).toEqual({ model: 'gpt-5' })
+  })
+
+  it('takes a table out whatever fields it holds', () => {
+    const home = codexHome(`${MODEL}${RECORD}enabled = false\nnotes = [\n  "[tui]",\n  # a note\n]\nwhy = """\n[tui]\n"""\n\n${PROJECT}`)
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(MODEL + PROJECT)
+  })
+
+  it('reads a header however it is quoted and spaced', () => {
+    const home = codexHome(`${MODEL}  [ hooks . "state" . '${PERMISSION_KEY}' ]\n${FIELDS}\n${PROJECT}`)
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(MODEL + PROJECT)
+  })
+
+  it("keeps another marketplace's plugin, another plugin of this one, and the empty table above them", () => {
+    const others = [
+      '[hooks.state]\n\n',
+      `${header('harness-device@other:hooks/codex.json:stop:0:0')}\n${FIELDS}\n`,
+      `${header('other@openharness:hooks/codex.json:stop:0:0')}\n${FIELDS}\n`,
+      `${header('/home/person/.codex/hooks.json:stop:0:0')}\ntrusted_hash = "sha256:c"\n`,
+    ]
+    const home = codexHome(`${others[0]}${others[1]}${RECORD}\n${others[2]}${others[3]}`)
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(others.join(''))
+  })
+
+  it.each(['', '\n\n'])('takes out the last table in the file, with %j after it', (end) => {
+    const home = codexHome(MODEL + RECORD + end)
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(MODEL)
+  })
+
+  it('takes out a last table with no newline after it, and one that is the whole file', () => {
+    const home = codexHome(MODEL + RECORD.trimEnd())
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(MODEL)
+    const whole = codexHome(RECORD)
+    expect(removePluginTrust(whole)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(whole)).toBe('')
+  })
+
+  it('keeps a header inside a multi-line string', () => {
+    const quoted = `notes = """\n${RECORD}"""\nraw = '''\n${RECORD}'''\n\n`
+    const alone = codexHome(quoted)
+    expect(removePluginTrust(alone)).toStrictEqual({ ok: true, removed: 0 })
+    expect(configOf(alone)).toBe(quoted)
+    const home = codexHome(`${quoted}${RECORD}\n${PROJECT}`)
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(quoted + PROJECT)
+  })
+
+  it('keeps CRLF', () => {
+    const crlf = (text: string): string => text.replaceAll('\n', '\r\n')
+    const home = codexHome(crlf(`${MODEL}${RECORD}\n\n# mine\n${PROJECT}`))
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(crlf(`${MODEL}# mine\n${PROJECT}`))
+  })
+
+  it.skipIf(onWindows)('edits a linked config.toml at its target, and it stays a link', () => {
+    const dotfiles = temp(), home = codexHome()
+    writeFileSync(join(dotfiles, 'config.toml'), MODEL + RECORD)
+    symlinkSync(join(dotfiles, 'config.toml'), join(home, 'config.toml'))
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(lstatSync(join(home, 'config.toml')).isSymbolicLink()).toBe(true)
+    expect(readFileSync(join(dotfiles, 'config.toml'), 'utf8')).toBe(MODEL)
+  })
+
+  it("reads a file changed mid-way again, keeps the other writer's change and counts its tables", () => {
+    const home = codexHome(MODEL + RECORD), file = join(home, 'config.toml')
+    let reads = 0
+    // Another writer adds a setting and a second of our tables just after the first read.
+    const read = (path: string): string | null => {
+      const text = readConfigText(path)
+      if (++reads === 1) writeFileSync(file, `other = true\n${text}\n${header(STOP_KEY)}\n${FIELDS}`)
+      return text
+    }
+    expect(removePluginTrust(home, { read, replace: replaceConfigText })).toStrictEqual({ ok: true, removed: 2 })
+    expect(reads).toBe(4)
+    expect(configOf(home)).toBe(`other = true\n${MODEL}`)
+  })
+
+  it('keeps a change another writer makes while the new text is written', () => {
+    const home = codexHome(MODEL + RECORD), file = join(home, 'config.toml')
+    const write = fs.writeFileSync
+    vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((...args) => {
+      write(file, `other = true\n${readFileSync(file, 'utf8')}`)
+      write(...args)
+    })
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 1 })
+    expect(configOf(home)).toBe(`other = true\n${MODEL}`)
+    expect(readdirSync(home)).toEqual(['config.toml'])
+  })
+
+  it('gives up on a file changed at each of 3 attempts, writing nothing', () => {
+    const home = codexHome(MODEL + RECORD)
+    let version = 0
+    const io = { read: vi.fn(() => `# version ${++version}\n${RECORD}`), replace: vi.fn() }
+    expect(removePluginTrust(home, io)).toStrictEqual({ ok: false, kind: 'changed' })
+    expect(io.read).toHaveBeenCalledTimes(6)
+    expect(io.replace).not.toHaveBeenCalled()
+    expect(configOf(home)).toBe(MODEL + RECORD)
+  })
+
+  it.each([
+    ['an inline table', `[hooks]\nstate = { "${STOP_KEY}" = { trusted_hash = "sha256:a" } }\n`],
+    ['an inline record', `[hooks.state]\n"${STOP_KEY}" = { trusted_hash = "sha256:a" }\n`],
+    ['dotted keys', `hooks.state."${STOP_KEY}".trusted_hash = "sha256:a"\n`],
+    ['a table below its own', `[hooks.state."${STOP_KEY}".more]\nfield = 1\n`],
+    ['a table and one below it', `${header(STOP_KEY)}\n${FIELDS}\n[hooks.state."${STOP_KEY}".more]\nfield = 1\n`],
+    ['a table of an array of hooks', `[[hooks]]\n${RECORD}`],
+    // The triple quotes of two comments read as one string, which hides the person's header between them.
+    ['a table whose comment hides the next one', `${RECORD}enabled = true # """\n${PROJECT}# """\n`],
+  ])('writes nothing where a record is spelled as %s', (_, config) => {
+    const home = codexHome(config)
+    const io = { read: readConfigText, replace: vi.fn() }
+    expect(removePluginTrust(home, io)).toStrictEqual({ ok: false, kind: 'unsafe' })
+    expect(io.replace).not.toHaveBeenCalled()
+    expect(configOf(home)).toBe(config)
+  })
+
+  it("leaves another plugin's inline form, with nothing of ours in it, alone", () => {
+    const config = '[hooks]\nstate = { "other@openharness:x" = { trusted_hash = "sha256:a" } }\n'
+    const home = codexHome(config)
+    expect(removePluginTrust(home)).toStrictEqual({ ok: true, removed: 0 })
+    expect(configOf(home)).toBe(config)
+  })
+
+  it('says each failure by its kind and leaves the file as it was', () => {
+    const invalid = codexHome(`${RECORD}\nmodel = \n`)
+    expect(removePluginTrust(invalid)).toStrictEqual({ ok: false, kind: 'unparsed' })
+    expect(configOf(invalid)).toBe(`${RECORD}\nmodel = \n`)
+    const home = codexHome(MODEL + RECORD)
+    const denied = () => { throw Object.assign(new Error('EACCES: fixture'), { code: 'EACCES' }) }
+    expect(removePluginTrust(home, { read: denied, replace: replaceConfigText })).toStrictEqual({ ok: false, kind: 'unreadable' })
+    expect(removePluginTrust(home, { read: readConfigText, replace: denied })).toStrictEqual({ ok: false, kind: 'write' })
+    expect(configOf(home)).toBe(MODEL + RECORD)
+  })
+
+  it('removes nothing, and writes nothing, where there is no config.toml', () => {
+    const home = codexHome()
+    const io = { read: readConfigText, replace: vi.fn() }
+    expect(removePluginTrust(home, io)).toStrictEqual({ ok: true, removed: 0 })
+    expect(io.replace).not.toHaveBeenCalled()
+    expect(readdirSync(home)).toEqual([])
   })
 })

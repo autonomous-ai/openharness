@@ -43,3 +43,19 @@ it('says a trust file that cannot be read by its sentence', async () => {
     ['✗ group.json could not be read (EACCES), so it was not changed.'], ['  harness status shows where it is'],
   ])
 })
+
+it('says an unreadable computer-id in one sentence, with no stack', async () => {
+  vi.resetModules()
+  process.env.ADAPTER_DATA_DIR = dataDir
+  const { onError } = await import('./commandFailure.js')
+  const { ComputerIdUnreadable } = await import('./computerIdentity.js')
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(process, 'exit').mockImplementation(((code: number) => { throw new Error(`exit ${code}`) }) as never)
+
+  expect(() => onError(new ComputerIdUnreadable(join(dataDir, 'computer-id'), 'EPERM'))).toThrow('exit 1')
+
+  const next = process.platform === 'win32'
+    ? 'Restart this computer, then try again. If it still cannot be opened, check its permissions.'
+    : 'Check its permissions, then try again.'
+  expect(said.mock.calls).toEqual([[`✗ computer-id cannot be read (EPERM). ${next}`]])
+})

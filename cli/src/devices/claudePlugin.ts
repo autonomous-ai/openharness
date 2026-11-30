@@ -8,12 +8,14 @@
  * own process; elsewhere never the core's.
  */
 import { type ChildProcess, execFile } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
 import { windowsProgram } from '../lib/windows/program.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 import { ensurePluginFolder } from './pluginFolder.js'
+import { runToEnd } from './runToEnd.js'
 
 declare const __CLAUDE_PLUGIN__: string | undefined
 
@@ -21,8 +23,9 @@ export const MARKETPLACE = 'openharness'
 export const MIN_CLAUDE = '2.1.287'
 
 /** A call's exit code (null: it did not exit, as at a kill) and what it wrote. [refused]: on Windows a batch file
- *  Harness does not run (claudeRunner), so nothing ran. [timedOut]: it ran out its time and was ended. */
-export interface ClaudeAnswer { code: number | null; stdout: string; stderr: string; refused?: true; timedOut?: true }
+ *  Harness does not run (claudeRunner), so nothing ran. [timedOut]: it ran out its time and was ended or, [stillRunning],
+ *  goes on by itself (runToEnd). */
+export interface ClaudeAnswer { code: number | null; stdout: string; stderr: string; refused?: true; timedOut?: true; stillRunning?: true }
 export type ClaudeRun = (args: string[], timeoutMs: number) => Promise<ClaudeAnswer>
 
 export interface ClaudeDeps {
@@ -51,6 +54,9 @@ export interface ClaudeStatus {
   claudeVersion: string | null
 }
 
+/** Whose `openharness` marketplace a home has: Harness's folder, the person's own, or none. */
+export type MarketplaceOwner = 'harness' | 'own' | 'none'
+
 /** Which call failed: a fixed word the devices count, where Claude Code's own line could name a path. */
 export type ClaudeStep = 'unsupported' | 'launcher' | 'list' | 'folder' | 'marketplace' | 'install' | 'enable' | 'disable' | 'uninstall' | 'update'
 /** [reason]: why, in a fixed word (failureReason), or the folder write's error code; none for a failure that made no call. */
@@ -72,17 +78,22 @@ const FOLDER_ERROR = "Harness could not write Claude Code's plugin folder."
 const NO_ANSWER = 'Claude Code did not answer.'
 const UNLISTED = 'Claude Code did not list its plugins.'
 
-/** [bin] run with no shell, its stdin closed; [env] the child's environment, the process's own by default. Its time
- *  ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would hold the pass. On
- *  Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that is not such a
- *  shim only cmd.exe could run, and is refused. */
-export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): ClaudeRun {
+/** [bin] run with no shell, its stdin closed; [env] the child's environment and [cwd] its folder, the process's own by
+ *  default. Its time ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would
+ *  hold the pass. On Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that
+ *  is not such a shim only cmd.exe could run, and is refused. With [toEnd] its time ends nothing: it goes on by itself
+ *  (runToEnd). */
+export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string, toEnd = false): ClaudeRun {
   return (args, timeoutMs) => new Promise((resolve) => {
     let program
     try {
       program = windowsProgram(bin, args, { platform, environment: env ?? process.env })
     } catch {
       resolve({ code: null, stdout: '', stderr: '', refused: true })
+      return
+    }
+    if (toEnd) {
+      resolve(runToEnd({ ...program, env: program.env ?? env }, { cwd, timeoutMs, maxOutputBytes: MAX_OUTPUT_BYTES, platform }))
       return
     }
     let answered = false
@@ -96,7 +107,7 @@ export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: Nod
     let child: ChildProcess
     try {
       child = execFile(program.file, program.args,
-        { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT_BYTES, env: program.env ?? env, windowsHide: true },
+        { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT_BYTES, env: program.env ?? env, cwd, windowsHide: true },
         (error, stdout, stderr) => {
           // A missing file or output past the bound has no exit code: it is no answer.
           const code = !error ? 0 : typeof error.code === 'number' ? error.code : null
@@ -147,23 +158,38 @@ function pointedAt(home: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Claude Code as the daemon finds it for its own agents; null when it is not on this computer or the lookup failed.
+ * [engine]'s binary as the daemon finds it for its own agents; null when it is not here or the lookup failed.
  * With [shell] the lookup reads the person's interactive PATH, which the devices' own (launchd's bare one) may lack, by
  * starting their login shell; without it, it looks only where no shell is started. Windows has no login shell to read,
- * and the devices there have the person's own PATH: both look where no shell is started (claudeInstalled). The child
- * gets the folder `claude` is in first, so an npm install's `#!/usr/bin/env node` finds the node beside it. It is
- * pointed at [home] whatever CLAUDE_CONFIG_DIR the daemon was started with (an Orca profile's shell), so the plugin goes
- * into the home whose settings the devices read; ~/.claude is Claude Code's own default and needs none.
+ * and the devices there have the person's own PATH: both look where no shell is started (claudeInstalled).
  */
-export async function claudeFound(home: string, shell: boolean): Promise<ClaudeRun | null> {
-  let bin: string | null
+export async function engineLookup(engine: 'claude' | 'codex', shell: boolean): Promise<string | null> {
   try {
-    bin = shell && process.platform !== 'win32' ? installedEngineBin('claude', await agentCommandOwnershipSnapshotAsync()) : engineNearby('claude')
+    return shell && process.platform !== 'win32' ? installedEngineBin(engine, await agentCommandOwnershipSnapshotAsync()) : engineNearby(engine)
   } catch {
     return null
   }
-  if (!bin) return null
-  return claudeRunner(bin, pointedAt(home, { ...process.env, PATH: [dirname(bin), process.env.PATH].filter(Boolean).join(delimiter) }))
+}
+
+/** A found [bin]'s environment: its folder first on PATH, so an npm install's `#!/usr/bin/env node` finds the node
+ *  beside it. */
+export function foundEnv(bin: string): NodeJS.ProcessEnv {
+  return { ...process.env, PATH: [dirname(bin), process.env.PATH].filter(Boolean).join(delimiter) }
+}
+
+/**
+ * The [bin] engineLookup found, pointed at [home] whatever CLAUDE_CONFIG_DIR the daemon was started with (an Orca
+ * profile's shell), so the plugin goes into the home whose settings the devices read; ~/.claude is Claude Code's own
+ * default and needs none. [cwd] and [toEnd]: claudeRunner's.
+ */
+export function claudePointed(bin: string, home: string, cwd?: string, toEnd?: boolean): ClaudeRun {
+  return claudeRunner(bin, pointedAt(home, foundEnv(bin)), process.platform, cwd, toEnd)
+}
+
+/** Claude Code as engineLookup finds it, pointed at [home]; null when it does not. */
+export async function claudeFound(home: string, shell: boolean): Promise<ClaudeRun | null> {
+  const bin = await engineLookup('claude', shell)
+  return bin ? claudePointed(bin, home) : null
 }
 
 const VERSION = /(\d+)\.(\d+)\.(\d+)/
@@ -379,6 +405,49 @@ export async function claudeDisable(deps: ClaudeDeps): Promise<ClaudeResult> {
   if (!listed.ok) return listed
   if (!listed.entry) return { ok: true }
   return await change(run, ['plugin', 'uninstall', DIAL_PLUGIN_ID, '--scope', 'user'], LOCAL_MS, 'uninstall') ?? { ok: true }
+}
+
+/** [path]'s real path; as it is spelled for one that is gone. */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return path
+  }
+}
+
+/** Claude Code lists a local marketplace's folder as it was added, so [folder] is compared by its real path. */
+async function marketplaceOwner(run: ClaudeRun, folder: string): Promise<{ ok: true; owner: MarketplaceOwner } | ClaudeFailure> {
+  const marketplaces = await jsonList(run, ['plugin', 'marketplace', 'list', '--json'])
+  if (!Array.isArray(marketplaces)) return marketplaces
+  const marketplace = marketplaces.find(({ name }) => name === MARKETPLACE)
+  if (!marketplace) return { ok: true, owner: 'none' }
+  const { source, path } = marketplace
+  return { ok: true, owner: source === 'directory' && typeof path === 'string' && realPath(path) === realPath(folder) ? 'harness' : 'own' }
+}
+
+/** Whose `openharness` marketplace Claude Code has. */
+export async function claudeMarketplace(deps: ClaudeDeps, folder: string): Promise<{ ok: true; owner: MarketplaceOwner } | ClaudeFailure> {
+  const run = await claudeCodeRun(deps)
+  if (!run) return { ok: true, owner: 'none' }
+  return typeof run === 'function' ? marketplaceOwner(run, folder) : run
+}
+
+/** Removes the marketplace only when its source is [folder] and no other plugin of it is listed, in any scope
+ *  ([shared]: one is): a remove uninstalls every plugin it gave. Harness installs its own for the user alone, so a
+ *  project's entry of it is another. */
+export async function claudeMarketplaceRemove(deps: ClaudeDeps, folder: string): Promise<{ ok: true; removed: boolean; shared?: true } | ClaudeFailure> {
+  const run = await claudeCodeRun(deps)
+  if (!run) return { ok: true, removed: false }
+  if (typeof run !== 'function') return run
+  const marketplace = await marketplaceOwner(run, folder)
+  if (!marketplace.ok) return marketplace
+  if (marketplace.owner !== 'harness') return { ok: true, removed: false }
+  const plugins = await jsonList(run, ['plugin', 'list', '--json'])
+  if (!Array.isArray(plugins)) return plugins
+  const other = plugins.some(({ id, scope }) => typeof id === 'string' && id.endsWith(`@${MARKETPLACE}`) && !(id === DIAL_PLUGIN_ID && scope === 'user'))
+  if (other) return { ok: true, removed: false, shared: true }
+  return await change(run, ['plugin', 'marketplace', 'remove', MARKETPLACE], LOCAL_MS, 'marketplace') ?? { ok: true, removed: true }
 }
 
 /*

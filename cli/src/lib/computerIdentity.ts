@@ -16,6 +16,13 @@ import { AtomicWriteUnconfirmed, atomicWriteFile, readState } from './secureStat
  * below can be tested against a temp dir instead of the user's real home.
  */
 
+/** An id file that is there and whose read failed: a command says it in one sentence (lib/commandFailure.ts). */
+export class ComputerIdUnreadable extends Error {
+  constructor(readonly file: string, readonly failure: string) {
+    super(`could not establish a computer id at ${file}: it cannot be read (${failure})`)
+  }
+}
+
 /**
  * Move an id written by an older build up to the canonical path.
  *
@@ -86,6 +93,6 @@ function readId(file: string): string | null {
     if (!id) throw new Error('blank')
     return id
   })
-  if (read.state === 'unreadable') throw new Error(`could not establish a computer id at ${file}: it cannot be read (${read.failure})`)
+  if (read.state === 'unreadable') throw new ComputerIdUnreadable(file, read.failure)
   return read.state === 'ok' ? read.value : null
 }

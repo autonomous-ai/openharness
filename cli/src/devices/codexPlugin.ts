@@ -10,11 +10,11 @@
  * nothing there and runs nothing after `--version`.
  */
 import { realpathSync, statSync } from 'node:fs'
-import { basename, delimiter, dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parseVersion, versionAtLeast } from '../engines/kit/runtime.js'
-import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
-import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, failureReason, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
+import { engineNearby, installedEngineBin } from '../lib/engineBin.js'
+import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, engineLookup, failureReason, foundEnv, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
 import { filesContentHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 
@@ -102,6 +102,11 @@ function stateIn(config: Config): 'on' | 'off' | 'absent' {
   return table(plugin)?.enabled === false ? 'off' : 'on'
 }
 
+/** Whether a plugin but harness-device comes from the `openharness` marketplace, on or off. */
+function sharedIn(config: Config): boolean {
+  return Object.keys(table(config.plugins) ?? {}).some((id) => id !== DIAL_PLUGIN_ID && id.endsWith(`@${MARKETPLACE}`))
+}
+
 /** Whose `openharness` marketplace [home] has: Harness's [folder], the person's own, none, or unknown when its
  *  config.toml cannot be read or parsed. */
 export function codexMarketplace(home: string, folder: string): 'harness' | 'own' | 'none' | 'unknown' {
@@ -115,23 +120,21 @@ export function codexPluginState(home: string): 'on' | 'off' | 'absent' | 'unkno
 }
 
 /** codexMarketplace's and codexPluginState's answers from one parse of [home]'s config.toml, for a caller that needs
- *  both. */
-export function codexHomeState(home: string, folder: string): { marketplace: 'harness' | 'own' | 'none'; plugin: 'on' | 'off' | 'absent' } | 'unknown' {
+ *  both, and whether another plugin comes from that marketplace. */
+export function codexHomeState(home: string, folder: string): { marketplace: 'harness' | 'own' | 'none'; plugin: 'on' | 'off' | 'absent'; shared: boolean } | 'unknown' {
   const config = readConfig(home)
-  return config === 'unknown' ? config : { marketplace: marketplaceIn(config, folder), plugin: stateIn(config) }
+  return config === 'unknown' ? config : { marketplace: marketplaceIn(config, folder), plugin: stateIn(config), shared: sharedIn(config) }
 }
 
-/** The Codex the daemon would run, pointed at [home]; its folder first on PATH, so an npm install's
- *  `#!/usr/bin/env node` finds the node beside it. [shell]: claudeFound's. */
+/** The [bin] engineLookup found, pointed at [home]. [cwd] and [toEnd]: claudeRunner's. */
+export function codexPointed(bin: string, home: string, cwd?: string, toEnd?: boolean): CodexRun {
+  return codexRunner(bin, { ...foundEnv(bin), CODEX_HOME: home }, cwd, toEnd)
+}
+
+/** The Codex the daemon would run, as engineLookup finds it, pointed at [home]; null when it does not. */
 export async function codexFound(home: string, shell: boolean): Promise<CodexRun | null> {
-  let bin: string | null
-  try {
-    bin = shell && process.platform !== 'win32' ? installedEngineBin('codex', await agentCommandOwnershipSnapshotAsync()) : engineNearby('codex')
-  } catch {
-    return null
-  }
-  if (!bin) return null
-  return codexRunner(bin, { ...process.env, CODEX_HOME: home, PATH: [dirname(bin), process.env.PATH].filter(Boolean).join(delimiter) })
+  const bin = await engineLookup('codex', shell)
+  return bin ? codexPointed(bin, home) : null
 }
 
 /** Codex as claudeRunIn finds Claude Code, pointed at [home] on this child alone; null: no `codex`. */
@@ -140,7 +143,7 @@ export function codexRunIn(home: string): CodexRun | null {
   return bin ? codexRunner(bin, { ...process.env, CODEX_HOME: home }) : null
 }
 
-const codexRunner = (bin: string, env: NodeJS.ProcessEnv): CodexRun => Object.assign(claudeRunner(bin, env), { bin })
+const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string, toEnd?: boolean): CodexRun => Object.assign(claudeRunner(bin, env, process.platform, cwd, toEnd), { bin })
 
 /** `--version`'s answer by the binary's real path, for its modification time then. Asked for each home, a hanging Codex
  *  could hold one pass up to 16 minutes (64 homes × 15 s). The promise is kept, so two asks at once share one; once it
@@ -283,4 +286,16 @@ export async function codexRemove({ run, home }: CodexPluginDeps): Promise<Codex
   const supported = await supportedRun(run)
   if (typeof supported !== 'function') return supported
   return await change(supported, ['plugin', 'remove', DIAL_PLUGIN_ID], LOCAL_MS, 'remove') ?? { ok: true }
+}
+
+/** Removes the `openharness` marketplace, only when it is Harness's [folder] and no plugin but harness-device comes from
+ *  it, on or off. Nothing to remove runs nothing. */
+export async function codexMarketplaceRemove({ run, home }: CodexPluginDeps, folder: string): Promise<{ ok: true; removed: boolean } | CodexFailure> {
+  if (!run) return { ok: true, removed: false }
+  const config = readConfig(home)
+  if (config === 'unknown') return CONFIG
+  if (sharedIn(config) || marketplaceIn(config, folder) !== 'harness') return { ok: true, removed: false }
+  const supported = await supportedRun(run)
+  if (typeof supported !== 'function') return supported
+  return await change(supported, ['plugin', 'marketplace', 'remove', MARKETPLACE], LOCAL_MS, 'marketplace') ?? { ok: true, removed: true }
 }

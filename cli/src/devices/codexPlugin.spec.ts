@@ -16,8 +16,8 @@ import { filesContentHash, pluginContentHash, pluginTrustRecords } from './codex
 import * as pluginFolder from './pluginFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import {
-  carriedCodexHash, codexFound, codexMarketplace, codexPluginState, codexRemove, codexRunIn, codexSetUp, codexUpdate,
-  installedRoot, MIN_CODEX, type CodexInstallDeps, type CodexRun,
+  carriedCodexHash, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexRemove, codexRunIn,
+  codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
@@ -32,6 +32,7 @@ const onWindows = process.platform === 'win32'
 const PLUGIN = 'harness-device@openharness'
 const ADD = `plugin add ${PLUGIN} --json`
 const REMOVE = `plugin remove ${PLUGIN}`
+const MARKETPLACE_REMOVE = 'plugin marketplace remove openharness'
 const OWN_GIT = '[marketplaces.openharness]\nsource_type = "git"\nsource = "https://github.com/autonomous-ai/openharness.git"\n'
 
 /** The device plugin as Codex installs it (codexPluginTrust.spec.ts's tree), under the marketplace folder's path. */
@@ -470,6 +471,17 @@ describe('codexUpdate', () => {
   })
 })
 
+describe('codexHomeState', () => {
+  it('whose the marketplace is, the plugin\'s state, and whether another plugin comes from it, on or off', () => {
+    const folder = marketplaceFolder()
+    const [own, other] = [`[plugins."${PLUGIN}"]\nenabled = true\n`, '[plugins."harness@openharness"]\nenabled = false\n']
+    expect(codexHomeState(codexHome(OWN_GIT + own), folder)).toEqual({ marketplace: 'own', plugin: 'on', shared: false })
+    expect(codexHomeState(codexHome(OWN_GIT + other), folder)).toEqual({ marketplace: 'own', plugin: 'absent', shared: true })
+    expect(codexHomeState(codexHome('[plugins."harness@my-openharness"]\n'), folder)).toEqual({ marketplace: 'none', plugin: 'absent', shared: false })
+    expect(codexHomeState(codexHome('not = = toml\n'), folder)).toBe('unknown')
+  })
+})
+
 describe('codexRemove', () => {
   it('removes a plugin that is there, with 15 s', async () => {
     const home = codexHome(`[plugins."${PLUGIN}"]\nenabled = true\n`)
@@ -495,6 +507,83 @@ describe('codexRemove', () => {
     const old = fakeCodex(home, marketplaceFolder(), {}, '0.171.9')
     expect(await codexRemove({ run: old.run, home, platform: process.platform })).toMatchObject({ ok: false, step: 'unsupported' })
     expect(old.calls).toEqual(['--version'])
+  })
+})
+
+describe('codexMarketplaceRemove', () => {
+  /** [folder] as Codex records it once it is added. */
+  const recorded = (folder: string): string =>
+    `[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(realpathSync(folder))}\n`
+  function harnessFolder(): string {
+    const folder = marketplaceFolder()
+    mkdirSync(folder)
+    return folder
+  }
+
+  it.each([
+    ['with no plugin left', ''],
+    ["with another marketplace's plugin", '[plugins."harness@elsewhere"]\nenabled = true\n'],
+    ['with a plugin of a marketplace whose name only ends alike', '[plugins."harness@my-openharness"]\nenabled = true\n'],
+    ['with harness-device alone', `[plugins."${PLUGIN}"]\nenabled = true\n`],
+  ])("removes Harness's own folder %s, with 15 s", async (_, plugins) => {
+    const folder = harnessFolder()
+    const home = codexHome(`${recorded(folder)}${plugins}`)
+    const codex = fakeCodex(home, folder)
+    expect(await codexMarketplaceRemove({ run: codex.run, home, platform: process.platform }, folder)).toEqual({ ok: true, removed: true })
+    expect(codex.calls).toEqual(['--version', MARKETPLACE_REMOVE])
+    expect(codex.timeouts).toEqual([15_000, 15_000])
+  })
+
+  it.each<[string, (folder: string) => string | undefined]>([
+    ["from GitHub is the person's own", () => OWN_GIT],
+    ["of another folder is the person's own", () => `[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(join(tmpdir(), 'openharness-clone'))}\n`],
+    ['that is not in config.toml', () => '[marketplaces.other]\nsource_type = "git"\nsource = "x"\n'],
+    ['of a home with no config.toml', () => undefined],
+    ['another plugin comes from', (folder) => `${recorded(folder)}[plugins."harness@openharness"]\nenabled = true\n`],
+    ['a plugin turned off comes from', (folder) => `${recorded(folder)}[plugins."harness@openharness"]\nenabled = false\n`],
+  ])('a marketplace %s: kept, and nothing is run', async (_, config) => {
+    const folder = harnessFolder()
+    const home = codexHome(config(folder))
+    const codex = fakeCodex(home, folder)
+    expect(await codexMarketplaceRemove({ run: codex.run, home, platform: process.platform }, folder)).toEqual({ ok: true, removed: false })
+    expect(codex.calls).toEqual([])
+  })
+
+  it('with no codex nothing is removed', async () => {
+    const folder = harnessFolder()
+    const home = codexHome(recorded(folder))
+    expect(await codexMarketplaceRemove({ run: null, home, platform: process.platform }, folder)).toEqual({ ok: true, removed: false })
+  })
+
+  it('a config.toml that cannot be parsed fails step config, and nothing is run', async () => {
+    const folder = harnessFolder()
+    const home = codexHome('not = = toml\n')
+    const codex = fakeCodex(home, folder)
+    expect(await codexMarketplaceRemove({ run: codex.run, home, platform: process.platform }, folder)).toMatchObject({ ok: false, step: 'config' })
+    expect(codex.calls).toEqual([])
+  })
+
+  it.each<[string, Record<string, Answer>, object]>([
+    ['too old', { '--version': { stdout: 'codex-cli 0.171.9\n' } }, { step: 'unsupported' }],
+    ['refused', { '--version': { code: null, refused: true } }, { step: 'launcher' }],
+    ['that does not answer --version', { '--version': { code: null, timedOut: true } }, { step: 'launcher', reason: 'timeout' }],
+  ])('a codex %s fails, with nothing run after --version', async (_, answers, expected) => {
+    const folder = harnessFolder()
+    const home = codexHome(recorded(folder))
+    const codex = fakeCodex(home, folder, answers)
+    expect(await codexMarketplaceRemove({ run: codex.run, home, platform: process.platform }, folder)).toMatchObject({ ok: false, ...expected })
+    expect(codex.calls).toEqual(['--version'])
+  })
+
+  it.each<[string, Answer, object]>([
+    ['refuses', { code: 1, stderr: 'Error: busy\n' }, { error: 'Error: busy', reason: 'exit 1' }],
+    ['runs out its time', { code: null, timedOut: true }, { error: 'Codex did not answer.', reason: 'timeout' }],
+  ])('a remove that %s is step marketplace', async (_, answer, expected) => {
+    const folder = harnessFolder()
+    const home = codexHome(recorded(folder))
+    const codex = fakeCodex(home, folder, { [MARKETPLACE_REMOVE]: answer })
+    expect(await codexMarketplaceRemove({ run: codex.run, home, platform: process.platform }, folder))
+      .toEqual({ ok: false, step: 'marketplace', ...expected })
   })
 })
 

@@ -1,10 +1,12 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it } from 'vitest'
-import { finalRemovalDeps, finalRemovalScript, listEntries, removalPlan, removeNow, scheduleFinalRemoval, type FinalRemoval } from './removal.js'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { encodedCommandArgs, modulesByPath, powershellPath, withPrelude } from '../windows/powershell.js'
+import { finalRemovalDeps, finalRemovalScript, inlineFs, listEntries, removalPlan, removeInline, removeNow, scheduleFinalRemoval, type FinalRemoval } from './removal.js'
 import { UNINSTALL_MARKER } from './marker.js'
 
 // The real last step, on Windows only: a cmd.exe that waits for a process (a node.exe standing in for the CLI, holding
@@ -213,4 +215,98 @@ describe.runIf(process.platform === 'win32')('the last step of harness uninstall
     expect(readFileSync(log, 'utf8')).toContain('has become a link to another folder')
     expect(existsSync(script)).toBe(false)
   }, 40_000)
+})
+
+// Each holds a file until its standard input ends, and says so once it does.
+/** Opens the file sharing everything, deletes it through that handle (no POSIX semantics) and keeps the handle: the name stays listed. */
+const DELETED_AND_KEPT = String.raw`${modulesByPath()}
+Add-Type -Namespace HarnessTest -Name Disk -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, int kind, byte[] information, uint size);
+'@
+$handle = [HarnessTest.Disk]::CreateFileW($env:HARNESS_TEST_FILE, 0x00010000, 7, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+if ($handle.IsInvalid) { throw 'the file could not be opened' }
+if (-not [HarnessTest.Disk]::SetFileInformationByHandle($handle, 4, [byte[]](1), 1)) { throw 'the file could not be marked deleted' }
+[Console]::Out.WriteLine('held')
+[void][Console]::In.ReadToEnd()
+$handle.Dispose()`
+/** Opens the file with no sharing, and keeps the handle. */
+const OPEN_UNSHARED = String.raw`$file = [System.IO.File]::Open($env:HARNESS_TEST_FILE, 'Open', 'Read', 'None')
+[Console]::Out.WriteLine('held')
+[void][Console]::In.ReadToEnd()
+$file.Dispose()`
+
+// A ceiling, not a timing check: each case starts Windows PowerShell, and Add-Type compiles.
+describe.runIf(process.platform === 'win32')('the inline removal pass of harness uninstall', { timeout: 120_000 }, () => {
+  const holders: ChildProcess[] = []
+  afterEach(async () => {
+    for (const child of holders.splice(0)) if (child.exitCode === null && child.signalCode === null && child.kill()) await once(child, 'exit')
+  })
+
+  /** A Windows PowerShell that holds [file] as [script] says, once it does. The answer ends it, and waits for that. */
+  async function holding(script: string, file: string): Promise<() => Promise<void>> {
+    const child = spawn(powershellPath(), encodedCommandArgs(withPrelude(script)), { env: { ...process.env, HARNESS_TEST_FILE: file }, windowsHide: true })
+    holders.push(child)
+    let said = ''
+    let failed = ''
+    child.stderr.setEncoding('utf8').on('data', (text: string) => { failed += text })
+    const exited = once(child, 'exit')
+    await Promise.race([
+      new Promise<void>((resolve) => { child.stdout.setEncoding('utf8').on('data', (text: string) => { said += text; if (said.includes('held')) resolve() }) }),
+      exited.then(() => { throw new Error(`the holder ended before it held the file: ${failed}`) }),
+    ])
+    return async () => { child.stdin.end(); await exited }
+  }
+
+  /** A throwaway root with the hard name, its uninstall under way. */
+  function installed(): { root: string; token: string } {
+    const { root } = throwaway()
+    for (const dir of ['bin', 'cli\\data\\sessions', 'runtime\\node-v24']) mkdirSync(join(root, dir), { recursive: true })
+    for (const file of ['bin\\harness.exe', 'cli\\current', 'cli\\data\\hook-token', 'cli\\data\\sessions\\s.json', 'computer-id', 'runtime\\node-v24\\node.exe', UNINSTALL_MARKER]) {
+      writeFileSync(join(root, file), 'x')
+    }
+    return { root, token: join(root, 'cli', 'data', 'hook-token') }
+  }
+  /** Without the waits between the tries: the holder lets go when the case says so. */
+  const heldPass = (root: string) => removeInline(plan(root), { fs: { ...inlineFs, wait: () => {} } })
+  /** Once the holder has let go: what is left is the last step's. */
+  const freePass = (root: string) => {
+    expect(removeInline(plan(root))).toEqual([])
+    expect(readdirSync(root).sort()).toEqual(['bin', 'runtime', UNINSTALL_MARKER])
+    expect(existsSync(join(root, 'bin', 'harness.exe')) && existsSync(join(root, 'runtime', 'node-v24', 'node.exe'))).toBe(true)
+  }
+
+  it('reports a file Windows still lists after its delete until the process that holds it ends', async () => {
+    const { root, token } = installed()
+    const release = await holding(DELETED_AND_KEPT, token)
+    expect(heldPass(root).map((left) => left.path)).toEqual([token])
+    expect(readdirSync(join(root, 'cli', 'data'))).toEqual(['hook-token'])
+    expect(heldPass(root).map((left) => left.path)).toEqual([token])
+    await release()
+    freePass(root)
+  })
+
+  it('reports a file held with no sharing, with its code, until the process that holds it ends', async () => {
+    const { root, token } = installed()
+    const release = await holding(OPEN_UNSHARED, token)
+    const left = heldPass(root)
+    expect(left.map((each) => each.path)).toEqual([token])
+    expect(left[0].code).toMatch(/^(EBUSY|EPERM)$/)
+    await release()
+    freePass(root)
+  })
+
+  it('removes a junction, never what it points to', () => {
+    const { base, root } = throwaway()
+    const outside = outsideFolder(base)
+    mkdirSync(join(root, 'cli', 'data'), { recursive: true })
+    symlinkSync(outside.dir, join(root, 'linked'), 'junction')
+    symlinkSync(outside.dir, join(root, 'cli', 'data', 'linked'), 'junction')
+    expect(removeInline(plan(root))).toEqual([])
+    expect(readdirSync(root)).toEqual([])
+    expect(readdirSync(outside.dir)).toEqual(['keep.txt'])
+    expect(readFileSync(outside.file, 'utf8')).toBe('k')
+  })
 })

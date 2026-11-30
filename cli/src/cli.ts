@@ -34,6 +34,8 @@ import { backendHttpBase } from './lib/backendHttpBase.js'
 import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from './lib/controlPlane.js'
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
 import { onError } from './lib/commandFailure.js'
+import { ComputerIdUnreadable } from './lib/computerIdentity.js'
+import { START_READ_MS, daemonCame, notWorkingLines, startExitCode } from './lib/startReport.js'
 import { daemonUnreachableText, sandboxed, startRefusalText } from './lib/unreachable.js'
 import { BIND_WAIT_MS, connectFailure, daemonSpawnOptions, defaultLaunchDeps, waitForBind } from './lib/daemonLaunch.js'
 import { ensureUtf8Locale } from './lib/childLocale.js'
@@ -1112,6 +1114,21 @@ function promptForCallbackUrl(redirectUri: string): {
 /** This process is the scheduled task's `harness start --if-down` (Windows), which never forgets a `harness stop`. */
 let startedByTheTask = false
 
+/** `harness start` is the command: login, update and service uninstall start the daemon on their way. */
+let startIsTheCommand = false
+
+/**
+ * Says what keeps the daemon `pid` from working, and exits; returns when it works, or is still starting after
+ * `waitMs` (lib/startReport.ts). Only `harness start` fails by it: a command that starts the daemon on its way keeps
+ * its own exit code.
+ */
+async function exitIfNotWorking(pid: number, waitMs: number): Promise<void> {
+  const came = await daemonCame(pid, waitMs)
+  if (came.works) return
+  for (const line of notWorkingLines(came.reason, { platform: process.platform, log: LOG_FILE, tildify })) console.error(line)
+  process.exit(startIsTheCommand ? startExitCode(came, process.stdout.isTTY === true) : 0)
+}
+
 /**
  * The pid of the daemon that runs, for `harness start`. On Windows the process table judges the pid file, with the
  * judge `--if-down` uses (lib/startIfDown.ts `runningDaemon`): Windows gives a freed pid to the next process quickly,
@@ -1148,6 +1165,7 @@ async function settledPid(): Promise<number | null> {
  * rather than replacing it.
  */
 async function startCommand(foreground: boolean, repair: boolean = false, ifDown: boolean = false, atLogon: boolean = false, restart: boolean = false): Promise<void> {
+  startIsTheCommand = true
   // The scheduled task's start (Windows, lib/startIfDown.ts): nothing to do is the usual answer, and it is quiet. The
   // logon task's (`--at-logon`) forgets a `harness stop` first; the five-minute task's honours it.
   if (ifDown) {
@@ -1187,12 +1205,13 @@ async function startCommand(foreground: boolean, repair: boolean = false, ifDown
         console.log(`machine running (pid ${running}) — restarting it (--restart)`)
         await stopDaemonOrExit()
       // Signed out, the daemon serves this computer under its own id and there is no account to be on
-      // the wrong one of — `wantedDaemonIdentity` is the same answer `restartDaemonForIdentity` uses.
-      } else if (!serving || serving === wantedDaemonIdentity()) {
+      // the wrong one of — `daemonIdentity` is the same answer `restartDaemonForIdentity` uses.
+      } else if (!serving || servesThisSignIn(serving)) {
         // `--repair` still does its provisioning here: it touches the managed runtimes, never the
         // bundle, and the live daemon picks a grid laid down now up on its next resolve (see
         // repairManagedRuntimes). Without this, a new pin could only be followed by a restart.
         if (repair) await repairManagedRuntimes(false)
+        await exitIfNotWorking(running, 0)
         console.log(`machine already running (pid ${running}) — it auto-reconnects.`)
         console.log('  check: harness status   ·   stop: harness stop   ·   update now: harness update')
         process.exit(0)
@@ -1214,6 +1233,7 @@ async function startCommand(foreground: boolean, repair: boolean = false, ifDown
       // below would take that process for the master the task started.
       const up = await withSpawnLock('start', () => runningDaemonPid(true)).catch(() => null)
       if (up) {
+        await exitIfNotWorking(up, 0)
         console.log(`machine already running (pid ${up}) — it auto-reconnects.`)
         console.log('  check: harness status   ·   stop: harness stop')
         process.exit(0)
@@ -1260,8 +1280,25 @@ async function startCommand(foreground: boolean, repair: boolean = false, ifDown
  * `restartDaemonForIdentity` (must it be swapped?) and the daemon itself (what does it boot as?). They
  * disagreeing is how a window ends up asking a daemon for a machine it does not serve.
  */
-function wantedDaemonIdentity(): string {
+function daemonIdentity(): string {
   return readAuthSession()?.machineId || computerId()
+}
+
+/** [daemonIdentity] for the commands that cannot go on without it: a failure ends the command, said as `onError` says
+ *  it (most read it while making their arguments, outside the promise whose `catch` would). */
+function wantedDaemonIdentity(): string {
+  try { return daemonIdentity() } catch (error) { return onError(error) }
+}
+
+/** Whether a daemon that serves `machineId` serves this sign-in. A computer-id that cannot be read says nothing
+ *  against it: that daemon is left to report the file itself. */
+function servesThisSignIn(machineId: string): boolean {
+  try {
+    return machineId === daemonIdentity()
+  } catch (error) {
+    if (error instanceof ComputerIdUnreadable) return true
+    throw error
+  }
 }
 
 /**
@@ -1694,6 +1731,7 @@ async function spawnDaemon(session: AuthSession | null, runtimeNode: string | nu
   // Under the spawn lock (launch): a pid file proven another process's is forgotten here.
   const running = await runningDaemonPid(true)
   if (running) {
+    await exitIfNotWorking(running, 0)
     console.log(`machine already running (pid ${running}) — it auto-reconnects.`)
     console.log('  check: harness status   ·   stop: harness stop')
     process.exit(0)
@@ -1782,6 +1820,7 @@ async function spawnDaemon(session: AuthSession | null, runtimeNode: string | nu
 /** What `harness start` says once the daemon it started is up, and its exit. `supervisor`: launchd, systemd or
  *  Task Scheduler started it (`harness service install`). */
 async function reportStarted(session: AuthSession | null, pid: number, supervisor?: string): Promise<never> {
+  await exitIfNotWorking(pid, START_READ_MS)
   // Bound is started. What the daemon does next — dial the backend, retry on its own backoff, sign
   // itself out on a 401, step aside on a 409 — is its own business and is logged by it; this command
   // used to sit here for up to ten seconds watching the log for "[backend] connected", and a computer

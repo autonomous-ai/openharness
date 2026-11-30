@@ -4,14 +4,15 @@
  * `claude` and ~/.claude are never touched.
  */
 import * as childProcess from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as engineBin from '../lib/engineBin.js'
 import {
-  carriedClaudePlugin, claudeDisable, claudeEnable, claudeFound, claudeHomeDisable, claudeHomeEnable, claudeRun, claudeRunIn, claudeSetUp,
-  claudeStatus, claudeRunner, claudeUpdate, failureReason, failureWords, type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun,
+  carriedClaudePlugin, claudeDisable, claudeEnable, claudeFound, claudeHomeDisable, claudeHomeEnable, claudeMarketplace,
+  claudeMarketplaceRemove, claudeRun, claudeRunIn, claudeSetUp, claudeStatus, claudeRunner, claudeUpdate, failureReason, failureWords,
+  type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun,
 } from './claudePlugin.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
@@ -25,7 +26,7 @@ const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginB
   readClaudePluginBundle: (version: string) => string
 }
 
-type Answer = { code: number | null; stdout?: string; stderr?: string }
+type Answer = { code: number | null; stdout?: string; stderr?: string; timedOut?: true }
 
 const USER_ON = { id: 'harness-device@openharness', scope: 'user', enabled: true, version: '0.1.0' }
 const USER_OFF = { ...USER_ON, enabled: false }
@@ -52,7 +53,7 @@ function fakeClaude(answers: Record<string, Answer>, version = '2.1.287 (Claude 
   const run: ClaudeRun = async (args, timeoutMs) => {
     calls.push({ args: args.join(' '), timeoutMs })
     const answer = table[args.join(' ')] ?? { code: 0 }
-    return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '' }
+    return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '', timedOut: answer.timedOut }
   }
   /** The calls that change something: the reads are not what a test of enable or disable is about. */
   const writes = () => calls.map((call) => call.args).filter((args) => !/^(--version|plugin (marketplace )?list --json)$/.test(args))
@@ -371,6 +372,136 @@ describe('claudeDisable', () => {
   })
 })
 
+// Uninstall takes Harness's own marketplace entry out, and leaves the person's, and one another plugin still comes from.
+describe("Claude Code's marketplace entry", () => {
+  const REMOVE = 'plugin marketplace remove openharness'
+  const MARKETPLACES = 'plugin marketplace list --json'
+  const PLUGINS = 'plugin list --json'
+  const OTHER = { name: 'claude-plugins-official', source: 'github', repo: 'anthropics/claude-plugins-official' }
+
+  /** Harness's folder, there as Claude Code reads it, and the entry Claude Code lists for it. */
+  function harness(): { folder: string; entry: Record<string, unknown> } {
+    const folder = marketplaceFolder()
+    mkdirSync(folder)
+    return { folder, entry: { name: 'openharness', source: 'directory', path: folder } }
+  }
+
+  it("Harness's own with no other plugin of it is removed, each call bound to 15 s", async () => {
+    const { folder, entry } = harness()
+    for (const plugins of [list(), list(USER_ON), list({ ...USER_ON, id: 'harness@other' })]) {
+      const claude = fakeClaude({ [MARKETPLACES]: list(OTHER, entry), [PLUGINS]: plugins })
+      expect(await claudeMarketplace({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, owner: 'harness' })
+      expect(claude.writes()).toEqual([])
+      expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, removed: true })
+      expect(claude.writes()).toEqual([REMOVE])
+      expect(claude.calls.map((call) => call.timeoutMs)).toEqual([15_000, 15_000, 15_000, 15_000])
+    }
+  })
+
+  it('the folder is compared by its real path, on both sides', async () => {
+    const { folder, entry } = harness()
+    const link = `${folder}-link`
+    symlinkSync(folder, link, 'junction')
+    for (const [given, listed] of [[link, folder], [folder, link]]) {
+      const claude = fakeClaude({ [MARKETPLACES]: list({ ...entry, path: listed }) })
+      expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'darwin' }, given)).toEqual({ ok: true, removed: true })
+      expect(claude.writes()).toEqual([REMOVE])
+    }
+  })
+
+  it("Harness's own whose folder is gone is still Harness's", async () => {
+    const { folder, entry } = harness()
+    rmSync(folder, { recursive: true })
+    const claude = fakeClaude({ [MARKETPLACES]: list(entry) })
+    expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, removed: true })
+  })
+
+  it("the person's own is kept, whatever its source", async () => {
+    const { folder, entry } = harness()
+    const other = `${folder}-other`
+    mkdirSync(other)
+    for (const own of [MARKETPLACE[0], { ...entry, path: other }, { ...entry, path: undefined }, { ...entry, source: 'file' }]) {
+      const claude = fakeClaude({ [MARKETPLACES]: list(own) })
+      expect(await claudeMarketplace({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, owner: 'own' })
+      expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, removed: false })
+      expect(claude.writes()).toEqual([])
+    }
+  })
+
+  it('no entry, or no claude, is none, and nothing is removed', async () => {
+    const { folder } = harness()
+    const claude = fakeClaude({ [MARKETPLACES]: list(OTHER) })
+    for (const run of [claude.run, null]) {
+      expect(await claudeMarketplace({ run, platform: 'darwin' }, folder)).toEqual({ ok: true, owner: 'none' })
+      expect(await claudeMarketplaceRemove({ run, platform: 'darwin' }, folder)).toEqual({ ok: true, removed: false })
+    }
+    expect(claude.writes()).toEqual([])
+  })
+
+  // A remove uninstalls every plugin the marketplace gave: the harness plugin, and a project's own entry of this one.
+  it('one that another plugin of it is listed from is kept, in any scope, on or off', async () => {
+    const { folder, entry } = harness()
+    for (const plugin of [
+      { id: 'harness@openharness', scope: 'user', enabled: true }, { id: 'harness@openharness', scope: 'user', enabled: false },
+      { id: 'harness@openharness', scope: 'project', enabled: true }, { id: 'harness@openharness', scope: 'local', enabled: true },
+      { ...USER_ON, scope: 'project' },
+    ]) {
+      const claude = fakeClaude({ [MARKETPLACES]: list(entry), [PLUGINS]: list(plugin) })
+      expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, removed: false, shared: true })
+      expect(claude.writes()).toEqual([])
+    }
+  })
+
+  it('a list that cannot be read is a failure, never none, and nothing is removed', async () => {
+    const { folder, entry } = harness()
+    const unreadable: Array<[Answer, string, string]> = [
+      [{ code: 1, stderr: 'Error: settings locked\n' }, 'Error: settings locked', 'exit 1'],
+      [{ code: null, timedOut: true }, UNLISTED, 'timeout'],
+      [{ code: 0, stdout: 'Loading marketplaces…\n[' }, UNLISTED, 'not json'],
+      [{ code: 0, stdout: '{}' }, UNLISTED, 'not json'],
+    ]
+    for (const [answer, error, reason] of unreadable) {
+      const failed = { ok: false, error, step: 'list', reason }
+      const marketplaces = fakeClaude({ [MARKETPLACES]: answer })
+      expect(await claudeMarketplace({ run: marketplaces.run, platform: 'darwin' }, folder)).toEqual(failed)
+      expect(await claudeMarketplaceRemove({ run: marketplaces.run, platform: 'darwin' }, folder)).toEqual(failed)
+      expect(marketplaces.writes()).toEqual([])
+
+      const plugins = fakeClaude({ [MARKETPLACES]: list(entry), [PLUGINS]: answer })
+      expect(await claudeMarketplaceRemove({ run: plugins.run, platform: 'darwin' }, folder)).toEqual(failed)
+      expect(plugins.writes()).toEqual([])
+    }
+  })
+
+  it('a remove that fails is step marketplace, with its first line', async () => {
+    const { folder, entry } = harness()
+    const refused = fakeClaude({ [MARKETPLACES]: list(entry), [REMOVE]: { code: 1, stderr: '\nError: settings locked\n  at remove\n' } })
+    expect(await claudeMarketplaceRemove({ run: refused.run, platform: 'darwin' }, folder))
+      .toEqual({ ok: false, error: 'Error: settings locked', step: 'marketplace', reason: 'exit 1' })
+    const hung = fakeClaude({ [MARKETPLACES]: list(entry), [REMOVE]: { code: null, timedOut: true } })
+    expect(await claudeMarketplaceRemove({ run: hung.run, platform: 'darwin' }, folder))
+      .toEqual({ ok: false, error: 'Claude Code did not answer.', step: 'marketplace', reason: 'timeout' })
+  })
+
+  it('on Windows the desktop app is asked its --version alone, and Claude Code as on a Mac', async () => {
+    const { folder, entry } = harness()
+    const app = fakeClaude({ [MARKETPLACES]: list(entry) }, 'Claude 1.4.0')
+    expect(await claudeMarketplace({ run: app.run, platform: 'win32' }, folder)).toEqual({ ok: true, owner: 'none' })
+    expect(await claudeMarketplaceRemove({ run: app.run, platform: 'win32' }, folder)).toEqual({ ok: true, removed: false })
+    expect(app.calls.map((call) => call.args)).toEqual(['--version', '--version'])
+
+    const silent = fakeClaude({ '--version': { code: null, timedOut: true }, [MARKETPLACES]: list(entry) })
+    const unanswered = { ok: false, error: 'Claude Code did not answer.', step: 'list', reason: 'timeout' }
+    expect(await claudeMarketplace({ run: silent.run, platform: 'win32' }, folder)).toEqual(unanswered)
+    expect(await claudeMarketplaceRemove({ run: silent.run, platform: 'win32' }, folder)).toEqual(unanswered)
+    expect(silent.calls.map((call) => call.args)).toEqual(['--version', '--version'])
+
+    const claude = fakeClaude({ [MARKETPLACES]: list(entry) })
+    expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'win32' }, folder)).toEqual({ ok: true, removed: true })
+    expect(claude.calls.map((call) => call.args)).toEqual(['--version', MARKETPLACES, PLUGINS, REMOVE])
+  })
+})
+
 // An Orca account's home shares `plugins/` with the default home: only its own settings are ever changed there.
 describe('claudeHomeEnable', () => {
   const enable = 'plugin enable harness-device@openharness --scope user'
@@ -630,8 +761,11 @@ describe('the Claude desktop app on Windows', () => {
 // On Windows a batch file that is no npm shim is never run (claudeRunner): nothing ran, which the devices count by its
 // own word rather than as a Claude Code that is too old or failed.
 describe('a claude launcher Harness does not run', () => {
+  const marketplace = (deps: ClaudeInstallDeps) => claudeMarketplace(deps, deps.folder)
+  const marketplaceRemove = (deps: ClaudeInstallDeps) => claudeMarketplaceRemove(deps, deps.folder)
+
   it('fails at step launcher, asked nothing after its --version', async () => {
-    for (const act of [claudeEnable, claudeSetUp, claudeUpdate, claudeHomeEnable, claudeDisable, claudeHomeDisable]) {
+    for (const act of [claudeEnable, claudeSetUp, claudeUpdate, claudeHomeEnable, claudeDisable, claudeHomeDisable, marketplace, marketplaceRemove]) {
       const asked: string[] = []
       const run: ClaudeRun = async (args) => {
         asked.push(args.join(' '))

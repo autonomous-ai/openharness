@@ -10,7 +10,10 @@
  * through WMI so that it is outside the CLI's job: an SSH session (OpenSSH ends every process of its job at the end of
  * the session, docs/testing/windows-pty-e2e.md F16) or a terminal closing would end it half way. WMI is the only way
  * it starts. A cmd.exe the CLI spawns itself is in libuv's job and ends the moment the CLI exits, before it has removed
- * anything (B5.4 review, on the VM); so when WMI fails the CLI says so and how to finish by hand.
+ * anything (B5.4 review, on the VM); so when WMI fails the CLI says so and how to finish by hand. What that cmd.exe
+ * leaves reaches no one, the person has their prompt back by then: so once it is scheduled, the CLI itself removes all
+ * that it does not run from and names what is still there (removeInline). The cmd.exe then takes that, bin, runtime and
+ * the root.
  *
  * This code deletes a person's files, and a wrong path deletes their home. So every plan, however it was made, is
  * checked before anything is removed: its root is a full path to a folder named `.harness`, or on Linux one of the two
@@ -19,11 +22,13 @@
  * the Windows VM `del` given a junction emptied the folder it pointed to (B5.4), so the last step never hands del
  * anything that is a folder.
  */
-import { chmodSync, lstatSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { HARNESS_ENTRIES, HARNESS_HOME_NAME, xdgRoots, type HarnessEntry } from '../../config/harnessHome.js'
+import { errnoOf } from '../deleteSecretFile.js'
 import { removeLink } from '../removePath.js'
+import { pauseSync } from '../secureState.js'
 import { modulesByPath, runPowershell, systemRoot, type PowershellRun } from '../windows/powershell.js'
 import { UNINSTALL_MARKER } from './marker.js'
 
@@ -176,11 +181,14 @@ export function removalPlan(o: PlanInput): RemovalPlan {
   })
 }
 
-/** Every entry of [dir]; none when it is missing. A link is not a folder: removing it removes the link. */
+/** Every entry of [dir], or what kept it from being read, thrown. A link is not a folder: removing it removes the link. */
+function readEntries(dir: string): RootEntry[] {
+  return readdirSync(dir, { withFileTypes: true }).map((entry) => ({ name: entry.name, dir: entry.isDirectory(), ...(entry.isSymbolicLink() ? { link: true as const } : {}) }))
+}
+
+/** Every entry of [dir]; none when it is missing. */
 export function listEntries(dir: string): RootEntry[] {
-  try {
-    return readdirSync(dir, { withFileTypes: true }).map((entry) => ({ name: entry.name, dir: entry.isDirectory(), ...(entry.isSymbolicLink() ? { link: true as const } : {}) }))
-  } catch { return [] }
+  try { return readEntries(dir) } catch { return [] }
 }
 
 /** [path] is a symlink, or on Windows a junction (Node reports both as links: checked on the VM, B5.4). */
@@ -254,8 +262,113 @@ export function removeNow(plan: RemovalPlan, o: { platform?: NodeJS.Platform; ho
   return [...plan.remove.map((t) => t.path), ...(plan.removeRoot ? [plan.root] : [])].filter(present)
 }
 
-/** How long the script waits for the CLI to exit (one try a second), and how often it tries a path that is busy. */
-export const WAIT_TRIES = 120
+/** A path still listed. [code] null: the delete was accepted, and Windows still lists the name. */
+export interface StillThere { path: string; code: string | null }
+
+/** The disk as removeInline uses it: each call throws what the disk answered, [isLink] alone does not. */
+export interface InlineFs {
+  list(dir: string): RootEntry[]
+  unlink(path: string): void
+  rmdir(path: string): void
+  isLink(path: string): boolean
+  wait(ms: number): void
+}
+
+/** This computer's. */
+export const inlineFs: InlineFs = {
+  list: readEntries,
+  unlink: (path) => (isLink(path) ? removeLink(path) : unlinkSync(path)),
+  rmdir: (path) => rmdirSync(path),
+  isLink,
+  wait: pauseSync,
+}
+
+/** How often removeInline goes over what is left, and the wait between two: about 5 s in all, however many files. */
+export const INLINE_TRIES = 11
+export const INLINE_WAIT_MS = 500
+/** In the root, the last step's alone: what this process and harness.exe run from, and the marker, which goes last. */
+const LAST_STEP = new Set(['bin', 'runtime', UNINSTALL_MARKER])
+
+/**
+ * Windows, once the last step is scheduled: the plan, carried out now but for what is that step's, a path that is held
+ * tried again. Returns what is still listed. Throws, removing nothing, on a bad plan.
+ *
+ * Its own walk, so that each delete has an answer, and what is gone is read from the folder's listing alone: Windows
+ * refuses every open of a name it is still deleting, so a failed lstat, as any failed open, says nothing (seen on
+ * hook-token and computer-id, docs/windows-rules.md section 3). A link is unlinked, never entered. The way to a path,
+ * the root itself included, is looked at before each delete and each listing, at every try: a folder that has become a
+ * link by then is left.
+ */
+export function removeInline(plan: RemovalPlan, o: { platform?: NodeJS.Platform; home?: string; fs?: InlineFs } = {}): StillThere[] {
+  const platform = o.platform ?? process.platform
+  const fs = o.fs ?? inlineFs
+  const p = pathsFor(platform)
+  const root = checkRemovable(plan, o)
+  const key = (name: string) => (platform === 'win32' ? name.toLowerCase() : name)
+  // What goes, as the names to take in each folder that holds some.
+  const targets = new Map<string, Set<string>>()
+  for (const target of plan.remove) {
+    const rel = p.relative(root, target.path)
+    if (LAST_STEP.has(key(segments(platform, rel)[0]))) continue
+    const dir = p.dirname(p.join(root, rel))
+    targets.set(dir, (targets.get(dir) ?? new Set<string>()).add(key(p.basename(rel))))
+  }
+  /** Throws when [dir], or a folder on the way to it, is a link by now: what is behind it is not this root's. */
+  const guard = (dir: string) => {
+    if ([root, ...between(platform, root, dir), dir].some((each) => fs.isLink(each))) throw Object.assign(new Error('a link on the way'), { code: 'ELOOP' })
+  }
+  // A delete Windows accepted once stays accepted: its name refuses every later try with EPERM.
+  const accepted = new Set<string>()
+  const still = (path: string, code: string): StillThere => ({ path, code: accepted.has(path) ? null : code })
+  const clear = (dir: string, takes: (name: string) => boolean): StillThere[] => {
+    try {
+      guard(dir)
+      const entries = fs.list(dir).filter((entry) => takes(entry.name)).map((entry) => ({ ...entry, path: `${dir}${p.sep}${entry.name}`, folder: entry.dir && !entry.link }))
+      const left = new Map<string, StillThere[]>()
+      for (const { name, path, folder } of entries) {
+        try {
+          checkName(platform, dir, name)
+          if (!folder) {
+            guard(dir)
+            fs.unlink(path)
+            continue
+          }
+          const inner = clear(path, () => true)
+          if (inner.length) {
+            left.set(name, inner)
+            continue
+          }
+          guard(path)
+          fs.rmdir(path)
+        } catch (error) {
+          left.set(name, [still(path, error instanceof RemovalRefused ? 'EINVAL' : errnoOf(error))])
+        }
+      }
+      guard(dir)
+      const listed = new Set(fs.list(dir).map((entry) => entry.name))
+      return entries.filter(({ name }) => listed.has(name)).flatMap(({ name, path }) => {
+        const why = left.get(name)
+        if (why) return why
+        accepted.add(path)
+        return [{ path, code: null }]
+      })
+    } catch (error) {
+      const code = errnoOf(error)
+      return code === 'ENOENT' ? [] : [still(dir, code)]
+    }
+  }
+  for (let tries = 1; ; tries++) {
+    const left = [...targets].flatMap(([dir, names]) => clear(dir, (name) => names.has(key(name))))
+    if (!left.length || tries === INLINE_TRIES) return left
+    fs.wait(INLINE_WAIT_MS)
+  }
+}
+
+/**
+ * How long the script waits for the CLI to exit (one try a second), and how often it tries a path that is busy. The wait
+ * is as long as the uninstall marker counts (../startIfDown.ts): the CLI is still removing files meanwhile (removeInline).
+ */
+export const WAIT_TRIES = 600
 export const REMOVE_PASSES = 10
 
 /** A path inside double quotes in a batch file: cmd expands % even there. checkPathText has kept quotes out. */
