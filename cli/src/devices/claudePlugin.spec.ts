@@ -9,10 +9,11 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as engineBin from '../lib/engineBin.js'
+import type { RunningCommand } from '../lib/engineRuns.js'
 import {
   carriedClaudePlugin, claudeDisable, claudeEnable, claudeFound, claudeHomeDisable, claudeHomeEnable, claudeMarketplace,
   claudeMarketplaceRemove, claudeRun, claudeRunIn, claudeSetUp, claudeStatus, claudeRunner, claudeUpdate, failureReason, failureWords,
-  type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun,
+  type ClaudeAnswer, type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun,
 } from './claudePlugin.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
@@ -26,7 +27,7 @@ const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginB
   readClaudePluginBundle: (version: string) => string
 }
 
-type Answer = { code: number | null; stdout?: string; stderr?: string; timedOut?: true }
+type Answer = Partial<ClaudeAnswer> & Pick<ClaudeAnswer, 'code'>
 
 const USER_ON = { id: 'harness-device@openharness', scope: 'user', enabled: true, version: '0.1.0' }
 const USER_OFF = { ...USER_ON, enabled: false }
@@ -41,19 +42,18 @@ const FILES: ClaudePluginFiles = {
   executable: ['plugins/harness-device/hooks/asked'],
 }
 
-/** A `claude` that answers by its arguments and records each call with the time it was given. */
+/** A `claude` that answers by its arguments and records each call with the times it was given. */
 function fakeClaude(answers: Record<string, Answer>, version = '2.1.287 (Claude Code)') {
-  const calls: Array<{ args: string; timeoutMs: number }> = []
+  const calls: Array<{ args: string; timeoutMs: number; waitMs?: number }> = []
   const table: Record<string, Answer> = {
     '--version': { code: 0, stdout: `${version}\n` },
     'plugin list --json': { code: 0, stdout: '[]' },
     'plugin marketplace list --json': { code: 0, stdout: '[]' },
     ...answers,
   }
-  const run: ClaudeRun = async (args, timeoutMs) => {
-    calls.push({ args: args.join(' '), timeoutMs })
-    const answer = table[args.join(' ')] ?? { code: 0 }
-    return { code: answer.code, stdout: answer.stdout ?? '', stderr: answer.stderr ?? '', timedOut: answer.timedOut }
+  const run: ClaudeRun = async (args, timeoutMs, waitMs) => {
+    calls.push({ args: args.join(' '), timeoutMs, waitMs })
+    return { stdout: '', stderr: '', ...(table[args.join(' ')] ?? { code: 0 }) }
   }
   /** The calls that change something: the reads are not what a test of enable or disable is about. */
   const writes = () => calls.map((call) => call.args).filter((args) => !/^(--version|plugin (marketplace )?list --json)$/.test(args))
@@ -61,6 +61,34 @@ function fakeClaude(answers: Record<string, Answer>, version = '2.1.287 (Claude 
 }
 
 const list = (...entries: unknown[]): Answer => ({ code: 0, stdout: JSON.stringify(entries) })
+
+/** A command of Claude Code that has run for three minutes. */
+const working = (words: string, left = true): RunningCommand => ({ engine: 'claude', words, pid: 4242, began: Date.now() - 185_000, left })
+
+/** A call that is not over, or was not recorded and so not started, each with the failure made of it, its step apart. */
+const NOT_OVER: Array<{ answer(): Answer; failed: Record<string, unknown> }> = [
+  {
+    answer: () => ({ code: null, timedOut: true, running: working('plugin install') }),
+    failed: {
+      ok: false, error: 'Claude Code has been working (plugin install) for 3 minutes. Try again in a minute.',
+      reason: 'still running', whole: true, left: true,
+    },
+  },
+  {
+    answer: () => ({ code: null, busy: true, running: working('plugin marketplace add', false) }),
+    failed: {
+      ok: false, error: 'Claude Code has been working (plugin marketplace add) for 3 minutes. Try again in a minute.',
+      reason: 'busy', whole: true,
+    },
+  },
+  {
+    answer: () => ({ code: null, unrecorded: 'ENOSPC' }),
+    failed: {
+      ok: false, error: 'Harness could not write its data folder (ENOSPC), so it did not run Claude Code.',
+      reason: 'record ENOSPC', whole: true,
+    },
+  },
+]
 
 const cleanup: Array<() => void> = []
 afterEach(() => {
@@ -124,6 +152,61 @@ describe('claudeStatus', () => {
       .toEqual({ supported: true, installed: true, enabled: true, claudeVersion: '2.1.287' })
     expect(await status(list({ ...USER_ON, id: 'harness@openharness' }))).toMatchObject({ installed: false })
     expect(await status({ code: 0, stdout: 'not json' })).toMatchObject({ installed: false, enabled: false })
+  })
+})
+
+// The record says what runs (lib/engineRuns.ts): beside a command of Claude Code, a status asks it nothing.
+describe('claudeStatus beside what runs', () => {
+  /** Claude Code's settings in a throwaway folder, the plugin's entry [value] in them; undefined: no file. */
+  function settingsWith(value?: boolean): string {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-claude-'))
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+    const file = join(dir, 'settings.json')
+    if (value !== undefined) writeFileSync(file, JSON.stringify({ enabledPlugins: { 'harness-device@openharness': value } }))
+    return file
+  }
+  const ENTRIES = [
+    [true, { installed: true, enabled: true }], [false, { installed: true, enabled: false }], [undefined, { installed: false, enabled: false }],
+  ] as const
+
+  it('with a command running Claude Code is not asked: installed and on are its settings\', its version is not known', async () => {
+    for (const [value, state] of ENTRIES) {
+      const claude = fakeClaude({ 'plugin list --json': list(USER_ON) })
+      const seen = { running: [working('plugin install'), { ...working('plugin list'), pid: null }], settings: settingsWith(value) }
+      expect(await claudeStatus({ run: claude.run, platform: 'darwin' }, seen)).toEqual({
+        supported: false, ...state, claudeVersion: null,
+        running: [{ command: 'plugin install', pid: 4242, minutes: 3 }, { command: 'plugin list', pid: null, minutes: 3 }],
+      })
+      expect(claude.calls).toEqual([])
+    }
+  })
+
+  it('with none running Claude Code is asked, its turn not waited for, and running is left out', async () => {
+    const claude = fakeClaude({ 'plugin list --json': list(USER_ON) })
+    const status = await claudeStatus({ run: claude.run, platform: 'darwin' }, { running: [], settings: settingsWith(false) })
+    expect(status).toStrictEqual({ supported: true, installed: true, enabled: true, claudeVersion: '2.1.287' })
+    expect(claude.calls).toEqual([
+      { args: '--version', timeoutMs: 15_000, waitMs: 0 }, { args: 'plugin list --json', timeoutMs: 15_000, waitMs: 0 },
+    ])
+  })
+
+  // A version it did answer is known, so it is said: only what the list would have told comes from the settings.
+  it('a call left, busy or unrecorded ends it, and the command left or busy is in running', async () => {
+    for (const { answer } of NOT_OVER) {
+      const words = answer().running?.words
+      const running = words ? { running: [{ command: words, pid: 4242, minutes: 3 }] } : {}
+      for (const [value, state] of ENTRIES) {
+        for (const [last, known, calls] of [
+          ['--version', { supported: false, claudeVersion: null }, ['--version']],
+          ['plugin list --json', { supported: true, claudeVersion: '2.1.287' }, ['--version', 'plugin list --json']],
+        ] as const) {
+          const claude = fakeClaude({ [last]: answer() })
+          expect(await claudeStatus({ run: claude.run, platform: 'darwin' }, { running: [], settings: settingsWith(value) }))
+            .toStrictEqual({ ...known, ...state, ...running })
+          expect(claude.calls.map((call) => call.args)).toEqual(calls)
+        }
+      }
+    }
   })
 })
 
@@ -774,6 +857,106 @@ describe('a claude launcher Harness does not run', () => {
       expect(await act(installing(run, 'win32'))).toEqual({ ok: false, error: 'Harness cannot run this claude launcher.', step: 'launcher' })
       expect(asked).toEqual(['--version'])
     }
+  })
+})
+
+// What a command that was left, or that has the turn, does is not known, and it is not over: an engine's plugin command
+// can be saving a login, so nothing more of Claude Code is asked. One that could not be recorded was not started.
+describe('a call that is not over', () => {
+  const PLUGINS = 'plugin list --json'
+  const MARKETPLACES = 'plugin marketplace list --json'
+  const UPDATE = 'plugin marketplace update openharness'
+  const ADD = 'plugin marketplace add'
+  const onPlugin = (verb: string): string => `plugin ${verb} harness-device@openharness --scope user`
+
+  /** A call, and the step its failure names. */
+  type Call = readonly [args: string, step: string]
+  interface Path {
+    name: string
+    act(deps: ClaudeInstallDeps): Promise<{ ok: boolean }>
+    platform: NodeJS.Platform
+    answers(folder: string): Record<string, Answer>
+    calls: readonly Call[]
+  }
+  const VERSION: Call = ['--version', 'launcher']
+  const LIST: Call = [PLUGINS, 'list']
+  const MARKETPLACE_LIST: Call = [MARKETPLACES, 'list']
+  const on = () => ({ [PLUGINS]: list(USER_ON) })
+  const off = () => ({ [PLUGINS]: list(USER_OFF) })
+  const harness = (folder: string) => ({ [MARKETPLACES]: list({ name: 'openharness', source: 'directory', path: folder }) })
+  // Its install fails before and after the clone is pulled, so that every call of it is made.
+  const staleClone = () => ({ [MARKETPLACES]: list(...MARKETPLACE), [INSTALL]: { code: 1, stderr: 'Error: not found\n' } })
+
+  /** [calls] as [act] makes them; its `--version` is asked before them, [version] 'windows': there alone. */
+  const paths = (name: string, act: Path['act'], version: 'always' | 'windows', answers: Path['answers'], calls: readonly Call[]): Path[] =>
+    (['darwin', 'win32'] as const).map((platform) => ({
+      name: `${name} on ${platform}`, act, platform, answers,
+      calls: version === 'always' || platform === 'win32' ? [VERSION, ...calls] : calls,
+    }))
+  const PATHS: Path[] = [
+    ...[claudeEnable, claudeSetUp].flatMap((act) => [
+      ...paths(`${act.name}, the first install`, act, 'always', () => ({}), [LIST, MARKETPLACE_LIST, [ADD, 'marketplace'], [INSTALL, 'install']]),
+      ...paths(`${act.name}, a stale clone`, act, 'always', staleClone,
+        [LIST, MARKETPLACE_LIST, [INSTALL, 'install'], [UPDATE, 'marketplace'], [INSTALL, 'install']]),
+    ]),
+    ...paths('claudeEnable, turned off', claudeEnable, 'always', off, [LIST, [onPlugin('enable'), 'enable']]),
+    ...paths('claudeUpdate', claudeUpdate, 'always', on, [LIST, [UPDATE, 'marketplace'], [onPlugin('update'), 'update'], LIST]),
+    ...paths('claudeDisable', claudeDisable, 'windows', on, [LIST, [onPlugin('uninstall'), 'uninstall']]),
+    ...paths('claudeHomeEnable', claudeHomeEnable, 'always', off, [LIST, [onPlugin('enable'), 'enable']]),
+    ...paths('claudeHomeDisable', claudeHomeDisable, 'windows', on, [LIST, [onPlugin('disable'), 'disable']]),
+    ...paths('claudeMarketplace', (deps) => claudeMarketplace(deps, deps.folder), 'windows', harness, [MARKETPLACE_LIST]),
+    ...paths('claudeMarketplaceRemove', (deps) => claudeMarketplaceRemove(deps, deps.folder), 'windows', harness,
+      [MARKETPLACE_LIST, LIST, ['plugin marketplace remove openharness', 'marketplace']]),
+  ]
+
+  it.each(PATHS)('is the last one, and its line and reason the failure\'s, at each of $name', async ({ act, platform, answers, calls }) => {
+    for (const { answer, failed } of NOT_OVER) {
+      for (const [at, [, step]] of calls.entries()) {
+        const folder = marketplaceFolder()
+        const claude = fakeClaude(answers(folder))
+        const run: ClaudeRun = async (args, timeoutMs, waitMs) => {
+          const told = await claude.run(args, timeoutMs, waitMs)
+          return claude.calls.length === at + 1 ? { stdout: '', stderr: '', ...answer() } : told
+        }
+        expect(await act(installing(run, platform, folder)), `call ${at + 1}`).toStrictEqual({ ...failed, step })
+        expect(claude.calls.map((call) => call.args)).toEqual(calls.slice(0, at + 1).map(([args]) => args === ADD ? add(folder) : args))
+        // Each waits for its turn as long as the runner's own wait.
+        expect(claude.calls.filter((call) => call.waitMs !== undefined)).toEqual([])
+      }
+    }
+  })
+
+  it('as a --version it is not a Claude Code that is too old', async () => {
+    for (const { answer, failed } of NOT_OVER) {
+      const claude = fakeClaude({ '--version': answer() })
+      expect(await claudeEnable(installing(claude.run))).toStrictEqual({ ...failed, step: 'launcher' })
+      expect(claude.calls.map((call) => call.args)).toEqual(['--version'])
+    }
+  })
+
+  it('as a marketplace list it is not read as none: nothing is added', async () => {
+    for (const { answer, failed } of NOT_OVER) {
+      const claude = fakeClaude({ [MARKETPLACES]: answer() })
+      expect(await claudeSetUp(installing(claude.run))).toStrictEqual({ ...failed, step: 'list' })
+      expect(claude.writes()).toEqual([])
+    }
+  })
+
+  it('as an install that was left it is followed by no marketplace update and no second install', async () => {
+    const claude = fakeClaude({ [MARKETPLACES]: list(...MARKETPLACE), [INSTALL]: NOT_OVER[0].answer() })
+    expect(await claudeEnable(installing(claude.run))).toStrictEqual({ ...NOT_OVER[0].failed, step: 'install' })
+    expect(claude.writes()).toEqual([INSTALL])
+  })
+
+  it('is counted by its reason alone, and a plain timeout by its step too', async () => {
+    const words = async (answer: Answer): Promise<string | null> => {
+      const result = await claudeDisable({ run: fakeClaude({ [PLUGINS]: answer }).run, platform: 'darwin' })
+      return result.ok ? null : failureWords(result)
+    }
+    const counted = ['still running', 'busy', 'record ENOSPC']
+    expect(await Promise.all(NOT_OVER.map(({ answer }) => words(answer())))).toEqual(counted)
+    expect(NOT_OVER.map(({ answer }) => failureReason({ stdout: '', stderr: '', ...answer() }))).toEqual(counted)
+    expect(await words({ code: null, timedOut: true })).toBe('list · timeout')
   })
 })
 
