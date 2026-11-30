@@ -894,7 +894,8 @@ describe('bounds', () => {
 })
 
 // Codex's commands can refresh the login's token as they run, so none is ended (devices/runToEnd.ts): one past its time
-// goes on by itself, and may still be writing its home's files.
+// goes on by itself, and may still be writing its home's files. Two at once on one login could both refresh it, so its
+// engine is asked nothing more in any home.
 describe('a command still running past its time', () => {
   const STILL_RUNNING: Answer = { code: null, timedOut: true, stillRunning: true }
   const still = (command: string, next: string, what: string, where = ''): string => `\`${command}\` is still running${where}: let it end, then run ${next} if ${what}`
@@ -915,7 +916,7 @@ describe('a command still running past its time', () => {
     ['~/.codex', MARKETPLACE_REMOVE, [CODEX_OUT, CODEX_TRUST_OUT], still(`codex ${MARKETPLACE_REMOVE}`, '`codex plugin marketplace remove openharness`', MARKETPLACE_THERE)],
     ['~/named', REMOVE, [], (path) => still(`codex ${REMOVE}`, `\`CODEX_HOME='${path}' ${CODEX_COMMAND}\``, PLUGIN_THERE, ' in ~/named')],
     // Only its marketplace is left to a command still running: the plugin is out, and a later install sets it up again.
-  ])('in %s, `%s`: named, nothing more is done there, its records stay but a plugin\'s that is out, and the other homes are done', async (name, command, done, problem) => {
+  ])('in %s, `%s`: named, nothing more is done there or in its engine\'s next home, their records stay but a plugin\'s that is out, and the other homes are done', async (name, command, done, problem) => {
     const r = rig()
     const [claude, work] = [r.claude(r.claudeHome), r.claude(r.at('work'))]
     const [codex, named] = [r.codexHome, r.at('named')].map((home) => r.codex(home, table(PLUGIN) + TRUST + r.harnessToml()))
@@ -931,27 +932,36 @@ describe('a command still running past its time', () => {
     }
     const path = r.at(name.slice(2))
     const engine = path === claude || path === work ? 'claude' : 'codex'
-    const files = (): Array<string | null> => ['settings.json', 'config.toml', join('plugins', 'installed.json')].map((file) => textOf(join(path, file)))
+    const next: Record<string, { home: string; problem: string }> = {
+      '~/.claude': { home: work, problem: still(`claude ${command}`, `\`CLAUDE_CONFIG_DIR='${work}' ${CLAUDE_COMMAND}\` from ~/work`, `${PLUGIN_THERE} in ~/work`) },
+      '~/.codex': { home: named, problem: still(`codex ${command}`, `\`CODEX_HOME='${named}' ${CODEX_COMMAND}\``, `${PLUGIN_THERE} in ~/named`) },
+    }
+    const after = next[name]
+    const untouched = after ? [after.home] : []
+    const files = (): Array<string | null> => [path, ...untouched].flatMap((home) => ['settings.json', 'config.toml', join('plugins', 'installed.json')].map((file) => textOf(join(home, file))))
     let left: Array<string | null> = []
     r.state.on = (call) => { if (call === `${engine} ${name}: ${command}`) left = files() }
     r.answers.set(`${engine} ${name}: ${command}`, STILL_RUNNING)
 
     const removal = await r.run(true)
 
-    expect(removal).toMatchObject({ problems: [typeof problem === 'string' ? problem : problem(path)], running: true })
-    delete out[name]
+    expect(removal).toMatchObject({ problems: [typeof problem === 'string' ? problem : problem(path), ...after ? [after.problem] : []], running: true })
+    const leftIn = [path, ...untouched]
+    const shown = leftIn.map((home) => r.deps.tildify(home))
+    for (const home of shown) delete out[home]
     expect(removal.done.sort()).toEqual([...done, ...Object.entries(out).flatMap(([home, lines]) => [...lines, `removed the dial skill from ${home}/skills`])].sort())
-    expect(r.calls.filter((call) => call.startsWith(`${engine} ${name}: `)).at(-1)).toBe(`${engine} ${name}: ${command}`)
+    expect(r.calls.filter((call) => call.startsWith(`${engine} `)).at(-1)).toBe(`${engine} ${name}: ${command}`)
     expect(files()).toEqual(left)
-    expect(textOf(join(path, 'skills', 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
-    expect(removal.notes).toEqual([`left ${name}/skills/dial/SKILL.md, as \`${engine} ${command}\` is still running: delete it if you do not want it`])
-    const only = (paths: string[]): string[] => paths.filter((each) => each === path || each === join(path, 'skills'))
+    for (const home of leftIn) expect(textOf(join(home, 'skills', 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
+    expect(removal.notes).toEqual(shown.map((home) => `left ${home}/skills/dial/SKILL.md, as \`${engine} ${command}\` is still running: delete it if you do not want it`))
+    const only = (folders: string[]): string[] => folders.filter((skill) => leftIn.some((home) => skill === join(home, 'skills')))
     const written = { claude: only(skills.claude), codex: only(skills.codex) }
-    const stays = done.length === 0
-    const pluginHomes = stays ? only([work]) : []
+    const stay = [...done.length === 0 ? [path] : [], ...untouched]
+    const pluginHomes = [work].filter((home) => stay.includes(home))
+    const codexPlugin = Object.fromEntries([codex, named].filter((home) => stay.includes(home)).map((home) => [home, VERSION]))
     expect(readSetup(r.dataDir)).toEqual({
-      dial: true, homes: written, pluginHomes, ...(path === claude && stays ? { plugin: VERSION } : {}),
-      ...(engine === 'codex' && stays ? { codexPlugin: { [path]: VERSION } } : {}),
+      dial: true, homes: written, pluginHomes, ...(stay.includes(claude) ? { plugin: VERSION } : {}),
+      ...(Object.keys(codexPlugin).length ? { codexPlugin } : {}),
     })
     expect(readWritten(r.dataDir)).toEqual(written)
     expect(readPluginHomes(r.dataDir)).toEqual({ homes: pluginHomes })
@@ -965,8 +975,7 @@ describe('a command still running past its time', () => {
     expect(r.calls).toEqual([`claude ~/.claude: ${MARKETPLACES}`])
   })
 
-  // Two commands at once would write the plugins they share together.
-  it('in an Orca account: no command runs in the homes that share its plugins, each named with its own, and another home is done', async () => {
+  it('in an Orca account: no command of Claude Code runs in any other home, each named with its own', async () => {
     const r = rig()
     r.claude(r.claudeHome)
     const [a, b] = [r.orca('orca-a'), r.orca('orca-b')]
@@ -977,61 +986,53 @@ describe('a command still running past its time', () => {
     const line = (next: string, what: string): string => still(`claude ${DISABLE}`, next, what, ' in ~/orca-a')
     const disable = (home: string, name: string): string => `\`CLAUDE_CONFIG_DIR='${home}' claude plugin disable ${PLUGIN}\` from ${name}`
     expect(await r.run(true)).toEqual({
-      ...NOTHING, running: true, done: [`${CLAUDE_OUT} in ~/work`, `${CLAUDE_MARKETPLACE_OUT} in ~/work`, 'removed the dial skill from ~/.claude/skills'],
+      ...NOTHING, running: true,
+      notes: [`left ~/.claude/skills/dial/SKILL.md, as \`claude ${DISABLE}\` is still running: delete it if you do not want it`],
       problems: [
         line(disable(a, '~/orca-a'), 'the Harness Device plugin is still on'),
         line(disable(b, '~/orca-b'), 'the Harness Device plugin is still on in ~/orca-b'),
         line(CLAUDE_NEXT, `${PLUGIN_THERE} in ~/.claude`),
+        line(`\`CLAUDE_CONFIG_DIR='${work}' ${CLAUDE_COMMAND}\` from ~/work`, `${PLUGIN_THERE} in ~/work`),
       ],
     })
-    expect(r.calls.filter((call) => !call.startsWith('claude ~/work: '))).toEqual([`claude ~/orca-a: ${LIST}`, `claude ~/orca-a: ${DISABLE}`])
-    expect(readSetup(r.dataDir)).toMatchObject({ plugin: VERSION, pluginHomes: [a, b] })
+    expect(r.calls).toEqual([`claude ~/orca-a: ${LIST}`, `claude ~/orca-a: ${DISABLE}`])
+    expect(readSetup(r.dataDir)).toMatchObject({ plugin: VERSION, pluginHomes: [a, b, work] })
   })
 
-  // Two at once on one login could both refresh it, and a refresh token is taken once.
-  it.each<[string, (r: Rig, home: string) => void]>([
-    ['plugins', (r, home) => {
-      mkdirSync(join(r.codexHome, 'plugins'))
-      symlinkSync(join(r.codexHome, 'plugins'), join(home, 'plugins'), 'junction')
-    }],
-    // A file's link needs a privilege on Windows.
-    ...(onWindows ? [] : [['login', (r: Rig, home: string) => {
-      writeFileSync(join(r.codexHome, 'auth.json'), '{}')
-      symlinkSync(join(r.codexHome, 'auth.json'), join(home, 'auth.json'))
-    }] as [string, (r: Rig, home: string) => void]]),
-  ])('in Codex: no command runs in a home that shares its %s, whose files stay, and another home is done', async (_, share) => {
+  it('in Codex: no command runs and no config.toml is written in a home unrelated to it, what stays in each is said, and one with nothing to do loses its skill', async () => {
     const r = rig()
-    const text = table(PLUGIN) + TRUST + r.harnessToml()
-    const [codex, linked, other] = [r.codexHome, r.at('linked'), r.at('other')].map((home) => r.codex(home, text))
-    share(r, linked)
-    r.setup({ codexPlugin: { [codex]: VERSION, [linked]: VERSION, [other]: VERSION } })
+    const texts: Record<string, string> = {
+      '.codex': table(PLUGIN) + TRUST + r.harnessToml(),
+      on: table(PLUGIN) + TRUST + r.harnessToml(),
+      gone: TRUST + r.harnessToml(),
+      'gone-untrusted': r.harnessToml(),
+      'other-plugin': TRUST + table('harness@openharness') + r.harnessToml(),
+      'other-plugin-untrusted': table('harness@openharness') + r.harnessToml(),
+      empty: '',
+    }
+    const homes = Object.entries(texts).map(([name, text]) => r.codex(r.at(name), text))
+    const skills = homes.map((home) => r.skill(home))
+    r.claude(r.claudeHome)
+    r.setup({ plugin: VERSION, homes: { claude: [], codex: skills } })
     r.answers.set(`codex ~/.codex: ${REMOVE}`, STILL_RUNNING)
-    const removal = await r.run(true)
-    expect(removal.problems).toEqual([
-      still(`codex ${REMOVE}`, `\`${CODEX_COMMAND}\``, PLUGIN_THERE),
-      still(`codex ${REMOVE}`, `\`CODEX_HOME='${linked}' ${CODEX_COMMAND}\``, `${PLUGIN_THERE} in ~/linked`),
-    ])
-    expect(r.calls.filter((call) => call.startsWith('codex ~/linked: '))).toEqual([])
-    expect([r.config(codex), r.config(linked), r.config(other)]).toEqual([text, text, ''])
-    expect(readSetup(r.dataDir).codexPlugin).toEqual({ [codex]: VERSION, [linked]: VERSION })
-  })
-
-  // The plugin is out of the file both read, its trust records not yet; a file's link needs a privilege on Windows.
-  it.skipIf(onWindows)('in Codex: a config.toml another home shares is not written', async () => {
-    const r = rig()
-    const linked = r.at('linked')
-    r.codex(r.codexHome, table(PLUGIN) + TRUST + r.harnessToml())
-    mkdirSync(linked)
-    symlinkSync(r.configFile(r.codexHome), r.configFile(linked))
-    r.setup({ codexPlugin: { [r.codexHome]: VERSION, [linked]: VERSION } })
-    r.state.on = (call) => { if (call.endsWith(REMOVE)) r.codex(r.codexHome, TRUST + r.harnessToml()) }
-    r.answers.set(`codex ~/.codex: ${REMOVE}`, STILL_RUNNING)
-    expect((await r.run()).problems).toEqual([
-      still(`codex ${REMOVE}`, `\`${CODEX_COMMAND}\``, PLUGIN_THERE),
-      still(`codex ${REMOVE}`, `\`CODEX_HOME='${linked}' codex plugin marketplace remove openharness\``, `${MARKETPLACE_THERE} in ~/linked`),
-    ])
-    expect(r.config(r.codexHome)).toBe(TRUST + r.harnessToml())
-    expect(r.changes()).toEqual([`codex ~/.codex: ${REMOVE}`])
+    const command = (name: string, words: string): string => `\`CODEX_HOME='${r.at(name)}' codex ${words}\``
+    const trusted = (name: string): string => `\`codex ${REMOVE}\` is still running: let it end, then remove Codex's trust records of the Harness Device plugin from ~/${name}/config.toml: its hooks.state tables that name ${PLUGIN}`
+    const note = (name: string): string => `left ~/${name}/skills/dial/SKILL.md, as \`codex ${REMOVE}\` is still running: delete it if you do not want it`
+    expect(await r.run(true)).toEqual({
+      running: true,
+      done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT, 'removed the dial skill from ~/other-plugin-untrusted/skills', 'removed the dial skill from ~/empty/skills'],
+      problems: [
+        still(`codex ${REMOVE}`, `\`${CODEX_COMMAND}\``, PLUGIN_THERE),
+        still(`codex ${REMOVE}`, command('on', REMOVE), `${PLUGIN_THERE} in ~/on`),
+        trusted('gone'),
+        still(`codex ${REMOVE}`, command('gone', MARKETPLACE_REMOVE), `${MARKETPLACE_THERE} in ~/gone`),
+        still(`codex ${REMOVE}`, command('gone-untrusted', MARKETPLACE_REMOVE), `${MARKETPLACE_THERE} in ~/gone-untrusted`),
+        trusted('other-plugin'),
+      ],
+      notes: ['.codex', 'on', 'gone', 'gone-untrusted', 'other-plugin'].map(note),
+    })
+    expect(r.calls.filter((call) => call.startsWith('codex '))).toEqual(['codex ~/.codex: --version', `codex ~/.codex: ${REMOVE}`])
+    expect(homes.map((home) => r.config(home))).toEqual(Object.values(texts))
   })
 
   it.each([
