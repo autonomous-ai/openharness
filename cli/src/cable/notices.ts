@@ -96,8 +96,8 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'sixth' | 'full' | 'replaced' | 'tapped' | 'gone' | 'detached'
-  | 'cleared' | 'expired'
+export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'replied' | 'sixth' | 'full' | 'replaced' | 'tapped' | 'gone'
+  | 'detached' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when a dial rings for it now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
@@ -106,8 +106,8 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
-  done: 'done', prompted: 'typed', spoken: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone',
-  expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+  done: 'done', prompted: 'typed', spoken: 'voice', replied: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone',
+  cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
@@ -173,6 +173,13 @@ const needCard = ({ id, agentId, line, kind, host, keys, who, at, newAt }: Pendi
   return { id: cardId(id), agentId, line, kind, host, engine, session: engine && keys[0], who, at, newAt }
 }
 
+/** What a press on a card answers, fixed as it begins (Diego, 2026-11-30): its words are for the session that rang, with
+ *  that line quoted, whatever becomes of the card meanwhile. `session` is the whole key (NeedCard). */
+export interface ReplyPin { id: string; agentId: string; engine: 'claude' | 'codex'; session: string; line: string; at: number }
+
+/** `gone`: no card to answer. `sending`: an answer to it is on its way. */
+export type PinAnswer = { ok: true; pin: ReplyPin } | { ok: false; why: 'gone' | 'sending' }
+
 /** What an agent shows on the dial: its oldest waiting card, else its other card, and how many cards it holds. */
 interface Face { card: Pending; m: number }
 
@@ -201,6 +208,8 @@ export class Notices {
   // Every card, oldest first, by its id: a Map keeps insertion order, and it holds NOTICES_PENDING_MAX at most, so a
   // scan of it is bounded.
   private readonly cards = new Map<string, Pending>()
+  /** The cards an answer is on its way for, there or gone: one send of a card at a time, from whichever dial. */
+  private readonly claims = new Set<string>()
   private readonly limits: NoticeLimits
   /** The one timer, due at the oldest card's 24 hours by the wall clock; none with no card. */
   private timer?: { due: number; cancel: () => void }
@@ -309,6 +318,37 @@ export class Notices {
   tapped(agentId: string, id?: string): void {
     const card = id === undefined ? this.faces().get(agentId)?.card : this.cards.get(id)
     if (card?.who && card.agentId === agentId) this.drop([card], 'tapped')
+  }
+
+  /** A press that answers that card begins: a waiting or plain card of that agent, listed, that names the session it rang
+   *  from, with no answer on its way. */
+  pin(id: string, agentId: string): PinAnswer {
+    const card = this.cards.get(id)
+    if (!card || card.unfound || card.agentId !== agentId || card.kind === 'proceeding') return { ok: false, why: 'gone' }
+    const { engine, session, line, at } = needCard(card)
+    if (!engine || !session) return { ok: false, why: 'gone' }
+    if (this.claims.has(id)) return { ok: false, why: 'sending' }
+    return { ok: true, pin: { id, agentId, engine, session, line, at } }
+  }
+
+  /** One send answers that card, until it lets go: its release, or none while another's is on its way. By the id alone: a
+   *  press whose card went meanwhile is still sent, as pinned. */
+  claim(id: string): (() => void) | undefined {
+    if (this.claims.has(id)) return undefined
+    this.claims.add(id)
+    let live = true
+    return () => {
+      if (live) this.claims.delete(id)
+      live = false
+    }
+  }
+
+  /** A voice that answered that card reached its agent: that card goes, and no other. Whether it was still there. */
+  replied(id: string): boolean {
+    const card = this.cards.get(id)
+    if (!card) return false
+    this.drop([card], 'replied')
+    return true
   }
 
   /** Its agent left: its cards go. Nothing for an agent with none. */
