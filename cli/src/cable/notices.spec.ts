@@ -512,7 +512,7 @@ describe('Notices: a quiet card at its turn\'s end (Part 2b)', () => {
   it('it is asked once, under a new id, and is no longer quiet', () => {
     const { notices, state, calls } = quietly()
     const changes = state.changes
-    expect(notices.rouse('a1')).toEqual({ id: cid(1), kind: 'plain' })
+    expect(notices.rouse('a1')).toEqual({ id: cid(1), kind: 'plain', present: true })
     expect(calls).toEqual([['close', 'a1', qid(1)], ['ask', 'a1', qid(1, 2), asked]])
     expect(notices.quiet('a1')).toBe(false)
     expect(notices.pending('a1')).toBe(true)
@@ -527,7 +527,7 @@ describe('Notices: a quiet card at its turn\'s end (Part 2b)', () => {
     const { notices, state } = desk()
     state.present.add('a1')
     notices.notify(notice(composeNotice('q', 's', kind === 'plain' ? undefined : kind)))
-    expect(notices.rouse('a1')).toEqual({ id: cid(1), kind })
+    expect(notices.rouse('a1')).toEqual({ id: cid(1), kind, present: true })
   })
 
   it('a rung card, a restored card and no card are left', () => {
@@ -557,7 +557,7 @@ describe('Notices: a quiet card at its turn\'s end (Part 2b)', () => {
     expect(calls).toEqual([])
     expect(notices.quiet('p')).toBe(true)
     state.at = 20_000 + 3_600_000
-    expect(notices.rouse('p')).toEqual({ id: cid(21), kind: 'plain' })
+    expect(notices.rouse('p')).toEqual({ id: cid(21), kind: 'plain', present: true })
   })
 
   // Decided by the PM (2026-11-26): a dial that attaches later holds it, as today.
@@ -574,7 +574,7 @@ describe('Notices: a quiet card at its turn\'s end (Part 2b)', () => {
     state.held.add('a1')
     state.present.add('a1')
     notices.notify(notice(VPN))
-    expect(notices.rouse('a1')).toEqual({ id: cid(1), kind: 'plain' })
+    expect(notices.rouse('a1')).toEqual({ id: cid(1), kind: 'plain', present: true })
     expect(calls).toEqual([['close', 'a1', qid(1)]])
     state.held.delete('a1')
     notices.reask('a1')
@@ -1002,7 +1002,7 @@ describe('several cards an agent', () => {
     say(rig, W(2))
     expect(rig.calls).toEqual([['hold', 'a', qid(1), card(W(1))], ['hold', 'a', qid(1), card(`${W(1)} (1/2)`)]])
     clear(rig)
-    expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting' })
+    expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting', present: true })
     expect(rig.calls).toEqual([['close', 'a', qid(1)], ['ask', 'a', qid(1, 3), card(`${W(1)} (1/2)`)]])
     expect(rig.notices.shown('a')).toEqual({ id: cid(1), kind: 'waiting' })
     expect(rig.notices.list(by('a')).map(({ id }) => id)).toEqual([cid(1), cid(2)])
@@ -1738,7 +1738,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       rig.calls.length = 0
       rig.state.redraws.length = 0
       expect(rig.notices.rouse('a')).toBeUndefined()
-      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting' }])
+      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
       expect(news(rig)).toEqual([[cid(1), 0], [cid(2), 2 * MIN]])
       expect(rig.notices.quiet('a')).toBe(false)
       expect(rig.calls).toEqual([])
@@ -1757,9 +1757,9 @@ describe('a card\'s own need, for a dial that says needs', () => {
       say(rig, P(3))
       say(rig, W(4), 'b')
       rig.state.present.clear()
-      const rest = [{ id: cid(2), kind: 'waiting' }, { id: cid(3), kind: 'proceeding' }]
+      const rest = [{ id: cid(2), kind: 'waiting', present: false }, { id: cid(3), kind: 'proceeding', present: false }]
       if (before) expect(rig.notices.rouseNeeds('a')).toEqual(rest)
-      expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting' })
+      expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting', present: true })
       if (!before) expect(rig.notices.rouseNeeds('a')).toEqual(rest)
       expect(news(rig)).toEqual([[cid(1), 4 * MIN], [cid(2), 4 * MIN], [cid(3), 4 * MIN], [cid(4), 3 * MIN]])
       expect(rig.notices.quiet('a')).toBe(false)
@@ -1777,7 +1777,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       rig.state.present.clear()
       expect(rig.notices.quiet('a')).toBe(true)
       expect(rig.notices.rouse('a')).toBeUndefined()
-      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting' }])
+      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
       expect(news(rig)).toEqual([[cid(2), 2 * MIN]])
     })
 
@@ -1791,12 +1791,12 @@ describe('a card\'s own need, for a dial that says needs', () => {
         expect(rig.notices.notify(notice(VPN, `o${n}`)).result).toBe('shown')
         rig.notices.ended(`o${n}`)
       }
-      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting' }])
+      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
       expect(rig.notices.rouseNeeds('a')).toEqual([])
       expect(news(rig)).toEqual([[cid(1), 0], [cid(2), 3 * MIN], [cid(3), undefined]])
       expect(rig.notices.quiet('a')).toBe(true)
       rig.state.at += 3_600_000
-      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(3), kind: 'waiting' }])
+      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(3), kind: 'waiting', present: false }])
     })
 
     it('with no such dial none is roused, and each stays quiet until one is there', () => {
@@ -1811,7 +1811,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       rig.state.needs = true
       expect(rig.notices.quiet('a')).toBe(true)
       rig.state.at += 3_600_000
-      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting' }])
+      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
     })
 
     it('covered by another question, the card shown and the rest are new as that one closes', () => {
@@ -2194,7 +2194,7 @@ describe('a card is pinned and claimed for a reply', () => {
     say(rig, W(1))
     rig.state.present.clear()
     claim(rig, cid(1))
-    expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting' })
+    expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting', present: true })
     expect(rig.notices.pin(cid(1), 'a')).toEqual(SENDING)
     expect(rig.notices.claim(cid(1))).toBeUndefined()
   })
@@ -2474,7 +2474,7 @@ describe('Clarify reached an agent', () => {
     const n = rig.state.ids + 1
     ring(rig, W(1))
     rig.state.present.clear()
-    expect(rig.notices.rouse('a')).toEqual({ id: cid(n), kind: 'waiting' })
+    expect(rig.notices.rouse('a')).toEqual({ id: cid(n), kind: 'waiting', present: true })
   })
 
   it('a quiet one behind others takes no part of it there either, whatever the hour refuses before it', () => {
@@ -2487,7 +2487,7 @@ describe('Clarify reached an agent', () => {
     ring(rig, W(3))
     rig.state.present.clear()
     expect(others(rig, 'other', 20)).toEqual([...shown(19), 'limited'])
-    expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(3), kind: 'waiting' }])
+    expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(3), kind: 'waiting', present: false }])
   })
 
   // A notice with no dial is nobody's, so its ring is still to come.

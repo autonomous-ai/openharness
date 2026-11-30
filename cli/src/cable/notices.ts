@@ -106,6 +106,9 @@ export type NoticeEnd = 'done' | 'prompted' | 'typed' | 'spoken' | 'replied' | '
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when a dial rings for it now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
 
+/** A card asked, or made new, at its turn's end. [present]: shown as a quiet card, and counted so. */
+export interface RousedCard { id: string; kind: NoticeKind; present: boolean }
+
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
@@ -158,6 +161,9 @@ interface Pending {
   /** Shown while the person was with its agent, and not made new since: its own state on a dial that says `needs`. Apart
    *  from `quiet`, which a card behind another loses (settle): there no card of its agent touches it. */
   needQuiet?: true
+  /** Shown as a quiet card, which it stays told as whatever becomes of `quiet`: those alone are counted as roused, so that
+   *  the roused never pass the present. */
+  present?: true
   /** The monotonic time it became new there (NeedCard). */
   newAt?: number
   /** Its ring was counted, as it was shown or since: one that is not takes its part of the hour as it first rings (reask). */
@@ -173,6 +179,8 @@ export interface NeedCard {
   id: string; agentId: string; line: string; kind: NoticeKind; host: string
   engine?: 'claude' | 'codex'; session?: string; who?: NoticeCaller['who']; at: number; newAt?: number
 }
+
+const rousedCard = ({ id, kind, present }: Pending): RousedCard => ({ id: cardId(id), kind, present: present === true })
 
 const REPLY_SESSION = /^(claude|codex):./
 
@@ -269,7 +277,7 @@ export class Notices {
     const line = fitBytes(roundDrawable(ask.text))
     const card: Pending = {
       agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind: noticeKind(line), host: caller.host, who: caller.who,
-      keys: caller.keys, at: this.deps.clock(), ...(reaches && present && { quiet: true as const }), ...(!reaches && { silent: true as const }),
+      keys: caller.keys, at: this.deps.clock(), ...(reaches && present && { quiet: true as const, present: true as const }), ...(!reaches && { silent: true as const }),
       ...(present && { needQuiet: true as const }), ...(excused && { excused: true as const }),
       ...(rang && { rang: true as const }),
     }
@@ -451,7 +459,7 @@ export class Notices {
   /** That agent's turn ended and the person is no longer with it (services/devices.ts): its card shown, when quiet, is
    *  asked once, under a new question id, while a dial is attached and the hour has one left. The card asked, by the id
    *  its agent closes it by; undefined when none was. */
-  rouse(agentId: string): { id: string; kind: NoticeKind } | undefined {
+  rouse(agentId: string): RousedCard | undefined {
     const card = this.faces().get(agentId)?.card
     if (!card?.quiet || !this.deps.connected() || !this.takeHour(card)) return undefined
     // A dial mutes a question under an id it holds, so the held one closes and the card rings under a new one, in the
@@ -463,12 +471,12 @@ export class Notices {
     this.renew(card)
     this.deps.changed()
     this.send(agentId)
-    return { id: cardId(card.id), kind: card.kind }
+    return rousedCard(card)
   }
 
   /** The same turn's end, on a dial that says `needs`: each quiet card of that agent but the one rouse asks is new, while
    *  the hour has one left for it. Those made new, oldest first. */
-  rouseNeeds(agentId: string): Array<{ id: string; kind: NoticeKind }> {
+  rouseNeeds(agentId: string): RousedCard[] {
     if (!this.deps.needs()) return []
     const roused: Pending[] = []
     for (const card of this.of(agentId)) {
@@ -478,7 +486,7 @@ export class Notices {
       this.renew(card)
       roused.push(card)
     }
-    return roused.map(({ id, kind }) => ({ id: cardId(id), kind }))
+    return roused.map(rousedCard)
   }
 
   /** The last dial went. A Harness agent's next turn is told to the devices only while a dial listens

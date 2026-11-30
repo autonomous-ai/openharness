@@ -2139,9 +2139,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  and a plain one keeps. */
   const noticeWait = (agentId: string, card: { id: string; kind: NoticeKind }): string =>
     card.kind === 'waiting' ? `notice:${agentId}:${card.id}` : `notice:${agentId}`
-  /** The cards whose showing was counted as present, while they are there: those alone are counted as roused, so that the
-   *  roused never pass the present. */
-  const shownPresent = new Set<string>()
   const noticeTally = createEngineTally('[device] notify', ['claude', 'codex', 'agent'], ['shown', 'no dial', 'limited'], log)
   const noticeFile = new NoticeFile({ file: join(core.dataDir, NOTICES_FILE), cards: () => notices.stored(), after: timerIn('notices'), log })
   /** Those agents' notice rows changed with no question frame to carry them: the dial's drawer is replaced. Behind every
@@ -2221,7 +2218,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // the dial's words reached that agent, the person's own prompt closed it, or a Harness agent's next turn closed an other
     // card. A card replaced leaves its wait to the card that took its key (noticeShown).
     closed: (agentId, card, end) => {
-      shownPresent.delete(card.id)
       if (end === 'replaced') return
       const key = noticeWait(agentId, card)
       const answered = noticeAnswered(end)
@@ -2273,7 +2269,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const { agentId, host } = noticeCaller(ask)
     const key = noticeWait(agentId, card)
     usage.noticeShown(key, card.quiet)
-    if (card.quiet) shownPresent.add(card.id)
     // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts; a Harness
     // agent's while its continuation runs, till that one's done, as the devices hold no stop of its: its reader continues
     // the turn (rangInContinuation). A card that rang no dial, held quiet or queued behind its agent's waiting card, is
@@ -2291,7 +2286,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const cards = [...card ? [card] : [], ...notices.rouseNeeds(agentId)]
     needsChanged()
     for (const roused of cards) count((usage) => {
-      if (shownPresent.has(roused.id)) usage.noticeRoused()
+      if (roused.present) usage.noticeRoused()
       if (roused.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, roused), agentId)
     })
   })
@@ -3926,10 +3921,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // switched off.
     observed: (event) => {
       part.call('observed', () => {
+        const hooked = observedAgentId(event.engine, event.sessionId)
         if (!observed) {
           // Its agent is gone (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5). With the source off
           // no list holds this session: its card is kept under the session's id, and nothing else would end it.
-          if (event.event === 'session-end') endNotice(observedAgentId(event.engine, event.sessionId))
+          if (event.event === 'session-end') endNotice(hooked)
           return
         }
         // The id the agent's notices and nudges were kept under (callerOf), read before the source takes the event: an
@@ -3938,7 +3934,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           ? callerOf(event.engine, event.sessionId) : undefined
         // Both asked before the source takes the event: a start ends the rest by which the words are over, and by which it is
         // told who typed.
-        const hooked = observedAgentId(event.engine, event.sessionId)
         const cardOut = observed.cardWordsOut(hooked)
         const typed = NOTICE_RULES.typed && observed.typedByPerson(hooked)
         const source = observed.ingest(event)
@@ -3963,38 +3958,36 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           })
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
-        if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(observedAgentId(event.engine, event.sessionId)))
+        if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))
         if (event.event === 'turn-start') {
-          const agentId = observedAgentId(event.engine, event.sessionId)
           // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no prompt
           // event (agy, commandcode).
           const byPerson = source === 'person' || source === 'dial'
           // Any other start drops its time: the turn under way is not the person's. Not Clarify's, which says nothing of where
           // they are (Diego, 2026-11-30). Set after the delete, so the map stays oldest first.
-          if (source !== 'clarify') prompted.delete(agentId)
-          if (byPerson) prompted.set(agentId, monotonic())
+          if (source !== 'clarify') prompted.delete(hooked)
+          if (byPerson) prompted.set(hooked, monotonic())
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
           // a dial on counts where, so with none the registry is not merged for it.
           count((usage) => {
-            usage.turnStarted(agentId, byPerson)
+            usage.turnStarted(hooked, byPerson)
             if (!dialOn) return
             const entries = registry.entries()
             // Its own row, or the row of the agent that holds its session: a Harness agent's, which the dial shows for it.
             const listed = entries.some(({ agent }) => running(agent)
-              && (agent.id === agentId || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
+              && (agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
             const unknown = { engine: event.engine, host: UNKNOWN_APP, page: UNKNOWN_APP, held: false }
-            usage.hooked(agentId, { ...unknown, ...usageAgent(agentId, entries), listed, otherApp: observed.otherApp(agentId) })
+            usage.hooked(hooked, { ...unknown, ...usageAgent(hooked, entries), listed, otherApp: observed.otherApp(hooked) })
           })
         }
         if (event.event === 'session-end') {
-          const agentId = observedAgentId(event.engine, event.sessionId)
-          dropEnded(observed, agentId)
-          lookLater(leavings, GONE_MS, observed, agentId)
+          dropEnded(observed, hooked)
+          lookLater(leavings, GONE_MS, observed, hooked)
           // Listed for a while once ended, but on no app's screen: a settle must not turn the dial to it.
-          if (agentId === claudeAgent) claudeAgent = undefined
+          if (hooked === claudeAgent) claudeAgent = undefined
         }
-        if (source) part.call('dial', () => followPrompt(observedAgentId(event.engine, event.sessionId), source))
+        if (source) part.call('dial', () => followPrompt(hooked, source))
       })
       return true
     },
