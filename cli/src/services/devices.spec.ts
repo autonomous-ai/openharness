@@ -18261,6 +18261,38 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await answered(port)).toBe(0)
     })
 
+    // Diego, 2026-11-30: a pane's `/clear` or `/new` keeps the agent and changes the session the core lists for it. A card
+    // of the session before ends, with no answer, at the next read of the core's agents.
+    it('a new conversation in its pane ends its card at the next refresh, and answers none', async () => {
+      vi.useFakeTimers()
+      const listener = fakeListener()
+      let sessionId = 's-h1'
+      const refresh = vi.fn(async () => {})
+      const { port } = start({
+        core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId }] as RegisteredSession[]) } }),
+        faults: ['fleet'], listen: listener.listen, now: () => Date.now(), refresh,
+      })
+      await attach(port)
+      notice(listener, 'h1', 'Waiting · Connect the VPN')
+      const asked = (calls('question') as Array<[string, string]>).map(([agentId, id]) => [agentId, id])
+      // The same session read again ends nothing.
+      await host().listAgentSnapshot()
+      expect(calls('questionClose')).toEqual([])
+      sessionId = 's-h1-cleared'
+      refresh.mockClear()
+      await host().listAgentSnapshot()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(refresh).toHaveBeenCalled()
+      expect(asked).toHaveLength(1)
+      expect(calls('questionClose')).toEqual(asked)
+      expect(listed(listener, sessionId)).toEqual([])
+      expect(logs).toContain('[device] notice · gone')
+      const counts = await counted(port)
+      expect(counts.dial_notice_answered_10m).toBeUndefined()
+      expect(Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_'))))
+        .toEqual({ dial_wait_none: 1 })
+    })
+
     it('a dial unplugged keeps it: its agent\'s close answers it', async () => {
       const { port, listener } = withNotices()
       port.observed(hook('session-start'))

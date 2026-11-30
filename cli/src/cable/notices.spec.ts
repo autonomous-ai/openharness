@@ -1050,6 +1050,114 @@ describe('several cards an agent', () => {
     expect(rig.logs).toEqual([])
   })
 
+  // Diego, 2026-11-30: `/clear` or `/new` in a pane keeps the agent and changes its session, so what the session before
+  // asked is over.
+  describe('a new conversation in the same pane', () => {
+    const KEYS = { a: ['claude:S1', '%1'] }
+    const inPane = (over: Parameters<typeof desk>[0] = {}) => desk({ host: 'harness', keys: KEYS, ...over })
+    /** The core's agents as a look is given them, and how many times it read them. */
+    const listing = (...agents: ListedAgent[]) => {
+      const read = Object.assign(() => { read.reads += 1; return agents }, { reads: 0 })
+      return read
+    }
+    const a = (session?: string): ListedAgent => ({ agentId: 'a', panes: ['%1'], ...(session && { session }) })
+
+    it('ends every card of the session before, of every kind, with one drawer replace', () => {
+      const rig = inPane({ keys: { ...KEYS, b: ['claude:S9'] } })
+      say(rig, W(1))
+      say(rig, P(2))
+      say(rig, W(3), 'b')
+      clear(rig)
+      rig.notices.look(true, listing(a('claude:S2'), { agentId: 'b', session: 'claude:S9', panes: [] }))
+      expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'cleared'], ['a', cid(2), 'proceeding', 'cleared']])
+      expect(lines(rig)).toEqual([])
+      expect(lines(rig, 'b')).toEqual([W(3)])
+      expect(rig.calls).toEqual([['close', 'a', qid(1)], ['close', 'a', qid(2)]])
+      expect(rig.state.redraws).toEqual([['a']])
+    })
+
+    it('keeps what the new session asked already, which comes up', () => {
+      const keys = { a: ['claude:S1'] }
+      const rig = inPane({ keys })
+      say(rig, W(1))
+      keys.a = ['claude:S2']
+      say(rig, W(2))
+      clear(rig)
+      rig.notices.look(true, listing(a('claude:S2')))
+      expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'cleared']])
+      expect(lines(rig)).toEqual([W(2)])
+      expect(rig.calls).toEqual([['close', 'a', qid(1)], ['hold', 'a', qid(2), [{ key: 'notice', q: W(2), options: ['In Harness'] }]]])
+    })
+
+    it.each<[string, ListedAgent[]]>([
+      ['no session on the entry', [a()]],
+      ['another engine\'s session', [a('codex:T1')]],
+      ['an engine whose name starts as the card\'s', [a('claude2:S2')]],
+      ['the same session', [a('claude:S1')]],
+      ['an agent not listed', [{ agentId: 'b', session: 'claude:S2', panes: ['%1'] }]],
+    ])('ends nothing for %s', (_, agents) => {
+      const rig = inPane()
+      say(rig, W(1))
+      clear(rig)
+      const { changes } = rig.state
+      const read = listing(...agents)
+      rig.notices.look(true, read)
+      expect(read.reads).toBe(1)
+      expect(lines(rig)).toEqual([W(1)])
+      expect([rig.calls, rig.ends, rig.logs, rig.state.redraws]).toEqual([[], [], [], []])
+      expect(rig.state.changes).toBe(changes)
+    })
+
+    // An outside `/clear` says so itself (`session-end`): no list of the outside sources ends a card.
+    it('ends nothing for an outside card', () => {
+      const rig = inPane({ host: 'orca' })
+      say(rig, W(1))
+      const read = listing(a('claude:S2'))
+      rig.notices.look(false, read)
+      rig.notices.look(true, read)
+      expect(read.reads).toBe(0)
+      expect(lines(rig)).toEqual([W(1)])
+    })
+
+    it('ends nothing, and reads no list, for cards with no session key', () => {
+      for (const own of [[], ['%1']]) {
+        const rig = inPane({ keys: { a: own } })
+        say(rig, W(1))
+        const read = listing(a('claude:S2'))
+        rig.notices.look(true, read)
+        expect(read.reads).toBe(0)
+        expect(lines(rig)).toEqual([W(1)])
+      }
+    })
+
+    it('a card ended leaves no list to read', () => {
+      const rig = inPane()
+      say(rig, W(1))
+      const read = listing(a('claude:S2'))
+      rig.notices.look(true, read)
+      rig.notices.look(true, read)
+      expect(read.reads).toBe(1)
+      expect(rig.ends).toHaveLength(1)
+    })
+
+    // It was on no dial yet, so it must not show for a moment before it goes.
+    it('a restored card found under another session ends, never held', () => {
+      const NOW = 1_800_000_000_000
+      const restored: StoredNotice[] = [{ agentId: 'a', keys: ['claude:S1'], id: qid(9), line: W(9), host: 'harness', at: NOW - 60_000 }]
+      const rig = inPane({ clock: NOW, restored })
+      rig.notices.look(true, listing(a('claude:S2')))
+      expect(rig.ends).toEqual([['a', cid(9), 'waiting', 'cleared']])
+      expect(rig.calls).toEqual([['close', 'a', qid(9)]])
+      expect(rig.state.redraws).toEqual([])
+      expect(rig.notices.stored()).toEqual([])
+      // Found under its own, it is a row as before.
+      const same = inPane({ clock: NOW, restored })
+      same.notices.look(true, listing(a('claude:S1')))
+      expect(same.ends).toEqual([])
+      expect(same.calls.map(([call, , id]) => [call, id])).toEqual([['hold', qid(9)]])
+    })
+  })
+
   // Rule 5 (the PM, after the final review): an other card closes, as before, at the person's own next prompt to its
   // agent; a waiting card stays until its agent closes it.
   it('the person\'s prompt closes the other card alone', () => {
@@ -1355,6 +1463,8 @@ describe('closed is told once for each card that goes, with why', () => {
     tapped: [W(1), 'waiting', { who: { name: 'api', engine: 'claude', machine: 'Mac mini' } }, (rig) => rig.notices.tapped('a')],
     gone: [W(1), 'waiting', {}, (rig) => rig.notices.ended('a')],
     detached: [W(1), 'waiting', { host: 'harness' }, (rig) => rig.notices.detached()],
+    cleared: [W(1), 'waiting', { host: 'harness', keys: { a: ['claude:S1'] } }, (rig) =>
+      rig.notices.look(true, () => [{ agentId: 'a', session: 'claude:S2', panes: [] }])],
     expired: [W(1), 'waiting', {}, (rig) => {
       rig.state.clock += 24 * 3_600_000
       for (const timer of rig.state.timers.filter(({ live }) => live)) {
@@ -1376,8 +1486,8 @@ describe('closed is told once for each card that goes, with why', () => {
   })
 
   const REASON: Record<NoticeEnd, NoticeReason> = {
-    done: 'done', prompted: 'typed', spoken: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone', expired: 'expired',
-    sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+    done: 'done', prompted: 'typed', spoken: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone',
+    expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
   }
 
   // Diego, 2026-11-30: every close keeps its reason, in fixed words, so that what took a card can be read from the log.
