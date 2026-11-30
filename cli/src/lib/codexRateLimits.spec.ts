@@ -381,6 +381,20 @@ describe('how a read ends', () => {
     expect(codex.stdout.listenerCount('data')).toBe(0)
   })
 
+  it.each<[string, (message: Message) => unknown, CodexRateLimits | undefined]>([
+    ['before its answer', () => undefined, undefined],
+    ['after its answer', answering(), ANSWER],
+  ])('an output that breaks %s is heard, and its end says the rest', async (_, answer, sofar) => {
+    const codex = fakeStart(answer)
+    const first = outcome(read(codex))
+    await advance(0)
+    expect(() => codex.stdout.emit('error', Object.assign(new Error('read EIO'), { code: 'EIO' }))).not.toThrow()
+    await advance(0)
+    expect(first.value).toEqual(sofar)
+    await codex.end(1)
+    expect(first.value).toEqual(sofar ?? FAILED)
+  })
+
   it('its timers go once they no longer matter, and none keeps this process', async () => {
     const timers = vi.spyOn(globalThis, 'setTimeout')
     const codex = fakeStart(answering())
