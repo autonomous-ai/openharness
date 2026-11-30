@@ -720,6 +720,30 @@ describe('the records', () => {
     expect(json(join(r.dataDir, DIAL_SKILL_FILE))).toEqual({ removed: { codex: true }, homes: { claude: [], codex: [edited] }, pluginHomes: [failing, off] })
   })
 
+  // `claude plugin disable` leaves false, which the devices service reads as the person's (cable/dialPluginSetup.ts).
+  it('keepData: an Orca account turned off stays off after a later install, and that is said once, with what turns it on', async () => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    const [a, b] = [r.orca('orca-a'), r.orca('orca-b')]
+    r.setup({ plugin: VERSION, pluginHomes: [a, b] })
+    expect(await r.run(true)).toEqual({
+      ...NOTHING, done: ['turned the Harness Device plugin off in ~/orca-a', 'turned the Harness Device plugin off in ~/orca-b', CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT],
+      notes: ['Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on'],
+    })
+    expect([a, b].map((home) => r.settings(home).enabledPlugins)).toEqual([{ [PLUGIN]: false }, { [PLUGIN]: false }])
+  })
+
+  it('keepData with no Orca account turned off now says nothing of them', async () => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    const [off, failing, work] = [r.orca('orca-off', false), r.orca('orca-failing'), r.claude(r.at('work'))]
+    r.setup({ plugin: VERSION, pluginHomes: [off, failing, work] })
+    r.answers.set(`claude ~/orca-failing: ${DISABLE}`, { code: 1 })
+    const { done, notes } = await r.run(true)
+    expect(done).toContain(CLAUDE_OUT)
+    expect(notes).toEqual([])
+  })
+
   it('keepData with nothing taken out writes nothing', async () => {
     const r = rig()
     r.setup({ plugin: VERSION })

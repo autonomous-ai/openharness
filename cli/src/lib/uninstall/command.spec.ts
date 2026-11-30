@@ -47,6 +47,7 @@ function fake(overrides: Partial<UninstallDeps> = {}) {
     stopDaemon: async () => { calls.push('stop'); running = false; return { pid: 4242, stopped: true } },
     endPtyHosts: async () => { calls.push('pty'); return [] },
     removeHooks: async () => { calls.push('hooks'); return [{ file: '/Users/u/.claude/settings.json', removed: 5 }] },
+    removeDialPlugin: async () => { calls.push('plugin'); return { done: [], notes: [], problems: [] } },
     removeLaunchers: () => { calls.push('launchers'); return ['/Users/u/.local/bin/harness', '/Users/u/.local/bin/hn'] },
     removeLoginEntry: () => null,
     removePathEntry: () => { calls.push('path'); return { kind: 'rc', edits: [{ file: '/Users/u/.zshrc', removed: 1, changedByPerson: 0 }], keptFor: [] } },
@@ -75,10 +76,10 @@ const win = {
 }
 
 describe('harness uninstall', () => {
-  it('with --yes: harnesses, service, daemon, terminal host, hooks, launchers, PATH, files, in that order', async () => {
+  it('with --yes: harnesses, service, daemon, terminal host, hooks, dial plugin, launchers, PATH, files, in that order', async () => {
     const t = fake()
     expect(await uninstallCommand(['--yes'], t.deps)).toBe(0)
-    expect(t.calls).toEqual(['agents', 'lock', 'service', 'stop', 'pty', 'hooks', 'launchers', 'path', 'files auth,cli,runtime +root', 'afterword'])
+    expect(t.calls).toEqual(['agents', 'lock', 'service', 'stop', 'pty', 'hooks', 'plugin', 'launchers', 'path', 'files auth,cli,runtime +root', 'afterword'])
     expect(t.out).toContain('✓ stopped 2 harnesses')
     expect(t.out).toContain('✓ removed the Harness daemon from launchd: it no longer starts at login')
     expect(t.out).toContain('✓ removed the PATH line Harness added to ~/.zshrc')
@@ -113,6 +114,8 @@ describe('harness uninstall', () => {
     const t = fake({ isTTY: true })
     expect(await uninstallCommand([], t.deps)).toBe(1)
     expect(t.calls).toEqual(['ask'])
+    const hooks = t.out.findIndex((line) => line.startsWith('  · removes the hooks and permission rules'))
+    expect(t.out[hooks + 1]).toBe('  · removes the Harness Device plugin and the dial skill from Claude Code and Codex, where Harness set them up')
     expect(t.out).toContain('  · deletes ~/.harness: your sign-in, this computer\'s identity, history and settings (--keep-data keeps them)')
     expect(t.out.at(-1)).toBe('Nothing was removed.')
     const yes = fake({ isTTY: true, ask: async () => 'y' })
@@ -148,6 +151,8 @@ describe('harness uninstall', () => {
     const stuck = fake({ stopDaemon: async () => ({ pid: 4242, stopped: true }) })
     expect(await uninstallCommand(['--yes'], stuck.deps)).toBe(1)
     expect(stuck.calls).not.toContain('hooks')
+    // A daemon still there would set the plugin up again.
+    expect(stuck.calls).not.toContain('plugin')
     expect(stuck.err).toEqual(['✗ The Harness daemon (pid 4242) did not stop. None of Harness\'s files were deleted. Run `harness stop`, then `harness uninstall` again.'])
   })
 
@@ -239,6 +244,33 @@ describe('harness uninstall', () => {
     const t = fake()
     expect(await uninstallCommand(['--help'], t.deps)).toBe(0)
     expect(t.out).toEqual([UNINSTALL_USAGE])
+    expect(UNINSTALL_USAGE).toContain('Harness Device plugin')
+  })
+
+  it('reports what the dial plugin\'s step did, left and could not do', async () => {
+    const asked: boolean[] = []
+    const t = fake({
+      removeDialPlugin: async (keepData) => {
+        asked.push(keepData)
+        return { done: ['removed the plugin', 'removed the dial skill'], notes: ['Codex was not found'], problems: ['Harness could not take the plugin out of Codex (timeout): run `codex plugin remove`'] }
+      },
+    })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    const at = t.out.indexOf('✓ removed Harness\'s hooks from ~/.claude/settings.json')
+    expect(t.out.slice(at + 1, at + 4)).toEqual(['✓ removed the plugin', '✓ removed the dial skill', '· Codex was not found'])
+    expect(t.err).toEqual(['✗ Harness is uninstalled, except:', '  · Harness could not take the plugin out of Codex (timeout): run `codex plugin remove`'])
+    // A note alone is no failure.
+    const noted = fake({ removeDialPlugin: async (keepData) => { asked.push(keepData); return { done: [], notes: ['Codex was not found'], problems: [] } } })
+    expect(await uninstallCommand(['--yes', '--keep-data'], noted.deps)).toBe(0)
+    expect(noted.out).toContain('· Codex was not found')
+    expect(asked).toEqual([false, true])
+  })
+
+  it('an error nobody expected in the dial plugin\'s step is one problem, and the files still go', async () => {
+    const t = fake({ removeDialPlugin: async () => { throw new Error('EMFILE: too many open files') } })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    expect(t.calls).toContain('files auth,cli,runtime +root')
+    expect(t.err).toEqual(['✗ Harness is uninstalled, except:', '  · Harness could not take its dial plugin out of Claude Code and Codex (EMFILE: too many open files): run `claude plugin uninstall harness-device@openharness` and `codex plugin remove harness-device@openharness`'])
   })
 
   it('uninstalls a half install: no daemon, no task, no terminal host, no cli\\current, only bin\\ and runtime\\', async () => {
@@ -250,6 +282,7 @@ describe('harness uninstall', () => {
       stopDaemon: async () => ({ pid: null, stopped: false }),
       endPtyHosts: async () => [],
       removeHooks: async () => [],
+      removeDialPlugin: async () => ({ done: [], notes: [], problems: [] }),
       removePathEntry: () => ({ kind: 'windows' as const, result: { state: 'absent' as const, folder: 'C:\\Users\\u\\.harness\\bin' } }),
       // cli\ is gone with its pointer: only bin\ and runtime\ are left.
       listEntries: (dir: string) => (dir === 'C:\\Users\\u\\.harness' ? [{ name: 'bin', dir: true }, { name: 'runtime', dir: true }] : []),
@@ -441,7 +474,7 @@ describe('harness uninstall', () => {
     t.deps.checkRemovable = (plan) => { t.calls.push(`check ${plan.root}`) }
     t.deps.removeNow = (plan) => { t.calls.push(`files ${plan.root}`); return [] }
     expect(await uninstallCommand(['--yes'], t.deps)).toBe(0)
-    expect(t.calls).toEqual([`check ${roots[0]}`, `check ${roots[1]}`, 'agents', 'lock', 'service', 'stop', 'pty', 'hooks', 'launchers', 'path', `files ${roots[0]}`, `files ${roots[1]}`, 'afterword'])
+    expect(t.calls).toEqual([`check ${roots[0]}`, `check ${roots[1]}`, 'agents', 'lock', 'service', 'stop', 'pty', 'hooks', 'plugin', 'launchers', 'path', `files ${roots[0]}`, `files ${roots[1]}`, 'afterword'])
     expect(t.out).toContain('✓ removed ~/.harness')
     expect(t.out).toContain('✓ removed ~/state/.harness')
     // The data folder is in the second root: not a folder left outside Harness's.
@@ -509,7 +542,7 @@ describe('harness uninstall, review round 1', () => {
   it('an error nobody expected after the daemon stopped is one more problem, and the rest still runs', async () => {
     const t = fake({ removeHooks: async () => { throw new Error('EMFILE: too many open files') } })
     expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
-    expect(t.calls).toEqual(['agents', 'lock', 'service', 'stop', 'pty', 'launchers', 'path', 'files auth,cli,runtime +root', 'afterword'])
+    expect(t.calls).toEqual(['agents', 'lock', 'service', 'stop', 'pty', 'plugin', 'launchers', 'path', 'files auth,cli,runtime +root', 'afterword'])
     expect(t.out).toContain('✓ removed ~/.harness')
     expect(t.err).toEqual(['✗ Harness is uninstalled, except:', '  · Harness could not remove its hooks from your agents\' settings (EMFILE: too many open files), so your agents may still try to reach Harness'])
     const files = fake({ removeNow: () => { throw new Error('EIO') } })
@@ -703,6 +736,7 @@ describe('harness uninstall on Linux\'s two roots', () => {
       '  · stops every harness running here, then the Harness daemon',
       `  · takes the Harness daemon out of ${service}, so it no longer starts at login`,
       '  · removes the hooks and permission rules Harness added to Claude Code, Codex and your other agents (a rule of yours that is the same as one of Harness\'s goes too)',
+      '  · removes the Harness Device plugin and the dial skill from Claude Code and Codex, where Harness set them up',
       path,
       keepData
         ? `  · deletes the program in ${root}, and keeps your sign-in, this computer's identity, history and settings there`
