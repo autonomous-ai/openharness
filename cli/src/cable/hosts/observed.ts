@@ -42,6 +42,9 @@ const ANSWER_GRACE_MS = 1_500
 /** How long a stop of a session whose Stop hook reports waits for its report: the plugin's hook times out at 5 s, and
  *  a report not here a second later is not coming (Part 5, decision 18). */
 export const REPORT_WAIT_MS = 6_000
+/** A stop's report may still come for this long, though past REPORT_WAIT_MS as no stop's own: the plugin's hook takes
+ *  seconds on Windows, and a report heard until then may be it. */
+const REPORT_LATE_MS = 30_000
 /** A turn a yes keeps going is told done once it was quiet this long, or this long after the yes at most (Part 5,
  *  decision 12). */
 export const CONTINUE_QUIET_MS = 10_000
@@ -296,7 +299,7 @@ interface SecondLook {
   /** A turn-stop heard at `at`, waiting for its report. */
   stopWait?: { at: number }
   /** When a no came before its turn-stop: that stop's report, if the stop comes within REPORT_WAIT_MS, and what it said of
-   *  `crons`. */
+   *  `crons`, unless it may be the stop before's (owedReport). */
   earlyReport?: { at: number; crons?: boolean }
   /** A stop heard at `at` whose report has not come. `unsure`: one that comes may be another stop's, as the turn went on
    *  before this one's came, or the stop before it waited for one too. */
@@ -1697,8 +1700,9 @@ export class ObservedSource implements HostSource {
    *
    * [crons] is what the report says of a scheduled prompt (typedByPerson), kept as its own stop's alone: the last one heard,
    * within REPORT_WAIT_MS and with no word of its turn between, or the next one heard, when it came early. A report that may
-   * be either's says nothing: a message typed during Claude Code's Stop hooks starts the next turn before the report of the
-   * last one's stop, and on Windows that hook takes seconds.
+   * be either's, or that comes once more, never says there is none: a message typed during Claude Code's Stop hooks starts
+   * the next turn before the report of the last one's stop, and on Windows that hook takes seconds. It may say there is one,
+   * or leave it not known, of whichever stop it is.
    */
   stopReported(agentId: string, goesOn: boolean, crons?: boolean): boolean {
     const entry = this.entries.get(agentId)
@@ -1707,6 +1711,7 @@ export class ObservedSource implements HostSource {
     const now = this.deps.now()
     look.reported = true
     const owed = this.owedReport(look, now)
+    const own = owed !== undefined && !owed.unsure && now - owed.at < REPORT_WAIT_MS
     // It came.
     if (!owed?.unsure) look.owed = undefined
     // A stop in its grace or waiting for its report.
@@ -1727,13 +1732,14 @@ export class ObservedSource implements HostSource {
       else this.finish(entry)
     } else if (!held && !entry.subagents) look.earlyReport = { at: now, crons: owed ? undefined : crons }
     // Last: the release above drops what its stop said.
-    if (owed && !owed.unsure) look.crons = crons
+    if (own) look.crons = crons
+    else if (crons !== false) look.crons = undefined
     return true
   }
 
   /** The stop whose report may still come (SecondLook.owed). */
   private owedReport(look: SecondLook, now: number): SecondLook['owed'] {
-    return look.owed && now - look.owed.at < REPORT_WAIT_MS ? look.owed : undefined
+    return look.owed && now - look.owed.at < REPORT_LATE_MS ? look.owed : undefined
   }
 
   /**
