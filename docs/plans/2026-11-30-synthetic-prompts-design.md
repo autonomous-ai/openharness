@@ -54,7 +54,7 @@ opens with another: a late tool result's with `<tool-use-id>`, an Artifact's com
 with `<status>`, a wake-up's with `<summary>`. Some say more after `</task-notification>`: a hook's feedback, and a
 background command that waits for input, which always ends the same way. A quiet command's check-in (behind a flag,
 off) and a cloud review's have no end of their own: they stay the person's. So does a notice with no field at all
-(`<fork-source>`).
+(`<fork-source>`), and an Artifact's comment: a person may have written it on the page.
 
 These texts are Claude Code's own and can change in any version; a changed text falls back to the person's, as before
 this fix, with no error, so nothing tells us.
@@ -84,12 +84,13 @@ session's message, or on a delivery notice's own line when they end with a perio
 | Opens | Ends |
 |---|---|
 | `<cross-session-message ` (as today) | not read |
-| `<task-notification>`, a line break, `<task-id>`, `<tool-use-id>`, `<task-type>`, `<status>` or `<summary>` | `</task-notification>` |
+| `<task-notification>`, a line break, `<task-id>`, `<tool-use-id>`, `<status>` or `<summary>` | `</task-notification>` |
 | `<task-notification>`, a line break, `<summary>` | `</system-reminder>` |
 | `<task-notification>`, a line break, `<task-id>` | `or a non-interactive flag if one exists.` |
 | `<agent-message from="` | `</agent-message>` |
 | `[Cross-session idle notice] ` | `your user's earlier request calls for it.` |
 | `[Cross-session delivery notice] ` | a period, all on one line |
+| `<task-notification>`, a line break, `<task-type>` (an Artifact's comment) | no mark: the person's, because a person may have written it |
 
 It is posted as `relayed: true`, the flag another session's message has, so every rule that already asks whether the
 person prompted takes it: cards, present, rang, nudged, the follow, the counts and the dial's own words still to come.

@@ -793,7 +793,7 @@ const CROSS_SESSION = /^(?:<cross-session-message |\[Cross-session delivery noti
  *  end, a notice with no task, a hook's feedback, a command that waits for input, a subagent's message, an idle notice.
  *  2026-11-30: nearly every one that day, by the log's times, counted as the person's. */
 const OWN_PROMPTS = [
-  [/^<task-notification>\r?\n<(?:task-id|tool-use-id|task-type|status|summary)>/, '</task-notification>'],
+  [/^<task-notification>\r?\n<(?:task-id|tool-use-id|status|summary)>/, '</task-notification>'],
   [/^<task-notification>\r?\n<summary>/, '</system-reminder>'],
   [/^<task-notification>\r?\n<task-id>/, 'or a non-interactive flag if one exists.'],
   [/^<agent-message from="/, '</agent-message>'],
