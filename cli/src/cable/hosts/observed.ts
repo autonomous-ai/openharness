@@ -415,7 +415,8 @@ interface Entry {
   /** The dial's words that reached it, oldest first, each until a turn starts for it. */
   dialPrompts: DialPrompt[]
   /** Its last start was heard while it worked: a message queued, whose own turn comes after a stop, with no start of its own.
-   *  What reads as rest from then may be that turn (Diego, 2026-11-30: what is not known keeps the card). */
+   *  Or a stop was heard since in a turn with none, as another plugin's Stop hook that blocks and a Codex Stop's
+   *  continuation begin. What reads as rest from then may be one more (Diego, 2026-11-30: what is not known keeps the card). */
   queued?: boolean
   /** A session-start was heard and no turn-start since: where cursor-agent's idle is read (idleKnown). Never the scan's. */
   startedAtPrompt?: true
@@ -663,7 +664,8 @@ export class ObservedSource implements HostSource {
    * no, and the cards stay:
    * - an agent that is not listed, has ended, is no Claude Code or Codex, or that no hook told of yet (P4);
    * - one in a turn, its stop held too, or at a prompt, or whose last start was heard in one (Entry.queued): a message is
-   *   heard as it is queued, and may be heard again at its delivery, behind a ring the person has not seen (P7);
+   *   heard as it is queued, and may be heard again at its delivery, behind a ring the person has not seen (P7); nor one
+   *   whose last stop was heard in none (Entry.queued too), as more of its turns may have no start to hear;
    * - one the dial's words are on their way to, whichever they are: their own start may read `person` (wordsOut);
    * - a Claude Code whose last stop did not say it has no scheduled prompt: the round of a cron or a `/loop` reads as typed
    *   (P10). Nothing Codex submits itself was seen to run its prompt hook (#4690).
@@ -1789,6 +1791,8 @@ export class ObservedSource implements HostSource {
    *  report came too (stopReported). */
   private stopHeard(entry: Entry, now: number): void {
     const look = entry.secondLook
+    // In a turn whose start was not heard.
+    if (entry.agent.state !== 'working') entry.queued = true
     // The stop a yes came before: the hold waited for it, and goes on.
     if (look.continuing?.phase === 'awaited') {
       look.continuing.phase = 'heard'
