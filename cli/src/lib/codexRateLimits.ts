@@ -134,8 +134,9 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   })
   // Only once its output is read, so an answer written just before it exits still counts.
   child.once('close', () => finish('unanswered', FAILED))
-  // A server gone before the request is written: its close says so.
-  stdin.on('error', () => {})
+  // A server gone before the request is written, or an output that breaks: its close or the 3 minutes say so. The lines
+  // give the output's error again while they are read, and unheard it would end this process.
+  for (const pipe of [stdin, stdout, lines]) pipe.on('error', () => {})
   const send = (message: Record<string, unknown>) => { stdin.write(JSON.stringify(message) + '\n') }
   lines.on('line', line => {
     // What is left of a chunk is given even once the lines are closed.
