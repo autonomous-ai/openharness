@@ -2806,9 +2806,9 @@ static void needs_pages_checks(void) {
 static const cable_notif_t one_page_news[4]={{.agent_id="a",.name="Build",.summary="The build passed."},
     {.agent_id="b",.name="Site",.summary="The site is up."},
     {.agent_id="a",.name="Ask A",.summary="Which theme?",.question=true},{.agent_id="c",.name="Ask C",.summary="Which font?",.question=true}};
-// A card, and the pane question of each agent of `panes`.
+// A card, of an agent that has a question row too, and the pane question of each agent of `panes`.
 static void one_page_rows(const char *panes) {
-    ht_need_t rows[4]={needs_card()}; int n=1;
+    ht_need_t rows[4]={needs_card()}; int n=1; COPY(rows[0].agent,"c");
     for(;*panes;panes++,n++) {
         rows[n]=needs_card(); rows[n].kind=HT_NEED_PANE; rows[n].act=0;
         snprintf(rows[n].id,sizeof rows[n].id,"q%c",*panes); snprintf(rows[n].agent,sizeof rows[n].agent,"%c",*panes);
@@ -2848,6 +2848,11 @@ static void needs_one_page_checks(void) {
                 names[i][4]=='A' ? "a" : "c" : names[i][0]=='B' ? "a" : "b"));
         }
         #undef STEP
+    }
+    // Any other row of the agent leaves its question row there: a card, a wait.
+    for(int kind=HT_NEED_CARD;kind<=HT_NEED_PANE;kind++) {
+        needs_at(INBOX); ui_notif_replace(one_page_news,4); ht_need_t row=needs_card(); row.kind=(uint8_t)kind; COPY(row.agent,"a");
+        ui_needs_replace(&row,1,1); s.offset=0; assert(kind==HT_NEED_PANE ? inbox_shows("Ask C",1,3) : inbox_shows("Ask A",1,4));
     }
     // Only such a row: no news behind the needs pages, and no way there.
     needs_at(SETTINGS); ui_notif_replace(one_page_news+2,1); one_page_rows("a"); ui_notif_open(); ht_needs_turn(&needs,1);
@@ -3480,6 +3485,8 @@ static void needs_button_checks(void) {
         // Held: the glass turns off, and what was on it is there when it is on again.
         UP(); fake_ms=12000; ui_boot_pressed(false); needs_tick(12800); fake_asleep=true; needs_tick(17000); fake_asleep=false;
         assert(s.view==v && needs_state("a")==HT_NEED_OPENED && needs_state("b")==HT_NEED_AHEAD);
+        // The press that wakes it again is not the end of that one.
+        fake_ms=17100; ui_boot_pressed(true); ui_boot_released(); assert(s.view==v && needs_state("a")==HT_NEED_OPENED);
         // It counts where it was pressed. The page gone meanwhile, with another in its place or none; a message over it, or
         // the message that was over it gone.
         for(int then=0;then<4;then++) {
@@ -3495,6 +3502,10 @@ static void needs_button_checks(void) {
         }
         #undef UP
     }
+    // Pressed on a page that goes, and let go over 0.7 s after another came in its place: it was not pressed on that one.
+    needs_up("aB",false); fake_ms=12000; ui_boot_pressed(false); needs_rows("B",12020); assert(needs_page_is("b"));
+    fake_ms=12740; ui_boot_released(); assert(needs_page_is("b"));
+    fake_ms=12800; boot_tap(); assert(s.view==HOME);
     // Let go with nothing pressed, or once more: nothing.
     needs_up("a",false); ui_boot_released(); assert(needs_page_is("a"));
     boot_tap(); assert(s.view==HOME); ui_notif_open(); ui_boot_released(); assert(needs_page_is("a"));
