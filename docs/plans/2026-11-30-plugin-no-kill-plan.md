@@ -69,8 +69,7 @@ it a command is left, never ended.
 - The record is a `cache` state file: a power cut that empties it also ended every command in it.
 - Output is emptied only once its command is left. `emptied` is saved in the entry first, so a starter that still reads (a
   computer woken from sleep) answers with no code.
-- An output folder is `<temporary folder>/harness-engine-<entry id>`; a process with another `TMPDIR` does not find it, and
-  the OS clears it.
+- An output folder is `<data folder>/engine-output/<entry id>`, 0700, made and removed there only (the final review).
 
 ## Review Focus
 
@@ -274,7 +273,7 @@ Stdin is `'ignore'`.
   - `unrecorded is its own cause`: `notOver` names `record ENOSPC` and its own line, never busy's;
   - `notOver` for each of the three, word for word, and for `{ code: null, timedOut: true }` alone (null).
 - [ ] **Step 2:** fails: no such module. **Step 3:** implement. **Step 4:** `npx vitest run src/lib/engineCommand.spec.ts
-  src/loginReads.spec.ts` passes, and leaves no process and no `harness-engine-*` folder. Commit.
+  src/loginReads.spec.ts` passes, and leaves no process and no `engine-output` folder. Commit.
 
 ### Task 5: run on startEngine, proven on real processes (B2)
 
