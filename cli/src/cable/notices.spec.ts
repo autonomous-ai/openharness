@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { composeNotice, type NoticeAsk } from '../lib/dialNotice.js'
-import { type ListedAgent, listedAgent, type NoticeCaller, type NoticeEnd, noticeKeys, Notices, NOTICE_WAITING_MAX, type StoredNotice } from './notices.js'
+import { localDay } from '../lib/notifyTier.js'
+import {
+  type ListedAgent, listedAgent, NOTICE_REASON, noticeAnswered, type NoticeCaller, type NoticeEnd, noticeKeys, type NoticeReason,
+  Notices, NOTICE_WAITING_MAX, type StoredNotice,
+} from './notices.js'
 
 type Call = ['ask', string, string, unknown] | ['close', string, string] | ['hold', string, string, unknown]
 
@@ -10,6 +14,15 @@ const uuid = (n: number): string => `${String(n).padStart(8, '0')}-${n}`
 const cid = (n: number): string => uuid(n).slice(0, 8)
 /** The question id of the card drawn n-th, under draw [again] once a rouse asked it anew. */
 const qid = (n: number, again = n): string => `shown:${cid(n)}${uuid(again).slice(8)}`
+/** How many cards went for each reason: none but those said. */
+const went = (counts: Partial<Record<NoticeReason, number>>): Record<NoticeReason, number> =>
+  ({ done: 0, typed: 0, voice: 0, clarify: 0, gone: 0, expired: 0, dropped: 0, ...counts })
+/** A close's two lines: its reason, then its local day's counts. */
+const closeLog = (reason: NoticeReason, clock: number, counts: Partial<Record<NoticeReason, number>>): string[] => {
+  const n = went(counts)
+  return [`[device] notice · ${reason}`, `[device] notices · day ${localDay(clock)} · done ${n.done} · typed ${n.typed} · voice ${
+    n.voice} · clarify ${n.clarify} · gone ${n.gone} · expired ${n.expired} · dropped ${n.dropped}`]
+}
 /** A caller that names its cards by its agent alone, with no keys that find a restored one. */
 const by = (agentId: string) => ({ agentId, keys: [] })
 
@@ -854,7 +867,7 @@ describe('several cards an agent', () => {
     expect(NOTICE_WAITING_MAX).toBe(5)
     // The oldest was the card shown: the next comes up, held.
     expect(rig.calls).toEqual([['close', 'a', qid(1)], ['hold', 'a', qid(2), card(`${W(2)} (1/5)`)]])
-    expect(rig.logs).toEqual(['[device] notice · dropped · sixth'])
+    expect(rig.logs).toEqual(closeLog('dropped', 0, { dropped: 1 }))
   })
 
   it('a proceeding or plain card replaces only the other card', () => {
@@ -933,7 +946,7 @@ describe('several cards an agent', () => {
     expect(rig.calls).toEqual([['close', 'a', qid(1)], ['hold', 'a', qid(2), card(W(2))]])
     expect(rig.state.redraws).toEqual([['a']])
     expect(rig.notices.rows('m')).toEqual([row(W(2))])
-    expect(rig.logs).toEqual(['[device] notice · done'])
+    expect(rig.logs).toEqual(closeLog('done', 0, { done: 1 }))
     // A dial that attaches holds it too.
     clear(rig)
     rig.notices.attached()
@@ -976,7 +989,7 @@ describe('several cards an agent', () => {
     expect(rig.notices.pending('a')).toBe(false)
     expect(rig.calls.map((c) => [c[0], c[1]])).toEqual([['close', 'a'], ['close', 'a']])
     expect(lines(rig, 'b')).toEqual([W(2)])
-    expect(rig.logs).toEqual(['[device] notice · done', '[device] notice · done'])
+    expect(rig.logs).toEqual([...closeLog('done', 0, { done: 1 }), ...closeLog('done', 0, { done: 2 })])
   })
 
   it('an id stays the card\'s through a rouse and a place change', () => {
@@ -1161,7 +1174,7 @@ describe('a card goes at 24 hours', () => {
     expect(lines(rig)).toEqual([])
     expect(rig.calls).toEqual([['close', 'a', qid(1)]])
     expect(rig.state.changes).toBeGreaterThan(changes)
-    expect(rig.logs).toEqual(['[device] notice · expired'])
+    expect(rig.logs).toEqual(closeLog('expired', rig.state.clock, { expired: 1 }))
   })
 
   it('two cards an hour apart go an hour apart', () => {
@@ -1205,7 +1218,9 @@ describe('a card goes at 24 hours', () => {
     pass(rig, DAY - HOUR)
     expect(lines(rig, 'a')).toEqual([])
     expect(lines(rig, 'b')).toEqual([])
-    expect(rig.logs).toEqual(['[device] notice · expired', '[device] notice · expired'])
+    expect(rig.logs).toEqual([
+      ...closeLog('expired', rig.state.clock, { expired: 1 }), ...closeLog('expired', rig.state.clock, { expired: 2 }),
+    ])
     expect(live(rig)).toEqual([])
   })
 
@@ -1218,7 +1233,7 @@ describe('a card goes at 24 hours', () => {
     clear(listed)
     expect(lines(listed)).toEqual([])
     expect(listed.calls).toEqual([['close', 'a', qid(1)]])
-    expect(listed.logs).toEqual(['[device] notice · expired'])
+    expect(listed.logs).toEqual(closeLog('expired', listed.state.clock, { expired: 1 }))
     expect(live(listed)).toEqual([])
     // The next card reaches the dial, rung: the one it would have waited behind is gone.
     const told = desk()
@@ -1315,6 +1330,48 @@ describe('closed is told once for each card that goes, with why', () => {
     // Gone, it is not told again as the rest of its agent's cards go.
     rig.notices.ended('a')
     expect(rig.ends.filter(([, id]) => id === cid(1))).toEqual([['a', cid(1), kind, end]])
+  })
+
+  const REASON: Record<NoticeEnd, NoticeReason> = {
+    done: 'done', prompted: 'typed', gone: 'gone', detached: 'gone', tapped: 'gone', expired: 'expired', sixth: 'dropped',
+    full: 'dropped', replaced: 'dropped',
+  }
+
+  // Diego, 2026-11-30: every close keeps its reason, in fixed words, so that what took a card can be read from the log.
+  it.each(Object.entries(ENDS))('%s keeps its reason, logged and counted, with nothing of the card', (end, [line, , opts, ending]) => {
+    const reason = REASON[end as NoticeEnd]
+    const rig = desk({ ...opts, keys: { a: ['claude:sess-7f3a', '%1'] } })
+    say(rig, line)
+    expect(rig.logs).toEqual([])
+    expect(rig.notices.closes()).toEqual(went({}))
+    ending(rig)
+    expect(rig.logs).toEqual(closeLog(reason, rig.state.clock, { [reason]: 1 }))
+    expect(rig.notices.closes()).toEqual(went({ [reason]: 1 }))
+    expect(rig.logs.filter((said) => [line, cid(1), 'sess-7f3a', '%1', 'api'].some((own) => said.includes(own)))).toEqual([])
+  })
+
+  it.each(Object.keys(ENDS) as NoticeEnd[])('%s says whether the person answered', (end) => {
+    expect(NOTICE_REASON[end]).toBe(REASON[end])
+    expect(noticeAnswered(end)).toBe(end === 'done' || end === 'prompted')
+  })
+
+  // Built from local time, so a day is the person's day whatever the zone the test runs in.
+  it('a new local day starts the day\'s counts at zero, not the counts since the start', () => {
+    const rig = desk({ clock: new Date(2026, 10, 30, 23, 59).getTime() })
+    say(rig, W(1))
+    say(rig, W(2), 'b')
+    rig.notices.done(by('a'), cid(1))
+    const before = rig.notices.closes()
+    rig.state.clock = new Date(2026, 11, 1, 0, 1).getTime()
+    rig.notices.ended('b')
+    expect(rig.logs).toEqual([
+      '[device] notice · done',
+      '[device] notices · day 2026-11-30 · done 1 · typed 0 · voice 0 · clarify 0 · gone 0 · expired 0 · dropped 0',
+      '[device] notice · gone',
+      '[device] notices · day 2026-12-01 · done 0 · typed 0 · voice 0 · clarify 0 · gone 1 · expired 0 · dropped 0',
+    ])
+    expect(before).toEqual(went({ done: 1 }))
+    expect(rig.notices.closes()).toEqual(went({ done: 1, gone: 1 }))
   })
 
   it('a card that moves to its agent\'s new id is not told, nor is a close of a card that is not there', () => {

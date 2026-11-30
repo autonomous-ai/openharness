@@ -9584,7 +9584,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(calls('questionClose')).toEqual([[ID, outside], ['h1', own]])
       expect(listed(listener, HARNESS)).toEqual([])
       // Fixed words: never the card's id, its line or its session.
-      expect(logs.filter((line) => line.startsWith('[device] notice ·'))).toEqual(['[device] notice · done', '[device] notice · done'])
+      const closes = (n: number) => expect.stringMatching(
+        new RegExp(`^\\[device\\] notices · day \\d{4}-\\d\\d-\\d\\d · done ${n} · typed 0 · voice 0 · clarify 0 · gone 0 · expired 0 · dropped 0$`))
+      expect(logs.filter((line) => /^\[device\] notices? ·/.test(line)))
+        .toEqual(['[device] notice · done', closes(1), '[device] notice · done', closes(2)])
       expect(logs.filter((line) => [cardId(outside), cardId(own)].some((id) => line.includes(id)))).toEqual([])
     })
   })
