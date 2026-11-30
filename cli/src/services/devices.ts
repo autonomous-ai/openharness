@@ -93,6 +93,7 @@ import { noticeSummary } from '../cable/dialText.js'
 import { Needs, type NeedRow } from '../cable/needs.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
+import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
 import { DialLog } from '../cable/dialLog.js'
@@ -1182,8 +1183,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // through the part guard, which says what failed.
     observed: {
       list: () => observed.list(),
-      send: (agent, text) => observed.send(agent, text),
+      send: (agent, text, what) => observed.send(agent, text, what),
       onChange: (listener) => observed.onChange(() => part.call('claude-app', listener)),
+      wordsOut: (agentId, what) => observed.wordsOut(agentId, what),
     },
     onPoll: (listener) => inbox.onPoll((sessionId) => part.call('claude-app', () => listener(sessionId))),
     // Its own part: the timer bounds a ChatGPT thread's wake as well as a Claude app session's.
@@ -1662,6 +1664,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     desktopTimedOut: () => log('[device] open · harness · no window'),
     voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
     spoke: (agentId) => part.call('notices', () => notices.spoken(agentId)),
+    replyPin: (id, agentId) => notices.pin(id, agentId),
+    sendReply: (pin, words) => replySends.voice(pin, words),
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
     // With a window open, the tab or the shown app's ring: a measure as `switched` is, a view and a cause, never an app.
     // After the list read that can turn it, as a switch: every dial gets its tabs and list at once, the outside agents'
@@ -2153,8 +2157,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const needs: Needs = new Needs({
     cards: () => notices.needCards(),
     present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
-    // No row has a button until Voice with a card is there (docs/plans/2026-11-30-notice-reply-plan.md, 2.10).
-    voice: () => false,
+    voice: (agentId) => cableHost.takesVoice(agentId),
     place: (agentId, host) => {
       const entry = rowEntries.get(agentId)
       return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
@@ -2220,10 +2223,33 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const key = noticeWait(agentId, card)
       const answered = noticeAnswered(end)
       count((usage) => {
+        // A Voice on the card is the dial's answer. Its send ends the wait before the voice's end is counted, and a working
+        // agent starts no turn in time to tell.
+        if (end === 'replied') usage.answeredOnDial(key)
         usage.waitEnded(key, answered ? 'answered' : 'gone')
         usage.noticeEnded(key, answered)
       })
     },
+  })
+  /** The words that answer a card, from any dial (cable/replySends.ts; Diego, 2026-11-30). */
+  const replySends: ReplySends = new ReplySends({
+    notices: {
+      claim: (id) => notices.claim(id),
+      // The words reached: a desk that fails to close their card must not have the person told otherwise.
+      replied: (id) => {
+        let closed = false
+        part.call('notices', () => { closed = notices.replied(id) })
+        return closed
+      },
+    },
+    // The entry `sendTurn` routes by, read in its tick. A row of an app's store runs nothing, yet words wake its session.
+    listed: (agentId) => {
+      if (!cableHost.isOutside(agentId)) return undefined
+      const { agent } = outside(agentId)!
+      return { session: listedAgent(agentId, agent).session, live: !agent.ended }
+    },
+    send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
+    clock: Date.now,
   })
   /** That agent left: its cards go, and with them their waits on the person, with no answer (closed). Only its leaving,
    *  never a turn's start, which cannot tell whether the person answered (2026-11-27: another agent's message started the
@@ -3893,6 +3919,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // ended session hands its row to another source's live copy of it. Only Claude Code and Codex ring or are nudged.
         const caller = (event.event === 'turn-start' || event.event === 'session-end') && (event.engine === 'claude' || event.engine === 'codex')
           ? callerOf(event.engine, event.sessionId) : undefined
+        // Asked before the source takes the event: a start ends the rest by which the words are over.
+        const cardOut = observed.cardWordsOut(observedAgentId(event.engine, event.sessionId))
         const source = observed.ingest(event)
         // The person's prompt to it, by the dial too but never another session's message, or its end: what it rang and the
         // yes it had were before this turn.
@@ -3901,9 +3929,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           clearNudged(caller)
         }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
-        // card goes, as before; its waiting cards stay until it closes them (rule 5). Found as its notice found it; only
-        // Claude Code and Codex ring.
-        if ((source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
+        // card goes, as before; its waiting cards stay until it closes them (rule 5). Not while a card's words are on their
+        // way to it: those close that card alone, and this start may be theirs (Diego, 2026-11-30). Found as its notice found
+        // it; only Claude Code and Codex ring.
+        if (!cardOut && (source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
           part.call('notices', () => notices.prompted(found))
         }
