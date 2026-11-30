@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { cardAct, Needs, NeedsDial, type NeedRow } from './needs.js'
+import type { NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 
 const CLOCK = 1_700_000_000_000
@@ -9,7 +10,11 @@ const card = (over: Partial<NeedCard> = {}): NeedCard => ({
   session: 'claude:S1', at: CLOCK, newAt: 1_000, ...over,
 })
 
-function desk(cards: NeedCard[] = []) {
+/** The rules as they ship, and with Clarify on. */
+const OFF: NoticeRules = { clarify: false }
+const ON: NoticeRules = { clarify: true }
+
+function desk(cards: NeedCard[] = [], rules = OFF) {
   const state = {
     now: 1_000, clock: CLOCK, uuids: 0, cards, present: new Set<string>(), voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
     places: { orca: 'Orca', harness: 'Harness' } as Record<string, string>,
@@ -30,6 +35,7 @@ function desk(cards: NeedCard[] = []) {
       state.uuids += 1
       return `${String(state.uuids).padStart(8, 'e')}-1111-4111-8111-111111111111`
     },
+    rules,
   })
   return {
     needs, state, row: () => needs.rows()[0],
@@ -94,7 +100,7 @@ describe("a card's row", () => {
 })
 
 describe("a card's button", () => {
-  const act = (over: Partial<NeedCard>, voice = true) => cardAct(card(over), { voice: () => voice })
+  const act = (over: Partial<NeedCard>, voice = true, rules = OFF) => cardAct(card(over), { voice: () => voice, rules })
 
   it.each<[string, Partial<NeedCard>]>([
     ['a waiting card', {}],
@@ -109,14 +115,41 @@ describe("a card's button", () => {
     ['a caller with no session (P5)', { engine: undefined, session: undefined }],
     ['a caller no list holds (P5)', { session: undefined, who: { name: 'An agent', engine: 'claude', machine: 'Mac' } }],
     ["a Harness pane's card (P6)", { host: 'harness' }],
-  ])('is none on %s, and its route is not read', (_, over) => {
+  ])('is none on %s, Clarify on too, and its route is not read', (_, over) => {
     const asked: string[] = []
-    expect(cardAct(card(over), { voice: (id) => { asked.push(id); return true } })).toBe('')
+    for (const rules of [OFF, ON]) {
+      expect(cardAct(card(over), { voice: (id) => { asked.push(id); return true }, rules })).toBe('')
+    }
     expect(asked).toEqual([])
   })
 
-  it('is none where no route takes words (P20)', () => {
+  it('is none where no route takes words (P20), Clarify on too', () => {
     expect(act({}, false)).toBe('')
+    expect(act({}, false, ON)).toBe('')
+  })
+
+  const CLAUDE: Partial<NeedCard> = { engine: 'claude', session: 'claude:S1' }
+  const CODEX: Partial<NeedCard> = { engine: 'codex', session: 'codex:S1' }
+
+  // Diego, 2026-11-30: written, and off until he turns it on.
+  it.each<[string, Partial<NeedCard>]>([
+    ['Claude Code', CLAUDE], ['Codex', CODEX], ['no engine', { engine: undefined, session: undefined }],
+  ])('is never Clarify while it is off: %s', (_, caller) => {
+    for (const kind of ['waiting', 'plain', 'proceeding'] as const) {
+      for (const host of ['orca', 'ghostty', 'harness', '']) expect(act({ ...caller, kind, host })).not.toContain('c')
+    }
+  })
+
+  it.each(['waiting', 'plain'] as const)('is Voice and Clarify on a Claude Code %s card once it is on, Voice alone on a Codex one', (kind) => {
+    expect(act({ ...CLAUDE, kind }, true, ON)).toBe('vc')
+    expect(act({ ...CODEX, kind }, true, ON)).toBe('v')
+  })
+
+  it("is each row's by the rules it was built with", () => {
+    const cards = [card(), card({ id: 'bbbbbbbb', agentId: 'a2', ...CODEX }), card({ id: 'cccccccc', kind: 'proceeding' })]
+    const acts = (rules: NoticeRules) => desk(cards, rules).needs.rows().map((each) => each.act)
+    expect(acts(OFF)).toEqual(['v', 'v', ''])
+    expect(acts(ON)).toEqual(['vc', 'v', ''])
   })
 
   it('asks for a route at most once a second an agent, over all its cards and all the dials', () => {

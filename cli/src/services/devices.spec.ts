@@ -11460,6 +11460,25 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(acts()).toEqual(all)
       })
 
+      // Clarify is written and off (Diego, 2026-11-30), so nothing the devices build offers it.
+      it('is the only button a row has, whatever its agent, its kind and its place', async () => {
+        const { port, listener } = withNeeds()
+        seen.host.watching!(true)
+        port.observed(hook('session-start'))
+        port.observed(hook('session-start', SESS_2))
+        port.observed(codexHook('session-start'))
+        void polls(port)
+        for (const line of [ASK, LINE, PROCEEDING]) {
+          for (const [sessionId, engine] of [['sess-1', 'claude'], [THREAD, 'codex'], ['s-h1', 'claude']]) ring(listener, line, sessionId, engine)
+          expect(new Set(rows().map(({ act }) => act))).toEqual(new Set(['', 'v']))
+          await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+        }
+        port.observed(asked({ sessionId: 'sess-2' }))
+        port.card(question())
+        expect(new Set(rows().map(({ kind }) => kind))).toEqual(new Set(['card', 'wait', 'pane']))
+        expect(new Set(rows().map(({ act }) => act))).toEqual(new Set(['', 'v']))
+      })
+
       it('is there while the agent works, and gone once its session ended', async () => {
         const { port, cards: [id] } = await rung([ASK])
         port.observed(hook('turn-start'))
