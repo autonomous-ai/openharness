@@ -285,7 +285,7 @@ describe('harness uninstall', () => {
     const t = fake({ removeDialPlugin: async () => { throw new Error('EMFILE: too many open files') } })
     expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
     expect(t.calls).toContain('files auth,cli,runtime +root')
-    expect(t.err).toEqual(['✗ Harness is uninstalled, except:', '  · Harness could not take its dial plugin out of Claude Code and Codex (EMFILE: too many open files): run `claude plugin uninstall harness-device@openharness` and `codex plugin remove harness-device@openharness`'])
+    expect(t.err).toEqual(['✗ Harness is uninstalled, except:', '  · Harness could not take its dial plugin out of Claude Code and Codex (EMFILE: too many open files): run `claude plugin uninstall harness-device@openharness` from your home folder and `codex plugin remove harness-device@openharness`'])
   })
 
   it('uninstalls a half install: no daemon, no task, no terminal host, no cli\\current, only bin\\ and runtime\\', async () => {
