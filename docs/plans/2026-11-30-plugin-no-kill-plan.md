@@ -510,6 +510,16 @@ through `engineRunner` (300 ms) on the daemon's data folder, so no 60 s wait is 
 
 ---
 
+### Task 17: the agent ledger's lock is the shared one
+
+**Files:** Modify `cli/src/agentClient/ledger.ts`, `cli/src/agentClient/ledger.spec.ts`.
+**Depends on:** 1. **Effort:** high. **Brief carries:** the Hard limits, whole.
+
+The ledger's own copy of the takeover has the race Task 1 fixed. Red: two writers that find one dead process's lock run one after
+the other. Then `takeOver`, `lockText` and `ownerlessStale` go and the write runs in `withFileLockSync`. The wait, the step, the
+`LedgerBusyError` and its words, the lock's path, the order of lines and the rotation stay. If anything beyond the lock would
+change for agentClient, stop and report (orchestrator's word).
+
 ## Verification
 
 Fake engines only, everywhere. No real engine is run: the record, the session, the files and the lines are Harness's own,
