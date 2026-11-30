@@ -159,7 +159,9 @@ Several `ahead`: the oldest first; pages run oldest first over all agents.
 
 The row of the page that is up goes, and no Voice or Clarify of it is on its way: the screen goes to a page that has been on
 it or that is `ahead`, the next of those, else the nearest before; with none it closes, to the view it came from. A row
-behind the bell or set aside does not come by itself there either (decisions 2 and 3).
+behind the bell or set aside does not come by itself there either (decisions 2 and 3). With its Voice on its way, what
+becomes of the words says which: reached, the next page ("Voice, pressed", 3); else a page that has been on the screen, else
+it closes.
 
 ## The screen
 

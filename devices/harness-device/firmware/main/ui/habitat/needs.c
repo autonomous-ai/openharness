@@ -62,15 +62,17 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         for (int i = 0; i < page; i++)
             if ((at = find(n, old_id[i])) >= n->index) n->index = at + 1;
         int to = -1;
-        if (old_state[page] == HT_NEED_OPENED)
-            to = follower(n, n->index, n->index - 1, !strcmp(n->sending, old_id[page]));
+        bool sent = !strcmp(n->sending, old_id[page]);
+        if (old_state[page] == HT_NEED_OPENED) to = follower(n, n->index, n->index - 1, sent);
         if (to >= 0) {
-            // It is on the glass now: it is not left to open by itself later, and it came under whatever finger was on
-            // the page before.
             n->index = to;
-            n->row[to].state = HT_NEED_OPENED;
-            n->opened_ms = now;
-            n->by_itself = true;
+            // Under a Voice it is on nobody's glass, and whether it will be is what becomes of the words. Else it is there
+            // now: it is not left to open by itself later, and it came under whatever finger was on the page before.
+            if (!sent || n->sending_kind != HT_NEED_VOICE) {
+                n->row[to].state = HT_NEED_OPENED;
+                n->opened_ms = now;
+                n->by_itself = true;
+            }
         } else {
             if (n->index >= n->count) n->index = n->count - 1;
             for (int i = 0; i < n->count; i++)
@@ -131,6 +133,14 @@ bool ht_needs_next(ht_needs_t *n)
 {
     int to = follower(n, n->index + 1, n->index - 1, true);
     return to >= 0 && ht_needs_turn(n, to - n->index);
+}
+bool ht_needs_seen(ht_needs_t *n)
+{
+    int to = -1;
+    for (int i = n->count - 1; i >= n->index; i--) if (n->row[i].state == HT_NEED_OPENED) to = i;
+    for (int i = n->index - 1; i >= 0 && to < 0; i--) if (n->row[i].state == HT_NEED_OPENED) to = i;
+    if (to >= 0) n->index = to;
+    return to >= 0;
 }
 bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 {

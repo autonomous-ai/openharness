@@ -501,8 +501,7 @@ static bool needs_here(void)
 static void needs_closed(void)
 {
     if (needs_here()) return;
-    const ht_need_t *page = ht_needs_page(&needs);
-    if (page && page->state == HT_NEED_OPENED) ht_needs_aside(&needs);
+    if (ht_needs_seen(&needs)) ht_needs_aside(&needs);
     if (s.view != INBOX) s.needs_news = false;
 }
 // Opens NEEDS on that row. It goes back to the view it opened over: not to the news its own last page led to, and not to
@@ -824,9 +823,8 @@ static void needs_return(void)
 // there by now and was not the person's page waits as any does. False: NEEDS is under nothing.
 static bool needs_resume(void)
 {
-    const ht_need_t *page = ht_needs_page(&needs);
     if (!s.needs_under) return false;
-    if (page && page->state == HT_NEED_OPENED) needs_return();
+    if (ht_needs_seen(&needs)) needs_return();
     else needs_back();
     return true;
 }
