@@ -218,8 +218,8 @@ describe.skipIf(process.platform === 'win32')("the Claude app's Code sessions on
     const { d, desk, store } = await fresh([])
 
     // 1. Its hooked copy, on the Claude app's page: the hints are the fake's alone. Linux has no bundle id: there the
-    // walk of its parents names the Claude app, a fake of it above the engine, and its host stays a terminal's
-    // (hostDetect.ts agentPlaceName).
+    // walk of its parents names the Claude app, a fake of it above the engine. Its row names that page; a list sent
+    // before that walk names Other's, so the one that names the Claude app's is waited for.
     const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0c', FILTER)
     await dial.next((m) => m.t === 'agents.end', 45_000, 'the first list')
     let since = dial.messages.length
@@ -228,8 +228,8 @@ describe.skipIf(process.platform === 'win32')("the Claude app's Code sessions on
       : await Outside.start(d, 'e2e-live', { __CFBundleIdentifier: CLAUDE_APP, CLAUDE_CODE_HOST_SESSION_ID: LIVE })
     outside.push(engine)
     await dial.next((m) => m.t === 'apps' && m.shown === 'claude', 45_000, "the Claude app's page", since)
-    expect(await showing(dial, 'its hooked copy', (r) => r.length === 1 && r[0].id === engine.id, since))
-      .toEqual([expect.objectContaining({ id: engine.id, host: LINUX ? 'terminal' : 'claude' })])
+    expect(await showing(dial, 'its hooked copy', (r) => r.length === 1 && r[0].id === engine.id && r[0].host === 'claude', since))
+      .toEqual([expect.objectContaining({ id: engine.id, host: 'claude' })])
 
     // 2. The app's store names the same session: still one row, the same id.
     store.write({ localId: LIVE, cliSessionId: engine.sessionId, title: 'Fixture Live', cwd: join(d.projectsDir, 'e2e-live'),
