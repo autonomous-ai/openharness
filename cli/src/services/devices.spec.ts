@@ -11296,6 +11296,29 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
     expect(orcaRuns).toEqual([['/usr/bin/open', ['-b', 'com.microsoft.VSCode'], 10_000], openHerdr, switchTo('t7')])
   })
 
+  // Two quick swipes across two apps (docs/plans/2026-11-30-pro-app-swipe-design.md §7): the row Herdr Core lists carries
+  // its pane alone, and its app is named all the same.
+  it('two opens, Herdr\'s row then an agent in Ghostty, both apps brought before either came forward, keep herdr\'s page', async () => {
+    const listener = fakeListener()
+    const { port, live } = withHc({ listen: listener.listen })
+    live()
+    for (const sessionId of ['g-1', 'g-2']) elsewhere(port, sessionId, 'ghostty')
+    const { id } = (await listed()).find(({ name }) => name === 'api')!
+    expect(listener.front('vscode')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+    expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('ghostty')
+    expect(host().pickApp('herdr')).toBe('switched')
+    const runs = orcaRuns.length
+    expect(await host().openAgent(id)).toBeUndefined()
+    expect(await host().openAgent(observedAgentId('claude', 'g-1'))).toBeUndefined()
+    expect(orcaRuns.slice(runs)).toEqual([openHerdr, switchTo('t7'), ['/usr/bin/open', ['-b', 'com.mitchellh.ghostty'], 10_000]])
+    expect(listener.front('herdr')).toBeUndefined()
+    expect(listener.front('ghostty')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+    expect(logs.filter((line) => line === '[device] app filter: front · dial')).toHaveLength(1)
+    expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('herdr')
+  })
+
   it('a tap on a hooked agent in a Herdr terminal runs the same two commands, and no second open', async () => {
     const { port, live } = withHc()
     port.observed(hook('session-start'))

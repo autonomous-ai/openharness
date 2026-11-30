@@ -1257,10 +1257,10 @@ describe('the opener says just before it brings an app', () => {
 
   /** The opener on [platform], each step in one sequence: `bringing` with the app it names, every command run, each
    *  Linux and Windows raise, and the focus of a made-up pane that taps before its app, or [o.tap]. Each agent's window is [o.window]. */
-  function sequenced(platform: NodeJS.Platform, o: { raise?: boolean; windows?: boolean; window?: Window; tap?: HostAdapter['tap'] } = {}) {
+  function sequenced(platform: NodeJS.Platform, o: { raise?: boolean; windows?: boolean; window?: Window; tap?: HostAdapter['tap']; bundle?: string } = {}) {
     const seq: string[] = []
     const noted = async (step: string) => { seq.push(step); return true }
-    const adapter: HostAdapter = { id: 'made-up', tap: o.tap ?? 'before', paneOf: () => PANE, canFocus: () => true, focus: () => noted('focus') }
+    const adapter: HostAdapter = { id: 'made-up', tap: o.tap ?? 'before', paneOf: () => PANE, canFocus: () => true, focus: () => noted('focus'), bundle: o.bundle }
     const opener = createOpenActions({
       run: async (file, args) => { seq.push([file, ...args].join(' ')); return { code: 0, stdout: '' } },
       platform,
@@ -1334,5 +1334,10 @@ describe('the opener says just before it brings an app', () => {
     const linux = sequenced('linux', { raise: true, window: { pid: 4242, app: 'wezterm' }, tap: 'instead' })
     expect(await linux.opener.open('a1', { pane: PANE })).toBe(true)
     expect(linux.seq).toEqual(['bringing wezterm', 'focus'])
+
+    // A row its app's own source lists carries its pane alone, and no window is known: its adapter's app.
+    const listed = sequenced('darwin', { tap: 'instead', bundle: 'dev.herdr.app' })
+    expect(await listed.opener.open('a1', { pane: PANE })).toBe(true)
+    expect(listed.seq).toEqual(['bringing herdr', 'focus'])
   })
 })
