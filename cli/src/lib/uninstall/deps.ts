@@ -1,7 +1,7 @@
 /** This computer's side of `harness uninstall` (command.ts): every module it needs, loaded only when it runs. */
 import { existsSync, readFileSync, rmSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { env } from '../../config/env.js'
 import { HARNESS_ENTRIES, harnessPath, harnessRoot, harnessRoots, legacyHarnessHome } from '../../config/harnessHome.js'
 import { openDaemon, whereFor } from '../../agentClient/daemon.js'
@@ -111,6 +111,16 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
         hooksLeft: YAML_HOOKS_KEPT,
       }
       return (await removeEngineHooks(targets)).map((hook) => labelHookRemoval(hook, labels))
+    },
+    removeDialPlugin: async (keepData) => {
+      const { claudeRunIn } = await import('../../devices/claudePlugin.js')
+      const { codexRunIn } = await import('../../devices/codexPlugin.js')
+      const { removeDialPlugin } = await import('./dialPlugin.js')
+      return removeDialPlugin({
+        platform: process.platform, dataDir: env.ADAPTER_DATA_DIR, folder: harnessPath('claude-marketplace', home),
+        claudeHome: dirname(env.CLAUDE_PROJECTS_DIR), codexHome: env.CODEX_HOME,
+        claudeIn: claudeRunIn, codexIn: codexRunIn, now: Date.now, tildify: options.tildify,
+      }, { keepData })
     },
     // The managed tmux link points into runtime, under the root the table gives it.
     removeLaunchers: () => ownedBinEntries(env.HARNESS_BIN_DIR, join(env.ADAPTER_CLI_DIR, 'cli.js'), harnessRoot(HARNESS_ENTRIES.runtime, home)).map((path) => {

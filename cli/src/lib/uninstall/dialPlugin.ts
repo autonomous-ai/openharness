@@ -9,7 +9,8 @@
  * calls are bounded one by one and together, and what an engine wrote is never said: its line can name a path.
  *
  * The removal marks in dial-skill.json are the person's word and stay. With --keep-data what was taken out leaves both
- * records, so a later install sets it up again; what the person had turned off or removed keeps its record.
+ * records, so a later install sets it up again; what the person had turned off or removed keeps its record. An Orca
+ * account's home is only turned off, which a later install takes as the person's: that is said.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -70,7 +71,7 @@ export async function removeDialPlugin(deps: DialPluginDeps, options: { keepData
   }
   const records = readRecords(deps.dataDir)
   for (const file of records.unread) step.removal.problems.push(`could not read ${recordPath(deps, file)}: homes only it names may still have ${PLUGIN} and the dial skill`)
-  await takeFromClaude(step, records)
+  await takeFromClaude(step, records, options.keepData)
   await takeFromCodex(step, records)
   removeSkills(step, records)
   if (options.keepData) forget(step, records)
@@ -153,8 +154,8 @@ async function reasonOf(work: () => Promise<string | undefined>): Promise<string
  * `disable` does (devices/claudePlugin.ts): an uninstall takes the files they all name. Every home but the default is
  * there by a record.
  */
-async function takeFromClaude(step: Step, { setup, written, orca }: Records): Promise<void> {
-  const { deps, removal: { problems } } = step
+async function takeFromClaude(step: Step, { setup, written, orca }: Records, keepData: boolean): Promise<void> {
+  const { deps, removal: { notes, problems }, taken } = step
   const folders = [...setup.homes.claude, ...written.claude]
   const homes = homesOf(deps.claudeHome, [...setup.pluginHomes, ...orca.homes, ...folders.map((skills) => dirname(skills))])
   const plugins = realPath(join(deps.claudeHome, 'plugins'))
@@ -163,6 +164,7 @@ async function takeFromClaude(step: Step, { setup, written, orca }: Records): Pr
     const reason = await reasonOf(() => fromClaude(step, home, true, true))
     if (reason) problems.push(`Harness could not turn ${PLUGIN} off${whereOf(step, home)} (${reason}): run ${commandIn(step, 'claude', home, DISABLES)}`)
   }
+  if (keepData && shared.some((home) => taken.claude.has(home.real))) notes.push('Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on')
   const defaultRecorded = setup.plugin !== undefined || folders.length > 0
   for (const home of homes) {
     if (shared.includes(home)) continue

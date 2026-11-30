@@ -6,7 +6,8 @@
  *  2. the login service, before the daemon: launchd's KeepAlive and the scheduled task's five-minute trigger would
  *     otherwise start it again in the middle;
  *  3. the daemon, then whatever the terminal host still runs (before anything under runtime/pty goes);
- *  4. the hooks, once no daemon is left to write them back on its next start;
+ *  4. the hooks, then the dial's plugin and skill in Claude Code and Codex, once no daemon is left to write them back on
+ *     its next start (its records in the data folder say where they are, so before the files);
  *  5. the launchers, Linux's login entry and the PATH entry, then the files. On Windows they go in two parts. A program
  *     cannot delete the node.exe it runs from, nor bin\harness.exe while it waits for that node.exe, so a cmd.exe that
  *     waits for this process to exit takes those and whatever is left (removal.ts). It has no one to report to: so once
@@ -31,6 +32,7 @@ import { BRIDGE_FILE, type BridgeRecord } from '../../homeMove/bridge.js'
 import { OWN_FILES } from '../../homeMove/plan.js'
 import type { SpawnLockOwner, SpawnLockPurpose } from '../daemonSpawnLock.js'
 import type { AgentsStopped } from './agents.js'
+import type { DialPluginRemoval } from './dialPlugin.js'
 import type { PtyHostEnd } from './ptyHosts.js'
 import { RC_MARKER, type RcOutcome } from './rcFiles.js'
 import { DESKTOP_STATE, removalPlan, RemovalRefused, type FinalRemoval, type RemovalPlan, type RootEntry, type StillThere } from './removal.js'
@@ -40,7 +42,8 @@ export const UNINSTALL_USAGE = [
   'Usage: harness uninstall [--yes] [--keep-data]',
   '',
   '  Removes Harness from this computer: stops every harness and the Harness daemon, takes it out of the login',
-  '  service, removes the hooks it added to your agents, its commands and PATH entry, and ~/.harness.',
+  '  service, removes the hooks it added to your agents, the Harness Device plugin and dial skill it set up, its',
+  '  commands and PATH entry, and ~/.harness.',
   '',
   '  --yes, -y     do not ask first',
   '  --keep-data   keep your sign-in, this computer\'s identity, history and settings for a later install',
@@ -150,6 +153,7 @@ export interface UninstallDeps {
   stopDaemon(): Promise<{ pid: number | null; stopped: boolean }>
   endPtyHosts(): Promise<PtyHostEnd[]>
   removeHooks(): Promise<UninstallHookFile[]>
+  removeDialPlugin(keepData: boolean): Promise<DialPluginRemoval>
   /** mac and Linux: the launchers in ~/.local/bin (on Windows they are in ~\.harness\bin, with the rest). A launcher
    *  removed is its path; one that could not be, the path and why. */
   removeLaunchers(): Array<string | { path: string; failed: string }>
@@ -213,6 +217,7 @@ function whatItDoes(deps: UninstallDeps, daemon: number | null, keepData: boolea
     ...(deps.service?.present() ? [`  · takes the Harness daemon out of ${deps.service.name}, so it no longer starts at login`] : []),
     // The rules are recognized by their text: one the person added that is the same as Harness's cannot be told apart (B5.5).
     '  · removes the hooks and permission rules Harness added to Claude Code, Codex and your other agents (a rule of yours that is the same as one of Harness\'s goes too)',
+    '  · removes the Harness Device plugin and the dial skill from Claude Code and Codex, where Harness set them up',
     deps.platform === 'win32'
       ? `  · removes ${deps.tildify(deps.binDir)} from your PATH`
       : deps.platform === 'linux'
@@ -492,6 +497,13 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
 
   await step(problems, (detail) => `Harness could not remove its hooks from your agents' settings (${detail}), so your agents may still try to reach Harness`,
     async () => reportHooks(deps, await deps.removeHooks(), problems))
+
+  await step(problems, (detail) => `Harness could not take its dial plugin out of Claude Code and Codex (${detail}): run \`claude plugin uninstall harness-device@openharness\` and \`codex plugin remove harness-device@openharness\``, async () => {
+    const dial = await deps.removeDialPlugin(keepData)
+    for (const done of dial.done) deps.out(`✓ ${done}`)
+    for (const note of dial.notes) deps.out(`· ${note}`)
+    problems.push(...dial.problems)
+  })
 
   if (!windows) {
     await step(problems, (detail) => `Harness could not remove the harness and hn commands (${detail}): delete them from ~/.local/bin yourself`, () => {
