@@ -60,8 +60,11 @@ interface Reader {
   /** `asked` while its input is open. `unanswered`: it has settled with no answer, and may still be saving the login. */
   state: 'asked' | 'answered' | 'unanswered'
 }
-/** `at`: performance.now(), as a clock set back would keep an answer until it is that time again. */
-interface Home { readers: Set<Reader>; answer?: { result: CodexRateLimits; at: number } }
+/** When something was, on two clocks: `date` can be set back, and `steady` may stand still while the computer sleeps. */
+interface Moment { date: number; steady: number }
+const moment = (): Moment => ({ date: Date.now(), steady: performance.now() })
+const age = (at: Moment): number => Math.max(Date.now() - at.date, performance.now() - at.steady)
+interface Home { readers: Set<Reader>; answer?: { result: CodexRateLimits; at: Moment } }
 
 const homes = new Map<string, Home>()
 /** The readers left, of every home. */
@@ -71,7 +74,7 @@ export function readCodexRateLimits(options: CodexRateLimitsOptions = {}): Promi
   const key = options.codexHome ?? ''
   const home = homes.get(key) ?? { readers: new Set() }
   homes.set(key, home)
-  if (home.answer && performance.now() - home.answer.at < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
+  if (home.answer && age(home.answer.at) < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
   const readers = [...home.readers]
   const asked = readers.find(({ state }) => state === 'asked')
   if (asked) return asked.reply
@@ -127,7 +130,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   const finish = (state: 'answered' | 'unanswered', result: CodexRateLimits) => {
     if (reader.state !== 'asked') return
     reader.state = state
-    if (state === 'answered') home.answer = { result, at: performance.now() }
+    if (state === 'answered') home.answer = { result, at: moment() }
     clearTimeout(unanswered)
     stdin.end()
     drop()
