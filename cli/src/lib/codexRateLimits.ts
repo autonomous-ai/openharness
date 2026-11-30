@@ -140,9 +140,10 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   lines.on('line', line => {
     // What is left of a chunk is given even once the lines are closed.
     if (reader.state !== 'asked') return
-    let message: { id?: unknown; result?: unknown; error?: { message?: unknown } }
+    let message: { id?: unknown; method?: unknown; result?: unknown; error?: { message?: unknown } }
     try { message = JSON.parse(line) ?? {} } catch { return }
-    if (message.id !== INITIALIZE && message.id !== READ) return
+    // With a method it is a request or a notification of Codex's own, whose ids are not this read's.
+    if (message.method !== undefined || (message.id !== INITIALIZE && message.id !== READ)) return
     if (message.error) {
       finish('answered', { ok: false, reason: message.id === READ && SIGNED_OUT.test(String(message.error.message ?? '')) ? 'signedOut' : 'failed' })
     } else if (message.id === READ) {
