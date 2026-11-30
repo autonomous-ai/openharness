@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chargeOf, costOf, cutUsd, guardCost, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
+import { chargeOf, costOf, cutUsd, guardCost, RUN_RESERVE_USD, SpendGuard, toReserve } from './lib/spend.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE_USAGE = { input_tokens: 500, output_tokens: 50 }
@@ -64,6 +64,23 @@ describe('chargeOf', () => {
   it('keeps that either turn was cut', () => {
     expect(chargeOf({ ...ENDED, cut: true })).toEqual({ ...ENDED, cut: true })
     expect(chargeOf(ENDED, { ...ENDED, cut: true })).toMatchObject({ cut: true })
+  })
+})
+
+// A case stopped at its ceiling, or a judge call that gave nothing to read, was billed for more than the row can say.
+describe('toReserve', () => {
+  const ROW = { model: 'claude-opus-5-5', usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, rep: 1 }
+
+  it('charges a row that says less than its reserve the reserve, what is there kept', () => {
+    expect(toReserve(ROW)).toMatchObject(ROW)
+    expect(guardCost(toReserve(ROW))).toBeCloseTo(RUN_RESERVE_USD, 12)
+    expect(guardCost(toReserve({ ...ROW, cut_usd: 0.5 }))).toBeCloseTo(RUN_RESERVE_USD, 12)
+    expect(guardCost(toReserve({}))).toBe(RUN_RESERVE_USD)
+  })
+
+  it('leaves a row charged the reserve or more as it is', () => {
+    const charged = { ...ROW, cut_usd: RUN_RESERVE_USD }
+    expect(toReserve(charged)).toBe(charged)
   })
 })
 
