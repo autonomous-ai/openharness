@@ -7,7 +7,7 @@ import { BRIDGE_FILE, makeRealFolders, readBridge, removeBridge, writeBridge, ty
 import { moveLockPath } from '../../homeMove/lock.js'
 import { removePath } from '../removePath.js'
 import { labelHookRemoval, lockHolder, UNINSTALL_USAGE, uninstallCommand, UninstallLockBusy, type UninstallDeps } from './command.js'
-import { checkRemovable, listEntries, RemovalRefused, removeNow } from './removal.js'
+import { checkRemovable, listEntries, RemovalRefused, removeNow, type RemovalPlan } from './removal.js'
 
 /** A write whose text matches reaches the disk half way, then the disk is full. */
 const tear = vi.hoisted(() => ({ text: undefined as RegExp | undefined }))
@@ -56,6 +56,7 @@ function fake(overrides: Partial<UninstallDeps> = {}) {
     checkRemovable: () => {},
     removeNow: (plan) => { calls.push(`files ${plan.remove.map((t) => t.path.replace('/Users/u/.harness/', '')).join(',')}${plan.removeRoot ? ' +root' : ''}`); return [] },
     scheduleFinalRemoval: (plan) => { calls.push(`final ${plan.remove.length}${plan.removeRoot ? ' +root' : ''}`); return { ok: true, script: 'C:\\T\\h.cmd', log: 'C:\\T\\h.log' } },
+    removeInline: () => [],
     afterword: () => { calls.push('afterword') },
     out: (line) => { out.push(line) },
     err: (line) => { err.push(line) },
@@ -738,6 +739,96 @@ describe('harness uninstall on Linux\'s two roots', () => {
         expect(t.out, `${name}, --keep-data ${keepData}`).toEqual(lines(keepData))
         expect(t.err, name).toEqual([])
       }
+    }
+  })
+})
+
+// The last step reports to no one: what Windows still lists while this command runs is what a person can be told.
+describe('harness uninstall on Windows, what it left', () => {
+  const at = (name: string) => `C:\\Users\\u\\.harness\\cli\\data\\${name}`
+  const rest = '· the rest of ~\\.harness goes once this command has exited (anything left is listed in C:\\T\\h.log)'
+  const except = '✗ Harness is uninstalled, except:'
+
+  it('on Windows, names a file Windows is still deleting, and exits 1', async () => {
+    const t = fake({ ...win, removeInline: () => [{ path: at('hook-token'), code: null }] })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    expect(t.out).toContain(rest)
+    expect(t.out.some((line) => line.startsWith('✓ ~\\.harness goes') || line.startsWith('Harness is uninstalled'))).toBe(false)
+    expect(t.err).toEqual([except, '  · Windows is still deleting ~\\.harness\\cli\\data\\hook-token: restart this computer before you install Harness again'])
+    // The marker stays the last step's.
+    expect(t.marks).toEqual(['mark first'])
+  })
+
+  it('on Windows, names a file it could not remove with its code, and exits 1', async () => {
+    const t = fake({ ...win, removeInline: () => [{ path: at('hook-token'), code: 'EPERM' }, { path: at('computer-id'), code: 'EBUSY' }] })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    expect(t.out).toContain(rest)
+    expect(t.err).toEqual([
+      except,
+      '  · could not remove ~\\.harness\\cli\\data\\hook-token (EPERM), ~\\.harness\\cli\\data\\computer-id (EBUSY): the last step tries again once this command has exited. If it is still there afterwards, restart this computer',
+    ])
+  })
+
+  it('says one problem for each kind, names three and counts the rest', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e']
+    const t = fake({ ...win, removeInline: () => [...names.map((name) => ({ path: at(name), code: null })), ...names.slice(0, 4).map((name) => ({ path: at(`h${name}`), code: 'EBUSY' }))] })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    expect(t.err).toEqual([
+      except,
+      '  · Windows is still deleting ~\\.harness\\cli\\data\\a, ~\\.harness\\cli\\data\\b, ~\\.harness\\cli\\data\\c and 2 more: restart this computer before you install Harness again',
+      '  · could not remove ~\\.harness\\cli\\data\\ha (EBUSY), ~\\.harness\\cli\\data\\hb (EBUSY), ~\\.harness\\cli\\data\\hc (EBUSY) and 1 more: the last step tries again once this command has exited. If it is still there afterwards, restart this computer',
+    ])
+  })
+
+  it('removes nothing inline when the last step did not start', async () => {
+    const inline: RemovalPlan[] = []
+    const removeInline = (plan: RemovalPlan) => { inline.push(plan); return [] }
+    const refused = fake({ ...win, removeInline, scheduleFinalRemoval: () => ({ ok: false, reason: 'Windows did not start it.', manual: 'Delete it.', detail: 'WMI' }) })
+    expect(await uninstallCommand(['--yes'], refused.deps)).toBe(1)
+    expect(refused.err).toEqual(['✗ Harness is only partly uninstalled:', '  · Windows did not start it. (WMI) Delete it.'])
+    const started = fake({ ...win, removeInline })
+    started.deps.scheduleFinalRemoval = () => { expect(inline).toEqual([]); return { ok: true, script: 'C:\\T\\h.cmd', log: 'C:\\T\\h.log' } }
+    expect(await uninstallCommand(['--yes'], started.deps)).toBe(0)
+    expect(inline).toHaveLength(1)
+  })
+
+  it('calls it after the last step is scheduled', async () => {
+    const t = fake({ ...win })
+    t.deps.removeInline = () => { t.calls.push('inline'); return [] }
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(0)
+    expect(t.calls.slice(-3)).toEqual(['final 2 +root', 'inline', 'afterword'])
+    expect(t.out).toContain('✓ ~\\.harness goes once this command has exited (anything left is listed in C:\\T\\h.log)')
+  })
+
+  it('macOS and Linux never call it', async () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const t = fake({ platform, removeInline: () => { throw new Error('called') } })
+      expect(await uninstallCommand(['--yes'], t.deps)).toBe(0)
+      expect(t.err).toEqual([])
+    }
+  })
+
+  it('--keep-data reports its own plan\'s', async () => {
+    const plans: RemovalPlan[] = []
+    const t = fake({ ...win, removeInline: (plan) => { plans.push(plan); return [{ path: 'C:\\Users\\u\\.harness\\pty', code: 'EBUSY' }] } })
+    t.deps.listEntries = (dir) => (dir === 'C:\\Users\\u\\.harness' ? ['auth', 'bin', 'pty'].map((name) => ({ name, dir: true })) : [])
+    t.deps.scheduleFinalRemoval = (plan) => { plans.push(plan); return { ok: true, script: 'C:\\T\\h.cmd', log: 'C:\\T\\h.log' } }
+    expect(await uninstallCommand(['--yes', '--keep-data'], t.deps)).toBe(1)
+    const [final, inline] = plans
+    expect(inline).toBe(final)
+    expect(inline.removeRoot).toBe(false)
+    expect(inline.remove.map((target) => target.path)).not.toContain('C:\\Users\\u\\.harness\\auth')
+    // The data stays: not "the rest of ~\.harness".
+    expect(t.out).toContain('· the rest of the program in ~\\.harness goes once this command has exited (anything left is listed in C:\\T\\h.log)')
+    expect(t.err).toEqual([except, '  · could not remove ~\\.harness\\pty (EBUSY): the last step tries again once this command has exited. If it is still there afterwards, restart this computer'])
+  })
+
+  it('a pass that failed is a problem, and not a claim that nothing was or will be deleted', async () => {
+    for (const error of [new RemovalRefused('Harness will not remove "C:\\Users\\u\\.harness": it is a link to another folder.'), new Error('boom')]) {
+      const t = fake({ ...win, removeInline: () => { throw error } })
+      expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+      expect(t.err).toEqual([except, `  · Harness could not check what it left in ~\\.harness (${error.message.replace(/\.$/, '')}): once this command has exited, look in ~\\.harness and in C:\\T\\h.log`])
+      expect(t.out.some((line) => line.includes('goes once') || line.startsWith('Harness is uninstalled'))).toBe(false)
     }
   })
 })
