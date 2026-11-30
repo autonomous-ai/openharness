@@ -486,7 +486,7 @@ the filter, so it cannot be left out; it selects `cli-core` (Verification 2), wh
   client keeps `nest: 'tmux'`. A tap's own fresh read of a clientless pane lands nothing by design (`observed.ts` 789-803), so
   an agent leaves its terminal app's page at its next turn's or session's hook, not at the close itself.
 - **The public eval**: no scenario or grader encodes a page turn at a tap. I7, I13 and I15 tap on tmux's or herdr's page and
-  grade the open alone; none picks Orca, none has Zellij. A public scenario for a Pro is not cheap (the loopback dial and the
+  grade the open alone; none has Zellij, and none picks Orca on a Pro (the driver picks O19's page on a round dial). A public scenario for a Pro is not cheap (the loopback dial and the
   grader's face are the round dial's carousel), so task 4 covers it.
 
 ## Verification
