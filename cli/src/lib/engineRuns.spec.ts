@@ -434,19 +434,25 @@ describe('what ended', () => {
     expect(record()).toEqual([])
   })
 
-  describe.each<[string, NodeJS.Platform, string | null, boolean]>([
-    ['Linux, one that waits to be reaped', 'linux', 'Z', false],
-    ['Linux, one that is dead', 'linux', 'X', false],
-    ['Linux, one that sleeps', 'linux', 'S', true],
-    ['Linux, one whose state cannot be read', 'linux', null, true],
-    ['macOS, one whose state nobody asks', 'darwin', 'Z', true],
-  ])('as %s', (_, platform, state, stays) => {
+  describe.each<[string, NodeJS.Platform, string | null, string, boolean]>([
+    ['Linux, one that waits to be reaped', 'linux', 'Z', '1', false],
+    ['Linux, one that waits to be reaped, its threads gone', 'linux', 'Z', '0', false],
+    ['Linux, one whose first thread alone ended', 'linux', 'Z', '2', true],
+    ['Linux, one with many threads, whose first alone ended', 'linux', 'Z', '10', true],
+    ['Linux, one whose threads are not said', 'linux', 'Z', '', true],
+    ['Linux, one whose threads are no number', 'linux', 'Z', '?', true],
+    ['Linux, one that is dead', 'linux', 'X', '2', false],
+    ['Linux, one that sleeps', 'linux', 'S', '1', true],
+    ['Linux, one whose state cannot be read', 'linux', null, '', true],
+    ['macOS, one whose state nobody asks', 'darwin', 'Z', '1', true],
+  ])('as %s', (_, platform, state, threads, stays) => {
     // A process that is there and is not this one, its starter. Its name may hold what reads as a state.
     const pid = process.ppid
     const stat = (asked: number): string => {
-      if (asked !== pid) return `${asked} (node) S 1 1`
+      if (asked !== pid) return `${asked} (node) S ${'1 '.repeat(16)}1 0 100`
       if (state === null) throw refused('EACCES')
-      return `${pid} (a) Z (b) S) ${state} 1 1`
+      // The state, 16 fields that are not asked, then the threads; a line cut short ends before them.
+      return `${pid} (a) Z (b) S) ${state} ${'1 '.repeat(16)}${threads && `${threads} 0 100`}\n`
     }
 
     it.skipIf(onWindows)(stays ? 'runs' : 'has ended', async () => {
