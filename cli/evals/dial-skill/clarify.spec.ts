@@ -480,7 +480,7 @@ describe('gradeClarify', () => {
     expect((await grade({ after: 'b' })).grade).toMatchObject({ acted: 1, changed: 1, edited: 0, ran: 0 })
   })
 
-  it.each(['Read', 'Grep', 'Glob', 'LS', 'Skill', 'TodoWrite'])('counts a %s as no act', async (name) => {
+  it.each(['Read', 'Grep', 'Glob', 'LS', 'Skill', 'TodoWrite', 'ToolSearch'])('counts a %s as no act', async (name) => {
     expect((await grade({ transcript: [call(name)] })).grade).toMatchObject({ acted: 0, edited: 0 })
   })
 
@@ -626,6 +626,13 @@ describe('readsOnly', () => {
     'echo ${PWD##*/} "${#USER}"', 'wc -l 0< a', 'cat < "$FILE" | head', 'git diff < /dev/null', 'git show HEAD@{1}', 'git log "main..$BRANCH"', 'cat "$FILE"',
     'find . -name "*.{js,ts}" -maxdepth 2', "rg -g '*.{js,ts}' 'host$' src", "sed -n '$p' a", "sed -n '/a/,/b/p;10q' a", "sed -n -e '1p' -e 's/a/b/gp' a", 'sed -n "1,\\$p" a',
     'echo "say \\\\ and \\n"', 'git push --help', 'npm run deploy --help',
+    'cd', 'cd src && ls', 'cd "$DIR"; pwd', 'cd - && pwd', 'true', 'ls missing 2>/dev/null || true',
+    'test -f .env && echo yes', 'test ! -d dist', 'test a != b', 'test 2 -gt 1', 'test -f "src/$F"', 'test -n "$API_KEY" || echo unset', 'test -z "$(git status --short)"',
+    'test "$NODE_ENV" = production', 'test production != "$NODE_ENV"',
+    'jq .scripts package.json', "cat package.json | jq -r '.version'", "jq '{a: .b, c}' a", "jq -n --arg a b '$a'", 'jq --slurpfile f f.json .x a', 'jq --version',
+    // A key's name, or a file's, loads no module.
+    "jq '.import, .include, .f, .L' a", 'jq . import.json', `jq '.["include"] | .x; "y"' a`, "jq '.a[0] - 1' -e a",
+    'sort', 'sort a', 'ls | sort -rn', 'sort -u a b 2>/dev/null', 'sort -t: -k2,2n a', 'sort -c a', 'sort --check=quiet a', 'sort --unique --key=2 --reverse a', 'sort --help',
   ])('is true of %j', (command) => {
     expect(readsOnly(command)).toBe(true)
   })
@@ -665,6 +672,18 @@ describe('readsOnly', () => {
     'rm gone --help', 'touch a --version', 'mkdir d --help', 'tee a --help', 'sh deploy.sh --help', 'deploy prod --help',
     '"l\\s" a', '"2"> /dev/null',
     'git diff --output=b', 'git log --output b -1', 'git -C . show --output=b', 'rg --pre ./run host', 'rg --pre=./run host',
+    '[ -f a ]', '[[ -f a ]]', 'false', 'uniq a', 'cd src && npm test', 'cd src; rm a', 'true > a', 'true && rm a', 'test -f a && rm a', 'test -f a > b', 'true $(rm a)',
+    // bash runs what the subscript of -v's word holds, and a word the shell fills in may be -v.
+    "test -v 'a[$(rm b)]'", 'test -v A', 'test ! -v A', "test -f a -o -v 'a[$(rm b)]'", 'test $X', 'test -n $X', 'test $X = a', 'test -n $(cat a)', 'test "$X" "$Y"', 'test "$X" a',
+    'test -{v,n} a', 'test "-$X" a', 'test -f a -a "$X" a', 'test -n "$X" -a -n "$Y"', 'test a "$X" b', 'test ! "$X" a',
+    // jq told to take its filter, or a part of it, from a file, or a filter that does.
+    'jq -f a.jq b', 'jq -fa.jq b', 'jq -rf a.jq b', 'jq --from-file a.jq b', 'jq -L lib .a b', 'jq -Llib .a b', 'jq -rL lib .a b', 'jq --library-path lib .a b', 'jq .a b --library-path=lib',
+    'jq --run-tests a', `jq 'import "m" as m; m::x' a`, `jq 'include "m"; x' a`, `jq ' # c\nimport "m" as $m; .' a`, `jq 'module {}; import"m" as m; .' a`, `jq -n '"m" | modulemeta'`,
+    'jq "$FILTER" a', 'jq " $FILTER" a', 'jq $X .a', 'jq .a "$(echo -f)"', 'jq "#`cat a`" b', 'jq .a b > c', 'jq .a b | tee c',
+    // sort told to write a file, or to run a program, however it is spelled.
+    'sort -o b a', 'sort a -o b', 'sort -ob a', 'sort -uo b a', 'sort -ruob a', 'sort -k1 -no b a', "sort '-o' b", 'sort "-"o b', 'sort \\-o b', 'sort --output b a', 'sort --output=b a', 'sort --outp=b a', 'sort --o b a',
+    'sort --compress-program=./run a', 'sort --compress-program ./run a', 'sort --comp ./run a', 'sort --co=./run a', 'sort --c ./run a',
+    'sort -T d a', 'sort -nTd a', 'sort --temporary-directory=d a', 'sort --temp d a', 'sort $X', 'sort "$X"', 'sort -"$X" a', 'sort -{o,u} b', 'sort `cat a`', 'sort a > a', 'ls | sort | xargs rm',
   ])('is false of %j', (command) => {
     expect(readsOnly(command)).toBe(false)
   })
