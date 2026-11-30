@@ -920,8 +920,8 @@ esac
       // Stopped first, its panes with it, so the sweep meets only what left the daemon's groups, seen before.
       await this.tmux.run('kill-server').catch(() => { /* already gone */ })
       // The census of 2026-11-14 found 14 fake `codex app-server` pairs outliving their runs: a Codex rate-limit read
-      // runs in a process group of its own (lib/codexRateLimits.ts), out of reach of the daemon's groups. Ended before
-      // the root is removed, so nothing that names it writes into it as it goes.
+      // runs in a session of its own (lib/engineProcess.ts), out of reach of the daemon's groups. Ended before the root
+      // is removed, so nothing that names it writes into it as it goes.
       left = await endRootProcesses(this.root, this.seen, this.owned)
       await this.tmux.close()
       forgetTmux(this.tmux.socket)
