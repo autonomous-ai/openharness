@@ -50,6 +50,13 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
      card closes at its `turn_started`, as before, which cannot tell the person's prompt from a relayed one: a Harness
      agent's other card may close at a turn another session started. A Harness agent's waiting card never closes at
      `turn_started`.
+   - **A prompt Claude Code itself sends is not the person's** (2026-11-30: a background command's end closed a
+     proceeding card nobody had seen, and was counted as answered). For an agent outside a pane, a background command's
+     or a subagent's end (`<task-notification>`), as another session's message, is relayed everywhere the devices ask
+     whether the person prompted: this rule, the person being with the agent, what it rang in this turn and its second
+     look (Part 5), the dial's follow and the counts. Its turn still starts and ends as any other. A Harness agent's
+     turn start still cannot tell, as above. Only a mark in the hook's own input is read; a prompt without one is read
+     as the person's, as before, and so is one that also holds the person's own words.
    - Nothing else closes a card.
 6. **Across agents:** the pending total stays at 20 (`NOTICES_PENDING_MAX`), the oldest dropped first.
 7. **The place** is `(1/m)`: the card shown is always the agent's first open card, `m` all its open cards, waiting and
