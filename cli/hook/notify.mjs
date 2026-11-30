@@ -788,10 +788,17 @@ function observedEvent(engine, event, input) {
 /** How Claude Code types in a message another session sent; the start is all that is read of the prompt. */
 const CROSS_SESSION = /^\s*<cross-session-message /
 
-/** A prompt another session sent, not one the person typed: the devices do not move the dial for it. Codex, Grok and
- *  Devin name their prompt event as Claude Code does, but only Claude Code types another session's message in so. */
+/** How Claude Code opens the prompt it submits itself when a background command or a subagent ends (2.1.332); it closes
+ *  with TASK_END. 2026-11-30: 108 of 110 such prompts counted as the person's. */
+const TASK_START = /^\s*<task-notification>\r?\n<task-id>/
+const TASK_END = '</task-notification>'
+
+/** A prompt another session sent, or one Claude Code submitted itself, not one the person typed: the devices do not move
+ *  the dial for it. Words after a task's end are the person's. Codex, Grok and Devin name their prompt event as Claude
+ *  Code does, but only Claude Code types these in so. The end is compared, not matched: a subagent's result may be long. */
 function relayedPrompt(engine, event, input) {
-  return engine === 'claude' && event === 'UserPromptSubmit' && typeof input.prompt === 'string' && CROSS_SESSION.test(input.prompt)
+  if (engine !== 'claude' || event !== 'UserPromptSubmit' || typeof input.prompt !== 'string') return false
+  return CROSS_SESSION.test(input.prompt) || (TASK_START.test(input.prompt) && input.prompt.trimEnd().endsWith(TASK_END))
 }
 
 /** The shells an engine runs its hook through: `/bin/sh -c` is dash on Debian and Ubuntu, bash on Fedora and Arch,
