@@ -893,6 +893,111 @@ describe('bounds', () => {
   })
 })
 
+// Codex's commands can refresh the login's token as they run, so none is ended (devices/runToEnd.ts): one past its time
+// goes on by itself, and may still be writing its home's files.
+describe('a command still running past its time', () => {
+  const STILL_RUNNING: Answer = { code: null, timedOut: true, stillRunning: true }
+  const still = (command: string, next: string, what: string, where = ''): string => `\`${command}\` is still running${where}: let it end, then run ${next} if ${what}`
+  const PLUGIN_THERE = 'the Harness Device plugin is still there'
+  const MARKETPLACE_THERE = "Harness's plugin marketplace is still there"
+  const CLAUDE_NEXT = `\`${CLAUDE_COMMAND}\` from your home folder`
+  const CLAUDE_MARKETPLACE_NEXT = '`claude plugin marketplace remove openharness` from your home folder'
+
+  it.each<[string, string, string[], string | ((path: string) => string)]>([
+    ['~/.claude', LIST, [], still(`claude ${LIST}`, CLAUDE_NEXT, PLUGIN_THERE)],
+    ['~/.claude', UNINSTALL, [], still(`claude ${UNINSTALL}`, CLAUDE_NEXT, PLUGIN_THERE)],
+    ['~/.claude', MARKETPLACES, [CLAUDE_OUT], still(`claude ${MARKETPLACES}`, CLAUDE_MARKETPLACE_NEXT, MARKETPLACE_THERE)],
+    ['~/.claude', MARKETPLACE_REMOVE, [CLAUDE_OUT], still(`claude ${MARKETPLACE_REMOVE}`, CLAUDE_MARKETPLACE_NEXT, MARKETPLACE_THERE)],
+    ['~/work', UNINSTALL, [], (path) => still(`claude ${UNINSTALL}`, `\`CLAUDE_CONFIG_DIR='${path}' ${CLAUDE_COMMAND}\` from ~/work`, PLUGIN_THERE, ' in ~/work')],
+    ['~/.codex', '--version', [], still('codex --version', `\`${CODEX_COMMAND}\``, PLUGIN_THERE)],
+    ['~/.codex', REMOVE, [], still(`codex ${REMOVE}`, `\`${CODEX_COMMAND}\``, PLUGIN_THERE)],
+    ['~/.codex', MARKETPLACE_REMOVE, [CODEX_OUT, CODEX_TRUST_OUT], still(`codex ${MARKETPLACE_REMOVE}`, '`codex plugin marketplace remove openharness`', MARKETPLACE_THERE)],
+    ['~/named', REMOVE, [], (path) => still(`codex ${REMOVE}`, `\`CODEX_HOME='${path}' ${CODEX_COMMAND}\``, PLUGIN_THERE, ' in ~/named')],
+  ])('in %s, `%s`: named, nothing more is done there, its records stay, and the other homes are done', async (name, command, done, problem) => {
+    const r = rig()
+    const [claude, work] = [r.claude(r.claudeHome), r.claude(r.at('work'))]
+    const [codex, named] = [r.codexHome, r.at('named')].map((home) => r.codex(home, table(PLUGIN) + TRUST + r.harnessToml()))
+    const skills = { claude: [claude, work].map((home) => r.skill(home)), codex: [codex, named].map((home) => r.skill(home)) }
+    r.setup({ plugin: VERSION, pluginHomes: [work], codexPlugin: { [codex]: VERSION, [named]: VERSION }, homes: skills })
+    for (const engine of ['claude', 'codex'] as const) writeRemoved(r.dataDir, engine, false, skills[engine])
+    writePluginHomes(r.dataDir, [work])
+    const out: Record<string, string[]> = {
+      '~/.claude': [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT],
+      '~/work': [`${CLAUDE_OUT} in ~/work`, `${CLAUDE_MARKETPLACE_OUT} in ~/work`],
+      '~/.codex': [CODEX_OUT, CODEX_TRUST_OUT, CODEX_MARKETPLACE_OUT],
+      '~/named': [`${CODEX_OUT} in ~/named`, CODEX_TRUST_OUT.replace('~/.codex', '~/named'), `${CODEX_MARKETPLACE_OUT} in ~/named`],
+    }
+    const path = r.at(name.slice(2))
+    const engine = path === claude || path === work ? 'claude' : 'codex'
+    const files = (): Array<string | null> => ['settings.json', 'config.toml', join('plugins', 'installed.json')].map((file) => textOf(join(path, file)))
+    let left: Array<string | null> = []
+    r.state.on = (call) => { if (call === `${engine} ${name}: ${command}`) left = files() }
+    r.answers.set(`${engine} ${name}: ${command}`, STILL_RUNNING)
+
+    const removal = await r.run(true)
+
+    expect(removal.problems).toEqual([typeof problem === 'string' ? problem : problem(path)])
+    delete out[name]
+    expect(removal.done.sort()).toEqual([...done, ...Object.entries(out).flatMap(([home, lines]) => [...lines, `removed the dial skill from ${home}/skills`])].sort())
+    expect(r.calls.filter((call) => call.startsWith(`${engine} ${name}: `)).at(-1)).toBe(`${engine} ${name}: ${command}`)
+    expect(files()).toEqual(left)
+    expect(textOf(join(path, 'skills', 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
+    expect(removal.notes).toEqual([`left ${name}/skills/dial/SKILL.md, as \`${engine} ${command}\` is still running: delete it if you do not want it`])
+    const only = (paths: string[]): string[] => paths.filter((each) => each === path || each === join(path, 'skills'))
+    const written = { claude: only(skills.claude), codex: only(skills.codex) }
+    expect(readSetup(r.dataDir)).toEqual({
+      dial: true, homes: written, pluginHomes: only([work]), ...(path === claude ? { plugin: VERSION } : {}),
+      ...(engine === 'codex' ? { codexPlugin: { [path]: VERSION } } : {}),
+    })
+    expect(readWritten(r.dataDir)).toEqual(written)
+    expect(readPluginHomes(r.dataDir)).toEqual({ homes: only([work]) })
+  })
+
+  it('in a home no record names, which asks whose the plugin is: named, and nothing more is done', async () => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    r.answers.set(`claude ~/.claude: ${MARKETPLACES}`, STILL_RUNNING)
+    expect(await r.run()).toEqual({ ...NOTHING, problems: [still(`claude ${MARKETPLACES}`, CLAUDE_NEXT, PLUGIN_THERE)] })
+    expect(r.calls).toEqual([`claude ~/.claude: ${MARKETPLACES}`])
+  })
+
+  it('in an Orca account: named with what turns it off, and the default home is done, the skill both read with it', async () => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    const orca = r.orca('orca')
+    symlinkSync(r.skill(r.claudeHome), join(orca, 'skills'), 'junction')
+    r.setup({ plugin: VERSION, pluginHomes: [orca] })
+    r.answers.set(`claude ~/orca: ${DISABLE}`, STILL_RUNNING)
+    expect(await r.run()).toEqual({
+      ...NOTHING, done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT, 'removed the dial skill from ~/.claude/skills'],
+      problems: [still(`claude ${DISABLE}`, `\`CLAUDE_CONFIG_DIR='${orca}' claude plugin disable ${PLUGIN}\` from ~/orca`, 'the Harness Device plugin is still on', ' in ~/orca')],
+    })
+    expect(readSetup(r.dataDir).pluginHomes).toEqual([orca])
+  })
+
+  it.each([
+    ['the plugin gone already', ''],
+    ['the plugin there', table(PLUGIN)],
+  ])('removing Codex\'s marketplace, %s: the trust records had gone before it, and config.toml is not written again', async (_, plugin) => {
+    const r = rig()
+    r.codex(r.codexHome, plugin + TRUST + r.harnessToml())
+    r.setup({ codexPlugin: { [r.codexHome]: VERSION } })
+    r.answers.set(`codex ~/.codex: ${MARKETPLACE_REMOVE}`, STILL_RUNNING)
+    expect((await r.run()).problems).toEqual([still(`codex ${MARKETPLACE_REMOVE}`, '`codex plugin marketplace remove openharness`', MARKETPLACE_THERE)])
+    expect(r.config(r.codexHome)).toBe(r.harnessToml())
+  })
+
+  // A `--version` no answer came to is not the desktop app's.
+  it('on Windows, as it is asked whether it is the desktop app: named, and not said to be missing', async () => {
+    const r = rig({ platform: 'win32' })
+    r.claude(r.claudeHome)
+    r.setup({ plugin: VERSION })
+    r.answers.set(`claude ~/.claude: ${LIST}`, { code: 0, stdout: '[]' })
+    r.state.on = (call) => { if (call.endsWith(LIST)) r.answers.set('claude ~/.claude: --version', STILL_RUNNING) }
+    expect(await r.run()).toEqual({ ...NOTHING, problems: [still('claude --version', `\`claude plugin disable ${PLUGIN}\` from your home folder`, PLUGIN_THERE)] })
+  })
+})
+
 describe('the records', () => {
   /** Everything set up and on: the default homes, an Orca account, a moved Claude Code home and another Codex home, with
    *  the skill in each record. */
