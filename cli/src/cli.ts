@@ -35,7 +35,7 @@ import { GRID_MINT_TIMEOUT_MS, requestJson, postJson, controlPlaneAuth } from '.
 import { LEGACY_LOG_FILE, MACHINE_NAME_FILE, tildify, computerId, thisDeviceLabel, DAEMON_LOG_FILE, HARNESSD_STATUS_FILE, daemonPort, failForegroundStart, isAlive, readPid } from './lib/daemonState.js'
 import { onError } from './lib/commandFailure.js'
 import { ComputerIdUnreadable } from './lib/computerIdentity.js'
-import { START_READ_MS, daemonCame, notWorkingLines } from './lib/startReport.js'
+import { START_READ_MS, daemonCame, notWorkingLines, startExitCode } from './lib/startReport.js'
 import { daemonUnreachableText, sandboxed, startRefusalText } from './lib/unreachable.js'
 import { BIND_WAIT_MS, connectFailure, daemonSpawnOptions, defaultLaunchDeps, waitForBind } from './lib/daemonLaunch.js'
 import { ensureUtf8Locale } from './lib/childLocale.js'
@@ -1126,7 +1126,7 @@ async function exitIfNotWorking(pid: number, waitMs: number): Promise<void> {
   const came = await daemonCame(pid, waitMs)
   if (came.works) return
   for (const line of notWorkingLines(came.reason, { platform: process.platform, log: LOG_FILE, tildify })) console.error(line)
-  process.exit(startIsTheCommand ? 1 : 0)
+  process.exit(startIsTheCommand ? startExitCode(came, process.stdout.isTTY === true) : 0)
 }
 
 /**

@@ -53,6 +53,15 @@ export async function daemonCame(pid: number, waitMs: number, deps: DaemonCameDe
   }
 }
 
+/**
+ * `harness start`'s exit code once a daemon is up. 1 over one that cannot work, only where a person reads it: the
+ * released Desktop (v1.4.54) and Harness Device run `harness start` with its output captured and take any exit but 0
+ * for no daemon. Desktop's ensureRunning then answers the "down" it read before the start, and supervises nothing.
+ */
+export function startExitCode(came: DaemonCame, terminal: boolean): 0 | 1 {
+  return terminal && !came.works ? 1 : 0
+}
+
 /** Windows answers these codes for a file another process holds or is still deleting, which a restart ends. Never for a
  *  port that cannot be bound (`listen EACCES`). The daemon token's error names no code (./windows/pipeAuth.ts). */
 const heldByWindows = (reason: string, platform: NodeJS.Platform): boolean =>
