@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -418,6 +418,20 @@ console.log('shown')`)
     const run = await runAgent('oracle', s, st, config(''))
 
     expect((await gradeRun(s, run, readRings(st), judge)).grade).toMatchObject({ score: 4, line_ok: 1, ask_ok: 1 })
+  })
+})
+
+describe('spawnGroup', () => {
+  // Claude's sandbox writes in the folder it starts in: a link there would move a turn 2, and the sandbox, elsewhere.
+  it("starts nothing when a link stands in the repo's place", async () => {
+    const st = staged()
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    rmSync(st.repo, { recursive: true })
+    symlinkSync(outside, st.repo)
+
+    await expect(spawnGroup('/usr/bin/touch', ['ran'], st, 0)).rejects.toThrow("the run's repo is not a plain folder")
+    expect(readdirSync(outside)).toEqual([])
   })
 })
 
