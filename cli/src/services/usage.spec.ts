@@ -181,6 +181,16 @@ describe('the usage service', () => {
     expect(codex).toHaveBeenCalledTimes(2)
   })
 
+  it('usage_read: the clock set back keeps no Codex answer longer', async () => {
+    let now = NOW
+    const codex = vi.fn(async () => CODEX)
+    const { requests } = usage({ codex, now: () => now })
+    await codexSaid(requests)
+    now += 30 * MINUTE - HOUR
+    await codexSaid(requests)
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
   it.each<[string, CodexRateLimits]>([
     ['late', lateRead().read],
     ['busy', { ok: false, reason: 'busy', since: NOW - MINUTE }],

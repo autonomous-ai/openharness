@@ -112,7 +112,7 @@ beforeEach(async () => {
   // Which readers run is the module's own state, so each case has a module of its own.
   vi.resetModules()
   ;({ readCodexRateLimits } = await import('./codexRateLimits.js'))
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: T0 })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: T0 })
   log = []
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { log.push(String(line)) })
 })
@@ -436,6 +436,16 @@ describe('how many readers there are', () => {
     expect(second.starts).toHaveLength(1)
   })
 
+  it('an answer is as old as it is, the clock set back', async () => {
+    const first = fakeStart(answering()), second = fakeStart(answering())
+    await read(first)
+    await first.end()
+    vi.setSystemTime(Date.now() - HOUR)
+    await advance(30 * MINUTE)
+    await read(second)
+    expect(second.starts).toHaveLength(1)
+  })
+
   it('a home may start one more while one lingers, never a third', async () => {
     const [first, second, third, fourth] = [fakeStart(answering()), fakeStart(answering()), fakeStart(answering()), fakeStart(answering())]
     await read(first)
@@ -497,7 +507,7 @@ describe('how many readers there are', () => {
 })
 
 /** Taken before the clock is faked: a real process is waited for in real time, where vi.waitFor would move the faked one. */
-const realTimeout = setTimeout
+const realTimeout = setTimeout, realNow = performance.now.bind(performance)
 
 /** A real app-server that notes what it is given and ends by itself after 60 s. [answers]: it answers, writes 1 MiB on, waiting
  *  while its pipe is full, and ends at the end of its input. Else it does none of it. */
@@ -531,8 +541,8 @@ describe.skipIf(process.platform === 'win32')('on real processes', () => {
     try { return readFileSync(join(dir, name), 'utf8') } catch { return null }
   }
   const soon = async (check: () => void): Promise<void> => {
-    for (const until = performance.now() + 20_000; ;) {
-      try { return check() } catch (error) { if (performance.now() > until) throw error }
+    for (const until = realNow() + 20_000; ;) {
+      try { return check() } catch (error) { if (realNow() > until) throw error }
       await new Promise((resolve) => { realTimeout(resolve, 20) })
     }
   }
