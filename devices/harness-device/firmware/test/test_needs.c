@@ -205,6 +205,64 @@ static void dead_time(void)
     ht_needs_open(&n, "a", false, 20100);
     assert(!ht_needs_dead(&n, 20200, 20250));
 }
+// The open row goes and the next stands in its place under the finger: that page came by itself, whoever opened the
+// screen, so it takes no touch at first either. Across the clock's wrap.
+static void page_by_itself(void)
+{
+    static const uint32_t gone[] = {30000, UINT32_MAX - 300, 0};
+    for (unsigned i = 0; i < sizeof gone / sizeof gone[0]; i++) for (int bell = 0; bell < 2; bell++) {
+        uint32_t at = gone[i];
+        start("Ab");
+        assert(ht_needs_open(&n, "a", !bell, at - 5000));
+        assert(!ht_needs_dead(&n, at - 10, at - 10));
+        frame("b", at);
+        assert(page_is("b"));
+        assert(ht_needs_dead(&n, at - 10, at + 100) && ht_needs_dead(&n, at - 10, at + 5000));   // begun on the page before
+        assert(ht_needs_dead(&n, at, at) && ht_needs_dead(&n, at + 699, at + 699));
+        assert(ht_needs_dead(&n, at + 699, at + 5000));
+        assert(!ht_needs_dead(&n, at + 700, at + 700) && !ht_needs_dead(&n, at + 700, at + 5000));
+        // From the last row to the one before it as well, and each time again.
+        start("Abc");
+        ht_needs_open(&n, "c", false, at - 5000);
+        frame("Ab", at);
+        assert(page_is("b") && ht_needs_dead(&n, at + 699, at + 699) && !ht_needs_dead(&n, at + 700, at + 700));
+        frame("A", at + 600);
+        assert(page_is("a") && ht_needs_dead(&n, at + 1299, at + 1299) && !ht_needs_dead(&n, at + 1300, at + 1300));
+        // The person asks for the screen again: nothing is left of it.
+        ht_needs_aside(&n);
+        ht_needs_open(&n, "a", false, at + 700);
+        assert(!ht_needs_dead(&n, at + 750, at + 750));
+    }
+    // A page the person turned to takes a touch at once.
+    start("abc");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_turn(&n, 1) && !ht_needs_dead(&n, 20001, 20001));
+    frame("ac", 21000);
+    assert(page_is("c") && ht_needs_dead(&n, 21001, 21001));
+    assert(ht_needs_turn(&n, -1) && !ht_needs_dead(&n, 21700, 21700));
+    // The page that stays is the one under the finger: what comes, goes or moves beside it stops no touch.
+    start("abc");
+    ht_needs_open(&n, "b", false, 20000);
+    frame("abcD", 21000);
+    frame("bcd", 22000);
+    frame("dbc", 23000);
+    frame("b", 24000);
+    assert(page_is("b") && !ht_needs_dead(&n, 23990, 24001) && !ht_needs_dead(&n, 24001, 24001));
+    // With the screen closed, or with none left, no page came. An opening that came by itself runs its own time out.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    ht_needs_aside(&n);
+    frame("b", 21000);
+    assert(!ht_needs_dead(&n, 21001, 21001));
+    start("a");
+    ht_needs_open(&n, "a", false, 20000);
+    frame("", 21000);
+    assert(!ht_needs_dead(&n, 21001, 21001));
+    start("Ab");
+    ht_needs_open(&n, "a", true, 20000);
+    frame("Abc", 20600);
+    assert(ht_needs_dead(&n, 20699, 20699) && !ht_needs_dead(&n, 20700, 20700));
+}
 static void order_and_pages(void)
 {
     // Two ahead: the oldest first, and the other once the screen has closed.
@@ -555,6 +613,7 @@ int main(void)
     states();
     guards();
     dead_time();
+    page_by_itself();
     order_and_pages();
     page_gone();
     sends();
