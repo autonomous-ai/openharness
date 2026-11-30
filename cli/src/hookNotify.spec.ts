@@ -3085,13 +3085,43 @@ describe('hook notify: a session outside a pane', () => {
     expect(requests[0].body).toMatchObject({ event: 'turn-start', relayed: true })
   })
 
+  // Claude Code submits these itself when a background command or a subagent ends, as 2.1.332 writes them.
+  const COMMAND_END = '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/b1.output</output-file>\n'
+    + '<status>completed</status>\n<summary>Background command "prompt-secret" completed (exit code 0)</summary>\n</task-notification>'
+  const SUBAGENT_END = '<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_2</tool-use-id>\n<output-file>/tmp/a1.output</output-file>\n'
+    + '<status>completed</status>\n<summary>Agent "prompt-secret" finished</summary>\n<note>prompt-secret</note>\n'
+    + '<result>prompt-secret</result>\n<usage>prompt-secret</usage>\n</task-notification>'
+
+  it.each([
+    ['a background command\'s end', COMMAND_END],
+    ['a subagent\'s end', SUBAGENT_END],
+    ['one with whitespace around it', `\n \t${COMMAND_END}\n \t`],
+    ['one with \\r\\n line breaks', COMMAND_END.replaceAll('\n', '\r\n')],
+    ['one with a 200 KB result', SUBAGENT_END.replace('<result>', `<result>${'</task-notification>\n<task-id>'.repeat(6_500)}`)],
+  ])('%s posts turn-start with relayed: true, and nothing of the prompt', async (_name, prompt) => {
+    const { port, requests } = await collect()
+    await runHook({ port, input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: '/w', prompt } })
+    await received(requests)
+    expect(requests).toHaveLength(1)
+    expect(requests[0].body).toMatchObject({ event: 'turn-start', relayed: true })
+    expect(JSON.stringify(requests[0].body)).not.toMatch(/task-|toolu|output|prompt-secret/)
+  })
+
   it.each([
     ['typed', { prompt: 'hi' }],
     ['quoting one', { prompt: 'see <cross-session-message from="a1">' }],
     ['another tag', { prompt: '<cross-session-messages>' }],
     ['an object', { prompt: { text: '<cross-session-message from="a1">' } }],
+    ['a background command\'s end and the person\'s words after it', { prompt: `${COMMAND_END}\nnow run the tests` }],
+    ['the person\'s words and a background command\'s end after them', { prompt: `look at this\n${COMMAND_END}` }],
+    ['a sentence that mentions its tag', { prompt: 'what does <task-notification> mean, with <task-id> in it?' }],
+    ['its tag never closed', { prompt: COMMAND_END.replace('</task-notification>', '') }],
+    ['another tag that starts as its does', { prompt: COMMAND_END.replace('<task-notification>', '<task-notifications>') }],
+    ['its tag around typed words', { prompt: '<task-notification>\nrun the tests\n</task-notification>' }],
+    ['its tag and an id on one line', { prompt: '<task-notification><task-id>b1</task-id>\n</task-notification>' }],
+    ['an object holding it', { prompt: { text: COMMAND_END } }],
     ['no prompt', {}],
-  ])('a %s prompt posts no relayed', async (_name, prompt) => {
+  ])('%s posts no relayed', async (_name, prompt) => {
     const { port, requests } = await collect()
     await runHook({ port, input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', ...prompt } })
     await received(requests)
@@ -3104,16 +3134,19 @@ describe('hook notify: a session outside a pane', () => {
     ['cursor', 'beforeSubmitPrompt', [], { hook_event_name: 'beforeSubmitPrompt', session_id: 'sess-1' }],
     ['copilot', 'userPromptSubmitted', ['--copilot-event', 'userPromptSubmitted'], { sessionId: 'sess-1' }],
     ['claude', 'Stop', [], { hook_event_name: 'Stop', session_id: 'sess-1' }],
-    // Their prompt event has Claude Code's name, but only Claude Code types another session's message in so.
+    // Their prompt event has Claude Code's name, but only Claude Code types another session's message, or a background
+    // command's end, in so.
     ['codex', 'UserPromptSubmit', [], { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1' }],
     ['grok', 'user_prompt_submit', [], { hookEventName: 'user_prompt_submit', sessionId: 'sess-1' }],
     ['devin', 'UserPromptSubmit', [], { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1' }],
   ] as const)('only Claude Code\'s UserPromptSubmit says it: %s %s posts no relayed', async (engine, _name, args, payload) => {
-    const { port, requests } = await collect()
-    await runHook({ port, engine, args: [...args], input: { ...payload, prompt: '<cross-session-message from="a1">x' } })
-    await received(requests)
-    expect(requests).toHaveLength(1)
-    expect(requests[0].body).not.toHaveProperty('relayed')
+    for (const prompt of ['<cross-session-message from="a1">x', COMMAND_END]) {
+      const { port, requests } = await collect()
+      await runHook({ port, engine, args: [...args], input: { ...payload, prompt } })
+      await received(requests)
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body).not.toHaveProperty('relayed')
+    }
   })
 
   it('a relayed body with every field at its bound keeps relayed and is under 4096 bytes', async () => {

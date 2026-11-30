@@ -7,8 +7,8 @@
  * - a waiting card stays until its agent closes it (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md):
  *   the person's next prompt, a message from another session and a Harness agent's message each start a turn and close
  *   nothing; `--list` shows the agent's card and `--done <id>` or `--done all` takes it off the dial;
- * - a plain or proceeding card stays through a message from another session and goes at the person's next prompt, and
- *   a Harness agent's at its next turn, which cannot tell the two apart;
+ * - a plain or proceeding card stays through a message from another session and through a background command's end, and
+ *   goes at the person's next prompt, and a Harness agent's at its next turn, which cannot tell the three apart;
  * - the turn that sent a notice ends silent, and its card stays;
  * - a Harness agent's notice is tied to the Harness agent, and a session nobody lists rings under its folder, and its
  *   card goes at a tap, which opens nothing;
@@ -231,6 +231,29 @@ describe('harness device notify', () => {
     engine.type('connected')
     await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id, 45_000, 'the card closed', prompted)
     expect(await notify(d, caller, cwd, ['--list'])).toMatchObject({ code: 0, out: '' })
+  })
+
+  it('a background command\'s end keeps a plain card, and the person\'s next prompt closes it', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const engine = await startOutside(d, 'fix-login')
+    await listed(dial, engine.id)
+    const caller = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }
+    expect(await notify(d, caller, join(d.projectsDir, 'fix-login'))).toMatchObject({ code: 0, out: SHOWN })
+    const question = await dial.next((m) => m.t === 'question' && m.agentId === engine.id, 45_000, 'the notice')
+
+    // Claude Code submits it itself, as 2.1.332 writes it: the turn it starts closes nothing. Pasted, so its line breaks
+    // stay in the prompt and do not enter it.
+    const ended = dial.messages.length
+    engine.type('\x1b[200~<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/b1.output</output-file>\n'
+      + '<status>completed</status>\n<summary>Background command "npm test" completed (exit code 0)</summary>\n</task-notification>\x1b[201~')
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === engine.id, 45_000, 'its turn started', ended)
+    await dial.next((m) => m.t === 'turn.done' && m.agentId === engine.id, 60_000, 'its turn over', ended)
+    await stays(dial, question, ended)
+
+    const prompted = dial.messages.length
+    engine.type('connected')
+    await dial.next((m) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id, 45_000, 'the card closed', prompted)
   })
 
   // One ring a turn (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md): the notice rang, so the turn's end only
