@@ -160,6 +160,12 @@ command ends while it lives.
 - A starter that dies between the start and the pid leaves a command the record does not hold.
 - An install left by `harness device ... enable`: after a `disable` that said its line, the plugin stays until the next
   `disable` or uninstall.
+- A disk full to its last block: the dial's own setting cannot be saved, which `codex enable` says first ("Could not save
+  the dial setting."). APFS full to its reserve can refuse even to empty a file: the room comes back when the command ends.
+- macOS: while a starter is stopped (Ctrl-Z) its ended command reads as running to other processes, until it goes on.
+- An older CLI after a rollback reads the version of a home that is "not set up" as an older one, and updates there.
+- A start that could not be read (the process table, `ps`) is not read again: with a reused pid, the engine stays busy until
+  that process ends or the computer restarts.
 - A second daemon on another data folder does not see this one's record, nor does an install made after an uninstall
   that left a command running.
 
@@ -167,7 +173,7 @@ command ends while it lives.
 
 The core is untouched. macOS, Linux and Windows. No new setting. Tests use fake engine programs in temporary homes;
 no real engine runs. Public text says what this title says. A cold path: a command's start is measured before and after
-on macOS and Windows: its time, and on Windows the memory of the extra Node, while a fake command runs.
+on macOS and Windows: its time, and on Windows the memory of the extra Node, while a fake command runs. macOS, 50 runs: median 5.1 to 12.9 ms, p95 7.3 to 16.4 ms.
 
 ## Tests that must fail first
 
