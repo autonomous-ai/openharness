@@ -68,6 +68,9 @@ time has passed; and when `harness logs export` ends the `harness device` comman
   later call, and each minute, only while one is left, in the process that left it while it lives and in the devices'
   process, which looks for one at each of its passes. A disk its output filled is freed first.
 
+A command runs in the engine's home it is pointed at, else in the home folder: never in the folder it was asked from, which
+it would hold open and whose project settings it could take.
+
 Everything goes through *run*: `claudeRunner` and Codex's use of it (devices' setup and updates, Orca's homes, `harness
 device claude|codex`, the uninstall), and the connectors' `codex plugin list|add|remove` and `claude mcp list`.
 `claudePlugin.ts`, `codexPlugin.ts`, `deviceClaude/`, the uninstall's dial step and `elsewhere.ts` start no process
@@ -115,7 +118,8 @@ command ends while it lives.
   written and removed as now; at worst a left add fails.
 - **Dial setup** (devices). Counted `failed · still running` or `failed · busy`, its hour waited. An install the setup
   left, still running when the person disables, is owed: taken out at a pass after it ends, as a failed undo is now. A
-  Codex home it was left in is recorded at once, as not set up, so a later `disable` or uninstall finds it.
+  Codex home it was left in, or where its undo failed, is recorded at once, as not set up, so a later `disable` or
+  uninstall finds it.
 - **The line.** Wherever a person is told, it names the command and for how long: "Codex has been working (plugin add) for
   3 minutes. Try again in a minute."; over 10 minutes: "Codex has been working (plugin add) for 3 hours. If it does not
   end, restart this computer." One line, the same for every caller.
