@@ -273,6 +273,26 @@ describe('run-eval.mjs arguments', () => {
   })
 })
 
+describe('run-eval.mjs --clarify', () => {
+  it.each([[['--clarify', '--follow-ups']], [['--follow-ups', '--clarify']]])('is refused beside --follow-ups: %j', (flags) => {
+    const out = runEval(['--variant', 'v1', '--agents', 'oracle', '--cases', 'api-key-missing', ...flags])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--clarify and --follow-ups are two modes: give one')
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'v1'))).toBe(false)
+  })
+
+  it('stops at the harness gate, as any pass does', () => {
+    const out = runEval(['--variant', 'v1', '--agents', 'oracle', '--cases', 'api-key-missing', '--clarify'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('no approved harness sha')
+    expect(callsMade()).toEqual([])
+    expect(jsonl('v1', 'results.jsonl')).toEqual([])
+  })
+})
+
 describe('run-eval.mjs pass', () => {
   it('runs only the split\'s scenarios with the stand-ins, and scores them', () => {
     writeState({ train_ids: ['api-key-missing.claude'], val_ids: ['board-unplugged.claude', 'add-version-flag.claude'] })
