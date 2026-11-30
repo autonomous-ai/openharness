@@ -505,9 +505,9 @@ describe('what cannot be locked', () => {
     mkdirSync(lock)
     await expect(withFileLock(lock, () => 'ran', { waitMs: 20_000 })).rejects.toMatchObject({ code: 'EISDIR' })
     rmSync(lock, { recursive: true })
-    for (const call of ['open', 'write'] as const) {
-      disk.before = (made) => { if (made === call) throw refused('ENOSPC') }
-      await expect(withFileLock(lock, () => 'ran', { waitMs: 20_000 })).rejects.toMatchObject({ code: 'ENOSPC' })
+    for (const [call, code] of [['open', 'ENOSPC'], ['write', 'ENOSPC'], ['open', 'EACCES']] as const) {
+      disk.before = (made) => { if (made === call) throw refused(code) }
+      await expect(withFileLock(lock, () => 'ran', { waitMs: 20_000 })).rejects.toMatchObject({ code })
       disk.before = null
       rmSync(lock, { force: true })
     }
@@ -575,7 +575,8 @@ describe('what cannot be locked', () => {
           if (call === 'remove') throw refused('EBUSY')
           if (filling(call, path)) throw refused('ENOSPC')
         }
-        await expect(withFileLock(lock, () => 'ran', { waitMs: 0 })).rejects.toThrow()
+        // What it says first is why it could not be made, not why that could not be taken back.
+        await expect(withFileLock(lock, () => 'ran', { waitMs: 0 })).rejects.toThrow(i === 0 ? /^ENOSPC$/ : /^/)
         disk.before = null
         age()
       }
@@ -607,6 +608,10 @@ describe('what cannot be locked', () => {
       expect(await withFileLock(lock, () => 'ran', { waitMs: 20_000, stepMs: 1 })).toBe('ran')
       refusals = Infinity
       await expect(withFileLock(lock, () => 'ran', { waitMs: 20, stepMs: 1 })).rejects.toMatchObject({ code: 'EPERM' })
+      pauses.none = []
+      disk.before = (call) => { if (call === 'open') throw refused('ENOSPC') }
+      await expect(withFileLock(lock, () => 'ran', { waitMs: 20_000 })).rejects.toMatchObject({ code: 'ENOSPC' })
+      expect(pauses.none).toEqual([])
     })
   })
 })

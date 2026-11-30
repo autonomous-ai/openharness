@@ -97,6 +97,8 @@ const cut = new Set<string>()
 /** What could not be written of an entry of this process's, or not yet. */
 const unsaved = new Map<string, Partial<Entry>>()
 
+/** The records that could not be read at the last read here, by path. */
+const unread = new Set<string>()
 /** Windows: this process's exact start, once the process table was read. */
 let ownStart = ''
 /** This boot's id, asked once: null where nothing says one. */
@@ -252,12 +254,14 @@ export function engineRuns(dataDir: string, log: (line: string) => void = () => 
   }
   const file = join(dataDir, 'engine-runs.json')
   const lock = join(dataDir, 'engine-runs.lock')
-  /** The last look could not read the record. */
-  let unread = false
 
   // A cache: a power cut that empties it ended every command in it too.
   function read(): unknown[] | null {
+    // A read that fails is tried again, and blocks this process meanwhile: once, and not at each read after.
+    if (unread.has(file)) tryRead(file)
+    unread.add(file)
     const all = requireState(file, jsonArray, 'cache')
+    unread.delete(file)
     return all && known(all)
   }
 
@@ -475,6 +479,7 @@ export function engineRuns(dataDir: string, log: (line: string) => void = () => 
             if (past(entry)) sayEnded(entry)
           })
         }
+        over.delete(id)
       } catch {
         over.add(id)
         owed = true
@@ -501,17 +506,9 @@ export function engineRuns(dataDir: string, log: (line: string) => void = () => 
     },
 
     async look() {
-      // A read that fails is tried again, and blocks this process meanwhile: once, and not at each look after.
-      if (unread) tryRead(file)
-      try {
-        const left = (await looked()).filter(isLeft)
-        const owed = over.size === 0 ? [] : (read() ?? []).filter((each) => isEntry(each) && over.has(each.id))
-        unread = false
-        return left.length + owed.length
-      } catch (error) {
-        unread = error instanceof StateFileUnreadable
-        throw error
-      }
+      const left = (await looked()).filter(isLeft)
+      const owed = over.size === 0 ? [] : (read() ?? []).filter((each) => isEntry(each) && over.has(each.id))
+      return left.length + owed.length
     },
   }
 }

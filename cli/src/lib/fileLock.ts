@@ -30,8 +30,10 @@ const STEP_MS = 10
 /** A file that names no one is being filled, or was cut short by a crash: the latter once this old, or this far ahead of
  *  the clock (it was set back). */
 const OWNERLESS_STALE_MS = 1_000
-/** How deep guards go: each takes one more process that died as it took over. The last has none of its own: with no end,
- *  files that cannot be removed would grow the name until it is too long, for good. */
+/** How deep guards go: each takes one more process that died as it took over. With no end, files that cannot be removed
+ *  would grow the name until it is too long, for good. The last is removed under none, so two can hold it at once. That
+ *  alone lets no two bodies run: at it, at each guard before it and at the lock, one process has to stop between its
+ *  second read and its removal, and the other to pass it there. */
 const GUARDS = 3
 const RELEASE_TRIES = 10
 const RELEASE_STEP_MS = 50
