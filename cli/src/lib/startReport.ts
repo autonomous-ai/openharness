@@ -52,9 +52,13 @@ export async function daemonCame(pid: number, waitMs: number, deps: DaemonCameDe
   }
 }
 
-/** Windows answers these for a file another process holds or is still deleting, which a restart ends. */
+/** Windows answers these codes for a file another process holds or is still deleting, which a restart ends. Never for a
+ *  port that cannot be bound (`listen EACCES`). The daemon token's error names no code (./windows/pipeAuth.ts). */
 const heldByWindows = (reason: string, platform: NodeJS.Platform): boolean =>
-  platform === 'win32' && /\b(?:EPERM|EACCES|EBUSY)\b/.test(reason)
+  platform === 'win32' && /(?<!\blisten )\b(?:EPERM|EACCES|EBUSY)\b|\bthe daemon token .* cannot be read or replaced/.test(reason)
+
+/** This process's or this computer's, for the moment: never the file's permissions. */
+const PASSING = new Set(['EMFILE', 'ENFILE', 'EIO'])
 
 // --restart: the daemon that said so stays up for a while, and a plain start leaves one that runs alone. With none
 // running it is a plain start. Never "delete it" of any file: the backend binds this computer by its computer-id.
@@ -86,6 +90,6 @@ export function notWorkingLines(reason: string, o: { platform: NodeJS.Platform; 
 export function computerIdSentence(error: { file: string; failure: string }, platform: NodeJS.Platform): string {
   const next = heldByWindows(error.failure, platform)
     ? 'Restart this computer, then try again. If it still cannot be opened, check its permissions.'
-    : 'Check its permissions, then try again.'
+    : PASSING.has(error.failure) ? 'Try again.' : 'Check its permissions, then try again.'
   return `✗ computer-id cannot be read (${error.failure}). ${next}`
 }
