@@ -1,0 +1,548 @@
+/**
+ * The Needs you rows of a round dial that says `needs: "v1"`, and Voice with a card
+ * (docs/plans/2026-11-30-notice-reply-design.md), on the real daemon: the real `harness device notify` run as an agent's
+ * shell runs it, fake engines that run the hooks the daemon installed, a fake backend that hears the dial's words, and a
+ * fake dial on the desk (harness/desk.ts) that says what the round firmware says:
+ * - a waiting notice is a row that rings once and takes the screen, in place of the question frame and the drawer row of
+ *   the other dials; the words spoken into it reach its agent's mod with the notice quoted, its row is gone before the
+ *   dial hears they were sent, and the agent's `--list` prints nothing;
+ * - a Codex session's card is answered the same through one `codex queue` call;
+ * - a permission prompt outside a pane is a row with no button, one id from its ask to its Stop;
+ * - a pane's question is a row beside its question frame, named by its request, gone once it is answered;
+ * - beside an old round dial and a Harness Pro, whose frames are today's and name no row, each is told of one ring, and a
+ *   dial that says `needs` plugged in later gets the row with none; a card answered on one is gone on all, and a press
+ *   on it elsewhere is told so;
+ * - unplugged and plugged in again, and asked for by a dial that rebooted with its port open, a row comes back with no
+ *   ring and takes no screen;
+ * - after the devices restart the rows come back the same way, and Voice on one answers that card alone;
+ * - `/clear` between a press of Voice and its send: the words reach neither session.
+ * No line of the daemon's log holds a card's line, its id, the words or an outside session's id.
+ */
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { observedAgentId } from '../src/cable/hosts/observed.js'
+import { LocalClient } from './harness/client.js'
+import { CodexOutside } from './harness/codexOutside.js'
+import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
+import { Desk, devicesPids } from './harness/desk.js'
+import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
+import type { DialMessage, FakeDial } from './harness/fakeDial.js'
+import { InOrca } from './harness/inOrca.js'
+import { inboxPoll } from './harness/modInbox.js'
+import { Outside } from './harness/outsideAgent.js'
+
+const LINE = 'Connect the VPN so I can run the staging tests'
+/** The line as a waiting card shows it. */
+const WAITING = `Waiting · ${LINE}`
+/** Words no log line holds by chance. */
+const WORDS = 'quokka marmalade zeppelin'
+/** The machine a daemon signs in as, to hear its dial's words: the daemon asks its backend for each transcript. */
+const ME: FakeMachine = { machineId: 'c9'.repeat(16), computerId: 'e2e-dial-needs-computer', name: 'Fixture', token: 'e2e-dial-needs-token' }
+/** What a round dial says in its greeting, before the needs screen and with it. */
+const OLD_ROUND = { appFilter: 'v1', questionTier: 'v1' }
+const ROUND = { needs: 'v1', ...OLD_ROUND }
+/** What the Harness Pro says in its greeting, as deviceNotify.e2e.ts's: it has no needs screen. */
+const PRO = {
+  board: 'pro', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1',
+  ota: 'v1', appFilter: 'v1', questionTier: 'v1', appCards: 'v1',
+}
+/** For a frame or a row: the devices' restart and a process scan are in it. */
+const SEEN_MS = 60_000
+
+// The run's bundle when there is one (E2E_BUNDLE), as the daemon runs. Run from the caller's folder, where a bare
+// `--import tsx` would not resolve: tsx and the sources by their paths.
+const CLI_ENTRY = process.env.E2E_BUNDLE_PATH ? [process.env.E2E_BUNDLE_PATH] : sourcesCli()
+
+type Row = Record<string, unknown>
+const rowsOf = (frame: DialMessage): Row[] => (frame.items ?? []) as Row[]
+const needsFrames = (dial: FakeDial, since = 0): DialMessage[] => dial.messages.slice(since).filter((m) => m.t === 'needs')
+/** The first row of a needs frame since [since] that passes [test]. */
+const row = async (dial: FakeDial, test: (row: Row) => boolean, what: string, since = 0): Promise<Row> => {
+  const frame = await dial.next((m) => m.t === 'needs' && rowsOf(m).some(test), SEEN_MS, what, since)
+  return rowsOf(frame).find(test)!
+}
+/** The first needs frame since [since] without that row. */
+const rowGone = (dial: FakeDial, id: unknown, since: number): Promise<DialMessage> =>
+  dial.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === id), SEEN_MS, 'the row gone', since)
+/** The frames since [since] in which that row rang, or may take the screen. */
+const said = (dial: FakeDial, id: unknown, what: 'ring' | 'take', since = 0): DialMessage[] =>
+  needsFrames(dial, since).filter((frame) => rowsOf(frame).some((each) => each.id === id && each[what] !== undefined))
+/** The whole list, asked for as a dial that rebooted with its port open does: it greets as a keepalive and holds none. */
+const listAgain = async (dial: FakeDial): Promise<Row[]> => {
+  const since = dial.messages.length
+  dial.send({ t: 'agents.list' })
+  const end = await dial.next((m) => m.t === 'agents.end', SEEN_MS, 'the list', since)
+  return rowsOf(await dial.next((m) => m.t === 'needs', SEEN_MS, 'the rows after the list', dial.messages.indexOf(end)))
+}
+const questions = (dial: FakeDial, agentId: string): DialMessage[] =>
+  dial.messages.filter((m) => m.t === 'question' && m.agentId === agentId)
+/** The drawers that held a question row of that agent. */
+const drawers = (dial: FakeDial, agentId: string): DialMessage[] =>
+  dial.messages.filter((m) => m.t === 'notif.replace' && rowsOf(m).some((item) => item.agentId === agentId && item.question))
+/** A question frame as every dial without `needs` is asked a notice. */
+const asked = (agentId: string, name: string, line = WAITING) => ({
+  t: 'question', agentId, name, machine: expect.any(String), id: expect.stringMatching(/^shown:/), questions: [{ key: '', q: line, options: [] }],
+})
+
+/** Voice pressed on a card's row, its recording begun and spoken; `done` lets go. */
+const beginReply = (dial: FakeDial, agentId: string, replyId: string, uploadId: string): void => {
+  dial.send({ t: 'voice.begin', agentId, replyId, uploadId, sr: 16_000, lang: 'en' })
+  for (const frame of heardClip()) dial.audio(frame)
+}
+const endReply = (dial: FakeDial, uploadId: string): Promise<DialMessage> => {
+  const since = dial.messages.length
+  dial.send({ t: 'voice.end', uploadId })
+  return dial.next((m) => (m.t === 'voice.transcript' || m.t === 'voice.error') && m.uploadId === uploadId, SEEN_MS, 'the answer to its words', since)
+}
+/** Voice on a card, once, as a person answers it. */
+const reply = (dial: FakeDial, agentId: string, replyId: string, uploadId: string): Promise<DialMessage> => {
+  beginReply(dial, agentId, replyId, uploadId)
+  return endReply(dial, uploadId)
+}
+/** The words as an agent is given them: the person's, then the notice they answer. Its age is told by the minute, so a
+ *  slow machine's is read as any. */
+const quoted = (id: string, line: string): string => `${WORDS}\n\nMy reply to your dial notice ${id}, asked AGO:\n> ${JSON.stringify(line)}`
+const ageless = (text: string): string => text.replace(/, asked (just now|\d+ min ago):\n/, ', asked AGO:\n')
+
+describe('the Needs you rows of a round dial', () => {
+  let daemon: IsolatedDaemon | undefined
+  let desk: Desk | undefined
+  let backend: FakeBackend | undefined
+  /** Ends the mods' held polls: one the daemon closed under would fail with nobody to read it. */
+  let polls = new AbortController()
+  const outside: Outside[] = []
+  const children: ChildProcess[] = []
+  afterEach(async () => {
+    polls.abort()
+    polls = new AbortController()
+    for (const child of children.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    for (const engine of outside.splice(0)) await engine.close()
+    await desk?.close()
+    await daemon?.close()
+    await backend?.close()
+    daemon = undefined
+    desk = undefined
+    backend = undefined
+  })
+
+  /** A daemon of its own and a desk. [before] runs once the daemon's folders are made and before it starts. */
+  const fresh = async (env: Record<string, string> = {}, before?: (d: IsolatedDaemon) => void): Promise<{ d: IsolatedDaemon; desk: Desk }> => {
+    const d = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false', ...env } })
+    daemon = d
+    const file = join(d.root, 'dials.json')
+    d.env.HARNESSD_TEST_DIAL_PORT = file
+    writeFileSync(file, '[]')
+    const theDesk = new Desk(file)
+    desk = theDesk
+    onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-200).join('\n')}`) })
+    before?.(d)
+    await d.start()
+    // Claude Code started by hand reads its hooks once, as it starts: they must be in by then.
+    await d.hooksInstalled(['claude'])
+    return { d, desk: theDesk }
+  }
+  /** `fresh`, signed in as ME to a fake backend that hears WORDS in whatever the dial records: the session `harness login`
+   *  leaves, which the core reads at start. */
+  const freshHearing = async (): Promise<{ d: IsolatedDaemon; desk: Desk }> => {
+    const relay = await FakeBackend.start()
+    backend = relay
+    relay.addMachine(ME)
+    relay.speech = WORDS
+    return fresh({ BACKEND_WS_URL: relay.wsUrl, WEB_URL: relay.httpUrl, ADAPTER_COMPUTER_ID: ME.computerId }, (d) => {
+      writeFileSync(join(d.root, 'auth', 'session.json'), JSON.stringify({ version: 1, accessToken: ME.token,
+        autonomousEnv: 'prod', computerId: ME.computerId, machineId: ME.machineId,
+        expiresAt: Date.now() + 30 * 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e',
+      }), { mode: 0o600 })
+    })
+  }
+  /** A dial on the desk, shown its first list. `needs` is named to the dial that says it and to no other: it leaves its own
+   *  screens for the rows only when told. */
+  const plugged = async (theDesk: Desk, capabilities: Record<string, string> = ROUND, serial = 'E2E-A', mac = 'e2:e0:00:00:00:0a'): Promise<FakeDial> => {
+    const dial = await theDesk.plug(serial, mac, capabilities)
+    const welcome = await dial.next((m) => m.t === 'welcome', SEEN_MS, 'a welcome')
+    const features = welcome.features as string[]
+    if (capabilities.needs) expect(features).toContain('needs')
+    else expect(features).not.toContain('needs')
+    await dial.next((m) => m.t === 'agents.end', SEEN_MS, 'the first list')
+    return dial
+  }
+  const listed = (dial: FakeDial, agentId: string, since = 0): Promise<DialMessage> =>
+    dial.next((m) => m.t === 'agent' && m.id === agentId, SEEN_MS, 'the agent listed', since)
+  /** Claude Code in Ghostty, outside Harness, and how its shell calls the daemon. */
+  const startOutside = async (d: IsolatedDaemon, dial: FakeDial): Promise<{ engine: Outside; caller: Record<string, string>; cwd: string }> => {
+    const engine = await Outside.start(d, 'fix-login', { TERM_PROGRAM: 'ghostty' })
+    outside.push(engine)
+    await listed(dial, engine.id)
+    return { engine, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }, cwd: join(d.projectsDir, 'fix-login') }
+  }
+
+  /** The command as an agent's shell runs it: the daemon's environment, the caller's variables, in its folder. */
+  const notify = async (d: IsolatedDaemon, caller: Record<string, string>, cwd: string, words: string[]): Promise<{ code: number | null; out: string; err: string }> => {
+    const child = spawn(process.execPath, [...CLI_ENTRY, 'device', 'notify', ...words], {
+      cwd, env: { ...d.env, TMUX_PANE: '', ...caller }, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    children.push(child)
+    let out = '', err = ''
+    child.stdout!.on('data', (chunk: Buffer) => { out += chunk.toString('utf8') })
+    child.stderr!.on('data', (chunk: Buffer) => { err += chunk.toString('utf8') })
+    const code = await new Promise<number | null>((resolve) => child.once('close', resolve))
+    return { code, out: out.trim(), err }
+  }
+  /** A waiting notice shown on the dial: its card's id, which is its row's too. */
+  const rung = async (d: IsolatedDaemon, caller: Record<string, string>, cwd: string): Promise<string> => {
+    const shown = await notify(d, caller, cwd, [LINE, '--waiting'])
+    expect(shown).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
+    return shown.out.slice('shown '.length)
+  }
+  /** The ids of the agent's open cards, as its own `--list` prints them. */
+  const open = async (d: IsolatedDaemon, caller: Record<string, string>, cwd: string): Promise<string[]> => {
+    const list = await notify(d, caller, cwd, ['--list'])
+    expect(list.code, list.err).toBe(0)
+    return list.out ? list.out.split('\n').map((line) => line.split(' ')[0]!) : []
+  }
+
+  /** Claude Code's mod as it runs: its next poll opened as soon as one ends with nothing, until one is given the dial's
+   *  words. They are in `taken` then, and `words` is them. A poll the devices cannot hold fails it. */
+  const mod = (d: IsolatedDaemon, sessionId: string): { taken: string[]; words: Promise<string> } => {
+    const { signal } = polls
+    const taken: string[] = []
+    const words = (async () => {
+      for (;;) {
+        const { status, body } = await inboxPoll(d, sessionId, signal)
+        expect(status).toBe(200)
+        const { text } = body as { text?: string }
+        if (text === undefined) continue
+        taken.push(text)
+        return text
+      }
+    })()
+    // Ended by afterEach when nobody waits for it: an abort is no failure of the case.
+    words.catch(() => {})
+    return { taken, words }
+  }
+  /** The row once Voice reaches its agent. */
+  const withVoice = (dial: FakeDial, id: string, since = 0): Promise<Row> =>
+    row(dial, (each) => each.id === id && each.act === 'v', 'Voice on the row', since)
+
+  /** How many cards the daemon's log says went for [reason]. */
+  const went = (d: IsolatedDaemon, reason: string): number =>
+    d.log().split('\n').filter((line) => line.endsWith(`[device] notice · ${reason}`)).length
+  /** The log reaches the test on a path of its own, not behind the dial's frames. */
+  const closed = (d: IsolatedDaemon, reason: string, times = 1) =>
+    until(`${times} closed by ${reason} in the daemon's log`, () => went(d, reason) === times, 30_000, 50)
+  /** No line, no words and nothing of [names], a card's or a row's id or a session's, in the daemon's log. */
+  const logHolds = (d: IsolatedDaemon, ...names: unknown[]): void => {
+    const kept = [LINE, WORDS, ...names.map(String)]
+    expect(d.log().split('\n').filter((line) => kept.some((name) => line.includes(name)))).toEqual([])
+  }
+
+  it('a waiting notice rings once on its own row and takes the screen, and the words spoken into it reach its mod with the notice quoted, the row gone before the transcript', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    const listening = mod(d, engine.sessionId)
+
+    const id = await rung(d, caller, cwd)
+    // Voice is there once its mod's poll is held, which may be after its first frame.
+    expect(await row(dial, (each) => each.id === id, 'the row')).toEqual({
+      id, agentId: engine.id, name: 'fix-login', machine: expect.any(String), engine: 'claude', text: WAITING,
+      ageS: expect.any(Number), kind: 'card', act: expect.stringMatching(/^v?$/), where: 'Ghostty', ring: true, take: true,
+    })
+    await withVoice(dial, id)
+
+    const pressed = dial.messages.length
+    const heard = await reply(dial, engine.id, id, 'reply-1')
+    expect(heard).toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
+    expect(ageless(await listening.words)).toBe(quoted(id, WAITING))
+    // The dial goes to the next page as it hears the words were sent: by then its list is without the one they answered.
+    const before = needsFrames(dial, pressed).filter((frame) => dial.messages.indexOf(frame) < dial.messages.indexOf(heard))
+    expect(before.length).toBeGreaterThan(0)
+    expect(before.at(-1)).toMatchObject({ total: 0, items: [] })
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'voice')
+
+    // In place of what every other dial is told, and one ring for all of it. The list asked for now is the barrier.
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    expect(await listAgain(dial)).toEqual([])
+    expect(questions(dial, engine.id)).toEqual([])
+    expect(drawers(dial, engine.id)).toEqual([])
+    logHolds(d, id, engine.sessionId)
+  })
+
+  it('a Codex session\'s card is answered by one codex queue call with the notice quoted', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const codex = new CodexOutside(d, 'api', children, { TERM_PROGRAM: 'ghostty' })
+    await codex.hook('SessionStart', { source: 'startup' })
+    await listed(dial, codex.id)
+    const caller = { CODEX_THREAD_ID: codex.sessionId }
+
+    const id = await rung(d, caller, codex.cwd)
+    expect(await row(dial, (each) => each.id === id, 'the row'))
+      .toMatchObject({ agentId: codex.id, name: 'api', engine: 'codex', text: WAITING, kind: 'card', where: 'Ghostty', ring: true, take: true })
+    await withVoice(dial, id)
+    expect(await reply(dial, codex.id, id, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId: codex.id, text: WORDS })
+
+    const ledger = join(d.root, 'codex-queue')
+    const calls = existsSync(ledger) ? readFileSync(ledger, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { args: string[]; codexHome: string }) : []
+    expect(calls.map(({ args, codexHome }) => ({ args: args.map(ageless), codexHome })))
+      .toEqual([{ args: ['queue', '--thread', codex.sessionId, `--message=${quoted(id, WAITING)}`], codexHome: d.env.CODEX_HOME }])
+    expect(await open(d, caller, codex.cwd)).toEqual([])
+    await closed(d, 'voice')
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    expect(await listAgain(dial)).toEqual([])
+    expect(questions(dial, codex.id)).toEqual([])
+    logHolds(d, id, codex.sessionId)
+  })
+
+  it('a permission prompt outside a pane is a row with no button, under one id until its Stop', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const claude = new InOrca(d, 'in-orca', children)
+    await claude.hook('SessionStart', { source: 'startup' })
+    await listed(dial, claude.id)
+    await claude.hook('UserPromptSubmit', { prompt: 'say hi' })
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === claude.id, SEEN_MS, 'its turn started')
+    const since = dial.messages.length
+    expect(await claude.asked('printf hi')).toMatchObject({ stdout: '', stderr: '', code: 0 })
+    const wait = await row(dial, (each) => each.agentId === claude.id, 'the row', since)
+    // What is asked, with no app in it: the page says where to answer on a line of its own.
+    expect(wait).toEqual({
+      id: expect.stringMatching(/^w[0-9a-f]{8}$/), agentId: claude.id, name: 'in-orca', machine: expect.any(String), engine: 'claude',
+      text: 'printf hi', ageS: expect.any(Number), kind: 'wait', act: '', where: 'Orca', ring: true, take: true,
+    })
+
+    // Its Notification, about 6 s later, is of the same wait: it rings nothing. The list is the barrier.
+    await claude.hook('Notification', { message: 'Claude needs your permission', notification_type: 'permission_prompt', permission_mode: 'default' })
+    expect(await listAgain(dial)).toMatchObject([{ id: wait.id, kind: 'wait', text: 'printf hi' }])
+    expect(said(dial, wait.id, 'ring')).toHaveLength(1)
+
+    // Answered in Orca, the turn goes to its end: the session's Stop.
+    const answered = dial.messages.length
+    await claude.hook('Stop', { stop_hook_active: false })
+    await rowGone(dial, wait.id, answered)
+    expect(await listAgain(dial)).toEqual([])
+    expect(questions(dial, claude.id)).toEqual([])
+    expect(drawers(dial, claude.id)).toEqual([])
+    logHolds(d, wait.id, claude.sessionId)
+  })
+
+  it('a pane\'s question is a row named by its request beside its question frame, and both go once it is answered', async () => {
+    const { d, desk } = await fresh()
+    const window = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, 'in-harness')
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list', { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active'
+    }, SEEN_MS, 500)
+    const dial = await plugged(desk)
+    await listed(dial, agentId)
+
+    const since = dial.messages.length
+    window.send('message', { agentId, content: '!permit printf hi' })
+    const question = await dial.next((m) => m.t === 'question' && m.agentId === agentId, SEEN_MS, 'the permission asked', since)
+    const { q } = (question.questions as Array<{ q: string }>)[0]!
+    const pane = await row(dial, (each) => each.agentId === agentId, 'the row', since)
+    expect(pane).toEqual({
+      id: `q${createHash('sha256').update(String(question.id)).digest('hex').slice(0, 8)}`, agentId, name: expect.any(String),
+      machine: expect.any(String), engine: 'claude', text: q, ageS: expect.any(Number), kind: 'pane', act: '', where: 'Harness', ring: true, take: true,
+    })
+
+    // Answered on its own screens, which the frame feeds as today.
+    const answered = dial.messages.length
+    dial.send({ t: 'answer', agentId, requestId: question.id, answers: { [q]: 'Yes' } })
+    await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === question.id, SEEN_MS, 'the ask closed', answered)
+    await rowGone(dial, pane.id, answered)
+    await dial.next((m) => m.t === 'summary' && m.agentId === agentId, SEEN_MS, 'its answer', answered)
+    expect(await listAgain(dial)).toEqual([])
+    expect(said(dial, pane.id, 'ring')).toHaveLength(1)
+    expect(questions(dial, agentId)).toHaveLength(1)
+    logHolds(d, pane.id)
+    window.close()
+  })
+
+  // Four firmwares stand on one desk the day this ships: the rows are told to those that say them alone, and every other
+  // dial's frames are today's.
+  it('an old round dial and a Pro get today\'s frames and no rows, a needs dial plugged in later gets the row with no ring, and a card answered on one is gone on all', async () => {
+    const { d, desk } = await freshHearing()
+    const old = await plugged(desk, OLD_ROUND)
+    const dial = await plugged(desk, ROUND, 'E2E-B', 'e2:e0:00:00:00:0b')
+    const pro = await plugged(desk, PRO, 'E2E-P', 'e2:e0:00:00:00:0c')
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    await listed(old, engine.id)
+    await listed(pro, engine.id)
+    const listening = mod(d, engine.sessionId)
+
+    const id = await rung(d, caller, cwd)
+    expect(await row(dial, (each) => each.id === id, 'the row')).toMatchObject({ ring: true, take: true })
+    const isAsked = (m: DialMessage) => m.t === 'question' && m.agentId === engine.id
+    const question = await old.next(isAsked, SEEN_MS, 'the notice on the old dial')
+    expect(question).toEqual(asked(engine.id, 'fix-login'))
+    // The Pro's frames are numbered, and nothing else of them is its own.
+    expect(await pro.next(isAsked, SEEN_MS, 'the notice on the Pro'))
+      .toEqual({ ...asked(engine.id, 'fix-login'), id: question.id, seq: expect.any(Number) })
+    await withVoice(dial, id)
+
+    const later = await plugged(desk, ROUND, 'E2E-C', 'e2:e0:00:00:00:0d')
+    expect(await row(later, (each) => each.id === id, 'the row on the dial plugged in later'))
+      .toMatchObject({ agentId: engine.id, text: WAITING, kind: 'card', act: 'v' })
+    // The old dial's drawer holds the card as its row, as today.
+    const since = old.messages.length
+    old.send({ t: 'agents.list' })
+    const drawer = await old.next((m) => m.t === 'notif.replace', SEEN_MS, 'the drawer sent with the list', since)
+    expect(drawer.items).toContainEqual(expect.objectContaining({ agentId: engine.id, name: 'fix-login', summary: WAITING, question: true }))
+
+    const onOld = old.messages.length
+    const onPro = pro.messages.length
+    const onLater = later.messages.length
+    expect(await reply(dial, engine.id, id, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
+    expect(ageless(await listening.words)).toBe(quoted(id, WAITING))
+    const isClosed = (m: DialMessage) => m.t === 'question.close' && m.agentId === engine.id && m.id === question.id
+    await old.next(isClosed, SEEN_MS, 'the card closed on the old dial', onOld)
+    await pro.next(isClosed, SEEN_MS, 'the card closed on the Pro', onPro)
+    await rowGone(later, id, onLater)
+    // Pressed there all the same, as by a hand already on its way: nothing is sent.
+    expect(await reply(later, engine.id, id, 'reply-2')).toMatchObject({ t: 'voice.error', message: 'Answered elsewhere.' })
+    expect(listening.taken).toHaveLength(1)
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'voice')
+
+    // One ring a dial for all of it: today's dials by their question, the needs dial by its row, the later one none.
+    expect(questions(old, engine.id)).toHaveLength(1)
+    expect(questions(pro, engine.id)).toHaveLength(1)
+    for (const today of [old, pro]) expect(needsFrames(today)).toEqual([])
+    expect(said(dial, id, 'ring')).toHaveLength(1)
+    for (const what of ['ring', 'take'] as const) expect(said(later, id, what)).toEqual([])
+    for (const rows of [dial, later]) {
+      expect(questions(rows, engine.id)).toEqual([])
+      expect(drawers(rows, engine.id)).toEqual([])
+    }
+    logHolds(d, id, engine.sessionId)
+  })
+
+  it('unplugged and plugged in again, or rebooted with its port open, a dial gets the row with no ring and no screen, until --done', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    const id = await rung(d, caller, cwd)
+    expect(await row(dial, (each) => each.id === id, 'the row')).toMatchObject({ ring: true, take: true })
+
+    await desk.unplug('E2E-A')
+    const again = await plugged(desk)
+    expect(await row(again, (each) => each.id === id, 'the row back')).toMatchObject({ agentId: engine.id, name: 'fix-login', text: WAITING, kind: 'card' })
+    expect(await listAgain(again)).toMatchObject([{ id, text: WAITING }])
+    for (const what of ['ring', 'take'] as const) expect(said(again, id, what)).toEqual([])
+
+    const since = again.messages.length
+    expect(await notify(d, caller, cwd, ['--done', id])).toMatchObject({ code: 0, out: '' })
+    await rowGone(again, id, since)
+    await closed(d, 'done')
+    expect(await listAgain(again)).toEqual([])
+    for (const on of [dial, again]) {
+      expect(questions(on, engine.id)).toEqual([])
+      expect(drawers(on, engine.id)).toEqual([])
+    }
+    logHolds(d, id, engine.sessionId)
+  })
+
+  it('after the devices restart an agent\'s two cards come back as two rows with no ring and no screen, and Voice on one answers it alone', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    // A turn, so the scan after the restart finds its conversation.
+    engine.type('before the restart')
+    await until('its Stop hook to run', () => engine.ran(d, 'Stop'), 30_000, 100)
+    await engine.idle(d)
+    const id = await rung(d, caller, cwd)
+    expect(await row(dial, (each) => each.id === id, 'the row')).toMatchObject({ ring: true, take: true })
+
+    // An agent rings once a minute, so its plain card goes in as the devices would have kept it, behind the waiting one.
+    // The devices go at once, before anything of theirs can write the file again.
+    const file = join(d.dataDir, 'dial-notices.json')
+    const stored = () => {
+      try { return JSON.parse(readFileSync(file, 'utf8')) as { v: number; cards: Array<Record<string, unknown>> } } catch { return undefined }
+    }
+    const kept = await until('the card in the file', () => {
+      const now = stored()
+      return now?.cards.some((card) => String(card.id).startsWith(`shown:${id}`)) && now
+    }, 30_000, 50)
+    const plain = 'Rotate the staging keys too'
+    const plainId = randomUUID()
+    const plainRow = plainId.slice(0, 8)
+    kept.cards.push({ ...kept.cards[0], id: `shown:${plainId}`, line: plain, at: (kept.cards[0]!.at as number) + 1 })
+    writeFileSync(file, JSON.stringify(kept))
+    const back = dial.messages.length
+    for (const pid of devicesPids(d)) process.kill(pid, 'SIGKILL')
+    await until('both cards restored', () => d.log().includes('[device] notices · restored 2 · aged out 0'), SEEN_MS, 50)
+    await dial.welcomeAfter(back, SEEN_MS)
+    // Oldest first, each a page of its own: no row says it is one of two.
+    const frame = await dial.next((m) => m.t === 'needs' && rowsOf(m).length === 2, SEEN_MS, 'both rows back', back)
+    expect(frame).toMatchObject({ total: 2, items: [
+      { id, agentId: engine.id, name: 'fix-login', text: WAITING, kind: 'card' },
+      { id: plainRow, agentId: engine.id, name: 'fix-login', text: plain, kind: 'card' },
+    ] })
+
+    await listed(dial, engine.id, back)
+    const listening = mod(d, engine.sessionId)
+    await withVoice(dial, plainRow, back)
+    const pressed = dial.messages.length
+    expect(await reply(dial, engine.id, plainRow, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
+    expect(ageless(await listening.words)).toBe(quoted(plainRow, plain))
+    expect(rowsOf(await rowGone(dial, plainRow, pressed))).toMatchObject([{ id }])
+    expect(await open(d, caller, cwd)).toEqual([id])
+    await closed(d, 'voice')
+
+    // The agent closes the other itself, from the file too.
+    const since = dial.messages.length
+    expect(await notify(d, caller, cwd, ['--done', id])).toMatchObject({ code: 0, out: '' })
+    await rowGone(dial, id, since)
+    await until('the file emptied', () => stored()?.cards.length === 0, 30_000, 50)
+    for (const what of ['ring', 'take'] as const) for (const each of [id, plainRow]) expect(said(dial, each, what, back)).toEqual([])
+    expect(questions(dial, engine.id)).toEqual([])
+    logHolds(d, id, plainRow, plain, engine.sessionId)
+  })
+
+  // The words are for the session that rang, pinned as Voice is pressed: the same terminal's next conversation never asked.
+  it('/clear between a press of Voice and its send: the words reach neither session, and the dial says so', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    const asking = mod(d, engine.sessionId)
+    const id = await rung(d, caller, cwd)
+    await withVoice(dial, id)
+
+    beginReply(dial, engine.id, id, 'reply-1')
+    // The read answered now is the barrier: the devices have handled the press, and pinned its card, by then.
+    const begun = dial.messages.length
+    dial.send({ t: 'question.read', agentId: engine.id, requestId: 'read-1' })
+    await dial.next((m) => m.t === 'question.state' && m.requestId === 'read-1', SEEN_MS, 'the press handled', begun)
+
+    engine.type('!clear')
+    const cleared = new RegExp(`claude pid=${engine.pid} SessionStart\\(clear\\) session=(\\S+) ran`)
+    const next = await until('its next conversation', () => d.hookLog().match(cleared)?.[1], 30_000, 100)
+    expect(next).not.toBe(engine.sessionId)
+    // Listed, so the end of the one before it, which its hook told first, is known. It listens too: nothing but the check
+    // keeps the words from it.
+    await listed(dial, observedAgentId('claude', next), begun)
+    const listening = mod(d, next)
+
+    expect(await endReply(dial, 'reply-1')).toMatchObject({ t: 'voice.error', message: 'Not sent. Its session changed.' })
+    expect(asking.taken).toEqual([])
+    expect(listening.taken).toEqual([])
+    // Its session is over, so its card goes with it, as today, and no voice is counted for it.
+    await rowGone(dial, id, begun)
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'gone')
+    expect(went(d, 'voice')).toBe(0)
+    logHolds(d, id, engine.sessionId, next)
+  })
+})
