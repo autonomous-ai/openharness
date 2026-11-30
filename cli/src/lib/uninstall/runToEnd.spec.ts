@@ -142,10 +142,10 @@ it.each(platforms.flatMap((platform): Array<[NodeJS.Platform, string]> => [[plat
 })
 
 // Windows has no group to signal: a Ctrl-C there reaches each process of the console it is typed in.
-it.skipIf(onWindows)('a Ctrl-C in the terminal does not reach it', async () => {
+it.skipIf(onWindows).each(['SIGINT', 'SIGHUP'] as const)('a Ctrl-C in the terminal, or its close, does not reach it (%s)', async (signal) => {
   const { child, said } = parent(process.platform, 60_000, '')
   await noted('started')
-  process.kill(-child.pid!, 'SIGINT')
+  process.kill(-child.pid!, signal)
   await said
   go()
   expect(await noted('ended')).toBe('wrote it all')
@@ -153,11 +153,13 @@ it.skipIf(onWindows)('a Ctrl-C in the terminal does not reach it', async () => {
 })
 
 it.each(platforms)('one that ends in time answers as any call, its output in two private files that then are gone (as %s)', async (platform) => {
-  const answer = await run(platform, ['plugin list', '--json'])
+  // Each as it is: one Node could take for its own, a space, quotes, an empty one.
+  const args = ['--version', 'plugin list', 'a "b" \\', '', '--', '-e']
+  const answer = await run(platform, args)
   expect(answer).toEqual({ code: 3, stdout: expect.any(String), stderr: 'warned\n' })
   // A file on Windows has no mode of its own.
   const file = { file: true, mode: onWindows ? expect.any(Number) : 0o600, nlink: platform === 'win32' ? 1 : 0 }
-  expect(JSON.parse(answer.stdout)).toEqual({ args: ['plugin list', '--json'], cwd: dir, variable: 'the caller\'s', stdin: '', out: file, err: file })
+  expect(JSON.parse(answer.stdout)).toEqual({ args, cwd: dir, variable: 'the caller\'s', stdin: '', out: file, err: file })
   expect(readdirSync(temp)).toEqual([])
 })
 
