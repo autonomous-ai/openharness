@@ -14,7 +14,7 @@
  * definitions run on any computer: HARNESSD_TEST_PLATFORM picks the one `harness service` uses.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -260,6 +260,52 @@ describe('harness start, stop and status from the installed bundle', () => {
     expect(await panes(m)).toBe(before)
     expect((await harness(m, 'stop')).status).toBe(0)
     expect(calls(m), 'no platform tool was asked anything').toEqual([])
+  })
+
+  // A folder stands in for a computer-id Windows will not open: the core stays up in safe mode, its pid file claimed,
+  // and every start said "started" or "already running" over it.
+  it('says a daemon that cannot work, at its start and beside it running, and exits 1', async () => {
+    const m = await install()
+    const id = join(m.daemon.env.HOME!, '.harness', 'computer-id')
+    // The harness pins an id, which needs no file.
+    delete m.env.ADAPTER_COMPUTER_ID
+    m.env.ADAPTER_COMPUTER_ID_FILE = id
+    rmSync(id, { force: true })
+    mkdirSync(id)
+    const cannotWork = (run: { status: number | null; stdout: string; stderr: string }) => {
+      expect(run.status, said(run)).toBe(1)
+      expect(run.stderr).toContain('✗ Harness started, but it cannot work: could not establish a computer id')
+      expect(run.stderr).toContain('run `harness start`')
+      expect(run.stdout).not.toContain('already running')
+      expect(run.stdout).not.toContain('● started')
+    }
+
+    cannotWork(await harness(m, 'start'))
+    const first = pidOf(m)!
+    seen.add(first)
+    expect(alive(first), 'the daemon is up, in safe mode').toBe(true)
+
+    cannotWork(await harness(m, 'start'))
+    expect(pidOf(m), 'a start beside it leaves it alone').toBe(first)
+
+    cannotWork(await harness(m, 'start', '--restart'))
+    const second = pidOf(m)!
+    seen.add(second)
+    expect(second).not.toBe(first)
+
+    // readState's own line about the file may come first on stderr.
+    const made = await harness(m, 'new')
+    expect(made.status, said(made)).toBe(1)
+    expect(made.stderr).toContain('✗ computer-id cannot be read (EISDIR)')
+    expect(said(made)).not.toContain('    at ')
+
+    rmdirSync(id)
+    const works = await harness(m, 'start', '--restart')
+    seen.add(pidOf(m)!)
+    expect(works.status, said(works)).toBe(0)
+    expect(works.stdout).toContain('● started')
+    expect(works.stderr).not.toContain('cannot work')
+    expect((await harness(m, 'stop')).status).toBe(0)
   })
 
   // Another program's token, an agent's session and a provider key, as the shell that runs `harness start` may hold
