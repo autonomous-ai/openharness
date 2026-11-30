@@ -348,25 +348,40 @@ describe('the Needs you rows of a round dial', () => {
     const dial = await plugged(desk)
     await listed(dial, agentId)
 
-    const since = dial.messages.length
-    window.send('message', { agentId, content: '!permit printf hi' })
-    const question = await dial.next((m) => m.t === 'question' && m.agentId === agentId, SEEN_MS, 'the permission asked', since)
-    const { q } = (question.questions as Array<{ q: string }>)[0]!
-    const pane = await row(dial, (each) => each.agentId === agentId, 'the row', since)
+    const isQuestion = (m: DialMessage) => m.t === 'question' && m.agentId === agentId
+    const ask = async () => {
+      const since = dial.messages.length
+      window.send('message', { agentId, content: '!permit printf hi' })
+      const question = await dial.next(isQuestion, SEEN_MS, 'the permission asked', since)
+      const { q } = (question.questions as Array<{ q: string }>)[0]!
+      return { since, question, q, pane: await row(dial, (each) => each.agentId === agentId, 'the row', since) }
+    }
+    /** Answered on its own screens, which the frame feeds as today. */
+    const answer = async ({ question, q, pane }: Awaited<ReturnType<typeof ask>>) => {
+      const answered = dial.messages.length
+      dial.send({ t: 'answer', agentId, requestId: question.id, answers: { [q]: 'Yes' } })
+      await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === question.id, SEEN_MS, 'the ask closed', answered)
+      await rowGone(dial, pane.id, answered)
+      await dial.next((m) => m.t === 'summary' && m.agentId === agentId, SEEN_MS, 'its answer', answered)
+    }
+    // A question first heard within 5 s of the first dial's plug is one that may have stood before it: it neither rings nor
+    // opens (needs.ts PANE_SETTLE_MS), and nothing else says when that is over. Asked again until it is.
+    const later = await until('a question past the plug\'s settle', async () => {
+      const each = await ask()
+      if (each.pane.take) return each
+      await answer(each)
+      return undefined
+    }, SEEN_MS)
+    const { since, question, q, pane } = later
     expect(pane).toEqual({
       id: `q${createHash('sha256').update(String(question.id)).digest('hex').slice(0, 8)}`, agentId, name: expect.any(String),
       machine: expect.any(String), engine: 'claude', text: q, ageS: expect.any(Number), kind: 'pane', act: '', where: 'Harness', ring: true, take: true,
     })
 
-    // Answered on its own screens, which the frame feeds as today.
-    const answered = dial.messages.length
-    dial.send({ t: 'answer', agentId, requestId: question.id, answers: { [q]: 'Yes' } })
-    await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === question.id, SEEN_MS, 'the ask closed', answered)
-    await rowGone(dial, pane.id, answered)
-    await dial.next((m) => m.t === 'summary' && m.agentId === agentId, SEEN_MS, 'its answer', answered)
+    await answer(later)
     expect(await listAgain(dial)).toEqual([])
     expect(said(dial, pane.id, 'ring')).toHaveLength(1)
-    expect(questions(dial, agentId)).toHaveLength(1)
+    expect(dial.messages.slice(since).filter(isQuestion)).toHaveLength(1)
     logHolds(d, pane.id)
     window.close()
   })
