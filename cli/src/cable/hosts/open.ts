@@ -183,8 +183,12 @@ export function createOpenActions(deps: OpenDeps): {
     const own = paneOn(target)
     const bundle = byBundle ? target.bundle : undefined
     // A pane instead of its app brings the app itself (the Claude app's link, cursor-folder's `open -b`, Herdr.app's
-    // focus): the filter is told as before the opener's own.
-    if (own?.adapter.tap === 'instead') deps.bringing?.(bundle ? frontAppId(bundle) : windowFor(agentId, target)?.app)
+    // focus): the filter is told as before the opener's own. A row its app's own source lists (Herdr Core's, cmux's)
+    // carries its pane alone, so its adapter names the app.
+    if (own?.adapter.tap === 'instead') {
+      const brought = bundle ?? own.adapter.bundle
+      deps.bringing?.(brought ? frontAppId(brought) : windowFor(agentId, target)?.app)
+    }
     const shown = own ? await own.adapter.focus(own.pane) : false
     if (own && shown === true) {
       // A pane that comes before its app still needs its app at the front; one instead of it (the Claude app's link)
