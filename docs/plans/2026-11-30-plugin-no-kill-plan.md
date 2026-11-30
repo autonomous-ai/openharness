@@ -552,6 +552,16 @@ change for agentClient, stop and report (orchestrator's word).
 - [ ] **Step 3:** one template, the advice alone by LONG_MS; that constant's comment says so.
 - [ ] **Step 4:** it passes; `grep -rn stillBusy src` finds nothing. Commit.
 
+### Task 19: an ended command nobody reaps is ended
+
+**Files:** Modify `cli/src/lib/engineRuns.ts`, `cli/src/lib/engineRuns.spec.ts`.
+**Depends on:** 3 (landed). **Effort:** medium. **Brief carries:** the Hard limits, whole.
+
+In a container whose pid 1 reaps nothing, a left command that ended stays in the process table as a zombie, and its engine would stay
+busy until the container restarts. Red: on Linux, an entry whose pid's `/proc/<pid>/stat` state is `Z` (or `X`) has ended (the read
+injected, so the case runs on every OS); one that cannot be read proves nothing and runs. Then `processRuns` asks it on Linux only,
+after `lockOwnerAlive`. `processLiveness.ts` is not changed.
+
 ## Verification
 
 Fake engines only, everywhere. No real engine is run: the record, the session, the files and the lines are Harness's own,
