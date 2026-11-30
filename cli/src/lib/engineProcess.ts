@@ -8,7 +8,9 @@
  * close.
  *
  * What can still end it: stopping an agent signals every descendant by parent link, and on Windows the pane's job ends its
- * members when the pane closes. So a start made by a command inside an agent's pane can be ended there.
+ * members when the pane closes. So a start made by a command inside an agent's pane can be ended there. On Windows a command
+ * the Harness Device app starts (`harness logs export`, for example) also runs in a job, which ends its members when it
+ * closes, and a detached start does not leave it.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, statSync } from 'node:fs'

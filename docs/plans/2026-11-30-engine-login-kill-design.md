@@ -70,7 +70,9 @@ open descriptor, gives `{ child, pid, ended }`.
   process that started it can exit while the engine runs. A pipe breaks then, and a write to it can end the engine: one
   that must go on and save gets a descriptor or `'ignore'` for its stdout and stderr.
 - Its limits: stopping an agent signals every descendant by parent link, and on Windows the pane's job ends its members
-  when the pane closes. A start made by a command inside an agent's pane can be ended there.
+  when the pane closes. A start made by a command inside an agent's pane can be ended there. On Windows a command the
+  Harness Device app starts (`harness logs export`, for example) also runs in a job, which ends its members when it
+  closes, and a detached start does not leave it.
 - Windows: a small hidden Node starts it, detached to outlive the daemon, its child with a hidden console
   (`docs/windows-rules.md` rule 1), as `engines/kit/windowsInstall.ts` does. Its stdio passes straight through, its exit
   code is the engine's, and nothing ends it: the engine is in its job. `NODE_OPTIONS` is the engine's alone. `pid` is that
