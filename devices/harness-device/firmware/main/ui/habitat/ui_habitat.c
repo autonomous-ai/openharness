@@ -23,6 +23,7 @@
 #include "cable_client.h"
 #include "pet_store.h"
 #include "../../elapsed.h"
+#include "../../fw_update.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -133,7 +134,7 @@ typedef enum {
     A_CARRY, A_CARRY_DROP, A_CARRY_SEND,
     A_DRAFT_EDIT, A_DRAFT_APPEND, A_DRAFT_UNDO, A_DRAFT_SEND, A_DRAFT_DISCARD,
     A_DRAFT_STATE, A_DRAFT_OPTIONS, A_DRAFT_BACK, A_DRAFT_COMMAND, A_NOTICE_READ,
-    A_NEED, A_NEED_SEND   // a page of NEEDS, by its place; its buttons, by HT_NEED_VOICE or HT_NEED_CLARIFY
+    A_NEED, A_NEED_ASIDE, A_NEED_SEND   // a page of NEEDS, by its place; leaving NEEDS; its buttons, by HT_NEED_*
 } action_kind_t;
 typedef struct {
     action_kind_t kind;
@@ -205,6 +206,9 @@ static EXT_RAM_BSS_ATTR struct {
     ui_link_hint_t link_hint;
     int bulk, offset;
     view_t view, voice_return;
+    view_t needs_from;       // the view NEEDS goes back to,
+    int needs_offset;        // and where on it
+    bool needs_news;         // INBOX was come to from NEEDS, past its last page
     bool quiet, nap, focus_face, straight_title;
     ht_rect_t pressed_rect;   // the hit rect this contact went down on
     bool muted;
@@ -266,6 +270,7 @@ static EXT_RAM_BSS_ATTR struct {
     int start_x, start_y, last_x, last_y;
     int touch_far2;         // the largest squared distance from (start_x, start_y) this contact has reached, release included
     uint32_t touch_started;
+    uint32_t last_touch;     // the last sample of a contact, or press of the button (ms() clock)
 } s;
 // The Needs you rows; none from a daemon that takes no `needs`, and every screen is then the one without them.
 static EXT_RAM_BSS_ATTR ht_needs_t needs;
@@ -448,12 +453,37 @@ static void notice_mark_read(cable_notif_t *n)
     // Read is not answered, removed or focused. Keep this exact card in place.
     change();
 }
-// Opens the oldest Needs you row. False: there is none. A view that stays (a live recording) leaves it unopened.
+// With NEEDS off the glass its rows are set aside, whatever took it off. Asked before a row's state is read or changed,
+// so no way out of the screen (the cross, a tap, an error, an update) has to say so. A voice hides its page alone.
+static void needs_closed(void)
+{
+    if (s.view == NEEDS || (s.view == VOICE && s.voice_return == NEEDS)) return;
+    const ht_need_t *page = ht_needs_page(&needs);
+    if (page && page->state == HT_NEED_OPENED) ht_needs_aside(&needs);
+    if (s.view != INBOX) s.needs_news = false;
+}
+// Opens NEEDS on that row. It goes back to the view it opened over: not to the news its own last page led to, and not to
+// a failed turn's note, which leaves by itself. A view that stays (a live recording) leaves the row unopened.
+static void needs_enter(const char *id, bool by_itself, uint32_t now)
+{
+    needs_closed();
+    view_t from = s.error_until ? HOME : s.view;
+    int offset = s.offset;
+    view(NEEDS);
+    if (s.view != NEEDS) return;
+    ht_needs_open(&needs, id, by_itself, now);
+    ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    if (from != NEEDS && (by_itself || !s.needs_news)) {
+        s.needs_from = from;
+        s.needs_offset = offset;
+    }
+    s.needs_news = false;
+}
+// Opens the oldest Needs you row. False: there is none.
 static bool needs_open(void)
 {
     if (!needs.count) return false;
-    view(NEEDS);
-    if (s.view == NEEDS) ht_needs_open(&needs, needs.row[0].id, false, ms());
+    needs_enter(needs.row[0].id, false, ms());
     return true;
 }
 static void notice_open(void)
@@ -691,6 +721,42 @@ static void hold_open(void)
 {
     if (hold_picks_app()) apps_open();
     else tabs_open();
+}
+// Back from NEEDS, and nothing is told to the computer. A picker opens again on what is shown by now, as its list and the
+// desktop may have moved meanwhile; TABS on no listed tab would switch the desktop to one. A finger that was on its way
+// to the page starts no voice on the face.
+static void needs_back(void)
+{
+    view_t from = s.needs_from;
+    int offset = s.needs_offset;
+    view(HOME);
+    if (from == TABS) {
+        if (!s.tab_count || workspace_index(s.selected_tab) >= 0) tabs_open();
+    } else if (from == APPS) {
+        if (hold_picks_app() || apps_switch()) apps_open();
+    } else if (from != INBOX || s.notice_count) {
+        view(from);
+        s.offset = offset;
+        if (from == INBOX) ht_tab_carousel_reset(&inbox_carousel, s.notice_count, offset);
+    }
+    ht_gesture_guard(&gesture, ms());
+}
+// The page in the middle of the glass is the one shown.
+static void needs_follow(void)
+{
+    int by = ht_tab_carousel_index(&needs_carousel) - needs.index;
+    if (by) ht_needs_turn(&needs, by);
+}
+// To the page beside; past the last row's is the news.
+static void needs_step(int by, uint32_t now)
+{
+    if (needs.index + by < needs.count || !s.notice_count) {
+        ht_tab_carousel_go(&needs_carousel, needs.index + by, now);
+        return;
+    }
+    view(INBOX);
+    ht_tab_carousel_reset(&inbox_carousel, s.notice_count, 0);
+    s.needs_news = true;
 }
 // A pick goes to the daemon, which answers with `apps` and that app's ring; the face lands on its first agent. The app
 // already shown is answered with nothing, so its face stays as it was.
@@ -1061,6 +1127,29 @@ static uint32_t status_wake_ms(uint32_t now)
 }
 static void dispatch(action_t a);   // the hold below acts at once; defined with the other actions
 static void notice_expire(uint32_t now);
+static bool question_view(view_t v);
+// What a Needs you row waits for before it takes the screen, as it is now.
+static ht_needs_guard_t needs_guard(void)
+{
+    return (ht_needs_guard_t){
+        .connected = s.connected,
+        .updating = s.view == OTA || fw_update_active(),
+        .booting = s.loading,
+        .voice = s.voice_open || s.voice_waiting || audio_client_active(),
+        // An answer nobody confirmed stays pending for good: it is on its way no longer.
+        .question = question_view(s.view) || (s.q.pending && !s.q.uncertain),
+        .form = s.view == FORM,
+        .draft = draft.page.active || s.view == DRAFT || s.view == DRAFT_OPTIONS,
+        .selecting = s.view == SELECTION || selection.active || carry.pending || carry.active,
+        .stopping = s.view == STOP,
+        .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || s.app_landing[0] || visit.pending,
+        // The messages that say what became of the person's words: a voice's, its draft's, its answer's to a question.
+        .told = s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
+                                      !strcmp(s.title, "Question changed")),
+        .finger = s.touch_down,
+        .last_touch = s.last_touch,
+    };
+}
 static void surface_tick(uint32_t now)
 {
     notice_flush_reads(now);
@@ -1070,6 +1159,11 @@ static void surface_tick(uint32_t now)
         s.error_until = 0;
         change();
     }
+    needs_closed();
+    ht_needs_guard_t guard = needs_guard();
+    const ht_need_t *due = ht_needs_due(&needs, &guard, s.view == NEEDS, now);
+    if (due) needs_enter(due->id, true, now);
+    if (due && s.view == NEEDS) display_wake();
     if (s.view == TABS && !display_is_asleep()) {
         if (ht_tab_carousel_tick(&tab_carousel, now)) change();
         tabs_sync();
@@ -1080,6 +1174,10 @@ static void surface_tick(uint32_t now)
     if (s.view == INBOX && !display_is_asleep() &&
         ht_tab_carousel_tick(&inbox_carousel, now)) {
         s.offset = ht_tab_carousel_index(&inbox_carousel);   // the page it settles on, rendered or not
+        change();
+    }
+    if (s.view == NEEDS && !display_is_asleep() && ht_tab_carousel_tick(&needs_carousel, now)) {
+        needs_follow();
         change();
     }
     uint8_t phase = status_animated() ? ht_shimmer_phase(now * status_speed()) : 0;
@@ -1862,7 +1960,7 @@ static void inbox_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
     }
     inbox_block(f, cx, alpha, &b);
 }
-static void inbox_close(ht_scene_t *f)
+static void inbox_close(ht_scene_t *f, action_kind_t action)
 {
     enum { CLOSE_X = 203, CLOSE_Y = 16, CLOSE_W = 60, CLOSE_H = 32 };
     // make_close_pill: COL_FG at 10 % over black, the cross centred in it.
@@ -1872,7 +1970,7 @@ static void inbox_close(ht_scene_t *f)
     ht_box(f, CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H, CLOSE_H / 2, close, close);
     ht_text(f, CLOSE_X + (CLOSE_W - cw) / 2, CLOSE_Y + (CLOSE_H - cross->height) / 2, cw, cross, color(0xeaeaf0),
             close, HT_LV_CROSS);
-    s.hits[s.hit_count++] = (hit_t){{CLOSE_X - 40, 0, CLOSE_W + 80, CLOSE_Y + CLOSE_H + 20}, A_HOME, 0, true};
+    s.hits[s.hit_count++] = (hit_t){{CLOSE_X - 40, 0, CLOSE_W + 80, CLOSE_Y + CLOSE_H + 20}, action, 0, true};
 }
 // The page in the middle and its two neighbours, each drawn by `page`; at rest the pages stand on `at`. Returns the
 // page that is in the middle.
@@ -1890,7 +1988,8 @@ static int inbox_pages(ht_scene_t *f, ht_tab_carousel_t *c, int count, int at,
     }
     return current;
 }
-// The middle page's target, from y 110 for `h` px, and the arrows beside it.
+// The middle page's target, from y 110 for `h` px, and the arrows beside it. The needs rows and then the news are one
+// row of pages: past the last of the first, and before the first of the second, is the other's nearest.
 static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int h, action_kind_t action)
 {
     enum { ARROW_X = 26, ARROW_W = 60 };
@@ -1900,20 +1999,28 @@ static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int h, actio
     s.hits[s.hit_count++] = (hit_t){{ARROW_W, 110, HT_WIDTH - 2 * ARROW_W, h}, action, current, s.connected};
     for (int side = -1; side <= 1; side += 2) {
         // A faint chevron on a side with another page; that side's strip pages to it (see notice_contact).
-        int i = current + side;
-        bool more = i >= 0 && i < c->count && !c->touching;
+        hit_t to = {.action = action, .value = current + side};
+        bool more = to.value >= 0 && to.value < c->count;
+        if (!more && side < 0 && action == A_NOTICE && needs.count) {
+            to = (hit_t){.action = A_NEED, .value = needs.count - 1};
+            more = true;
+        } else if (!more && side > 0 && action == A_NEED && s.notice_count) {
+            to = (hit_t){.action = A_NOTICE};
+            more = true;
+        }
+        more = more && !c->touching;
         const char *glyph = side < 0 ? "\xe2\x80\xb9" : "\xe2\x80\xba";
         int w = ht_measure(arrow, glyph), x = side < 0 ? ARROW_X - w / 2 : HT_WIDTH - ARROW_X - w / 2;
         ht_text(f, more ? x : 0, more ? 233 - arrow->height / 2 : 0, more ? w : 1, arrow, more ? ink : BG, BG,
                 more ? glyph : "");
-        if (more) s.hits[s.hit_count++] = (hit_t){{side < 0 ? 0 : HT_WIDTH - ARROW_W, 163, ARROW_W, 140}, action, i,
-                                                  s.connected};
+        if (more) s.hits[s.hit_count++] = (hit_t){{side < 0 ? 0 : HT_WIDTH - ARROW_W, 163, ARROW_W, 140}, to.action,
+                                                  to.value, s.connected};
     }
 }
 static void render_focus_inbox(ht_scene_t *f)
 {
     const ht_font_t *small = &ht_lv_inter_20.base, *mid = &ht_lv_inter_25.base;
-    inbox_close(f);
+    inbox_close(f, A_HOME);
     if (!s.notice_count) {
         const char *empty = "No notification";
         int w = ht_measure(mid, empty);
@@ -1978,7 +2085,7 @@ static void needs_pill(ht_scene_t *f, int x, int hit_x, const char *label, int b
 static void render_needs(ht_scene_t *f)
 {
     const ht_font_t *small = &ht_lv_inter_20.base, *mid = &ht_lv_inter_25.base;
-    inbox_close(f);
+    inbox_close(f, A_NEED_ASIDE);
     if (!needs.count) return;
     int current = inbox_pages(f, &needs_carousel, needs.count, needs.index, needs_page);
     inbox_arrows(f, &needs_carousel, 241, A_NEED);
@@ -2392,6 +2499,10 @@ static action_t make_action(hit_t h)
         COPY(a.id, s.agents[h.value].id);
     else if (h.action == A_NOTICE && h.value < s.notice_count)
         COPY(a.id, s.notice[h.value].agent_id);
+    else if (h.action == A_NEED && h.value < needs.count)
+        COPY(a.text, needs.row[h.value].id);
+    else if (h.action == A_NEED_SEND && ht_needs_page(&needs))
+        COPY(a.text, ht_needs_page(&needs)->id);
     else if (h.action == A_TAB && h.value < s.tab_count)
         COPY(a.id, tab_id_at(h.value));
     else if (h.action == A_APP && h.value < s.app_count)
@@ -2426,6 +2537,26 @@ static void open_question(void)
     action_t a={.kind=A_QUESTION_READ,.revision=revision}; COPY(a.id,agent); copy(a.text,sizeof s.q.fetch,s.q.fetch);
     if (!queue(a)) { s.q.loading=false; COPY(s.q.error,"Could not load. Open the alert again."); }
     view(QUESTION);
+}
+// A tap on the page of that row opens its agent, the row named: the card stays, behind the bell (P1). A pane question of
+// an agent on the roster has its own screens (P19), and they read the agent on the face.
+static void needs_tap(const char *id)
+{
+    const ht_need_t *row = ht_needs_page(&needs);
+    if (s.view != NEEDS || !s.connected || !row || strcmp(row->id, id)) return;
+    int at = find(row->agent);
+    if (row->kind == HT_NEED_PANE && at >= 0 && cable_client_supports(CABLE_FEATURE_QUESTIONS)) {
+        s.active = at;
+        open_question();
+        return;
+    }
+    action_t open = {.kind = A_DESKTOP};
+    COPY(open.id, row->agent);
+    COPY(open.text, row->id);
+    if (!queue(open)) return;
+    // To the face, as a notice's tap goes: the agent's own, once the app has it in front.
+    view(HOME);
+    ht_gesture_guard(&gesture, ms());
 }
 static bool question_answer(void)
 {
@@ -2576,6 +2707,12 @@ static void dispatch(action_t a)
         break;
     case A_INBOX:
         notice_open();
+        break;
+    case A_NEED:
+        needs_tap(a.text);
+        break;
+    case A_NEED_ASIDE:
+        if (s.view == NEEDS) needs_back();
         break;
     case A_NOTICE: {
         if (s.connected && a.id[0] && !agent_allows(a.id, CABLE_CAP_F)) {
@@ -2906,7 +3043,6 @@ static void dispatch(action_t a)
     case A_DRAFT_COMMAND:
     case A_VISIT_SEND:
     case A_SCROLL:
-    case A_NEED:
     case A_NEED_SEND:
         break;
     }
@@ -2957,7 +3093,7 @@ static void worker(void *unused)
             cable_client_send_focus(a.id);
             break;
         case A_DESKTOP:
-            cable_client_send_open(a.id, NULL, NULL);
+            cable_client_send_open(a.id, NULL, a.text[0] ? a.text : NULL);   // a needs page's tap names its row
             break;
         case A_NOTICE_READ:
             cable_client_notification_read(a.id, a.text);
@@ -3081,6 +3217,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
 {
     if (!s.ready)
         return;
+    s.last_touch = now;
     bool surface = s.view == HOME || s.view == AGENT;
     if (s.touch_down && !s.touch_cancelled) {
         // Classify this sample before the hold deadline. A delayed MOVE/UP
@@ -3106,7 +3243,9 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         s.tab_drag = 0;
         s.pressed = -1;
         pressed_action = make_action((hit_t){.action = A_NONE});
-        for (int i = 0; i < s.hit_count; i++) {
+        // P2. By the clock and not this sample's time: what came while the sample waited for the lock came after it.
+        bool dead = s.view == NEEDS && ht_needs_dead(&needs, now, ms());
+        for (int i = 0; i < s.hit_count && !dead; i++) {
             hit_t h = s.hits[i];
             if (h.enabled && hit_contains(&h, x, y)) {
                 s.pressed = i;
@@ -3121,8 +3260,10 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         if (s.view == APPS && pressed_action.kind == A_APP) ht_tab_carousel_begin(&app_carousel, x, now);
         if (s.view == AGENTS && pressed_action.kind == A_AGENT)
             ht_tab_carousel_begin(&pane_carousel, x, now);
-        if (s.view == INBOX && pressed_action.kind == A_NOTICE)
-            ht_tab_carousel_begin(&inbox_carousel, x, now);
+        if (pressed_action.kind == A_NOTICE || pressed_action.kind == A_NEED) {
+            if (s.view == INBOX) ht_tab_carousel_begin(&inbox_carousel, x, now);
+            if (s.view == NEEDS) ht_tab_carousel_begin(&needs_carousel, x, now);
+        }
         ht_gesture_begin(&gesture, x, y, now, ((uint32_t)s.view << 8) | pressed_action.kind);
         if (pressed_action.kind != A_PET && pressed_action.kind != A_FORM_MAIN && pressed_action.kind != A_FORM_SAY &&
             pressed_action.kind != A_ANSWER && pressed_action.kind != A_DRAFT_SEND && pressed_action.kind != A_DRAFT_EDIT &&
@@ -3152,6 +3293,8 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             if (gesture.axis == 2 && ht_tab_carousel_move(&pane_carousel, x, now)) change();
         } else if (s.view == INBOX && inbox_carousel.touching) {
             if (gesture.axis == 2 && ht_tab_carousel_move(&inbox_carousel, x, now)) change();
+        } else if (s.view == NEEDS && needs_carousel.touching) {
+            if (gesture.axis == 2 && ht_tab_carousel_move(&needs_carousel, x, now)) change();
         } else if ((s.view == AGENTS || s.view == SETTINGS) && gesture.axis == 1) {
             tabs_move((s.last_y - y) * (scroll_reversed ? -1 : 1));
         } else if (s.view == DRAFT && gesture.axis == 1) {
@@ -3178,6 +3321,9 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         bool pane_tap = pane_contact && ht_tab_carousel_end(&pane_carousel, x, gesture.axis == 2, now);
         bool notice_contact = s.view == INBOX && inbox_carousel.touching;
         bool notice_tap = notice_contact && ht_tab_carousel_end(&inbox_carousel, x, gesture.axis == 2, now);
+        bool need_contact = s.view == NEEDS && needs_carousel.touching;
+        bool need_tap = need_contact && ht_tab_carousel_end(&needs_carousel, x, gesture.axis == 2, now);
+        bool dead = s.view == NEEDS && ht_needs_dead(&needs, s.touch_started, ms());
         if (s.view == AGENTS) {
             // the pages own the contact (pane_contact, below)
         } else if (!s.touch_cancelled && (s.view == AGENTS || s.view == SETTINGS) && gesture.axis == 1)
@@ -3196,6 +3342,8 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         s.pressed = -1;
         if (scrolled || s.touch_cancelled) {
             // Motion owns this entire contact, even if it returns to its start.
+        } else if (dead) {
+            // P2: it began before what is shown came by itself, or in the first 0.7 s of that.
         } else if (tab_contact) {
             int index = pressed_action.value;
             if (tab_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_TAB && index >= 0 &&
@@ -3215,11 +3363,23 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         } else if (notice_contact) {
             // Browsing the notices changes nothing but the page (and so s.offset); a tap on the page opens that agent.
             int index = pressed_action.value;
-            if (notice_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_NOTICE && index >= 0 &&
+            bool back = gesture.axis == 2 ? dx > 60 && inbox_carousel.origin < HT_TAB_PITCH / 2 :
+                notice_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_NEED;
+            if (back && needs.count) needs_enter(needs.row[needs.count - 1].id, false, ms());
+            else if (notice_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_NOTICE && index >= 0 &&
                 index < s.notice_count && !strcmp(pressed_action.id, s.notice[index].agent_id)) {
                 if (index != ht_tab_carousel_index(&inbox_carousel)) ht_tab_carousel_go(&inbox_carousel, index, now);
                 else dispatch(pressed_action);   // an arrow's side pages; the page opens
             }
+            change();
+        } else if (need_contact) {
+            // A tap on the page opens its agent, wherever its row stands in the list by now. A swipe or an arrow's side
+            // turns the pages, past the last to the news.
+            if (need_tap && result == HT_TOUCH_TAP) {
+                if (!strcmp(pressed_action.text, needs.row[needs.index].id)) dispatch(pressed_action);
+                else needs_step(x < HT_WIDTH / 2 ? -1 : 1, now);
+            } else if (gesture.axis == 2 && dx < -60 && needs.index == needs.count - 1) needs_step(1, now);
+            if (s.view == NEEDS) needs_follow();
             change();
         } else if (pane_contact) {
             // Browsing the pane pages changes nothing; a tap on a page (or Done) opens that pane.
@@ -3333,7 +3493,9 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 if (!needs_open()) view(INBOX);
             } else if (surface) {
                 // A congested scroll queue cannot turn a scroll into navigation or voice.
-            } else if (s.start_y >= 400 && dy < 0)
+            } else if (s.start_y >= 400 && dy < 0 && s.view == NEEDS)
+                dispatch((action_t){.kind = A_NEED_ASIDE});
+            else if (s.start_y >= 400 && dy < 0)
                 view(HOME);
             else if (s.view == READER) {
                 int next = s.offset + (dy < 0 ? 5 : -5);
@@ -3362,7 +3524,11 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 if (dx > 0) dispatch((action_t){.kind = A_FORM_BACK, .revision = form.page.revision});
             } else if (question_view(s.view)) {
                 if (dx>0 && !s.q.pending) view(s.view==ANSWER_REVIEW ? CHOICE : s.view==CHOICE ? QUESTION : HOME);
-            } else if (s.view == INBOX && s.notice_count)
+            } else if (s.view == NEEDS)
+                needs_step(dx < 0 ? 1 : -1, now);
+            else if (s.view == INBOX && needs.count && dx > 0 && !s.offset)
+                needs_enter(needs.row[needs.count - 1].id, false, ms());
+            else if (s.view == INBOX && s.notice_count)
                 s.offset = (s.offset + (dx < 0 ? 1 : s.notice_count - 1)) % s.notice_count;
             else if (surface && s.count && s.connected && !s.loading) {
                 int i = s.active < 0 ? 0 : (s.active + (dx < 0 ? 1 : s.count - 1)) % s.count;
@@ -3383,8 +3549,11 @@ void habitat_touch_cancel(void)
 {
     bool visible = s.touch_down || s.pressed >= 0;
     input_cancel();
-    // No release follows to settle APPS' pages (one cancelled any other way still ends them on its release).
+    // No release follows to settle APPS' and NEEDS' pages (one cancelled any other way still ends them on its release).
     ht_tab_carousel_cancel(&app_carousel);
+    ht_tab_carousel_cancel(&needs_carousel);
+    // The touch that wakes the glass comes here too. A sensor that only fails is no touch.
+    if (visible || display_is_asleep()) s.last_touch = ms();
     s.touch_down = false; // driver swallows the rest of this contact until a trustworthy UP
     if (visible) change();
 }
@@ -3399,6 +3568,13 @@ uint32_t habitat_next_wake_ms(void)
     if (s.view == APPS && app_carousel.animating && !display_is_asleep()) delay = 16;
     if (s.view == AGENTS && pane_carousel.animating && !display_is_asleep()) delay = 16;
     if (s.view == INBOX && inbox_carousel.animating && !display_is_asleep()) delay = 16;
+    if (s.view == NEEDS && needs_carousel.animating && !display_is_asleep()) delay = 16;
+    // A row that waits for the last touch alone opens as its 2 s end.
+    ht_needs_guard_t guard = needs_guard();
+    uint32_t quiet = now - guard.last_touch;
+    guard.last_touch = now - HT_NEEDS_QUIET_MS;
+    if (quiet < HT_NEEDS_QUIET_MS && HT_NEEDS_QUIET_MS - quiet < delay &&
+        ht_needs_due(&needs, &guard, s.view == NEEDS, now)) delay = HT_NEEDS_QUIET_MS - quiet;
     if (selection.pending && delay > 100) delay = 100;
     if (visit.pending && delay > 100) delay = 100;
     if (s.view == FORM && delay > 100) delay = 100;
@@ -3792,7 +3968,7 @@ void ui_project_remove(const char *id)
     display_lock();
     int i = find(id);
     if (i >= 0) {
-        if (s.active == i && s.view != TABS) {
+        if (s.active == i && s.view != TABS && s.view != NEEDS) {
             input_cancel();
         }
         memmove(&s.agents[i], &s.agents[i + 1], (size_t)(s.count - i - 1) * sizeof(agent_t));
@@ -3808,7 +3984,7 @@ void ui_project_remove(const char *id)
 void ui_project_clear_all(void)
 {
     display_lock();
-    if (s.view != TABS) input_cancel();
+    if (s.view != TABS && s.view != NEEDS) input_cancel();
     s.count = 0;
     s.active = -1;
     change();
@@ -3986,7 +4162,7 @@ void ui_focus_project(const char *id)
     s.pending_focus[0] = 0;
     bool opened = s.opening_notice[0] && !strcmp(s.opening_notice, id);
     if (opened) s.opening_notice[0] = 0;
-    if (s.active != i && s.view != TABS) {
+    if (s.active != i && s.view != TABS && s.view != NEEDS) {
         input_cancel();
     }
     s.active = i;
@@ -4029,13 +4205,13 @@ void ui_land_after_reload(void)
     if (s.loading && (workspace.phase==HT_WORKSPACE_IDLE || workspace.phase==HT_WORKSPACE_READY)) {
         ht_workspace_cancel_request(&workspace);
         s.loading = false;
-        // The switch's APPS stays as TABS does: it was opened while the swipe's tab was loading.
-        if (s.view != TABS && !apps_from_switch()) view(HOME);
+        // The switch's APPS stays as TABS does: it was opened while the swipe's tab was loading. A needs page stays too.
+        if (s.view != TABS && s.view != NEEDS && !apps_from_switch()) view(HOME);
     }
     // The ring of an app picked here: the `apps` that names it came first, so this list is that app's.
     if (s.app_landing[0] && !strcmp(s.app_landing, s.app_shown)) {
         s.app_landing[0] = 0;
-        if (s.active != 0) input_cancel();
+        if (s.active != 0 && s.view != NEEDS) input_cancel();
         s.active = s.count ? 0 : -1;
     }
     change();
@@ -4290,6 +4466,11 @@ void ui_notif_replace(const cable_notif_t *rows, int count)
 bool ui_needs_replace(const ht_need_t *rows, int count, int total)
 {
     display_lock();
+    needs_closed();
+    const ht_need_t *page = ht_needs_page(&needs);
+    char shown[sizeof needs.row[0].id] = "";
+    int at = needs.index;
+    if (page) COPY(shown, page->id);
     bool rings = ht_needs_replace(&needs, rows, count, total, ms());
     for (int i = 0; i < needs.count; i++) {
         // Drawn as a notice's words are (notice_add).
@@ -4297,7 +4478,23 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         recap_preview(text, sizeof text, needs.row[i].text);
         COPY(needs.row[i].text, text);
     }
-    if (s.view == NEEDS && !needs.count) view(HOME);
+    page = ht_needs_page(&needs);
+    if (s.view == NEEDS && !page) needs_back();
+    else if (s.view == NEEDS && strcmp(page->id, shown)) {
+        // Another page is there: the finger on the one before is not for it.
+        input_cancel();
+        ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    } else if (s.view == NEEDS) {
+        // The same page, at its place by now: a drag and what it settles on go on from there.
+        int by = (needs.index - at) * HT_TAB_PITCH, last = (needs.count - 1) * HT_TAB_PITCH;
+        needs_carousel.count = needs.count;
+        needs_carousel.position += by;
+        needs_carousel.origin += by;
+        needs_carousel.from += by;
+        needs_carousel.target += by;
+        if (needs_carousel.target > last) needs_carousel.target = last;
+        if (needs_carousel.target < 0) needs_carousel.target = 0;
+    }
     change();
     if (rings) display_wake();
     display_unlock();
@@ -4307,13 +4504,14 @@ void ui_needs_forget(void)
 {
     display_lock();
     ht_needs_forget(&needs);
-    if (s.view == NEEDS) view(HOME);
+    if (s.view == NEEDS) needs_back();
     change();
     display_unlock();
 }
 void ui_clarify_result(const char *id, const char *request, bool ok, const char *message)
 {
     display_lock();
+    needs_closed();   // what it says is for the page as it is, open or not
     if (ht_needs_result(&needs, id, request, ok, message)) change();
     display_unlock();
 }
@@ -4457,7 +4655,7 @@ void ui_service_model_picker(void)
     static EXT_RAM_BSS_ATTR model_item_t results[48];
     int n = cable_client_models_list(id, "model", selected, results, 48);
     display_lock();
-    if (s.view == MODELS && !strcmp(id, s.model_agent)) {
+    if ((s.view == MODELS || (s.view == NEEDS && s.needs_from == MODELS)) && !strcmp(id, s.model_agent)) {
         s.model_count = n < 0 ? 0 : n;
         memcpy(s.models, results, (size_t)s.model_count * sizeof(model_item_t));
         change();
@@ -4994,8 +5192,11 @@ void ui_voice_routed(bool auto_sent, bool need_new, const char *route, const cha
 void ui_boot_pressed(void)
 {
     display_lock();
+    s.last_touch = ms();
     if (s.voice_open || audio_client_active()) {
         dispatch((action_t){.kind = A_VOICE_ABORT});
+    } else if (s.view == NEEDS) {
+        dispatch((action_t){.kind = A_NEED_ASIDE});
     } else if (s.view == AGENT && active() && active()->busy) {
         COPY(s.stop_agent, active()->id);
         view(STOP);
