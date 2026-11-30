@@ -3906,6 +3906,10 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         state.rows = state.rows.filter((held) => held.id !== id)
         return { ok: true }
       }),
+      clarify: vi.fn<NonNullable<CableHost['clarify']>>(async (id) => {
+        state.rows = state.rows.filter((held) => held.id !== id)
+        return { ok: true }
+      }),
       transcribe: vi.fn(async () => WORDS), voiceEnded: vi.fn(), spoke: vi.fn(), onFault: vi.fn(),
       appFocus: vi.fn((): { machineId: string; agentId: string } | undefined => ({ machineId: 'mac-local', agentId: 'a2' })),
     }
@@ -4372,6 +4376,318 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(onFault).not.toHaveBeenCalled()
       expect(lines.filter((line) => line.startsWith('cable: needs not sent'))).toHaveLength(2)
       expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+  })
+
+  // Its other button asks the agent back, and the host says whether one was sent: these are the frame and its one answer,
+  // whatever the host says, which is no to every one while Clarify is off.
+  describe('Clarify on a card', () => {
+    const CARD = '0a1b2c3d'
+    const NOT_OK = { ok: false, message: NOT_SENT }
+    const COULD_NOT = { ok: false, message: 'Could not send. Check the terminal before trying again.' }
+    const result = (requestId: unknown, over: Record<string, unknown> = { ok: true }) => ({ t: 'clarify.result', id: CARD, requestId, ...over })
+    /** A greeted dial, its presses of Clarify and what it was answered. */
+    async function pressing(host: CableHost, says?: Record<string, unknown>) {
+      const c = await dial(host, says)
+      const press = async (requestId: unknown, id: unknown = CARD) => {
+        c.port.say({ t: 'clarify', id, requestId })
+        await settled()
+      }
+      const answers = () => c.port.sent.filter((m) => m.t === 'clarify.result')
+      return { ...c, press, answers }
+    }
+    /** The monotonic clock and the session's ticks, [ms] on. */
+    const later = async (ms: number) => {
+      vi.advanceTimersByTime(ms)
+      await settled()
+    }
+
+    it('names the card to the host and nothing else, and its answer follows the rows without it', async () => {
+      const { host, clarify, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus } = desk({ route: vi.fn() })
+      const { press, answers, order, rows } = await pressing(host)
+      await press('press-1')
+      expect(clarify.mock.calls).toEqual([[CARD]])
+      expect(answers()).toEqual([result('press-1')])
+      expect(order).toEqual(['needs', 'clarify.result'])
+      expect(rows()).toEqual([[]])
+      // It is no voice, no tap and no turn of the dial, and it goes by no door of those.
+      for (const other of [replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus, host.sendTurn, host.openAgent, host.focus, host.route]) {
+        expect(other).not.toHaveBeenCalled()
+      }
+    })
+
+    it('is answered in the push chain\'s turn: behind a push under way', async () => {
+      const { host } = desk()
+      const { session, press, order } = await pressing(host)
+      const pushed = heldPush(session, host)
+      await press('press-1')
+      expect(order).toEqual([])
+      await pushed.end()
+      expect(order.slice(-3)).toEqual(['machines.end', 'needs', 'clarify.result'])
+    })
+
+    it('takes its row from both dials, and the other\'s press is told as the host says', async () => {
+      const { host, state, clarify } = desk()
+      state.rows = [row(PIN), row(OTHER)]
+      const [here, other] = [await pressing(host), await pressing(host, { ...NEEDS, mac: 'cc:dd' })]
+      const reached = clarify.getMockImplementation()!
+      clarify.mockImplementationOnce(async (id) => {
+        const sent = await reached(id)
+        // The desk says its change to every dial that holds the rows, a microtask later.
+        queueMicrotask(() => { for (const { session } of [here, other]) void session.syncNeeds() })
+        return sent
+      }).mockImplementation(async () => ({ ok: false, message: 'Answered elsewhere.' }))
+      await here.press('press-1')
+      expect(other.order).toEqual(['needs'])
+      expect(other.rows()).toEqual([[OTHER.id]])
+      // Two dials may draw the same request id, and each dial has a second of its own.
+      await other.press('press-1')
+      expect(here.answers()).toEqual([result('press-1')])
+      expect(other.answers()).toEqual([result('press-1', { ok: false, message: 'Answered elsewhere.' })])
+      expect(clarify).toHaveBeenCalledTimes(2)
+    })
+
+    it.each<[string, SendOutcome, string]>([
+      ['in its words', { ok: false, message: 'Still sending.' }, 'Still sending.'],
+      ['in no words', { ok: false, machine: 'Mac', reason: 'it runs outside Harness' }, NOT_SENT],
+      ['in empty words', { ok: false, message: '' }, NOT_SENT],
+      ['in more than a page\'s line holds', { ok: false, message: 'é'.repeat(100) }, 'é'.repeat(59)],
+    ])('that the host refuses keeps the row, and is told %s', async (_, refusal, message) => {
+      const { host, clarify } = desk()
+      clarify.mockResolvedValueOnce(refusal)
+      const { press, answers, order } = await pressing(host)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', { ok: false, message })])
+      expect(Buffer.byteLength(message)).toBeLessThanOrEqual(119)
+      expect(order).toEqual(['clarify.result'])
+    })
+
+    it.each<[string, NonNullable<CableHost['clarify']>]>([
+      ['rejects', async () => { throw new Error('canary') }], ['throws', () => { throw new Error('canary') }],
+    ])('whose host %s is told it may have gone, and is no fault', async (_, clarify) => {
+      const { host, onFault, lines } = desk({ clarify })
+      const { press, answers, rows } = await pressing(host)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', COULD_NOT)])
+      expect(rows()).toEqual([])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+
+    it('is not sent on a host that has none', async () => {
+      const { host } = desk({ clarify: undefined })
+      const { press, answers } = await pressing(host)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', NOT_OK)])
+    })
+
+    it.each<[string, unknown, string]>([
+      ['of 7 digits', '0a1b2c3', '0a1b2c3'], ['of 9 digits', '0a1b2c3d4', '0a1b2c3d4'], ['in upper case', '0A1B2C3D', '0A1B2C3D'],
+      ['of a wait\'s row', 'w0000001', 'w0000001'], ['with a line end after it', '0a1b2c3d\n', '0a1b2c3d'],
+      ['longer than a row\'s', 'x'.repeat(200), 'x'.repeat(15)], ['that is empty', '', ''],
+      ['that is a number', 12345678, ''], ['that is a list', [CARD], ''], ['that is null', null, ''], ['that is none', undefined, ''],
+    ])('with an id %s is refused unasked, and named as it can be', async (_, id, named) => {
+      const { host, clarify } = desk()
+      const { port, answers } = await pressing(host)
+      port.say({ t: 'clarify', requestId: 'press-1', ...(id !== undefined && { id }) })
+      await settled()
+      expect(answers()).toEqual([result('press-1', { ...NOT_OK, id: named })])
+      expect(clarify).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, unknown]>([
+      ['none', undefined], ['empty', ''], ['of 24 bytes', 'r'.repeat(24)], ['of 24 bytes in fewer letters', 'é'.repeat(12)],
+      ['a number', 7], ['a list', ['press-1']], ['null', null],
+    ])('whose request id cannot be read, %s, is neither answered nor asked', async (_, requestId) => {
+      const { host, clarify } = desk()
+      const { port, press } = await pressing(host)
+      await press(requestId)
+      expect(port.sent).toEqual([])
+      expect(clarify).not.toHaveBeenCalled()
+    })
+
+    it.each([['1 byte', 'r'], ['23 bytes', 'r'.repeat(23)], ['23 bytes of fewer letters', `${'é'.repeat(11)}r`]])(
+      'whose request id is %s is answered by it', async (_, requestId) => {
+        const { host } = desk()
+        const { press, answers } = await pressing(host)
+        await press(requestId)
+        expect(answers()).toEqual([result(requestId)])
+      })
+
+    describe('is asked of the host at most once a second a dial', () => {
+      it('a second within 1 s of the last is refused unasked, whichever card it names', async () => {
+        const { host, clarify } = desk()
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await later(999)
+        await press('press-2', OTHER.id)
+        await later(1)
+        await press('press-3', OTHER.id)
+        expect(answers()).toEqual([result('press-1'), result('press-2', { ...NOT_OK, id: OTHER.id }), result('press-3', { ok: true, id: OTHER.id })])
+        expect(clarify.mock.calls).toEqual([[CARD], [OTHER.id]])
+      })
+
+      // One pressed fast would otherwise be refused for as long as it is pressed.
+      it('one refused for that, or malformed, holds no second back', async () => {
+        const { host, clarify } = desk()
+        const { press } = await pressing(host)
+        await press('press-0', 'w0000001')
+        await press('press-1')
+        await later(600)
+        await press('press-2')
+        await later(400)
+        await press('press-3')
+        expect(clarify).toHaveBeenCalledTimes(2)
+      })
+
+      it('is by the monotonic clock: a wall clock set back holds none', async () => {
+        const { host, clarify } = desk()
+        const { press } = await pressing(host)
+        await press('press-1')
+        vi.setSystemTime(Date.now() - 3_600_000)
+        await later(1_000)
+        await press('press-2')
+        expect(clarify).toHaveBeenCalledTimes(2)
+      })
+    })
+
+    describe('sent again under its request id gets the first one\'s answer, and asks nothing', () => {
+      it('while the first is on its way: both are answered once it is', async () => {
+        const answer = held<SendOutcome>()
+        const { host, state, clarify } = desk()
+        clarify.mockReturnValueOnce(answer.value)
+        const { press, answers, order, rows } = await pressing(host)
+        await press('press-1')
+        await press('press-1')
+        await later(5_000)
+        await press('press-1')
+        expect(answers()).toEqual([])
+        state.rows = []
+        order.length = 0
+        answer.give({ ok: true })
+        await settled()
+        expect(clarify).toHaveBeenCalledTimes(1)
+        expect(answers()).toEqual([result('press-1'), result('press-1'), result('press-1')])
+        expect(order).toEqual(['needs', 'clarify.result', 'clarify.result', 'clarify.result'])
+        expect(rows().at(-1)).toEqual([])
+      })
+
+      it.each<[string, SendOutcome, Record<string, unknown>]>([
+        ['reached', { ok: true }, { ok: true }], ['refused', { ok: false, message: 'Still sending.' }, { ok: false, message: 'Still sending.' }],
+      ])('once the first %s, also naming another card', async (_, outcome, told) => {
+        const { host, clarify } = desk()
+        clarify.mockResolvedValueOnce(outcome)
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await press('press-1')
+        await later(5_000)
+        await press('press-1', OTHER.id)
+        expect(clarify).toHaveBeenCalledTimes(1)
+        expect(answers()).toEqual([result('press-1', told), result('press-1', told), result('press-1', told)])
+      })
+
+      it('also of one refused unasked: the person was told it was not sent', async () => {
+        const { host, clarify } = desk()
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await press('press-2', OTHER.id)
+        await later(2_000)
+        await press('press-2', OTHER.id)
+        expect(clarify.mock.calls).toEqual([[CARD]])
+        const refused = result('press-2', { ...NOT_OK, id: OTHER.id })
+        expect(answers().slice(1)).toEqual([refused, refused])
+      })
+
+      it('of the 16 newest', async () => {
+        const { host, clarify } = desk()
+        clarify.mockImplementation(async () => ({ ok: false, message: 'Answered elsewhere.' }))
+        const { press } = await pressing(host)
+        for (let n = 0; n < 17; n += 1) {
+          await press(`press-${n}`)
+          await later(1_000)
+        }
+        await press('press-1')
+        expect(clarify).toHaveBeenCalledTimes(17)
+        await press('press-0')
+        expect(clarify).toHaveBeenCalledTimes(18)
+      })
+    })
+
+    it('on its way as the dial is unplugged costs nothing, and no later port is answered', async () => {
+      const answer = held<SendOutcome>()
+      const { host, clarify, onFault } = desk()
+      clarify.mockReturnValueOnce(answer.value)
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
+        ports.push(new LoopbackPort(onData, onClosed))
+        return ports.at(-1)!
+      })
+      onTestFinished(() => session.stop())
+      session.start()
+      await settled()
+      ports[0].say(NEEDS)
+      await settled()
+      ports[0].say({ t: 'clarify', id: CARD, requestId: 'press-1' })
+      await settled()
+      expect(clarify).toHaveBeenCalledTimes(1)
+      await ports[0].close()
+      for (let n = 0; n < 5; n += 1) await later(1_000)
+      ports[1].say(NEEDS)
+      await settled()
+      answer.give({ ok: true })
+      await settled()
+      for (const { sent } of ports) expect(sent.filter((m) => m.t === 'clarify.result')).toEqual([])
+      expect(onFault).not.toHaveBeenCalled()
+      // Asked for there under its request id, it is told what became of it.
+      ports[1].say({ t: 'clarify', id: CARD, requestId: 'press-1' })
+      await settled()
+      expect(ports[1].sent.filter((m) => m.t === 'clarify.result')).toEqual([result('press-1')])
+      expect(clarify).toHaveBeenCalledTimes(1)
+    })
+
+    it('rows that cannot be read cost it no answer', async () => {
+      const { host, lines, onFault } = desk()
+      const { press, answers } = await pressing(host)
+      host.needRows = () => { throw new Error('canary') }
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1')])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(lines.filter((line) => line.startsWith('cable: needs not sent'))).toHaveLength(1)
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+
+    it('is logged in fixed words: no id, no request and no words of its agent\'s', async () => {
+      const { host, clarify, lines } = desk()
+      const { press } = await pressing(host)
+      lines.length = 0
+      await press('press-1')
+      await later(1_000)
+      clarify.mockResolvedValueOnce({ ok: false, message: 'secret-session is busy. Say it when it is done.' })
+      await press('press-2')
+      await later(1_000)
+      clarify.mockRejectedValueOnce(new Error('secret-session'))
+      await press('press-3')
+      // One the host is not asked about says nothing: a dial that floods would fill the log.
+      await press('press-4')
+      await press('press-5', 'w0000001')
+      expect(lines.filter((line) => line.includes('clarify'))).toEqual(
+        ['cable: clarify → sent', 'cable: clarify → refused', 'cable: clarify → failed · Error'])
+      expect(lines.filter((line) => /secret-session|Merge it|s-9|0a1b2c3d|press-/.test(line))).toEqual([])
+    })
+
+    it('leaves a recording under way as it is', async () => {
+      const { host, sendReply, voiceEnded } = desk({ clarify: async () => ({ ok: false, message: 'Still sending.' }) })
+      const { port, press, answers } = await pressing(host)
+      const uploadId = 'take-1'
+      port.say({ t: 'voice.begin', uploadId, ...PRESS })
+      for (const frame of heardClip()) port.pcm(frame)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', { ok: false, message: 'Still sending.' })])
+      expect(voiceEnded).not.toHaveBeenCalled()
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
     })
   })
 

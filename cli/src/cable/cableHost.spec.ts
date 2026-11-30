@@ -3749,6 +3749,25 @@ describe('the dial reaches the fleet through the core\'s port', () => {
         })
     })
 
+    // Clarify on a card: the dial names the card, and the desk alone says whose it is and what is sent.
+    describe('a Clarify on a card', () => {
+      it.each<SendOutcome>([{ ok: true }, { ok: false, message: 'scratch is busy. Say it when it is done.' }])(
+        'goes to the desk by the card\'s id alone, and is answered as it answers: %j', async (outcome) => {
+          const { host, w, observed, fleet } = setup()
+          w.clarify = vi.fn(async () => outcome)
+          expect(await host.clarify('0a1b2c3d')).toEqual(outcome)
+          expect(w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d')
+          expect(observed.send).not.toHaveBeenCalled()
+          for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
+        })
+
+      it('is not sent where no desk is wired', async () => {
+        const { host, observed } = setup()
+        expect(await host.clarify('0a1b2c3d')).toEqual({ ok: false })
+        expect(observed.send).not.toHaveBeenCalled()
+      })
+    })
+
     // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): an answer for an agent outside
     // Harness, whatever its id, approves nothing, and the fleet never hears of it.
     it('an answer or a reviewed answer for an agent outside Harness, an approval\'s id or not, reaches nothing', async () => {

@@ -15,7 +15,8 @@
  * - unplugged and plugged in again, and asked for by a dial that rebooted with its port open, a row comes back with no
  *   ring and takes no screen;
  * - after the devices restart the rows come back the same way, and Voice on one answers that card alone;
- * - `/clear` between a press of Voice and its send: the words reach neither session.
+ * - `/clear` between a press of Voice and its send: the words reach neither session;
+ * - a `clarify` frame, whose rule is written and off: it is refused, and nothing of its card moves.
  * No line of the daemon's log holds a card's line, its id, the words or an outside session's id.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -544,5 +545,34 @@ describe('the Needs you rows of a round dial', () => {
     await closed(d, 'gone')
     expect(went(d, 'voice')).toBe(0)
     logHolds(d, id, engine.sessionId, next)
+  })
+
+  // Clarify is off (Diego, 2026-11-30): no row offers it, and a dial that sends it all the same is told so, at once, also
+  // when it sends it again.
+  it('a Clarify is refused: its row and the agent\'s --list are as they were, and its mod is given nothing', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    const listening = mod(d, engine.sessionId)
+    const id = await rung(d, caller, cwd)
+    await withVoice(dial, id)
+    const rows = (await listAgain(dial)).map((each) => ({ ...each, ageS: expect.any(Number) }))
+    expect(rows).toMatchObject([{ id, act: 'v' }])
+    const cards = await open(d, caller, cwd)
+    expect(cards).toEqual([id])
+
+    const since = dial.messages.length
+    for (const requestId of ['clarify-1', 'clarify-1', 'clarify-2']) {
+      const pressed = dial.messages.length
+      dial.send({ t: 'clarify', id, requestId })
+      expect(await dial.next((m) => m.t === 'clarify.result', SEEN_MS, 'the answer to Clarify', pressed))
+        .toEqual({ t: 'clarify.result', id, requestId, ok: false, message: 'Not sent. Try again.' })
+    }
+    expect(await listAgain(dial)).toEqual(rows)
+    expect(await open(d, caller, cwd)).toEqual(cards)
+    expect(listening.taken).toEqual([])
+    expect(d.log()).not.toContain('[device] notice · ')
+    for (const what of ['ring', 'take'] as const) expect(said(dial, id, what, since)).toEqual([])
+    logHolds(d, id, engine.sessionId)
   })
 })
