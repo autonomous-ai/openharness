@@ -29,9 +29,10 @@ export interface DialPluginDeps {
   /** The default homes. */
   claudeHome: string
   codexHome: string
-  /** The engine pointed at [home], on that child alone; null when it is not on this computer. */
-  claudeIn(home: string): ClaudeRun | null
-  codexIn(home: string): CodexRun | null
+  /** The engine pointed at [home] and run in it, on that child alone; null when it is not on this computer. In it: a
+   *  marketplace's removal goes over the project settings of where it runs too, such as a repository the person is in. */
+  claudeIn(home: string): Promise<ClaudeRun | null>
+  codexIn(home: string): Promise<CodexRun | null>
   now(): number
   tildify(path: string): string
 }
@@ -180,7 +181,7 @@ async function fromClaude(step: Step, home: Home, shared: boolean, recorded: boo
   if (before === 'unknown') return recorded && existsSync(settings) ? 'settings not read' : undefined
   if (before === 'off' || (shared && before !== 'on')) return undefined
   if (!step.inTime()) return 'timeout'
-  const run = deps.claudeIn(home.path)
+  const run = await deps.claudeIn(home.path)
   const missing = (): void => { removal.notes.push(notFound(step, 'claude', home, shared ? DISABLES : REMOVES.claude)) }
   if (!run) {
     if (before === 'on') missing()
@@ -235,7 +236,7 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
     return undefined
   }
   if (!step.inTime()) return 'timeout'
-  const run = deps.codexIn(home.path)
+  const run = await deps.codexIn(home.path)
   if (!run) {
     if (state.plugin === 'on') removal.notes.push(notFound(step, 'codex', home, REMOVES.codex))
     return undefined

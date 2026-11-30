@@ -158,7 +158,7 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   }
   const deps: DialPluginDeps = {
     platform: 'darwin', dataDir, folder, claudeHome, codexHome, tildify,
-    claudeIn: (home) => find('claude', home, claudeIn), codexIn: (home) => find('codex', home, codexIn),
+    claudeIn: async (home) => find('claude', home, claudeIn), codexIn: async (home) => find('codex', home, codexIn),
     now: () => state.now, ...over,
   }
 

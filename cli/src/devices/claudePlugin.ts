@@ -76,11 +76,11 @@ const FOLDER_ERROR = "Harness could not write Claude Code's plugin folder."
 const NO_ANSWER = 'Claude Code did not answer.'
 const UNLISTED = 'Claude Code did not list its plugins.'
 
-/** [bin] run with no shell, its stdin closed; [env] the child's environment, the process's own by default. Its time
- *  ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would hold the pass. On
- *  Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that is not such a
- *  shim only cmd.exe could run, and is refused. */
-export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): ClaudeRun {
+/** [bin] run with no shell, its stdin closed; [env] the child's environment and [cwd] its folder, the process's own by
+ *  default. Its time ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would hold
+ *  the pass. On Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that is not
+ *  such a shim only cmd.exe could run, and is refused. */
+export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string): ClaudeRun {
   return (args, timeoutMs) => new Promise((resolve) => {
     let program
     try {
@@ -100,7 +100,7 @@ export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: Nod
     let child: ChildProcess
     try {
       child = execFile(program.file, program.args,
-        { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT_BYTES, env: program.env ?? env, windowsHide: true },
+        { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT_BYTES, env: program.env ?? env, cwd, windowsHide: true },
         (error, stdout, stderr) => {
           // A missing file or output past the bound has no exit code: it is no answer.
           const code = !error ? 0 : typeof error.code === 'number' ? error.code : null
@@ -151,23 +151,38 @@ function pointedAt(home: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Claude Code as the daemon finds it for its own agents; null when it is not on this computer or the lookup failed.
+ * [engine]'s binary as the daemon finds it for its own agents; null when it is not on this computer or the lookup failed.
  * With [shell] the lookup reads the person's interactive PATH, which the devices' own (launchd's bare one) may lack, by
  * starting their login shell; without it, it looks only where no shell is started. Windows has no login shell to read,
- * and the devices there have the person's own PATH: both look where no shell is started (claudeInstalled). The child
- * gets the folder `claude` is in first, so an npm install's `#!/usr/bin/env node` finds the node beside it. It is
- * pointed at [home] whatever CLAUDE_CONFIG_DIR the daemon was started with (an Orca profile's shell), so the plugin goes
- * into the home whose settings the devices read; ~/.claude is Claude Code's own default and needs none.
+ * and the devices there have the person's own PATH: both look where no shell is started (claudeInstalled).
  */
-export async function claudeFound(home: string, shell: boolean): Promise<ClaudeRun | null> {
-  let bin: string | null
+export async function engineLookup(engine: 'claude' | 'codex', shell: boolean): Promise<string | null> {
   try {
-    bin = shell && process.platform !== 'win32' ? installedEngineBin('claude', await agentCommandOwnershipSnapshotAsync()) : engineNearby('claude')
+    return shell && process.platform !== 'win32' ? installedEngineBin(engine, await agentCommandOwnershipSnapshotAsync()) : engineNearby(engine)
   } catch {
     return null
   }
-  if (!bin) return null
-  return claudeRunner(bin, pointedAt(home, { ...process.env, PATH: [dirname(bin), process.env.PATH].filter(Boolean).join(delimiter) }))
+}
+
+/** A found [bin]'s environment: its folder first on PATH, so an npm install's `#!/usr/bin/env node` finds the node
+ *  beside it. */
+export function foundEnv(bin: string): NodeJS.ProcessEnv {
+  return { ...process.env, PATH: [dirname(bin), process.env.PATH].filter(Boolean).join(delimiter) }
+}
+
+/**
+ * The [bin] engineLookup found, pointed at [home] whatever CLAUDE_CONFIG_DIR the daemon was started with (an Orca
+ * profile's shell), so the plugin goes into the home whose settings the devices read; ~/.claude is Claude Code's own
+ * default and needs none. [cwd]: claudeRunner's.
+ */
+export function claudePointed(bin: string, home: string, cwd?: string): ClaudeRun {
+  return claudeRunner(bin, pointedAt(home, foundEnv(bin)), process.platform, cwd)
+}
+
+/** Claude Code as engineLookup finds it, pointed at [home]; null when it does not. */
+export async function claudeFound(home: string, shell: boolean): Promise<ClaudeRun | null> {
+  const bin = await engineLookup('claude', shell)
+  return bin ? claudePointed(bin, home) : null
 }
 
 const VERSION = /(\d+)\.(\d+)\.(\d+)/

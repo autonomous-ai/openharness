@@ -10,11 +10,11 @@
  * nothing there and runs nothing after `--version`.
  */
 import { realpathSync, statSync } from 'node:fs'
-import { basename, delimiter, dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parseVersion, versionAtLeast } from '../engines/kit/runtime.js'
-import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
-import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, failureReason, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
+import { engineNearby, installedEngineBin } from '../lib/engineBin.js'
+import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, engineLookup, failureReason, foundEnv, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
 import { filesContentHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 
@@ -121,17 +121,15 @@ export function codexHomeState(home: string, folder: string): { marketplace: 'ha
   return config === 'unknown' ? config : { marketplace: marketplaceIn(config, folder), plugin: stateIn(config) }
 }
 
-/** The Codex the daemon would run, pointed at [home]; its folder first on PATH, so an npm install's
- *  `#!/usr/bin/env node` finds the node beside it. [shell]: claudeFound's. */
+/** The [bin] engineLookup found, pointed at [home]. [cwd]: claudeRunner's. */
+export function codexPointed(bin: string, home: string, cwd?: string): CodexRun {
+  return codexRunner(bin, { ...foundEnv(bin), CODEX_HOME: home }, cwd)
+}
+
+/** The Codex the daemon would run, as engineLookup finds it, pointed at [home]; null when it does not. */
 export async function codexFound(home: string, shell: boolean): Promise<CodexRun | null> {
-  let bin: string | null
-  try {
-    bin = shell && process.platform !== 'win32' ? installedEngineBin('codex', await agentCommandOwnershipSnapshotAsync()) : engineNearby('codex')
-  } catch {
-    return null
-  }
-  if (!bin) return null
-  return codexRunner(bin, { ...process.env, CODEX_HOME: home, PATH: [dirname(bin), process.env.PATH].filter(Boolean).join(delimiter) })
+  const bin = await engineLookup('codex', shell)
+  return bin ? codexPointed(bin, home) : null
 }
 
 /** Codex as claudeRunIn finds Claude Code, pointed at [home] on this child alone; null: no `codex`. */
@@ -140,7 +138,7 @@ export function codexRunIn(home: string): CodexRun | null {
   return bin ? codexRunner(bin, { ...process.env, CODEX_HOME: home }) : null
 }
 
-const codexRunner = (bin: string, env: NodeJS.ProcessEnv): CodexRun => Object.assign(claudeRunner(bin, env), { bin })
+const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string): CodexRun => Object.assign(claudeRunner(bin, env, process.platform, cwd), { bin })
 
 /** `--version`'s answer by the binary's real path, for its modification time then. Asked for each home, a hanging Codex
  *  could hold one pass up to 16 minutes (64 homes × 15 s). The promise is kept, so two asks at once share one; once it

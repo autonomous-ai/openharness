@@ -113,13 +113,25 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
       return (await removeEngineHooks(targets)).map((hook) => labelHookRemoval(hook, labels))
     },
     removeDialPlugin: async (keepData) => {
-      const { claudeRunIn } = await import('../../devices/claudePlugin.js')
-      const { codexRunIn } = await import('../../devices/codexPlugin.js')
+      const { claudePointed, engineLookup } = await import('../../devices/claudePlugin.js')
+      const { codexPointed } = await import('../../devices/codexPlugin.js')
       const { removeDialPlugin } = await import('./dialPlugin.js')
+      // Found as the devices found the engine they set up, the login shell's PATH read too: at most once each, for a home
+      // that needs a command.
+      let claude: Promise<string | null> | undefined
+      let codex: Promise<string | null> | undefined
       return removeDialPlugin({
         platform: process.platform, dataDir: env.ADAPTER_DATA_DIR, folder: harnessPath('claude-marketplace', home),
         claudeHome: dirname(env.CLAUDE_PROJECTS_DIR), codexHome: env.CODEX_HOME,
-        claudeIn: claudeRunIn, codexIn: codexRunIn, now: Date.now, tildify: options.tildify,
+        claudeIn: async (engineHome) => {
+          const bin = await (claude ??= engineLookup('claude', true))
+          return bin === null ? null : claudePointed(bin, engineHome, engineHome)
+        },
+        codexIn: async (engineHome) => {
+          const bin = await (codex ??= engineLookup('codex', true))
+          return bin === null ? null : codexPointed(bin, engineHome, engineHome)
+        },
+        now: Date.now, tildify: options.tildify,
       }, { keepData })
     },
     // The managed tmux link points into runtime, under the root the table gives it.
