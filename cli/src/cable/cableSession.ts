@@ -1107,8 +1107,8 @@ export class CableSession {
   private voiceUploadId = ''
   /** A recording refused at `voice.begin` (its agent has no `v`, the card it answers is gone), said on `voice.end`: today's
    *  firmware drops a voice error that arrives before the person lets go. Any later turn, abort or close moves the
-   *  generation on and drops it. */
-  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string }
+   *  generation on and drops it. `rows`: the desk did not pin its card, so the dial's rows are said first (rowsFirst). */
+  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean }
 
   constructor(
     private readonly host: CableHost,
@@ -2084,7 +2084,8 @@ export class CableSession {
           const pinned = id && NOTICE_CARD_ID.test(id) && to && alone ? this.host.replyPin?.(id, to) : undefined
           if (!pinned?.ok) {
             this.voice = null
-            this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT }
+            this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT,
+              rows: pinned !== undefined }
             return
           }
           reply = { pin: pinned.pin, name: dialText(pinned.name, NAME_MAX) }
@@ -2632,8 +2633,9 @@ export class CableSession {
   }
 
   /** The words reached: the dial's rows, without the card they answered or all of that agent's, before its answer, so that
-   *  both agree. What the rows do never changes that answer: a person told that the words did not reach would say them
-   *  again. Not [always]: when they changed alone. */
+   *  both agree. Before a refusal of a card's press too: a lost frame may have left it a card that is gone, its buttons on.
+   *  What the rows do never changes the answer: a person told that the words did not reach would say them again. Not
+   *  [always]: when they changed alone. */
   private async rowsFirst(always = true): Promise<void> {
     try { await this.syncNeeds(always) } catch (error) { this.log(`cable: needs not sent · ${errorKind(error)}`) }
   }
@@ -2667,9 +2669,8 @@ export class CableSession {
       return { ok: false, message: 'Could not send. Check the terminal before trying again.' }
     }
     this.log(`cable: clarify → ${sent?.ok ? 'sent' : 'refused'}`)
-    if (!sent?.ok) return { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
     await this.rowsFirst()
-    return { ok: true }
+    return sent?.ok ? { ok: true } : { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
@@ -2731,6 +2732,7 @@ export class CableSession {
     this.voiceRefusal = undefined
     if (refusal) {
       decide({ outcome: 'failed', code: refusal.code, agentId: refusal.agentId })
+      if (refusal.rows) await this.rowsFirst()
       await reply({ t: 'voice.error', message: refusal.message }); return
     }
     if (turn?.draft && (!turn.draft.pin || !this.voiceDraft.current(turn.draft.pin))) {
