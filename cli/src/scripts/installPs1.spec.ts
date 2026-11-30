@@ -4,7 +4,7 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, r
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { SERVICE_REGISTERED_NOT_RUNNING } from '../lib/serviceCommand.js'
+import { SERVICE_REGISTERED_NOT_RUNNING, SERVICE_STARTED_NOT_UP } from '../lib/serviceCommand.js'
 import { type PowerShellRun, windowsPowerShell } from '../testing/windowsPowerShell.js'
 
 // vitest runs from cli/, so this is cli/scripts/install.ps1, the file published to the CDN.
@@ -51,9 +51,38 @@ describe('install.ps1, as written', () => {
     expect(source).toContain('if ($exit -eq 5 -and -not $why) { return }')
   })
 
+  it('tells a daemon that did not come up (exit 6, serviceCommand.ts) from a task that will start one', () => {
+    expect(SERVICE_STARTED_NOT_UP).toBe(6)
+    const register = source.match(/^function Register-HarnessService[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    expect(register).toContain("if ($exit -eq 6) { return 'did-not-start' }")
+  })
+
+  // An install whose daemon did not start ended with "installed" and exit 0. How it ends is decided once every step
+  // has run, outside the try: it is no step that failed.
+  it('ends by what the restart and the service answered, and fails only without -Desktop', () => {
+    const code = (name: string) => (source.match(new RegExp(`^function ${name} [\\s\\S]*?^}\\r?$`, 'm'))?.[0] ?? '')
+      .split(/\r?\n/).filter((line) => !line.trimStart().startsWith('#')).join('\n')
+    const install = code('Install-Harness')
+    const inInstall = (text: string) => { expect(install).toContain(text); return install.indexOf(text) }
+    expect(inInstall('return Complete-HarnessInstall -Version $version -Root $root -Restart $restart -Service $service -Desktop:$Desktop -NoService:$NoService -Command $command'))
+      .toBeGreaterThan(inInstall('    return 1\n  }'))
+    // Set before its step, which -Desktop and -NoService skip: under `irm | iex` the person's own $service is in scope.
+    expect(inInstall("$service = ''")).toBeLessThan(inInstall('$service = Register-HarnessService -Command $command'))
+
+    const complete = code('Complete-HarnessInstall')
+    const at = (text: string) => { expect(complete).toContain(text); return complete.indexOf(text) }
+    at("if ('did-not-start' -eq $Restart -and 'up' -eq $Service) {\n    Write-Host \"  Harness is running now: 'harness service install' started it.\"")
+    const failed = at("    if (-not $Desktop) {\n      Write-Host \"  Fix what it says above, then run 'harness start'.\"\n      return 1\n    }")
+    expect(at('Write-Host "Harness $Version is installed, but it did not start."')).toBeLessThan(at('Write-Host "  Its log: $Root\\cli\\data\\harness.log"'))
+    expect(at('Its log')).toBeLessThan(failed)
+    expect(failed).toBeLessThan(at('Write-HarnessDone'))
+    // `$true -eq 'did-not-start'` is true in PowerShell, and a restart that worked answers $true.
+    expect(complete).not.toMatch(/\$(Restart|Service) -eq/)
+  })
+
   // G8 / final review R3-6: a reinstall over a signed-in, running install still said `harness login # 1. sign in`.
   it('skips the setup steps in its closing guide when this computer is signed in and Harness runs', () => {
-    expect(source).toContain('Write-HarnessDone -Version $version -Desktop:$Desktop -NoService:$NoService -Command $command')
+    expect(source).toContain('Write-HarnessDone -Version $Version -Desktop:$Desktop -NoService:$NoService -Command $Command')
     const ready = source.match(/^function Test-HarnessReady[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(ready).toContain('auth status --json')
     expect(ready).toContain('$auth.loggedIn -ne $true')
@@ -76,7 +105,7 @@ describe('install.ps1, as written', () => {
   it('moves a running daemon to the new build when it is run again over an install', () => {
     expect(source).toContain('$before = Read-HarnessCurrentCli -Root $root')
     expect(source).toContain('$ptyBefore = Read-HarnessCurrentPty -Root $root')
-    expect(source).toContain('$null = Restart-HarnessDaemon -Command $command -Before $before -After $version -PtyBefore $ptyBefore -PtyAfter $ptyAfter')
+    expect(source).toContain('$restart = Restart-HarnessDaemon -Command $command -Before $before -After $version -PtyBefore $ptyBefore -PtyAfter $ptyAfter')
   })
 
   it('clears a terminal host probation when it moves current-pty, and names the host when a host-only move does not start', () => {
@@ -864,6 +893,8 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     return { command, calls: () => { try { return readFileSync(log, 'utf8').split(/\r?\n/).map((line) => line.trim()).filter(Boolean) } catch { return [] } } }
   }
   const last = (text: string) => text.split(/\r?\n/).at(-1)
+  /** Register-HarnessService over [command]: what it printed, then how many answers it gave, and which. */
+  const registers = (command: string) => ps(`$answers = @(Register-HarnessService -Command '${command}'); "answers: $($answers.Count) ($answers)"`)
 
   it('restarts a running daemon once when the version changed: stop, then start', async () => {
     const harness = fakeHarness('running - backend connected')
@@ -915,7 +946,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   it('says so when Harness does not start again on the new build', async () => {
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
     const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('True')
+    expect(last(run.stdout), run.stderr).toBe('did-not-start')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start'.")
   })
 
@@ -932,7 +963,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   it('names the terminal host when Harness does not start again after a host-only move', async () => {
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
     const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
-    expect(last(run.stdout), run.stderr).toBe('True')
+    expect(last(run.stdout), run.stderr).toBe('did-not-start')
     expect(run.stdout).toContain("Harness did not start again on terminal host 2.0.1. Run 'harness start'.")
   })
 
@@ -999,12 +1030,84 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   // Re-review N1: harness service install says it itself (serviceCommand.ts); the installer passes its lines on and adds none.
   it('passes on what `harness service install` said when it registered the task but did not start it now (exit 5), and adds nothing', async () => {
     const registered = fakeHarness('stopped', ['if "%1"=="service" echo Task Scheduler will start the Harness daemon when you sign in to Windows.', 'if "%1"=="service" exit /b 5'])
-    const run = await ps(`Register-HarnessService -Command '${registered.command}'`)
-    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual(['Task Scheduler will start the Harness daemon when you sign in to Windows.'])
-    expect(run.stdout).not.toContain('could not set itself to start')
+    const run = await registers(registered.command)
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual(['Task Scheduler will start the Harness daemon when you sign in to Windows.', 'answers: 0 ()'])
     expect(registered.calls()).toEqual(['service install'])
-    const failed = fakeHarness('stopped', ['if "%1"=="service" exit /b 1'])
-    expect((await ps(`Register-HarnessService -Command '${failed.command}'`)).stdout).toContain('Harness could not set itself to start when you sign in (harness service install exited 1).')
+  })
+
+  it('answers that the daemon is up after exit 0, and nothing for a task Windows refused (exit 1)', async () => {
+    const up = fakeHarness('running', ['if "%1"=="service" echo Registered.'])
+    const run = await registers(up.command)
+    expect(run.stdout.split(/\r?\n/).map((line) => line.trim()), run.stderr).toEqual(['Registered.', 'status     running', 'answers: 1 (up)'])
+    expect(up.calls()).toEqual(['service install', 'status'])
+    const refused = fakeHarness('stopped', ['if "%1"=="service" exit /b 1'])
+    const said = (await registers(refused.command)).stdout
+    expect(said).toContain('Harness could not set itself to start when you sign in (harness service install exited 1).')
+    expect(last(said)).toBe('answers: 0 ()')
+  })
+
+  it('answers that the daemon did not start, and adds nothing to what `harness service install` said of it (exit 6)', async () => {
+    const failed = fakeHarness('stopped', ['if "%1"=="service" echo Harness is in safe mode.', 'if "%1"=="service" exit /b 6'])
+    const run = await registers(failed.command)
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual(['Harness is in safe mode.', 'answers: 1 (did-not-start)'])
+    expect(failed.calls()).toEqual(['service install'])
+  })
+
+  /** A fake on a signed-in computer with a running daemon: the closing text is the short one. */
+  const signedIn = (lines: string[] = []) => fakeHarness('running - backend connected', ['if "%1"=="auth" echo {"loggedIn":true}', ...lines])
+  // One line, always: whether this computer has git is not what these cases ask.
+  const gitNote = "function Write-HarnessGitNote { Write-Host 'the git note' }"
+  const completes = (args: string, command: string) => ps(`${gitNote}; Complete-HarnessInstall -Version '1.0.1' -Root 'C:\\h' -Command '${command}' ${args}`)
+  const DID_NOT_START = ['Harness 1.0.1 is installed, but it did not start.', '  Its log: C:\\h\\cli\\data\\harness.log']
+
+  it.each([
+    ['the restart did not start it, and no service step ran', "-Restart 'did-not-start' -Service ''"],
+    ['the restart did not start it, and the service step answered nothing', "-Restart 'did-not-start' -Service $null"],
+    ['the restart moved it, and the service did not start it', "-Restart $true -Service 'did-not-start'"],
+    ['neither started it', "-Restart 'did-not-start' -Service 'did-not-start'"],
+    ['the restart did not start it, with -NoService', "-Restart 'did-not-start' -Service '' -NoService"],
+  ])('says the install is there and Harness did not start, and ends with 1: %s', async (_, args) => {
+    const harness = signedIn()
+    const run = await completes(args, harness.command)
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual([...DID_NOT_START, "  Fix what it says above, then run 'harness start'.", '1'])
+    expect(harness.calls()).toEqual([])
+  })
+
+  it('says with -Desktop that Harness did not start, and ends with 0: the app starts it', async () => {
+    const run = await completes("-Restart 'did-not-start' -Service '' -Desktop", signedIn().command)
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual([...DID_NOT_START, '', '  harness 1.0.1 installed.', '0'])
+  })
+
+  it.each([
+    ['nothing was restarted, and the service is up', "-Restart $false -Service 'up'"],
+    ['nothing was restarted, and the service step answered nothing', '-Restart $false -Service $null'],
+    ['the restart moved it, and the service is up', "-Restart $true -Service 'up'"],
+    ['the restart moved it, and no service step ran', "-Restart $true -Service '' -NoService"],
+  ])('closes with today\'s text and the git note, and ends with 0: %s', async (_, args) => {
+    const run = await completes(args, signedIn().command)
+    const lines = run.stdout.split(/\r?\n/)
+    expect(lines[0], run.stderr).toBe('OK harness 1.0.1 installed.')
+    expect(lines).toContain('  This computer is signed in and Harness is running: nothing more to set up.')
+    expect(lines.slice(-2)).toEqual(['the git note', '0'])
+    expect(run.stdout).not.toContain('is running now')
+    expect(run.stdout).not.toContain('did not start')
+  })
+
+  it('a restart that failed and that service install repaired is exit 0, and says both', async () => {
+    const harness = signedIn(['if "%1"=="start" exit /b 1'])
+    const run = await ps([
+      gitNote,
+      `$restart = Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`,
+      `$service = Register-HarnessService -Command '${harness.command}'`,
+      `Complete-HarnessInstall -Version '1.0.1' -Root 'C:\\h' -Restart $restart -Service $service -Command '${harness.command}'`,
+    ].join('; '))
+    const at = (text: string) => { expect(run.stdout, run.stderr).toContain(text); return run.stdout.indexOf(text) }
+    const failed = at("Harness did not start again on version 1.0.1. Run 'harness start'.")
+    const repaired = at("Harness is running now: 'harness service install' started it.")
+    expect(failed).toBeLessThan(repaired)
+    expect(repaired).toBeLessThan(at('OK harness 1.0.1 installed.'))
+    expect(run.stdout).not.toContain('but it did not start')
+    expect(run.stdout.split(/\r?\n/).slice(-2)).toEqual(['the git note', '0'])
   })
 
   it('reads the version cli\\current names, and none before a first install', async () => {
