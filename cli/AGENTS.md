@@ -154,6 +154,10 @@ sessions to the owner's other machines, the Share relay for a harness shared wit
    `atomicWriteJson` and read them with `readState`, all in `src/lib/secureState.ts`; never `writeFile` in
    place. `src/lib/stateWrites.guard.spec.ts` lists the modules that own a state file and fails on a write in
    place there; a write that is not a state file says so on its line: `// not a state file: <why>`.
+10. **A transcript is read through the same checks each time it is opened,** by `openTranscript` or `openTranscriptSync`
+    (`src/engines/kit/transcriptOpen.ts`): one that is not a regular file is not read, and not watched
+    (`guardTranscripts`, `src/lib/pathToWatch.ts`, on a private member of chokidar: its spec fails when an upgrade loses it).
+    `transcriptOpen.guard.spec.ts` lists the files and functions that read one, and the few whose opens keep flags of their own.
 
 ## Commands
 

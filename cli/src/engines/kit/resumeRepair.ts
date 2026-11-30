@@ -268,7 +268,7 @@ export async function repairHistory(contract: ResumeRepairContract, sessionId: s
     if (!current()) throw new Abandoned('cancelled')
     if (performance.now() > until) throw new Abandoned('timed_out')
   }
-  const input = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const input = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const unchanged = () => {
       if (!sameFile(before, fstatSync(input)) || !sameFile(before, lstatSync(file!))) throw changedDuring(contract)
