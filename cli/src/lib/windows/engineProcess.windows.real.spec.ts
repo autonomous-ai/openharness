@@ -62,15 +62,19 @@ const started = (): Promise<[number, number]> => soon(() => {
   return noted as [number, number]
 })
 
-/** A copy of this process's environment, with [folder] first on a search path spelled `Path` alone, as Windows spells it. */
-function environment(folder = dir): NodeJS.ProcessEnv {
+/** A copy of this process's environment, with [folders] and System32 its search path, spelled `Path` alone, as Windows
+ *  spells it. */
+function environment(...folders: string[]): NodeJS.ProcessEnv {
   const others = Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'path')
-  const path = [folder, dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')]
+  const path = [...folders, join(process.env.SystemRoot ?? '', 'System32')]
   return { ...Object.fromEntries(others), Path: path.join(';') }
 }
 
+/** The fake's folder, and Node's for its shim. The fake's is first: npm's shims, a real Codex's among them, can be in Node's. */
+const withNode = (): NodeJS.ProcessEnv => environment(dir, dirname(process.execPath))
+
 function start(options: Partial<EngineStart> = {}): EngineProcess {
-  const engine = startEngine({ file: 'codex', args: ['echo'], env: environment(), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', ...options })
+  const engine = startEngine({ file: 'codex', args: ['echo'], env: withNode(), stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', ...options })
   appendFileSync(at('runner'), `${engine.pid}\n`)
   return engine
 }
@@ -86,7 +90,7 @@ function starter(mode: 'wait' | 'echo', then: string): { end: () => void; ended:
     ${then}
   `
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
-    cwd: CLI, env: environment(), stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true,
+    cwd: CLI, env: withNode(), stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true,
   })
   // TerminateProcess, as any signal is on Windows.
   const end = (): void => { child.kill() }
@@ -160,12 +164,13 @@ describe.runIf(process.platform === 'win32')('startEngine on real Windows', { ti
   })
 
   it('an environment copy that spells it Path finds a bare npm-shim name', async () => {
-    const env = environment()
+    const env = withNode()
     expect(Object.keys(env)).not.toContain('PATH')
     expect(await start({ file: 'codex', env }).ended).toBe(7)
     expect(read('eof')).toBe('eof')
   })
 
+  // Without Node's own folder in the last two: a real Codex can be there.
   it.each<[string, () => string]>([
     ['bare', () => 'codex'],
     ['by path', () => at('nowhere', 'codex')],
@@ -178,6 +183,6 @@ describe.runIf(process.platform === 'win32')('startEngine on real Windows', { ti
 
   it('any other batch file throws WindowsProgramRefused', () => {
     writeFileSync(at('codex.cmd'), '@echo off\r\nstart other %*\r\n')
-    expect(() => start()).toThrow(WindowsProgramRefused)
+    expect(() => start({ env: environment(dir) })).toThrow(WindowsProgramRefused)
   })
 })
