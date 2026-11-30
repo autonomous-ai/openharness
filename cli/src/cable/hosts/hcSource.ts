@@ -19,7 +19,7 @@ import { hcPaneKey, type HcClient, type HcPrompt, type HcStatus, type HcTerminal
 import { MAX_AGENTS, MAX_CWD, shown } from './herdrSource.js'
 import { MAX_TEXT } from './orca.js'
 import { SocketAttempts } from './socketAttempts.js'
-import type { Caps, HostAgent, HostAgentState, HostSource, PaneSwitch, SendResult } from './types.js'
+import type { Caps, HostAgent, HostAgentState, HostSource, PaneSwitch, SendKind, SendResult } from './types.js'
 import type { SocketFault } from './unixSocket.js'
 
 const STATES: Record<HcStatus, HostAgentState> = { idle: 'idle', working: 'working', blocked: 'needs-you', done: 'done', error: 'error' }
@@ -148,7 +148,7 @@ export class HcSource implements HostSource {
 
   /** The dial's words, as the observed source says them. Its own state refuses first; the client reads the terminal
    *  again before it types (hcClient.ts). */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
     const row = this.find(agent.id)
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer', reason: string): SendResult => {
@@ -164,6 +164,8 @@ export class HcSource implements HostSource {
     if (row.status === 'working') return refuse('busy', busy)
     // An agent that errored is at no prompt to take them (spec Q7).
     if (row.status === 'error') return refuse('no-answer', silent)
+    // A card's words are for the session that rang: hc names none, and holds a send up to a minute before it types it.
+    if (what !== 'plain') return refuse('no-answer', silent)
     const answer = await this.deps.prompt(row.address, row.agent.engine, text)
     if (answer.outcome === 'sent') {
       this.deps.count('herdr-app')
