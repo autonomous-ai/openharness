@@ -131,10 +131,11 @@ function homesOf(defaultHome: string, recorded: readonly string[]): Home[] {
 const whereOf = ({ deps }: Step, home: Home): string => home.isDefault ? '' : ` in ${deps.tildify(home.path)}`
 
 /** What the person types to finish in [home]: a home's path can hold spaces (an Orca account's does), so it is quoted.
- *  Claude Code's from their home folder: in a repository it edits the project's settings too. */
+ *  Claude Code's from where it edits nothing else: it takes the settings.json in the .claude of the folder it runs in as
+ *  a project's. The default home's is that in the home folder; run there, another home's would edit the default's. */
 function commandIn({ deps }: Step, engine: DialEngine, home: Home, words: string): string {
   const command = `${engine} ${words}`
-  const from = engine === 'claude' ? ' from your home folder' : ''
+  const from = engine === 'claude' ? ` from ${home.isDefault ? 'your home folder' : deps.tildify(home.path)}` : ''
   if (home.isDefault) return `\`${command}\`${from}`
   const variable = HOME_VARIABLES[engine]
   return deps.platform === 'win32'
