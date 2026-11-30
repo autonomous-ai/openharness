@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { removeRoot } from '../../testing/removeRoot.js'
@@ -33,6 +33,8 @@ if (process.argv[2] === 'echo') {
     writeFileSync(at('eof'), 'eof')
     process.exit(7)
   })
+} else if (process.argv[2] === 'end') {
+  setImmediate(() => process.exit(7))
 } else {
   setInterval(() => {
     if (!existsSync(at('go'))) return
@@ -79,13 +81,13 @@ function start(options: Partial<EngineStart> = {}): EngineProcess {
   return engine
 }
 
-/** A process that starts the fake in [mode] with three pipes, and then does [then]. `ended` is its exit code, or the signal
- *  that ended it. */
-function starter(mode: 'wait' | 'echo', then: string): { end: () => void; ended: Promise<unknown> } {
+/** A process that starts the fake in [mode] with three pipes, and then does [then] with its `child` and `ended`. `ended` is
+ *  its exit code, or the signal that ended it. */
+function starter(mode: 'wait' | 'echo' | 'end', then: string): { end: () => void; ended: Promise<unknown> } {
   const script = `
     const { appendFileSync } = await import('node:fs')
     const { startEngine } = await import(${JSON.stringify(SOURCE)})
-    const { pid } = startEngine({ file: 'codex', args: [${JSON.stringify(mode)}], stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+    const { child, pid, ended } = startEngine({ file: 'codex', args: [${JSON.stringify(mode)}], stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
     appendFileSync(${JSON.stringify(at('runner'))}, pid + '\\n')
     ${then}
   `
@@ -139,6 +141,18 @@ describe.runIf(process.platform === 'win32')('startEngine on real Windows', { ti
     await gone(both)
   })
 
+  it('one that ends before it has read its input does not end its starter', async () => {
+    const { ended } = starter('end', `
+      setTimeout(() => {}, 60_000)
+      const closed = new Promise((done) => child.stdin.once('close', done))
+      child.stdin.write(Buffer.alloc(4 * 1024 * 1024))
+      await Promise.all([ended, closed])
+      process.exit(child.stdin.errored ? 0 : 3)
+    `)
+    expect(await ended).toBe(0)
+    await gone(await started())
+  })
+
   it('its stdio passes through and its code comes back', async () => {
     const { child, pid, ended } = start({ stdin: 'pipe', stdout: 'pipe' })
     let said = ''
@@ -170,10 +184,39 @@ describe.runIf(process.platform === 'win32')('startEngine on real Windows', { ti
     expect(read('eof')).toBe('eof')
   })
 
+  it.each<[string, (folder: string) => string]>([
+    ['relative, from another cwd', (folder) => relative(process.cwd(), folder)],
+    ['in quotes', (folder) => `"${folder}"`],
+  ])('an npm shim and its node are found in folders of its Path that are %s', async (_, spell) => {
+    onTestFinished(() => process.chdir(CLI))
+    process.chdir(dirname(dir))
+    mkdirSync(at('other'))
+    const env = environment(...[dir, dirname(process.execPath)].map(spell))
+    expect(await start({ env, cwd: at('other') }).ended).toBe(7)
+  })
+
+  it('a folder of that name is passed over', async () => {
+    mkdirSync(at('folders', 'codex.exe'), { recursive: true })
+    expect(await start({ env: environment(at('folders'), dir, dirname(process.execPath)) }).ended).toBe(7)
+  })
+
+  it('NODE_OPTIONS is the engine\'s alone, in whatever case', async () => {
+    // Read by the engine, a Node here, and not by the runner.
+    writeFileSync(at('noted.cjs'), `require('node:fs').appendFileSync(${JSON.stringify(at('read'))}, process.pid + '\\n')`)
+    const others = Object.entries(withNode()).filter(([name]) => name.toUpperCase() !== 'NODE_OPTIONS')
+    const env = { ...Object.fromEntries(others), Node_Options: `--require ${JSON.stringify(at('noted.cjs'))}` }
+    expect(await start({ env }).ended).toBe(7)
+    expect(read('read')).toBe(read('pid'))
+  })
+
   // Without Node's own folder in the last two: a real Codex can be there.
   it.each<[string, () => string]>([
     ['bare', () => 'codex'],
     ['by path', () => at('nowhere', 'codex')],
+    ['a folder, by path', () => {
+      mkdirSync(at('folders', 'codex'), { recursive: true })
+      return at('folders', 'codex')
+    }],
   ])('nothing to start throws ENOENT (%s)', (_, file) => {
     // This process's own search path has one, which is not where it is looked for.
     vi.stubEnv('PATH', dir)

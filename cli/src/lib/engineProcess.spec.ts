@@ -6,7 +6,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { writeExecutable } from '../testing/executableFixture.js'
@@ -113,12 +113,26 @@ const start = (options: Partial<EngineStart> & { file: string }) => startEngine(
 /** The file's last part alone is named: a log must hold no path under a home. */
 const notFound = (name: string) => expect.objectContaining({ code: 'ENOENT', message: `spawn ${name} ENOENT` })
 
-/** A process that starts the fake, in mode `wait` with three pipes, and then does [then]. It leads a group of its own, as a
- *  command in a terminal does. `ended` is its exit code, or the signal that ended it. */
-function starter(platform: NodeJS.Platform, then: string): { pid: number; ended: Promise<unknown> } {
+/** npm's `codex.cmd`, which runs the fake on the node in [folder]. */
+function npmShim(...folder: string[]): void {
+  writeFileSync(beside('node_modules', '@openai', 'codex', 'bin', 'codex.js'), fake())
+  copyFileSync(join(FIXTURES, 'npm-codex.cmd'), at('codex.cmd'))
+  symlinkSync(process.execPath, beside(...folder, 'node.exe'))
+}
+/** A folder with [name] in it, a folder too. */
+function folderOf(name: string): string {
+  mkdirSync(at('folders', name), { recursive: true })
+  return at('folders')
+}
+
+/** A process that starts the fake in [mode] with three pipes, and then does [then] with its `child` and `ended`. It leads a
+ *  group of its own, as a command in a terminal does. `ended` is its exit code, or the signal that ended it. */
+function starter(platform: NodeJS.Platform, then: string, mode = 'wait'): { pid: number; ended: Promise<unknown> } {
   const script = `
     const { startEngine } = await import(${JSON.stringify(SOURCE)})
-    startEngine({ file: ${JSON.stringify(engine(platform))}, args: ['wait'], platform: ${JSON.stringify(platform)}, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' })
+    const { child, ended } = startEngine({
+      file: ${JSON.stringify(engine(platform))}, args: [${JSON.stringify(mode)}], platform: ${JSON.stringify(platform)}, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
+    })
     ${then}
   `
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], { cwd: CLI, stdio: ['ignore', 'ignore', 'inherit'], detached: true })
@@ -174,6 +188,17 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
     expect(read('eof')).toBe('eof')
   })
 
+  it.each(PLATFORMS)('one that ends before it has read its input does not end its starter (as %s)', async (platform) => {
+    const { ended } = starter(platform, `
+      setTimeout(() => {}, 60_000)
+      const closed = new Promise((done) => child.stdin.once('close', done))
+      child.stdin.write(Buffer.alloc(4 * 1024 * 1024))
+      await Promise.all([ended, closed])
+      process.exit(child.stdin.errored ? 0 : 3)
+    `, 'die')
+    expect(await ended).toBe(0)
+  })
+
   it.each(PLATFORMS)('gives its output to open descriptors (as %s)', async (platform) => {
     const output = openSync(at('output'), 'a')
     const { child, ended } = start({ file: engine(platform), platform, stdin: 'pipe', stdout: output, stderr: output })
@@ -213,9 +238,18 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
     expect(given()).toEqual({ args: ['echo', ...ODD], cwd: dir, variable: 'its own' })
   })
 
+  it.each(PLATFORMS)('passes over a folder of that name (as %s)', async (platform) => {
+    const path = [folderOf(basename(engine(platform))), dir].join(platform === 'win32' ? ';' : ':')
+    expect(await start({ file: 'codex', env: { PATH: path }, platform }).ended).toBe(7)
+  })
+
   it.each<[string, () => Pick<EngineStart, 'file' | 'env' | 'cwd'>]>([
     ['a bare name', () => ({ file: 'codex', env: { PATH: at('nowhere') } })],
+    ['a bare name a folder has', () => ({ file: 'codex', env: { PATH: folderOf('codex') } })],
+    ['a bare name a folder has, then a script whose #! names a program that is not there',
+      () => ({ file: 'codex', env: { PATH: `${folderOf('codex')}:${dirname(unstarted('codex', `#!${at('nowhere')}\n`))}` } })],
     ['a path with no file', () => ({ file: at('nowhere', 'codex') })],
+    ['a path with a folder', () => ({ file: join(folderOf('codex'), 'codex') })],
     ['a cwd with no folder', () => ({ file: at('codex'), cwd: at('nowhere') })],
     ['a script whose #! names a program that is not there', () => ({ file: unstarted('codex', `#!${at('nowhere')}\n`) })],
   ])('is not found: ENOENT (%s)', (_, options) => {
@@ -262,13 +296,35 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
       expect(await start({ file, env: env(), platform }).ended).toBe(7)
     })
 
+    // A relative one is looked in from this process's folder, and no file's name on Windows has a quote.
+    const SPELLINGS: Array<[string, (folder: string) => string]> = [
+      ['a relative folder', (folder) => relative(process.cwd(), folder)],
+      ['a folder in quotes', (folder) => `"${folder}"`],
+      ['a relative folder in quotes', (folder) => `"${relative(process.cwd(), folder)}"`],
+    ]
+    it.each(SPELLINGS.flatMap(([folder, spell]): Array<[string, string, (folder: string) => string, () => void]> => [
+      [folder, 'a program', spell, () => { engine(platform) }],
+      [folder, 'an npm shim, and its node', spell, () => npmShim('nodejs')],
+    ]))('looks in %s of its Path, whatever its cwd (%s)', async (_, __, spell, make) => {
+      onTestFinished(() => process.chdir(CLI))
+      process.chdir(dirname(dir))
+      make()
+      const env = { Path: [dir, at('nodejs')].map(spell).join(';') }
+      expect(await start({ file: 'codex', env, cwd: other(), platform }).ended).toBe(7)
+    })
+
+    // A shell script: a Node one would read it too.
+    it.each(['NODE_OPTIONS', 'Node_Options'])('%s is the engine\'s alone', async (name) => {
+      writeExecutable(at('codex.exe'), `#!/bin/sh\n/usr/bin/env >'${at('environment')}'\nexit 7\n`)
+      expect(await start({ file: at('codex.exe'), env: { [name]: '--require /nowhere/x.js' }, platform }).ended).toBe(7)
+      expect(read('environment')!.split('\n').filter((line) => line.includes('nowhere'))).toEqual(['NODE_OPTIONS=--require /nowhere/x.js'])
+    })
+
     it.each<[string, string[]]>([
-      ['beside it', ['node.exe']],
-      ['on the Path the child is given', ['nodejs', 'node.exe']],
+      ['beside it', []],
+      ['on the Path the child is given', ['nodejs']],
     ])('starts what an npm shim runs, on the node %s', async (_, node) => {
-      writeFileSync(beside('node_modules', '@openai', 'codex', 'bin', 'codex.js'), fake())
-      copyFileSync(join(FIXTURES, 'npm-codex.cmd'), at('codex.cmd'))
-      symlinkSync(process.execPath, beside(...node))
+      npmShim(...node)
       expect(await start({ file: 'codex', args: ['echo', ...ODD], env: { path: `${dir};${at('nodejs')}` }, platform }).ended).toBe(7)
       expect(given()).toMatchObject({ args: ['echo', ...ODD] })
     })
@@ -288,6 +344,10 @@ describe.skipIf(process.platform === 'win32')('startEngine', () => {
       // As npm's own sh script is, which Windows does not run.
       ['a bare name a file with no extension has', 'tool', () => ({ file: 'tool', env: { PATH: dirname(unstarted('tool')) } })],
       ['a bare name a file in this process\'s folder has', 'package.json', () => ({ file: 'package.json', env: { PATH: dir } })],
+      ['a bare name a folder has', 'codex', () => ({ file: 'codex', env: { PATH: folderOf('codex.exe') } })],
+      ['a bare name with .exe a folder has', 'codex.exe', () => ({ file: 'codex.exe', env: { PATH: folderOf('codex.exe') } })],
+      ['a path with a folder', 'codex', () => ({ file: join(folderOf('codex'), 'codex') })],
+      ['a path with .exe and a folder', 'codex.exe', () => ({ file: join(folderOf('codex.exe'), 'codex.exe') })],
       ['a path with no program there', 'codex', () => ({ file: at('nowhere', 'codex') })],
       ['a path with .exe and no program there', 'codex.exe', () => ({ file: at('nowhere', 'codex.exe') })],
       ['a cwd with no folder', 'codex.exe', () => ({ file: at('codex.exe'), cwd: at('nowhere') })],
