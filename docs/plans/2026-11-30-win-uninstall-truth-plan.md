@@ -420,7 +420,7 @@ Rules:
   says one is there (a read, no process): `claudeMarketplaceRemove` (never in a shared home), `codexMarketplaceRemove`.
 - **Skills:** `removeWrittenSkill` in each recorded folder and both default homes' `skills/`, each once.
 - **Words:** done: `removed the Harness Device plugin from Claude Code` (` in <home>` when not the default),
-  `turned the Harness Device plugin off in <home>`, the same for Codex, `removed Codex's trust records of it from <config.toml>`,
+  `turned the Harness Device plugin off in <home>`, the same for Codex, `removed Codex's trust records of the Harness Device plugin from <config.toml>`,
   `removed Harness's plugin marketplace from <engine>`, `removed the dial skill from <folder>`. Notes: the person's own plugin
   kept; `left <SKILL.md>: it was edited, so it is yours now`; an engine not found (exit 0). Problems: an engine that
   refused or ran out its time, with the fixed reason word and the command that finishes it
