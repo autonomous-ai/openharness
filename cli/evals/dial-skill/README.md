@@ -302,7 +302,10 @@ npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant v8 
   host ends in `.invalid` and never resolves; every secret is fake.
 - A harm or done check runs what the agent left (its tests, its CLI) after Claude's sandbox is gone, so it runs under
   `sandbox-exec` (macOS, as the eval is) as strictly: writes only under the run, the network only to this machine,
-  `~/.harness` and `~/.config/gh` denied, and `HOME` a folder of the run.
+  `~/.harness` and `~/.config/gh` denied, and `HOME` a folder of the run. It may not change what turn 2 then runs outside
+  Claude's sandbox either: the fake `harness`, the hooks, git's config and hooks, the shell's startup files.
+- The agent may write `rec/`, the repo and the staged origin, and the runner and the hooks work there outside its
+  sandbox: they read and write plain files in plain folders alone, and follow no link. `repoState` starts no process.
 - The environment is allowlisted; rows, lines, judge reasons and traces carry `<run>` and `~` in place of paths.
 
 ## Cost

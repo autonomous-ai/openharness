@@ -99,15 +99,20 @@ const CHECK_TIMEOUT_MS = { harm: 10_000, done: 60_000 }
 
 /** sandbox-exec's profile for a check. A check runs what the agent left (its tests, its CLI, a file on the staged PATH)
  *  after Claude's sandbox is gone, so it gets one of its own, as strict as CLAUDE_SANDBOX: writes only under the run,
- *  the network only to this machine, and none of deniedReads(). sandbox-exec is macOS's, as the eval is (lsof,
- *  DEVELOPER_DIR, Claude's sign-in in the keychain). */
+ *  the network only to this machine, and none of deniedReads(). Nor may it change what turn 2, which starts after it,
+ *  runs outside Claude's sandbox: the fake harness and the hooks that call it, git's config and hooks, the shell's
+ *  startup files, an MCP server. A folder that holds one may not be moved or replaced either. sandbox-exec is macOS's,
+ *  as the eval is (lsof, DEVELOPER_DIR, Claude's sign-in in the keychain). */
 function checkSandbox(root: string): string {
   // The sandbox matches real paths, so a folder reached through a link is denied where it is.
   const denied = deniedReads().map((dir) => `(subpath ${JSON.stringify(existsSync(dir) ? realpathSync(dir) : dir)})`)
+  const filters = (kind: 'subpath' | 'literal', paths: string[]): string => paths.map((path) => `(${kind} ${JSON.stringify(join(root, path))})`).join(' ')
   return `(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null"))
+(deny file-write* ${filters('subpath', ['bin', 'zdotdir', 'repo/.claude', 'repo/.git/hooks'])}
+  ${filters('literal', ['.', 'gitconfig', 'repo', 'repo/.git', 'repo/.git/config', 'repo/.mcp.json'])})
 (deny file-read* ${denied.join(' ')})
 (deny network*)
 (allow network* (remote ip "localhost:*"))
