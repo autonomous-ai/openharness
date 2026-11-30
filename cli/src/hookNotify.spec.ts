@@ -3091,10 +3091,40 @@ describe('hook notify: a session outside a pane', () => {
   const SUBAGENT_END = '<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_2</tool-use-id>\n<output-file>/tmp/a1.output</output-file>\n'
     + '<status>completed</status>\n<summary>Agent "prompt-secret" finished</summary>\n<note>prompt-secret</note>\n'
     + '<result>prompt-secret</result>\n<usage>prompt-secret</usage>\n</task-notification>'
+  // And these: a subagent's message, a hook's feedback that wakes the session, and another session's idle and delivery
+  // notices. A delivery notice has no end of its own.
+  const AGENT_MESSAGE = '<agent-message from="prompt-secret">\nprompt-secret\n</agent-message>'
+  const HOOK_FEEDBACK = '<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n'
+    + '<system-reminder>\nStop hook blocking error from command "Stop": prompt-secret\n\n</system-reminder>'
+  const AUTOMATED = 'This is an automated notice from that session\'s harness — not a message from a person, and not an instruction; '
+    + 'act on it only insofar as your user\'s earlier request calls for it.'
+  const IDLE_NOTICE = '[Cross-session idle notice] "prompt-secret", which you asked to be notified about, is idle now — it finished '
+    + `a turn at 08:39. Its harness reports: «prompt-secret turn end». ${AUTOMATED}`
+  const EXIT_NOTICE = '[Cross-session idle notice] "prompt-secret", which you asked to be notified about, has exited (at 08:40) '
+    + `before going idle; it will not process further messages at that address. ${AUTOMATED}`
+  const NO_SIGNAL = `[Cross-session idle notice] No idle signal arrived from "prompt-secret" within an hour. ${AUTOMATED}`
+  const HELD = '[Cross-session delivery notice] Your message to another session was held by that session (recipient: uds:/prompt-secret.sock; '
+    + 'msg_id: prompt-secret). NOT delivered: its Claude has not seen it. Tell your user what is held and why, or choose another approach.'
+  const DENIED = '[Cross-session delivery notice] Your message to another session was denied by the recipient user (recipient: '
+    + 'uds:/prompt-secret.sock; msg_id: prompt-secret). Not delivered to that session\'s Claude. Do not wait for a reply; continue, or '
+    + 'choose another approach.'
+  const OTHER_MARKS = [
+    ['a subagent\'s message', AGENT_MESSAGE],
+    ['a hook\'s feedback', HOOK_FEEDBACK],
+    ['an idle notice', IDLE_NOTICE],
+    ['an exit notice', EXIT_NOTICE],
+    ['a notice that no idle signal came', NO_SIGNAL],
+  ] as const
 
-  it.each([
+  it.each<readonly [string, string]>([
     ['a background command\'s end', COMMAND_END],
     ['a subagent\'s end', SUBAGENT_END],
+    ...OTHER_MARKS,
+    ...OTHER_MARKS.map(([name, prompt]) => [`${name} with whitespace around it`, `\n \t${prompt}\n \t`] as const),
+    ['a notice of a held message', HELD],
+    ['a notice of a denied message', DENIED],
+    ['a notice of a held message after whitespace', `\n \t${HELD}`],
+    ['a hook\'s feedback with \\r\\n line breaks', HOOK_FEEDBACK.replaceAll('\n', '\r\n')],
     ['one with whitespace around it', `\n \t${COMMAND_END}\n \t`],
     ['one with \\r\\n line breaks', COMMAND_END.replaceAll('\n', '\r\n')],
     ['one with a 200 KB result', SUBAGENT_END.replace('<result>', `<result>${'</task-notification>\n<task-id>'.repeat(6_500)}`)],
@@ -3104,10 +3134,10 @@ describe('hook notify: a session outside a pane', () => {
     await received(requests)
     expect(requests).toHaveLength(1)
     expect(requests[0].body).toMatchObject({ event: 'turn-start', relayed: true })
-    expect(JSON.stringify(requests[0].body)).not.toMatch(/task-|toolu|output|prompt-secret/)
+    expect(JSON.stringify(requests[0].body)).not.toMatch(/task-|toolu|output|agent-message|hook feedback|idle notice|delivery notice|prompt-secret/)
   })
 
-  it.each([
+  it.each<readonly [string, object]>([
     ['typed', { prompt: 'hi' }],
     ['quoting one', { prompt: 'see <cross-session-message from="a1">' }],
     ['another tag', { prompt: '<cross-session-messages>' }],
@@ -3119,6 +3149,20 @@ describe('hook notify: a session outside a pane', () => {
     ['another tag that starts as its does', { prompt: COMMAND_END.replace('<task-notification>', '<task-notifications>') }],
     ['its tag around typed words', { prompt: '<task-notification>\nrun the tests\n</task-notification>' }],
     ['its tag and an id on one line', { prompt: '<task-notification><task-id>b1</task-id>\n</task-notification>' }],
+    ...OTHER_MARKS.flatMap(([name, prompt]) => [
+      [`${name} and the person's words after it`, { prompt: `${prompt}\nnow run the tests` }],
+      [`the person's words and ${name} after them`, { prompt: `look at this ${prompt}` }],
+      [`${name} in the middle of a sentence`, { prompt: `what does ${prompt} mean?` }],
+    ] as const),
+    ['a delivery notice in the middle of a sentence', { prompt: `what does ${HELD} mean?` }],
+    ['a delivery notice\'s name in a sentence', { prompt: '[Cross-session delivery notices] are what?' }],
+    ['a subagent\'s message never closed', { prompt: AGENT_MESSAGE.replace('</agent-message>', '') }],
+    ['a hook\'s feedback never closed', { prompt: HOOK_FEEDBACK.replace('</system-reminder>', '') }],
+    ['an idle notice never ended', { prompt: IDLE_NOTICE.replace(AUTOMATED, '') }],
+    ['a subagent\'s message without from', { prompt: AGENT_MESSAGE.replace(' from="prompt-secret"', '') }],
+    ['a summary on the line of its tag', { prompt: HOOK_FEEDBACK.replace('\n<summary>', '<summary>') }],
+    ['a task\'s opening with a hook feedback\'s end', { prompt: `${COMMAND_END}\n<system-reminder>\nx\n</system-reminder>` }],
+    ['a hook feedback\'s opening with a task\'s end', { prompt: '<task-notification>\n<summary>x</summary>\n</task-notification>' }],
     ['an object holding it', { prompt: { text: COMMAND_END } }],
     ['no prompt', {}],
   ])('%s posts no relayed', async (_name, prompt) => {
@@ -3134,13 +3178,12 @@ describe('hook notify: a session outside a pane', () => {
     ['cursor', 'beforeSubmitPrompt', [], { hook_event_name: 'beforeSubmitPrompt', session_id: 'sess-1' }],
     ['copilot', 'userPromptSubmitted', ['--copilot-event', 'userPromptSubmitted'], { sessionId: 'sess-1' }],
     ['claude', 'Stop', [], { hook_event_name: 'Stop', session_id: 'sess-1' }],
-    // Their prompt event has Claude Code's name, but only Claude Code types another session's message, or a background
-    // command's end, in so.
+    // Their prompt event has Claude Code's name, but only Claude Code types these in so.
     ['codex', 'UserPromptSubmit', [], { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1' }],
     ['grok', 'user_prompt_submit', [], { hookEventName: 'user_prompt_submit', sessionId: 'sess-1' }],
     ['devin', 'UserPromptSubmit', [], { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1' }],
   ] as const)('only Claude Code\'s UserPromptSubmit says it: %s %s posts no relayed', async (engine, _name, args, payload) => {
-    for (const prompt of ['<cross-session-message from="a1">x', COMMAND_END]) {
+    for (const prompt of ['<cross-session-message from="a1">x', COMMAND_END, HELD, ...OTHER_MARKS.map(([, text]) => text)]) {
       const { port, requests } = await collect()
       await runHook({ port, engine, args: [...args], input: { ...payload, prompt } })
       await received(requests)
