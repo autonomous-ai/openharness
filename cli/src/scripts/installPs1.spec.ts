@@ -72,7 +72,7 @@ describe('install.ps1, as written', () => {
     const complete = code('Complete-HarnessInstall')
     const at = (text: string) => { expect(complete).toContain(text); return complete.indexOf(text) }
     at("if ('did-not-start' -eq $Restart -and 'up' -eq $Service) {\n    Write-Host \"  Harness is running now: 'harness service install' started it.\"")
-    const failed = at("    if (-not $Desktop) {\n      Write-Host \"  Fix what it says above, then run 'harness start'.\"\n      return 1\n    }")
+    const failed = at("    if (-not $Desktop) {\n      Write-Host \"  Fix what it says above, then run 'harness start --restart'.\"\n      return 1\n    }")
     expect(at('Write-Host "Harness $Version is installed, but it did not start."')).toBeLessThan(at('Write-Host "  Its log: $Root\\cli\\data\\harness.log"'))
     expect(at('Its log')).toBeLessThan(failed)
     expect(failed).toBeLessThan(at('Write-HarnessDone'))
@@ -112,7 +112,7 @@ describe('install.ps1, as written', () => {
     const pty = source.match(/^function Install-HarnessPty[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(pty).toContain("if ($before -ne $version) { Remove-Item -LiteralPath (Join-Path $ptyRoot 'pty-pending.json') -Force -ErrorAction SilentlyContinue }")
     expect(pty.indexOf('Write-HarnessPointer -Path $pointer -Value $version')).toBeLessThan(pty.indexOf("'pty-pending.json'"))
-    expect(source).toContain(`Write-Host "  Harness did not start again on terminal host \${PtyAfter}. Run 'harness start'."`)
+    expect(source).toContain(`Write-Host "  Harness did not start again on terminal host \${PtyAfter}. Run 'harness start --restart'."`)
   })
 
   // Ken's review of #4681: a reinstall over a version folder removed it, then moved the staged one in. A lock partway
@@ -947,7 +947,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
     const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
     expect(last(run.stdout), run.stderr).toBe('did-not-start')
-    expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start'.")
+    expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
   })
 
   it('leaves the daemon alone on the same version, on a first install, and when no daemon runs', async () => {
@@ -964,7 +964,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const harness = fakeHarness('running - backend connected', ['if "%1"=="start" exit /b 3'])
     const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
     expect(last(run.stdout), run.stderr).toBe('did-not-start')
-    expect(run.stdout).toContain("Harness did not start again on terminal host 2.0.1. Run 'harness start'.")
+    expect(run.stdout).toContain("Harness did not start again on terminal host 2.0.1. Run 'harness start --restart'.")
   })
 
   it('removes a terminal host probation marker when it moves current-pty, and keeps it when the pointer stays', async () => {
@@ -1069,7 +1069,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
   ])('says the install is there and Harness did not start, and ends with 1: %s', async (_, args) => {
     const harness = signedIn()
     const run = await completes(args, harness.command)
-    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual([...DID_NOT_START, "  Fix what it says above, then run 'harness start'.", '1'])
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual([...DID_NOT_START, "  Fix what it says above, then run 'harness start --restart'.", '1'])
     expect(harness.calls()).toEqual([])
   })
 
@@ -1102,7 +1102,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
       `Complete-HarnessInstall -Version '1.0.1' -Root 'C:\\h' -Restart $restart -Service $service -Command '${harness.command}'`,
     ].join('; '))
     const at = (text: string) => { expect(run.stdout, run.stderr).toContain(text); return run.stdout.indexOf(text) }
-    const failed = at("Harness did not start again on version 1.0.1. Run 'harness start'.")
+    const failed = at("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
     const repaired = at("Harness is running now: 'harness service install' started it.")
     expect(failed).toBeLessThan(repaired)
     expect(repaired).toBeLessThan(at('OK harness 1.0.1 installed.'))

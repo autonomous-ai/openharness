@@ -124,8 +124,8 @@ describe('the files a daemon says it in', () => {
   })
 })
 
-const RESTART = 'Restart this computer, then run `harness start`. If it still cannot be opened, check its permissions.'
-const FIXED = 'Once it is fixed, run `harness start`.'
+const RESTART = 'Restart this computer, then run `harness start --restart`. If it still cannot be opened, check its permissions.'
+const FIXED = 'Once it is fixed, run `harness start --restart`.'
 
 describe('what a person does next', () => {
   it.each([['EPERM'], ['EACCES'], ['EBUSY']])('is to restart a Windows computer that answers %s', (code) => {

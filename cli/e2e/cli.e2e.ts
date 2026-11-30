@@ -272,10 +272,12 @@ describe('harness start, stop and status from the installed bundle', () => {
     m.env.ADAPTER_COMPUTER_ID_FILE = id
     rmSync(id, { force: true })
     mkdirSync(id)
+    /** What the printed next step runs, as a person types it. */
+    const advised = (run: { stderr: string }) => /run `harness ([^`]+)`/.exec(run.stderr)?.[1]!.split(' ') ?? []
     const cannotWork = (run: { status: number | null; stdout: string; stderr: string }) => {
       expect(run.status, said(run)).toBe(1)
       expect(run.stderr).toContain('✗ Harness started, but it cannot work: could not establish a computer id')
-      expect(run.stderr).toContain('run `harness start`')
+      expect(advised(run)[0]).toBe('start')
       expect(run.stdout).not.toContain('already running')
       expect(run.stdout).not.toContain('● started')
     }
@@ -288,7 +290,8 @@ describe('harness start, stop and status from the installed bundle', () => {
     cannotWork(await harness(m, 'start'))
     expect(pidOf(m), 'a start beside it leaves it alone').toBe(first)
 
-    cannotWork(await harness(m, 'start', '--restart'))
+    const restarted = await harness(m, 'start', '--restart')
+    cannotWork(restarted)
     const second = pidOf(m)!
     seen.add(second)
     expect(second).not.toBe(first)
@@ -300,7 +303,8 @@ describe('harness start, stop and status from the installed bundle', () => {
     expect(said(made)).not.toContain('    at ')
 
     rmdirSync(id)
-    const works = await harness(m, 'start', '--restart')
+    // The safe-mode daemon is still up: the printed next step alone gets past it.
+    const works = await harness(m, ...advised(restarted))
     seen.add(pidOf(m)!)
     expect(works.status, said(works)).toBe(0)
     expect(works.stdout).toContain('● started')

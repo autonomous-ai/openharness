@@ -606,7 +606,7 @@ describe('harness service with Task Scheduler', () => {
     const REASON = 'could not establish a computer id at C:\\d\\computer-id: it cannot be read (EPERM)'
     const NOT_WORKING = [
       `✗ Harness started, but it cannot work: ${REASON}.`,
-      '  Restart this computer, then run `harness start`. If it still cannot be opened, check its permissions.',
+      '  Restart this computer, then run `harness start --restart`. If it still cannot be opened, check its permissions.',
       '  logs   C:\\d\\harness.log',
     ]
     const safeMode = () => vi.fn<NonNullable<ServiceCommandDeps['came']>>(async () => ({ works: false, reason: REASON }))
