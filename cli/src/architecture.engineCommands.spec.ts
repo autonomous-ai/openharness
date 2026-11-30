@@ -1,0 +1,122 @@
+/**
+ * An engine's plugin command is never killed while it may be saving a login. So the files that give one are read here,
+ * as code: each starts it through lib/engineCommand.ts and by no other way (`child_process` and lib/tied.ts both end a
+ * command at its timeout), and that file, the start under it and the record signal nothing: signal 0 asks if a process
+ * is there.
+ *
+ * Its limits: a start through a third file, a module's name put together at run time, and a program that kills run by
+ * its name.
+ */
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import ts from 'typescript'
+import { expect, it } from 'vitest'
+import { sourceFiles } from './testing/sourceFiles.js'
+
+const SRC = __dirname
+
+/** Every file that gives an engine a plugin command. A pull request that makes another file give one adds it here. */
+const CALLERS = [
+  join('devices', 'claudePlugin.ts'),
+  join('devices', 'codexPlugin.ts'),
+  ...sourceFiles(join(SRC, 'deviceClaude'))
+    .filter((file) => /\.([cm]?[jt]s|tsx)$/.test(file) && !/\.(spec|test)\.([cm]?ts|tsx)$/.test(file))
+    .map((file) => join('deviceClaude', file)),
+  join('lib', 'uninstall', 'dialPlugin.ts'),
+  join('lib', 'connectors', 'elsewhere.ts'),
+]
+const RUNNERS = ['engineCommand.ts', 'engineProcess.ts', 'engineRuns.ts'].map((file) => join('lib', file))
+
+/** Each place in [code] that [finds] names, one line a finding. */
+function findings(code: string, file: string, finds: (node: ts.Node) => boolean): string[] {
+  const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
+  const found: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (finds(node)) found.push(`line ${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}: ${node.parent.getText(source)}`)
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return found
+}
+
+/** Each module in [code] that starts a process. Any string that names one is a finding, so no form of import is missed. */
+const starters = (code: string, file: string): string[] => findings(code, file, (node) => {
+  if (!ts.isStringLiteralLike(node)) return false
+  if (/^(node:)?child_process$/.test(node.text)) return true
+  return node.text.startsWith('.') && resolve(SRC, dirname(file), node.text).replace(/\.[jt]s$/, '') === join(SRC, 'lib', 'tied')
+})
+
+/** `kill` as the callee of `process.kill(pid, 0)`. */
+const isProbe = (node: ts.Node): boolean => {
+  const callee = node.parent
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) || callee.expression.text !== 'process') return false
+  const call = callee.parent
+  const signal = ts.isCallExpression(call) && call.expression === callee ? call.arguments[1] : undefined
+  return !!signal && ts.isNumericLiteral(signal) && signal.text === '0'
+}
+
+/** Each `kill` in [code] but a probe's: called, passed on, taken out of its object or named by a string. */
+const kills = (code: string, file: string): string[] => findings(code, file, (node) =>
+  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'kill' && !isProbe(node))
+
+it.each([
+  ['lib/engine.ts', "import { spawn } from 'node:child_process'"],
+  ['lib/engine.ts', "import { spawn } from 'child_process'"],
+  ['lib/engine.ts', "import 'node:child_process'"],
+  ['lib/engine.ts', "import type { ChildProcess } from 'node:child_process'"],
+  ['lib/engine.ts', "let child: import('node:child_process').ChildProcess"],
+  ['lib/engine.ts', "import cp = require('child_process')"],
+  ['lib/engine.ts', "export { spawn } from 'node:child_process'"],
+  ['lib/engine.ts', "const { spawn } = await import('node:child_process')"],
+  ['lib/engine.ts', 'const { spawn } = await import(`child_process`)'],
+  ['lib/engine.ts', "const { spawn } = require('child_process')"],
+  ['lib/engine.ts', "const { spawn } = createRequire(import.meta.url)('node:child_process')"],
+  ['lib/engine.ts', "const { spawn } = process.getBuiltinModule('child_process')"],
+  ['lib/engine.ts', "import { execFileTied } from './tied.js'"],
+  ['lib/engine.ts', "import type { execFileTied } from './tied'"],
+  ['lib/deep/engine.ts', "import { execFileTied } from '../tied.js'"],
+  ['lib/deep/engine.ts', "export * from '../tied.js'"],
+  ['dial/engine.ts', "const { execFileTied } = await import('../lib/tied.js')"],
+  ['dial/engine.ts', "const { execFileTied } = require('../lib/tied.ts')"],
+])('in %s, finds %s', (file, code) => expect(starters(code, file)).toHaveLength(1))
+
+it.each([
+  ['lib/engine.ts', "// import { spawn } from 'node:child_process'"],
+  ['lib/engine.ts', "import { engineRunner } from './engineCommand.js'"],
+  // Other files: the name alone is not lib/tied.ts.
+  ['lib/deep/engine.ts', "import { knot } from './tied.js'"],
+  ['lib/engine.ts', "import { knot } from './tiedKnots.js'"],
+])('in %s, passes %s', (file, code) => expect(starters(code, file)).toEqual([]))
+
+it.each([
+  'child.kill()',
+  "child.kill('SIGTERM')",
+  'child.kill(pid, 0)',
+  'child?.kill()',
+  "child['kill']()",
+  'process.kill(pid)',
+  "process.kill(pid, 'SIGKILL')",
+  'process.kill(-pid, 9)',
+  'process.kill(pid, signal)',
+  'const end = process.kill',
+  'const { kill } = process',
+  "import { kill as end } from 'node:process'",
+])('finds %s', (code) => expect(kills(code, 'file.ts')).toHaveLength(1))
+
+it.each([
+  'process.kill(pid, 0)',
+  '// child.kill()',
+  'if (child.killed) return',
+])('passes %s', (code) => expect(kills(code, 'file.ts')).toEqual([]))
+
+const codeOf = (file: string): string => readFileSync(join(SRC, file), 'utf8')
+
+it.each(CALLERS)('%s starts no process of its own', (file) => {
+  expect(starters(codeOf(file), file), 'An engine\'s plugin command is never killed while it may be saving a login: '
+    + 'give it through lib/engineCommand.ts, which leaves one that is over its time.').toEqual([])
+})
+
+it.each(RUNNERS)('%s kills nothing', (file) => {
+  expect(kills(codeOf(file), file), 'An engine\'s plugin command is never killed while it may be saving a login: '
+    + 'one over its time is left, and recorded until it ends.').toEqual([])
+})
