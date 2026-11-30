@@ -13,6 +13,7 @@
 #include "device_mac.h"
 #include "driver/usb_serial_jtag.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "audio_capture.h"   // audio_notify_done() — the completion beep
 #include "audio_client.h"
@@ -268,6 +269,9 @@ static void send_hello(void)
     // This dial files a `question` with `tier: "list"` as a silent row once the welcome lists `question.tier`. An
     // older daemon ignores the field and never sends the tier.
     msg_string(&root, "questionTier", "v1");
+    // This dial shows the Needs you rows and answers them once the welcome lists `needs` (Diego, 2026-11-30). An older
+    // daemon ignores the field and sends today's question frames and drawer rows.
+    msg_string(&root, "needs", "v1");
     // Which of the two dials this is (board.h) — informational, so a log or a bug report can say. A
     // daemon that predates the field ignores it.
     msg_string(&root, "hw", board()->name);
@@ -350,7 +354,7 @@ void cable_client_send_focus(const char *agent_id)
     send_json(root);
 }
 
-void cable_client_send_open(const char *agent_id, const char *reason)
+void cable_client_send_open(const char *agent_id, const char *reason, const char *row)
 {
     if (!agent_id || !agent_id[0]) return;
     cJSON *root = msg("agent.open");
@@ -358,7 +362,19 @@ void cable_client_send_open(const char *agent_id, const char *reason)
     msg_string(&root, "agentId", agent_id);
     // Absent for a tap: an older daemon reads the frame exactly as before.
     if (reason && reason[0]) msg_string(&root, "reason", reason);
+    if (row && row[0]) msg_string(&root, "id", row);
     send_json(root);
+}
+
+bool cable_client_clarify(const char *id, const char *request)
+{
+    // Only what `clarify.result` could name back whole (handle_clarify_result).
+    if (!id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return false;
+    cJSON *root = msg("clarify");
+    msg_string(&root, "id", id);
+    msg_string(&root, "requestId", request);
+    return send_json(root);
 }
 
 bool cable_client_notification_read(const char *agent_id, const char *read_token)
@@ -575,6 +591,9 @@ bool cable_client_voice_begin(const char *agent_id, const char *cmd, const char 
         msg_string(&root,"searchId",search);
         msg_number(&root,"searchRevision",search_revision);
     }
+    char reply[16];
+    audio_client_copy_reply(reply, sizeof reply);   // handed out once: this begin alone names the card
+    if (reply[0]) msg_string(&root, "replyId", reply);
     char selected[48]; unsigned revision = 0;
     audio_client_copy_selection(selected, sizeof(selected), &revision);
     if (selected[0] && revision) {
@@ -886,7 +905,10 @@ static void handle_question_close(const cJSON *p, const char *agent_id)
 
 static void session_up(const cJSON *p)
 {
+    const bool had_needs = cable_client_supports(CABLE_FEATURE_NEEDS);
     atomic_store(&s_features, cable_features_parse(p));
+    // A daemon that went back to an older one inside the silence window sends no rows and takes no answer to the held ones.
+    if (had_needs && !cable_client_supports(CABLE_FEATURE_NEEDS)) ui_needs_forget();
     const char *app = str_of(p, "app");
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
@@ -952,6 +974,8 @@ static void session_down(const char *why)
     // And the apps: the next daemon may be an older one that sends none, which must read as no apps, not as the last one's.
     // Here only, not on a welcome: every keepalive greeting is welcomed, and a keepalive is sent no `apps` again.
     ui_apps_forget();
+    // And the Needs you rows: each has buttons that only a daemon can answer, and its cards may have ended meanwhile.
+    ui_needs_forget();
     s_machine_name[0] = '\0';
     s_machine_id[0] = '\0';
     // Restore the plain console FIRST: whatever follows this point should be readable by a developer with
@@ -1130,6 +1154,71 @@ static void handle_notifications(const cJSON *p)
         n++;
     }
     ui_notif_replace(rows, n);
+}
+
+// ── the Needs you rows, named by `needs: "v1"` in the hello (spec 2026-11-30-notice-reply) ──────────────
+// A row is a claim that a card is open and that a press reaches its agent: an id that was cut would name another one, and
+// words that were cut would ask something else. So a row with a field that does not fit is dropped whole.
+
+// False: the field does not fit `out`, or is no text. Only one that is not `must` may be empty or absent.
+static bool need_text(const cJSON *row, const char *key, char *out, size_t cap, bool must)
+{
+    const char *value = str_of(row, key);
+    if (!value) return !must && !cJSON_GetObjectItemCaseSensitive(row, key);
+    const size_t len = strlen(value);
+    if (len >= cap || (must && !len)) return false;
+    memcpy(out, value, len);
+    return true;
+}
+
+// `needs` {total, items}: the whole list, replaced on arrival. A list that is not an array keeps the dial's rows, as
+// every other malformed list does.
+static void handle_needs(const cJSON *p)
+{
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
+    static EXT_RAM_BSS_ATTR ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the reader task's stack
+    int n = 0;
+    cJSON_ArrayForEach(it, items) {
+        if (n >= HT_NEEDS_MAX) break;
+        ht_need_t *row = &rows[n];
+        memset(row, 0, sizeof *row);
+        const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
+        const char *kind = str_of(it, "kind");
+        if (!need_text(it, "id", row->id, sizeof row->id, true) ||
+            !need_text(it, "agentId", row->agent, sizeof row->agent, true) ||
+            !need_text(it, "name", row->name, sizeof row->name, false) ||
+            !need_text(it, "machine", row->machine, sizeof row->machine, false) ||
+            !need_text(it, "engine", row->engine, sizeof row->engine, false) ||
+            !need_text(it, "text", row->text, sizeof row->text, true) ||
+            !need_text(it, "where", row->where, sizeof row->where, false) || !kind ||
+            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= 86400)) continue;
+        if (!strcmp(kind, "card")) row->kind = HT_NEED_CARD;
+        else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
+        else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
+        else continue;
+        row->age_s = (uint32_t)age->valuedouble;
+        // An unknown letter is a button of a later daemon's.
+        for (const char *act = str_of(it, "act"); act && *act; act++) {
+            if (*act == 'v') row->act |= HT_NEED_VOICE;
+            else if (*act == 'c') row->act |= HT_NEED_CLARIFY;
+        }
+        row->ring = bool_of(it, "ring");
+        row->take = bool_of(it, "take");
+        n++;
+    }
+    if (ui_needs_replace(rows, n, count_of(p, "total"))) audio_notify_done();
+}
+
+// `clarify.result` {id, requestId, ok, message?}. A message that does not fit is left out: the page has its own words.
+static void handle_clarify_result(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *request = str_of(p, "requestId"), *message = str_of(p, "message");
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return;
+    if (message && strlen(message) >= sizeof ((ht_needs_t *)0)->line) message = NULL;
+    ui_clarify_result(id, request, bool_of(p, "ok"), message);
 }
 
 // ── custom pets ─────────────────────────────────────────────────────────────────────────────────────
@@ -1337,6 +1426,8 @@ static void handle_message(const cJSON *root)
     // The window's whole unread list, replayed because this dial has just attached and its drawer is
     // empty — see ui_notif_replace.
     if (strcmp(t, "notif.replace") == 0) { handle_notifications(p); return; }
+    if (strcmp(t, "needs") == 0) { handle_needs(p); return; }
+    if (strcmp(t, "clarify.result") == 0) { handle_clarify_result(p); return; }
     if (strcmp(t, "notif.seen") == 0) {
         const cJSON *token = cJSON_GetObjectItemCaseSensitive(p, "readToken");
         if (agent_id && token) {

@@ -95,6 +95,7 @@ static cable_notif_t *notice_add(const char *id,const char *name,const char *mac
 }
 static void notice_forget_read(const char *id,bool questions_too) { assert(id && *id && questions_too);forgets++; }
 static void notice_remove_question(const char *id) { assert(id && *id);removed++; }
+static int notice_pages(void) { return s.notice_count; }
 static void cable_client_question_read(const char *id,const char *fetch) { assert(id && fetch);reads++; }
 static bool cable_client_answer_reviewed(const char *id,const char *fetch,const char *token,const uint8_t *choices,const char drafts[][48],int n) {
     assert(!strcmp(id,"a") && fetch[0] && !strcmp(token,"token-a") && n>0 && n<=4);

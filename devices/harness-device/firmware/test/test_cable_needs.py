@@ -1,0 +1,337 @@
+"""The needs rows off the wire: the real callback, dispatch, handlers, capability and rows, with the board's cJSON.
+
+A row is what a press names to the computer, so one that does not fit is dropped whole, never cut. Requires IDF_PATH.
+"""
+from pathlib import Path
+import os
+import re
+import subprocess
+import tempfile
+from native_shapes import MAIN
+
+source = Path(os.environ.get('CABLE_NEEDS_SOURCE', MAIN / 'cable_client.c')).read_text()
+json_dir = Path(os.environ['IDF_PATH']) / 'components/json/cJSON'
+
+
+def function(name):
+    match = re.search(r'^[^\n]*\b' + name + r'\([^;]*?\)\n\{.*?^\}', source, re.M | re.S)
+    assert match, name
+    return match.group(0) + '\n'
+
+
+# The dispatcher's own preamble and the three messages this is about, in its order.
+whole = function('handle_message')
+cases = re.findall(r'^    if \(strcmp\(t, "(?:welcome|needs|clarify\.result)"\) == 0\) [^\n]*$', whole, re.M)
+assert len(cases) == 3, f'handle_message takes no needs or no clarify.result: {cases}'
+dispatch = whole[:whole.index('    if (strcmp(t, "welcome")')] + '\n'.join(cases) + '\n    s_unknown++;\n}\n'
+
+code = r'''
+#include "cJSON.h"
+#include "cable_features.h"
+#include "cable_frame.h"
+#include "cable_json_guard.h"
+#include "ui/habitat/needs.h"
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#define ESP_LOGI(tag, ...) ((void)(0 && printf(__VA_ARGS__)))
+#define EXT_RAM_BSS_ATTR
+#define portMAX_DELAY 0
+static atomic_bool s_session;
+static atomic_uint s_features;
+static int64_t s_last_rx_us, clock_us;
+static uint32_t s_bad, s_unknown, s_agents_generation;
+static int s_agents_lock, s_agent_count, s_agents_total, s_machines;
+static bool s_has_window, s_agents_machine_view, s_agents_building;
+static char s_agents_tab[48], s_machine_name[40], s_machine_id[48];
+static unsigned allocations, live, fail_at;
+static void *allocate(size_t n) {
+    if (++allocations == fail_at) return NULL;
+    void *p = malloc(n); if (p) live++; return p;
+}
+static void deallocate(void *p) { if (p) { assert(live); live--; free(p); } }
+static int64_t esp_timer_get_time(void) { return ++clock_us; }
+static void fw_update_slice(const uint8_t *p, size_t n) { (void)p; (void)n; assert(!"firmware"); }
+static void handle_pet_slice(const uint8_t *p, size_t n) { (void)p; (void)n; assert(!"pet"); }
+static void fw_update_abort(const char *why) { (void)why; }
+static void pet_forget_transfer(void) {}
+static void ui_request_agent_reload(void) {}
+static void ui_machines_clear(void) {}
+static void ui_apps_forget(void) {}
+static void cable_machines_clear(int *m) { (void)m; }
+static void cable_link_set_log_framing(bool on) { (void)on; }
+static void ui_set_connected(bool on) { (void)on; }
+static void ui_set_selected_machine(const char *id) { (void)id; }
+static void last_words_report(void) {}
+static void xSemaphoreTake(int lock, int wait) { (void)lock; (void)wait; }
+static void xSemaphoreGive(int lock) { (void)lock; }
+static cJSON *msg(const char *t) { (void)t; return NULL; }
+static bool send_json(cJSON *root) { (void)root; return true; }
+
+// What the UI is told, and the rows themselves: the production module, so the two halves meet here.
+static ht_needs_t needs;
+static unsigned replaces, forgets, results, beeps;
+static ht_need_t rows[HT_NEEDS_MAX];
+static int row_count, row_total;
+static bool ui_needs_replace(const ht_need_t *r, int count, int total) {
+    assert(count >= 0 && count <= HT_NEEDS_MAX);
+    replaces++; row_count = count; row_total = total;
+    memcpy(rows, r, (size_t)count * sizeof *r);
+    return ht_needs_replace(&needs, r, count, total, 1000);
+}
+static void ui_needs_forget(void) { forgets++; ht_needs_forget(&needs); }
+static char result_id[16], result_request[24], result_line[120];
+static bool result_ok, result_has_line;
+static void ui_clarify_result(const char *id, const char *request, bool ok, const char *line) {
+    assert(id && *id && strlen(id) < sizeof result_id && request && *request && strlen(request) < sizeof result_request);
+    assert(!line || strlen(line) < sizeof result_line);
+    results++; result_ok = ok; result_has_line = line != NULL;
+    strcpy(result_id, id); strcpy(result_request, request); strcpy(result_line, line ? line : "");
+}
+static void audio_notify_done(void) { beeps++; }
+'''
+for name in ['cable_client_supports', 'str_of', 'bool_of', 'count_of', 'need_text', 'handle_needs', 'handle_clarify_result',
+             'session_up', 'session_down']:
+    code += function(name)
+code += dispatch + function('on_frame')
+code += r'''
+static char wire[CABLE_MAX_PAYLOAD + 1];
+static void deliver(void) {
+    on_frame(1, CABLE_TYPE_JSON, (const uint8_t *)wire, strlen(wire), NULL);
+    assert(!live);
+}
+static void say(const char *json) { assert(strlen(json) < sizeof wire); strcpy(wire, json); deliver(); }
+#define WELCOME_NEEDS "{\"t\":\"welcome\",\"features\":[\"form\",\"needs\"]}"
+#define WELCOME_OLD   "{\"t\":\"welcome\",\"features\":[\"form\"]}"
+
+enum { FIELDS = 12 };
+static const char *const KEYS[FIELDS] = {"id", "agentId", "name", "machine", "engine", "text", "where",
+                                         "ageS", "kind", "act", "ring", "take"};
+static const char *const PLAIN[FIELDS] = {NULL, "\"agent\"", "\"Cody\"", "\"Mac\"", "\"claude\"", "\"Ship it?\"", "\"Orca\"",
+                                          "5", "\"card\"", "\"v\"", NULL, NULL};
+// A row with one field of the test's own JSON; "-" leaves that field out.
+static void row(const char *id, const char *key, const char *json) {
+    size_t n = strlen(wire);
+    const char *sep = "{";
+    for (int i = 0; i < FIELDS; i++) {
+        char own[32]; snprintf(own, sizeof own, "\"%s\"", id);
+        const char *value = key && !strcmp(KEYS[i], key) ? json : i ? PLAIN[i] : own;
+        if (!value || !strcmp(value, "-")) continue;
+        n += (size_t)snprintf(wire + n, sizeof wire - n, "%s\"%s\":%s", sep, KEYS[i], value);
+        assert(n < sizeof wire);
+        sep = ",";
+    }
+    strcat(wire, "}");
+}
+static void begin(const char *total) {
+    snprintf(wire, sizeof wire, "{\"t\":\"needs\",\"total\":%s,\"items\":[", total);
+}
+static void end(void) { strcat(wire, "]}"); deliver(); }
+// One row of the test's own between two whole ones: it is there or it is not, and they are whole either way.
+static bool kept(const char *key, const char *json) {
+    unsigned before = replaces;
+    begin("3"); row("first", NULL, NULL); strcat(wire, ","); row("tested", key, json); strcat(wire, ",");
+    row("last", NULL, NULL); end();
+    assert(replaces == before + 1 && (row_count == 2 || row_count == 3) && row_total == 3);
+    const ht_need_t *a = &rows[0], *z = &rows[row_count - 1];
+    assert(!strcmp(a->id, "first") && !strcmp(z->id, "last"));
+    for (int i = 0; i < 2; i++, a = z)
+        assert(!strcmp(a->agent, "agent") && !strcmp(a->name, "Cody") && !strcmp(a->machine, "Mac") &&
+               !strcmp(a->engine, "claude") && !strcmp(a->text, "Ship it?") && !strcmp(a->where, "Orca") &&
+               a->age_s == 5 && a->kind == HT_NEED_CARD && a->act == HT_NEED_VOICE && !a->ring && !a->take);
+    return row_count == 3;
+}
+static const char *drawn(const ht_need_t *r, int field) {
+    const char *const of[] = {r->id, r->agent, r->name, r->machine, r->engine, r->text, r->where};
+    return of[field];
+}
+static void text_fields(void) {
+    static const struct { size_t max; bool must; } limit[] = {
+        {15, true}, {47, true}, {39, false}, {39, false}, {11, false}, {239, true}, {23, false}};
+    for (int f = 0; f < 7; f++) {
+        for (size_t n = 0; n <= limit[f].max * 2 + 2; n++) {
+            char json[600] = "\"";
+            memset(json + 1, 'a' + f, n); strcpy(json + 1 + n, "\"");
+            bool fits = n <= limit[f].max && (n || !limit[f].must);
+            assert(kept(KEYS[f], json) == fits);
+            if (fits) assert(strlen(drawn(&rows[1], f)) == n && !strncmp(drawn(&rows[1], f), json + 1, n));
+        }
+        static const char *const not_text[] = {"7", "true", "null", "[]", "{\"a\":\"b\"}"};
+        for (unsigned i = 0; i < sizeof not_text / sizeof *not_text; i++) assert(!kept(KEYS[f], not_text[i]));
+        assert(kept(KEYS[f], "-") == !limit[f].must);
+    }
+    // Bytes, not letters: 119 letters of two bytes and one of one are the 239.
+    char json[600] = "\"";
+    for (int i = 0; i < 119; i++) strcat(json, "\xc3\xa9");
+    strcat(json, "a\"");
+    assert(kept("text", json) && strlen(rows[1].text) == 239);
+    json[strlen(json) - 2] = 0; strcat(json, "\xc3\xa9\"");
+    assert(!kept("text", json));
+}
+static void other_fields(void) {
+    static const struct { const char *json; bool fits; uint32_t age; } ages[] = {
+        {"0", true, 0}, {"1", true, 1}, {"2.9", true, 2}, {"86400", true, 86400}, {"86401", false, 0}, {"-1", false, 0},
+        {"1e999", false, 0}, {"-1e999", false, 0}, {"\"5\"", false, 0}, {"true", false, 0}, {"null", false, 0}, {"-", false, 0}};
+    for (unsigned i = 0; i < sizeof ages / sizeof *ages; i++) {
+        assert(kept("ageS", ages[i].json) == ages[i].fits);
+        if (ages[i].fits) assert(rows[1].age_s == ages[i].age);
+    }
+    static const struct { const char *json; uint8_t act; } acts[] = {
+        {"\"\"", 0}, {"\"v\"", HT_NEED_VOICE}, {"\"vc\"", HT_NEED_VOICE | HT_NEED_CLARIFY},
+        {"\"vcx\"", HT_NEED_VOICE | HT_NEED_CLARIFY}, {"\"cv\"", HT_NEED_VOICE | HT_NEED_CLARIFY},
+        {"\"xyz\"", 0}, {"\"V\"", 0}, {"3", 0}, {"-", 0}};
+    for (unsigned i = 0; i < sizeof acts / sizeof *acts; i++)
+        assert(kept("act", acts[i].json) && rows[1].act == acts[i].act);
+    static const struct { const char *json; int kind; } kinds[] = {
+        {"\"card\"", HT_NEED_CARD}, {"\"wait\"", HT_NEED_WAIT}, {"\"pane\"", HT_NEED_PANE},
+        {"\"Card\"", -1}, {"\"cards\"", -1}, {"\"\"", -1}, {"0", -1}, {"-", -1}};
+    for (unsigned i = 0; i < sizeof kinds / sizeof *kinds; i++) {
+        assert(kept("kind", kinds[i].json) == (kinds[i].kind >= 0));
+        if (kinds[i].kind >= 0) assert(rows[1].kind == kinds[i].kind);
+    }
+    static const char *const not_true[] = {"false", "1", "\"true\"", "null", "-"};
+    for (unsigned i = 0; i < sizeof not_true / sizeof *not_true; i++) {
+        unsigned before = beeps;
+        assert(kept("ring", not_true[i]) && !rows[1].ring && beeps == before);
+        assert(kept("take", not_true[i]) && !rows[1].take);
+    }
+    unsigned before = beeps;
+    assert(kept("ring", "true") && rows[1].ring && !rows[1].take && beeps == before + 1);
+    assert(kept("take", "true") && rows[1].take && !rows[1].ring && beeps == before + 1);
+    // A row that rings and does not fit rings nothing: an id of 16, with its ring behind it.
+    assert(!kept("id", "\"0123456789abcdef\",\"ring\":true") && beeps == before + 1);
+}
+static void lists(void) {
+    static const struct { const char *json; int total; } totals[] = {
+        {"0", 0}, {"2", 2}, {"999", 999}, {"1000", 999}, {"1e999", 999}, {"-1", 0}, {"\"7\"", 0}, {"null", 0}};
+    for (unsigned i = 0; i < sizeof totals / sizeof *totals; i++) {
+        begin(totals[i].json); row("only", NULL, NULL); end();
+        assert(row_count == 1 && row_total == totals[i].total);
+        assert(needs.total == (totals[i].total > 1 ? totals[i].total : 1));
+    }
+    say("{\"t\":\"needs\",\"items\":[]}"); assert(!row_count && !row_total && !needs.count);
+    // Nine rows: the first eight. A row that was dropped takes nobody's place.
+    for (int bad = 0; bad < 2; bad++) {
+        begin("9");
+        for (int i = 0; i < 9; i++) {
+            char id[16]; snprintf(id, sizeof id, "row-%d", i);
+            if (i) strcat(wire, ",");
+            row(id, bad && !i ? "text" : i == 8 ? "ring" : NULL, bad && !i ? "\"\"" : "true");
+        }
+        unsigned before = beeps; end();
+        assert(row_count == 8 && row_total == 9 && beeps == before + (unsigned)bad && needs.count == 8);
+        for (int i = 0; i < 8; i++) { char id[16]; snprintf(id, sizeof id, "row-%d", i + bad); assert(!strcmp(rows[i].id, id)); }
+    }
+    begin("1"); strcat(wire, "7,\"row\",null,[],{},"); row("only", NULL, NULL); end();
+    assert(row_count == 1 && !strcmp(rows[0].id, "only"));
+    // A list that is no list keeps the dial's rows.
+    static const char *const no_list[] = {"{\"t\":\"needs\"}", "{\"t\":\"needs\",\"total\":0}", "{\"t\":\"needs\",\"items\":null}",
+        "{\"t\":\"needs\",\"items\":{\"id\":\"a\"}}", "{\"t\":\"needs\",\"items\":\"[]\"}", "{\"t\":\"needs\",\"total\":0,\"items\":[}"};
+    unsigned before = replaces;
+    for (unsigned i = 0; i < sizeof no_list / sizeof *no_list; i++) say(no_list[i]);
+    assert(replaces == before && needs.count == 1);
+    // The daemon's fullest frame, eight rows with every field at its limit and each letter of the text escaped, is read.
+    begin("999");
+    for (int i = 0; i < 8; i++) {
+        size_t n = strlen(wire);
+        snprintf(wire + n, sizeof wire - n, "%s{\"id\":\"row-%011d\",\"agentId\":\"%047d\",\"name\":\"%039d\",\"machine\":\"%039d\","
+            "\"engine\":\"%011d\",\"text\":\"", i ? "," : "", i, i, i, i, i);
+        for (int c = 0; c < 239; c++) strcat(wire, "\\\"");
+        n = strlen(wire);
+        snprintf(wire + n, sizeof wire - n, "\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"where\":\"%023d\","
+            "\"ring\":true,\"take\":true}", i);
+    }
+    assert(strlen(wire) + 2 <= 7936);
+    before = beeps; end();
+    assert(row_count == 8 && row_total == 999 && beeps == before + 1 && strlen(rows[7].text) == 239);
+    // Out of memory at any point of the parse: no row of it is taken, and the ones there stay.
+    begin("2"); row("one", NULL, NULL); strcat(wire, ","); row("two", "ring", "true"); strcat(wire, "]}");
+    unsigned first = allocations; deliver(); unsigned count = allocations - first;
+    assert(row_count == 2 && count > 20);
+    before = replaces;
+    for (unsigned i = 1; i <= count; i++) { fail_at = allocations + i; deliver(); assert(replaces == before && needs.count == 2); }
+    fail_at = 0;
+}
+static void clarify(void) {
+    unsigned before = results;
+    say("{\"t\":\"clarify.result\",\"id\":\"0123abcd\",\"requestId\":\"clarify-1\",\"ok\":true}");
+    assert(results == before + 1 && result_ok && !result_has_line);
+    assert(!strcmp(result_id, "0123abcd") && !strcmp(result_request, "clarify-1"));
+    static const char *const not_ok[] = {"false", "1", "\"true\"", "null"};
+    for (unsigned i = 0; i < sizeof not_ok / sizeof *not_ok; i++) {
+        char json[160]; snprintf(json, sizeof json,
+            "{\"t\":\"clarify.result\",\"id\":\"0123abcd\",\"requestId\":\"clarify-1\",\"ok\":%s,\"message\":\"Answered elsewhere.\"}", not_ok[i]);
+        say(json); assert(results == before + 2 + i && !result_ok && !strcmp(result_line, "Answered elsewhere."));
+    }
+    before = results;
+    for (size_t n = 1; n <= 240; n++) {
+        char json[400], line[241]; memset(line, 'm', n); line[n] = 0;
+        snprintf(json, sizeof json, "{\"t\":\"clarify.result\",\"id\":\"0123abcd\",\"requestId\":\"r\",\"message\":\"%s\"}", line);
+        say(json); // a line that does not fit is left out: the page has its own words for a send that failed
+        assert(results == ++before && !result_ok && result_has_line == (n <= 119) && (n > 119 || !strcmp(result_line, line)));
+    }
+    say("{\"t\":\"clarify.result\",\"id\":\"0123abcd\",\"requestId\":\"r\",\"ok\":false,\"message\":7}");
+    assert(results == ++before && !result_has_line);
+    for (size_t n = 0; n <= 32; n++) {
+        char json[200], id[33]; memset(id, 'i', n); id[n] = 0;
+        snprintf(json, sizeof json, "{\"t\":\"clarify.result\",\"id\":\"%s\",\"requestId\":\"r\",\"ok\":true}", id);
+        say(json); before += n && n <= 15; assert(results == before);
+        snprintf(json, sizeof json, "{\"t\":\"clarify.result\",\"id\":\"i\",\"requestId\":\"%s\",\"ok\":true}", id);
+        say(json); before += n && n <= 23; assert(results == before);
+    }
+    say("{\"t\":\"clarify.result\",\"id\":7,\"requestId\":\"r\",\"ok\":true}");
+    say("{\"t\":\"clarify.result\",\"id\":\"i\",\"requestId\":7,\"ok\":true}");
+    say("{\"t\":\"clarify.result\",\"ok\":true}");
+    assert(results == before);
+}
+static const char LIST[] = "{\"t\":\"needs\",\"total\":1,\"items\":[{\"id\":\"0123abcd\",\"agentId\":\"a\",\"text\":\"Ship it?\","
+    "\"ageS\":0,\"kind\":\"card\",\"act\":\"v\",\"ring\":true,\"take\":true}]}";
+static const char RESULT[] = "{\"t\":\"clarify.result\",\"id\":\"0123abcd\",\"requestId\":\"clarify-1\",\"ok\":true}";
+// With no `needs` in this session's welcome neither frame is the dial's business.
+static void unheard(void) {
+    unsigned r = replaces, c = results, b = beeps;
+    say(LIST); say(RESULT);
+    assert(replaces == r && results == c && beeps == b && !needs.count);
+}
+static void capability(void) {
+    unheard();                                       // before any welcome
+    say(WELCOME_OLD); assert(s_session && !forgets); // a daemon without it
+    unheard();
+    say(WELCOME_NEEDS); assert(!forgets);
+    say(LIST); assert(replaces == 1 && needs.count == 1 && beeps == 1 && needs.row[0].state == HT_NEED_AHEAD);
+    say(RESULT); assert(results == 1);
+    say(WELCOME_NEEDS); assert(!forgets && needs.count == 1); // every keepalive is welcomed
+    // The daemon went back to an older one while the session stood: it neither sends rows nor takes an answer to one.
+    say(WELCOME_OLD); assert(forgets == 1 && !needs.count);
+    unheard();
+    say(WELCOME_OLD); assert(forgets == 1);
+    say(WELCOME_NEEDS); say(LIST); assert(needs.count == 1);
+    session_down("silence"); assert(forgets == 2 && !needs.count && !s_session);
+    unheard();                                       // a frame that was still in the wire
+    session_down("silence"); assert(forgets == 2);   // a session ends once
+    say(WELCOME_NEEDS); assert(forgets == 2);
+    say(LIST); assert(needs.count == 1);
+}
+int main(void) {
+    cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = deallocate}; cJSON_InitHooks(&hooks);
+    capability(); text_fields(); other_fields(); lists(); clarify();
+    assert(!s_unknown);
+    printf("Needs off the wire: each field at and over its limit, nine rows, lists that are none, every allocation failure, "
+           "the capability and the session's end; %u lists and %u results PASS\n", replaces, results);
+}
+'''
+with tempfile.TemporaryDirectory(prefix='harness-cable-needs-') as folder:
+    out = Path(folder)
+    (out / 'needs_wire.c').write_text(code)
+    flags = ['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
+             '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds')]
+    subprocess.run(flags + ['-Wno-deprecated-declarations', '-c', str(json_dir / 'cJSON.c'),
+                            '-o', str(out / 'cJSON.o')], check=True)
+    subprocess.run(flags + ['-I', str(MAIN), '-I', str(json_dir), str(out / 'needs_wire.c'),
+                            *(str(MAIN / f) for f in ('cable_features.c', 'cable_json_guard.c', 'ui/habitat/needs.c')),
+                            str(out / 'cJSON.o'), '-lm', '-o', str(out / 'needs_wire')], check=True)
+    subprocess.run([str(out / 'needs_wire')], check=True)
