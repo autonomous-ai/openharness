@@ -18,8 +18,9 @@ import 'harness_home.dart';
 /// and believing it for ever would leave the computer without the daemon the app keeps running.
 abstract final class UninstallMarker {
   /// The longest an uninstall runs: a 45 s wait for the daemon lock, the stops, up to 135 s for the
-  /// dial's plugin, and on Windows the last step's two-minute wait for the CLI to exit and its
-  /// retries. Ten minutes is generous and still bounded.
+  /// dial's plugin, the search for its engines before that, and on Windows the CLI's own pass over
+  /// the files and the last step's retries. Ten minutes is generous and still bounded; the last
+  /// step waits for the CLI to exit no longer than that (removal.ts `WAIT_TRIES`).
   static const _staleAfter = Duration(minutes: 10);
 
   /// The marker's path, or null when no home folder is known.

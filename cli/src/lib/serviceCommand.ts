@@ -70,7 +70,8 @@ export const SERVICE_REGISTERED_NOT_RUNNING = 5
 
 /**
  * Its exit code on Windows when the task is registered but no daemon works: the task ran and none came up, the one that
- * runs is in safe mode, or `harness uninstall` at work keeps it from starting one. Apart from 5, which over SSH is no failure and install.ps1 takes as one that went well.
+ * runs is in safe mode, or `harness uninstall` at work keeps it from starting one. Apart from 5, which over SSH is no
+ * failure and install.ps1 takes as one that went well.
  */
 export const SERVICE_STARTED_NOT_UP = 6
 
