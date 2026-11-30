@@ -1312,10 +1312,15 @@ static void needs_door_checks(void) {
     // A live recording keeps its screen, and the row stays unopened behind the bell.
     reset(); tap(1000,233,220); assert(s.view==VOICE); ui_needs_replace(rows,2,2); ui_notif_open();
     assert(s.view==VOICE && recording && needs.row[0].state==HT_NEED_BEHIND);
-    // Its rows gone, the screen goes home; with one left it stays. No other view moves.
-    reset(); ui_needs_replace(rows,2,2); ui_notif_open(); ui_needs_replace(rows+1,1,1);
-    assert(s.view==NEEDS && !strcmp(ht_needs_page(&needs)->id,"0000000b"));
-    ui_needs_replace(NULL,0,0); assert(s.view==HOME && !needs.count);
+    // Its page's row gone, the screen goes home, and a row behind the bell stays there; a page that was turned to is up.
+    // No other view moves.
+    for(int seen=0;seen<2;seen++) {
+        reset(); ui_needs_replace(rows,2,2); ui_notif_open();
+        if(seen) { ht_needs_turn(&needs,1); ht_needs_turn(&needs,-1); }
+        ui_needs_replace(rows+1,1,1); assert(!strcmp(ht_needs_page(&needs)->id,"0000000b"));
+        assert(s.view==(seen ? NEEDS : HOME) && needs.row[0].state==(seen ? HT_NEED_OPENED : HT_NEED_BEHIND));
+        ui_needs_replace(NULL,0,0); assert(s.view==HOME && !needs.count);
+    }
     reset(); ui_notif_replace(news,2); ui_needs_replace(rows,2,2); ui_notif_open(); unsigned drawn=changes;
     ui_needs_forget(); scene_take();
     assert(s.view==HOME && !needs.count && changes!=drawn && needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
@@ -2284,6 +2289,11 @@ static bool needs_page_is(const char *id) {
     const ht_need_t *row=ht_needs_page(&needs);
     return s.view==NEEDS && row && !strcmp(row->id,id);
 }
+// The page beside, as a swipe turns to it.
+static void needs_turn_to(const char *id) {
+    int by=!strcmp(needs.row[needs.index+1<needs.count ? needs.index+1 : needs.index].id,id) ? 1 : -1;
+    assert(ht_needs_turn(&needs,by) && needs_page_is(id)); ht_tab_carousel_reset(&needs_carousel,needs.count,needs.index);
+}
 static void needs_tick(uint32_t t) { fake_ms=t; surface_tick(t); }
 static void needs_finger(bool down, int x, int y, uint32_t t) { fake_ms=t; habitat_touch(down,x,y,t); }
 static void needs_touch(uint32_t t, int x, int y) { needs_finger(true,x,y,t); needs_finger(false,x,y,t+75); scene_take(); }
@@ -2467,8 +2477,8 @@ static void needs_dead_checks(void) {
     // before presses nothing on it, nor does the next within 0.7 s. The page the person turned to is theirs at once.
     for(int bell=0;bell<2;bell++) for(int spot=0;spot<3;spot++) {
         static const int at[3][2]={{160,386},{233,230},{233,32}};
-        needs_up("Ab",!bell); needs_finger(true,at[spot][0],at[spot][1],15000); scene_take();
-        needs_rows("b",15030); scene_take(); assert(needs_page_is("b") && s.pressed<0);
+        needs_up("AB",!bell); needs_finger(true,at[spot][0],at[spot][1],15000); scene_take();
+        needs_rows("B",15030); scene_take(); assert(needs_page_is("b") && s.pressed<0);
         needs_finger(false,at[spot][0],at[spot][1],15075); scene_take();
         assert(needs_page_is("b") && !presses && !desktop_opens);
         needs_touch(15030+HT_NEEDS_DEAD_MS-1,160,386); assert(!presses);
@@ -2476,10 +2486,14 @@ static void needs_dead_checks(void) {
     }
     needs_up("ab",false); needs_drag(15000,300,233,180,233); assert(needs_page_is("b"));
     needs_touch(15400,160,386); assert(presses==1 && !strcmp(press.text,"b"));
-    // None left: the finger that was on its way to the page starts no voice on the face that is there instead.
-    needs_up("a",false); needs_finger(true,160,386,15000); needs_rows("",15030); scene_take(); assert(s.view==HOME);
-    needs_finger(false,160,386,15075); needs_touch(15200,160,386); assert(!presses && !starts && s.view==HOME);
-    needs_touch(16000,160,386); assert(starts==1);
+    // None left that may stand there: the finger that was on its way to the page starts no voice on the face that is
+    // there instead.
+    for(int others=0;others<2;others++) {
+        needs_up(others ? "ab" : "a",false); needs_finger(true,160,386,15000); needs_rows(others ? "b" : "",15030); scene_take();
+        assert(s.view==HOME);
+        needs_finger(false,160,386,15075); needs_touch(15200,160,233); assert(!presses && !starts && s.view==HOME);
+        needs_touch(16000,160,233); assert(starts==1);
+    }
     reset();
     puts("needs: the first 0.7 s, an older contact, and the page that came by itself PASS");
 }
@@ -2553,11 +2567,11 @@ static void needs_under_finger_checks(void) {
     needs_rows("a",11110); for(uint32_t t=11120;t<11400;t+=30) { needs_tick(t); scene_take(); }
     assert(needs_page_is("a") && !needs_carousel.position && drawn("a"));
     // The dragged page itself went: the contact is over, and turns nothing.
-    needs_up("abc",false); needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_rows("bc",11060); scene_take();
+    needs_up("aBc",false); needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_rows("Bc",11060); scene_take();
     needs_finger(true,150,233,11090); needs_finger(false,150,233,11120);
     for(uint32_t t=11130;t<11500;t+=30) { needs_tick(t); scene_take(); }
     assert(needs_page_is("b") && !needs_carousel.position && !queued);
-    needs_up("abc",false); needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_rows("bcd",11060); scene_take();
+    needs_up("aBc",false); needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_rows("Bcd",11060); scene_take();
     assert(needs_page_is("b") && !needs_carousel.position && drawn("\xe2\x80\xba")); needs_finger(false,240,233,11120);
     for(uint32_t t=11130;t<11500;t+=30) { needs_tick(t); scene_take(); }
     assert(needs_page_is("b") && !needs_carousel.position && !queued);
@@ -2565,7 +2579,7 @@ static void needs_under_finger_checks(void) {
     needs_up("ab",false); needs_finger(true,300,233,11000); needs_finger(true,200,233,11050); habitat_touch_cancel(); scene_take();
     assert(needs_page_is("a") && !needs_carousel.touching && !needs_carousel.position);
     // A row that went under the finger is not the one that took its place, wherever that one stands.
-    needs_up("ab",false); needs_finger(true,233,230,11000); needs_rows("b",11020); needs_finger(false,233,230,11075);
+    needs_up("aB",false); needs_finger(true,233,230,11000); needs_rows("B",11020); needs_finger(false,233,230,11075);
     assert(!desktop_opens && needs_page_is("b"));
     // The row under the finger moved up the list as an older one went: the tap is still its own, and the arrow its side's.
     needs_up("abcd",false); ht_needs_turn(&needs,1); scene_take(); needs_finger(true,233,230,11000); needs_rows("bcd",11020); scene_take();
@@ -2580,6 +2594,43 @@ static void needs_under_finger_checks(void) {
     view(HOME); dispatch((action_t){.kind=A_NEED,.text="a"}); dispatch((action_t){.kind=A_NEED_ASIDE}); assert(!desktop_opens && s.view==HOME);
     reset();
     puts("needs: what lands while a finger is on the page PASS");
+}
+/*
+ * The row of the page that is up goes, and no Voice or Clarify of it is on its way (Diego, 2026-11-30: decisions 2 and 3):
+ * the screen goes to another page that has been on it or may take it, else back to where it came from. A row behind the
+ * bell (its agent's turn still runs, it is back from a restart, the person came to its agent) and one that was set aside
+ * come from the bell alone.
+ */
+static void needs_gone_checks(void) {
+    enum { BEHIND, WITHDRAWN, SET_ASIDE, MAY_TAKE, SEEN, WHYS };
+    for(int k=0;k<NEEDS_VIEWS;k++) for(int why=0;why<WHYS;why++) for(int first=0;first<2;first++) {
+        int v=needs_views[k];
+        needs_at(v); s.active=1; int offset=s.offset, tab=tab_switches, up=1;
+        if(why==SET_ASIDE) {
+            needs_rows("B",10000); needs_tick(10000); assert(needs_page_is("b")); up++;
+            dispatch((action_t){.kind=A_NEED_ASIDE}); needs_tick(11000); assert(s.view==v && needs_state("b")==HT_NEED_ASIDE);
+        }
+        bool take=why==WITHDRAWN || why==MAY_TAKE;   // b's too: whichever is the oldest opens
+        needs_rows(first ? take ? "BA" : "bA" : take ? "AB" : "Ab",20000); needs_tick(20000); scene_take();
+        const char *page=first && take ? "b" : "a", *other=first && take ? "a" : "b";
+        assert(needs_page_is(page) && wakes==up);
+        if(why==SEEN) { needs_turn_to("b"); needs_turn_to("a"); }
+        int was=why==WITHDRAWN ? HT_NEED_BEHIND : needs_state(other);
+        needs_rows(*other=='a' ? why==MAY_TAKE ? "A" : "a" : why==MAY_TAKE ? "B" : "b",30000); scene_take();
+        if(why==MAY_TAKE || why==SEEN) {
+            // It came by itself: for 0.7 s it takes no touch (P2).
+            assert(needs_page_is(other) && needs_state(other)==HT_NEED_OPENED && drawn(other));
+            needs_touch(30000+HT_NEEDS_DEAD_MS-1,160,386); assert(!presses);
+            needs_touch(30000+HT_NEEDS_DEAD_MS,160,386); assert(presses==1 && !strcmp(press.text,other));
+            continue;
+        }
+        assert(s.view==v && s.offset==offset && s.active==1 && needs_state(other)==was);
+        needs_tick(40000); assert(s.view==v && needs_state(other)==was && wakes==up);
+        assert(!queued && !starts && !switches && !app_picks && tab_switches==tab && !notice_reads_sent && !presses);
+        ui_notif_open(); assert(needs_page_is(other));
+    }
+    reset();
+    puts("needs: the page's row gone, what may stand in its place PASS");
 }
 static bool needs_queued_open(const char *agent, const char *row) {
     if(last_queued.kind!=A_DESKTOP || strcmp(last_queued.id,agent) || strcmp(last_queued.text,row)) return false;
@@ -3041,7 +3092,7 @@ static void needs_clarify_checks(void) {
     needs_up("a",false); needs_speaks=true; needs_drag(11000,300,386,300,366); assert(!queued && !presses);
     needs_up("a",false); needs_speaks=true; needs_finger(true,300,386,11000); ht_need_t lost=needs.row[0]; lost.act=HT_NEED_VOICE;
     ui_needs_replace(&lost,1,1); scene_take(); needs_finger(false,300,386,11075); assert(!queued && !needs.sending[0]);
-    needs_up("ab",false); needs_speaks=true; needs_finger(true,300,386,11000); needs_rows("b",11030); scene_take();
+    needs_up("aB",false); needs_speaks=true; needs_finger(true,300,386,11000); needs_rows("B",11030); scene_take();
     needs_finger(false,300,386,11075); assert(!queued && needs_page_is("b"));
 
     // The words reached: the list without the row comes first, then the result. The next row's page, also one that was set
@@ -3137,7 +3188,8 @@ static void needs_clarify_checks(void) {
         needs_touch(over+2000,300,386); needs_work(last_queued); assert(clarifies==2 && strcmp(late,clarify_request));
         ui_clarify_result("a",late,true,NULL); assert(clarifying("a") && needs_page_is("a"));
         clarify_said("a",false,"Still sending.",over+2100); assert(clarify_over("a","Still sending."));
-        needs_rows("b",over+3000); assert(clarify_over("b",NULL));
+        // It went after all, late: no send is on its way, so the row behind the bell is not the next page.
+        needs_rows("b",over+3000); assert(s.view==HOME && needs_state("b")==HT_NEED_BEHIND);
     }
     // A late one, the list first as it comes: the row is gone with it.
     clarify_up("a","a"); needs_tick(11075+HT_NEEDS_CLARIFY_MS); needs_rows("",95000); clarify_said("a",true,NULL,95000); assert(clarify_back());
@@ -4934,6 +4986,7 @@ int main(int argc, char **argv) {
     needs_guard_checks();
     needs_dead_checks();
     needs_under_finger_checks();
+    needs_gone_checks();
     needs_tap_checks();
     needs_pages_checks();
     needs_back_checks();

@@ -137,11 +137,13 @@ static void needs_checks(void){
         else assert(back_where_it_came_from() && s.active==-1);
         if(lost==1)assert(card_state()!=HT_NEED_AHEAD && card_state()!=HT_NEED_BEHIND);
     }
-    // Discard, or the close of one that was refused: the page. Its row gone while it was read: the next, or where it came from.
-    for(int gone=0;gone<2;gone++)for(int others=0;others<2;others++){
-        drafted(others?"Ab":"A","A");if(gone)needs_list(others?"b":"");
+    // Discard, or the close of one that was refused: the page. Its row gone while it was read: a page that was up before it,
+    // else where the screen came from. What is behind the bell stays there.
+    for(int gone=0;gone<2;gone++)for(int others=0;others<3;others++){
+        drafted(others?"Ab":"A","A");if(others==2)needs.row[1].state=HT_NEED_OPENED;
+        if(gone)needs_list(others?"b":"");
         command(HT_DRAFT_DISCARD);draft_state("a",draft.request,true,false,false,false);
-        if(gone && !others)assert(back_where_it_came_from());
+        if(gone && others<2){assert(back_where_it_came_from());if(others)assert(needs.row[0].state==HT_NEED_BEHIND);}
         else assert(page_is(gone?"b":"A") && !needs.again[0] && !needs.line_id[0]);
     }
     // Gone, and a new one came while it was read: it was on nobody's glass, and waits as any does.

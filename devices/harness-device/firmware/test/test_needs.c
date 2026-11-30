@@ -48,6 +48,20 @@ static void start(const char *letters)
     ht_needs_forget(&n);
     frame(letters, 10000);
 }
+// The screen from the bell, every page of it turned to, and back to that one.
+static void start_read(const char *letters, const char *id)
+{
+    start(letters);
+    assert(ht_needs_open(&n, n.row[0].id, false, 11000));
+    while (ht_needs_turn(&n, 1)) {}
+    while (!page_is(id)) assert(ht_needs_turn(&n, -1));
+}
+// No page is on the glass: the caller closes the screen.
+static bool closed(void)
+{
+    for (int i = 0; i < n.count; i++) if (n.row[i].state == HT_NEED_OPENED) return false;
+    return true;
+}
 
 static void rows_as_sent(void)
 {
@@ -205,26 +219,31 @@ static void dead_time(void)
     ht_needs_open(&n, "a", false, 20100);
     assert(!ht_needs_dead(&n, 20200, 20250));
 }
-// The open row goes and the next stands in its place under the finger: that page came by itself, whoever opened the
+// The open row goes and another stands in its place under the finger: that page came by itself, whoever opened the
 // screen, so it takes no touch at first either. Across the clock's wrap.
 static void page_by_itself(void)
 {
+    enum { MAY_TAKE, SEEN, VOICED, CLARIFIED, HOWS };   // why the other row may stand there
     static const uint32_t gone[] = {30000, UINT32_MAX - 300, 0};
-    for (unsigned i = 0; i < sizeof gone / sizeof gone[0]; i++) for (int bell = 0; bell < 2; bell++) {
+    for (unsigned i = 0; i < sizeof gone / sizeof gone[0]; i++) for (int bell = 0; bell < 2; bell++)
+    for (int how = 0; how < HOWS; how++) {
         uint32_t at = gone[i];
-        start("Ab");
+        start(how == MAY_TAKE ? "AB" : "Ab");
         assert(ht_needs_open(&n, "a", !bell, at - 5000));
+        if (how == SEEN) assert(ht_needs_turn(&n, 1) && ht_needs_turn(&n, -1));
+        if (how == VOICED) assert(ht_needs_send(&n, "a", HT_NEED_VOICE, "", at - 10));
+        if (how == CLARIFIED) assert(ht_needs_send(&n, "a", HT_NEED_CLARIFY, "r1", at - 10));
         assert(!ht_needs_dead(&n, at - 10, at - 10));
-        frame("b", at);
+        frame(how == MAY_TAKE ? "B" : "b", at);
         assert(page_is("b"));
         assert(ht_needs_dead(&n, at - 10, at + 100) && ht_needs_dead(&n, at - 10, at + 5000));   // begun on the page before
         assert(ht_needs_dead(&n, at, at) && ht_needs_dead(&n, at + 699, at + 699));
         assert(ht_needs_dead(&n, at + 699, at + 5000));
         assert(!ht_needs_dead(&n, at + 700, at + 700) && !ht_needs_dead(&n, at + 700, at + 5000));
         // From the last row to the one before it as well, and each time again.
-        start("Abc");
+        start("ABc");
         ht_needs_open(&n, "c", false, at - 5000);
-        frame("Ab", at);
+        frame("AB", at);
         assert(page_is("b") && ht_needs_dead(&n, at + 699, at + 699) && !ht_needs_dead(&n, at + 700, at + 700));
         frame("A", at + 600);
         assert(page_is("a") && ht_needs_dead(&n, at + 1299, at + 1299) && !ht_needs_dead(&n, at + 1300, at + 1300));
@@ -238,8 +257,8 @@ static void page_by_itself(void)
     ht_needs_open(&n, "a", false, 20000);
     assert(ht_needs_turn(&n, 1) && !ht_needs_dead(&n, 20001, 20001));
     frame("ac", 21000);
-    assert(page_is("c") && ht_needs_dead(&n, 21001, 21001));
-    assert(ht_needs_turn(&n, -1) && !ht_needs_dead(&n, 21700, 21700));
+    assert(page_is("a") && ht_needs_dead(&n, 21001, 21001));
+    assert(ht_needs_turn(&n, 1) && page_is("c") && !ht_needs_dead(&n, 21700, 21700));
     // The page that stays is the one under the finger: what comes, goes or moves beside it stops no touch.
     start("abc");
     ht_needs_open(&n, "b", false, 20000);
@@ -248,16 +267,19 @@ static void page_by_itself(void)
     frame("dbc", 23000);
     frame("b", 24000);
     assert(page_is("b") && !ht_needs_dead(&n, 23990, 24001) && !ht_needs_dead(&n, 24001, 24001));
-    // With the screen closed, or with none left, no page came. An opening that came by itself runs its own time out.
+    // With the screen closed, or with none that may stand there, no page came. An opening that came by itself runs its
+    // own time out.
     start("ab");
     ht_needs_open(&n, "a", false, 20000);
     ht_needs_aside(&n);
     frame("b", 21000);
     assert(!ht_needs_dead(&n, 21001, 21001));
-    start("a");
-    ht_needs_open(&n, "a", false, 20000);
-    frame("", 21000);
-    assert(!ht_needs_dead(&n, 21001, 21001));
+    for (int others = 0; others < 2; others++) {
+        start(others ? "ab" : "a");
+        ht_needs_open(&n, "a", false, 20000);
+        frame(others ? "b" : "", 21000);
+        assert(closed() && !ht_needs_dead(&n, 21001, 21001));
+    }
     start("Ab");
     ht_needs_open(&n, "a", true, 20000);
     frame("Abc", 20600);
@@ -299,9 +321,9 @@ static void order_and_pages(void)
 }
 static void page_gone(void)
 {
-    // To the next; from the last to the one before; with none, to nothing.
-    start("abcd");
-    ht_needs_open(&n, "b", false, 20000);
+    // The page of an open row that goes is another that has been on this screen's glass: the next of those, else the
+    // nearest before; with none, none.
+    start_read("abcd", "b");
     frame("acd", 21000);
     assert(page_is("c"));
     frame("ad", 22000);
@@ -314,19 +336,16 @@ static void page_gone(void)
     assert(state("e") == HT_NEED_AHEAD && due_is("e", 30000));   // the screen closed with its last row
 
     // Several gone at once.
-    start("abcde");
-    ht_needs_open(&n, "c", false, 20000);
+    start_read("abcde", "c");
     frame("ae", 21000);
     assert(page_is("e"));
-    start("abcde");
-    ht_needs_open(&n, "c", false, 20000);
+    start_read("abcde", "c");
     frame("ab", 21000);
     assert(page_is("b"));
-    start("abcde");
-    ht_needs_open(&n, "c", false, 20000);
+    start_read("abcde", "c");
     frame("de", 21000);
     assert(page_is("d"));
-    // The next may have come in that very frame.
+    // Or one that may take the screen, also one that came in that very frame.
     start("ab");
     ht_needs_open(&n, "b", false, 20000);
     frame("aC", 21000);
@@ -335,6 +354,64 @@ static void page_gone(void)
     assert(state("c") == HT_NEED_OPENED);
     ht_needs_aside(&n);
     assert(state("c") == HT_NEED_ASIDE && !ht_needs_due(&n, &quiet, false, 30000));
+    // The next of either kind, past those that are neither, else the nearest before.
+    start("abCdE");
+    ht_needs_open(&n, "a", false, 20000);
+    frame("bCdE", 21000);
+    assert(page_is("c") && state("b") == HT_NEED_BEHIND && state("e") == HT_NEED_AHEAD);
+    start("AbcdE");
+    ht_needs_open(&n, "c", false, 20000);
+    frame("AbdE", 21000);
+    assert(page_is("e"));
+    start("ABcde");
+    ht_needs_open(&n, "e", false, 20000);
+    frame("ABcd", 21000);
+    assert(page_is("b") && state("a") == HT_NEED_AHEAD);
+
+    // A row behind the bell, one that never had `take` or lost it, and one that was set aside come on the glass from the
+    // bell alone (Diego, 2026-11-30: decisions 2 and 3): the screen closes, and nothing of them is changed.
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    frame("b", 21000);
+    assert(closed() && state("b") == HT_NEED_BEHIND);
+    start("AB");
+    ht_needs_open(&n, "a", true, 20000);
+    frame("b", 21000);   // the person came to its agent in that very frame
+    assert(closed() && state("b") == HT_NEED_BEHIND);
+    for (int last = 0; last < 2; last++) {
+        start("B");
+        ht_needs_open(&n, "b", true, 20000);
+        ht_needs_aside(&n);
+        frame(last ? "bA" : "Ab", 21000);
+        assert(due_is("a", 30000) && ht_needs_open(&n, "a", true, 30000));
+        frame(last ? "bC" : "Cb", 31000);
+        assert(page_is("c"));
+        frame("B", 32000);
+        assert(closed() && state("b") == HT_NEED_ASIDE && !ht_needs_due(&n, &quiet, false, 40000));
+        assert(ht_needs_open(&n, "b", false, 40000) && page_is("b"));
+    }
+    // The page whose Voice or Clarify is on its way goes to the next whatever that one is (decision 8), also to the one
+    // before; not a page beside it, and not with the screen closed.
+    for (int kind = HT_NEED_VOICE; kind <= HT_NEED_CLARIFY; kind++) for (int aside = 0; aside < 2; aside++)
+    for (int last = 0; last < 2; last++) {
+        start(last ? "bAC" : "AbC");
+        for (int i = 0; i < n.count; i++) if (aside && n.row[i].id[0] == 'b') n.row[i].state = HT_NEED_ASIDE;
+        ht_needs_open(&n, "a", false, 20000);
+        assert(ht_needs_send(&n, "a", (uint8_t)kind, kind == HT_NEED_VOICE ? "" : "r1", 20000));
+        frame(last ? "b" : "bC", 21000);
+        assert(page_is("b") && state("b") == HT_NEED_OPENED && !n.sending[0]);
+    }
+    start_read("ab", "b");
+    n.row[0].state = HT_NEED_ASIDE;
+    assert(ht_needs_send(&n, "a", HT_NEED_CLARIFY, "r1", 20000));
+    frame("a", 21000);
+    assert(closed() && state("a") == HT_NEED_ASIDE && !strcmp(n.sending, "a"));
+    start("ab");
+    ht_needs_open(&n, "a", false, 20000);
+    assert(ht_needs_send(&n, "a", HT_NEED_CLARIFY, "r1", 20000));
+    ht_needs_aside(&n);
+    frame("b", 21000);
+    assert(closed() && state("b") == HT_NEED_BEHIND);
 
     // With the screen closed nothing is shown by a row that goes, so a new one still opens by itself.
     start("aB");
@@ -554,7 +631,8 @@ static void forgotten(void)
     assert(state("a") == HT_NEED_BEHIND && state("b") == HT_NEED_AHEAD);
 }
 // Whatever comes in whatever order: an id opens by itself at most once while its row stays, the page is one of the rows,
-// no row is there twice, and nothing is kept of a row that is gone.
+// no row is there twice, and nothing is kept of a row that is gone. No list puts a page on the glass but in the place of
+// one that went: one that may take the screen, or any after a send.
 static void anything(void)
 {
     ht_needs_forget(&n);
@@ -571,7 +649,17 @@ static void anything(void)
             int count = rand() % 13;
             for (int i = 0; i < count; i++) list[i] = (char)((rand() % 2 ? 'a' : 'A') + rand() % 10);
             list[count] = 0;
+            static ht_needs_t was;
+            was = n;
             frame(list, now);
+            for (int i = 0; i < n.count; i++) {
+                const ht_need_t *page = ht_needs_page(&was);
+                int before = -1;
+                for (int j = 0; j < was.count; j++) if (!strcmp(was.row[j].id, n.row[i].id)) before = was.row[j].state;
+                if (n.row[i].state != HT_NEED_OPENED || before == HT_NEED_OPENED) continue;
+                assert(&n.row[i] == ht_needs_page(&n) && page && page->state == HT_NEED_OPENED && state(page->id) < 0);
+                assert(!strcmp(was.sending, page->id) || (n.row[i].take && before != HT_NEED_ASIDE));
+            }
             for (int i = 0; i < 10; i++) {
                 char id[2] = {(char)('a' + i), 0};
                 opened[i] = opened[i] && state(id) >= 0;
@@ -600,6 +688,7 @@ static void anything(void)
         }
         assert(n.count >= 0 && n.count <= HT_NEEDS_MAX && n.total >= n.count);
         assert(n.count ? n.index >= 0 && n.index < n.count && ht_needs_page(&n) == &n.row[n.index] : !ht_needs_page(&n));
+        assert(closed() || ht_needs_page(&n)->state == HT_NEED_OPENED);
         for (int i = 0; i < n.count; i++) for (int j = 0; j < i; j++) assert(strcmp(n.row[i].id, n.row[j].id));
         assert(!n.sending[0] || state(n.sending) >= 0);
         assert(!n.line_id[0] || state(n.line_id) >= 0);
