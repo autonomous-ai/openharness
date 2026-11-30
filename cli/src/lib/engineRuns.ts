@@ -9,7 +9,7 @@
  * is always in it. What cannot be recorded is not started. The file holds no path, argument or output.
  */
 import { randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync } from 'node:fs'
+import { closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -49,6 +49,8 @@ export interface EngineRunsDeps {
   sleep(ms: number): Promise<unknown>
   /** Whether [pid] is still the process that started at [start] (off Windows), or no later than [by] (on Windows). */
   runs(pid: number, start: string, by: number): Promise<boolean>
+  /** Linux: what `/proc/<pid>/stat` says. Throws when it cannot be read. */
+  stat(pid: number): string
 }
 
 /** [by]: its starter's pid. [until]: when its time is up. [emptied]: what it wrote was, at least once. */
@@ -105,8 +107,21 @@ async function removeOutput(id: string): Promise<void> {
   await rm(outputFolder(id), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => { /* the OS clears temporary folders */ })
 }
 
-async function processRuns(pid: number, start: string, by: number): Promise<boolean> {
-  if (process.platform !== 'win32') return lockOwnerAlive(pid, start)
+const procStat = (pid: number): string => readFileSync(`/proc/${pid}/stat`, 'utf8')
+
+/** Whether [pid] ended and waits to be reaped: where nothing does that (a container's pid 1), it keeps its pid and start. */
+function unreaped(pid: number, stat: EngineRunsDeps['stat']): boolean {
+  try {
+    const line = stat(pid)
+    // `pid (comm) S ...`: comm may hold spaces and parentheses, so the state is read after the LAST `)`.
+    return /^ [ZX]/.test(line.slice(line.lastIndexOf(')') + 1))
+  } catch {
+    return false // that proves nothing: it runs
+  }
+}
+
+async function processRuns(pid: number, start: string, by: number, stat: EngineRunsDeps['stat']): Promise<boolean> {
+  if (process.platform !== 'win32') return lockOwnerAlive(pid, start) && !(process.platform === 'linux' && unreaped(pid, stat))
   if (!processExists(pid)) return false
   const row = (await processRows().catch(() => null))?.find((each) => each.pid === pid)
   // No table, no row (a process this one may not open has none) and no start prove nothing: it runs.
@@ -134,7 +149,10 @@ const holderOf = (engine: EngineName, seen: readonly Standing[]): Standing | und
   seen.find(({ ended, entry }) => !ended && entry.engine === engine)
 
 export function engineRuns(dataDir: string, log: (line: string) => void = () => {}, deps: Partial<EngineRunsDeps> = {}): EngineRuns {
-  const { now, runs, sleep: pause } = { now: () => Date.now(), sleep, runs: processRuns, ...deps }
+  const { stat = procStat } = deps
+  const { now, runs, sleep: pause } = {
+    now: () => Date.now(), sleep, runs: (pid: number, start: string, by: number) => processRuns(pid, start, by, stat), ...deps,
+  }
   const file = join(dataDir, 'engine-runs.json')
   const lock = join(dataDir, 'engine-runs.lock')
 
