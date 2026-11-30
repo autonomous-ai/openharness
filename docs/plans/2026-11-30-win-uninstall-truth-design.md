@@ -80,10 +80,10 @@ whatever the holder.
 - **`harness service install` (Windows).** "The task ran and the daemon did not come up", and "it came up in safe mode"
   (read for up to 10 s here: nobody's window waits on it), get their own exit code, 6. 5 keeps meaning registered, not
   started now. An install over a daemon that already runs in safe mode is 6 too.
-- **install.ps1.** (a) Before it downloads anything, and in every mode but `-App`, it opens `computer-id`, `cli\data\hook-token` and
-  `cli\data\hook-credential` for reading, sharing everything, when they are listed; a running daemon's are open to that. One
+- **install.ps1.** (a) Before it downloads anything, and in every mode but `-App`, it opens `computer-id` and, in
+  `cli\data`, `hook-token`, `hook-credential`, `daemon-token` and the default port's `daemon-18473.json` for reading, sharing everything, when they are listed; a running daemon's are open to that. One
   that cannot be opened is tried again for a few seconds in all, then fails the install in its usual words ("The step
-  that failed: ..."), naming the file and the next step above. It makes no guess at why: without any of these three the
+  that failed: ..."), naming the file and the next step above. It makes no guess at why: while one of these is held the
   daemon cannot start. (b) Without `-Desktop`, exit 6 from service install, and a failed `harness start` in
   `Restart-HarnessDaemon`, end the install with exit 1: what was installed, that Harness did not start, the log's path
   and the next step; the closing "installed" text is not printed. A failed `harness start` whose daemon service install
