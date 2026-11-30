@@ -23,8 +23,8 @@ import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type
 import type { SessionRecord } from './record.js'
 import { parentChain, type ProcessName, scanLearnsApps } from './scannedApp.js'
 import { isTabApp, type TabTty } from './tabs.js'
-import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendResult,
-  type TabsReason } from './types.js'
+import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendKind,
+  type SendResult, type TabsReason } from './types.js'
 
 export { detectHost, hostDisplayName } from './hostDetect.js'
 
@@ -85,6 +85,10 @@ export type PromptSource = 'person' | 'relayed' | 'dial'
 const DIAL_PROMPT_TTL_MS = 600_000
 /** The dial's words a session holds before a turn starts for them: one that never starts a turn holds no more. */
 const MAX_DIAL_PROMPTS = 8
+/** The dial's words are on their way to a session until it rested this long after them (wordsOut). */
+export const WORDS_SETTLE_MS = 5_000
+/** The agents whose words on their way are kept: past it, the one sent to longest ago is forgotten. */
+const WORDS_KEPT = 64
 
 /**
  * The dial's line for a prompt that waits: what it asks, and the app to answer it in. What the round dial cannot draw is a
@@ -399,6 +403,16 @@ interface Entry {
   startedAtPrompt?: true
 }
 
+/** The dial's words on their way to one agent (wordsOut). */
+interface WordsOut {
+  /** The sends not answered yet. */
+  readonly open: Set<{ what: SendKind }>
+  /** What the answered ones are, the refused left out. */
+  readonly sent: Set<SendKind>
+  /** When the latest of those was answered. */
+  answeredAt: number
+}
+
 /** A pane's name as its app shows it, and whether the person set it. */
 export interface PaneName {
   title: string
@@ -429,6 +443,8 @@ export class ObservedSource implements HostSource {
    *  rest came, so it shows nothing the person left meanwhile (PM, 2026-11-24: last action wins). A tap asks the dial's
    *  own count (focus), as a later tap on another source's agent is none of these. */
   private acted = 0
+  /** The dial's words on their way, by agent id, listed or not; the agent sent to longest ago first. */
+  private readonly onTheirWay = new Map<string, WordsOut>()
 
   constructor(private readonly deps: ObservedDeps) {}
 
@@ -552,6 +568,63 @@ export class ObservedSource implements HostSource {
     return e.agent.app === 'codex' && e.agent.engine === 'codex'
   }
 
+  /** The dial's words for the agent (deliver), on their way to it from here (wordsOut). */
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
+    const answered = this.wordsOut(agent.id, what)
+    // Only an answer that says so is a refusal: after a throw, as after a timeout, they may have reached it.
+    let refused = false
+    try {
+      let lost = false
+      const result = await this.deliver(agent, text, () => { lost = true })
+      refused = !result.ok && !lost
+      return result
+    } finally {
+      answered(refused)
+    }
+  }
+
+  /**
+   * The dial's words go to that agent, on this source's list or not: they are on their way from now until every send to
+   * it is answered and it rested WORDS_SETTLE_MS after the latest. In that time a turn's start may be theirs or the
+   * person's, as theirs are known only by being next in line (promptSource): what closes a card asks first (Diego,
+   * 2026-11-30). In memory only. The result takes the send's answer, once: [refused] when they definitely did not reach
+   * it, which takes back this send's mark alone.
+   */
+  wordsOut(agentId: string, what: SendKind): (refused: boolean) => void {
+    this.dropRested(agentId)
+    const out: WordsOut = this.onTheirWay.get(agentId) ?? { open: new Set(), sent: new Set(), answeredAt: 0 }
+    const mark = { what }
+    out.open.add(mark)
+    // Set again, so the first stays the one sent to longest ago.
+    this.onTheirWay.delete(agentId)
+    this.onTheirWay.set(agentId, out)
+    if (this.onTheirWay.size > WORDS_KEPT) this.onTheirWay.delete(this.onTheirWay.keys().next().value!)
+    return (refused) => {
+      out.open.delete(mark)
+      if (!refused) {
+        out.sent.add(what)
+        out.answeredAt = this.deps.now()
+      } else if (!out.open.size && !out.sent.size && this.onTheirWay.get(agentId) === out) this.onTheirWay.delete(agentId)
+    }
+  }
+
+  /** Whether a card's words are on their way to that agent. */
+  cardWordsOut(agentId: string): boolean {
+    this.dropRested(agentId)
+    const out = this.onTheirWay.get(agentId)
+    return !!out && (out.sent.has('card') || [...out.open].some(({ what }) => what === 'card'))
+  }
+
+  /** Forgets the agent's words once it rested after them. With no timer: asked before each read of them, and before its
+   *  state changes or it leaves the list, or words that were over would be on their way again. One not listed says
+   *  nothing of its rest. */
+  private dropRested(agentId: string): void {
+    const out = this.onTheirWay.get(agentId)
+    const e = this.entries.get(agentId)
+    if (!out || out.open.size || !e || e.agent.state === 'working' || e.agent.state === 'needs-you') return
+    if (this.deps.now() - Math.max(e.since, out.answeredAt) >= WORDS_SETTLE_MS) this.onTheirWay.delete(agentId)
+  }
+
   /**
    * The dial's words for the agent, and nothing is held here. A Codex session's in a Codex home Harness trusts go to Codex's
    * own queue first, in every state: a queued message types nothing and answers no approval, and runs once the turn is over
@@ -563,8 +636,9 @@ export class ObservedSource implements HostSource {
    * `Codex could not take it. Try again.`; "did not answer" names nothing a person can do
    * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
+   * [lost] is told of a refusal whose words may have reached it.
    */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  private async deliver(agent: HostAgent, text: string, lost: () => void): Promise<SendResult> {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     const refuse = (what: 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer', reason: string): SendResult => {
@@ -593,6 +667,7 @@ export class ObservedSource implements HostSource {
       if (queued.outcome === 'busy') return refuse('pending', `${name} has not taken your last words yet.`)
       // A timeout: they may be queued, and typed too they would run twice. Only a definite failure goes on.
       if (queued.outcome !== 'failed') {
+        lost()
         actions.count('codex-timeout')
         return { ok: false, reason: `${name} did not answer.` }
       }
@@ -1721,6 +1796,7 @@ export class ObservedSource implements HostSource {
   /** No longer listed: a Stop it held is told of nothing. */
   private remove(entry: Entry): void {
     this.dropStop(entry)
+    this.dropRested(entry.agent.id)
     this.entries.delete(entry.agent.id)
   }
 
@@ -1774,6 +1850,7 @@ export class ObservedSource implements HostSource {
   }
 
   private setState(entry: Entry, state: HostAgentState, now: number): void {
+    this.dropRested(entry.agent.id)
     if (entry.agent.state !== state || state === 'working') entry.since = now
     entry.agent.state = state
     if (state !== 'needs-you') this.clearAsked(entry)

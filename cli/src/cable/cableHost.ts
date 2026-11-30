@@ -48,7 +48,7 @@ import type { HostEntry, HostRegistry } from './hosts/registry.js'
 import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/select.js'
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
-import { capsLetters, type AppList, type AppPick, type DialView, type HostAgent, type PaneSwitch, type SwitchCause, type ViewCause } from './hosts/types.js'
+import { capsLetters, type AppList, type AppPick, type DialView, type HostAgent, type PaneSwitch, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
 /** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen),
  *  but for the Harness Pro that picked it (`pickedApp`). */
@@ -1327,15 +1327,16 @@ export class DaemonCableHost implements CableHost {
 
   /**
    * Deliver a turn, and SAY whether it could be — through the router, on the agent's own machine, with
-   * the refusal for a machine whose last request did not come back. See the router's sendTurn.
+   * the refusal for a machine whose last request did not come back. See the router's sendTurn. [what] the words are goes
+   * with them to another app's source alone.
    */
-  sendTurn(agentId: string, text: string): SendOutcome | Promise<SendOutcome> {
+  sendTurn(agentId: string, text: string, what?: SendKind): SendOutcome | Promise<SendOutcome> {
     // A Promise only when another app's source delivers the words, which it answers once they are typed or refused.
     // Whatever the view when they are delivered: words spoken on an app's ring still reach their agent after Harness
     // settles in front, as a tap (focus) and a swipe (swipeEnded) do.
     const on = this.outsideEntry(agentId)
     if (on?.source.send) {
-      return on.source.send(on.agent, text).then((sent) => sent.ok ? sent : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
+      return on.source.send(on.agent, text, what).then((sent) => sent.ok ? sent : { ok: false, machine: '', reason: sent.reason, message: sent.reason })
     }
     if (this.outside(agentId)) return { ok: false, machine: this.wiring.machineName(), reason: 'it runs outside Harness' }
     return this.viaFleet((r) => r.sendTurn(agentId, text))

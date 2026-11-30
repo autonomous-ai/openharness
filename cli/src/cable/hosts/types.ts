@@ -88,6 +88,9 @@ export interface Caps {
   answer: boolean
 }
 
+/** What the dial's words to an agent are: plain ones, or an answer to one of its notice cards. */
+export type SendKind = 'plain' | 'card'
+
 /** What a source's send answers: `reason` is the sentence the dial shows when it refused. */
 export type SendResult = { ok: true } | { ok: false; reason: string }
 
@@ -118,8 +121,9 @@ export interface HostSource {
   capabilities(agent: HostAgent): Caps
   /** The dial turned to the agent: its finished answer has been seen. A source that keeps no unseen answers has none. */
   markSeen?(agentId: string): void
-  /** The dial's words for one of its agents, answered once they are delivered or refused. A source without it takes none. */
-  send?(agent: HostAgent, text: string): Promise<SendResult>
+  /** The dial's words for one of its agents, answered once they are delivered or refused. A source without it takes
+   *  none. [what] they are, plain when not said: the observed source keeps it (ObservedSource.wordsOut). */
+  send?(agent: HostAgent, text: string, what?: SendKind): Promise<SendResult>
   /** A sentence that refuses the dial's words at every dictation's start, for an agent with `v` too (cableSession.ts),
    *  said in place of the generic one: so a source gives one only for an agent no route reaches; none lets them go. */
   voiceRefusal?(agent: HostAgent): string | undefined
