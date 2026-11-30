@@ -178,7 +178,7 @@ export function execFileTied(
 
 /** Whether exec would find the file, the cwd, and a script's interpreter: a path is looked at from the cwd, as exec
  *  sees it after the chdir. */
-function startable(file: string, { cwd, env }: TiedOptions): boolean {
+export function startable(file: string, { cwd, env }: TiedOptions): boolean {
   if (cwd !== undefined && !isDirectory(cwd)) return false
   const found = resolveBinaryOnPath(file.includes('/') ? resolve(cwd ?? '', file) : file, env)
   if (found === null) return false
