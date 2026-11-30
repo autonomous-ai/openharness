@@ -829,7 +829,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
       expect(t.marked.map(({ refused }) => refused)).toEqual([[true]])
     })
 
-    it('kept when the bound ran out, and the link\'s late answer says nothing of them', async () => {
+    it('taken back when the bound ran out, and the link\'s late answer says nothing of them', async () => {
       const t = setup()
       const sent = track(t.wake.send(CODEX, WORDS, 'card'))
       t.advance(30_000)
@@ -837,7 +837,7 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
       expect(sent.value).toMatchObject({ ok: false })
       t.links[0].resolve('ok')
       await turn()
-      expect(t.marked.map(({ refused }) => refused)).toEqual([[false]])
+      expect(t.marked.map(({ refused }) => refused)).toEqual([[true]])
     })
 
     it.each<[string, boolean, (queued: Queued) => void]>([
