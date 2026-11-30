@@ -1463,6 +1463,7 @@ describe('closed is told once for each card that goes, with why', () => {
     replaced: [P(1), 'proceeding', {}, (rig) => say(rig, P(2))],
     prompted: [P(1), 'proceeding', {}, (rig) => rig.notices.prompted(by('a'))],
     spoken: [W(1), 'waiting', {}, (rig) => rig.notices.spoken('a')],
+    replied: [W(1), 'waiting', {}, (rig) => { rig.notices.replied(cid(1)) }],
     tapped: [W(1), 'waiting', { who: { name: 'api', engine: 'claude', machine: 'Mac mini' } }, (rig) => rig.notices.tapped('a')],
     gone: [W(1), 'waiting', {}, (rig) => rig.notices.ended('a')],
     detached: [W(1), 'waiting', { host: 'harness' }, (rig) => rig.notices.detached()],
@@ -1489,8 +1490,8 @@ describe('closed is told once for each card that goes, with why', () => {
   })
 
   const REASON: Record<NoticeEnd, NoticeReason> = {
-    done: 'done', prompted: 'typed', spoken: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone',
-    expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+    done: 'done', prompted: 'typed', spoken: 'voice', replied: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone',
+    cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
   }
 
   // Diego, 2026-11-30: every close keeps its reason, in fixed words, so that what took a card can be read from the log.
@@ -1508,7 +1509,7 @@ describe('closed is told once for each card that goes, with why', () => {
 
   it.each(Object.keys(ENDS) as NoticeEnd[])('%s says whether the person answered', (end) => {
     expect(NOTICE_REASON[end]).toBe(REASON[end])
-    expect(noticeAnswered(end)).toBe(end === 'done' || end === 'prompted' || end === 'spoken')
+    expect(noticeAnswered(end)).toBe(end === 'done' || end === 'prompted' || end === 'spoken' || end === 'replied')
   })
 
   // Built from local time, so a day is the person's day whatever the zone the test runs in.
@@ -1933,5 +1934,227 @@ describe('a card\'s own need, for a dial that says needs', () => {
     const without = run(false)
     expect(run(true)).toEqual(without)
     expect(new Set(without.calls.map(([call]) => call))).toEqual(new Set(['ask', 'hold', 'close']))
+  })
+})
+
+// Diego, 2026-11-30 (docs/plans/2026-11-30-notice-reply-design.md, "The pin" and "Two cards, two dials, two presses"): a
+// press names a card by its id. What it answers is fixed as it begins, for the session that rang alone, and one send of a
+// card is on its way at a time.
+describe('a card is pinned and claimed for a reply', () => {
+  type Rig = ReturnType<typeof desk>
+  const MIN = 61_000
+  const NOW = 1_800_000_000_000
+  const GONE = { ok: false, why: 'gone' }
+  const SENDING = { ok: false, why: 'sending' }
+  const KEYS = { a: ['claude:S1', 'herdr:w1:p1'], b: ['codex:T1'], bare: [], pane: ['%2', 'claude:S2'], other: ['opencode:O1', '%1'] }
+  const rigged = (over: Parameters<typeof desk>[0] = {}) => desk({ needs: true, host: 'ghostty', clock: NOW, keys: KEYS, ...over })
+  /** [agentId]'s notice of [line], then both clocks a minute on. */
+  const say = ({ notices, state }: Rig, line: string, agentId = 'a') => {
+    notices.notify(notice(line, agentId))
+    state.at += MIN
+    state.clock += MIN
+  }
+  /** What a press on a's card W(n), the n-th drawn, is answered. */
+  const pinned = (n: number) =>
+    ({ ok: true, pin: { id: cid(n), agentId: 'a', engine: 'claude', session: 'claude:S1', line: W(n), at: NOW + (n - 1) * MIN } })
+  const lines = ({ notices }: Rig, agentId = 'a') => notices.list(by(agentId)).map(({ line }) => line)
+  /** That card's claim, which nobody else holds. */
+  const claim = ({ notices }: Rig, id: string): (() => void) => {
+    const release = notices.claim(id)
+    expect(release).toBeTypeOf('function')
+    return release!
+  }
+
+  it('a pin names the card\'s session, its line and when it rang, waiting or plain', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    say(rig, VPN, 'b')
+    expect(rig.notices.pin(cid(1), 'a')).toStrictEqual(pinned(1))
+    expect(rig.notices.pin(cid(2), 'b')).toStrictEqual(
+      { ok: true, pin: { id: cid(2), agentId: 'b', engine: 'codex', session: 'codex:T1', line: VPN, at: NOW + MIN } })
+  })
+
+  it('a pin outlives its card and the agent\'s next one', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    const first = rig.notices.pin(cid(1), 'a')
+    rig.notices.done(by('a'), cid(1))
+    say(rig, W(2))
+    expect(first).toStrictEqual(pinned(1))
+    expect(rig.notices.pin(cid(1), 'a')).toEqual(GONE)
+    expect(rig.notices.pin(cid(2), 'a')).toStrictEqual(pinned(2))
+  })
+
+  it('no pin of an id no card has, nor of another agent\'s card', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    say(rig, W(2), 'b')
+    expect(rig.notices.pin('ffffffff', 'a')).toEqual(GONE)
+    expect(rig.notices.pin(cid(1), 'b')).toEqual(GONE)
+    expect(rig.notices.pin(cid(2), 'a')).toEqual(GONE)
+  })
+
+  // P3: it asks nothing of the person, so it has no buttons.
+  it('no pin of a proceeding card', () => {
+    const rig = rigged()
+    say(rig, P(1))
+    expect(rig.notices.pin(cid(1), 'a')).toEqual(GONE)
+  })
+
+  // P5: nothing would hold the words to the session that rang.
+  it.each(['bare', 'pane', 'other'])('no pin of a card whose first key names no session of Claude Code or Codex (%s)', (agentId) => {
+    const rig = rigged()
+    say(rig, W(1), agentId)
+    expect(rig.notices.pin(cid(1), agentId)).toEqual(GONE)
+  })
+
+  it('no pin of a restored card until its agent is listed, then under that agent\'s id', () => {
+    const rig = rigged({ restored: [{ agentId: 'old', keys: ['claude:S1'], id: qid(90), line: W(90), host: 'ghostty', at: NOW - MIN }] })
+    expect(rig.notices.pin(cid(90), 'old')).toEqual(GONE)
+    rig.notices.look(false, () => [{ agentId: 'a', session: 'claude:S1', panes: [] }])
+    expect(rig.notices.pin(cid(90), 'old')).toEqual(GONE)
+    expect(rig.notices.pin(cid(90), 'a')).toStrictEqual(
+      { ok: true, pin: { id: cid(90), agentId: 'a', engine: 'claude', session: 'claude:S1', line: W(90), at: NOW - MIN } })
+  })
+
+  // Its row can leave the dial with the press on its way. Nobody answered it, so the press is not told so.
+  it('a card behind another question of its agent is pinned', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    rig.state.held.add('a')
+    expect(rig.notices.pin(cid(1), 'a')).toStrictEqual(pinned(1))
+  })
+
+  it('a press on a claimed card is told it is sending, on its agent\'s other card not', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    say(rig, W(2))
+    const release = claim(rig, cid(1))
+    expect(rig.notices.pin(cid(1), 'a')).toEqual(SENDING)
+    expect(rig.notices.pin(cid(2), 'a')).toStrictEqual(pinned(2))
+    // The card keeps its row while its words are on their way.
+    expect(rig.notices.needCards().map(({ id }) => id)).toEqual([cid(1), cid(2)])
+    release()
+    expect(rig.notices.pin(cid(1), 'a')).toStrictEqual(pinned(1))
+  })
+
+  // A rouse gives the card's question a new id, and leaves the card its own.
+  it('a card roused while claimed is still sending', () => {
+    const rig = rigged()
+    rig.state.present.add('a')
+    say(rig, W(1))
+    rig.state.present.clear()
+    claim(rig, cid(1))
+    expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting' })
+    expect(rig.notices.pin(cid(1), 'a')).toEqual(SENDING)
+    expect(rig.notices.claim(cid(1))).toBeUndefined()
+  })
+
+  it('of two claims of a card one holds, until it is released', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    say(rig, W(2))
+    const release = claim(rig, cid(1))
+    expect(rig.notices.claim(cid(1))).toBeUndefined()
+    claim(rig, cid(2))
+    release()
+    claim(rig, cid(1))
+    expect(rig.notices.claim(cid(1))).toBeUndefined()
+  })
+
+  // A Voice whose card went while it recorded is sent all the same, and two of them not at once.
+  it('a card gone is claimed as one there', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    rig.notices.done(by('a'), cid(1))
+    const release = claim(rig, cid(1))
+    expect(rig.notices.claim(cid(1))).toBeUndefined()
+    expect(rig.notices.pin(cid(1), 'a')).toEqual(GONE)
+    release()
+    claim(rig, cid(1))
+  })
+
+  it('a card that goes while claimed leaves its claim', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    claim(rig, cid(1))
+    rig.notices.ended('a')
+    expect(rig.notices.claim(cid(1))).toBeUndefined()
+  })
+
+  it('a claim released twice lets go of no later one', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    const release = claim(rig, cid(1))
+    release()
+    const next = claim(rig, cid(1))
+    release()
+    expect(rig.notices.claim(cid(1))).toBeUndefined()
+    expect(rig.notices.pin(cid(1), 'a')).toEqual(SENDING)
+    next()
+    expect(rig.notices.pin(cid(1), 'a')).toStrictEqual(pinned(1))
+  })
+
+  // A claim is in memory alone: after a restart its card is back as any other.
+  it('a pin and a claim tell the dials nothing and write nothing', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    const { changes } = rig.state
+    const stored = rig.notices.stored()
+    rig.calls.length = 0
+    rig.notices.pin(cid(1), 'a')
+    const release = claim(rig, cid(1))
+    expect(rig.notices.stored()).toStrictEqual(stored)
+    release()
+    expect(rig.state.changes).toBe(changes)
+    expect(rig.calls).toEqual([])
+    expect(rig.state.redraws).toEqual([])
+    expect(rig.logs).toEqual([])
+    expect(rig.ends).toEqual([])
+  })
+
+  it('replied takes that card alone, answered by voice', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    say(rig, W(2))
+    say(rig, P(3))
+    say(rig, VPN, 'b')
+    rig.calls.length = 0
+    expect(rig.notices.replied(cid(1))).toBe(true)
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'replied']])
+    expect(lines(rig)).toEqual([W(2), P(3)])
+    expect(lines(rig, 'b')).toEqual([VPN])
+    // Its agent's next card comes up, held.
+    expect(rig.calls.map(([call, , id]) => [call, id])).toEqual([['close', qid(1)], ['hold', qid(2)]])
+    expect(rig.notices.replied(cid(4))).toBe(true)
+    expect(rig.ends.at(-1)).toEqual(['b', cid(4), 'plain', 'replied'])
+    expect(rig.notices.closes()).toEqual(went({ voice: 2 }))
+  })
+
+  it('replied of a card gone is false, and changes and writes nothing', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    say(rig, W(2))
+    rig.notices.done(by('a'), cid(1))
+    const { changes } = rig.state
+    rig.calls.length = 0
+    rig.logs.length = 0
+    expect(rig.notices.replied(cid(1))).toBe(false)
+    expect(lines(rig)).toEqual([W(2)])
+    expect(rig.state.changes).toBe(changes)
+    expect(rig.calls).toEqual([])
+    expect(rig.logs).toEqual([])
+    expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'done']])
+  })
+
+  // The send lets go of its card once it has ended it, so no press comes between the two.
+  it('replied leaves the card\'s claim to its release', () => {
+    const rig = rigged()
+    say(rig, W(1))
+    const release = claim(rig, cid(1))
+    expect(rig.notices.replied(cid(1))).toBe(true)
+    expect(rig.notices.claim(cid(1))).toBeUndefined()
+    release()
+    claim(rig, cid(1))
   })
 })
