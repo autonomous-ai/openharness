@@ -38,7 +38,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
-import { claudeDisable, claudeEnable, claudeHomeDisable, claudeHomeEnable, claudeStatus, type ClaudePluginFiles, type ClaudeRun } from '../devices/claudePlugin.js'
+import { claudeDisable, claudeEnable, claudeHomeDisable, claudeHomeEnable, claudeStatus, type ClaudeFailure, type ClaudePluginFiles, type ClaudeRun } from '../devices/claudePlugin.js'
 import { codexMarketplace, codexPluginState, codexRemove, codexSetUp, type CodexFailure } from '../devices/codexPlugin.js'
 import { claudePluginState, claudePluginTurnedOff, ownDirectory, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
 import { listable, MAX_HOMES, readRemoved, readSetup, readWritten, writeOrcaConnected, writePluginHomes, writeRemoved, type DialEngine } from '../devices/dialSkillFiles.js'
@@ -48,6 +48,9 @@ import { CLAUDE_SESSION_ID, devicesPipe, devicesRecordPath } from '../devices/li
 import { NOTICE_USAGE, runNotice } from '../devices/notice.js'
 import { type OrcaPluginDeps, type OrcaPluginRun, orcaRemove, orcaSetUp, orcaStatus } from '../devices/orcaPlugin.js'
 import { vscodeDisable, vscodeEnable, vscodeStatus, type VscodeChange, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
+import { heldAs, notOver, TURN_WAIT_MS } from '../lib/engineCommand.js'
+import { listed as asListed } from '../lib/engineLines.js'
+import { engineRuns } from '../lib/engineRuns.js'
 import { askDataFolderServer } from '../lib/localSocket.js'
 import { localSocketRoute, socketIsPrivate } from '../lib/localTransport.js'
 import { daemonPipe } from '../lib/windows/daemonPipe.js'
@@ -140,7 +143,8 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
   const verb = words.length === 2 && words[0] === 'claude' ? words[1] : null
   switch (verb) {
     case 'status': {
-      const plugin = await claudeStatus({ run: deps.claude(), platform: deps.platform })
+      const running = await engineRuns(deps.dataDir).running('claude')
+      const plugin = await claudeStatus({ run: deps.claude(), platform: deps.platform }, { running, settings: claudeSettingsPath() })
       // Off once disable marked it, even when the uninstall after it failed: the devices service sets nothing up then.
       const status = { ...plugin, enabled: plugin.enabled && readRemoved(deps.dataDir).claude !== true }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
@@ -156,7 +160,7 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       const folder = harnessPath('claude-marketplace', deps.home)
       const result = await claudeEnable({ run: deps.claude(), platform: deps.platform, folder, files })
       if (!result.ok) {
-        deps.err(result.reason ? `${result.error} (${result.reason})` : result.error)
+        deps.err(withReason(result, result.error))
         return 1
       }
       // The command's own home whole before the others: their plugin is its files, and their skills folder links to its.
@@ -216,7 +220,11 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
   const supported = deps.platform === 'darwin' || deps.platform === 'linux' || deps.platform === 'win32'
   switch (verb) {
     case 'status': {
-      const status = { supported, installed: deps.codex(), enabled: setUp('codex', deps.dataDir) }
+      const running = await engineRuns(deps.dataDir).running('codex')
+      const status = {
+        supported, installed: deps.codex(), enabled: setUp('codex', deps.dataDir),
+        ...(running.length > 0 && { running: running.map((command) => asListed(command)) }),
+      }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
       return 0
     }
@@ -477,16 +485,22 @@ function codexPluginHomes(deps: DeviceDeps): { homes: string[]; recorded: Set<st
   return { homes: [...homes], recorded }
 }
 
+/** [words] with the failure's reason; the line of a command that is not over, or could not be recorded, is said alone. */
+function withReason({ error, reason, whole }: Pick<ClaudeFailure, 'error' | 'reason' | 'whole'>, words: string): string {
+  if (whole) return error
+  return reason ? `${words} (${reason})` : words
+}
+
 /** A failure in fixed words with its reason, as Codex's own line may name a path; an older Codex is said as such. */
 function codexFailure(failure: CodexFailure, words: string): string {
-  if (failure.step === 'unsupported') return failure.error
-  return failure.reason ? `${words} (${failure.reason})` : words
+  return failure.step === 'unsupported' ? failure.error : withReason(failure, words)
 }
 
 /**
  * The plugin set up in each Codex home, from the folder and the carried files `claude enable` uses, one home after
  * another. A home whose marketplace is the person's own, a plugin they turned off, and a copy Codex asks the person
- * about are no failure.
+ * about are no failure. A command that is not over, or could not be recorded, is every home's: no other is asked after
+ * it.
  */
 async function codexPluginOn(deps: DeviceDeps): Promise<number> {
   const files = deps.claudeFiles()
@@ -501,6 +515,7 @@ async function codexPluginOn(deps: DeviceDeps): Promise<number> {
     if (result.ok) continue
     deps.err(codexFailure(result, CODEX_SETUP_FAILED))
     code = 1
+    if (result.whole) break
   }
   return code
 }
@@ -509,9 +524,14 @@ async function codexPluginOn(deps: DeviceDeps): Promise<number> {
  * The plugin removed from each Codex home where it is Harness's: its marketplace Harness's folder, or none left in a
  * home the devices recorded setting it up. A home whose marketplace is the person's own holds their install, and one
  * whose config.toml cannot be read is not known to be Harness's. With no `codex` there, a plugin on in its config.toml
- * stays: the person is told. The first failure is the one said.
+ * stays: the person is told. The first failure is the one said, but for a command of Codex that is not over, or
+ * could not be recorded: it is every home's, so it is said over another and no home is asked after it. Codex's turn is
+ * waited for before any home's file is read, as what one says while a command of it still writes is no answer.
  */
 async function codexPluginOff(deps: DeviceDeps): Promise<{ ok: true } | { ok: false; error: string }> {
+  const hold = await engineRuns(deps.dataDir).hold('codex', TURN_WAIT_MS)
+  const held = hold && notOver('codex', heldAs(hold))
+  if (held) return { ok: false, error: held.line }
   const folder = harnessPath('claude-marketplace', deps.home)
   const { homes, recorded } = codexPluginHomes(deps)
   let error: string | undefined
@@ -524,7 +544,9 @@ async function codexPluginOff(deps: DeviceDeps): Promise<{ ok: true } | { ok: fa
       continue
     }
     const result = await codexRemove({ run, home, platform: deps.platform })
-    if (!result.ok) error ??= codexFailure(result, CODEX_REMOVE_FAILED)
+    if (result.ok) continue
+    if (result.whole) return result
+    error ??= codexFailure(result, CODEX_REMOVE_FAILED)
   }
   return error === undefined ? { ok: true } : { ok: false, error }
 }
