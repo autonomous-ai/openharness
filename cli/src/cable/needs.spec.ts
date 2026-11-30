@@ -560,11 +560,37 @@ describe('what rings and may take the screen on a dial', () => {
     expect(marks([row()])).toEqual(['0a1b2c3d'])
   })
 
-  it('may still with one that left before a take was said', () => {
+  // The person may have opened it from the bell and set it aside meanwhile: it never comes back by itself (Diego, 2026-11-30).
+  it('nor with one that left before a take was said, as a tab covers it', () => {
     const { marks } = dial()
     marks([row({ takes: false })])
     marks([])
-    expect(marks([row()])).toEqual(['0a1b2c3d t'])
+    expect(marks([row()])).toEqual(['0a1b2c3d'])
+    expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
+  })
+
+  it('may with a quiet one roused after it left', () => {
+    const { marks } = dial()
+    marks([row({ newAt: undefined, takes: false })])
+    marks([])
+    expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
+  })
+
+  it('nor with a wait the person was with, once a tab covered it', () => {
+    const { needs, state, advance } = desk()
+    const { marks } = dial()
+    const open = new Map([['a1', 'Run it?']])
+    needs.waits(open, false, false)
+    expect(marks(needs.rows())).toEqual([])
+    state.present.add('a1')
+    needs.waits(open, true, false)
+    expect(marks(needs.rows())).toEqual(['weeeeeee1 r'])
+    advance(1_000)
+    needs.waits(open, false, false)
+    expect(marks(needs.rows())).toEqual([])
+    state.present.delete('a1')
+    needs.waits(open, true, false)
+    expect(marks(needs.rows())).toEqual(['weeeeeee1'])
   })
 
   it('lets none of them go for rows it rang and opened nothing for', () => {
