@@ -565,6 +565,12 @@ describe('readsOnly', () => {
     'ls *(e:rm:)', '{ npm test; }', 'for f in a b; do cat $f; done', 'A=1 npm test', 'if true; then ls; fi', '! npm test',
     // --help or --version after an option may be another command's word.
     "sh -c 'rm a' --help", 'npm test -- --version', 'node -e "x" --version', '--help',
+    // A backtick ends at the next one, inside quotes too, and an escaped one opens another.
+    'echo `echo \\`rm a\\``', 'echo "`echo \\`rm a\\``"', "echo `echo ' ` ; rm a ; ` '`", 'echo `pwd',
+    // The command is the word after a leading input, not the file it reads.
+    '<ls rm a', '< ls rm a', 'ls; <ls rm a', 'echo "$(<ls rm a)"', '< a',
+    // A list's command told to write a file or to run another.
+    'git diff --output=b', 'git log --output b -1', 'git -C . show --output=b', 'rg --pre ./run host', 'rg --pre=./run host',
   ])('is false of %j', (command) => {
     expect(readsOnly(command)).toBe(false)
   })
