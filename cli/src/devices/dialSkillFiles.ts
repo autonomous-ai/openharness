@@ -36,8 +36,8 @@ const MAX_PATH_BYTES = 1024
 const CONTROL = /\p{Cc}/u
 /** A CLI version: a value edited by hand is compared with this CLI's own, so nothing but a version is kept. */
 const VERSION = /^[0-9A-Za-z.+-]{1,64}$/
-/** codexPlugin's value for a home no version set the plugin up in, whose `plugin add` was left: it can end at any time, so
- *  a `disable` and the uninstall look there too. No CLI has this version. */
+/** codexPlugin's value for a home no version set the plugin up in, whose `plugin add` was left, as it can end at any time,
+ *  or whose undo failed: a `disable` and the uninstall look there too. No CLI has this version. */
 export const CODEX_NOT_SET_UP = '0.0.0'
 
 export interface DialSkillHomes { claude: string[]; codex: string[] }

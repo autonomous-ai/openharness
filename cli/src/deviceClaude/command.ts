@@ -41,7 +41,7 @@ import { harnessPath } from '../config/harnessHome.js'
 import { claudeDisable, claudeEnable, claudeHomeDisable, claudeHomeEnable, claudeStatus, type ClaudeFailure, type ClaudePluginFiles, type ClaudeRun } from '../devices/claudePlugin.js'
 import { codexMarketplace, codexPluginState, codexRemove, codexSetUp, type CodexFailure } from '../devices/codexPlugin.js'
 import { claudePluginState, claudePluginTurnedOff, ownDirectory, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
-import { listable, MAX_HOMES, readRemoved, readSetup, readWritten, writeOrcaConnected, writePluginHomes, writeRemoved, type DialEngine } from '../devices/dialSkillFiles.js'
+import { listable, MAX_HOMES, readPluginHomes, readRemoved, readSetup, readWritten, writeOrcaConnected, writePluginHomes, writeRemoved, type DialEngine } from '../devices/dialSkillFiles.js'
 import { askDevices, tellDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { CLAUDE_SESSION_ID, devicesPipe, devicesRecordPath } from '../devices/listenerPipe.js'
@@ -444,22 +444,26 @@ async function sharedHomes(deps: DeviceDeps): Promise<{ defaultHome: string | nu
  * one the person turns off afterwards stays off. dial-setup.json is the service's, never written here. The default home
  * left off fails the command: sessions outside Orca would not ring, and the devices turn on no Orca home. So does a
  * command that is not over, or could not be recorded: it is every home's, so its line is said once and no other is asked
- * after it.
+ * after it. It and those not asked stay in the list if they were there.
  */
 async function turnOnShared(deps: DeviceDeps): Promise<number> {
   const { defaultHome, orca } = await sharedHomes(deps)
+  const homes = defaultHome === null ? orca : [defaultHome, ...orca]
   let code = 0
   const on: string[] = []
-  for (const home of defaultHome === null ? orca : [defaultHome, ...orca]) {
+  for (const [at, home] of homes.entries()) {
     const isDefault = home === defaultHome
     const result = await claudeHomeEnable({ run: deps.claudeIn(home), platform: deps.platform })
-    if (result.ok) {
-      if (!isDefault) on.push(home)
-      continue
-    }
+    // Its own turning on that was left ends by itself: the home is on then.
+    if (!isDefault && (result.ok || (result.left && result.step === 'enable'))) on.push(home)
+    if (result.ok) continue
     deps.err(result.whole ? result.error : isDefault ? DEFAULT_ON_FAILED : ORCA_ON_FAILED)
     if (isDefault || result.whole) code = 1
-    if (result.whole) break
+    if (result.whole) {
+      const before = readPluginHomes(deps.dataDir).homes
+      on.push(...homes.slice(at).filter((each) => before.includes(each)))
+      break
+    }
   }
   if (writePluginHomes(deps.dataDir, on) !== undefined) {
     deps.err(SAVE_FAILED)

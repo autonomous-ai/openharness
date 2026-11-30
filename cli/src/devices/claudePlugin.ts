@@ -1,15 +1,15 @@
 /**
  * Claude Code's harness-device plugin: whether it is installed and on, which a status reads in Claude Code's settings, and
  * installing, turning on, updating or uninstalling it, all through Claude Code's own `claude plugin` commands. Harness
- * never writes Claude Code's settings itself. The plugin comes from a marketplace folder Harness writes from what cli.js carries, which Claude Code reads in
- * place, so no git or GitHub is needed. It runs in the `harness` command's own process (`harness device claude …`) and
+ * never writes Claude Code's settings itself. The plugin comes from a marketplace folder Harness writes from what cli.js
+ * carries, which Claude Code reads in place, so no git or GitHub is needed. It runs in the `harness` command's own process (`harness device claude …`) and
  * in the devices' process, which sets the plugin up once a dial has attached. On Windows that is the core's process,
  * where the devices run through the inline door (services/inline.ts `startDevices`) until Windows services run in their
  * own process; elsewhere never the core's.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
 import { engineRunner, notOver, type EngineAnswer, type EngineRun } from '../lib/engineCommand.js'
 import { listed as asListed, type EngineName } from '../lib/engineLines.js'
@@ -45,8 +45,8 @@ export interface ClaudeInstallDeps extends ClaudeDeps {
   files: ClaudePluginFiles
 }
 
-/** [supported] is null where Claude Code was not asked its version, or has not answered. [installed]: its settings have
- *  the plugin's entry; [enabled]: turned on; both null where they cannot be read. */
+/** [supported] is null where Claude Code was not asked its version beside what runs, or is not over with it. [installed]:
+ *  its settings have the plugin's entry; [enabled]: turned on; both null where they cannot be read. */
 export interface ClaudeStatus {
   supported: boolean | null
   installed: boolean | null
@@ -88,16 +88,18 @@ const UNLISTED = 'Claude Code did not list its plugins.'
 
 /**
  * [bin], which is [engine]'s, run by lib/engineCommand.ts; [env] the child's environment, the process's own by default.
- * [cwd]: its folder. With none it is the home folder, as one left running keeps its folder open, which on Windows cannot be
- * renamed or deleted then: never the project its caller is in. But for a Claude Code pointed at another home than
- * ~/.claude, which would take ~/.claude's settings as a project's there: that one runs where its caller is.
+ * [cwd]: its folder. With none it is the engine's home that [env] names, else the home folder, as one left running keeps its
+ * folder open, which on Windows cannot be renamed or deleted then: never the project its caller is in. From the home folder
+ * one pointed at another home would take the default one's settings as a project's. Where that home is not there yet, or is
+ * spelled from where its caller is, it runs where its caller is.
  * [log]: where a command left running is said; nowhere when left out.
  */
 export function claudeRunner(
   bin: string, env = process.env, platform: NodeJS.Platform = process.platform, cwd?: string, engine: EngineName = 'claude', log?: (line: string) => void,
 ): ClaudeRun {
-  const elsewhere = engine === 'claude' && !!env.CLAUDE_CONFIG_DIR
-  return engineRunner({ engine, bin, env, platform, cwd: cwd ?? (elsewhere ? undefined : homedir()), maxBytes: MAX_OUTPUT_BYTES, log })
+  const home = engine === 'claude' ? env.CLAUDE_CONFIG_DIR : env.CODEX_HOME
+  const folder = home ? (isAbsolute(home) && existsSync(home) ? home : undefined) : homedir()
+  return engineRunner({ engine, bin, env, platform, cwd: cwd ?? folder, maxBytes: MAX_OUTPUT_BYTES, log })
 }
 
 /** The Claude Code binary as Harness finds it for its own agents, run with no shell; null when it is not installed. */

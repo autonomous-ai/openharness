@@ -247,8 +247,7 @@ describe('a command of Codex that was left running', () => {
 
     expect(codex.untouched()).toBe(true)
     await codex.end()
-    // Its starter saw its end: it removed the output files, and made nothing where the record was.
-    await until('its output files to go', () => !existsSync(codex.output), 10_000, 20)
-    expect(existsSync(harness)).toBe(false)
+    // Its output went with the data folder, and its starter makes nothing where that was (engineRuns.spec.ts).
+    expect([codex.output, harness].filter(existsSync)).toEqual([])
   }, 300_000)
 })

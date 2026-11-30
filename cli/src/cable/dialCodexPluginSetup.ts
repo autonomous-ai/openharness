@@ -186,6 +186,13 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     }
   }
 
+  /** [home] owed, and recorded: a `disable` and the uninstall find what is in it, or gets in, once this process is gone,
+   *  and what it owes with it. */
+  const owe = (home: string): void => {
+    owed.add(home)
+    if (!Object.hasOwn(deps.recorded(), home) && !deps.record(home, CODEX_NOT_SET_UP)) deps.count('failed', 'record')
+  }
+
   async function undo(home: string, run: ClaudeRun): Promise<Next> {
     const removed = await codexRemove({ run, home, platform: deps.platform })
     if (removed.ok) {
@@ -194,7 +201,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       if (deps.recorded()[home] === CODEX_NOT_SET_UP && !deps.record(home, null)) failed(home, 'record')
       return 'go'
     }
-    owed.add(home)
+    owe(home)
     return stepFailed(home, removed)
   }
 
@@ -220,12 +227,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     // A step that failed after the add left the plugin in the home: it is recorded or undone as one set up, so the add
     // does not run again each hour, and `disable` finds it.
     if (!done.ok && !done.added) {
-      // Any other call that was left puts nothing in. Recorded, a `disable` and the uninstall find what this one puts in
-      // once this process is gone, and what it owes with it.
-      if (done.left && done.step === 'install') {
-        owed.add(home)
-        if (version === undefined && !deps.record(home, CODEX_NOT_SET_UP)) deps.count('failed', 'record')
-      }
+      // Any other call that was left puts nothing in.
+      if (done.left && done.step === 'install') owe(home)
       return stepFailed(home, done)
     }
     owed.delete(home)
