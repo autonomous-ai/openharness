@@ -243,10 +243,10 @@ describe('Claude Code', () => {
     expect(new Set(r.timeouts)).toEqual(new Set([15_000]))
   })
 
-  it('turned off by the person: uninstalled all the same', async () => {
+  it.each([true, false])('turned off by the person: uninstalled all the same (recorded %s)', async (recorded) => {
     const r = rig()
     r.claude(r.claudeHome, { on: false })
-    r.setup({ plugin: VERSION })
+    r.setup(recorded ? { plugin: VERSION } : {})
     expect(await r.run()).toEqual({ ...NOTHING, done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT] })
   })
 
@@ -687,6 +687,7 @@ describe('Codex', () => {
     expect(await r.run()).toEqual({ done: [CODEX_OUT, `${CODEX_OUT} in ~/kept`], notes, problems })
     expect(r.config(kept)).toBe(table('harness@openharness') + r.harnessToml())
     // Tried again with the plugin gone already, and no codex is run for the kept one.
+    r.setup({ codexPlugin: { [kept]: VERSION } })
     r.calls.length = 0
     expect(await r.run()).toEqual({ done: [], notes, problems })
     expect(r.calls.filter((call) => call.startsWith('codex ~/kept'))).toEqual([])
@@ -953,11 +954,6 @@ describe('the records', () => {
     await laterInstall(r)
     expect(r.settings(r.claudeHome)).toEqual(before[0])
     expect(r.config(r.codexHome)).toBe(own)
-    // Without keepData it goes: no record is left for a later install to be wrong about.
-    expect((await r.run()).done).toEqual([
-      CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT, `${CLAUDE_OUT} in ~/listed`, `${CLAUDE_MARKETPLACE_OUT} in ~/listed`, `${CLAUDE_OUT} in ~/work`, `${CLAUDE_MARKETPLACE_OUT} in ~/work`,
-      CODEX_OUT, CODEX_TRUST_OUT, CODEX_MARKETPLACE_OUT, `${CODEX_OUT} in ~/codex`, `${CODEX_MARKETPLACE_OUT} in ~/codex`,
-    ])
   })
 
   it('keepData: a plugin off whose record cannot be read stays as the person left it', async () => {

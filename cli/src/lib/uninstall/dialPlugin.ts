@@ -9,9 +9,10 @@
  * another, the engines' calls are bounded one by one and together, and what an engine wrote is never said: its line can
  * name a path.
  *
- * The removal marks in dial-skill.json are the person's word and stay. With --keep-data what was taken out leaves both
- * records, so a later install sets it up again; what the person had turned off or removed keeps its record. An Orca
- * account's home is only turned off, which a later install takes as the person's: that is said.
+ * The removal marks in dial-skill.json are the person's word and stay. What was taken out leaves both records, so a later
+ * install that finds them sets it up again: without --keep-data too, as the data can outlive the uninstall. What the
+ * person had turned off or removed keeps its record, and with --keep-data a plugin they turned off that has none stays as
+ * it is. An Orca account's home is only turned off, which a later install takes as the person's: that is said.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -78,7 +79,7 @@ export async function removeDialPlugin(deps: DialPluginDeps, options: { keepData
   await takeFromClaude(step, records)
   await takeFromCodex(step, records)
   removeSkills(step, records)
-  if (step.keepData) forget(step, records)
+  forget(step, records)
   return step.removal
 }
 
@@ -166,7 +167,7 @@ async function reasonOf(work: () => Promise<string | undefined>): Promise<string
  * is so of the default home is so of the homes that share its files.
  */
 async function takeFromClaude(step: Step, { setup, written, orca }: Records): Promise<void> {
-  const { deps, keepData, removal: { notes, problems }, taken } = step
+  const { deps, removal: { notes, problems }, taken } = step
   const folders = [...setup.homes.claude, ...written.claude]
   const pluginHomes = [...setup.pluginHomes, ...orca.homes]
   const homes = homesOf(deps.claudeHome, [...pluginHomes, ...folders.map((skills) => dirname(skills))])
@@ -179,25 +180,29 @@ async function takeFromClaude(step: Step, { setup, written, orca }: Records): Pr
   const plugins = realPath(join(deps.claudeHome, 'plugins'))
   const shared = homes.filter((home) => !home.isDefault && plugins !== null && realPath(join(home.path, 'plugins')) === plugins)
   for (const home of shared) {
-    const reason = await reasonOf(() => fromClaude(step, home, { shared: true, recorded: defaultRecorded || isRecorded(home), known: true }))
+    const reason = await reasonOf(() => fromClaude(step, home, { shared: true, recorded: defaultRecorded || isRecorded(home), known: true, versioned: false }))
     if (reason) problems.push(`Harness could not turn ${PLUGIN} off${whereOf(step, home)} (${reason}): run ${commandIn(step, 'claude', home, DISABLES)}`)
   }
-  if (keepData && shared.some((home) => taken.claude.has(home.real))) notes.push('Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on')
+  if (shared.some((home) => taken.claude.has(home.real))) notes.push('Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on')
   for (const home of homes) {
     if (shared.includes(home)) continue
     const recorded = isRecorded(home)
-    const reason = await reasonOf(() => fromClaude(step, home, { shared: false, recorded, known: recorded || !home.isDefault || folders.length > 0 }))
+    const reason = await reasonOf(() => fromClaude(step, home, {
+      shared: false, recorded, known: recorded || !home.isDefault || folders.length > 0, versioned: home.isDefault && setup.plugin !== undefined,
+    }))
     if (reason) problems.push(left(step, 'claude', home, reason))
   }
 }
 
-/** [recorded]: the plugin in [home] is Harness's by a record; [known]: a record names [home], if only for its skill. */
-async function fromClaude(step: Step, home: Home, { shared, recorded, known }: { shared: boolean; recorded: boolean; known: boolean }): Promise<string | undefined> {
+/** [recorded]: the plugin in [home] is Harness's by a record; [known]: a record names [home], if only for its skill;
+ *  [versioned]: dial-setup.json holds the version that set it up there, so a later install never sets it up again. */
+async function fromClaude(step: Step, home: Home, { shared, recorded, known, versioned }: { shared: boolean; recorded: boolean; known: boolean; versioned: boolean }): Promise<string | undefined> {
   const { deps, removal, taken } = step
   const settings = join(home.path, 'settings.json')
   const before = readClaudePlugin(settings)
   if (before === 'unknown') return known && existsSync(settings) ? 'settings not read' : undefined
   if (shared && before !== 'on') return undefined
+  if (before === 'turned-off' && step.keepData && !versioned) return undefined
   if (before === 'off') return dropClaudeMarketplace(step, home, () => engineIn(step, 'claude', home))
   if (!step.inTime()) return 'timeout'
   const run = await engineIn(step, 'claude', home)
@@ -251,7 +256,8 @@ async function takeFromCodex(step: Step, { setup, written }: Records): Promise<v
   }
 }
 
-/** Harness's as `disable` takes it: its marketplace Harness's folder, or none left in a home the record names. */
+/** Harness's as `disable` takes it: its marketplace Harness's folder, or none left in a home the record names, with the
+ *  version that set it up there ([named]). */
 async function fromCodex(step: Step, home: Home, named: boolean, recorded: boolean): Promise<string | undefined> {
   const { deps, removal, taken } = step
   const state = codexHomeState(home.path, deps.folder)
@@ -264,6 +270,7 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
     if (plugin === 'on') removal.notes.push(kept(step, 'codex', home))
     return undefined
   }
+  if (plugin === 'off' && step.keepData && !named) return undefined
   if (!step.inTime()) return 'timeout'
   const run = await engineIn(step, 'codex', home)
   if (!run) {
@@ -319,13 +326,14 @@ function removeSkills({ deps, removal, taken }: Step, { setup, written }: Record
   }
 }
 
-/** --keep-data: what was taken out leaves both records, each written only when it holds some of it. */
-function forget({ deps, removal, taken }: Step, { setup, written, orca, removed, unread }: Records): void {
+/** What was taken out leaves both records, each written only when it holds some of it. Not saved, it fails the uninstall
+ *  only with --keep-data: without it the files go next, and each one that stays is said then. */
+function forget({ deps, keepData, removal, taken }: Step, { setup, written, orca, removed, unread }: Records): void {
   const { dataDir } = deps
   const stays = (what: keyof Step['taken']) => (path: string): boolean => !holds(taken[what], path)
   const saved = (file: string, ...codes: Array<string | undefined>): void => {
     const code = codes.find((each) => each !== undefined)
-    if (code) removal.problems.push(`could not save ${recordPath(deps, file)} (${code}): a later install may leave the dial off where it was taken out`)
+    if (code) (keepData ? removal.problems : removal.notes).push(`could not save ${recordPath(deps, file)} (${code}): a later install may leave the dial off where it was taken out`)
   }
   const next: DialSetupRecord = {
     ...setup,

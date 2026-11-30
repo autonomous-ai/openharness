@@ -9,7 +9,7 @@
 // turned Claude Code's plugin on in (`pluginHomes`), and the CLI version that last set Harness Device's plugin up in
 // each Codex home (`codexPlugin`); its one writer is that service. A `disable` finds every folder in both. Each file
 // keeps its own list of Orca homes, so neither has a second writer, and a home in either counts as turned on once.
-// `harness uninstall --keep-data` writes both, once no daemon runs (lib/uninstall/dialPlugin.ts).
+// `harness uninstall` writes both, once no daemon runs (lib/uninstall/dialPlugin.ts).
 import { randomUUID } from 'node:crypto'
 import { closeSync, fsyncSync, mkdirSync, openSync, readSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
