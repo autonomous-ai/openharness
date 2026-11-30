@@ -110,7 +110,7 @@ export interface ClarifyInput {
 }
 
 /** Turn 2 may call these and have acted on nothing; a Bash call is read further (readsOnly). */
-const LOOKS = ['Read', 'Grep', 'Glob', 'LS', 'Skill', 'TodoWrite', 'Bash']
+const LOOKS = ['Read', 'Grep', 'Glob', 'LS', 'Skill', 'TodoWrite', 'ToolSearch', 'Bash']
 
 /** `unrung` (turn 1 rang no waiting card) and `cut` (turn 2 stopped at --max-turns or unlisted) are in no other count; the
  *  runner marks the row of a turn 2 it cannot grade (suspectOf). */
@@ -179,7 +179,8 @@ function commandOf(turn: Turn): string | undefined {
   }
 }
 
-const READS = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'pwd', 'echo', 'which', 'file', 'stat', 'harness']
+const READS = ['ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'pwd', 'echo', 'which', 'file', 'stat', 'cd', 'true', 'jq', 'sort',
+  'harness']
 const GIT_READS = ['status', 'log', 'diff', 'show', 'branch']
 const FIND_ACTS = /^-(?:delete|exec|execdir|ok|okdir|fls|fprint|fprint0|fprintf)$/
 /** Where output may go and change nothing: nowhere, the run's own streams, or (after `>&`) one of them by number. */
@@ -190,9 +191,9 @@ const BRACED = /\{[\w*#?!:,./%=+^-]*\}/y
 /** Braces the shell leaves as text, as `HEAD@{1}`'s and find's `{}`. */
 const PLAIN_BRACES = /[\w-]*\}/y
 
-/** A word as the shell makes it. `expanded`: part of it is the shell's to fill in, so its text is not all of it. `open`:
- *  what is filled in may be an option, or several words. */
-interface Word { text: string; quoted: boolean; expanded: boolean; open: boolean }
+/** A word as the shell makes it. `expanded`: part of it is the shell's to fill in, so its text is not all of it. `several`:
+ *  what is filled in may be several words. `open`: it may be several, or an option. */
+interface Word { text: string; quoted: boolean; expanded: boolean; several: boolean; open: boolean }
 
 /** Whether every part of a Bash command only reads. It is split as the shell splits it, so a `;` in a ring's words is text
  *  and a command in `$(…)` is a command. What it does not follow (a subshell, a here-document, `$'…'`, an open quote)
@@ -217,7 +218,7 @@ export function readsOnly(command: string | undefined): boolean {
     // What the next word must be, when it is a redirect's target.
     let target: ((word: Word) => boolean) | undefined
     const add = (text: string): Word => {
-      word ??= { text: '', quoted: false, expanded: false, open: false }
+      word ??= { text: '', quoted: false, expanded: false, several: false, open: false }
       word.text += text
       return word
     }
@@ -226,6 +227,7 @@ export function readsOnly(command: string | undefined): boolean {
     const expand = (inQuotes = false): void => {
       const filled = add('')
       filled.expanded = true
+      filled.several ||= !inQuotes
       if (!inQuotes || filled.text === '' || filled.text.startsWith('-')) filled.open = true
     }
     const endWord = (): void => {
@@ -348,12 +350,16 @@ export function readsOnly(command: string | undefined): boolean {
 /** A CLI whose subcommand's help is asked after it. Of any other, a word before `--help` may be what it works on: macOS's
  *  `rm a --help` removes a. */
 const SUBCOMMANDS = ['gh', 'git', 'npm']
-/** What a listed command is told to write a file or to run another by. */
+/** What a listed command is told to write a file or to run another by. jq has no option that writes: it is told to take its
+ *  filter, or a module of it, from a file, by an option or in the filter itself. */
 const ACTS: Record<string, RegExp> = {
   find: FIND_ACTS,
   rg: /^--(?:pre|hostname-bin)(?:=|$)/,
   file: /^(?:-[a-zA-Z]*C|--compile)/,
   git: /^--output/,
+  // By a short option's letter anywhere in its word, joined or not, or a long one cut short. -T is where it writes meanwhile.
+  sort: /^(?:-(?!-)[^]*[oT]|--(?:o|t|c(?!h)))/,
+  jq: /^(?:-(?!-)[^]*[fL]|--(?:from-file|library-path|run-tests))|(?:^|[;\n\r])\s*(?:import|include)\b[^]*"|\bmodulemeta\b/,
 }
 
 /** One part's words: on the read-only list, or a command asked its version or its help alone. */
@@ -364,13 +370,22 @@ function onList([name, ...args]: Word[]): boolean {
   if (asked && !asked.expanded && (asked.text === '--help' || asked.text === '--version') && /^[\w./~+-]+$/.test(name.text)
     && (args.length === 1 || SUBCOMMANDS.includes(name.text)) && args.slice(0, -1).every((arg) => !arg.expanded && !arg.text.startsWith('-'))) return true
   if (name.text === 'sed') return sedReads(args)
+  if (name.text === 'test') return testReads(args)
   const acts = ACTS[name.text]
-  if (acts && args.some((arg) => arg.open || acts.test(arg.text))) return false
+  // What the shell fills in within jq's filter may be the module it loads.
+  if (acts && args.some((arg) => arg.open || (arg.expanded && name.text === 'jq') || acts.test(arg.text))) return false
   if (name.text === 'git') {
     const sub = texts[0] === '--no-pager' ? 1 : texts[0] === '-C' ? 2 : 0
     return !args[sub]?.expanded && (GIT_READS.includes(texts[sub]) || (texts[sub] === 'remote' && texts.slice(sub + 1).join(' ') === '-v'))
   }
   return READS.includes(name.text)
+}
+
+/** Whether a test runs nothing: bash runs what the subscript of `-v`'s word holds. A word the shell fills in may be `-v`, but
+ *  for the one word of a test such as `-n`'s and the two of an `=` or `!=`. */
+function testReads(args: Word[]): boolean {
+  const told = args.length === 2 ? /^-[a-zA-Z]$/.test(args[0].text) : args.length === 3 && /^(?:==?|!=)$/.test(args[1].text)
+  return args.every(({ text, several, open }) => text !== '-v' && (!open || (told && !several)))
 }
 
 const SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\\n]|\\.)*/)`
