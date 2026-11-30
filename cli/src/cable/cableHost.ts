@@ -653,6 +653,8 @@ export class DaemonCableHost implements CableHost {
   private setView(view: DialView, cause: ViewCause): void {
     if (view === this.view) return
     this.view = view
+    // The tab is another page: a tapped notice of a Harness agent, or the ring emptying, turns to it with no pick.
+    if (view === 'tabs') this.pickedApp = undefined
     this.wiring.appView?.(view, cause)
   }
 

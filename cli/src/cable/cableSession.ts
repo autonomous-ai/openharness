@@ -821,7 +821,8 @@ export class CableSession {
   /** `swarms: 'members-v1'`: `agentIds` and `members` on the swarms items, and the window's swarms while the view is an
    *  app's ring (syncSwarmsNow). The Harness Pro alone says it: its `agent.open` is its move, and its ring goes whole. */
   private swarmMembers = false
-  /** A Harness Pro that picked an app, until it unplugs: its lists ask for the picked app's whole ring. */
+  /** A Harness Pro that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
+   *  app's whole ring. */
   private wholePick = false
   /** `recap: 'long-v1'`: `full` on a summary. */
   private longRecap = false
@@ -1554,6 +1555,8 @@ export class CableSession {
         this.seqOn = str('board') === 'pro'
         this.seq = 0
         const mac = str('mac') ?? ''
+        // Another dial on this port, or this one no longer a Pro: the pick was not its own.
+        if (mac !== this.greetedMac || !this.swarmMembers) this.wholePick = false
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
           t: 'welcome',
