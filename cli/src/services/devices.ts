@@ -90,7 +90,7 @@ import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/h
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
-import { listedAgent, noticeKeys, Notices, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
+import { listedAgent, noticeAnswered, noticeKeys, Notices, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
 import { DialLog } from '../cable/dialLog.js'
@@ -2166,7 +2166,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     closed: (agentId, card, end) => {
       if (end === 'replaced') return
       const key = noticeWait(agentId, card)
-      const answered = end === 'done' || end === 'prompted'
+      const answered = noticeAnswered(end)
       count((usage) => {
         usage.waitEnded(key, answered ? 'answered' : 'gone')
         usage.noticeEnded(key, answered)

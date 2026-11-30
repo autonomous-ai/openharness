@@ -4,6 +4,7 @@
 import { truncateUtf8 } from '../lib/deviceRecentTrim.js'
 import { NOTICE_LINE_MAX_BYTES, NoticeLimits, noticeKind, type NoticeAsk, type NoticeKind, type NoticeResult } from '../lib/dialNotice.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
+import { localDay } from '../lib/notifyTier.js'
 import { NOTICE_KEY, SHOWN_ONLY_PREFIX } from './cableSession.js'
 import { hostDisplayName } from './hosts/hostDetect.js'
 import { roundDrawable } from './roundGlyphs.js'
@@ -98,8 +99,20 @@ export type NoticeEnd = 'done' | 'prompted' | 'sixth' | 'full' | 'replaced' | 't
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when it was asked now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
 
-/** The ends logged, in fixed words: never a line, an id or a session. */
-const LOGGED: Partial<Record<NoticeEnd, string>> = { done: 'done', sixth: 'dropped · sixth', expired: 'expired' }
+/** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
+ *  id or a session. */
+export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
+export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
+  done: 'done', prompted: 'typed', gone: 'gone', detached: 'gone', tapped: 'gone', expired: 'expired',
+  sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+}
+
+const noCloses = (): Record<NoticeReason, number> =>
+  ({ done: 0, typed: 0, voice: 0, clarify: 0, gone: 0, expired: 0, dropped: 0 })
+
+/** The reasons by which the person answered a card. Clarify is none: it asks the agent back (Diego, 2026-11-30). */
+const ANSWERED: ReadonlySet<NoticeReason> = new Set<NoticeReason>(['done', 'typed', 'voice'])
+export const noticeAnswered = (end: NoticeEnd): boolean => ANSWERED.has(NOTICE_REASON[end])
 
 const CARD_ID_CHARS = 8
 /** A card's id: the first characters of the uuid in its question id (`shown:<uuid>`), which a rouse keeps. The desk and
@@ -152,6 +165,9 @@ export class Notices {
   private readonly limits: NoticeLimits
   /** The one timer, due at the oldest card's 24 hours by the wall clock; none with no card. */
   private timer?: { due: number; cancel: () => void }
+  /** What went since the start, and since the person's local day began, by reason: in memory, for tests and the log. */
+  private readonly went = noCloses()
+  private day = { date: '', went: noCloses() }
 
   constructor(private readonly deps: NoticesDeps) {
     this.limits = new NoticeLimits(deps.now)
@@ -329,6 +345,11 @@ export class Notices {
     return this.faces().get(agentId)?.card.quiet === true
   }
 
+  /** How many cards went since the start, for each reason. */
+  closes(): Readonly<Record<NoticeReason, number>> {
+    return { ...this.went }
+  }
+
   /** Whether that agent has a card still pending, asked or held back. */
   pending(agentId: string): boolean {
     return [...this.cards.values()].some((card) => card.agentId === agentId)
@@ -388,9 +409,19 @@ export class Notices {
     this.cards.delete(cardId(card.id))
     this.deps.changed()
     this.deps.close(card.agentId, card.id)
-    const said = LOGGED[end]
-    if (said) this.deps.log(`[device] notice · ${said}`)
+    this.count(NOTICE_REASON[end])
     this.deps.closed(card.agentId, { id: cardId(card.id), kind: card.kind }, end)
+  }
+
+  /** A close's reason, then its local day's counts, as createEngineTally (engineTally.ts) writes an event. */
+  private count(reason: NoticeReason): void {
+    this.went[reason] += 1
+    const date = localDay(this.deps.clock())
+    if (date !== this.day.date) this.day = { date, went: noCloses() }
+    this.day.went[reason] += 1
+    this.deps.log(`[device] notice · ${reason}`)
+    const counts = Object.entries(this.day.went).map(([name, n]) => `${name} ${n}`)
+    this.deps.log(`[device] notices · day ${date} · ${counts.join(' · ')}`)
   }
 
   /** A change to the cards, then each agent's card shown settled, and one drawer replace for every one held by it. */
