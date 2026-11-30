@@ -4379,6 +4379,77 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
     })
   })
 
+  // Words from the agent's face take all its cards with them (cable/notices.ts `spoken`), and its rows and the answer agree.
+  describe('plain words that reached an agent: the dial is told its rows before its answer', () => {
+    /** A dial whose words, to the agent the window has selected, take its one card's row as the host is told of them. */
+    async function talking(over: Partial<CableHost> = {}, says?: Record<string, unknown>) {
+      const d = desk(over)
+      d.state.rows = [row(OTHER)]
+      const c = await dial(d.host, says)
+      d.voiceEnded.mockImplementation(({ outcome }: { outcome: string }) => { c.order.push(outcome) })
+      d.spoke.mockImplementation((agentId: string) => {
+        d.state.rows = d.state.rows.filter((held) => held.agentId !== agentId)
+        c.order.push('spoke')
+      })
+      return { ...d, ...c }
+    }
+    type Talk = Awaited<ReturnType<typeof talking>>
+    const draftSent = async ({ said, draft, order }: Talk) => {
+      const [page] = await said({ agentId: 'a2' }, { review: true })
+      order.length = 0
+      await draft(page, 'send')
+    }
+    const PLACES: Array<[string, Partial<CableHost>, (talk: Talk) => Promise<unknown>, string, string]> = [
+      ['a voice', {}, ({ said }) => said({ agentId: 'a2' }), 'sent', 'voice.transcript'],
+      ['a draft\'s Send', {}, draftSent, 'draft_sent', 'draft.state'],
+      ['the window\'s route', { routeInWindow: async () => ({ t: 'sent', agentId: 'a2' }) }, ({ said }) => said({}), 'sent', 'voice.transcript'],
+    ]
+
+    it.each(PLACES)('%s', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      await speak(talk)
+      expect(talk.spoke.mock.calls).toEqual([['a2']])
+      expect(talk.order).toEqual([counted, 'spoke', 'needs', answer])
+      expect(talk.rows()).toEqual([[]])
+    })
+
+    it.each(PLACES)('%s: behind a push under way, which its answer waits for', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      const pushed = heldPush(talk.session, talk.host)
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke'])
+      await pushed.end()
+      expect(talk.order.slice(-3)).toEqual(['machines.end', 'needs', answer])
+    })
+
+    it.each(PLACES)('%s that takes no row says none', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      talk.spoke.mockImplementation(() => { talk.order.push('spoke') })
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke', answer])
+    })
+
+    it.each(PLACES)('%s: rows that cannot be read cost it no answer', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      talk.host.needRows = () => { throw new Error('canary') }
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke', answer])
+      expect(talk.onFault).not.toHaveBeenCalled()
+      expect(talk.lines.filter((line) => line.startsWith('cable: needs not sent'))).toHaveLength(1)
+    })
+
+    // Its answer waits for nothing it did not wait for before.
+    it.each(PLACES)('%s of a dial that does not say needs reads no row and waits for no push', async (_, over, speak, counted, answer) => {
+      const needRows = vi.fn(() => [])
+      const talk = await talking({ ...over, needRows }, ROUND)
+      const pushed = heldPush(talk.session, talk.host)
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke', answer])
+      expect(needRows).not.toHaveBeenCalled()
+      await pushed.end()
+    })
+  })
+
   // Its other button asks the agent back, and the host says whether one was sent: these are the frame and its one answer,
   // whatever the host says, which is no to every one while Clarify is off.
   describe('Clarify on a card', () => {
