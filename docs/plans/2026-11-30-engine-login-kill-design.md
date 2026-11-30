@@ -1,6 +1,6 @@
 # A Codex rate-limit read is never ended while it may be saving the login: design
 
-One pull request: the rate-limit read, and the way to start an engine process that nothing of Harness's ends. The
+One pull request: the rate-limit read, and the start of an engine process that nothing of Harness's ends. The
 engines' other commands follow in their own pull requests on the same start. Requested by harness-pm, 2026-11-30.
 
 ## Intent
@@ -14,8 +14,9 @@ never ends neither piles up, nor blocks the daemon, and one in one home does not
 has a name, a log line and a state the person can act on. The numbers people see come no later than today.
 
 **Not here.** One-shot runs, Claude Code's lists, the provider move, `codex queue`, sign-in, status and the other
-engines (the next pull requests). Plugin commands (another pull request, on this start). Agents' panes (the core). The
-shared app server of an older Codex (`engines/codex/nativeControl.ts`): its proxy only carries bytes.
+engines (the next pull requests). Plugin commands (plugin-no-kill's pull request, on this start). Agents' panes (the core).
+The shared app server of an older Codex (`engines/codex/nativeControl.ts`): its proxy only carries bytes.
+The second runner, `devices/runToEnd.ts`'s: plugin-no-kill is what removes it (Code standards 1 and 2).
 
 ## What is known
 
@@ -60,20 +61,25 @@ server. Runs in brackets.
 
 ### 1. The start: `cli/src/lib/engineProcess.ts`
 
-The one way to start an engine process that may hold the login (agreed with plugin-no-kill, whose pull request builds
-its commands on it). `startEngine({ file, args, env?, cwd?, platform?, stdin, stdout, stderr })`, where stdio is
-`'pipe'`, `'ignore'` or an open descriptor, gives `{ child, pid, ended }`.
+How an engine process that may hold the login is started (agreed with plugin-no-kill, whose pull request builds its
+commands on it): new ones start here; `docs/windows-rules.md` names those that do not yet.
+`startEngine({ file, args, env?, cwd?, platform?, stdin, stdout, stderr })`, where stdio is `'pipe'`, `'ignore'` or an
+open descriptor, gives `{ child, pid, ended }`.
 
 - A session of its own (`detached`), not tied, no timeout, no signal, no output bound, no input closed. Unref'd: the
-  process that started it can exit while the engine runs.
+  process that started it can exit while the engine runs. A pipe breaks then, and a write to it can end the engine: one
+  that must go on and save gets a descriptor or `'ignore'` for its stdout and stderr.
+- Its limits: stopping an agent signals every descendant by parent link, and on Windows the pane's job ends its members
+  when the pane closes. A start made by a command inside an agent's pane can be ended there.
 - Windows: a small hidden Node starts it, detached to outlive the daemon, its child with a hidden console
   (`docs/windows-rules.md` rule 1), as `engines/kit/windowsInstall.ts` does. Its stdio passes straight through, its exit
-  code is the engine's, and nothing ends it: the engine is in its job. `pid` is that Node's.
+  code is the engine's, and nothing ends it: the engine is in its job. `NODE_OPTIONS` is the engine's alone. `pid` is that
+  Node's.
 - `file` is a name or a path and is looked for first, on every OS, with an interpreter check as `lib/tied.ts`
   `startable` (moved there if it must be shared): not found throws `ENOENT`, so a caller can say "not installed".
-  Windows resolves an npm shim through `windowsProgram`, which throws `WindowsProgramRefused`.
-- `ended` is the engine's exit code, or null when it could not start or ended by a signal. A late start failure never
-  surfaces as an unhandled `error`.
+  A folder is not a program. Windows resolves an npm shim through `windowsProgram`, which throws `WindowsProgramRefused`.
+- `ended` is the engine's exit code, or null when it could not start or ended by a signal. Neither a late start failure
+  nor a pipe's error surfaces as an unhandled `error`.
 
 ### 2. The read: `cli/src/lib/codexRateLimits.ts`
 
@@ -87,9 +93,9 @@ its commands on it). `startEngine({ file, args, env?, cwd?, platform?, stdin, st
   any caller for 60 s (a reader lives 5 s past its answer). After that, one that answered, had its input closed and still
   runs does not block its home: the home may start one more. Two is the most a home has. A reader that never answered,
   closed at 3 minutes and still running, does block it (`busy`): it may still be saving the login.
-- **Bound.** A reader is *left* when it still runs 60 s after its input was closed. At most 8 are left in the process
-  (a slow renewal, measured at 65 s, is not left). With 8 left, no reader starts in any home: `{ ok: false, reason: 'busy' }`.
-  No cap on readers at once: 8 cost 177 MB for 5 s, and a cap of 3 makes the picker's last number 10 s late.
+- **Bound.** A reader is *left* when it still runs 60 s after its input was closed (a slow renewal, measured at 65 s, is
+  not left). With 8 left none starts, in any home: `{ ok: false, reason: 'busy' }`; readers already running can still become
+  left. No cap on readers at once: 8 cost 177 MB for 5 s, and a cap of 3 makes the picker's last number 10 s late.
 - **Account of it.** `[usage] codex read left running 60 s after its input closed · pid N`, and `… ended` when it goes. One line each, no
   path, output or account.
 
@@ -125,18 +131,23 @@ lines in each app and is proposed as its own pull request.
 - **Codex 0.166.0** behaves as 0.172.0 in the four cases measured. Older versions were not looked at. One that ends at
   once on end of input loses nothing here, because the answer is already in.
 - **Windows lookup.** `usage.ts` gives a copy of the environment, where Windows names are case-sensitive and `PATH` is
-  `Path`. `engineProcess.ts` looks the program up with `windowsLaunchCommand` over the copy's own spelling of the name
-  (`lib/binaryOnPath.ts` unchanged: it is in the core's file list), then `windowsProgram`; a name that finds nothing throws
-  `ENOENT`. A Windows test covers `Path` with a bare npm-shim name.
+  `Path`. `engineProcess.ts` looks the program up with `windowsLaunchCandidates` over the copy's own spelling of the name
+  (`lib/binaryOnPath.ts` unchanged: it is in the core's file list), each folder without quotes and made a full path from
+  the starter's own folder, then `windowsProgram`; a name that finds nothing throws `ENOENT`. A Windows test covers `Path`
+  with a bare npm-shim name.
 - **Windows** has no 45 s: after end of input Codex drains for up to 30 s + 10 s + 10 s of its own and then tears down
   its runtime, which is unbounded in what was read. A reader that never ends there is *left*, counted, logged and, past
   the bound, makes its home `busy`. It is never ended. The process that started it, if the daemon goes, is the small Node,
   and the engine goes on: nothing on Windows ends it except its own end or a restart.
+- **Windows uninstall.** It can meet a reader that outlives the daemon. The small Node is the daemon's own node.exe, which
+  Windows does not delete until the engine ends: a hung reader keeps the managed node.exe, and the uninstall does not know
+  of it until plugin-no-kill's record feeds it.
 - **Daemon exit.** It closes every pipe, and the engine runs to its end. During a renewal at start-up, which is where it
   happens (measured), Codex does not look at its input and saves; afterwards it drops a request still running 30 s later
   and exits at 45 s, so a renewal longer than 30 s in the read itself, at the moment the daemon goes, could be cut. Codex
   asks for another renewal in the read only when the one at start-up did not succeed (read). Accepted, not fixed.
-- **Both:** a read whose renewal starts after the 3 minutes' close can be cut by Codex's own 45 s. Not ours to change.
+- **Both:** a read whose renewal starts after the 3 minutes' close can be cut by Codex's own 45 s. Not ours to change. A
+  computer that sleeps during a read may count the sleep against the 3 minutes (not measured).
 
 ## Constraints
 
@@ -169,9 +180,9 @@ own start to the number people see; the cost is measured and reported to harness
 
 ## Design (docs/feature-design-rules.md)
 
-Stores and syncs nothing. 1 growth: at most 8 left readers and two a home, in memory. 2 concurrency: one map
-by home in one process. 3 read cost: unchanged. 4 scale: the picker's 8 homes start 8 readers at once as today; they now
-live 5 s each, 177 MB together at the peak against 93 MB for one (measured above). 5 compatibility: section 3. 6 none. 7 no path or account in a log. 8 runs
+Stores and syncs nothing. 1 growth: two readers a home, in memory; with 8 left none starts; readers already running can
+still become left. 2 concurrency: one map by home in one process. 3 read cost: unchanged. 4 scale: the picker's 8 homes
+start 8 readers at once as today; they now live 5 s each, 177 MB together at the peak against 93 MB for one (measured above). 5 compatibility: section 3. 6 none. 7 no path or account in a log. 8 runs
 as the person's own account, as now. 9 section 2. 10 section 2 and "Old Codex and Windows".
 
 ## Left to the builder

@@ -6,9 +6,10 @@
 **Goal:** No signal from Harness ends a Codex rate-limit read; a slow one still delivers its number, and one that never
 ends is bounded, named and blocks no other home.
 
-**Architecture:** `cli/src/lib/engineProcess.ts` is the one way to start an engine process that may hold the login: a
-session of its own, nothing of Harness's that ends it. `cli/src/lib/codexRateLimits.ts` reads on it and ends a read by
-closing its input once it has answered. `cli/src/services/usage.ts` keeps a late answer and says `late` and `busy`.
+**Architecture:** `cli/src/lib/engineProcess.ts` is how an engine process that may hold the login is started, in a
+session of its own, with nothing of Harness's that ends it: new ones start here; `docs/windows-rules.md` names those that
+do not yet. `cli/src/lib/codexRateLimits.ts` reads on it and ends a read by closing its input once it has answered.
+`cli/src/services/usage.ts` keeps a late answer and says `late` and `busy`.
 
 **Tech Stack:** TypeScript (ESM, Node 24), Vitest, no new dependency.
 
@@ -23,12 +24,14 @@ numbers and code are on 98303cc8c6.
   60 s (the e2e's by the harness's sweep and reaper, as today).
   No full suites locally, only the files a task names. Public text (commits, comments, the pull request) stays plain.
 - Only the read, `usage.ts` and `engineProcess.ts` change. Claude's lists, one-shots, the provider move, the queue,
-  sign-in, status, connectors, plugin commands and the Dart apps are later pull requests.
+  sign-in, status, connectors, plugin commands and the Dart apps are later pull requests. The second runner,
+  `devices/runToEnd.ts`'s, is plugin-no-kill's to remove.
 - The core is untouched: `src/architecture.coreFiles.txt` does not change, nor `src/lib/binaryOnPath.ts`. `src/lib/tied.ts`
-  behaves the same for every caller (its only changes: `export` on `startable`, one name in its comment).
+  behaves the same for every caller (its only changes: `export` on `startable`, and its comments).
 - The numbers, exact: overdue at 10 s; input closed at 3 minutes unanswered; an answer serves 60 s; *left* 60 s after its
-  input was closed; at most 8 left in the process; at most 2 readers a home; no cap on readers at once; busy says the way
-  out past 10 minutes. No new setting: the numbers are constants, and tests move the clock.
+  input was closed; with 8 left in the process none starts (readers already running can still become left); at most 2
+  readers a home; no cap on readers at once; busy says the way out past 10 minutes. No new setting: the numbers are
+  constants, and tests move the clock.
 - Log lines, exact: `[usage] codex read left running 60 s after its input closed · pid N` and `[usage] codex read ended · pid N`,
   each once. No path, output, account or error words in any.
 - Copy, exact: late "Codex has not answered yet on this machine. Its allowance shows when it does." · busy, up to and at 10
@@ -357,8 +360,8 @@ line with `{"id":1,"error":{"code":-32600,"message":"refused"}}` and then never 
 No doc describes the read (searched: `docs/`, `cli/AGENTS.md`, `cli/README.md`, `cli/src/services/AGENTS.md`), so none changes for it.
 
 - [ ] Rule 1, "A process that must outlive Node": beside `cli/src/engines/kit/windowsInstall.ts`, name
-  `cli/src/lib/engineProcess.ts`: an engine process that may hold the login starts only there, its stdio passed straight through and
-  nothing ending it. Two lines. Commit.
+  `cli/src/lib/engineProcess.ts`: an engine process that may hold the login starts there, its stdio passed straight through and
+  nothing ending it. New ones start there; those that do not yet are named. Commit.
 
 ---
 

@@ -1,9 +1,14 @@
 /**
- * The one way to start an engine process that may hold the login: in a session of its own, with nothing of Harness's that
- * ends it. An engine may renew the login whenever it runs, and one ended before it has saved the renewal can cost the
- * person their login. So there is no timeout, no signal, no bound on its output and no tie (lib/tied.ts), only the caller
- * closes its input, and a Ctrl-C in the terminal does not reach it. It does not keep this process from ending, and goes on
- * after it: its pipes to this process close then, and the files it was given stay open.
+ * How an engine process that may hold the login is started, in a session of its own, with nothing of Harness's that ends it:
+ * new ones start here; docs/windows-rules.md names those that do not yet. An engine may renew the login whenever it runs, and
+ * one ended before it has saved the renewal can cost the person their login. So there is no timeout, no signal, no bound on
+ * its output and no tie (lib/tied.ts), and a Ctrl-C in the terminal does not reach it. It does not keep this process from
+ * ending, and goes on after it. A pipe breaks once this process is gone, and a write to it can end the engine (SIGPIPE or
+ * EPIPE): one that must go on and save gets a descriptor or 'ignore' for its stdout and stderr. Its stdin is the caller's to
+ * close.
+ *
+ * What can still end it: stopping an agent signals every descendant by parent link, and on Windows the pane's job ends its
+ * members when the pane closes. So a start made by a command inside an agent's pane can be ended there.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, statSync } from 'node:fs'
@@ -33,7 +38,8 @@ export interface EngineProcess {
   child: ChildProcess
   /** Null when nothing started; on Windows the small Node's, which lives exactly as long as the engine. */
   pid: number | null
-  /** Its exit code; null when it could not start or a signal ended it. Never rejects. */
+  /** Its exit code; null when it could not start or a signal ended it. Never rejects. A caller that only waits for it keeps
+   *  itself running, because the engine is unref'd. */
   ended: Promise<number | null>
 }
 
@@ -46,7 +52,7 @@ const NODE_OPTIONS_VARIABLE = 'HARNESS_ENGINE_NODE_OPTIONS'
  * has no console, so each console program it starts would open a window (docs/windows-rules.md, rule 1). So this small
  * process is the detached one, and starts the engine with a console no one sees, as engines/kit/windowsInstall.ts does.
  * Its stdio is the engine's, passed straight through: it reads and writes none of it. Nothing may end it, as the engine is
- * in its job.
+ * in its job. It is this process's own node.exe, which Windows does not delete until the engine ends.
  */
 const WINDOWS_RUNNER = [
   "const { spawn } = require('node:child_process')",
@@ -61,8 +67,8 @@ const WINDOWS_RUNNER = [
 
 /**
  * Throws when there is nothing to start: `ENOENT` when the file, the `cwd` or the program a script's `#!` names is not
- * there, so a caller can say "not installed"; `WindowsProgramRefused` for a batch file Harness does not start; what `spawn`
- * refuses at once, as it is.
+ * there, or the file is a folder, so a caller can say "not installed"; `WindowsProgramRefused` for a batch file Harness does
+ * not start; what `spawn` refuses at once, as it is.
  */
 export function startEngine(start: EngineStart): EngineProcess {
   const { file, cwd, platform = process.platform, stdin, stdout, stderr } = start
