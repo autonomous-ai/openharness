@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../../config/env.js'
 import { recordRunning } from '../../testing/engineRunRecord.js'
 import type { StartEngine } from '../engineCommand.js'
+import { setProcessTableSource } from '../processTable.js'
 import {
   claudeConnectors, codexPluginPages, codexPlugins, connectVia, disconnectVia, elsewhere, engineBinary, type ElsewhereDeps, type Run, type Via,
 } from './elsewhere.js'
@@ -382,6 +383,8 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
     engine.onStart = () => {}
     turn.waited = 0
     turn.onWait = async () => {}
+    // On Windows each start reads the process table, under a timer: the system's own would be counted with a case's timers.
+    setProcessTableSource(async () => null)
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
   afterEach(async () => {
@@ -390,6 +393,7 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
     held.clear()
     for (const command of engine.started) command.end(0)
     await until(() => recorded().length === 0)
+    setProcessTableSource(null)
     warn.mockRestore()
     rmSync(RECORD, { recursive: true, force: true })
   })
