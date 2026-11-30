@@ -103,6 +103,7 @@ function realPath(path: string): string | null {
   }
 }
 
+const realPaths = (paths: readonly string[]): Set<string> => new Set(paths.map((path) => realPath(path) ?? path))
 const holds = (real: ReadonlySet<string>, path: string): boolean => real.has(realPath(path) ?? path)
 
 /** The default home, then [recorded], each once; one that does not resolve is not there to run in. */
@@ -157,33 +158,45 @@ async function reasonOf(work: () => Promise<string | undefined>): Promise<string
 
 /**
  * Homes that share the default's `plugins/` (Orca's accounts) are turned off first and never uninstalled in, as
- * `disable` does (devices/claudePlugin.ts): an uninstall takes the files they all name. Every home but the default is
- * there by a record.
+ * `disable` does (devices/claudePlugin.ts): an uninstall takes the files they all name.
+ *
+ * The plugin is Harness's, whatever its marketplace, where the devices or the command recorded it: the default home's
+ * version, a home in either list, and the home whose own skills folder the command wrote into. A skills folder the devices
+ * wrote into only says where to look, as they write the skill whosever the plugin is: there its marketplace decides. What
+ * is so of the default home is so of the homes that share its files.
  */
 async function takeFromClaude(step: Step, { setup, written, orca }: Records): Promise<void> {
   const { deps, keepData, removal: { notes, problems }, taken } = step
   const folders = [...setup.homes.claude, ...written.claude]
-  const homes = homesOf(deps.claudeHome, [...setup.pluginHomes, ...orca.homes, ...folders.map((skills) => dirname(skills))])
+  const pluginHomes = [...setup.pluginHomes, ...orca.homes]
+  const homes = homesOf(deps.claudeHome, [...pluginHomes, ...folders.map((skills) => dirname(skills))])
+  const [pluginReal, writtenReal] = [pluginHomes, written.claude].map(realPaths)
+  const isRecorded = (home: Home): boolean => {
+    const skills = skillsFolderOf(home.path, false)
+    return (home.isDefault && setup.plugin !== undefined) || pluginReal.has(home.real) || (skills !== null && holds(writtenReal, skills))
+  }
+  const defaultRecorded = homes.some((home) => home.isDefault && isRecorded(home))
   const plugins = realPath(join(deps.claudeHome, 'plugins'))
   const shared = homes.filter((home) => !home.isDefault && plugins !== null && realPath(join(home.path, 'plugins')) === plugins)
   for (const home of shared) {
-    const reason = await reasonOf(() => fromClaude(step, home, true, true))
+    const reason = await reasonOf(() => fromClaude(step, home, { shared: true, recorded: defaultRecorded || isRecorded(home), known: true }))
     if (reason) problems.push(`Harness could not turn ${PLUGIN} off${whereOf(step, home)} (${reason}): run ${commandIn(step, 'claude', home, DISABLES)}`)
   }
   if (keepData && shared.some((home) => taken.claude.has(home.real))) notes.push('Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on')
-  const defaultRecorded = setup.plugin !== undefined || folders.length > 0
   for (const home of homes) {
     if (shared.includes(home)) continue
-    const reason = await reasonOf(() => fromClaude(step, home, false, !home.isDefault || defaultRecorded))
+    const recorded = isRecorded(home)
+    const reason = await reasonOf(() => fromClaude(step, home, { shared: false, recorded, known: recorded || !home.isDefault || folders.length > 0 }))
     if (reason) problems.push(left(step, 'claude', home, reason))
   }
 }
 
-async function fromClaude(step: Step, home: Home, shared: boolean, recorded: boolean): Promise<string | undefined> {
+/** [recorded]: the plugin in [home] is Harness's by a record; [known]: a record names [home], if only for its skill. */
+async function fromClaude(step: Step, home: Home, { shared, recorded, known }: { shared: boolean; recorded: boolean; known: boolean }): Promise<string | undefined> {
   const { deps, removal, taken } = step
   const settings = join(home.path, 'settings.json')
   const before = readClaudePlugin(settings)
-  if (before === 'unknown') return recorded && existsSync(settings) ? 'settings not read' : undefined
+  if (before === 'unknown') return known && existsSync(settings) ? 'settings not read' : undefined
   if (shared && before !== 'on') return undefined
   if (before === 'off') return dropClaudeMarketplace(step, home, () => engineIn(step, 'claude', home))
   if (!step.inTime()) return 'timeout'
@@ -231,7 +244,7 @@ async function takeFromCodex(step: Step, { setup, written }: Records): Promise<v
   const { deps, removal: { problems } } = step
   const named = Object.keys(setup.codexPlugin ?? {})
   const recorded = [...named, ...[...setup.homes.codex, ...written.codex].map((skills) => dirname(skills))]
-  const [namedReal, recordedReal] = [named, recorded].map((list) => new Set(list.map((home) => realPath(home) ?? home)))
+  const [namedReal, recordedReal] = [named, recorded].map(realPaths)
   for (const home of homesOf(deps.codexHome, recorded)) {
     const reason = await reasonOf(() => fromCodex(step, home, namedReal.has(home.real), recordedReal.has(home.real)))
     if (reason) problems.push(left(step, 'codex', home, reason))
