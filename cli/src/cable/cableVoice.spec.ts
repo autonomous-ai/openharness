@@ -231,13 +231,13 @@ describe('each voice turn reports one end', () => {
   it('each voice turn reports one end: sent to the agent named', async () => {
     const { voiceEnded, speak, answered } = await talk()
     speak({ agentId: 'a2' }); await answered()
-    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number) }]])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number), spoken: expect.any(Number) }]])
   })
 
   it('each voice turn reports one end: sent to the router\'s pick', async () => {
     const { voiceEnded, speak, answered } = await talk()
     speak(); await answered()
-    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a1', since: expect.any(Number) }]])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a1', since: expect.any(Number), spoken: expect.any(Number) }]])
   })
 
   // The agent's turn the words start may come before the dial is answered: it must find the voice sent.
@@ -253,7 +253,7 @@ describe('each voice turn reports one end', () => {
   it('each voice turn reports one end: sent by the window', async () => {
     const { voiceEnded, speak, answered } = await talk({ routeInWindow: async () => ({ t: 'sent', agentId: 'a2' }) })
     speak(); await answered()
-    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number) }]])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number), spoken: expect.any(Number) }]])
   })
 
   // The words may start the agent's turn before the send returns (`codex queue`): the end says when the send began.
@@ -268,10 +268,30 @@ describe('each voice turn reports one end', () => {
       : { routeInWindow: async () => { slow(); return { t: 'sent' as const, agentId: 'a2' } } })
     const spoken = Date.now()
     speak(way === 'direct' ? { agentId: 'a2' } : {}); await answered()
-    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number) }]])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number), spoken: expect.any(Number) }]])
     const { since } = voiceEnded.mock.calls[0][0] as { since: number }
     expect(since).toBeGreaterThanOrEqual(spoken)
     expect(since).toBeLessThanOrEqual(sendBegan)
+  })
+
+  // A wait opened while the words are transcribed is not one they answer: the end says when the recording ended too.
+  it.each(['direct', 'window'] as const)('each voice turn reports one end: sent, spoken as the recording ended (%s)', async (way) => {
+    // A clock of its own: vi.waitFor moves Vitest's faked one at each of its tries.
+    let clock = Date.now()
+    const date = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+    onTestFinished(() => { date.mockRestore() })
+    const takes = (ms: number) => { clock += ms }
+    const { port, voiceEnded, answered } = await talk({
+      transcribe: async () => { takes(2_000); return 'fix the login screen' },
+      ...(way === 'direct' ? { sendTurn: vi.fn(async () => { takes(1_000) }) }
+        : { routeInWindow: async () => { takes(1_000); return { t: 'sent' as const, agentId: 'a2' } } }),
+    })
+    port.say({ t: 'voice.begin', uploadId: 'u1', ...(way === 'direct' ? { agentId: 'a2' } : {}) })
+    for (const frame of heardClip()) port.pcm(frame)
+    takes(3_000)
+    const spoken = clock
+    port.say({ t: 'voice.end' }); await answered()
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: spoken + 2_000, spoken }]])
   })
 
   // The window delivers what it picks: an abort while it picks does not take the words back.
@@ -284,7 +304,7 @@ describe('each voice turn reports one end', () => {
     port.say({ t: 'voice.abort', uploadId: 'u1' })
     picked({ t: 'sent', agentId: 'a2' })
     await vi.waitFor(() => expect(voiceEnded).toHaveBeenCalled())
-    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number) }]])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a2', since: expect.any(Number), spoken: expect.any(Number) }]])
   })
 
   it('each voice turn reports one end: cancelled in the window', async () => {
@@ -327,7 +347,7 @@ describe('each voice turn reports one end', () => {
     port.say({ t: 'voice.begin', uploadId: 'new', agentId: 'a2' })
     for (const frame of heardClip()) port.pcm(frame)
     port.say({ t: 'voice.end' }); await answered()
-    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'a1' }], [{ outcome: 'sent', agentId: 'a2', since: expect.any(Number) }]])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'a1' }], [{ outcome: 'sent', agentId: 'a2', since: expect.any(Number), spoken: expect.any(Number) }]])
   })
 
   it('each voice turn reports one end: cancelled, the port closed while recording', async () => {
@@ -369,7 +389,7 @@ describe('each voice turn reports one end', () => {
     const replaced = await talk({ capsOf })
     replaced.port.say({ t: 'voice.begin', uploadId: 'old', agentId: 'a1' })
     replaced.speak({ agentId: 'a2' }); await replaced.answered()
-    expect(replaced.voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'a1' }], [{ outcome: 'sent', agentId: 'a2', since: expect.any(Number) }]])
+    expect(replaced.voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'a1' }], [{ outcome: 'sent', agentId: 'a2', since: expect.any(Number), spoken: expect.any(Number) }]])
   })
 
   it('each voice turn reports one end: other, a form field\'s recording aborted', async () => {

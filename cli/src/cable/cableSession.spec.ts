@@ -3614,6 +3614,60 @@ describe('task voice draft over the cable', () => {
       expect(host.sendTurn).not.toHaveBeenCalled()
     } finally {await session.stop()}
   })
+  it('a sent draft tells the counts when its send began, once', async () => {
+    stillClock()
+    const voiceEnded = vi.fn()
+    let began = 0
+    const sendTurn = vi.fn(async () => {
+      began = Date.now()
+      vi.setSystemTime(began + 500)
+      return { ok: true as const }
+    })
+    const host = makeHost({ sendTurn, voiceEnded }), { session, port } = await connect(host)
+    try {
+      const p = await recorded(port, { agentId: 'a2' })
+      await command(port, p, 'send')
+      await command(port, p, 'send')
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'a2', since: began }]])
+    } finally { await session.stop() }
+  })
+  it('a draft whose send returns nothing is told too', async () => {
+    const voiceEnded = vi.fn()
+    const host = makeHost({ sendTurn: vi.fn(async () => undefined), voiceEnded }), { session, port } = await connect(host)
+    try {
+      const p = await recorded(port, { agentId: 'a2' })
+      expect((await command(port, p, 'send')).sent).toBe(true)
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'a2', since: expect.any(Number) }]])
+    } finally { await session.stop() }
+  })
+  it.each<[string, string, CableHost['sendTurn']]>([
+    ['refused', 'send', async () => ({ ok: false, message: 'Busy' })],
+    ['thrown', 'send', async () => { throw new Error('gone') }],
+    ['discarded', 'discard', async () => ({ ok: true })],
+    ['still unsent', 'state', async () => ({ ok: true })],
+  ])('a draft %s tells the counts of no send', async (_, op, sendTurn) => {
+    const voiceEnded = vi.fn()
+    const host = makeHost({ sendTurn, voiceEnded }), { session, port } = await connect(host)
+    try {
+      const p = await recorded(port, { agentId: 'a2' })
+      await command(port, p, op)
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }]])
+    } finally { await session.stop() }
+  })
+  it('a count that throws as a draft is sent changes nothing the dial is told', async () => {
+    const selectPassage = vi.fn<NonNullable<CableHost['selectPassage']>>(async () => ({ ok: true, selectionId: 'sel', revision: 2, text: 'source', excerpt: 'source', rows: 1, extending: true }))
+    const voiceEnded = vi.fn(() => { throw new Error('count failed') })
+    const host = makeHost({ selectPassage, voiceEnded }), { session, port } = await connect(host)
+    try {
+      port.say({ t: 'carry.prepare', carryId: 'quote', requestId: 'prepare', agentId: 'a1', selectionId: 'sel', revision: 2 })
+      await vi.waitFor(() => expect(port.types()).toContain('carry.state'))
+      const p = await recorded(port, { agentId: 'a2', carryId: 'quote' })
+      expect(await command(port, p, 'send')).toMatchObject({ sent: true, carryId: 'quote' })
+      // The recording's end and the draft's.
+      expect(voiceEnded).toHaveBeenCalledTimes(2)
+      expect((await recorded(port, { agentId: 'a2', carryId: 'quote' })).t).toBe('voice.error')
+    } finally { await session.stop() }
+  })
 
 })
 

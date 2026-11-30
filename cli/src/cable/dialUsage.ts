@@ -197,8 +197,13 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   }
 
   interface ShownNotice { at: number; present: boolean }
-  interface Voice { agentId: string; host?: DialUsageHost; working: boolean; stop: () => void }
+  // spoken: when the person finished speaking, for a draft when they pressed Send: they knew of no wait opened after it.
+  interface Words { agentId: string; since: number; spoken: number }
+  interface SentWords extends Words { working: boolean; stop: () => void }
+  interface Voice extends SentWords { host?: DialUsageHost }
   const voices: Voice[] = [] // sent and waiting for their turn, oldest first
+  // The drafts sent and waiting for their turn, oldest first: beside the voices, so that none takes a voice's turn.
+  const drafts: SentWords[] = []
   let lastSent: { agentId: string; host?: DialUsageHost; at: number } | undefined
   const delivered = new Map<string, { host?: DialUsageHost; at: number }>() // agent → its delivered turn's start
   // agent → when its last turn started with no voice waiting, oldest first. A send can return only after its words
@@ -235,9 +240,10 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     add(`dial_voice_${o}`)
     if (host) add(`dial_voice_host_${host}_${o}`)
   }
-  const deliver = (agentId: string, host: DialUsageHost | undefined, at: number) => {
+  const deliver = (words: Words, host: DialUsageHost | undefined, at: number) => {
+    reached(words, false)
     outcome('delivered', host)
-    delivered.set(agentId, { host, at })
+    delivered.set(words.agentId, { host, at })
     if (delivered.size > DELIVERED_TURNS_MAX) delivered.delete(delivered.keys().next().value as string)
   }
   const failed = (code: DialVoiceFailure, host: DialUsageHost | undefined) => {
@@ -250,14 +256,53 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   const noTurn = (voice: Voice) => {
     voices.splice(voices.indexOf(voice), 1)
     voice.stop()
-    if (voice.working) outcome('queued', voice.host)
-    else failed('no_turn', voice.host)
+    if (voice.working) {
+      reached(voice, true)
+      outcome('queued', voice.host)
+    } else failed('no_turn', voice.host)
+  }
+  const draftEnded = (draft: SentWords) => {
+    drafts.splice(drafts.indexOf(draft), 1)
+    draft.stop()
+    if (draft.working) reached(draft, true)
+  }
+  // Within 10 s of the end too: the window's send begins before a person picks the agent, up to a minute before it
+  // delivers, and a turn begun meanwhile is another input's.
+  const startedMeanwhile = (agentId: string, since: number) => {
+    const started = unwaited.get(agentId)
+    return started !== undefined && started.at >= since && now() - started.at < DELIVERED_MS ? started : undefined
+  }
+  const draftSent = (agentId: string, since: number) => {
+    const words: Words = { agentId, since, spoken: since }
+    // Read, never spent: a voice still on its way may own that start.
+    if (startedMeanwhile(agentId, since)) return reached(words, false)
+    if (drafts.length >= VOICES_WAITING_MAX) draftEnded(drafts[0])
+    const draft: SentWords = { ...words, working: deps.working(agentId), stop: () => {} }
+    draft.stop = after(DELIVERED_MS, () => draftEnded(draft))
+    drafts.push(draft)
   }
 
-  // away: read at the ring, as the person saw it then.
-  interface Wait { agentId: string; at: number; onDial: boolean; away: boolean }
+  // away: read at the ring, as the person saw it then. notice: read as it opens, as its card's end can forget the notice
+  // before queued words are told.
+  interface Wait { agentId: string; at: number; onDial: boolean; away: boolean; notice: boolean }
   const waits = new Map<string, Wait>() // oldest first
   let waitDropped = false
+  // The waits answered, not yet the dial's, oldest first. No map: a key can come again while its earlier wait is held.
+  interface HeldWait { wait: Wait; endedAt: number; bucket: typeof DIAL_WAIT_BUCKETS[number]; stop: () => void }
+  const heldWaits = new Set<HeldWait>()
+  const release = (held: HeldWait, where: 'dial' | 'elsewhere') => {
+    heldWaits.delete(held)
+    held.stop()
+    add(`dial_wait_${where}_${held.bucket}`)
+  }
+  // Words from the dial reached the agent: they answer the waits it had as the person finished speaking and still had as
+  // their send began. Queued words answer its notices alone: held behind a turn, or steered into it, they answer no
+  // prompt or question it waits on.
+  const reached = ({ agentId, since, spoken }: Words, queued: boolean) => {
+    const answers = (wait: Wait) => wait.agentId === agentId && wait.at <= spoken && (wait.notice || !queued)
+    for (const wait of waits.values()) if (answers(wait)) wait.onDial = true
+    for (const held of heldWaits) if (answers(held.wait) && held.endedAt >= since) release(held, 'dial')
+  }
 
   return {
     attached(on) {
@@ -314,6 +359,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     voiceEnded(end) {
       used()
       if (end.outcome === 'other') return
+      if (end.outcome === 'draft_sent') return draftSent(end.agentId, end.since)
       const host = hostOf(end.agentId)
       add('dial_voice_installation_days')
       if (host) add(`dial_voice_host_${host}_installation_days`)
@@ -330,17 +376,16 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
           if (lastSent.host) add(`dial_voice_host_${lastSent.host}_redirected_30s`)
         }
         lastSent = { agentId: end.agentId, host, at }
-        const started = unwaited.get(end.agentId)
-        // Within 10 s of the end too: the window's send begins before a person picks the agent, up to a minute before
-        // it delivers, and a turn begun meanwhile is another input's.
-        if (started !== undefined && started.at >= end.since && at - started.at < DELIVERED_MS) {
+        const started = startedMeanwhile(end.agentId, end.since)
+        if (started) {
           unwaited.delete(end.agentId)
           prompted(started.announced, started.at)
-          return deliver(end.agentId, host, started.at)
+          return deliver(end, host, started.at)
         }
         if (voices.length >= VOICES_WAITING_MAX) noTurn(voices[0])
+        const { agentId, since, spoken } = end
         // Read at the send: by the 10 s end the turn the words waited behind may be over.
-        const voice: Voice = { agentId: end.agentId, host, working: deps.working(end.agentId), stop: () => {} }
+        const voice: Voice = { agentId, since, spoken, host, working: deps.working(agentId), stop: () => {} }
         voice.stop = after(DELIVERED_MS, () => noTurn(voice))
         voices.push(voice)
       }
@@ -365,6 +410,12 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       ending.delete(agentId)
       const announcedAt = announced.get(agentId)
       announced.delete(agentId)
+      const draft = drafts.find(d => d.agentId === agentId)
+      if (draft) {
+        drafts.splice(drafts.indexOf(draft), 1)
+        draft.stop()
+        reached(draft, false)
+      }
       const voice = voices.find(v => v.agentId === agentId)
       if (!voice) {
         if (byPerson) prompted(announcedAt, now())
@@ -377,7 +428,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       voice.stop()
       prompted(announcedAt, now())
       // Set after the delete above, so the map stays oldest first.
-      deliver(agentId, voice.host, now())
+      deliver(voice, voice.host, now())
     },
 
     turnEnded(agentId) {
@@ -430,7 +481,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         if (!waitDropped) deps.log(`[device] usage · wait dropped · over ${WAITS_MAX} open`)
         waitDropped = true
       }
-      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId) })
+      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice: notices.has(key) })
     },
 
     answeredOnDial(key) {
@@ -447,9 +498,17 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       if (!wait) return
       waits.delete(key)
       if (end === 'gone') return add('dial_wait_none')
-      const elapsed = now() - wait.at
+      const endedAt = now()
+      const elapsed = endedAt - wait.at
       const b = bucket(elapsed, WAIT_EDGES, DIAL_WAIT_BUCKETS)
-      add(wait.onDial ? `dial_wait_dial_${b}` : `dial_wait_elsewhere_${b}`)
+      if (wait.onDial) add(`dial_wait_dial_${b}`)
+      else {
+        // Held for the dial's words: a wait ends before its turn's start is counted, or before the send returns.
+        if (heldWaits.size >= WAITS_MAX) release(heldWaits.values().next().value as HeldWait, 'elsewhere')
+        const held: HeldWait = { wait, endedAt, bucket: b, stop: () => {} }
+        held.stop = after(DELIVERED_MS, () => release(held, 'elsewhere'))
+        heldWaits.add(held)
+      }
       if (elapsed >= VALUE_MS) return
       const answered = (ring: 'ring' | 'ring_away') => {
         if (elapsed < VALUE_SHORT_MS) valued(`${ring}_answered_2m`)
@@ -509,7 +568,9 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       stopMidnight = undefined
       measure?.stopHour?.()
       measure = undefined
-      for (const voice of voices.splice(0)) voice.stop()
+      for (const words of [...voices.splice(0), ...drafts.splice(0)]) words.stop()
+      // Their end was seen: each counts, with no more words to come.
+      for (const held of heldWaits) release(held, 'elsewhere')
       attaches = 0
       lastSent = undefined
       delivered.clear()

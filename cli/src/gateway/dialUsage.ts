@@ -200,12 +200,15 @@ export function mergeDial(record: DialRecord, file: DialFileRead, at: { closeBef
       if (first(valueDays, 28)) add('dial_value_28d_installations', day)
       valueDays.push(day)
     }
+    // Its use can be on the day before, as a wait can end past midnight, or unseen, as an unplug before a send returns:
+    // an answer on the dial alone makes the day a used one for its waits.
+    const waitsUsed = used || DIAL_WAIT_BUCKETS.some(b => earlier[`dial_wait_dial_${b}`] || counts[`dial_wait_dial_${b}`])
     let waited = false
-    for (const [raw, derived] of used ? USED_DAY_WAITS : UNUSED_DAY_WAITS) {
+    for (const [raw, derived] of waitsUsed ? USED_DAY_WAITS : UNUSED_DAY_WAITS) {
       const value = (earlier[raw] ?? 0) + (counts[raw] ?? 0)
       if (value) { add(derived, day, value); waited = true }
     }
-    if (waited) add(used ? 'dial_wait_used_day_installation_days' : 'dial_wait_unused_day_installation_days', day)
+    if (waited) add(waitsUsed ? 'dial_wait_used_day_installation_days' : 'dial_wait_unused_day_installation_days', day)
   }
   return { record: { series: file.series, sent, earlierWaits, closedThrough, baseline: false, usedDays, usedOutsideDays, valueDays }, adds }
 }
