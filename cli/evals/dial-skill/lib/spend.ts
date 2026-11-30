@@ -1,4 +1,4 @@
-import type { Usage } from './parse.js'
+import { sumUsage, type Usage } from './parse.js'
 
 // One Usage, the stream's: the summary takes it from here, beside the prices.
 export type { Usage }
@@ -65,6 +65,22 @@ export function guardCost(b: Billed): number {
  *  the reserve the guard kept for it, the most a run is taken to cost. */
 export function cutUsd(r: { model?: string | null; usage?: Usage; cut?: boolean }): number {
   return r.cut ? Math.max(0, RUN_RESERVE_USD - guardCost({ model: r.model, usage: r.usage })) : 0
+}
+
+/** What a turn, or the error of one that failed, says it was billed; `cut` as a run's (lib/parse.ts). */
+interface Spent { model?: string | null; usage?: Usage; cut?: boolean }
+
+/** What a failed run is charged by its error: what it says it spent, and what the turn `ended` before it did. Claude had
+ *  started, so an error that says nothing of its spend (a stream that cannot be read, a sweep or a removal that failed) is
+ *  a run cut short, never a free one. */
+export function chargeOf(error: Spent, ended: Spent = {}): Spent {
+  const usages = [ended.usage, error.usage].filter((u) => u !== undefined)
+  const model = error.model ?? ended.model
+  return {
+    ...(model !== undefined ? { model } : {}),
+    ...(usages.length ? { usage: sumUsage(usages) } : {}),
+    ...(ended.cut || error.cut || !error.usage ? { cut: true } : {}),
+  }
 }
 
 /** Keeps a pass under its cap: a case or probe starts only while a reserve for it and for each one in flight fits. */

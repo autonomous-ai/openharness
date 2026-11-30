@@ -138,8 +138,9 @@ export async function probeListing(s: Scenario, condition: Condition, opts: Stag
       exit = await spawnGroup(cfg.claudeBin, probeArgs(cfg, st), st, timeoutMs)
       run = parseClaudeStream(exit.stdout)
     } catch {
-      // Its class only: the message may name the run root or quote the model.
-      return { ...base, failure: 'error' }
+      // Its class only: the message may name the run root or quote the model. What it was billed is not known, so it is
+      // charged as one cut short.
+      return { ...base, cut_usd: cutUsd({ cut: true }), failure: 'error' }
     }
     // A transcript that cannot be read fails the probe below, which keeps what the stream says it was billed.
     let transcript: string | null

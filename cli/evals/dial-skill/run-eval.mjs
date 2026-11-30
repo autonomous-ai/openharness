@@ -63,7 +63,7 @@ import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, probeListing } from './lib/probe.ts';
 import { CONDITIONS, loadScenarios, runId, splitIdOf } from './lib/scenarios.ts';
-import { cutUsd, guardCost, SpendGuard } from './lib/spend.ts';
+import { chargeOf, cutUsd, guardCost, SpendGuard } from './lib/spend.ts';
 import { endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
@@ -392,11 +392,12 @@ async function runCase(input, ctx, timeoutMs) {
   const clean = text => scrub(text, st);
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
+  let run;
   try {
     // A one-turn run ends here, so its session goes before the checks run the agent's code; a two-turn run's stays for
     // turn 2 to resume. Each turn's endSession comes after spawnGroup resolved, its group dead and its run root swept,
     // so nothing writes the session afterwards.
-    let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs }, session)
+    run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs }, session)
       .finally(() => { if (!kind) endSession(st); });
     // Claude Code may update itself mid-pass: a run that started with other skills or another version than its
     // condition's probe may not have been given what the probe saw, so it is counted but never scored as listed.
@@ -431,7 +432,7 @@ async function runCase(input, ctx, timeoutMs) {
       const cfg = { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left };
       const second = await (card ? clarifyTurn(agent, scenario, st, cfg, session.id, card)
         : runFollowUp(agent, scenario, st, cfg, session.id, rungOf(rings)).finally(() => endSession(st)))
-        .catch(e => { throw Object.assign(e, { model: e?.model ?? first.model, usage: addUsage(first.usage, e?.usage), cut: first.cut || e?.cut }); });
+        .catch(e => { throw Object.assign(e, agent === 'claude' ? chargeOf(e, first) : {}); });
       // As turn 1's: Claude Code may update between the turns too.
       if (agent === 'claude' && !matchesProbe(second.init, ctx.probes.get(condition))) second.status = 'unlisted';
       // turn2_model: gradeCase checks the model that served turn 2 as it does turn 1's.
@@ -451,7 +452,9 @@ async function runCase(input, ctx, timeoutMs) {
   } catch (e) {
     // An account limit lasts hours: the workers take no new case and main exits 3.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
-    throw Object.assign(e, { message: clean(String(e?.message ?? e)) });
+    // An error that says nothing of its spend: what the turns that ended spent or, when none did, a run cut short.
+    const spent = agent === 'claude' && e?.usage === undefined ? chargeOf(run ?? {}) : {};
+    throw Object.assign(e, spent, { message: clean(String(e?.message ?? e)) });
   } finally {
     unstage(st);
   }
