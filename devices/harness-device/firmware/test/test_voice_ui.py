@@ -54,7 +54,7 @@ static ht_needs_t needs;
 #define PANE_PITCH 60
 static struct {
     bool quick_open, coasting, ready, connected, loading, nap, voice_open, voice_start_pending, voice_waiting, voice_carry, voice_review, voice_review_preview, voice_draft_append, voice_search, touch_down, touch_cancelled;
-    int pet_pose, view, voice_return, offset, pressed, active, pane_pos;
+    int pet_pose, view, voice_return, offset, pressed, active, pane_pos, hit_count;
     uint32_t error_until;
     uint32_t pet_until, nap_until, voice_retry_until, voice_started, voice_wait_until, voice_generation, voice_question_revision, voice_draft_revision;
     int voice_question_index;

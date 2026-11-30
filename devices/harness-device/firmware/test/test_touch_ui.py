@@ -2622,6 +2622,21 @@ static void needs_under_finger_checks(void) {
         for(uint32_t t=11100;t<11400;t+=30) { needs_tick(t); scene_take(); }
         assert(needs_page_is(side ? "d" : "b") && !queued);
     }
+    // Its page at another place and not drawn there yet, what is on the glass names other rows: a press waits for the redraw.
+    // With the page where it was, the glass is right and a press counts.
+    for(int spot=0;spot<4;spot++) for(int moved=0;moved<2;moved++) {
+        static const int at[4][2]={{233,230},{160,386},{30,233},{436,233}};
+        needs_up("abcd",false); needs_turn_to("b"); if(moved) needs_turn_to("c"); scene_take();
+        needs_rows(moved ? "bcd" : "abc",11000);
+        needs_finger(true,at[spot][0],at[spot][1],11010); needs_finger(false,at[spot][0],at[spot][1],11085);
+        assert(desktop_opens==(!moved && spot==0) && presses==(!moved && spot==1) && !starts);
+        for(uint32_t t=11100;t<11400;t+=30) { needs_tick(t); scene_take(); }
+        if(moved) assert(needs_page_is("c") && !queued);
+        else if(spot>1) assert(needs_page_is(spot==2 ? "a" : "c") && !queued);
+        if(!moved) continue;
+        needs_touch(12000,at[spot][0],at[spot][1]);   // drawn by now
+        assert(desktop_opens==(spot==0) && presses==(spot==1) && (spot || !strcmp(last_queued.text,"c")) && (spot!=1 || !strcmp(press.text,"c")));
+    }
     needs_up("ab",false); dispatch((action_t){.kind=A_NEED,.text="b"}); dispatch((action_t){.kind=A_NEED}); assert(!desktop_opens);
     view(HOME); dispatch((action_t){.kind=A_NEED,.text="a"}); dispatch((action_t){.kind=A_NEED_ASIDE}); assert(!desktop_opens && s.view==HOME);
     reset();
