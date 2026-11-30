@@ -447,7 +447,7 @@ describe("Claude Code's marketplace entry", () => {
       { ...USER_ON, scope: 'project' },
     ]) {
       const claude = fakeClaude({ [MARKETPLACES]: list(entry), [PLUGINS]: list(plugin) })
-      expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, removed: false })
+      expect(await claudeMarketplaceRemove({ run: claude.run, platform: 'darwin' }, folder)).toEqual({ ok: true, removed: false, shared: true })
       expect(claude.writes()).toEqual([])
     }
   })

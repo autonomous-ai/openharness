@@ -16,7 +16,7 @@ import { filesContentHash, pluginContentHash, pluginTrustRecords } from './codex
 import * as pluginFolder from './pluginFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import {
-  carriedCodexHash, codexFound, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexRemove, codexRunIn,
+  carriedCodexHash, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexRemove, codexRunIn,
   codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
@@ -468,6 +468,17 @@ describe('codexUpdate', () => {
     expect(await codexUpdate(deps(codex.run, home, folder))).toEqual({ ok: true, outcome: 'absent', trusted: false })
     expect(codex.calls).toEqual(['--version'])
     expect(existsSync(folder)).toBe(false)
+  })
+})
+
+describe('codexHomeState', () => {
+  it('whose the marketplace is, the plugin\'s state, and whether another plugin comes from it, on or off', () => {
+    const folder = marketplaceFolder()
+    const [own, other] = [`[plugins."${PLUGIN}"]\nenabled = true\n`, '[plugins."harness@openharness"]\nenabled = false\n']
+    expect(codexHomeState(codexHome(OWN_GIT + own), folder)).toEqual({ marketplace: 'own', plugin: 'on', shared: false })
+    expect(codexHomeState(codexHome(OWN_GIT + other), folder)).toEqual({ marketplace: 'own', plugin: 'absent', shared: true })
+    expect(codexHomeState(codexHome('[plugins."harness@my-openharness"]\n'), folder)).toEqual({ marketplace: 'none', plugin: 'absent', shared: false })
+    expect(codexHomeState(codexHome('not = = toml\n'), folder)).toBe('unknown')
   })
 })
 

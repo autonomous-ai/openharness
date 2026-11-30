@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
-import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, claudeMarketplaceNamed, claudePluginState, installedSkills, ownDirectory, ownWindowsPath, readClaudePlugin, refreshSkill, removeSkill, removeWrittenSkill, skillsFolderOf, writeSkill } from './dialSkill.js'
+import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, claudePluginState, installedSkills, ownDirectory, ownWindowsPath, readClaudeMarketplace, readClaudePlugin, refreshSkill, removeSkill, removeWrittenSkill, skillsFolderOf, writeSkill } from './dialSkill.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, writeRemoved, writeSetup } from './dialSkillFiles.js'
 
 const MARKER = '# Written by Harness. Remove it with harness device claude disable or harness device codex disable.'
@@ -658,29 +658,44 @@ When the task stops on a step only the person can take, ring their dial before y
     expect(readClaudePlugin(at('bad.json', '{"enabledPlugins":{"harness-device@openharness":fa'))).toBe('unknown')
   })
 
-  it('claudeMarketplaceNamed: only the user settings\' own openharness entry', () => {
+  it('readClaudeMarketplace: the folder the user settings\' own openharness entry names', () => {
     const dir = folder()
     const path = join(dir, 'settings.json')
-    const named = (text: string | Buffer) => {
+    const read = (text: string | Buffer) => {
       writeFileSync(path, text)
-      return claudeMarketplaceNamed(path)
+      return readClaudeMarketplace(path).folder
     }
-    const entry = JSON.stringify({ extraKnownMarketplaces: { openharness: { source: { source: 'directory', path: '/x' } } } })
-    expect(named(entry)).toBe(true)
+    const named = (source: unknown) => JSON.stringify({ extraKnownMarketplaces: { openharness: { source } } })
+    const entry = named({ source: 'directory', path: '/x' })
+    expect(read(entry)).toBe('/x')
     for (const text of ['{}', '[]', 'null', 'not json', Buffer.concat([Buffer.from(entry), Buffer.from([0xff])]),
-      '{"extraKnownMarketplaces":null}', '{"extraKnownMarketplaces":"openharness"}',
-      '{"extraKnownMarketplaces":{"other":{}}}', '{"enabledPlugins":{"openharness":true}}']) {
-      expect(named(text), text.toString()).toBe(false)
+      '{"extraKnownMarketplaces":null}', '{"extraKnownMarketplaces":"openharness"}', '{"extraKnownMarketplaces":{"openharness":null}}',
+      '{"extraKnownMarketplaces":{"other":{"source":{"source":"directory","path":"/x"}}}}', '{"enabledPlugins":{"openharness":true}}',
+      named(undefined), named('/x'), named({ source: 'github', repo: 'autonomous-ai/openharness' }), named({ source: 'file', path: '/x' }),
+      named({ source: 'directory', path: 1 })]) {
+      expect(read(text), text.toString()).toBe(null)
     }
     // A file at the bound is read; one a byte past it is not.
-    expect(named(entry.padEnd(1024 * 1024))).toBe(true)
-    expect(named(entry.padEnd(1024 * 1024 + 1))).toBe(false)
-    expect(claudeMarketplaceNamed(join(dir, 'none.json'))).toBe(false)
+    expect(read(entry.padEnd(1024 * 1024))).toBe('/x')
+    expect(read(entry.padEnd(1024 * 1024 + 1))).toBe(null)
+    expect(readClaudeMarketplace(join(dir, 'none.json'))).toEqual({ folder: null, shared: false })
     execFileSync('mkfifo', [join(dir, 'fifo.json')])
     const opened: unknown[] = []
     before.set('openSync', (at) => opened.push(at))
-    expect(claudeMarketplaceNamed(join(dir, 'fifo.json'))).toBe(false)
+    expect(readClaudeMarketplace(join(dir, 'fifo.json'))).toEqual({ folder: null, shared: false })
     expect(opened).toEqual([])
+  })
+
+  it('readClaudeMarketplace: shared while another plugin of it has an entry, whatever its value', () => {
+    const path = join(folder(), 'settings.json')
+    const shared = (enabledPlugins: unknown) => {
+      writeFileSync(path, JSON.stringify({ enabledPlugins }))
+      return readClaudeMarketplace(path).shared
+    }
+    for (const value of [true, false, null, 'x', ['1.0.0']]) expect(shared({ 'harness-device@openharness': true, 'harness@openharness': value }), String(value)).toBe(true)
+    for (const none of [undefined, null, 'x', {}, { 'harness-device@openharness': false }, { 'harness@my-openharness': true, openharness: true, 'harness@other': true }]) {
+      expect(shared(none), JSON.stringify(none)).toBe(false)
+    }
   })
 
   it('it loads only node modules', () => {

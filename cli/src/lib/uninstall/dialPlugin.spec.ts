@@ -222,6 +222,7 @@ type Rig = ReturnType<typeof rig>
 const NOTHING: DialPluginRemoval = { done: [], notes: [], problems: [] }
 const CLAUDE_OUT = 'removed the Harness Device plugin from Claude Code'
 const CLAUDE_MARKETPLACE_OUT = "removed Harness's plugin marketplace from Claude Code"
+const CLAUDE_MARKETPLACE_KEPT = "kept Harness's plugin marketplace in Claude Code: another plugin comes from it, but its folder goes with Harness"
 const CODEX_OUT = 'removed the Harness Device plugin from Codex'
 const CODEX_TRUST_OUT = "removed Codex's trust records of it from ~/.codex/config.toml"
 const CODEX_MARKETPLACE_OUT = "removed Harness's plugin marketplace from Codex"
@@ -248,14 +249,55 @@ describe('Claude Code', () => {
     expect(await r.run()).toEqual({ ...NOTHING, done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT] })
   })
 
-  it('absent: neither engine is looked for nor run, whatever the records hold and whatever marketplace is there', async () => {
+  it.each([false, true])('absent: neither engine is looked for nor run, whatever the records hold, but for Harness\'s own marketplace (keepData %s)', async (keepData) => {
     const r = rig()
-    r.setup({ plugin: VERSION, codexPlugin: { [r.codexHome]: VERSION } })
-    expect(await r.run()).toEqual(NOTHING)
-    r.change(r.claudeHome, (now) => { now.extraKnownMarketplaces.openharness = { source: { source: 'directory', path: r.folder } } })
-    r.codex(r.codexHome, r.harnessToml() + TRUST)
-    expect(await r.run()).toEqual(NOTHING)
+    const orca = r.orca('orca', false)
+    r.setup({ plugin: VERSION, pluginHomes: [orca], codexPlugin: { [r.codexHome]: VERSION } })
+    expect(await r.run(keepData)).toEqual(NOTHING)
+    for (const source of [GITHUB, { source: 'directory', path: tmpdir() }]) {
+      r.change(r.claudeHome, (now) => { now.extraKnownMarketplaces.openharness = { source } })
+      r.codex(r.codexHome, OWN_GIT + TRUST)
+      expect(await r.run(keepData)).toEqual(NOTHING)
+    }
+    // Never in a home that shares the default's plugins.
+    r.change(orca, (now) => { now.extraKnownMarketplaces.openharness = { source: { source: 'directory', path: r.folder } } })
+    expect(await r.run(keepData)).toEqual(NOTHING)
     expect([r.calls, r.looked]).toEqual([[], []])
+  })
+
+  // `harness device claude disable` uninstalls the plugin and keeps the marketplace.
+  it.each([false, true])('absent, the settings naming Harness\'s folder: the marketplace goes, and a second run starts nothing (keepData %s)', async (keepData) => {
+    const r = rig()
+    const [work, linked] = [r.at('work'), r.at('linked-folder')]
+    mkdirSync(work)
+    symlinkSync(r.folder, linked, 'junction')
+    for (const [home, path] of [[r.claudeHome, r.folder], [work, linked]]) {
+      r.change(home, (now) => { now.extraKnownMarketplaces = { other: { source: GITHUB }, openharness: { source: { source: 'directory', path } } } })
+    }
+    r.setup({ pluginHomes: [work] })
+    writeRemoved(r.dataDir, 'claude', true)
+    expect(await r.run(keepData)).toEqual({ ...NOTHING, done: [CLAUDE_MARKETPLACE_OUT, `${CLAUDE_MARKETPLACE_OUT} in ~/work`] })
+    expect(r.changes()).toEqual([`claude ~/.claude: ${MARKETPLACE_REMOVE}`, `claude ~/work: ${MARKETPLACE_REMOVE}`])
+    for (const home of [r.claudeHome, work]) expect(r.settings(home).extraKnownMarketplaces).toEqual({ other: { source: GITHUB } })
+    r.calls.length = r.looked.length = 0
+    expect(await r.run(keepData)).toEqual(NOTHING)
+    expect([r.calls, r.looked]).toEqual([[], []])
+  })
+
+  it('absent, its marketplace not taken out: nothing to say with no claude, a problem with one that fails or once the time is up', async () => {
+    const r = rig()
+    r.change(r.claudeHome, (now) => { now.extraKnownMarketplaces.openharness = { source: { source: 'directory', path: r.folder } } })
+    r.missing.add('claude')
+    expect(await r.run()).toEqual(NOTHING)
+    r.missing.clear()
+    const left = (reason: string) => `Harness could not take its plugin marketplace out of Claude Code (${reason}): run \`claude plugin marketplace remove openharness\``
+    r.answers.set(`claude ~/.claude: ${MARKETPLACE_REMOVE}`, { code: 1 })
+    expect(await r.run()).toEqual({ ...NOTHING, problems: [left('exit 1')] })
+    const calls = r.calls.length
+    let asked = 0
+    r.deps.now = () => asked++ === 0 ? 0 : DIAL_PLUGIN_STEP_MS
+    expect(await r.run()).toEqual({ ...NOTHING, problems: [left('timeout')] })
+    expect(r.calls).toHaveLength(calls)
   })
 
   // Harness added the GitHub marketplace itself before it carried its own (638248490b).
@@ -417,13 +459,13 @@ describe('Claude Code', () => {
     expect(await r.run()).toEqual({ ...NOTHING, problems: [claudeLeft('not listed')] })
   })
 
-  it('an entry off with nothing installed under it is nothing taken out', async () => {
+  it('an entry off with nothing installed under it is no plugin taken out: its marketplace goes', async () => {
     const r = rig()
     r.claude(r.claudeHome, { on: false })
     r.setup({ plugin: VERSION })
     r.answers.set(`claude ~/.claude: ${LIST}`, { code: 0, stdout: '[]' })
-    expect(await r.run()).toEqual(NOTHING)
-    expect(r.changes()).toEqual([])
+    expect(await r.run()).toEqual({ ...NOTHING, done: [CLAUDE_MARKETPLACE_OUT] })
+    expect(r.changes()).toEqual([`claude ~/.claude: ${MARKETPLACE_REMOVE}`])
   })
 
   it('settings that name no marketplace: none is looked for', async () => {
@@ -434,12 +476,37 @@ describe('Claude Code', () => {
     expect(r.calls).toEqual([`claude ~/.claude: ${LIST}`, `claude ~/.claude: ${UNINSTALL}`])
   })
 
-  it('the marketplace stays while another plugin of it is installed', async () => {
+  // A removal takes every plugin of it: one the settings name, which Claude Code can install at its next start, too.
+  it.each<[string, { listed: boolean; entry?: unknown }]>([
+    ['installed and on', { listed: true, entry: true }],
+    ['in the settings alone, on', { listed: false, entry: true }],
+    ['in the settings alone, off', { listed: false, entry: false }],
+    ['in the settings alone, with another value', { listed: false, entry: ['1.0.0'] }],
+    ['listed alone', { listed: true }],
+  ])('the marketplace stays while another plugin of it is %s, and that its folder goes is said', async (_, { listed, entry }) => {
+    const r = rig()
+    r.claude(r.claudeHome, { others: listed ? ['harness@openharness'] : [] })
+    r.change(r.claudeHome, ({ enabledPlugins }) => {
+      if (entry === undefined) delete enabledPlugins['harness@openharness']
+      else enabledPlugins['harness@openharness'] = entry as boolean
+    })
+    r.setup({ plugin: VERSION })
+    expect(await r.run()).toEqual({ ...NOTHING, done: [CLAUDE_OUT], notes: [CLAUDE_MARKETPLACE_KEPT] })
+    expect(r.settings(r.claudeHome).extraKnownMarketplaces).toHaveProperty('openharness')
+    // The same with the plugin gone already.
+    expect(await r.run()).toEqual({ ...NOTHING, notes: [CLAUDE_MARKETPLACE_KEPT] })
+    expect(r.changes()).toEqual([`claude ~/.claude: ${UNINSTALL}`])
+  })
+
+  it('the marketplace kept with keepData keeps its folder, so nothing is said of it', async () => {
     const r = rig()
     r.claude(r.claudeHome, { others: ['harness@openharness'] })
+    const text = table(PLUGIN) + table('harness@openharness') + r.harnessToml()
+    r.codex(r.codexHome, text)
     r.setup({ plugin: VERSION })
-    expect(await r.run()).toEqual({ ...NOTHING, done: [CLAUDE_OUT] })
+    expect(await r.run(true)).toEqual({ ...NOTHING, done: [CLAUDE_OUT, CODEX_OUT] })
     expect(r.settings(r.claudeHome).extraKnownMarketplaces).toHaveProperty('openharness')
+    expect(r.config(r.codexHome)).toBe(text.replace(table(PLUGIN), ''))
   })
 
   it('a marketplace that would not go is a problem with its own command', async () => {
@@ -564,11 +631,35 @@ describe('Codex', () => {
     r.codex(r.codexHome, table(PLUGIN) + r.harnessToml())
     r.setup({ codexPlugin: { [kept]: VERSION } })
     r.answers.set(`codex ~/.codex: ${MARKETPLACE_REMOVE}`, { code: 1 })
-    expect(await r.run()).toEqual({
-      ...NOTHING, done: [CODEX_OUT, `${CODEX_OUT} in ~/kept`],
-      problems: ['Harness could not take its plugin marketplace out of Codex (exit 1): run `codex plugin marketplace remove openharness`'],
-    })
+    const problems = ['Harness could not take its plugin marketplace out of Codex (exit 1): run `codex plugin marketplace remove openharness`']
+    const notes = ["kept Harness's plugin marketplace in Codex in ~/kept: another plugin comes from it, but its folder goes with Harness"]
+    expect(await r.run()).toEqual({ done: [CODEX_OUT, `${CODEX_OUT} in ~/kept`], notes, problems })
     expect(r.config(kept)).toBe(table('harness@openharness') + r.harnessToml())
+    // Tried again with the plugin gone already, and no codex is run for the kept one.
+    r.calls.length = 0
+    expect(await r.run()).toEqual({ done: [], notes, problems })
+    expect(r.calls.filter((call) => call.startsWith('codex ~/kept'))).toEqual([])
+  })
+
+  // `harness device codex disable` removes the plugin and keeps the marketplace.
+  it.each([false, true])('absent, config.toml naming Harness\'s folder: the marketplace goes, and a second run starts nothing (keepData %s)', async (keepData) => {
+    const r = rig()
+    const other = r.codex(r.at('other'), `model = "gpt-5"\n${r.harnessToml()}`)
+    r.codex(r.codexHome, r.harnessToml() + TRUST)
+    r.setup({ homes: { claude: [], codex: [join(other, 'skills')] } })
+    expect(await r.run(keepData)).toEqual({ ...NOTHING, done: [CODEX_MARKETPLACE_OUT, `${CODEX_MARKETPLACE_OUT} in ~/other`] })
+    expect(r.changes()).toEqual([`codex ~/.codex: ${MARKETPLACE_REMOVE}`, `codex ~/other: ${MARKETPLACE_REMOVE}`])
+    expect([r.config(r.codexHome), r.config(other)]).toEqual([TRUST, 'model = "gpt-5"\n'])
+    r.calls.length = r.looked.length = 0
+    expect(await r.run(keepData)).toEqual(NOTHING)
+    expect([r.calls, r.looked]).toEqual([[], []])
+  })
+
+  it('absent with no codex: nothing to say', async () => {
+    const r = rig()
+    r.codex(r.codexHome, r.harnessToml())
+    r.missing.add('codex')
+    expect(await r.run()).toEqual(NOTHING)
   })
 })
 
