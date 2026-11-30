@@ -1261,6 +1261,11 @@ static void needs_face_checks(const char *dir) {
     assert(!strcmp(question_prompt("a"),"The pane's question?"));
     ui_notif_replace(NULL,0); COPY(two[0].text," "); ui_needs_replace(two,1,1);
     assert(!strcmp(question_prompt("a"),"Needs your answer"));
+    // An older card that proceeds is not what the agent waits with; alone, its words are there.
+    two[0]=need("0000000a","a","Proceeding: renaming it.",false); two[0].act=0; two[1]=need("0000000b","a","The second?",false);
+    ui_needs_replace(two,2,2); scene_take(); assert(is_question("a") && !strcmp(question_prompt("a"),"The second?"));
+    assert(drawn_anywhere("The second?") && !drawn_anywhere("renaming"));
+    ui_needs_replace(two,1,1); assert(is_question("a") && !strcmp(question_prompt("a"),"Proceeding: renaming it."));
 
     // The mood, of any agent's row, for as long as it is there; and no turn's end is celebrated over one.
     reset(); fake_ms=50000; assert(character_mood()==HT_CHARACTER_IDLE);

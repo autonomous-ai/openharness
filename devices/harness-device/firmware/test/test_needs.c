@@ -637,6 +637,16 @@ static void agents(void)
     assert(ht_needs_agents(&n) == 2);                                                 // set aside, it still asks
     ht_needs_replace(&n, rows + 2, 2, 2, 21000);
     assert(ht_needs_agents(&n) == 1 && !ht_needs_of(&n, "y") && ht_needs_of(&n, "x") == &n.row[0]);
+    // Its oldest that waits on the person, where an older one proceeds; with those alone the oldest of them. It counts once.
+    for (int i = 0; i < 3; i++) rows[i].act = 0;
+    ht_needs_replace(&n, rows, 4, 4, 22000);
+    assert(ht_needs_of(&n, "x") == &n.row[3] && ht_needs_of(&n, "y") == &n.row[1] && ht_needs_agents(&n) == 2);
+    rows[2].kind = HT_NEED_WAIT;
+    ht_needs_replace(&n, rows, 4, 4, 23000);
+    assert(ht_needs_of(&n, "x") == &n.row[2] && ht_needs_agents(&n) == 2);
+    rows[2].kind = HT_NEED_CARD;
+    ht_needs_replace(&n, rows, 3, 3, 24000);
+    assert(ht_needs_of(&n, "x") == &n.row[0] && ht_needs_agents(&n) == 2);
 }
 static void forgotten(void)
 {
