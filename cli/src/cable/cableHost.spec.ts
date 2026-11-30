@@ -13,8 +13,9 @@ import { HostRegistry } from './hosts/registry.js'
 import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
-import type { CableAgent } from './cableSession.js'
+import type { CableAgent, SendOutcome } from './cableSession.js'
 import type { NeedRow } from './needs.js'
+import type { PinAnswer, ReplyPin } from './notices.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -3695,6 +3696,57 @@ describe('the dial reaches the fleet through the core\'s port', () => {
         expect(host.takesVoice('o1')).toBe(false)
         expect(new DaemonCableHost(wiring()).takesVoice('o1')).toBe(false)
       })
+    })
+
+    // A card's Voice: the desk pins the card and sends its words, and no agent's own door hears of either.
+    describe('a voice that answers a card', () => {
+      const PIN: ReplyPin = { id: '0a1b2c3d', agentId: 'o1', engine: 'claude', session: 'claude:s-o1', line: 'Merge it?', at: 5 }
+
+      it('is pinned by the desk, with its agent\'s name, off the ring too', () => {
+        const { host, w, observed, heard } = setup()
+        const pin = vi.fn((_id: string, _agentId: string): PinAnswer => ({ ok: true, pin: PIN }))
+        w.replyPin = pin
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: true, pin: PIN, name: 'scratch' })
+        onTab(host, ['r1'])
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: true, pin: PIN, name: 'scratch' })
+        expect(pin.mock.calls).toEqual([['0a1b2c3d', 'o1'], ['0a1b2c3d', 'o1']])
+        pin.mockClear()
+        expect(JSON.stringify(heard())).not.toContain('o1')
+        expect(observed.send).not.toHaveBeenCalled()
+      })
+
+      it('has no name for an agent no list names', () => {
+        const { host, w, fleet } = setup()
+        vi.mocked(fleet.describe).mockReturnValue(undefined)
+        w.replyPin = () => ({ ok: true, pin: { ...PIN, agentId: 'o7' } })
+        expect(host.replyPin('0a1b2c3d', 'o7')).toEqual({ ok: true, pin: { ...PIN, agentId: 'o7' }, name: '' })
+      })
+
+      it.each<[string, PinAnswer, string]>([
+        ['gone', { ok: false, why: 'gone' }, 'Answered elsewhere.'],
+        ['answered by another press now', { ok: false, why: 'sending' }, 'Still sending.'],
+      ])('is refused for a card %s', (_, answer, message) => {
+        const { host, w } = setup()
+        w.replyPin = () => answer
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: false, message })
+      })
+
+      it('finds no card, and sends nothing, where no desk is wired', async () => {
+        const { host, observed } = setup()
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: false, message: 'Answered elsewhere.' })
+        expect(await host.sendReply(PIN, 'ship it')).toEqual({ ok: false })
+        expect(observed.send).not.toHaveBeenCalled()
+      })
+
+      it.each<SendOutcome>([{ ok: true }, { ok: false, message: 'scratch is busy. Say it when it is done.' }])(
+        'sends by the desk alone, and answers as it does: %j', async (outcome) => {
+          const { host, w, observed, fleet } = setup()
+          w.sendReply = vi.fn(async () => outcome)
+          expect(await host.sendReply(PIN, 'ship it')).toEqual(outcome)
+          expect(w.sendReply).toHaveBeenCalledExactlyOnceWith(PIN, 'ship it')
+          expect(observed.send).not.toHaveBeenCalled()
+          for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
+        })
     })
 
     // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): an answer for an agent outside

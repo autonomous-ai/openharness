@@ -15,10 +15,11 @@ import { heardClip } from './__fixtures__/heardClip.js'
 import { CABLE_MAX_FRAME, CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost } from './cableHost.js'
 import type { MachineFleet } from './machineFleet.js'
-import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type SendOutcome } from './cableSession.js'
+import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type SendOutcome, type WindowRoute } from './cableSession.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
+import type { ReplyPin } from './notices.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
 import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
@@ -3867,6 +3868,732 @@ describe('plain voice that reached an agent', () => {
     expect(spoke).toHaveBeenCalledTimes(2)
     expect(lines.filter(line => line.startsWith('cable: cards not closed'))).toHaveLength(2)
     expect(lines.filter(line => line.includes('canary'))).toEqual([])
+  })
+})
+
+// A press of Voice on a Needs you row names its card, and the desk says whom its words answer.
+describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design.md, "Voice, pressed")', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const WORDS = 'fix the login screen'
+  // Its agent is on no ring here: with a window on its tab, an agent outside Harness is on none.
+  const PIN: ReplyPin = { id: '0a1b2c3d', agentId: 'o9', engine: 'claude', session: 'claude:s-9', line: 'Merge it?', at: 1_700_000_000_000 }
+  const OTHER: ReplyPin = { ...PIN, id: '1b2c3d4e', agentId: 'a2', engine: 'codex', session: 'codex:t-2' }
+  const PRESS = { agentId: 'o9', replyId: '0a1b2c3d' }
+  const NAME = 'Ghostty agent'
+  const NOT_SENT = 'Not sent. Try again.'
+  const READ = { ok: true as const, selectionId: 'sel', revision: 2, text: 'const answer = 42;', excerpt: 'const answer = 42;', rows: 1, extending: false }
+  const row = ({ id, agentId, engine, at }: ReplyPin): NeedRow => ({
+    id, agentId, engine, text: 'Waiting · Merge it?', at, kind: 'card', act: 'v', where: 'Ghostty', newAt: performance.now(), takes: true,
+  })
+  const settled = async () => { for (let i = 0; i < 12; i++) await settle() }
+  const held = <T>() => {
+    let give!: (value: T) => void
+    const value = new Promise<T>((resolve) => { give = resolve })
+    return { value, give }
+  }
+
+  /** The desk: one card's row, a pin for it, and a send that takes the row away, as one that reached does. The session's
+   *  clock stands still, so no tick of its own says a row. */
+  function desk(over: Partial<CableHost> = {}) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_060_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const state = { rows: [row(PIN)] }
+    const lines: string[] = []
+    const told = {
+      replyPin: vi.fn<NonNullable<CableHost['replyPin']>>(() => ({ ok: true, pin: PIN, name: NAME })),
+      sendReply: vi.fn<NonNullable<CableHost['sendReply']>>(async ({ id }) => {
+        state.rows = state.rows.filter((held) => held.id !== id)
+        return { ok: true }
+      }),
+      transcribe: vi.fn(async () => WORDS), voiceEnded: vi.fn(), spoke: vi.fn(), onFault: vi.fn(),
+      appFocus: vi.fn((): { machineId: string; agentId: string } | undefined => ({ machineId: 'mac-local', agentId: 'a2' })),
+    }
+    const host = makeHost({ needRows: () => state.rows, log: (line) => { lines.push(line) }, ...told, ...over })
+    return { host, state, lines, ...told }
+  }
+
+  /** A dial on that host, greeted, and what it was sent and what the greeting asked forgotten. `order`: the kind of each
+   *  frame since, and whatever a test puts between them. */
+  async function dial(host: CableHost, says: Record<string, unknown> = NEEDS) {
+    const c = await connect(host)
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    c.port.sent.length = 0
+    vi.mocked(host.appFocus!).mockClear()
+    const order: string[] = []
+    const write = c.port.write.bind(c.port)
+    c.port.write = async (bytes) => {
+      await write(bytes)
+      order.push(String(c.port.sent.at(-1)?.t))
+    }
+    let uploads = 0
+    const press = (begin: Record<string, unknown> = PRESS) => {
+      const uploadId = `reply-${++uploads}`
+      c.port.say({ t: 'voice.begin', uploadId, ...begin })
+      for (const frame of heardClip()) c.port.pcm(frame)
+      return uploadId
+    }
+    /** A whole recording, and what the dial was told of it. */
+    const said = async (begin: Record<string, unknown> = PRESS, end: Record<string, unknown> = {}) => {
+      const uploadId = press(begin)
+      c.port.say({ t: 'voice.end', uploadId, ...end })
+      await settled()
+      return c.port.sent.filter((m) => m.uploadId === uploadId)
+    }
+    let commands = 0
+    const draft = async (page: Record<string, unknown>, op: string) => {
+      const requestId = `reply-cmd-${++commands}`
+      c.port.say({ t: 'draft.command', draftId: page.id, revision: page.revision, requestId, op })
+      await settled()
+      return c.port.sent.find((m) => m.requestId === requestId)!
+    }
+    /** Each needs frame's rows, by their ids. */
+    const rows = () => c.port.sent.filter((m) => m.t === 'needs').map((m) => (m.items as Array<{ id: string }>).map(({ id }) => id))
+    return { ...c, order, press, said, draft, rows }
+  }
+  /** A machine list under way in the push chain until it is ended: what is queued after it waits. */
+  function heldPush(session: CableSession, host: CableHost) {
+    const list = held<void>()
+    host.listMachines = async () => {
+      await list.value
+      return { machines: [LOCAL_ROW], source: 'backend' }
+    }
+    const pushed = session.syncMachines(true)
+    return { end: async () => { list.give(); await pushed; await settled() } }
+  }
+  const error = (uploadId: string, message: string) => [{ t: 'voice.error', message, uploadId }]
+  const transcript = (uploadId: string, over: Record<string, unknown> = {}) =>
+    [{ t: 'voice.transcript', routeId: '', text: WORDS, agentId: 'o9', agentName: NAME, needsConfirm: false, uploadId, ...over }]
+
+  describe('its words', () => {
+    it.each([['with the window on another agent', { machineId: 'mac-local', agentId: 'a2' }], ['with no window\'s selection', undefined]])(
+      'go with the pin, and to nobody else, %s', async (_, focused) => {
+        const { host, replyPin, sendReply, appFocus, voiceEnded, spoke } = desk({ route: vi.fn(), routeInWindow: vi.fn() })
+        appFocus.mockReturnValue(focused)
+        const { said } = await dial(host)
+        const now = Date.now()
+        expect(await said()).toEqual(transcript('reply-1'))
+        expect(replyPin.mock.calls).toEqual([['0a1b2c3d', 'o9']])
+        expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+        expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now }]])
+        // The send closed its card: spoke would close every card of that agent.
+        for (const other of [spoke, appFocus, host.sendTurn, host.route, host.routeInWindow, host.focus, host.openAgent]) {
+          expect(other).not.toHaveBeenCalled()
+        }
+      })
+
+    it('are told as the pin\'s agent and name, cut as the dial keeps it, for one of the ring too', async () => {
+      const { host, voiceEnded } = desk({ replyPin: () => ({ ok: true, pin: { ...PIN, agentId: 'a1' }, name: `${'Ghostty '.repeat(8)}agent` }) })
+      const { said } = await dial(host)
+      expect(await said()).toEqual(
+        transcript('reply-1', { agentId: 'a1', agentName: 'Ghostty Ghostty Ghostty Ghostty Ghostty' }))
+      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'a1' })]])
+    })
+
+    // A list read over a lane, or one that throws, costs the words nothing: whom they answer is the pin's to say.
+    it('wait for no list', async () => {
+      const { host, sendReply } = desk()
+      const { said } = await dial(host)
+      host.listAgents = async () => { throw new Error('no list') }
+      expect(await said()).toEqual(transcript('reply-1'))
+      expect(sendReply).toHaveBeenCalledTimes(1)
+    })
+
+    it('answer the card pinned at the press, though it went while they were recorded', async () => {
+      const { host, replyPin, sendReply, state } = desk()
+      const { port, press } = await dial(host)
+      const uploadId = press()
+      await settled()
+      expect(replyPin).toHaveBeenCalledTimes(1)
+      replyPin.mockReturnValue({ ok: false, message: 'Answered elsewhere.' })
+      state.rows = []
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
+      expect(replyPin).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([['empty', ''], ['blank', ' \n ']])('that are %s are not sent', async (_, words) => {
+      const { host, sendReply, spoke, voiceEnded, transcribe } = desk()
+      transcribe.mockResolvedValue(words)
+      const { said, rows } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', "Didn't catch that"))
+      for (const call of [sendReply, spoke, host.sendTurn]) expect(call).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_words', agentId: 'o9' }]])
+      expect(rows()).toEqual([])
+    })
+
+    it('that were not transcribed are not sent', async () => {
+      const { host, sendReply, voiceEnded, transcribe } = desk()
+      transcribe.mockRejectedValue(new Error('Voice is not available now.'))
+      const { said } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', 'Voice is not available now.'))
+      expect(sendReply).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'transcribe_failed', agentId: 'o9' }]])
+    })
+
+    // An agent no route reaches is refused before anything is recorded, as a plain voice's is, and the card stays.
+    it.each<[string, Partial<CableHost>, string]>([
+      ['whose app refuses them', { voiceRefusal: (id) => (id === 'o9' ? 'Restart Claude Code for voice.' : undefined) }, 'Restart Claude Code for voice.'],
+      ['that takes none', { capsOf: () => 's', hostOf: () => 'ghostty' }, 'This agent is in Ghostty. Type your reply in Ghostty.'],
+    ])('for an agent %s are not recorded', async (_, over, message) => {
+      const { host, sendReply, transcribe } = desk(over)
+      const { said } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', message))
+      for (const call of [transcribe, sendReply]) expect(call).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('refused at Done, with nothing uploaded', () => {
+    const FORM = { formId: 'form-one', formRevision: 2 }
+    const SEARCH = { searchId: 'sel', searchRevision: 2 }
+    const DRAFT = { draftId: 'draft-one', draftRevision: 1, draftOp: 'append' }
+    const QUESTION = { questionToken: 'token', questionIndex: 0 }
+    it.each<[string, Record<string, unknown>]>([
+      ['of 7 digits', { ...PRESS, replyId: '0a1b2c3' }], ['of 9 digits', { ...PRESS, replyId: '0a1b2c3d4' }],
+      ['in upper case', { ...PRESS, replyId: '0A1B2C3D' }], ['of letters that are no digit', { ...PRESS, replyId: 'w0000001' }],
+      ['with a line end after it', { ...PRESS, replyId: '0a1b2c3d\n' }], ['that is a number', { ...PRESS, replyId: 12345678 }],
+      ['that is a list', { ...PRESS, replyId: ['0a1b2c3d'] }], ['that is null', { ...PRESS, replyId: null }],
+      ['that is false', { ...PRESS, replyId: false }], ['that is empty', { ...PRESS, replyId: '' }],
+      ['with no agent', { replyId: '0a1b2c3d' }], ['with an empty agent', { ...PRESS, agentId: '' }],
+      ['with an agent that is a number', { ...PRESS, agentId: 9 }],
+      ['beside a command', { ...PRESS, cmd: 'research' }], ['beside an empty command', { ...PRESS, cmd: '' }],
+      ['beside a selection', { ...PRESS, selectionId: 'sel', selectionRevision: 2 }], ['beside an empty selection', { ...PRESS, selectionId: '' }],
+      ['beside a carried passage', { ...PRESS, carryId: 'quote' }], ['beside a malformed carried passage', { ...PRESS, carryId: 7 }],
+      ['beside a form', { ...PRESS, ...FORM }], ['beside a form\'s id', { ...PRESS, formId: 'form-one' }],
+      ['beside a form\'s revision', { ...PRESS, formRevision: 2 }],
+      ['beside a search', { ...PRESS, ...SEARCH }], ['beside a search\'s id', { ...PRESS, searchId: 'sel' }],
+      ['beside a search\'s revision', { ...PRESS, searchRevision: 2 }],
+      ['beside a draft', { ...PRESS, ...DRAFT }], ['beside a draft\'s id', { ...PRESS, draftId: 'draft-one' }],
+      ['beside a draft\'s revision', { ...PRESS, draftRevision: 1 }], ['beside a draft\'s op', { ...PRESS, draftOp: 'append' }],
+      ['beside a question', { ...PRESS, ...QUESTION }], ['beside a question\'s token', { ...PRESS, questionToken: 'token' }],
+      ['beside a question\'s index', { ...PRESS, questionIndex: 0 }],
+      ['malformed beside a form', { ...PRESS, replyId: 7, ...FORM }],
+    ])('a replyId %s', async (_, begin) => {
+      const purposes = { form: vi.fn(), selectPassage: vi.fn(async () => READ), canSpeakQuestion: vi.fn(() => true), route: vi.fn(), routeInWindow: vi.fn() }
+      const { host, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus, lines } = desk(purposes)
+      const { port, press } = await dial(host)
+      const uploadId = press(begin)
+      await settled()
+      // The firmware drops a voice error that comes before the person lets go.
+      expect(port.sent).toEqual([])
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(port.sent).toEqual(error(uploadId, NOT_SENT))
+      const agentId = typeof begin.agentId === 'string' ? begin.agentId : undefined
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId }]])
+      for (const call of [replyPin, sendReply, transcribe, spoke, appFocus, host.sendTurn, ...Object.values(purposes)]) {
+        expect(call).not.toHaveBeenCalled()
+      }
+      expect(lines).toContain(`cable: voice → error "${NOT_SENT}"`)
+    })
+
+    it.each(['Answered elsewhere.', 'Still sending.'])('a card the desk does not pin, in its words: %s', async (message) => {
+      const { host, sendReply, transcribe, voiceEnded, spoke, appFocus } = desk({ replyPin: () => ({ ok: false, message }) })
+      const { port, press } = await dial(host)
+      const uploadId = press()
+      await settled()
+      expect(port.sent).toEqual([])
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(port.sent).toEqual(error(uploadId, message))
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId: 'o9' }]])
+      for (const call of [sendReply, transcribe, spoke, appFocus, host.sendTurn]) expect(call).not.toHaveBeenCalled()
+    })
+
+    it('a card, on a host that pins none', async () => {
+      const { host, transcribe } = desk({ replyPin: undefined })
+      const { said } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', NOT_SENT))
+      for (const call of [transcribe, host.sendTurn]) expect(call).not.toHaveBeenCalled()
+    })
+
+    it('an abort before Done is a cancelled voice, and the next recording is a plain one', async () => {
+      const { host, voiceEnded } = desk({ replyPin: () => ({ ok: false, message: 'Answered elsewhere.' }) })
+      const { port, press, said } = await dial(host)
+      port.say({ t: 'voice.abort', uploadId: press() })
+      await settled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'o9' }]])
+      expect(await said({ agentId: 'a1' })).toMatchObject([{ t: 'voice.transcript', agentId: 'a2' }])
+      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2', WORDS)
+    })
+  })
+
+  describe('a send', () => {
+    it.each<[string, Partial<CableHost>, string]>([
+      ['in an app the machine list names', { capsOf: () => 'svf', hostOf: () => 'ghostty' }, '(refused in Ghostty)'],
+      ['with the window on its tab, which names none', {}, '(refused)'],
+    ])('refused keeps the card, and no log line holds its words, %s', async (_, over, logged) => {
+      const { host, sendReply, voiceEnded, spoke, lines } = desk(over)
+      const { said, rows } = await dial(host)
+      sendReply.mockResolvedValueOnce({ ok: false, message: 'secret-session is busy. Say it when it is done.' })
+      expect(await said()).toEqual(error('reply-1', 'secret-session is busy. Say it when it is done.'))
+      sendReply.mockResolvedValueOnce({ ok: false })
+      expect(await said()).toEqual(error('reply-2', 'Could not reach that harness. Check its connection and try again.'))
+      const refused = [{ outcome: 'failed', code: 'refused', agentId: 'o9' }]
+      expect(voiceEnded.mock.calls).toEqual([refused, refused])
+      expect(spoke).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      expect(lines.filter((line) => line.startsWith('cable: voice → '))).toEqual([`cable: voice → error ${logged}`, `cable: voice → error ${logged}`])
+      expect(lines.filter((line) => /secret-session|Merge it|s-9|0a1b2c3d/.test(line))).toEqual([])
+    })
+
+    it.each<[string, NonNullable<CableHost['sendReply']>]>([
+      ['rejects', async () => { throw new Error('canary') }], ['throws', () => { throw new Error('canary') }],
+    ])('that %s keeps the card', async (_, sendReply) => {
+      const { host, voiceEnded, spoke, onFault, lines } = desk({ sendReply })
+      const { said, rows } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', 'Could not send. Check the terminal before trying again.'))
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'send_failed', agentId: 'o9' }]])
+      for (const call of [spoke, onFault]) expect(call).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+
+    it('not answered yet says nothing, and ends nothing', async () => {
+      const answer = held<SendOutcome>()
+      const { host, sendReply, voiceEnded, spoke } = desk()
+      sendReply.mockReturnValueOnce(answer.value)
+      const { said, rows } = await dial(host)
+      expect(await said()).toEqual([])
+      expect(sendReply).toHaveBeenCalledTimes(1)
+      expect(voiceEnded).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      answer.give({ ok: true })
+      await settled()
+      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'o9' })]])
+      expect(spoke).not.toHaveBeenCalled()
+      expect(rows()).toEqual([['0a1b2c3d']])
+    })
+
+    // The words are with the agent by then: a newer recording, or an abort, takes back only the answer.
+    it.each([['a newer recording', { t: 'voice.begin', uploadId: 'newer', agentId: 'a1' }], ['an abort', { t: 'voice.abort', uploadId: 'reply-1' }]])(
+      'that reached after %s takes its row, and is not answered', async (_, message) => {
+        const answer = held<SendOutcome>()
+        const { host, state, sendReply, voiceEnded } = desk()
+        sendReply.mockReturnValueOnce(answer.value)
+        const { port, said, rows } = await dial(host)
+        await said()
+        port.say(message)
+        await settled()
+        state.rows = []
+        answer.give({ ok: true })
+        await settled()
+        expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'o9' })]])
+        expect(rows()).toEqual([[]])
+        expect(port.sent.filter((m) => m.uploadId)).toEqual([])
+      })
+
+    it('that reached once the dial was unplugged costs nothing', async () => {
+      const answer = held<SendOutcome>()
+      const { host, sendReply, voiceEnded, onFault } = desk()
+      sendReply.mockReturnValueOnce(answer.value)
+      const { port, said } = await dial(host)
+      await said()
+      await port.close()
+      answer.give({ ok: true })
+      await settled()
+      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'o9' })]])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(port.sent).toEqual([])
+    })
+
+    it.each<[string, (port: LoopbackPort) => unknown]>([
+      ['aborted', (port) => port.say({ t: 'voice.abort', uploadId: 'reply-1' })],
+      ['replaced by a newer recording', (port) => port.say({ t: 'voice.begin', uploadId: 'newer', agentId: 'a1' })],
+      ['unplugged', (port) => port.close()],
+    ])('is not made of a recording %s while it was transcribed', async (_, end) => {
+      const words = held<string>()
+      const { host, transcribe, sendReply, voiceEnded, spoke } = desk()
+      transcribe.mockReturnValueOnce(words.value)
+      const { port, said, rows } = await dial(host)
+      await said()
+      expect(transcribe).toHaveBeenCalledTimes(1)
+      end(port)
+      words.give(WORDS)
+      await settled()
+      for (const call of [sendReply, host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'o9' }]])
+      expect(port.sent.filter((m) => m.uploadId)).toEqual([])
+      expect(rows()).toEqual([])
+    })
+  })
+
+  describe('reviewed first', () => {
+    it('is a draft to the pin\'s agent by its name, and its Send goes by the pin, once', async () => {
+      const { host, replyPin, sendReply, voiceEnded, spoke } = desk()
+      const { said, draft, rows } = await dial(host)
+      const now = Date.now()
+      const [page] = await said(PRESS, { review: true })
+      expect(page).toEqual({ t: 'voice.draft', ok: true, active: true, id: expect.any(String), revision: 1, agentId: 'o9', name: NAME,
+        context: '', text: WORDS, position: 1, total: 1, canUndo: false, canSend: true, locked: false, uploadId: 'reply-1' })
+      expect(sendReply).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      replyPin.mockReturnValue({ ok: false, message: 'Answered elsewhere.' })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(replyPin).toHaveBeenCalledTimes(1)
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'o9', since: now }]])
+      for (const call of [host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
+    })
+
+    it('tells the dial its rows before its answer, which waits for a push under way', async () => {
+      const { host } = desk()
+      const { session, said, draft, order, rows } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      order.length = 0
+      const pushed = heldPush(session, host)
+      await draft(page, 'send')
+      expect(order).toEqual([])
+      await pushed.end()
+      expect(order.slice(-3)).toEqual(['machines.end', 'needs', 'draft.state'])
+      expect(rows()).toEqual([[]])
+    })
+
+    it('sends its words as they were edited', async () => {
+      const { host, sendReply, transcribe } = desk()
+      const { said, draft } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      transcribe.mockResolvedValue('Keep the tests.')
+      const [edited] = await said({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })
+      await draft(edited, 'send')
+      expect(sendReply.mock.calls).toEqual([[PIN, `${WORDS}\n\nKeep the tests.`]])
+    })
+
+    it('keeps the card at Discard', async () => {
+      const { host, sendReply, voiceEnded, spoke } = desk()
+      const { said, draft, rows } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      expect(page).toMatchObject({ t: 'voice.draft', agentId: 'o9' })
+      expect(await draft(page, 'discard')).toMatchObject({ t: 'draft.state', ok: true, active: false })
+      for (const call of [sendReply, host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }]])
+      expect(rows()).toEqual([])
+    })
+
+    it.each<[string, NonNullable<CableHost['sendReply']>, string]>([
+      ['refused', async () => ({ ok: false, message: 'Still sending.' }), 'Still sending.'],
+      ['refused with no sentence', async () => ({ ok: false }), 'Could not reach that harness. Check its connection.'],
+      ['thrown', async () => { throw new Error('canary') }, 'Could not confirm sending. Check the terminal before retrying.'],
+    ])('keeps the card at a Send %s', async (_, sendReply, message) => {
+      const { host, voiceEnded, spoke } = desk({ sendReply })
+      const { said, draft, rows } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: false, error: message })
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }]])
+      expect(spoke).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+    })
+
+    it('opens no draft of a card the desk does not pin', async () => {
+      const { host, transcribe } = desk({ replyPin: () => ({ ok: false, message: 'Still sending.' }) })
+      const { said } = await dial(host)
+      expect(await said(PRESS, { review: true })).toEqual(error('reply-1', 'Still sending.'))
+      expect(transcribe).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the dial is told its rows first', () => {
+    it('after the count and before its transcript', async () => {
+      const { host, voiceEnded } = desk()
+      const { said, order, rows } = await dial(host)
+      voiceEnded.mockImplementation(({ outcome }: { outcome: string }) => { order.push(outcome) })
+      await said()
+      expect(order).toEqual(['sent', 'needs', 'voice.transcript'])
+      expect(rows()).toEqual([[]])
+    })
+
+    it('also when they are as it was last told', async () => {
+      const { host } = desk({ sendReply: async () => ({ ok: true }) })
+      const { said, order } = await dial(host)
+      await said()
+      expect(order).toEqual(['needs', 'voice.transcript'])
+    })
+
+    it('in the push chain\'s turn: behind a push under way, which the transcript waits for', async () => {
+      const { host } = desk()
+      const { session, said, order } = await dial(host)
+      const pushed = heldPush(session, host)
+      await said()
+      expect(order).toEqual([])
+      await pushed.end()
+      expect(order.slice(-3)).toEqual(['machines.end', 'needs', 'voice.transcript'])
+    })
+
+    it.each([['first', 0], ['second', 1]])('on both dials, pressed on the %s', async (_, pressed) => {
+      const { host, state, sendReply } = desk()
+      state.rows = [row(PIN), row(OTHER)]
+      const dials = [await dial(host), await dial(host, { ...NEEDS, mac: 'cc:dd' })]
+      // The desk says its change to every dial that holds the rows, a microtask later.
+      const reached = sendReply.getMockImplementation()!
+      sendReply.mockImplementation(async (pin, words) => {
+        const sent = await reached(pin, words)
+        queueMicrotask(() => { for (const { session } of dials) void session.syncNeeds() })
+        return sent
+      })
+      const here = dials[pressed], other = dials[1 - pressed]
+      expect(await here.said()).toEqual(transcript('reply-1'))
+      expect(here.order[0]).toBe('needs')
+      expect(here.order.filter((t) => t !== 'needs')).toEqual(['voice.transcript'])
+      expect(here.order.at(-1)).toBe('voice.transcript')
+      expect(new Set(here.rows().map(String))).toEqual(new Set(['1b2c3d4e']))
+      expect(other.order).toEqual(['needs'])
+      expect(other.rows()).toEqual([['1b2c3d4e']])
+    })
+
+    it('on each of two dials that answer a card of their own', async () => {
+      const { host, state, replyPin, sendReply } = desk()
+      state.rows = [row(PIN), row(OTHER)]
+      replyPin.mockImplementation((id) => ({ ok: true, pin: id === PIN.id ? PIN : OTHER, name: NAME }))
+      const one = await dial(host), two = await dial(host, { ...NEEDS, mac: 'cc:dd' })
+      const uploads = [one.press(), two.press({ agentId: 'a2', replyId: '1b2c3d4e' })]
+      one.port.say({ t: 'voice.end', uploadId: uploads[0] })
+      two.port.say({ t: 'voice.end', uploadId: uploads[1] })
+      await settled()
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS], [OTHER, WORDS]])
+      for (const { order } of [one, two]) expect(order).toEqual(['needs', 'voice.transcript'])
+      expect(one.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'o9' })
+      expect(two.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'a2' })
+    })
+
+    // Its words reached the agent: a person told that they did not would say them again.
+    it('rows that cannot be read cost it no answer, a voice\'s or a draft\'s', async () => {
+      const { host, lines, onFault } = desk()
+      const { said, draft, rows } = await dial(host)
+      host.needRows = () => { throw new Error('canary') }
+      expect(await said()).toEqual(transcript('reply-1'))
+      const [page] = await said(PRESS, { review: true })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
+      expect(rows()).toEqual([])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(lines.filter((line) => line.startsWith('cable: needs not sent'))).toHaveLength(2)
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+  })
+
+  // Recorded from the commit before the purpose (d77d8d7006): every frame a dial was sent, what its host was asked and every
+  // answer logged, in their order, over one script of each kind of voice, the window's selection on a2 throughout.
+  describe('a voice with no replyId is what it was', () => {
+    async function script(says: Record<string, unknown>): Promise<string[]> {
+      vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_060_000 })
+      onTestFinished(() => { vi.useRealTimers() })
+      const told: string[] = []
+      const heard = (name: string, ...args: unknown[]) => { told.push(`${name} ${args.map((arg) => JSON.stringify(arg)).join(' ')}`) }
+      let words = WORDS
+      let routed: WindowRoute = { t: 'unavailable' }
+      let sent: () => Promise<void | SendOutcome> = async () => {}
+      const { session, port } = await connect(makeHost({
+        appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }),
+        capsOf: (id) => (id === 'o1' ? 's' : undefined), hostOf: (id) => (id.startsWith('o') ? 'orca' : undefined),
+        voiceRefusal: (id) => (id === 'o2' ? 'Restart Claude Code for voice.' : undefined),
+        canSpeakQuestion: () => true, needRows: () => [],
+        listAgents: async () => [...AGENTS, { id: 'o3', name: 'Orca agent', engine: 'claude' }],
+        transcribe: async () => { told.push('transcribe'); return words },
+        route: async (text) => { heard('route', text); return { agentId: 'a1', confidence: 0.9, reason: 'name matched' } },
+        routeInWindow: async (text) => { heard('routeInWindow', text); return routed },
+        form: async (c) => { heard('form', c.op); return { ok: true, active: true, canQuery: true, queryId: c.queryId, revision: 2 } },
+        selectPassage: async (c) => { heard('selectPassage', c.op); return c.op === 'search' ? { ...READ, query: c.query, match: 0, matches: 0 } : READ },
+        sendTurn: (agentId, text) => { heard('sendTurn', agentId, text); return sent() },
+        replyPin: () => { told.push('replyPin'); return { ok: false, message: 'never' } },
+        sendReply: async () => { told.push('sendReply'); return { ok: false } },
+        voiceEnded: (end) => heard('voiceEnded', end), spoke: (agentId) => heard('spoke', agentId),
+        log: (line) => { if (line.startsWith('cable: voice → ')) told.push(line) },
+      }))
+      onTestFinished(() => session.stop())
+      port.say(says)
+      await settled()
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        await write(bytes)
+        told.push(JSON.stringify(port.sent.at(-1)))
+      }
+      const now = Date.now()
+      let turns = 0
+      const say = async (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
+        const uploadId = `u${++turns}`
+        told.push(`-- ${uploadId}`)
+        port.say({ t: 'voice.begin', uploadId, ...begin })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end', uploadId, ...end })
+        await settled()
+        return port.sent.at(-1)!
+      }
+      const command = async (page: Record<string, unknown>, op: string) => {
+        port.say({ t: 'draft.command', draftId: page.id, revision: page.revision, requestId: op, op })
+        await settled()
+      }
+      await say({ agentId: 'a1' })
+      await say({ agentId: 'a1', cmd: 'research' })
+      await say()
+      routed = { t: 'sent', agentId: 'a2' }
+      await say()
+      await say({ agentId: 'a1', selectionId: 'sel', selectionRevision: 2 })
+      port.say({ t: 'carry.prepare', carryId: 'quote', requestId: 'prepare', agentId: 'a2', selectionId: 'sel', revision: 2 })
+      await settled()
+      await say({ agentId: 'a1', carryId: 'quote' })
+      await say({ agentId: 'a1', carryId: 'gone' })
+      await say({ formId: 'form-one', formRevision: 2 })
+      await say({ agentId: 'a2', searchId: 'sel', searchRevision: 2 })
+      await session.question('a1', 'q-speak', [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }])
+      port.say({ t: 'question.read', agentId: 'a1', requestId: 'read' })
+      await settled()
+      await say({ agentId: 'a1', questionToken: port.sent.at(-1)!.token, questionIndex: 0 })
+      await say({ agentId: 'a1', questionToken: 'stale', questionIndex: 0 })
+      const page = await say({ agentId: 'a1' }, { review: true })
+      const edited = await say({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })
+      await command(edited, 'send')
+      await say({ draftId: page.id, draftRevision: 9, draftOp: 'append' })
+      await command(await say({ agentId: 'a1' }, { review: true }), 'discard')
+      // The tab's selection takes plain words, so an agent the dial may not talk to is named beside a passage.
+      for (const agentId of ['o1', 'o2']) await say({ agentId, carryId: 'quote' })
+      sent = async () => ({ ok: false, message: 'Busy.' })
+      await say({ agentId: 'a1' })
+      await say({ agentId: 'o3', selectionId: 'sel', selectionRevision: 2 })
+      sent = async () => { throw new Error('gone') }
+      await say({ agentId: 'a1' })
+      words = ''
+      await say({ agentId: 'a1' })
+      port.say({ t: 'voice.begin', uploadId: 'dropped', agentId: 'a1' })
+      port.say({ t: 'voice.abort', uploadId: 'dropped' })
+      await settled()
+      return told.map((line) => line.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replaceAll(String(now), '<now>'))
+    }
+
+    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS], ['a Harness Pro', { ...ROUND, ...PRO, fw: '0.1.16' }]])('%s', async (_, says) => {
+      expect(await script(says)).toEqual(AS_IT_WAS)
+    })
+
+    const AS_IT_WAS: string[] = [
+      '-- u1',
+      'transcribe',
+      'sendTurn "a2" "fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'spoke "a2"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u1"}',
+      '-- u2',
+      'transcribe',
+      'sendTurn "a2" "/research fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'spoke "a2"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u2"}',
+      '-- u3',
+      'transcribe',
+      'routeInWindow "fix the login screen"',
+      'route "fix the login screen"',
+      'sendTurn "a1" "fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'spoke "a1"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"uploadId":"u3"}',
+      '-- u4',
+      'transcribe',
+      'routeInWindow "fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'spoke "a2"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u4"}',
+      '-- u5',
+      'selectPassage "pin"',
+      'selectPassage "cancel"',
+      'transcribe',
+      'sendTurn "a1" "fix the login screen\\n\\nContext I selected from this agent\'s terminal:\\n> const answer = 42;"',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'spoke "a1"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"uploadId":"u5"}',
+      'selectPassage "pin"',
+      'selectPassage "cancel"',
+      '{"t":"carry.state","requestId":"prepare","carryId":"quote","ok":true,"active":true,"sourceName":"Device firmware voice","excerpt":"const answer = 42;","rows":1,"ttlMs":300000}',
+      '-- u6',
+      'transcribe',
+      'sendTurn "a1" "fix the login screen\\n\\nContext I selected from harness \\"Device firmware voice\\":\\n> const answer = 42;"',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'spoke "a1"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"carryId":"quote","uploadId":"u6"}',
+      '-- u7',
+      'voiceEnded {"outcome":"failed","code":"unlisted","agentId":"a1"}',
+      'cable: voice → error "The carried text expired. Choose it again."',
+      '{"t":"voice.error","message":"The carried text expired. Choose it again.","uploadId":"u7"}',
+      '-- u8',
+      'form "query.begin"',
+      'transcribe',
+      'form "query"',
+      'form "query.cancel"',
+      '{"t":"voice.form","formId":"form-one","ok":true,"active":true,"canQuery":true,"queryId":"u8","revision":2,"uploadId":"u8"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u9',
+      'selectPassage "read"',
+      'transcribe',
+      'selectPassage "search"',
+      '{"t":"voice.search","agentId":"a2","ok":true,"selectionId":"sel","revision":2,"text":"const answer = 42;","excerpt":"const answer = 42;","rows":1,"extending":false,"query":"fix the login screen","match":0,"matches":0,"uploadId":"u9"}',
+      'voiceEnded {"outcome":"other"}',
+      '{"t":"question","agentId":"a1","name":"Fix login screen","machine":"","id":"q-speak","questions":[{"key":"","q":"Which scope?","options":[]}]}',
+      '{"t":"question.state","agentId":"a1","requestId":"read","name":"Fix login screen","engine":"claude","machine":"","ok":true,"id":"q-speak","token":"<uuid>","questions":[{"key":"scope","q":"Which scope?","options":["File","Project"],"multi":false,"canText":true}],"submitted":false}',
+      '-- u10',
+      'transcribe',
+      '{"t":"voice.question","agentId":"a1","token":"<uuid>","questionIndex":0,"draftId":"<uuid>","text":"fix the login screen","uploadId":"u10"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u11',
+      'cable: voice → error "This question changed. Open it again."',
+      '{"t":"voice.error","message":"This question changed. Open it again.","uploadId":"u11"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u12',
+      'transcribe',
+      '{"t":"voice.draft","ok":true,"active":true,"id":"<uuid>","revision":1,"agentId":"a2","name":"Device firmware voice","context":"","text":"fix the login screen","position":1,"total":1,"canUndo":false,"canSend":true,"locked":false,"uploadId":"u12"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u13',
+      'transcribe',
+      '{"t":"voice.draft","ok":true,"active":true,"id":"<uuid>","revision":2,"agentId":"a2","name":"Device firmware voice","context":"","text":"fix the login screen\\n\\nfix the login screen","position":1,"total":1,"canUndo":true,"canSend":true,"locked":false,"uploadId":"u13"}',
+      'voiceEnded {"outcome":"other"}',
+      'sendTurn "a2" "fix the login screen\\n\\nfix the login screen"',
+      'voiceEnded {"outcome":"draft_sent","agentId":"a2","since":<now>}',
+      'spoke "a2"',
+      '{"t":"draft.state","requestId":"send","ok":true,"active":false,"id":"<uuid>","revision":2,"sent":true}',
+      '-- u14',
+      'cable: voice → error "That draft changed. Review it again."',
+      '{"t":"voice.error","message":"That draft changed. Review it again.","uploadId":"u14"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u15',
+      'transcribe',
+      '{"t":"voice.draft","ok":true,"active":true,"id":"<uuid>","revision":1,"agentId":"a2","name":"Device firmware voice","context":"","text":"fix the login screen","position":1,"total":1,"canUndo":false,"canSend":true,"locked":false,"uploadId":"u15"}',
+      'voiceEnded {"outcome":"other"}',
+      '{"t":"draft.state","requestId":"discard","ok":true,"active":false,"id":"<uuid>","revision":1}',
+      '-- u16',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"o1"}',
+      'cable: voice → error "This agent is in Orca. Type your reply in Orca."',
+      '{"t":"voice.error","message":"This agent is in Orca. Type your reply in Orca.","uploadId":"u16"}',
+      '-- u17',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"o2"}',
+      'cable: voice → error "Restart Claude Code for voice."',
+      '{"t":"voice.error","message":"Restart Claude Code for voice.","uploadId":"u17"}',
+      '-- u18',
+      'transcribe',
+      'sendTurn "a2" "fix the login screen"',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"a2"}',
+      'cable: voice → error "Busy."',
+      '{"t":"voice.error","message":"Busy.","uploadId":"u18"}',
+      '-- u19',
+      'selectPassage "pin"',
+      'selectPassage "cancel"',
+      'transcribe',
+      'sendTurn "o3" "fix the login screen\\n\\nContext I selected from this agent\'s terminal:\\n> const answer = 42;"',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"o3"}',
+      'cable: voice → error (refused in Orca)',
+      '{"t":"voice.error","message":"Busy.","uploadId":"u19"}',
+      '-- u20',
+      'transcribe',
+      'sendTurn "a2" "fix the login screen"',
+      'voiceEnded {"outcome":"failed","code":"send_failed","agentId":"a2"}',
+      'cable: voice → error "Could not send. Check the terminal before trying again."',
+      '{"t":"voice.error","message":"Could not send. Check the terminal before trying again.","uploadId":"u20"}',
+      '-- u21',
+      'transcribe',
+      'voiceEnded {"outcome":"failed","code":"no_words","agentId":"a2"}',
+      'cable: voice → error "Didn\'t catch that"',
+      '{"t":"voice.error","message":"Didn\'t catch that","uploadId":"u21"}',
+      'voiceEnded {"outcome":"cancelled","agentId":"a2"}',
+    ]
   })
 })
 
