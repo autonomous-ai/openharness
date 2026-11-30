@@ -912,7 +912,37 @@ describe('a wait answered by the dial\'s words', () => {
     working.add('a')
     usage.voiceEnded(draft())
     for (let i = 0; i < 16; i++) usage.voiceEnded(draft(Date.now(), 'b'))
+    // The 16 and the midnight: the ended one's timer went with it.
+    expect(vi.getTimerCount()).toBe(17)
     usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('a turn takes its own agent\'s oldest draft, and that one alone', () => {
+    const { usage, waits } = waiting()
+    usage.voiceEnded(draft())
+    vi.advanceTimersByTime(1)
+    usage.waitOpened('k2', 'a')
+    usage.voiceEnded(draft())
+    usage.turnStarted('b')
+    usage.turnStarted('a')
+    usage.waitEnded('k', 'answered')
+    usage.waitEnded('k2', 'answered')
+    expect(waits()).toEqual(DIAL)
+    usage.turnStarted('a')
+    expect(waits()).toEqual([...DIAL, ...DIAL])
+    // The midnight alone: each draft's timer went with it.
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it.each([['sent', sent], ['draft_sent', draft]] as const)('%s: queued as the agent was as its send returned', (_, words) => {
+    const { usage, waits, working } = waiting(true)
+    working.add('a')
+    usage.voiceEnded(words())
+    working.delete('a')
+    vi.advanceTimersByTime(5_000)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(5_000)
     expect(waits()).toEqual(DIAL)
   })
 
@@ -998,9 +1028,18 @@ describe('a wait answered by the dial\'s words', () => {
       expect(waits()).toEqual(ELSEWHERE)
     }
 
-    it('no turn and an idle agent', () => {
+    it.each([false, true])('no turn and an idle agent (a notice: %s)', (notice) => {
+      const r = waiting(notice)
+      r.usage.voiceEnded(words())
+      r.usage.waitEnded('k', 'answered')
+      elsewhere(r)
+    })
+
+    it('a turn 10 000 ms after the send returned', () => {
       const r = waiting()
       r.usage.voiceEnded(words())
+      vi.advanceTimersByTime(10_000)
+      r.usage.turnStarted('a')
       r.usage.waitEnded('k', 'answered')
       elsewhere(r)
     })
