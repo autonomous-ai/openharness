@@ -86,10 +86,13 @@ function Invoke-HarnessNative {
   # Runs a program; its exit code is in $LASTEXITCODE. With the error stream redirected (`2>&1`, or a host that is no
   # console), Windows PowerShell 5.1 makes each line a program writes to stderr an error record, and under Stop the
   # first one ends the script: a warning failed the install, and service install's exit 6 was never read. Continue
-  # lets the line through to the person, and the exit code alone says how it went.
+  # lets the line through, and the exit code alone says how it went. The lines are printed here, apart from what the
+  # program answers: the redirection puts them among the answers, and the end of the run dropped them unseen. By
+  # Exception.Message, as 5.1 gives an empty line its type's name as text. Never for `harness start`: this reads to the
+  # end of pipes the daemon it leaves running can hold (Restart-HarnessDaemon).
   param([scriptblock]$Run)
   $ErrorActionPreference = 'Continue'
-  & $Run
+  & $Run 2>&1 | ForEach-Object { if ($_ -is [Management.Automation.ErrorRecord]) { Write-Host $_.Exception.Message } else { $_ } }
 }
 
 function Get-HarnessJson {
