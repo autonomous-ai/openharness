@@ -34,6 +34,7 @@ import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
+import type { VoiceEnd } from './dialUsage.js'
 import type { NeedRow } from './needs.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 import type { PetStore } from './pets/store.js'
@@ -41,7 +42,7 @@ import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE, type MachineFleet } from './
 import type { ReviewedAnswer, AnswerReceipt } from './questionInbox.js'
 import { isTier, type Tier } from '../lib/notifyTier.js'
 import { notNewsOf, silentCard, type NotNews } from '../lib/agentNotifications.js'
-import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd, type DialVoiceEnd } from '../lib/dialUsageContract.js'
+import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd } from '../lib/dialUsageContract.js'
 import { HarnessSource } from './hosts/harness.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
 import { agentPlaceName, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
@@ -157,7 +158,7 @@ export interface CableHostWiring {
   desktopTimedOut?: () => void
   /** How a voice turn ended, once a turn: the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md). A
    *  reviewed draft's send is told too, apart from its recording's `other`. */
-  voiceEnded?: (end: DialVoiceEnd) => void
+  voiceEnded?: (end: VoiceEnd) => void
   /** The person's words from the dial reached that agent: its notice cards close (cable/notices.ts `spoken`). */
   spoke?: (agentId: string) => void
   /** Words go to that session, by its id in the observed source, from another source (ObservedSource.wordsOut). Absent, they
@@ -952,7 +953,7 @@ export class DaemonCableHost implements CableHost {
     this.wiring.localFollowed?.(cause, outcome)
   }
 
-  voiceEnded(end: DialVoiceEnd): void {
+  voiceEnded(end: VoiceEnd): void {
     this.wiring.voiceEnded?.(end)
   }
 

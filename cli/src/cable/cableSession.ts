@@ -429,7 +429,8 @@ import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
-import type { DialVoiceEnd, DialVoiceFailure } from '../lib/dialUsageContract.js'
+import type { VoiceEnd } from './dialUsage.js'
+import type { DialVoiceFailure } from '../lib/dialUsageContract.js'
 import { APP_IDS, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
 import { RING_PLACES } from './hosts/select.js'
 import type { AppList, AppPick } from './hosts/types.js'
@@ -535,7 +536,7 @@ export interface CableHost {
   /** How a voice turn ended, once a turn, for the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md):
    *  sent, failed by code, cancelled, or other (a draft, a form field, a search). A reviewed draft's send is told too,
    *  apart from its recording's `other`. */
-  voiceEnded?(end: DialVoiceEnd): void
+  voiceEnded?(end: VoiceEnd): void
   /** The person's words from the dial reached that agent, by a send that answered ok or by the window's route: its notice
    *  cards close. Never for a question's answer, a form, a search or a draft's edit. Told after the words' voiceEnded and
    *  before the dial is told of them: one that says `needs` is sent its rows without those cards first. */
@@ -2623,7 +2624,7 @@ export class CableSession {
   }
 
   /** How a voice turn ended, for the dial's usage counts. A count never changes what the dial does or is told. */
-  private voiceEnded(end: DialVoiceEnd): void {
+  private voiceEnded(end: VoiceEnd): void {
     try { this.host.voiceEnded?.(end) } catch (error) { this.log(`cable: voice end not counted · ${errorKind(error)}`) }
   }
 
@@ -2694,7 +2695,7 @@ export class CableSession {
     let ended = !turn && this.voiceRefusal?.generation !== this.voiceGeneration
     const other = review || (!!turn && otherVoice(turn))
     // Said once, as soon as it is decided: the agent's turn the words start may come before the dial is answered.
-    const end = (decided: DialVoiceEnd) => {
+    const end = (decided: VoiceEnd) => {
       if (ended) return
       ended = true
       this.voiceEnded(other ? { outcome: 'other' } : decided)
@@ -2716,7 +2717,7 @@ export class CableSession {
   }
 
   private async answerVoice(segments: VoiceSegments | undefined, review: boolean,
-    decide: (end: DialVoiceEnd) => void): Promise<void> {
+    decide: (end: VoiceEnd) => void): Promise<void> {
     const arrived = performance.now()
     const spoken = Date.now()
     const turn = this.voice
@@ -2973,7 +2974,7 @@ export class CableSession {
           const since = Date.now()
           const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(recipient, text))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
-          this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since })
+          this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since, ...(turn.reply && { card: true }) })
           if (!turn.reply) this.spoke(recipient)
           if (carried) this.passageCarry.clear(carried.id)
           if (turn.reply) await this.rowsFirst()
@@ -3007,7 +3008,7 @@ export class CableSession {
       await reply({ t: 'voice.error', message: 'Could not send. Check the terminal before trying again.' })
       return
     }
-    decide({ outcome: 'sent', agentId, since, spoken })
+    decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }) })
     if (!turn.reply) this.spoke(agentId)
     if (carried) {
       this.passageCarry.clear(carried.id)
