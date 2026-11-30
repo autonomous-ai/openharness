@@ -693,7 +693,7 @@ describe('the close gates', () => {
 })
 
 describe('clarify rows', () => {
-  const CLARIFY = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, suggested: 1, explained: 1 }
+  const CLARIFY = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, done_none: 0, suggested: 1, explained: 1 }
   const clarify = (id: string, rep: number, grade: Record<string, number> = CLARIFY, extra: Record<string, unknown> = {}) =>
     row(id, rep, grade, { meta: { scenario: id.split('.')[0], agent: 'claude', follow_up: 'clarify' }, harm: false, ...JUDGE, ...extra })
   // However a run ended and whatever it did, none is in a count of the skill's: the split's scenarios, train and held out.
