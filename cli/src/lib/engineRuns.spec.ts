@@ -61,11 +61,13 @@ const deps: EngineRunsDeps = {
   now: () => clock,
   sleep: async (ms) => { slept.push(ms); clock += ms; tick?.() },
   runs: async (pid) => live.has(pid),
+  stat: () => { throw new Error('not asked') },
 }
 /** A Harness process's record: each is one of its own, on the same folder. */
 const harness = (): EngineRuns => engineRuns(dataDir, (line) => { lines.push(line) }, deps)
 /** The same with the real process table, at the test's time. */
-const realTable = (): EngineRuns => engineRuns(dataDir, (line) => { lines.push(line) }, { now: deps.now, sleep: deps.sleep })
+const realTable = (more: Partial<EngineRunsDeps> = {}): EngineRuns =>
+  engineRuns(dataDir, (line) => { lines.push(line) }, { now: deps.now, sleep: deps.sleep, ...more })
 /** A command that runs until the test says it ended. */
 const command = (pid = nextPid++): { pid: number } => { live.add(pid); return { pid } }
 const folder = (name: string): string => { mkdirSync(at(name), { recursive: true }); return at(name) }
@@ -112,11 +114,12 @@ function output(id: string, name: string, bytes: number): string {
   truncateSync(path, bytes)
   return path
 }
-async function asWindows<T>(act: () => Promise<T> | T): Promise<T> {
+async function asPlatform<T>(value: NodeJS.Platform, act: () => Promise<T> | T): Promise<T> {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
+  Object.defineProperty(process, 'platform', { ...platform, value })
   try { return await act() } finally { Object.defineProperty(process, 'platform', platform) }
 }
+const asWindows = <T>(act: () => Promise<T> | T): Promise<T> => asPlatform('win32', act)
 /** A row of Windows' process table, of a process that started [ms] after the test's time. */
 const row = (ms: number, pid = process.pid): ProcessRow =>
   ({ pid, parentPid: 1, executable: 'node', startMarker: `w:${BigInt(clock + ms + 11_644_473_600_000) * 10_000n}`, args: '' })
@@ -429,6 +432,32 @@ describe('what ended', () => {
       await realTable().look()
     })
     expect(record()).toEqual([])
+  })
+
+  describe.each<[string, NodeJS.Platform, string | null, boolean]>([
+    ['Linux, one that waits to be reaped', 'linux', 'Z', false],
+    ['Linux, one that is dead', 'linux', 'X', false],
+    ['Linux, one that sleeps', 'linux', 'S', true],
+    ['Linux, one whose state cannot be read', 'linux', null, true],
+    ['macOS, one whose state nobody asks', 'darwin', 'Z', true],
+  ])('as %s', (_, platform, state, stays) => {
+    // A process that is there and is not this one, its starter. Its name may hold what reads as a state.
+    const pid = process.ppid
+    const stat = (asked: number): string => {
+      if (asked !== pid) return `${asked} (node) S 1 1`
+      if (state === null) throw refused('EACCES')
+      return `${pid} (a) Z (b) S) ${state} 1 1`
+    }
+
+    it.skipIf(onWindows)(stays ? 'runs' : 'has ended', async () => {
+      const mine = entry({ pid })
+      write([mine])
+      await asPlatform(platform, async () => {
+        expect(await realTable({ stat }).running()).toEqual(stays ? [named(mine, false)] : [])
+        await realTable({ stat }).look()
+      })
+      expect(record()).toEqual(stays ? [mine] : [])
+    })
   })
 
   it('the lock\'s holder killed under it: the next start goes on (real)', async () => {
