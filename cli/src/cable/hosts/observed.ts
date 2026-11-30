@@ -646,8 +646,8 @@ export class ObservedSource implements HostSource {
    * (Diego, 2026-11-30). Asked before ingest takes that start, which changes all that is read here. What is not known is
    * no, and the cards stay:
    * - an agent that is not listed, has ended, is no Claude Code or Codex, or that no hook told of yet (P4);
-   * - one in a turn or at a prompt, or whose last start was heard in one (Entry.queued): a message is heard as it is queued,
-   *   and may be heard again at its delivery, behind a ring the person has not seen (P7);
+   * - one in a turn, its stop held too, or at a prompt, or whose last start was heard in one (Entry.queued): a message is
+   *   heard as it is queued, and may be heard again at its delivery, behind a ring the person has not seen (P7);
    * - one the dial's words are on their way to, whichever they are: their own start may read `person` (wordsOut);
    * - a Claude Code whose last stop did not say it has no scheduled prompt: the round of a cron or a `/loop` reads as typed
    *   (P10). Nothing Codex submits itself was seen to run its prompt hook (#4690).
@@ -662,7 +662,7 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agentId)
     // A hook's caller, which the scan's word and an hc terminal's pairing have none of.
     if (!e || !this.live(e) || e.caller === undefined || this.onTheirWay.has(agentId)) return false
-    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.queued) return false
+    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.heldStop !== undefined || e.queued) return false
     return e.agent.engine === 'codex' || (e.agent.engine === 'claude' && e.secondLook.crons === false)
   }
 
