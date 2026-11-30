@@ -21,8 +21,9 @@ Line numbers are on aa9e2aea23.
 - No new metric name; no voice count, value count or bucket edge changes. A draft adds `used()` and nothing else.
 - Held: at most 64 (`WAITS_MAX`), 10 s (`DELIVERED_MS`), one timer each. `stop()` counts every held one `elsewhere`; a
   detach leaves them. Past 64 the oldest counts `elsewhere` at once.
-- Words mark only their own agent's waits, opened at or before `since` and not ended before it; queued words, only notice
-  waits. A draft follows this rule alone: it is never a tap mark (`tapped`) nor `answeredOnDial`.
+- Words mark only their own agent's waits, opened at or before `spoken` (for a draft, its `since`) and not ended before
+  `since`; queued words, only notice waits. A draft follows this rule alone: it is never a tap mark (`tapped`) nor
+  `answeredOnDial`.
 - Agent ids stay in memory: never in a name or a log line. No new log line.
 - The coverage gate is untouched. `src/cable` is outside `test:core`'s 100%; `services/devices.ts` is inside it and does
   not change.
@@ -61,21 +62,22 @@ Each has its test in Task 1.
 
 **Interfaces:**
 - `DialVoiceEnd` gains `| { outcome: 'draft_sent'; agentId: string; since: number }`, commented: a reviewed draft the
-  person sent; its words answer a wait, with no voice outcome of their own.
+  person sent; its words answer a wait, with no voice outcome of their own. Its `sent` end gains `spoken: number`.
 - `DialUsage` keeps its members.
 
 **The shape of `dialUsage.ts`** (the smallest that leaves the voices alone):
-- `interface Words { agentId: string; since: number; working: boolean; stop: () => void }`;
-  `interface Voice extends Words { host?: DialUsageHost }`. `const drafts: Words[] = []` is a list of its own beside
+- `interface Words { agentId: string; since: number; spoken: number }`;
+  `interface SentWords extends Words { working: boolean; stop: () => void }`;
+  `interface Voice extends SentWords { host?: DialUsageHost }`. `const drafts: SentWords[] = []` is a list of its own beside
   `voices`, with the same bound (`VOICES_WAITING_MAX`) and timer (`DELIVERED_MS`), dropped by `stop()` as `voices` is.
 - `Wait` gains `notice: boolean`, read once at `waitOpened` (`notices.has(key)`): a card's end can forget its notice before
   queued words are told.
 - The held waits are a `Set`, oldest first, of `{ wait, endedAt, bucket, stop }`. Not a map by key: a key comes again.
-- `reached(agentId: string, since: number, queued: boolean): void` is the one place words mark waits: sets `onDial` on the
-  open waits of that agent with `at <= since` (and `notice` when queued), and counts `dial_wait_dial_<bucket>` at once for
+- `reached(words: Words, queued: boolean): void` is the one place words mark waits: sets `onDial` on the
+  open waits of that agent with `at <= spoken` (and `notice` when queued), and counts `dial_wait_dial_<bucket>` at once for
   the held ones that match and have `endedAt >= since`, stopping their timers.
-- `deliver` takes `since` and calls `reached(agentId, since, false)`, for both of its callers; `noTurn` calls
-  `reached(agentId, since, true)` in its queued branch only.
+- `deliver` takes the words and calls `reached(words, false)`, for both of its callers; `noTurn` calls
+  `reached(voice, true)` in its queued branch only.
 - `voiceEnded`: `used()`, then `other` returns, then `draft_sent` is handled and returns **before**
   `dial_voice_installation_days`. The last `else` takes any end with an `agentId` and a `since`, so a missed branch
   compiles and counts a draft as a sent voice.
