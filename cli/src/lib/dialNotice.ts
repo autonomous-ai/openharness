@@ -144,17 +144,19 @@ interface Counted { agent?: string; line?: string; at: number; hour: boolean }
 
 export class NoticeLimits {
   // What was counted, oldest first: an hour's entries for the last hour, never more than NOTICE_HOUR_MAX as a
-  // twenty-first is refused; a quiet one for NOTICE_SAME_MS, the longest its agent's own checks read it. A quiet entry is
-  // a card that rings nothing: its agent present, or the card queued behind its agent's waiting card. An agent takes one
-  // a minute, so ten an agent at most; the agents with a waiting card are at most the twenty cards pending, and the person
-  // is with a few, so about twenty agents' ten.
+  // twenty-first is refused; any other for NOTICE_SAME_MS, the longest its agent's own checks read it. Those are a card
+  // that rings nothing, its agent present or the card queued behind its agent's waiting card, and an excused agent's ring
+  // (Notices.excuse). An agent takes one a minute, and an excuse drops what it took before, so ten an agent at most; the
+  // agents with a waiting card are at most the twenty cards pending, and the person is with a few, so about twenty agents'
+  // ten.
   private counted: Counted[] = []
 
   constructor(private readonly now: () => number) {}
 
   /** True when [agent]'s [line] may show now; it is then counted. A refusal counts nothing. [hour] false is a card that
-   *  rings nothing, quiet or queued behind its agent's waiting card: the agent's own limits bound a loop and still apply,
-   *  but the hour's twenty bound beeps, and it makes none. */
+   *  takes no part of the hour's twenty: one that rings nothing, quiet or queued behind its agent's waiting card, as they
+   *  bound beeps and it makes none, or an excused agent's ring, which Clarify asked for. The agent's own limits bound a
+   *  loop and still apply. */
   take(agent: string, line: string, hour = true): boolean {
     const at = this.now()
     if (!this.hourLeft(at) && hour) return false
@@ -176,7 +178,7 @@ export class NoticeLimits {
   }
 
   /** [agent]'s entries no longer refuse it: Clarify asked it to ring again (Diego, 2026-11-30), so its minute and its
-   *  repeated line must not. What rang still counts for the hour, and an entry that rang nothing has no other use. */
+   *  repeated line must not. What the hour counts it still does, and any other entry has no other use. */
   excuse(agent: string): void {
     this.counted = this.counted
       .filter((c) => c.hour || c.agent !== agent)

@@ -1667,6 +1667,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     spoke: (agentId) => part.call('notices', () => notices.spoken(agentId)),
     replyPin: (id, agentId) => notices.pin(id, agentId),
     sendReply: (pin, words) => replySends.voice(pin, words),
+    clarify: (id) => replySends.clarify(id),
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
     // With a window open, the tab or the shown app's ring: a measure as `switched` is, a view and a cause, never an app.
     // After the list read that can turn it, as a switch: every dial gets its tabs and list at once, the outside agents'
@@ -2233,17 +2234,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       })
     },
   })
-  /** The words that answer a card, from any dial (cable/replySends.ts; Diego, 2026-11-30). */
+  /** What is sent for a card, from any dial (cable/replySends.ts; Diego, 2026-11-30). */
   const replySends: ReplySends = new ReplySends({
     notices: {
       claim: (id) => notices.claim(id),
-      // The words reached: a desk that fails to close their card must not have the person told otherwise.
-      replied: (id) => {
-        let closed = false
-        part.call('notices', () => { closed = notices.replied(id) })
-        return closed
-      },
+      card: (id) => notices.card(id),
+      pin: (id, agentId) => notices.pin(id, agentId),
+      // It reached: a desk that fails at what follows must not have the person told otherwise.
+      replied: (id) => part.call('notices', () => notices.replied(id)),
+      excuse: (agentId) => part.call('notices', () => notices.excuse(agentId)),
+      clarified: (id) => part.call('notices', () => notices.clarified(id)),
     },
+    rules: NOTICE_RULES,
+    used: () => count((usage) => usage.used()),
     // The entry `sendTurn` routes by, read in its tick. A row of an app's store runs nothing, yet words wake its session.
     listed: (agentId) => {
       if (!cableHost.isOutside(agentId)) return undefined

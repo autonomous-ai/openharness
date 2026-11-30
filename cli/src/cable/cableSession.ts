@@ -39,6 +39,7 @@ import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
+import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
 import { partitionTexts } from '../lib/questionController.js'
@@ -215,6 +216,13 @@ const ACTION_MAX_BYTES = 188
 const NAME_MAX = 39
 /** A Needs you row's id, in bytes: a longer one is none. */
 const ROW_ID_MAX = 15
+/** A `clarify` request's id, and the line of its answer, in bytes, as the dial keeps them (firmware ht_needs_t). */
+const CLARIFY_REQUEST_MAX = 23
+const CLARIFY_LINE_MAX = 119
+/** A dial's presses of Clarify reach the host at most this often. */
+const CLARIFY_EVERY_MS = 1_000
+/** The answers kept for a request sent again: a dial has one under way. */
+const CLARIFIES_MAX = 16
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
 const SWARMS_MAX = 24
@@ -536,6 +544,8 @@ export interface CableHost {
   replyPin?(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string }
   /** Sends the words that answer a pinned card. Ok once they reached its agent, the card gone by then. */
   sendReply?(pin: ReplyPin, words: string): Promise<SendOutcome>
+  /** Clarify, pressed on that card: its agent is asked to say it again. Ok once that reached it, the card gone by then. */
+  clarify?(id: string): Promise<SendOutcome>
   focus(agentId: string): void
   /**
    * "Put this one in front of me" — a NOTIFICATION was tapped.
@@ -868,6 +878,11 @@ export class CableSession {
    *  drawer row (isRow). Off with a host that has no rows: the dial then draws what it always did. */
   private needs = false
   private readonly needsDial = new NeedsDial()
+  /** Each press of Clarify's answer, by its request, oldest first: one sent again gets it and presses nothing. Kept past the
+   *  port, as an answer lost with it is why a dial would ask again. */
+  private readonly clarifies = new Map<string, Promise<Message>>()
+  /** When the host was last asked for one, by performance.now(). Never, at first. */
+  private clarifiedAt = -Infinity
   private playerOffset = 0
   private playerRequest = 0
   private playerLibraryKey = ''
@@ -2040,6 +2055,9 @@ export class CableSession {
       case 'agent.update':
         if (str('agentId')) this.host.updateAgent(str('agentId')!, str('model'), str('effort'))
         return
+      case 'clarify':
+        await this.clarify(str('id') ?? '', str('requestId') ?? '')
+        return
       case 'voice.begin': {
         this.dropRecording()
         this.abortVoiceSegments()
@@ -2062,7 +2080,7 @@ export class CableSession {
         if ('replyId' in msg) {
           const id = str('replyId'), to = str('agentId')
           const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
-          const pinned = id && /^[0-9a-f]{8}$/.test(id) && to && alone ? this.host.replyPin?.(id, to) : undefined
+          const pinned = id && NOTICE_CARD_ID.test(id) && to && alone ? this.host.replyPin?.(id, to) : undefined
           if (!pinned?.ok) {
             this.voice = null
             this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT }
@@ -2616,6 +2634,40 @@ export class CableSession {
    *  rows do never changes that answer: a person told that the words did not reach would say them again. */
   private async rowsFirst(): Promise<void> {
     try { await this.syncNeeds(true) } catch (error) { this.log(`cable: needs not sent · ${errorKind(error)}`) }
+  }
+
+  /** Clarify, pressed on a Needs you card (Diego, 2026-11-30): answered whenever its request can be named, as the dial's
+   *  page waits for it. Whether one is sent at all is the host's to say. */
+  private async clarify(id: string, requestId: string): Promise<void> {
+    if (!requestId || Buffer.byteLength(requestId) > CLARIFY_REQUEST_MAX) return
+    const link = this.link
+    let answer = this.clarifies.get(requestId)
+    if (!answer) {
+      answer = this.askClarify(id).then((result) => ({ t: 'clarify.result', id: dialText(id, ROW_ID_MAX), requestId, ...result }))
+      this.clarifies.set(requestId, answer)
+      if (this.clarifies.size > CLARIFIES_MAX) this.clarifies.delete(this.clarifies.keys().next().value!)
+    }
+    const result = await answer
+    if (this.link === link) await this.send(result)
+  }
+
+  /** What became of it: never a throw. Its agent's own words for a refusal go to the dial and not to the log. */
+  private async askClarify(id: string): Promise<{ ok: boolean; message?: string }> {
+    const now = performance.now()
+    if (!NOTICE_CARD_ID.test(id) || now - this.clarifiedAt < CLARIFY_EVERY_MS) return { ok: false, message: NOT_SENT }
+    this.clarifiedAt = now
+    let sent: SendOutcome | undefined
+    try {
+      sent = await this.host.clarify?.(id)
+    } catch (error) {
+      // It may have reached its agent.
+      this.log(`cable: clarify → failed · ${errorKind(error)}`)
+      return { ok: false, message: 'Could not send. Check the terminal before trying again.' }
+    }
+    this.log(`cable: clarify → ${sent?.ok ? 'sent' : 'refused'}`)
+    if (!sent?.ok) return { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
+    await this.rowsFirst()
+    return { ok: true }
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled

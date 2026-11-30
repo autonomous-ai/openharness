@@ -163,6 +163,8 @@ export interface CableHostWiring {
   replyPin?: (id: string, agentId: string) => PinAnswer
   /** Sends the words that answer a pinned card (cable/replySends.ts). */
   sendReply?: (pin: ReplyPin, words: string) => Promise<SendOutcome>
+  /** Asks the agent that rang that card to say it again (cable/replySends.ts). */
+  clarify?: (id: string) => Promise<SendOutcome>
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
   /** The dial answered a Harness agent's question, told before the answer is routed, for the same counts: with the fleet
@@ -1355,6 +1357,10 @@ export class DaemonCableHost implements CableHost {
 
   sendReply(pin: ReplyPin, words: string): Promise<SendOutcome> {
     return this.wiring.sendReply?.(pin, words) ?? Promise.resolve({ ok: false })
+  }
+
+  clarify(id: string): Promise<SendOutcome> {
+    return this.wiring.clarify?.(id) ?? Promise.resolve({ ok: false })
   }
 
   /** Who the last delivered turn went to, and how long ago — by any of the router's callers. */
