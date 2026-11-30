@@ -688,8 +688,8 @@ function Restart-HarnessDaemon {
   $null = $start.Handle
   $start.WaitForExit()
   if ($start.ExitCode -ne 0) {
-    if ($cliMoved) { Write-Host "  Harness did not start again on version ${After}. Run 'harness start'." }
-    else { Write-Host "  Harness did not start again on terminal host ${PtyAfter}. Run 'harness start'." }
+    if ($cliMoved) { Write-Host "  Harness did not start again on version ${After}. Run 'harness start --restart'." }
+    else { Write-Host "  Harness did not start again on terminal host ${PtyAfter}. Run 'harness start --restart'." }
     return 'did-not-start'
   }
   return $true
@@ -736,7 +736,7 @@ function Complete-HarnessInstall {
     Write-Host "Harness $Version is installed, but it did not start." -ForegroundColor Red
     Write-Host "  Its log: $Root\cli\data\harness.log"
     if (-not $Desktop) {
-      Write-Host "  Fix what it says above, then run 'harness start'."
+      Write-Host "  Fix what it says above, then run 'harness start --restart'."
       return 1
     }
     Write-HarnessDone -Version $Version -Desktop

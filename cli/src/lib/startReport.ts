@@ -56,11 +56,12 @@ export async function daemonCame(pid: number, waitMs: number, deps: DaemonCameDe
 const heldByWindows = (reason: string, platform: NodeJS.Platform): boolean =>
   platform === 'win32' && /\b(?:EPERM|EACCES|EBUSY)\b/.test(reason)
 
-// Never "delete it" of any file: the backend binds this computer by its computer-id.
+// --restart: the daemon that said so stays up for a while, and a plain start leaves one that runs alone. With none
+// running it is a plain start. Never "delete it" of any file: the backend binds this computer by its computer-id.
 export function nextStep(reason: string, platform: NodeJS.Platform): string {
   return heldByWindows(reason, platform)
-    ? 'Restart this computer, then run `harness start`. If it still cannot be opened, check its permissions.'
-    : 'Once it is fixed, run `harness start`.'
+    ? 'Restart this computer, then run `harness start --restart`. If it still cannot be opened, check its permissions.'
+    : 'Once it is fixed, run `harness start --restart`.'
 }
 
 /** `line` with every path in it compacted: `tildify` takes a path, so each word's start is offered what follows it
