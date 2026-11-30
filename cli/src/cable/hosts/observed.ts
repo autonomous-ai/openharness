@@ -78,9 +78,9 @@ export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 /** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
 
-/** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, or the
- *  dial's own words. */
-export type PromptSource = 'person' | 'relayed' | 'dial'
+/** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, the dial's
+ *  own words, or its Clarify, which is not the person there and answers nothing (Diego, 2026-11-30). */
+export type PromptSource = 'person' | 'relayed' | 'dial' | 'clarify'
 /** The mod holds the dial's words until a long turn is over: a turn that starts later than this is not theirs. */
 const DIAL_PROMPT_TTL_MS = 600_000
 /** The dial's words a session holds before a turn starts for them: one that never starts a turn holds no more. */
@@ -397,10 +397,16 @@ interface Entry {
   subagents: number
   /** It sent a Stop in this run: its Finished comes from that, so its owner reading idle with none is a turn stopped. */
   sentStop?: boolean
-  /** When the dial's words reached it, oldest first, each until a turn starts for it. */
-  dialPrompts: { at: number }[]
+  /** The dial's words that reached it, oldest first, each until a turn starts for it. */
+  dialPrompts: DialPrompt[]
   /** A session-start was heard and no turn-start since: where cursor-agent's idle is read (idleKnown). Never the scan's. */
   startedAtPrompt?: true
+}
+
+/** When the dial's words reached a session, and what they are. */
+interface DialPrompt {
+  readonly at: number
+  readonly what: SendKind
 }
 
 /** The dial's words on their way to one agent (wordsOut). */
@@ -575,7 +581,7 @@ export class ObservedSource implements HostSource {
     let refused = false
     try {
       let lost = false
-      const result = await this.deliver(agent, text, () => { lost = true })
+      const result = await this.deliver(agent, text, what, () => { lost = true })
       refused = !result.ok && !lost
       return result
     } finally {
@@ -608,11 +614,11 @@ export class ObservedSource implements HostSource {
     }
   }
 
-  /** Whether a card's words are on their way to that agent. */
+  /** Whether words of a card, Voice's or Clarify's, are on their way to that agent. */
   cardWordsOut(agentId: string): boolean {
     this.dropRested(agentId)
     const out = this.onTheirWay.get(agentId)
-    return !!out && (out.sent.has('card') || [...out.open].some(({ what }) => what === 'card'))
+    return !!out && [...out.sent, ...Array.from(out.open, ({ what }) => what)].some((what) => what !== 'plain')
   }
 
   /** Forgets the agent's words once it rested after them. With no timer: asked before each read of them, and before its
@@ -638,7 +644,7 @@ export class ObservedSource implements HostSource {
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
    * [lost] is told of a refusal whose words may have reached it.
    */
-  private async deliver(agent: HostAgent, text: string, lost: () => void): Promise<SendResult> {
+  private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void): Promise<SendResult> {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     const refuse = (what: 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer', reason: string): SendResult => {
@@ -656,7 +662,7 @@ export class ObservedSource implements HostSource {
     const home = this.queueHome(e, actions)
     if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
-      const record = this.dialPrompt(e)
+      const record = this.dialPrompt(e, what)
       const queued = await actions.codexQueue.send(e.agent.sessionId!, text, this.inCodexApp(e), home)
       if (queued.outcome === 'queued') {
         actions.count('codex')
@@ -680,7 +686,7 @@ export class ObservedSource implements HostSource {
     if (this.modReady(e, actions)) {
       const delivery = await actions.toMod(e.agent.sessionId!, text)
       if (delivery === 'taken') {
-        this.dialPrompt(e)
+        this.dialPrompt(e, what)
         actions.count('mod')
         return { ok: true }
       }
@@ -709,7 +715,7 @@ export class ObservedSource implements HostSource {
     // prompt that opened or a pane that moved meanwhile gets nothing more.
     const atPrompt = (): boolean => there() && e.agent.state !== 'needs-you' && e.agent.state !== 'working' && this.idleKnown(e)
     // Recorded first: `orca terminal send` returns once the prompt is submitted, and its turn's hook can be heard before.
-    const record = this.dialPrompt(e)
+    const record = this.dialPrompt(e, what)
     const typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt)
     // Only `true` was sent: a refusal is an object, and truthy.
     if (typed !== true) {
@@ -733,15 +739,15 @@ export class ObservedSource implements HostSource {
   }
 
   /** The dial's words reached the session: its next turn is theirs, not a person's. */
-  private dialPrompt(e: Entry): { at: number } {
-    const record = { at: this.deps.now() }
+  private dialPrompt(e: Entry, what: SendKind): DialPrompt {
+    const record = { at: this.deps.now(), what }
     if (e.dialPrompts.push(record) > MAX_DIAL_PROMPTS) e.dialPrompts.shift()
     return record
   }
 
   /** Words that did not reach it: their own record only, if no turn took it meanwhile. An earlier one is the mod's, or
    *  the queue's, for words still to come. */
-  private forgetDialPrompt(e: Entry, record: { at: number }): void {
+  private forgetDialPrompt(e: Entry, record: DialPrompt): void {
     const i = e.dialPrompts.indexOf(record)
     if (i >= 0) e.dialPrompts.splice(i, 1)
   }
@@ -1806,7 +1812,9 @@ export class ObservedSource implements HostSource {
     // Another session's message is not the dial's words: their turn is still to come.
     if (e.relayed === true) return 'relayed'
     entry.dialPrompts = entry.dialPrompts.filter((p) => now - p.at < DIAL_PROMPT_TTL_MS)
-    return entry.dialPrompts.shift() ? 'dial' : 'person'
+    const next = entry.dialPrompts.shift()
+    if (!next) return 'person'
+    return next.what === 'clarify' ? 'clarify' : 'dial'
   }
 
   /**

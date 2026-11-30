@@ -88,8 +88,9 @@ export interface Caps {
   answer: boolean
 }
 
-/** What the dial's words to an agent are: plain ones, or an answer to one of its notice cards. */
-export type SendKind = 'plain' | 'card'
+/** What the dial's words to an agent are: plain ones, an answer to one of its notice cards, or a Clarify of one, whose words
+ *  are not the person's. */
+export type SendKind = 'plain' | 'card' | 'clarify'
 
 /** What a source's send answers: `reason` is the sentence the dial shows when it refused. */
 export type SendResult = { ok: true } | { ok: false; reason: string }

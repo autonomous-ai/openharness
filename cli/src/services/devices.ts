@@ -1799,7 +1799,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const NUDGE_ONCE_MS = 600_000
   /** The agents said yes to: when (monotonic), how far a Harness agent's continuation has come, when it was last heard of
    *  while asked (its yes, or a done since), the engine said yes to, and whether that yes may still count a notice rung as
-   *  its ring (rangInContinuation). */
+   *  its ring (rangInContinuation). An agent whose Clarify started is among them with no yes: `over`, and not counting. */
   const nudgedAgents = new Map<string, { at: number; phase: 'asked' | 'continuing' | 'over'; heard: number; engine: NudgeAsk['engine']; counts: boolean }>()
   /** Its yes while the once rule holds, its phase as far as its bounds let it come. */
   const nudgeOf = (agentId: string) => {
@@ -1809,10 +1809,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (now - entry.at >= CONTINUE_MAX_MS || (entry.phase === 'asked' && now - entry.heard >= CONTINUE_QUIET_MS)) entry.phase = 'over'
     return entry
   }
-  const noteNudged = (agentId: string, engine: NudgeAsk['engine']): void => {
+  const noteNudged = (agentId: string, engine: NudgeAsk['engine'], phase: 'asked' | 'over' = 'asked'): void => {
     nudgedAgents.delete(agentId)
     const at = monotonic()
-    nudgedAgents.set(agentId, { at, phase: 'asked', heard: at, engine, counts: true })
+    nudgedAgents.set(agentId, { at, phase, heard: at, engine, counts: phase === 'asked' })
     if (nudgedAgents.size > NUDGED_MAX) nudgedAgents.delete(nudgedAgents.keys().next().value as string)
   }
   /** The person's next prompt to it, or it left: its next ask may get a yes. */
@@ -3649,7 +3649,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // No dial linked: nothing to turn or count. The turn still used up a dial's prompt, in `ingest`.
     if (!cable.isConnected) return
     if (source === 'relayed') { log('[device] prompt · skipped · relayed'); return }
-    if (source === 'dial') { log('[device] prompt · skipped · dial prompt'); return }
+    if (source === 'dial' || source === 'clarify') { log('[device] prompt · skipped · dial prompt'); return }
     const front = cableHost.settledApp()
     if (front === undefined || outside(agentId)?.agent.app !== front) { log('[device] prompt · skipped · not in front'); return }
     // Focus reaches an agent with an Orca pane; one in a multiplexer inside Orca has none, and its prompt still moves the
@@ -3926,9 +3926,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         const source = observed.ingest(event)
         // The person's prompt to it, by the dial too but never another session's message, or its end: what it rang and the
         // yes it had were before this turn.
-        if (caller && (source === 'person' || source === 'dial' || event.event === 'session-end')) {
+        if (caller && (source === 'person' || source === 'dial' || source === 'clarify' || event.event === 'session-end')) {
           clearRang(caller)
           clearNudged(caller)
+          // Clarify's own turn gets no second look (Diego, 2026-11-30): an agent that only explains is not pushed to ring.
+          // Only Claude Code and Codex have a caller here.
+          if (source === 'clarify') noteNudged(caller, event.engine as NudgeAsk['engine'], 'over')
         }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
         // card goes, as before; its waiting cards stay until it closes them (rule 5). Not while a card's words are on their
@@ -3945,9 +3948,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no prompt
           // event (agy, commandcode).
           const byPerson = source === 'person' || source === 'dial'
-          // Any other start drops its time: the turn under way is not the person's. Set after the delete, so the map stays
-          // oldest first.
-          prompted.delete(agentId)
+          // Any other start drops its time: the turn under way is not the person's. Not Clarify's, which says nothing of where
+          // they are (Diego, 2026-11-30). Set after the delete, so the map stays oldest first.
+          if (source !== 'clarify') prompted.delete(agentId)
           if (byPerson) prompted.set(agentId, monotonic())
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
