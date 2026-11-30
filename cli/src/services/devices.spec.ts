@@ -12647,6 +12647,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(waits(counts)).toEqual({ dial_wait_elsewhere_under_30s: 2 })
       })
 
+      // With an older dial alone the second card rang nothing, behind the first; the question's close rings it on this one.
+      // The first card's wait and the question's are the minute's.
+      it.each<[string, string, Record<string, number>]>([
+        ['a waiting one its wait', SECOND, { dial_wait_elsewhere_30s_to_2m: 2, dial_wait_elsewhere_under_30s: 1 }],
+        ['a proceeding one none', 'Proceeding · Ship it · Doing: the tests', { dial_wait_elsewhere_30s_to_2m: 2 }],
+      ])('a card that first rings as another question of its agent closes opens %s', async (_, text, waited) => {
+        const { port, listener } = attached()
+        cable().needs = false
+        port.card(question())
+        const first = ring(listener, ASK, 's-h1')
+        await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+        const second = ring(listener, text, 's-h1')
+        cable().needs = true
+        port.card(closed())
+        expect(rows().map(({ id, newAt }) => [id, newAt])).toEqual([[first, performance.now()], [second, performance.now()]])
+        done(listener, first, 's-h1')
+        done(listener, second, 's-h1')
+        const counts = await counted(port)
+        expect(counts).not.toHaveProperty('dial_notice_present_roused')
+        expect(waits(counts)).toEqual(waited)
+      })
+
       it('a proceeding card made new opens no wait', async () => {
         const { port, listener } = attached()
         there(port)

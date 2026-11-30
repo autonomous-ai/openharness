@@ -1879,6 +1879,66 @@ describe('a card\'s own need, for a dial that says needs', () => {
     })
   })
 
+  // Shown behind another card with no such dial, it rang nothing: the close that makes it new is its first ring, which the
+  // hour counts as it counts a rouse's.
+  describe('one that rang nothing, behind another question of its agent', () => {
+    /** W(1), which rang, and W(2), which rang nothing, behind that question; then a dial that says `needs`. */
+    const plugged = () => {
+      const rig = desk()
+      rig.state.held.add('a')
+      expect(say(rig, W(1)).card?.rang).toBe(true)
+      expect(say(rig, W(2)).card?.rang).toBe(false)
+      rig.state.needs = true
+      return rig
+    }
+    /** That question closes. */
+    const close = (rig: Rig) => {
+      rig.state.held.delete('a')
+      return rig.notices.reask('a')
+    }
+
+    it('takes one of the hour\'s twenty as that one closes, and is told of, once', () => {
+      const rig = plugged()
+      // A close that leaves another question open rings nothing.
+      expect(rig.notices.reask('a')).toEqual([])
+      expect(close(rig)).toEqual([{ id: cid(2), kind: 'waiting' }])
+      expect(news(rig)).toEqual([[cid(1), 2 * MIN], [cid(2), 2 * MIN]])
+      expect(rig.notices.reask('a')).toEqual([])
+      expect(hourLeft(rig)).toBe(18)
+    })
+
+    it('stays a row that is not new with none of the hour left, till a later close', () => {
+      const rig = plugged()
+      expect(hourLeft(rig)).toBe(19)
+      expect(close(rig)).toEqual([])
+      expect(news(rig)).toEqual([[cid(1), 2 * MIN], [cid(2), undefined]])
+      rig.state.at += 3_600_000
+      expect(close(rig)).toEqual([{ id: cid(2), kind: 'waiting' }])
+    })
+
+    it('rings nothing, and takes none of the hour, with no such dial', () => {
+      const rig = plugged()
+      rig.state.needs = false
+      expect(close(rig)).toEqual([])
+      expect(news(rig)).toEqual([[cid(1), 2 * MIN], [cid(2), undefined]])
+      expect(hourLeft(rig)).toBe(19)
+    })
+
+    it('one roused behind that question takes no second of the hour', () => {
+      const rig = desk({ needs: true })
+      rig.state.present.add('a')
+      rig.state.held.add('a')
+      say(rig, W(1))
+      say(rig, W(2))
+      rig.state.present.clear()
+      rig.notices.rouse('a')
+      rig.notices.rouseNeeds('a')
+      expect(close(rig)).toEqual([])
+      expect(news(rig)).toEqual([[cid(1), 2 * MIN], [cid(2), 2 * MIN]])
+      expect(hourLeft(rig)).toBe(18)
+    })
+  })
+
   describe('after a restart', () => {
     const listed = (): ListedAgent[] => [{ agentId: 'a', session: 'claude:S1', panes: [] }]
 
