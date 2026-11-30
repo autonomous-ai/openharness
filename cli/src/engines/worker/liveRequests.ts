@@ -5,7 +5,7 @@ import type { RuntimeField } from '../facets/runtime.js'
 import type { EngineLive } from '../facets/live.js'
 import { transcriptFields } from '../kit/runtime.js'
 import { transcriptCloses } from '../../lib/transcriptControls.js'
-import { record, READER_REPLY_BYTES, type ReaderEngine } from './protocol.js'
+import { EngineReadError, record, READER_REPLY_BYTES, type ReaderEngine, type ReaderErrorCode } from './protocol.js'
 import { LiveStreams } from './liveStreams.js'
 import {
   liveCursor, LIVE_CACHE_BYTES, LIVE_CACHE_SESSIONS, LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET,
@@ -96,8 +96,7 @@ export function engineLiveRequests(engine: ReaderEngine, deps: LiveRequestDeps =
     if (old) { bytes -= old.bytes.length; replies.delete(token); parts.delete(old.id) }
     if (streams) (await streams).forget(token, release)
   }
-  const failure = (error: string) => ({ version: LIVE_VERSION, error,
-    retryable: error !== 'ENGINE_INVALID_REQUEST' && error !== 'ENGINE_REPLY_TOO_LARGE' })
+  const failure = (error: string) => ({ version: LIVE_VERSION, error, retryable: new EngineReadError(error as ReaderErrorCode).retryable })
   const fragment = (reply: Reply, offset: number): Record<string, unknown> => ({ version: LIVE_VERSION,
     part: reply.id, offset, bytes: reply.bytes.length, hash: reply.hash,
     data: reply.bytes.subarray(offset, offset + partSize).toString('base64') })
@@ -151,7 +150,7 @@ export function engineLiveRequests(engine: ReaderEngine, deps: LiveRequestDeps =
       })()])
     } catch (error) {
       await forget(ask.token)
-      return failure(error instanceof Error && ['ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_CONTROL_BOUNDARY_CHANGED'].includes(error.message)
+      return failure(error instanceof Error && ['ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_CONTROL_BOUNDARY_CHANGED', 'ENGINE_TRANSCRIPT_REFUSED'].includes(error.message)
         ? error.message : 'ENGINE_UNAVAILABLE')
     } finally { clearTimeout(timer); pending-- }
   }

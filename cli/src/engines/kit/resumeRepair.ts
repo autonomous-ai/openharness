@@ -16,6 +16,7 @@ export { REPAIR_LIMITS, ResumePreparationError, type HistoryRepair, type RepairL
 import { staysInside } from '../../lib/pathContainment.js'
 import { removeQuietly } from '../../lib/removePath.js'
 import { findSessionFile } from './sessionRecords.js'
+import { windowsShape } from './transcriptOpen.js'
 
 type JsonObject = Record<string, unknown>
 
@@ -227,9 +228,11 @@ async function scanHistory(contract: ResumeRepairContract, fd: number, size: num
  * `current` is the resume's own: once it is false the repair stops, and nothing is replaced. Past `limits` the
  * history resumes as it is (`unrepaired`), and so it does when the resume was cancelled.
  */
-export function locateRepairHistory(contract: ResumeRepairContract, sessionId: string, transcriptPath: string | null | undefined, sessionRoots: readonly string[]) {
+export function locateRepairHistory(contract: ResumeRepairContract, sessionId: string, transcriptPath: string | null | undefined, sessionRoots: readonly string[],
+  platform: NodeJS.Platform = process.platform) {
   const byId = () => sessionRoots.reduce<string | null>((found, sessions) => found ?? findSessionFile(sessionId, sessions, contract.sessions), null)
-  let file = transcriptPath || byId()
+  // On Windows a path that is not on a drive is as one that is not there.
+  let file = transcriptPath && !windowsShape(transcriptPath, platform) ? transcriptPath : byId()
   // A missing history still follows the engine's existing resume/fresh fallback.
   if (!file) return null
   let before: ReturnType<typeof lstatSync>

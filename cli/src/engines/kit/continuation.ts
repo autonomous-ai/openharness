@@ -4,15 +4,15 @@
  * (engines/sessionStore.golden.spec.ts). Cheap and bounded: it runs on every reconciler pass, so a continuation
  * that is real binds on the pass after its first turn lands.
  */
-import { open, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { SessionStoreContract } from '../facets/sessionStore.js'
+import { openTranscript, transcriptStat } from './transcriptOpen.js'
 
 type Continuation = NonNullable<SessionStoreContract['continuation']>
 
 /** The last `maxBytes` of a file, as text. */
 async function tailBytes(path: string, maxBytes: number): Promise<string> {
-  const handle = await open(path, 'r')
+  const handle = await openTranscript(path)
   try {
     const info = await handle.stat()
     const start = Math.max(0, info.size - maxBytes)
@@ -28,7 +28,7 @@ async function tailBytes(path: string, maxBytes: number): Promise<string> {
 
 /** The first `maxBytes` of a file. */
 export async function headBytes(path: string, maxBytes: number): Promise<Buffer> {
-  const handle = await open(path, 'r')
+  const handle = await openTranscript(path)
   try {
     const length = Math.min((await handle.stat()).size, maxBytes)
     if (length <= 0) return Buffer.alloc(0)
@@ -90,7 +90,7 @@ export async function continuedIn(rule: Continuation, transcriptPath: string): P
   if (!nextId) return null
   const nextPath = join(dirname(transcriptPath), `${nextId}${rule.suffix}`)
   try {
-    if (!(await stat(nextPath)).isFile()) return null
+    await transcriptStat(nextPath)
   } catch {
     return null
   }

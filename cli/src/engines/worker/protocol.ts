@@ -23,13 +23,15 @@ export const READER_WAIT_MS = 5_000
 
 export const READER_ERRORS = [
   'ENGINE_UNAVAILABLE', 'ENGINE_BUSY', 'ENGINE_INVALID_REQUEST', 'ENGINE_INVALID_REPLY',
-  'ENGINE_REPLY_TOO_LARGE', 'ENGINE_STALE_REPLY',
+  'ENGINE_REPLY_TOO_LARGE', 'ENGINE_STALE_REPLY', 'ENGINE_TRANSCRIPT_REFUSED',
 ] as const
 export type ReaderErrorCode = typeof READER_ERRORS[number]
 
 export class EngineReadError extends Error {
   constructor(readonly code: ReaderErrorCode) { super(code) }
-  get retryable(): boolean { return this.code !== 'ENGINE_INVALID_REQUEST' && this.code !== 'ENGINE_REPLY_TOO_LARGE' }
+  get retryable(): boolean {
+    return this.code !== 'ENGINE_INVALID_REQUEST' && this.code !== 'ENGINE_REPLY_TOO_LARGE' && this.code !== 'ENGINE_TRANSCRIPT_REFUSED'
+  }
 }
 
 export function readerEngine(name: string): name is ReaderEngine { return Object.hasOwn(READER_SERVICES, name) }
