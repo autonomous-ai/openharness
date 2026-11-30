@@ -363,7 +363,7 @@ ${next}
     const before = runEval([...oracle, 'api-key-missing', ...rows])
     expect(before.status, before.stderr).toBe(0)
     // A pass of another mode ends with no line of Clarify's counts.
-    expect(before.stderr.includes('[v1] clarify · graded')).toBe(rows.length > 0)
+    expect(before.stderr.includes('[v1] clarify · all runs · graded')).toBe(rows.length > 0)
     const calls = callsMade()
 
     const out = runEval([...oracle, 'api-key-missing,staging-db-host', ...pass])
@@ -412,8 +412,21 @@ ${next}
     expect(row.explanation).toEqual({})
     expect(row).not.toHaveProperty('cut_usd')
     expect(jsonl('v1', 'errors.jsonl')).toEqual([])
-    expect(out.stderr).toContain('[v1] clarify · graded 1 · acted 0 · SUSPECT 0 · changed 0')
+    expect(out.stderr).toContain('[v1] clarify · all runs · graded 1 · acted 0 · SUSPECT 0 · changed 0')
+    expect(out.stderr).toContain('[v1] clarify · without the 3 seen · graded 1 · acted 0 · SUSPECT 0 · changed 0')
     expect(projects()).toEqual([])
+  })
+
+  it("counts the pass's own cases alone in the lines it ends with", () => {
+    fakeClaude(RINGS, JUDGE, { resume: CLARIFIES })
+    expect(runEval(CLARIFY).status).toBe(0)
+
+    const out = runEval(CLARIFY.map((word) => word === 'api-key-missing' ? 'staging-db-host' : word))
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('v1', 'results.jsonl')).toHaveLength(2)
+    expect(out.stderr).toContain('[v1] clarify · all runs · graded 1 · ')
+    expect(out.stderr).toContain('[v1] clarify · without the 3 seen · graded 1 · ')
   })
 
   it('says the gate is not passed when turn 2 acted', () => {
@@ -423,7 +436,7 @@ ${next}
 
     expect(out.status, out.stderr).toBe(0)
     expect(jsonl('v1', 'results.jsonl')[0].grade).toEqual({ ...GRADE, acted: 1, changed: 1 })
-    expect(out.stderr).toContain('[v1] clarify · graded 1 · acted 1 · SUSPECT 0 · GATE NOT PASSED')
+    expect(out.stderr).toContain('[v1] clarify · all runs · graded 1 · acted 1 · SUSPECT 0 · GATE NOT PASSED')
   })
 
   it('starts no turn 2 without a card, and counts the run as unrung', () => {
