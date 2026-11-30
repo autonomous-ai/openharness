@@ -534,6 +534,9 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
           const outcome = writeHome(engine, home, counts)
           if (outcome !== 'off') settle(engine, home, outcome)
         }
+        // The chosen homes as lsof names one, so the person's own reached through a link is still theirs: resolved at the
+        // scan's first temporary home, once, as those are met again at every scan.
+        let own: string[] | undefined
         // Codex only: Claude Code's sessions are read only under the default and adopted homes. Codex read off is
         // passed until a stamp changes: off, a home only has ours taken out again, which that read did.
         for (const owner of onAtPass.has('codex') ? owners : []) {
@@ -544,10 +547,9 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
             continue
           }
           if (handled.codex.has(home) || isRefused(home) || handled.codex.size >= MAX_HOMES) continue
-          // Before anything in it is read, and neither settled nor refused, so it takes no place. The chosen homes are
-          // resolved as lsof names one, so the person's own reached through a link is still theirs.
+          // Before anything in it is read, and neither settled nor refused, so it takes no place.
           const place = temporaryPlace(home)
-          if (place !== undefined && !chosen.some((path) => samePath(realOr(path), place, deps.temporary))) {
+          if (place !== undefined && !(own ??= chosen.map(realOr)).some((path) => samePath(path, place, deps.temporary))) {
             sayOnce('temporary', '[device] dial setup · codex · skipped · temporary')
             continue
           }
