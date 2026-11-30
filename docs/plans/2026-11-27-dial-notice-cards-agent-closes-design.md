@@ -32,9 +32,16 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
 3. **The dial shows one card an agent**, as today: the oldest waiting card, else the other card. Its line ends with
    its place when there are more, for example `(1/3)`. The protocol and the firmware do not change: one question an
    agent (`cable/notices.ts` `held`).
+   - **A dial that says `needs: "v1"`** (Diego, 2026-11-30; [design](2026-11-30-notice-reply-design.md); none on sale
+     does yet) is given every card, each a row of its own with its own line and no place, but those of an agent that
+     has a wait or a pane question open. Every other dial shows one an agent, as above.
 4. **Rings.** A card rings when it reaches the dial, under today's rules: Part 2's present rule holds it quiet, Part
    2b rouses a quiet one once, the hour's 20 apply. A waiting card that comes up because the one before it closed does
    not ring: the person was already rung for that agent. It shows on the dial and in the drawer.
+   - **On a dial that says `needs`** each card rings as it is sent, behind another of its agent too, and none for coming
+     up. The present rule holds it quiet there too; at the turn's end with the person gone each quiet card of the agent
+     rings once, for one of the hour's 20 each, while the hour has one. A card held back by a wait or a pane question rings
+     as that closes. A card rung on both kinds of dial takes one of the hour's 20; a restored one does not ring.
 5. **Who closes a card.**
    - The agent: `harness device notify --done <id>` or `--done all` (below).
    - Harness, only where the agent cannot: the agent is gone (its session ended or no list holds it: `notices.look`,
@@ -75,6 +82,9 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
        a new session id, reads the same (P12). No session named, or another engine, ends nothing.
    - **`/clear` and `/new` in Codex outside a Harness pane end nothing** (P13): nothing names the thread they replaced,
      so its cards stay until another end.
+   - **Voice on a card**, on a dial that says `needs` (the same design): the person's words, once their route says they
+     reached the session that rang, close that card alone, as answered. A prompt heard while they are on their way does
+     not close the agent's other card.
    - Nothing else closes a card.
 6. **Across agents:** the pending total stays at 20 (`NOTICES_PENDING_MAX`), the oldest dropped first.
 7. **The place** is `(1/m)`: the card shown is always the agent's first open card, `m` all its open cards, waiting and
