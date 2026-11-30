@@ -3,8 +3,8 @@
 // start, at each attach and at each open scan. The plugin reads from the homes'
 // record whether a dial attached here once, the version that last set it up and the Orca homes it turned on. Harness's
 // extension (vscodeExtensionSetup.ts), in VS Code and in Cursor, reads and saves each editor's version through it too,
-// and Orca's own plugin its versions, so the record has one writer. The start also looks at the engines' commands that
-// were left, each minute while one is.
+// and Orca's own plugin its versions, so the record has one writer. Each of these moments also looks at the engines'
+// commands that were left, whichever process left them, and while one is, so does each minute.
 import type { ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
 import { readPluginHomes } from '../devices/dialSkillFiles.js'
@@ -85,17 +85,15 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
    *  Claude Code's skill follow in the same moment, not a scan later. Codex's plugin last, over the Codex homes the
    *  skill setup serves after it. */
   const moment = async (homesStep: () => void, attached = false): Promise<void> => {
+    // Not waited for, and before the passes, which a left command can hold up.
+    void watchLeftCommands(deps.dataDir, deps.log)
     homesStep()
     if (await plugin.pass(attached)) homes.scanned([])
     await codexPlugin.pass(attached)
   }
 
   return {
-    started() {
-      // Before the pass, which a left command can hold up; a look that fails is never the pass's.
-      void watchLeftCommands(deps.dataDir, deps.log).catch(() => {})
-      return moment(() => homes.started())
-    },
+    started: () => moment(() => homes.started()),
     attached: () => moment(() => homes.attached(), true),
     scanned: (owners) => moment(() => homes.scanned(owners)),
     vscode: () => homes.vscode(),

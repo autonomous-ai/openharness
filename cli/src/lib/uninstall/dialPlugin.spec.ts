@@ -19,7 +19,7 @@ import { DIAL_SKILL } from '../../devices/dialSkill.js'
 import * as records from '../../devices/dialSkillFiles.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
 import { recordRunning } from '../../testing/engineRunRecord.js'
-import { engineRuns, type EngineHold, type RunningCommand } from '../engineRuns.js'
+import { engineRuns, type EngineHold } from '../engineRuns.js'
 import { DIAL_PLUGIN_STEP_MS, removeDialPlugin, type DialPluginDeps, type DialPluginRemoval } from './dialPlugin.js'
 
 // Copies of the modules, so a test can fail the trust records' removal, and one read of the records.
@@ -168,22 +168,19 @@ function rig(over: Partial<DialPluginDeps> = {}) {
     looked.push(`${engine} ${tildify(home)}`)
     return missing.has(engine) ? null : run(home)
   }
-  /** What the record holds, as [turns] has it. */
-  const record = {
-    hold: async (engine: DialEngine, waitMs: number): Promise<EngineHold | null> => {
+  const deps: DialPluginDeps = {
+    platform: 'darwin', dataDir, folder, claudeHome, codexHome, tildify,
+    claudeIn: async (home) => find('claude', home, claudeIn), codexIn: async (home) => find('codex', home, codexIn),
+    hold: async (engine, waitMs) => {
       holds.push([engine, waitMs])
       return turns[engine] ?? null
     },
-    running: async (engine: DialEngine): Promise<RunningCommand[]> => {
+    // The record as [turns] has it.
+    running: async (engine) => {
       const turn = turns[engine]
       if (turn && 'unrecorded' in turn) throw new Error(turn.unrecorded)
       return turn ? [turn.busy] : []
     },
-  }
-  const deps: DialPluginDeps = {
-    platform: 'darwin', dataDir, folder, claudeHome, codexHome, tildify,
-    claudeIn: async (home) => find('claude', home, claudeIn), codexIn: async (home) => find('codex', home, codexIn),
-    ...record,
     starting: () => { started.push(calls.length) }, now: () => state.now, ...over,
   }
 

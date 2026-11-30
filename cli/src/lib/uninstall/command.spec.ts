@@ -1085,7 +1085,7 @@ describe('the engines\' commands that still run', () => {
         ...onDisk(home, [root], moveLockPath(root)), runningCommands: () => runs.running(),
         removeDialPlugin: (keepData, starting) => removeDialPlugin({
           platform: 'linux', dataDir, folder: join(root, 'claude-marketplace'), claudeHome: join(home, '.claude'), codexHome, starting,
-          claudeIn: async () => null, hold: (engine, waitMs) => runs.hold(engine, waitMs), now: Date.now, tildify: (path) => path.replace(home, '~'),
+          claudeIn: async () => null, hold: runs.hold, running: runs.running, now: Date.now, tildify: (path) => path.replace(home, '~'),
           // As lib/engineCommand.ts leaves one: recorded, past its time, and still running when its starter has gone.
           codexIn: async () => async (args) => {
             calls.push(args.join(' '))

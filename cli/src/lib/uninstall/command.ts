@@ -155,7 +155,7 @@ export interface UninstallDeps {
   stopDaemon(): Promise<{ pid: number | null; stopped: boolean }>
   endPtyHosts(): Promise<PtyHostEnd[]>
   removeHooks(): Promise<UninstallHookFile[]>
-  /** [starting]: called once, only when an engine is asked to do something. */
+  /** [starting]: called once, only when an engine is asked to do something, or a command of it is waited for. */
   removeDialPlugin(keepData: boolean, starting: () => void): Promise<DialPluginRemoval>
   /** The engines' commands that run, whoever started them (lib/engineRuns.ts), by the record in the data folder. */
   runningCommands(): Promise<RunningCommand[]>
@@ -338,9 +338,9 @@ function mayStay(deps: UninstallDeps, plan: RemovalPlan, left: readonly StillThe
 }
 
 /**
- * The files of [dir], one of the roots; [running]: a command of an engine still runs. Returns false when they were not
- * removed nor set to be: the uninstall is then only partly done. [handover.done] is set once a Windows last step has
- * them, and the uninstall marker with them.
+ * The files of [dir], one of the roots; [running]: a command of an engine still runs, or may. Returns false when they
+ * were not removed nor set to be: the uninstall is then only partly done. [handover.done] is set once a Windows last
+ * step has them, and the uninstall marker with them.
  */
 function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, running: boolean, problems: string[], handover: { done: boolean }): boolean {
   const windows = deps.platform === 'win32'
@@ -561,8 +561,12 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
     () => reportPath(deps, deps.removePathEntry(), problems))
 
   // Before the roots' files, which take the record.
-  await step(problems, (detail) => `Harness could not tell which commands of Claude Code and Codex still run (${detail}): let any of them end before you install Harness again`, async () => {
-    for (const command of await deps.runningCommands()) {
+  await step(problems, (detail) => `Harness could not tell which commands of Claude Code and Codex still run (${clause(detail)}): let any of them end before you install Harness again`, async () => {
+    const commands = await deps.runningCommands().catch((error: unknown) => {
+      running = true // one may
+      throw error
+    })
+    for (const command of commands) {
       running = true
       deps.out(`· ${working(command.engine, command)}`)
     }

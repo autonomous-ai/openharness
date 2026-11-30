@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import type { ClaudePluginFiles, ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
 import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexMarketplace, codexRemove, codexSetUp, codexUpdate, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
 import type { TrustWrite } from '../devices/codexPluginTrust.js'
-import { listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
+import { CODEX_NOT_SET_UP, listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
 
 /** What a day's tally counts of the Codex plugin's setup: what Claude Code's counts, a folder left for Codex to ask
  *  about, and a home whose marketplace is the person's own. */
@@ -35,7 +35,8 @@ export interface DialCodexPluginSetupDeps {
   /** A dial attached here once, and `disable` has not removed Codex; read anew at each call. undefined: not known
    *  (dial-skill.json could not be read), and nothing is installed, recorded or undone on it. */
   wanted(): boolean | undefined
-  /** dial-setup.json's codexPlugin: a home's real path to the CLI version that last set the plugin up there. */
+  /** dial-setup.json's codexPlugin: a home's real path to the CLI version that last set the plugin up there, or to
+   *  CODEX_NOT_SET_UP. */
   recorded(): Readonly<Record<string, string>>
   /** [version] null removes [home]'s entry. false when it could not be saved, or the record holds MAX_HOMES homes and
    *  not [home]. */
@@ -43,8 +44,8 @@ export interface DialCodexPluginSetupDeps {
   /** The plugin at [root] trusted in [home]'s config.toml, only when its fingerprint is [expected]
    *  (devices/codexPluginTrust.ts writePluginTrust). */
   trust(home: string, root: string, expected: string): TrustWrite
-  /** Whether a command of Codex's runs, or that cannot be known: what a home's files say then is no answer. Asked at most
-   *  once a pass. */
+  /** Whether a command of Codex's runs, or that cannot be known: what a home's files say then is no answer. Asked right
+   *  before each home whose stats changed is looked at, as another process can start one at any time. */
   held(): Promise<boolean>
   now(): number
   count(kind: CodexSetupCount, reason?: string): void
@@ -85,11 +86,11 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   let fullSaid = false
   /** Homes a `disable` that landed during their install left the plugin in, as its removal failed, and homes whose
    *  `plugin add` was left and can end after a `disable`: removed at the passes after their hour while Codex is not
-   *  wanted, as nothing else would take out what this setup put in. A setup that is done since owes nothing: a `disable`
-   *  finds the plugin by itself. */
+   *  wanted, as nothing else would take out what this setup put in. Only a setup that is done since owes nothing: a
+   *  `disable` finds the plugin by itself. */
   const owed = new Set<string>()
-  /** This pass's answer of held(), once asked or once a step of it met a command that is not over. */
-  let heldNow: boolean | undefined
+  /** Whether held(), or a step of this pass, met a command that is not over. */
+  let heldNow = false
 
   const wait = (home: string): void => {
     // Only hours not yet up are kept, so the map holds no more homes than can fail within one.
@@ -116,7 +117,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     failed(home, codexFailureWords(failure))
     return 'go'
   }
-  const held = async (): Promise<boolean> => heldNow ??= await deps.held()
+  const held = async (): Promise<boolean> => heldNow ||= await deps.held()
   const tooOld = (): boolean => deps.now() - tooOldAt < CODEX_RETRY_MS
 
   const trusted = (home: string, matched: boolean): void => {
@@ -189,6 +190,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     const removed = await codexRemove({ run, home, platform: deps.platform })
     if (removed.ok) {
       owed.delete(home)
+      // One never set up leaves the record; one that was keeps its version, and the plugin stays out of it.
+      if (deps.recorded()[home] === CODEX_NOT_SET_UP && !deps.record(home, null)) failed(home, 'record')
       return 'go'
     }
     owed.add(home)
@@ -197,12 +200,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
 
   async function undoStep(lookup: (home: string) => Promise<ClaudeRun | null>): Promise<void> {
     const due = [...owed].filter((home) => !waiting(home))
-    if (!due.length || tooOld()) return
-    const wanted = deps.wanted()
-    // Wanted again: such a home is set up as any other, and nothing is owed once no left `plugin add` can still put the
-    // plugin in.
-    if (wanted === true && !await held()) owed.clear()
-    if (wanted !== false) return
+    // Wanted again, such a home is set up as any other, and owed until that is done.
+    if (!due.length || tooOld() || deps.wanted() !== false) return
     for (const home of due) {
       // Its marketplace became the person's own since: a plugin there is theirs, and nothing is owed.
       if (codexMarketplace(home, deps.plugin.folder) === 'own') {
@@ -216,12 +215,17 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
 
   async function setUp(home: string, run: ClaudeRun, files: ClaudePluginFiles): Promise<Next> {
     const install = { run, home, platform: deps.platform, folder: deps.plugin.folder, files }
-    const done = Object.hasOwn(deps.recorded(), home) ? await codexUpdate(install) : await codexSetUp(install)
+    const version = deps.recorded()[home]
+    const done = version === undefined || version === CODEX_NOT_SET_UP ? await codexSetUp(install) : await codexUpdate(install)
     // A step that failed after the add left the plugin in the home: it is recorded or undone as one set up, so the add
     // does not run again each hour, and `disable` finds it.
     if (!done.ok && !done.added) {
-      // Any other call that was left puts nothing in.
-      if (done.left && done.step === 'install') owed.add(home)
+      // Any other call that was left puts nothing in. Recorded, a `disable` and the uninstall find what this one puts in
+      // once this process is gone, and what it owes with it.
+      if (done.left && done.step === 'install') {
+        owed.add(home)
+        if (version === undefined && !deps.record(home, CODEX_NOT_SET_UP)) deps.count('failed', 'record')
+      }
       return stepFailed(home, done)
     }
     owed.delete(home)
@@ -323,7 +327,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     async pass(attached = false) {
       if (running) return
       running = true
-      heldNow = undefined
+      heldNow = false
       // One answer a pass, so each home's lookup reads the login shell's PATH alike.
       let shell: boolean | undefined
       const lookup = (home: string): Promise<ClaudeRun | null> => deps.codex(home, shell ??= shellNow(attached))

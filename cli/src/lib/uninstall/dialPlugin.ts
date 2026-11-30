@@ -20,8 +20,8 @@
  * The removal marks in dial-skill.json are the person's word and stay. What was taken out leaves both records, so a
  * later install that finds them sets it up again: without --keep-data too, as the data can outlive the uninstall. What
  * the person had turned off or removed keeps its record, and with --keep-data a plugin they turned off that has no
- * version recorded stays as it is. An Orca account's home is only turned off, which a later install takes as the
- * person's: that is said.
+ * version recorded (CODEX_NOT_SET_UP is none) stays as it is. An Orca account's home is only turned off, which a later
+ * install takes as the person's: that is said.
  */
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -30,9 +30,9 @@ import { claudeDisable, claudeHomeDisable, claudeMarketplace, claudeMarketplaceR
 import { codexHomeState, codexMarketplaceRemove, codexRemove, type CodexRun } from '../../devices/codexPlugin.js'
 import { readConfigText, removePluginTrust } from '../../devices/codexPluginTrust.js'
 import { DIAL_PLUGIN_ID, readClaudeMarketplace, readClaudePlugin, removeWrittenSkill, skillsFolderOf } from '../../devices/dialSkill.js'
-import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
+import { CODEX_NOT_SET_UP, DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
 import { heldAs, TURN_WAIT_MS, type EngineAnswer } from '../engineCommand.js'
-import type { EngineHold } from '../engineRuns.js'
+import type { EngineHold, RunningCommand } from '../engineRuns.js'
 
 export interface DialPluginDeps {
   platform: NodeJS.Platform
@@ -49,7 +49,10 @@ export interface DialPluginDeps {
   codexIn(home: string): Promise<CodexRun | null>
   /** lib/engineRuns.ts's, of the data folder's record. */
   hold(engine: DialEngine, waitMs: number): Promise<EngineHold | null>
-  /** Once, right before the first command an engine is asked: the step can take as long as its bounds. */
+  /** The same. */
+  running(engine: DialEngine): Promise<RunningCommand[]>
+  /** Once, right before the first command an engine is asked or the first wait for another's: the step can take as long
+   *  as its bounds. */
   starting(): void
   now(): number
   tildify(path: string): string
@@ -195,6 +198,9 @@ function keepRunning({ removal, running, unrecorded }: Step, engine: DialEngine,
 /** Whether a command of [engine] still has its turn, once it was waited for. Asked before its first home's file is read:
  *  what one says while a command still writes is no answer. */
 async function heldByAnother(step: Step, engine: DialEngine): Promise<boolean> {
+  // A record that cannot be read has no turn to wait for, as the hold says.
+  const running = await step.deps.running(engine).catch(() => [])
+  if (running.length > 0) step.starting()
   const hold = await step.deps.hold(engine, step.turnMs())
   if (hold) keepRunning(step, engine, heldAs(hold))
   return step.running.has(engine)
@@ -356,20 +362,25 @@ function dropClaudeMarketplace(step: Step, home: Home, find: () => Promise<Claud
 async function takeFromCodex(step: Step, { setup, written }: Records): Promise<void> {
   const { deps, removal: { problems } } = step
   const held = await heldByAnother(step, 'codex')
-  const named = Object.keys(setup.codexPlugin ?? {})
+  const plugin = setup.codexPlugin ?? {}
+  const named = Object.keys(plugin)
+  const versioned = named.filter((home) => plugin[home] !== CODEX_NOT_SET_UP)
   const folders = [...setup.homes.codex, ...written.codex]
   const recorded = [...named, ...folders.map((skills) => dirname(skills))]
-  const [namedReal, recordedReal] = [named, recorded].map(realPaths)
+  const [namedReal, versionedReal, recordedReal] = [named, versioned, recorded].map(realPaths)
   const leaves = held ? namedHomes(deps.codexHome, named, folders) : new Set<string>()
   for (const home of homesOf(deps.codexHome, recorded)) {
-    const reason = await reasonOf(async () => leaves.has(home.real) ? 'busy' : fromCodex(step, home, namedReal.has(home.real), recordedReal.has(home.real)))
+    const reason = await reasonOf(async () => leaves.has(home.real) ? 'busy' : fromCodex(step, home, {
+      named: namedReal.has(home.real), versioned: versionedReal.has(home.real), recorded: recordedReal.has(home.real),
+    }))
     if (reason) problems.push(left(step, 'codex', home, reason))
   }
 }
 
-/** Harness's as `disable` takes it: its marketplace Harness's folder, or none left in a home the record names, with the
- *  version that set it up there ([named]). */
-async function fromCodex(step: Step, home: Home, named: boolean, recorded: boolean): Promise<string | undefined> {
+/** Harness's as `disable` takes it: its marketplace Harness's folder, or none left in a home dial-setup.json's codexPlugin
+ *  names ([named]). [versioned]: by a version that set it up there, so a later install never sets it up again;
+ *  [recorded]: a record names [home], if only for its skill. */
+async function fromCodex(step: Step, home: Home, { named, versioned, recorded }: { named: boolean; versioned: boolean; recorded: boolean }): Promise<string | undefined> {
   const { deps, removal, taken } = step
   const state = codexHomeState(home.path, deps.folder)
   if (state === 'unknown') return recorded ? 'config.toml not read' : undefined
@@ -385,7 +396,7 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
     if (plugin === 'on') removal.notes.push(kept(step, 'codex', home))
     return undefined
   }
-  if (plugin === 'off' && step.keepData && !named) return undefined
+  if (plugin === 'off' && step.keepData && !versioned) return undefined
   if (!step.inTime()) return 'timeout'
   const run = await engineIn(step, 'codex', home)
   if (!run) {

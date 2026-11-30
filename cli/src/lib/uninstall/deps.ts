@@ -133,7 +133,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
           const bin = await (codex ??= engineLookup('codex', true))
           return bin === null ? null : codexPointed(bin, engineHome, engineHome)
         },
-        hold: (engine, waitMs) => runs.hold(engine, waitMs),
+        hold: (engine, waitMs) => runs.hold(engine, waitMs), running: (engine) => runs.running(engine),
         starting, now: Date.now, tildify: options.tildify,
       }, { keepData })
     },
