@@ -147,10 +147,13 @@ export interface DialUsageSink {
 }
 export type DialVoiceEnd =
   // since: when the send began, wall-clock ms: the words can start the agent's turn before the send returns.
-  | { outcome: 'sent'; agentId: string; since: number }
+  // spoken: when the recording ended, wall-clock ms: the send begins only after transcription, and a wait opened meanwhile
+  // is not one the words answer.
+  | { outcome: 'sent'; agentId: string; since: number; spoken: number }
   | { outcome: 'failed'; code: DialVoiceFailure; agentId?: string }
   | { outcome: 'cancelled'; agentId?: string }
   | { outcome: 'other' } // a draft, a form field, a search: use, not voice to an agent
-  // A reviewed draft the person sent: its words answer a wait, with no voice outcome of their own. since: as above.
+  // A reviewed draft the person sent: its words answer a wait, with no voice outcome of their own. since: as above,
+  // at the person's press of Send.
   | { outcome: 'draft_sent'; agentId: string; since: number }
 export type DialOpenEnd = { outcome: 'ok' } | { outcome: 'failed'; code: DialOpenFailure }

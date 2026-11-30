@@ -40,7 +40,7 @@ A question answered by reviewed speech is counted right already (`answer.reviewe
   `transcriptBindings.ts` 25 of 201 (about 15). The gate is untouched.
 - Codex in Zellij; a Claude pane closed before its first prompt; the voice failure counts.
 - No new name, so no backend behavior changes. `backend/src/types/dialUsage.ts`, the contract's byte-identical copy, takes
-  the new `DialVoiceEnd` line; no backend release is needed.
+  the new `DialVoiceEnd` line and field; no backend release is needed.
 
 ## Approaches
 
@@ -53,11 +53,13 @@ A question answered by reviewed speech is counted right already (`answer.reviewe
 
 ## The rule
 
-1. **Words** are a sent voice or a sent draft, with the agent and `since`, when the send began.
+1. **Words** are a sent voice or a sent draft, with the agent, `since`, when the send began, and `spoken`, when the person
+   finished speaking: as `voice.end` reached the daemon, before the transcription. A draft's `spoken` is its `since`, the
+   press of Send.
 2. **Reached** is what the voice counts already say: `delivered` (the agent's turn began within 10 s, or had begun while
    the send ran) or `queued` (an agent at work or waiting on the person, with no turn within 10 s). A failed, held,
    cancelled or `no_turn` voice reached nothing.
-3. Delivered words mark that agent's waits opened at or before `since`, and not ended before it, as the dial's.
+3. Delivered words mark that agent's waits opened at or before `spoken`, and not ended before `since`, as the dial's.
 4. Queued words mark only that agent's notice waits, by the same times: words held behind a turn, or steered into it, do
    not answer the permission prompt or the question the agent waits on. A wait is a notice's when its key is in the
    `notices` map (`noticeShown` comes before `waitOpened`).
@@ -66,15 +68,16 @@ A question answered by reviewed speech is counted right already (`answer.reviewe
    counts are added at its end, as before. A wait already the dial's, or `gone`, is counted at once.
 6. At most 64 (`WAITS_MAX`) are held; past it the oldest counts `elsewhere` at once. `stop()` counts every one held
    `elsewhere`. A detach leaves the held ones: their end was seen while the dial was on.
-7. Waits of another agent, and waits opened after `since`, are never marked by those words.
+7. Waits of another agent, and waits opened after `spoken`, are never marked by those words, sent direct or by the window:
+   the person never heard of a wait opened while the words were transcribed (harness-pm, 2026-11-30).
 8. The gateway reported no `dial_wait_dial_*` of a day with no dial use, so a spoken answer counted past UTC midnight, or
    after an unplug before the send returned, would have left the report, where today it is an `elsewhere`. A day with an
    answer on the dial is a used day for its waits, with no other use count (found in review, 2026-11-30).
 
 A draft is told by the session as its send succeeds: one more `DialVoiceEnd`, `{ outcome: 'draft_sent', agentId, since }`,
-through the same `voiceEnded`. `cableHost.ts` and `devices.ts` pass it on unchanged. Its words wait for the turn beside
-the voices', without any of the voices' counts; a turn its words start keeps today's rule for `prompted` (the person's
-hook only).
+through the same `voiceEnded`. A `sent` end gains `spoken`, always given. `cableHost.ts` and `devices.ts` pass both on
+unchanged. A draft's words wait for the turn beside the voices', without any of the voices' counts; a turn its words start
+keeps today's rule for `prompted` (the person's hook only).
 
 ## Design (docs/feature-design-rules.md)
 
@@ -90,18 +93,24 @@ In `cable/dialUsage.spec.ts`, each red today:
 - the four cases above;
 - a draft whose turn starts after its send returned, and one whose turn started before it; neither adds a `dial_voice_*`
   count but what `other` adds, or a value count;
-- a queued draft marks a notice's wait only.
+- a queued draft marks a notice's wait only;
+- a voice spoken 2,000 ms before its send began: a wait opened 1 ms after `spoken` is `elsewhere`, delivered or (a notice)
+  queued, ended before or after its words reached the agent; opened at `spoken`, `dial` (a control).
 
 Controls, green before and after: a `no_turn` voice (and draft), a voice to another agent, a wait opened after the send
 began, a wait that ended before it began, a queued voice with a prompt's wait, a failed, held or cancelled voice: all
 `elsewhere`. The hold: nothing at 9,999 ms, `elsewhere` at 10,000; the 65th held counts the oldest; `stop()` counts them.
 
 In `cable/cableSession.spec.ts`: a draft's send that succeeds says `draft_sent` with the time its send began; a refused,
-thrown or discarded one says nothing.
+thrown or discarded one says nothing. In `cable/cableVoice.spec.ts`: a voice whose transcription takes 2,000 ms says
+`spoken` at `voice.end` and `since` as its send began, direct and by the window.
+
+In `gateway/dialUsage.spec.ts`, invariants: every kind of day closes in one group only, and reports the waits it held.
 
 In `services/devices.spec.ts`, red today, through the real order of events: an outside agent's wait closed by the turn
 its voice started, an other notice card's, a waiting card's closed by its agent's `--done`, and a Harness agent's
-question ended by that turn, all `dial_wait_dial_*`.
+question ended by that turn, all `dial_wait_dial_*`; an outside agent's wait opened between `spoken` and `since` and
+closed by the turn its voice started, `elsewhere`.
 
 ## Docs in the same pull request
 

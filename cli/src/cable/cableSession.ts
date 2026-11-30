@@ -2577,6 +2577,7 @@ export class CableSession {
   private async answerVoice(segments: VoiceSegments | undefined, review: boolean,
     decide: (end: DialVoiceEnd) => void): Promise<void> {
     const arrived = performance.now()
+    const spoken = Date.now()
     const turn = this.voice
     const generation = this.voiceGeneration
     const uploadId = this.voiceUploadId
@@ -2750,7 +2751,7 @@ export class CableSession {
         ? await this.host.routeInWindow(transcript, turn.cmd)
         : ({ t: 'unavailable' } as const)
       // Sent whatever happened here meanwhile: an abort or a newer recording does not take back what the window delivered.
-      if (inWindow.t === 'sent') decide({ outcome: 'sent', agentId: inWindow.agentId, since })
+      if (inWindow.t === 'sent') decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken })
       if (!current()) return
       if (inWindow.t === 'sent') {
         this.log(`cable: the window routed the spoken task → ${inWindow.agentId.slice(0, 8)}`)
@@ -2856,7 +2857,7 @@ export class CableSession {
       await reply({ t: 'voice.error', message: 'Could not send. Check the terminal before trying again.' })
       return
     }
-    decide({ outcome: 'sent', agentId, since })
+    decide({ outcome: 'sent', agentId, since, spoken })
     if (carried) {
       this.passageCarry.clear(carried.id)
       this.voiceCarryId = undefined
