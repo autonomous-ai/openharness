@@ -666,7 +666,7 @@ function Restart-HarnessDaemon {
   # them. It also restarts when only the terminal host moved: a daemon holds on to the host it started with, so a new
   # host is used only after a restart. Nothing happens when neither version changed, on a first install, or when no
   # daemon runs. An explicit install installs: pty-rejected.json is the updater's back-off and is not read here.
-  # It answers whether it moved the daemon, or 'did-not-start' when the new build did not start.
+  # It answers whether it moved the daemon, or 'did-not-start' when the new build did not start or cannot work.
   param([string]$Command, [string]$Before, [string]$After, [string]$PtyBefore, [string]$PtyAfter)
   $cliMoved = $Before -and $Before -ne $After
   $ptyMoved = $PtyBefore -and $PtyBefore -ne $PtyAfter
@@ -695,7 +695,13 @@ function Restart-HarnessDaemon {
   $start = Start-Process -FilePath $Command -ArgumentList 'start' -NoNewWindow -PassThru
   $null = $start.Handle
   $start.WaitForExit()
-  if ($start.ExitCode -ne 0) {
+  $started = $start.ExitCode -eq 0
+  if ($started) {
+    # With its output captured `harness start` answers 0 over a daemon that cannot work (startReport.ts startExitCode):
+    # the daemon is asked. The words alone are looked for, as the row's glyph may read as other characters here.
+    $started = -not (@(Invoke-HarnessNative { & $Command status }) -match '^\s*status\s.*safe mode')
+  }
+  if (-not $started) {
     if ($cliMoved) { Write-Host "  Harness did not start again on version ${After}. Run 'harness start --restart'." }
     else { Write-Host "  Harness did not start again on terminal host ${PtyAfter}. Run 'harness start --restart'." }
     return 'did-not-start'
