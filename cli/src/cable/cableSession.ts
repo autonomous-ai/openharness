@@ -1801,9 +1801,12 @@ export class CableSession {
         const agentId = str('agentId'), reason = str('reason') === 'question' ? 'question' as const : undefined
         if (!agentId) return
         // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
-        // on the agent before, and the next list moved the Pro back after 4 s.
+        // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
+        // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same.
         const moved = !reason && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
         if (moved) {
+          this.followGeneration++
+          this.appFocusGeneration++
           this.desiredFocus = agentId
           this.appFocusUnsent = false
           this.host.turned?.()
