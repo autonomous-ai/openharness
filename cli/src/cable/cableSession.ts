@@ -1711,8 +1711,9 @@ export class CableSession {
         // ring is re-asserted.
         this.lastRing = []
         this.splitAt = null
-        // Nor does it hold a row. One that rebooted with its port open greets as a keepalive, so this is what says them.
-        this.needsDial.greeted(performance.now())
+        // Nor does it hold a row. One that rebooted with its port open greets as a keepalive, so this is what says them. Not
+        // while it greets: that push is yet to say them, and what came since the greeting must ring there.
+        if (!this.greeting) this.needsDial.greeted(performance.now())
         await this.pushAgents()
         return
       case 'agents.refresh':
