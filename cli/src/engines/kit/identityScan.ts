@@ -13,6 +13,9 @@ export const MISSING_HELPER = 'This Harness install is incomplete. Reinstall Har
  *  running, so the kernel no longer reports its image and no native read can succeed until it restarts.
  *  The string is the named state the person reads (lib/agentFrame.ts). */
 export const REPLACED_PROGRAM = "This agent's program was updated while it ran. Restart the agent."
+/** What is at the conversation's transcript path is not a regular file, so it is not read until it is one again.
+ *  The string is the named state the person reads (lib/agentFrame.ts). */
+export const TRANSCRIPT_REPLACED = 'Transcript file replaced. Exit this agent in its terminal and start a new one.'
 /** A conversation was seen and then could not be read: never a reason to stop its process without it
  *  (lib/stopAgentService.ts `withoutConversation`). */
 export class ObservedConversationUnavailable extends IdentityReadUnavailable {

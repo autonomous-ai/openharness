@@ -8,10 +8,11 @@
  * transcript's location alone: the mapping is lossy, but exact in one direction, so a cwd either maps to the
  * directory name or it does not.
  */
-import { closeSync, openSync, readSync, realpathSync } from 'node:fs'
+import { closeSync, readSync, realpathSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { DiscoveryContract } from '../facets/discovery.js'
+import { openTranscriptSync } from './transcriptOpen.js'
 
 type Rule = NonNullable<DiscoveryContract['projectFolder']>
 
@@ -46,7 +47,7 @@ export function transcriptFolder(rule: Rule, transcriptPath: string, limit = rul
   if (!isProjectTranscript(rule, transcriptPath)) return null
   const project = basename(dirname(transcriptPath))
   let fd: number
-  try { fd = openSync(transcriptPath, 'r') } catch { return null }
+  try { fd = openTranscriptSync(transcriptPath) } catch { return null }
   try {
     const chunk = Buffer.allocUnsafe(64 * 1024)
     // A multi-byte character split across two chunks must not become U+FFFD: a cwd with one in it
