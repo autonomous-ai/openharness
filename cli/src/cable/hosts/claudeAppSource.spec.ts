@@ -247,6 +247,15 @@ describe("the Claude app's source (docs/plans/2026-11-19-dial-claude-app-session
       expect('markSeen' in s.source).toBe(false)
     })
 
+    // Its words go to the one poll of the row's own session (appWake.ts).
+    it('a card\'s words have a route exactly where voice has one', async () => {
+      const s = await started()
+      const [agent] = s.source.list()
+      expect(s.source.takesCard(agent!)).toBe(true)
+      s.canLink.mockReturnValue(false)
+      expect(s.source.takesCard(agent!)).toBe(false)
+    })
+
     it('its words go to the wake with the row\'s values as they arrive, and the wake\'s answer is its answer', async () => {
       const s = await started()
       const [agent] = s.source.list()

@@ -9,7 +9,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { DeviceFleet } from '../device/deviceFleet.js'
 import { DeviceLink } from '../device/deviceLink.js'
-import { HostRegistry } from './hosts/registry.js'
+import { HostRegistry, type HostEntry } from './hosts/registry.js'
 import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
@@ -3727,37 +3727,54 @@ describe('the dial reaches the fleet through the core\'s port', () => {
 
     // A card's Voice: whether its words would reach the agent it names, whatever the dial holds.
     describe('takesVoice', () => {
-      const CAPS = { status: true, voice: true, focus: true, answer: true }
+      /** The merged list, as the rows read it once for all of them, with that source's agents beside Harness's. */
+      const entries = (host: DaemonCableHost, source: Partial<HostSource>): Map<string, HostEntry> =>
+        new Map(new HostRegistry([host.harness, { id: 'observed', list: () => [scratch],
+          capabilities: () => ({ status: true, voice: true, focus: true, answer: true }), ...source }])
+          .entries().map((entry) => [entry.agent.id, entry]))
 
-      it('true where its source takes words, off the ring with a window on its tab too', () => {
-        const { host } = setup({ voiceRefusal: (agent) => (agent.id === 'o1' ? undefined : 'Not this one.') })
-        expect(host.takesVoice('o1')).toBe(true)
-        onTab(host, ['r1'])
-        expect(host.capsOf('o1')).toBeUndefined()
-        expect(host.takesVoice('o1')).toBe(true)
+      it('what its source says of its own route, off the ring with a window on its tab too, and no sentence is chosen', () => {
+        for (const takes of [true, false]) {
+          const source = { takesCard: vi.fn((_agent: HostAgent) => takes), voiceRefusal: vi.fn(() => 'Restart Claude Code for voice.') }
+          const { host } = setup(source)
+          const entry = entries(host, source).get('o1')
+          expect(host.takesVoice(entry)).toBe(takes)
+          onTab(host, ['r1'])
+          expect(host.capsOf('o1')).toBeUndefined()
+          expect(host.takesVoice(entry)).toBe(takes)
+          expect(source.takesCard.mock.calls).toEqual([[scratch], [scratch]])
+          expect(source.voiceRefusal).not.toHaveBeenCalled()
+        }
       })
 
-      it.each<[string, Partial<HostSource>]>([
-        ['ended', { list: () => [{ ...scratch, ended: true }], capabilities: (agent) => ({ ...CAPS, voice: !agent.ended }) }],
-        ['with no v', { capabilities: () => ({ ...CAPS, voice: false }) }],
-        ['refused by its source', { voiceRefusal: () => 'Restart this Claude Code session for voice.' }],
-      ])('false for an agent %s, off the ring too', (_why, source) => {
+      it('false of a source that does not say, whatever its caps', () => {
+        const { host } = setup()
+        expect(host.takesVoice(entries(host, {}).get('o1'))).toBe(false)
+      })
+
+      // Each row of every dial, every second: the merge reads every source's whole list.
+      it('merges no list of its own', () => {
+        const list = vi.fn(() => [scratch])
+        const source = { list, takesCard: () => true }
         const { host } = setup(source)
-        expect(host.takesVoice('o1')).toBe(false)
-        onTab(host, ['r1'])
-        expect(host.takesVoice('o1')).toBe(false)
+        const entry = entries(host, source).get('o1')
+        list.mockClear()
+        expect(host.takesVoice(entry)).toBe(true)
+        expect(list).not.toHaveBeenCalled()
       })
 
       // A Harness pane takes words by the core's door, which does not say whether they reached it.
-      it('false for a Harness agent, an unknown id and a session that moved into a Harness pane', () => {
-        const { host, w } = setup()
+      it('false for no agent of the list, a Harness agent and a session that moved into a Harness pane', () => {
+        const source = { takesCard: () => true }
+        const { host, w } = setup(source)
         host.harness.update([{ id: 'r1', name: 'api', engine: 'claude', machineId: 'mine' }], 'mine', new Map())
         expect(host.capsOf('r1')).toBe('sva')
-        expect([host.takesVoice('r1'), host.takesVoice('nobody')]).toEqual([false, false])
+        const rows = entries(host, source)
+        expect([host.takesVoice(rows.get('r1')), host.takesVoice(rows.get('nobody')), host.takesVoice(rows.get('o1'))])
+          .toEqual([false, false, true])
         const advertised = w.sessions
         w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
-        expect(host.takesVoice('o1')).toBe(false)
-        expect(new DaemonCableHost(wiring()).takesVoice('o1')).toBe(false)
+        expect(host.takesVoice(rows.get('o1'))).toBe(false)
       })
     })
 

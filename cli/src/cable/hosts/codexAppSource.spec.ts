@@ -194,6 +194,8 @@ describe("the ChatGPT app's source (docs/plans/2026-11-19-dial-chatgpt-ring-and-
             expect(capsLetters(caps)).toBe(link && queue && home ? 'svf' : 'sf')
             expect(s.canLink.mock.calls).toEqual(home ? [[one.id]] : [])
             expect(s.canQueue).toHaveBeenCalledTimes(home && link ? 1 : 0)
+            // A card's words go by the same queue, which names the thread.
+            expect(s.source.takesCard(agent!)).toBe(link && queue && home)
           }
         }
       }

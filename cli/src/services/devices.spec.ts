@@ -31,6 +31,7 @@ import { MAX_TEXT, type OrcaChild, type OrcaReads, type OrcaTabs, type OrcaTermi
 import { ORCA_CHAT_TIMEOUT_MS } from '../cable/hosts/orcaChatSource.js'
 import type { RexPane, RexReads } from '../cable/hosts/rex.js'
 import { FRESH_WITHIN_MS } from '../cable/hosts/outer.js'
+import { HostRegistry } from '../cable/hosts/registry.js'
 import { AppRings } from '../cable/hosts/select.js'
 import type { TabTty } from '../cable/hosts/tabs.js'
 import { OUTER_EVERY_MS } from '../cable/hosts/tmux.js'
@@ -12087,6 +12088,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // Asked at most once a second an agent.
         await vi.advanceTimersByTimeAsync(1_000)
         expect(acts()).toEqual(all)
+      })
+
+      // Each row asks every second for as long as its card stands: a settings file read then is a read for every second.
+      it('costs no file read and no list merge of its own, while a card stands', async () => {
+        const { port, listener } = withNeeds()
+        port.observed(hook('session-start', { hostHints: { TERM_PROGRAM: 'ghostty' } }))
+        port.observed(hook('session-start', SESS_2))
+        const first = ring(listener, ASK)
+        const second = ring(listener, ASK, 'sess-2')
+        const sentence = vi.spyOn(ObservedSource.prototype, 'voiceRefusal')
+        const merge = vi.spyOn(HostRegistry.prototype, 'entries')
+        for (const n of [1, 2, 3]) {
+          await vi.advanceTimersByTimeAsync(1_000)
+          merge.mockClear()
+          expect(acts(), `${n}`).toEqual({ [first]: '', [second]: '' })
+          expect(merge).toHaveBeenCalledTimes(1)
+        }
+        expect(sentence).not.toHaveBeenCalled()
       })
 
       // Clarify is written and off (Diego, 2026-11-30), so nothing the devices build offers it.

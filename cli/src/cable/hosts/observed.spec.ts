@@ -3269,6 +3269,25 @@ describe('ObservedSource actions', () => {
       expect(actions.claudePluginState).not.toHaveBeenCalled()
     })
 
+    // A card's row asks it every second for as long as the card stands.
+    it('whether a card\'s words have a route is answered with no sentence, and no settings read', () => {
+      const { actions, ready } = fakeActions()
+      const { src, ev } = setup({ actions, claudeRoots })
+      const takes = (sessionId: string) => src.takesCard(src.list().find((a) => a.sessionId === sessionId)!)
+      src.ingest(ev('session-start', { sessionId: 'none', callerPid: 101, transcriptPath: IN_HOME }))
+      src.ingest(ev('session-start', { sessionId: 'mod', callerPid: 102 }))
+      src.ingest(ev('session-start', { sessionId: 'ended', callerPid: 103 }))
+      src.ingest(ev('session-end', { sessionId: 'ended', callerPid: 103 }))
+      for (const sessionId of ['mod', 'ended']) ready.add(sessionId)
+      src.ingest(ev('session-start', { sessionId: 'pane', callerPid: 104, ...withHandle }))
+      expect(['none', 'mod', 'ended', 'pane'].map(takes)).toEqual([false, true, false, true])
+      expect(src.takesCard({ ...src.list()[0], id: 'nobody' })).toBe(false)
+      const bare = setup()
+      bare.src.ingest(bare.ev('session-start'))
+      expect(bare.src.takesCard(bare.src.list()[0])).toBe(false)
+      expect(actions.claudePluginState).not.toHaveBeenCalled()
+    })
+
     // Caps are worked out for every list the dial is sent: the settings are read at a voice start alone.
     it('caps read no settings', () => {
       const { actions } = fakeActions()
