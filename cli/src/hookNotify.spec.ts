@@ -3109,7 +3109,8 @@ describe('hook notify: a session outside a pane', () => {
     + 'uds:/prompt-secret.sock; msg_id: prompt-secret). Not delivered to that session\'s Claude. Do not wait for a reply; continue, or '
     + 'choose another approach.'
   // Read in 2.1.332's bundle, not run: the notice of a command that waits for input says more after its tag's end, and one
-  // with no task opens with another field: a late tool result, an Artifact's comment, a restart, a wake-up.
+  // with no task opens with another field: a late tool result, a restart, a wake-up. An Artifact's comment opens with its
+  // type, and stays the person's: they may have written it on the page.
   const WAITS_FOR_INPUT = '<task-notification>\n<task-id>b2</task-id>\n<tool-use-id>toolu_3</tool-use-id>\n<output-file>/tmp/b2.output</output-file>\n'
     + '<summary>Background command "prompt-secret" appears to be waiting for interactive input</summary>\n</task-notification>\nLast output:\n'
     + 'prompt-secret? [y/n]\n\nThe command is likely blocked on an interactive prompt. Stop this task and re-run with piped input (e.g., '
@@ -3128,7 +3129,7 @@ describe('hook notify: a session outside a pane', () => {
     ['a subagent\'s end', SUBAGENT_END],
     ...OTHER_MARKS,
     ...OTHER_MARKS.map(([name, prompt]) => [`${name} with whitespace around it`, `\n \t${prompt}\n \t`] as const),
-    ...['tool-use-id', 'task-type', 'status', 'summary'].map((field) =>
+    ...['tool-use-id', 'status', 'summary'].map((field) =>
       [`a notice that opens with its ${field}`, `<task-notification>\n<${field}>prompt-secret</${field}>\n</task-notification>`] as const),
     ['a notice of a held message', HELD],
     ['a notice of a denied message', DENIED],
@@ -3157,6 +3158,7 @@ describe('hook notify: a session outside a pane', () => {
     ['its tag never closed', { prompt: COMMAND_END.replace('</task-notification>', '') }],
     ['another tag that starts as its does', { prompt: COMMAND_END.replace('<task-notification>', '<task-notifications>') }],
     ['its tag around typed words', { prompt: '<task-notification>\nrun the tests\n</task-notification>' }],
+    ['an Artifact\'s comment', { prompt: '<task-notification>\n<task-type>prompt-secret</task-type>\n<summary>prompt-secret</summary>\n</task-notification>' }],
     ['its tag and an id on one line', { prompt: '<task-notification><task-id>b1</task-id>\n</task-notification>' }],
     ...OTHER_MARKS.flatMap(([name, prompt]) => [
       [`${name} and the person's words after it`, { prompt: `${prompt}\nnow run the tests` }],
