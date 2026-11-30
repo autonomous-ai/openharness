@@ -526,12 +526,30 @@ describe('what rings and may take the screen on a dial', () => {
     expect(marks([row()])).toEqual(['0a1b2c3d'])
   })
 
-  it('never takes the screen again with a row that left after its take was said', () => {
+  it('never takes the screen again with a row that left after its take was said, until it is new again', () => {
     const { marks } = dial()
     marks([row()])
     marks([])
     expect(marks([row()])).toEqual(['0a1b2c3d'])
-    expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r'])
+    expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
+    marks([])
+    expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d'])
+  })
+
+  // Its id is of its request, and a pane's is of the dialog's words.
+  it('takes the screen again with the same dialog asked again in a pane', () => {
+    const { needs, advance } = desk()
+    needs.attached(true)
+    advance(5_000)
+    const { marks } = dial()
+    needs.pane('a1', 'req-1', 'Run the tests?')
+    const [first] = marks(needs.rows())!
+    expect(first).toMatch(/^q[0-9a-f]{8} r t$/)
+    needs.paneClosed('a1', 'req-1')
+    marks(needs.rows())
+    advance(1_000)
+    needs.pane('a1', 'req-1', 'Run the tests?')
+    expect(marks(needs.rows())).toEqual([first])
   })
 
   it('nor with one whose take was withdrawn before it left', () => {
