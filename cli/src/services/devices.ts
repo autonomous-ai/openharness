@@ -2258,8 +2258,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   /** That agent left: its cards go, and with them their waits on the person, with no answer (closed). Only its leaving,
    *  never a turn's start, which cannot tell whether the person answered (2026-11-27: another agent's message started the
-   *  turn, and the card went unseen). */
-  const endNotice = (agentId: string): void => part.call('notices', () => notices.ended(agentId))
+   *  turn, and the card went unseen). The devices stopping empties the lists, and is no agent's leaving. */
+  const endNotice = (agentId: string): void => {
+    if (!stopped) part.call('notices', () => notices.ended(agentId))
+  }
   /** A card shown is a wait on the person when it rang, unless its agent says it proceeds (Decision 8): the waits count
    *  the dial's rings, so a card held quiet or queued behind another opens none. A proceeding card that takes the place of
    *  the agent's other card answers that one's wait: the person most likely acted. */
@@ -3387,8 +3389,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!on) part.call('dial', showWaits)
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.
-    // With the last gone, a Harness agent's next turn goes unheard, so its card ends now.
-    part.call('notices', () => on ? notices.attached() : notices.detached())
+    // With the last gone, a Harness agent's next turn goes unheard, so its card ends now. Not by the devices' stop.
+    if (!stopped) part.call('notices', () => on ? notices.attached() : notices.detached())
     // With no dial, WezTerm's and kitty's focus is read no more: the devices' stop detaches too.
     part.call('pane', on ? checkPaneFocus : dropPaneFocus)
     if (!observed || !herdr || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
@@ -4069,8 +4071,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
       stopped = true
-      // A stop is not an ending: the detach below and a listing source's emptied list end cards in memory, and the next
-      // start must still find them, so the file takes what was waiting and nothing after.
+      // A stop is not an ending: from here neither the detach below nor a listing source's emptied list ends a card (its
+      // end would be logged now and again in the next start), and the file takes what was waiting and nothing after.
       part.call('notices', () => noticeFile.close())
       // So too the counts: the stop's own detach and endings are not the person's.
       count((usage) => usage.stop())
