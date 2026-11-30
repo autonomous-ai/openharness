@@ -9269,9 +9269,8 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       expect(r.typed()).toBe(false)
     })
 
-    it('an early one whose turn started again before its stop is no stop\'s', async () => {
+    it('an early one is no stop\'s once another turn started', async () => {
       const r = rig()
-      r.hook('turn-start')
       r.report(false)
       r.hook('turn-start')
       r.hook('turn-stop')
@@ -9285,7 +9284,7 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       const r = rig()
       r.hook('turn-start')
       r.hook('turn-stop')
-      await r.advance(1_000)
+      await r.advance(2_000)
       r.hook('turn-start')
       await r.advance(1_000)
       r.report(false)
@@ -9303,7 +9302,7 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       const r = rig()
       r.hook('turn-start')
       r.hook('turn-stop')
-      await r.advance(1_000)
+      await r.advance(2_000)
       if (started) r.hook('turn-start')
       r.hook('turn-stop')
       await r.advance(1_000)
@@ -9318,7 +9317,7 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       const r = rig()
       r.hook('turn-start')
       r.hook('turn-stop')
-      await r.advance(1_000)
+      await r.advance(2_000)
       r.hook('turn-start')
       await r.advance(1_000)
       r.report(false)
@@ -9337,13 +9336,58 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       const r = rig()
       r.hook('turn-start')
       r.hook('turn-stop')
-      await r.advance(1_000)
+      await r.advance(2_000)
       r.hook('turn-start')
-      await r.advance(5_000)
+      await r.advance(4_000)
       r.hook('turn-stop')
       r.report(false)
       await r.advance(1_500)
       expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(true)
+    })
+  })
+
+  // A message sent while it works is heard as it is queued: its own turn comes after a stop, with no start of its own, so what
+  // reads as rest then may be that turn, and a scheduled prompt made in it is told by no stop if the person stops it.
+  describe('after a start heard while it worked', () => {
+    const started: [string, (r: Rig) => unknown][] = [
+      ['while it worked', (r) => { r.hook('turn-start'); r.hook('turn-start') }],
+      ['of another session\'s message', (r) => { r.hook('turn-start'); r.hook('turn-start', { relayed: true }) }],
+      ['while it waited on a prompt', (r) => { r.hook('turn-start'); r.hook('needs-input'); r.hook('turn-start') }],
+      ['before its stop was told over', async (r) => { r.hook('turn-start'); r.hook('turn-stop'); await r.advance(1_499); r.hook('turn-start') }],
+    ]
+    it.each((['claude', 'codex'] as const).flatMap((engine) => started.map(([when, start]) => [engine, when, start] as const)))(
+      'no stop says it rests, until a start at rest: %s, %s', async (engine, _when, start) => {
+        const r = rig(engine)
+        await start(r)
+        // That turn's stop, then the queued message's.
+        for (let stop = 0; stop < 2; stop++) {
+          await r.advance(10_000)
+          r.hook('turn-stop')
+          r.report(false)
+          await r.advance(1_500)
+          expect(r.agent().state).toBe('done')
+          expect(r.typed()).toBe(false)
+        }
+        // The cost: the first message typed at rest closes nothing.
+        await r.advance(10_000)
+        await r.turn(false)
+        expect(r.typed()).toBe(true)
+      })
+
+    it.each<[string, (r: Rig) => unknown, string]>([
+      ['a turn the person stopped', (r) => r.hook('turn-aborted'), 'idle'],
+      ['a turn that failed', (r) => r.hook('turn-error'), 'error'],
+      ['its session\'s end and its resume', (r) => { r.hook('session-end'); r.hook('session-start') }, 'idle'],
+    ])('nor does %s', async (_what, end, state) => {
+      const r = rig('codex')
+      r.hook('turn-start')
+      r.hook('turn-start')
+      await end(r)
+      expect(r.agent().state).toBe(state)
+      expect(r.typed()).toBe(false)
+      r.hook('turn-start')
+      r.hook('turn-aborted')
       expect(r.typed()).toBe(true)
     })
   })
