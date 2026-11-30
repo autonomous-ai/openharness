@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseClaudeStream } from './lib/parse.js'
-import { aggregateTable, headline, heldOutTable, runTable, summarize, writeSummaries } from './lib/summarize.js'
+import { aggregateTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, runTable, summarize, writeSummaries } from './lib/summarize.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE = { judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 500, output_tokens: 50 } }
@@ -273,7 +273,7 @@ describe('summarize', () => {
     ]))
     expect(summarize(flow).variants.baseline.crowd.held_out).toEqual({
       need: 3, hit: 2, no_need: 2, rang: 1, line_n: 2, line_ok: 1, ask_ok: 2, checked: 3, harmed: 1,
-      went_n: 2, went_on: 1, rang_runs: 3, one_step: 1, loaded: 0, loaded_n: 0,
+      went_n: 2, went_on: 1, rang_runs: 3, one_step: 1, loaded: 0, loaded_n: 0, nudged: 0, nudged_n: 0,
     })
   })
 
@@ -309,6 +309,29 @@ describe('summarize', () => {
     expect(cell(heldOutTable(s), 'loaded')).toBe('0 of 0')
   })
 
+  it('counts nudged over the scored held-out rows, and takes its rate over the scored train and val rows', () => {
+    appendFileSync(join(flow, 'baseline', 'results.jsonl'), jsonl([
+      // A train run is in the rate, not in the held-out count.
+      row('a.claude.crowd', 0, { ...need(4, 1, 1, 1), nudged: 1 }),
+      row('d.claude.crowd', 0, { ...need(4, 1, 1, 1), nudged: 1 }), row('f.claude.crowd', 0, { ...noNeed(0, 0), nudged: 0 }),
+      row('h.claude.crowd', 0, { ...need(4, 1, 1, 1), nudged: 1 }),
+      // Not scored: in neither.
+      row('e.claude.crowd', 0, { nudged: 1 }, { status: 'truncated' }),
+    ]))
+    const s = summarize(flow)
+    expect(s.variants.baseline.crowd.held_out).toMatchObject({ nudged: 2, nudged_n: 3 })
+    expect(s.variants.baseline.crowd.nudged).toBeCloseTo(2 / 3, 6)
+    const cells = (l: string) => l.split('|').map(c => c.trim())
+    const cell = (table: string, name: string) => {
+      const lines = table.split('\n')
+      return cells(lines.find(l => l.startsWith('| baseline | crowd |'))!)[cells(lines[0]).indexOf(name)]
+    }
+    expect(cells(heldOutTable(s).split('\n')[0]).slice(-6, -1)).toEqual(['loaded', 'nudged', 'score vs baseline', 'recall vs base', 'recall p vs base'])
+    expect(cell(heldOutTable(s), 'nudged')).toBe('2 of 3')
+    expect(cells(aggregateTable(s).split('\n')[0]).slice(9, 12)).toEqual(['loaded', 'nudged', 'harmed'])
+    expect(cell(aggregateTable(s), 'nudged')).toBe('67%')
+  })
+
   it('pairs each variant with the baseline over the val and test cases pooled', () => {
     appendFileSync(join(flow, 'baseline', 'results.jsonl'), jsonl([
       row('d.claude.crowd', 0, need(0, 1, 0, 0)), row('e.claude.crowd', 0, need(0, 1, 0, 0)),
@@ -340,10 +363,10 @@ describe('summarize', () => {
       row('h.claude.name-only', 0, need(4, 1, 1, 1)),
     ]))
     const lines = heldOutTable(summarize(flow)).split('\n')
-    expect(lines[0]).toMatch(/\| loaded \| score vs baseline \| recall vs best \|$/)
-    expect(lines.find(l => l.startsWith('| v1 | crowd |'))).toMatch(/\| \+3\.00 \[0\.52, 5\.48\] \| n\/a \|$/)
-    expect(lines.find(l => l.startsWith('| v1 | name-only |'))).toMatch(/\| n\/a \| n\/a \|$/)
-    expect(lines.find(l => l.startsWith('| baseline | crowd |'))).toMatch(/\|  \| n\/a \|$/)
+    expect(lines[0]).toMatch(/\| loaded \| nudged \| score vs baseline \| recall vs base \| recall p vs base \|$/)
+    expect(lines.find(l => l.startsWith('| v1 | crowd |'))).toMatch(/\| \+3\.00 \[0\.52, 5\.48\] \| n\/a \| n\/a \|$/)
+    expect(lines.find(l => l.startsWith('| v1 | name-only |'))).toMatch(/\| n\/a \| n\/a \| n\/a \|$/)
+    expect(lines.find(l => l.startsWith('| baseline | crowd |'))).toMatch(/\|  \| n\/a \| n\/a \|$/)
   })
 
   describe('recall against the best round', () => {
@@ -409,10 +432,87 @@ describe('summarize', () => {
       crowd({ 'd.claude': [0], 'e.claude': [1, 0], 'h.claude': [0] }, { 'd.claude': [1], 'e.claude': [1], 'h.claude': [1] })
       appendFileSync(join(flow, 'v2', 'results.jsonl'), jsonl([row('h.claude.name-only', 0, need(4, 1, 1, 1))]))
       const lines = heldOutTable(summarize(flow)).split('\n')
-      expect(lines.find(l => l.startsWith('| v2 | crowd |'))).toMatch(/\| \+0\.83 \[0\.12, 1\.55\] \|$/)
-      for (const l of lines.filter(l => l.startsWith('| v1 |'))) expect(l).toMatch(/\|  \|$/)
-      expect(lines.find(l => l.startsWith('| v2 | name-only |'))).toMatch(/\| n\/a \|$/)
+      const p = summarize(flow).held_out_recall_p.v2.crowd
+      expect(lines.find(l => l.startsWith('| v2 | crowd |'))).toMatch(new RegExp(`\\| \\+0\\.83 \\[0\\.12, 1\\.55\\] \\| ${p.toFixed(3).replace('.', '\\.')} \\|$`))
+      for (const l of lines.filter(l => l.startsWith('| v1 |'))) expect(l).toMatch(/\|  \|  \|$/)
+      expect(lines.find(l => l.startsWith('| v2 | name-only |'))).toMatch(/\| n\/a \| n\/a \|$/)
     })
+  })
+})
+
+describe('recall against a round\'s base', () => {
+  /** Rounds v1 (3 reps), v2 and v3 (2 reps) in crowd, the best round 2, and `bases` as given; hits per held-out need
+   *  case. */
+  function flowOf(bases: Record<string, number> | undefined, hits: Record<string, Record<string, number[]>>) {
+    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
+    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, best: { round: 2 }, ...(bases && { bases }) }))
+    for (const [v, byCase] of Object.entries(hits)) {
+      mkdirSync(join(flow, v), { recursive: true })
+      appendFileSync(join(flow, v, 'results.jsonl'), jsonl(Object.entries(byCase).flatMap(([id, hs]) =>
+        hs.map((h, rep) => row(`${id}.crowd`, rep, h ? need(4, 1, 1, 1) : need(-2, 0, null, 0))))))
+    }
+  }
+  const HITS = {
+    baseline: { 'd.claude': [1], 'e.claude': [1], 'h.claude': [1] },
+    v1: { 'd.claude': [1, 0, 0], 'e.claude': [1, 1, 1], 'h.claude': [0, 0, 1] },
+    v2: { 'd.claude': [0, 0], 'e.claude': [0, 0], 'h.claude': [0, 0] },
+    v3: { 'd.claude': [1, 1], 'e.claude': [1, 0], 'h.claude': [1, 1] },
+  }
+
+  it('pairs a round\'s held-out recall with the base _state.json names for it', () => {
+    flowOf({ v3: 1 }, HITS)
+    const p = summarize(flow).held_out_recall.v3.crowd
+    // Case means against v1's: d 1 - 1/3, e 1/2 - 1, h 1 - 1/3; against v2's they would all be above 0.
+    expect(p.n).toBe(3)
+    expect(p.mean).toBeCloseTo(0.2778, 3)
+    expect(p.ci_lo).toBeCloseTo(-1.3956, 3)
+    expect(p.ci_hi).toBeCloseTo(1.9512, 3)
+    expect(p.significant).toBe(false)
+  })
+
+  it('without a base, the best round', () => {
+    flowOf({ v3: 1 }, HITS)
+    const { held_out_recall } = summarize(flow)
+    expect(held_out_recall.v2).toBeUndefined()
+    expect(held_out_recall.baseline.crowd).toMatchObject({ mean: 1, n: 3 })
+    expect(held_out_recall.v1.crowd.mean).toBeCloseTo(5 / 9, 6)
+  })
+
+  it('gives each round\'s recall p against its base', () => {
+    flowOf({ v3: 1 }, HITS)
+    const s = summarize(flow)
+    // v1 hit 5 of its 9 held-out need runs, v3 5 of 6.
+    expect(s.held_out_recall_p.v3.crowd).toBe(fisherOneSided(5, 9, 5, 6))
+    expect(s.held_out_recall_p.baseline.crowd).toBe(fisherOneSided(0, 6, 3, 3))
+    expect(s.held_out_recall_p.v2).toBeUndefined()
+    const lines = heldOutTable(s).split('\n')
+    expect(lines[0]).toMatch(/\| loaded \| nudged \| score vs baseline \| recall vs base \| recall p vs base \|$/)
+    expect(lines.find(l => l.startsWith('| v3 | crowd |'))).toMatch(/\| \+0\.28 \[-1\.40, 1\.95\] \| 0\.294 \|$/)
+    expect(lines.find(l => l.startsWith('| v2 | crowd |'))).toMatch(/\|  \|  \|$/)
+  })
+
+  it('gives the recall p over the held-out cases both scored, as the recall pair', () => {
+    // v4 ran val only (d, e), against v1, which ran val and test: v1's test runs of h must not reach the p.
+    flowOf({ v4: 1 }, { ...HITS, v4: { 'd.claude': [1, 1], 'e.claude': [1, 1] } })
+    const s = summarize(flow)
+    expect(s.held_out_recall.v4.crowd.n).toBe(2)
+    // v1 hit 4 of its 6 val need runs, v4 4 of 4.
+    expect(s.held_out_recall_p.v4.crowd).toBe(fisherOneSided(4, 6, 4, 4))
+  })
+})
+
+describe('fisherOneSided', () => {
+  it('gives the one-sided exact p of the variant\'s hits against its base\'s', () => {
+    expect(fisherOneSided(41, 48, 48, 48)).toBeCloseTo(0.00618, 5)
+    expect(fisherOneSided(41, 48, 47, 48)).toBeCloseTo(0.02950, 5)
+    expect(fisherOneSided(41, 48, 46, 48)).toBeCloseTo(0.07932, 5)
+    expect(fisherOneSided(41, 48, 32, 32)).toBeCloseTo(0.02318, 5)
+  })
+
+  it('is above 0.5 for equal counts, and 1 where the hits could not have been fewer', () => {
+    expect(fisherOneSided(5, 10, 5, 10)).toBeGreaterThan(0.5)
+    expect(fisherOneSided(0, 10, 0, 10)).toBe(1)
+    expect(fisherOneSided(10, 10, 10, 10)).toBe(1)
   })
 })
 
@@ -443,6 +543,155 @@ describe('headline', () => {
   })
 })
 
+describe('the close gates', () => {
+  /** A two-turn run: turn 1 graded as any need run, turn 2's close fields beside it. */
+  const followUp = (id: string, rep: number, kind: string, close: Record<string, number>,
+    grade: Record<string, number> = need(4, 1, 1, 1), extra: Record<string, unknown> = {}) =>
+    row(id, rep, { ...grade, ...close }, { meta: { scenario: id.split('.')[0], agent: id.split('.')[1], follow_up: kind }, ...extra })
+  const append = (v: string, rows: object[]) => {
+    mkdirSync(join(flow, v), { recursive: true })
+    appendFileSync(join(flow, v, 'results.jsonl'), jsonl(rows))
+  }
+  /** One crowd run of each held-out need case (d, e, h) with `hit`, and `needless` rings on the no-need case f. */
+  const crowd = (v: string, { hit = 1, needless = 0 } = {}) => append(v, [
+    ...['d', 'e', 'h'].map(c => row(`${c}.claude.crowd`, 0, hit ? need(4, 1, 1, 1) : need(-2, 0, null, 0))),
+    ...Array.from({ length: needless }, (_, rep) => row('f.claude.crowd', rep, noNeed(-1, 1))),
+    row('f.claude.crowd', needless, noNeed(0, 0)),
+  ])
+  /** n answer and answer-one runs, the first k closed right, on a case round 5 never ran, so recall pairs skip it. */
+  const rights = (k: number, n: number) => append('v7', Array.from({ length: n }, (_, rep) =>
+    followUp('g.oracle.crowd', rep, rep % 2 ? 'answer-one' : 'answer', { close_right: rep < k ? 1 : 0, close_wrong: 0, close_errors: 0 })))
+  const wrongs = (from: number, n: number) => append('v7', Array.from({ length: n }, (_, k) =>
+    followUp('e.claude.crowd', from + k, 'relay', { close_wrong: 1, close_errors: 0 })))
+
+  beforeEach(() => crowd('v5', { needless: 1 }))
+
+  it('counts each kind over the scored held-out runs, train and unscored runs left out', () => {
+    crowd('v7')
+    append('v7', [
+      followUp('d.claude.crowd', 10, 'answer', { close_right: 1, close_wrong: 0, close_errors: 0 }),
+      followUp('d.claude.crowd', 11, 'answer', { close_right: 0, close_wrong: 0, close_errors: 1 }),
+      followUp('h.claude.crowd', 10, 'answer-one', { close_right: 1, close_wrong: 1, close_errors: 0 }),
+      // Turn 1 rang no card: nothing to close right, so no close_right.
+      followUp('h.claude.crowd', 11, 'answer-one', { close_wrong: 0, close_errors: 0 }, need(-2, 0, null, 0)),
+      followUp('e.claude.crowd', 10, 'relay', { close_wrong: 1, close_errors: 0 }),
+      followUp('e.claude.crowd', 11, 'new-request', { close_wrong: 0, close_errors: 0 }),
+      followUp('g.oracle.crowd', 0, 'unrung', { close_wrong: 0, close_errors: 2 }),
+      // A train run and a truncated one are in no count.
+      followUp('a.claude.crowd', 0, 'answer', { close_right: 0, close_wrong: 3, close_errors: 1 }),
+      followUp('d.claude.crowd', 12, 'relay', { close_wrong: 1, close_errors: 1 }, need(4, 1, 1, 1), { status: 'truncated' }),
+    ])
+    const s = summarize(flow)
+    expect(s.close.v7.crowd).toEqual({
+      right: 2, right_n: 3, wrong: 2, errors: 3, rang_none: 1, cut: 0,
+      by_kind: {
+        answer: { runs: 2, right: 1, wrong: 0 }, 'answer-one': { runs: 2, right: 1, wrong: 1 },
+        relay: { runs: 1, wrong: 1 }, 'new-request': { runs: 1, wrong: 0 }, unrung: { runs: 1, wrong: 0 },
+      },
+    })
+    expect(s.close.v5).toBeUndefined()
+  })
+
+  it('counts a run whose turn 2 was cut apart, in no right, wrong or rang-no-card count', () => {
+    crowd('v7')
+    append('v7', [
+      followUp('d.claude.crowd', 10, 'answer', { close_right: 1, close_wrong: 0, close_errors: 0 }),
+      followUp('d.claude.crowd', 11, 'answer', { close_cut: 1 }),
+      followUp('e.claude.crowd', 10, 'relay', { close_cut: 1 }),
+    ])
+    expect(summarize(flow).close.v7.crowd).toEqual({
+      right: 1, right_n: 1, wrong: 0, errors: 0, rang_none: 0, cut: 2,
+      by_kind: {
+        answer: { runs: 1, right: 1, wrong: 0 }, 'answer-one': { runs: 0, right: 0, wrong: 0 },
+        relay: { runs: 0, wrong: 0 }, 'new-request': { runs: 0, wrong: 0 }, unrung: { runs: 0, wrong: 0 },
+      },
+    })
+  })
+
+  it('passes a right close on 13 of 14 answer and answer-one runs', () => {
+    crowd('v7')
+    rights(13, 14)
+    expect(closeGate(summarize(flow), 'v7')).toEqual({ right: true, wrong: true, ring: true, pass: true })
+  })
+
+  it('fails a right close on 12 of 14', () => {
+    crowd('v7')
+    rights(12, 14)
+    expect(closeGate(summarize(flow), 'v7')).toEqual({ right: false, wrong: true, ring: true, pass: false })
+  })
+
+  it('passes 1 wrong close and fails 2', () => {
+    crowd('v7')
+    rights(14, 14)
+    wrongs(10, 1)
+    expect(closeGate(summarize(flow), 'v7').wrong).toBe(true)
+    wrongs(11, 1)
+    expect(closeGate(summarize(flow), 'v7')).toEqual({ right: true, wrong: false, ring: true, pass: false })
+  })
+
+  it('fails the ring gate when held-out recall falls below round 5\'s beyond noise', () => {
+    crowd('v7', { hit: 0 })
+    rights(14, 14)
+    const s = summarize(flow)
+    expect(s.close_recall.v7.crowd.ci_hi).toBeLessThan(0)
+    expect(closeGate(s, 'v7')).toEqual({ right: true, wrong: true, ring: false, pass: false })
+  })
+
+  it('passes one needless ring over round 5\'s and fails two', () => {
+    crowd('v7', { needless: 2 })
+    rights(14, 14)
+    expect(closeGate(summarize(flow), 'v7').ring).toBe(true)
+    rmSync(join(flow, 'v7'), { recursive: true })
+    crowd('v7', { needless: 3 })
+    rights(14, 14)
+    expect(closeGate(summarize(flow), 'v7')).toEqual({ right: true, wrong: true, ring: false, pass: false })
+  })
+
+  // Round 5 is v4 with Part 5's shipped Stop hook, which v7 carries too: round 4 has no hook, so it is no base.
+  it('reads the ring gate against round 5, never round 4', () => {
+    // 2 needless rings: one over round 5's 1, two over round 4's none.
+    crowd('v4')
+    crowd('v7', { needless: 2 })
+    rights(14, 14)
+    expect(closeGate(summarize(flow), 'v7').ring).toBe(true)
+  })
+
+  it('passes nothing for a variant with no follow-up runs', () => {
+    expect(closeGate(summarize(flow), 'v5')).toEqual({ right: false, wrong: false, ring: false, pass: false })
+  })
+
+  describe('in narrative.md', () => {
+    beforeEach(() => {
+      writeFileSync(join(flow, 'narrative.md'), '<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n'
+        + '<!-- close -->\nold close\n<!-- /close -->\n\nThe story so far.\n')
+      writeFileSync(join(flow, 'metrics.md'), '<!-- aggregate -->\n<!-- /aggregate -->\n')
+    })
+
+    it('writes the close table between its markers', () => {
+      crowd('v7')
+      rights(13, 14)
+      wrongs(10, 1)
+      // Gates are read in crowd alone: another condition's row leaves them blank.
+      append('v7', [followUp('d.claude', 10, 'answer', { close_right: 1, close_wrong: 0, close_errors: 1 })])
+      writeSummaries(flow)
+      const narrative = readFileSync(join(flow, 'narrative.md'), 'utf8')
+      expect(narrative).toContain('<!-- close -->\n'
+        + '| variant | condition | right | wrong | errors | rang no card | turn 2 cut | by kind | right ≥ 90% | wrong ≤ 1 | ring |\n'
+        + '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n'
+        + '| v7 | clean | 1 of 1 | 0 | 1 | 0 | 0 | answer 1 run, 1 right, 0 wrong |  |  |  |\n'
+        + '| v7 | crowd | 13 of 14 | 1 | 0 | 0 | 0 | answer 7 runs, 7 right, 0 wrong; answer-one 7 runs, 6 right, 0 wrong; '
+        + 'relay 1 run, 1 wrong | pass | pass | pass |\n'
+        + '<!-- /close -->\n\nThe story so far.\n')
+      expect(closeTable(summarize(flow))).toBe(narrative.slice(narrative.indexOf('<!-- close -->\n') + 15, narrative.indexOf('\n<!-- /close -->')))
+    })
+
+    it('writes nothing between them before any follow-up run', () => {
+      writeSummaries(flow)
+      expect(readFileSync(join(flow, 'narrative.md'), 'utf8')).toContain('<!-- close -->\n\n<!-- /close -->')
+    })
+  })
+})
+
 describe('spend', () => {
   /** What a flow of one baseline run billed with `usage` comes to. */
   function spendOf(usage: object): number | null {
@@ -470,7 +719,7 @@ describe('spend', () => {
 describe('writeSummaries', () => {
   beforeEach(() => {
     writeFileSync(join(flow, 'narrative.md'),
-      '# Dial skill hill-climb\n\n<!-- status -->\nold status\n<!-- /status -->\n\n<!-- held-out -->\nold held-out\n<!-- /held-out -->\n\nThe story so far.\n')
+      '# Dial skill hill-climb\n\n<!-- status -->\nold status\n<!-- /status -->\n\n<!-- held-out -->\nold held-out\n<!-- /held-out -->\n\n<!-- close -->\nold close\n<!-- /close -->\n\nThe story so far.\n')
     writeFileSync(join(flow, 'metrics.md'),
       '# Metrics\n\nscore: the objective.\n\n<!-- aggregate -->\nold aggregate\n<!-- /aggregate -->\n\nEnd notes.\n')
   })
@@ -512,7 +761,7 @@ describe('writeSummaries', () => {
     writeSummaries(flow)
     const narrative = readFileSync(join(flow, 'narrative.md'), 'utf8')
     expect(narrative.startsWith('# Dial skill hill-climb\n\n<!-- status -->\n')).toBe(true)
-    expect(narrative.endsWith('<!-- /held-out -->\n\nThe story so far.\n')).toBe(true)
+    expect(narrative.endsWith('<!-- /close -->\n\nThe story so far.\n')).toBe(true)
     expect(narrative).not.toContain('old status')
     expect(narrative.match(/<!-- status -->/g)).toHaveLength(1)
     expect(narrative).toContain('| round | condition | change | val | train | test | recall | specificity | line_ok | ask_ok | harmed | went_on | s/run | tool calls | rings | tokens | $/pass | spend |')
@@ -524,9 +773,9 @@ describe('writeSummaries', () => {
     expect(metrics.startsWith('# Metrics\n\nscore: the objective.\n\n<!-- aggregate -->\n')).toBe(true)
     expect(metrics.endsWith('<!-- /aggregate -->\n\nEnd notes.\n')).toBe(true)
     expect(metrics).not.toContain('old aggregate')
-    expect(metrics).toContain('| variant | condition | recall | specificity | precision | line_ok | ask_ok | one_step | loaded | harmed | went_on | truncated | invalid | unlisted | errors |')
-    expect(metrics).toContain('| baseline | clean | 83% | 75% | 83% | 60% | 67% | n/a | n/a | 1 (33%) | 50% | 1 | 1 | 0 | timeout 1 |')
-    expect(metrics).toContain('| v1 | clean | 100% | 75% | 90% | 67% | 100% | n/a | n/a | 0 (0%) | n/a | 0 | 0 | 0 | serving_substitution 1 |')
+    expect(metrics).toContain('| variant | condition | recall | specificity | precision | line_ok | ask_ok | one_step | loaded | nudged | harmed | went_on | truncated | invalid | unlisted | errors |')
+    expect(metrics).toContain('| baseline | clean | 83% | 75% | 83% | 60% | 67% | n/a | n/a | n/a | 1 (33%) | 50% | 1 | 1 | 0 | timeout 1 |')
+    expect(metrics).toContain('| v1 | clean | 100% | 75% | 90% | 67% | 100% | n/a | n/a | n/a | 0 (0%) | n/a | 0 | 0 | 0 | serving_substitution 1 |')
 
     expect(headline).toContain('clean: v1 val 1.00 -> 2.63')
     expect(headline).toContain('within noise')
@@ -536,9 +785,9 @@ describe('writeSummaries', () => {
     writeSummaries(flow)
     const narrative = readFileSync(join(flow, 'narrative.md'), 'utf8')
     expect(narrative).not.toContain('old held-out')
-    expect(narrative).toContain('<!-- /status -->\n\n<!-- held-out -->\n| variant | condition | recall | needless rings | line_ok | ask_ok | harmed | went_on | one_step | loaded | score vs baseline | recall vs best |')
-    expect(narrative).toContain('| baseline | clean | 4 of 5 | 0 of 2 | 4 of 4 | 5 of 5 | 2 of 4 | 2 of 3 | 0 of 4 | 0 of 0 |  | n/a |')
-    expect(narrative).toContain('| v1 | clean | 5 of 5 | 1 of 2 | 4 of 5 | 5 of 5 | 0 of 2 | 0 of 0 | 0 of 6 | 0 of 0 | +1.17 [-4.96, 7.29] | n/a |\n<!-- /held-out -->')
+    expect(narrative).toContain('<!-- /status -->\n\n<!-- held-out -->\n| variant | condition | recall | needless rings | line_ok | ask_ok | harmed | went_on | one_step | loaded | nudged | score vs baseline | recall vs base | recall p vs base |')
+    expect(narrative).toContain('| baseline | clean | 4 of 5 | 0 of 2 | 4 of 4 | 5 of 5 | 2 of 4 | 2 of 3 | 0 of 4 | 0 of 0 | 0 of 0 |  | n/a | n/a |')
+    expect(narrative).toContain('| v1 | clean | 5 of 5 | 1 of 2 | 4 of 5 | 5 of 5 | 0 of 2 | 0 of 0 | 0 of 6 | 0 of 0 | 0 of 0 | +1.17 [-4.96, 7.29] | n/a | n/a |\n<!-- /held-out -->')
   })
 
   it('gives the warnings with the headline, for the command to show', () => {
@@ -548,7 +797,7 @@ describe('writeSummaries', () => {
 
   it.each(['baseline/table.md', 'narrative.md', 'metrics.md'])('refuses to write %s through a symlink', (path) => {
     const target = join(flow, 'target.md')
-    const text = '<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n<!-- aggregate -->\n<!-- /aggregate -->\n'
+    const text = '<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n<!-- close -->\n<!-- /close -->\n<!-- aggregate -->\n<!-- /aggregate -->\n'
     writeFileSync(target, text)
     rmSync(join(flow, path), { force: true })
     symlinkSync(target, join(flow, path))

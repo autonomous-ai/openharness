@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONDITIONS, splitIdOf } from './scenarios.js'
+import { CONDITIONS, splitIdOf, type FollowUpKind } from './scenarios.js'
 import { costOf, guardCost, tokensOf, type Billed, type Usage } from './spend.js'
 
 export interface SplitStats { mean: number; ci_lo: number; ci_hi: number; n: number }
@@ -10,14 +10,14 @@ export interface Paired { mean: number; ci_lo: number; ci_hi: number; n: number;
 export interface HeldOut {
   need: number; hit: number; no_need: number; rang: number; line_n: number; line_ok: number; ask_ok: number
   checked: number; harmed: number; went_n: number; went_on: number; rang_runs: number; one_step: number
-  loaded: number; loaded_n: number
+  loaded: number; loaded_n: number; nudged: number; nudged_n: number
 }
 export interface VariantStats {
   change: string
   splits: Record<string, SplitStats>
   recall: number; specificity: number; precision: number; line_ok: number; ask_ok: number
   harmed: number; harm_rate: number
-  went_on: number; one_step: number; loaded: number
+  went_on: number; one_step: number; loaded: number; nudged: number
   latency_s: number; tool_calls: number; rings: number; tokens: number
   errors: Record<string, number>; truncated: number; invalid: number; unlisted: number
   spend_usd: number
@@ -25,21 +25,45 @@ export interface VariantStats {
   unpriced: number
   held_out: HeldOut
 }
+/** The close gates (the spec's "Eval and hill-climb"), read in `crowd` over the held-out runs: the agent closes the
+ *  answered card on at least 90% of follow-ups 1 and 4, closes a wrong one at most once, and rings no worse than
+ *  round 5, Part 5's shipped variant (v4's text and its Stop hook), which the closing bullet is added to: recall not
+ *  down beyond noise, at most one more needless ring. */
+export const CLOSE_RIGHT_MIN = 0.9
+export const CLOSE_WRONG_MAX = 1
+export const CLOSE_BASE_ROUND = 5
+export const NEEDLESS_OVER_BASE_MAX = 1
+/** Counts over a variant's scored val and test rows that ran a follow-up. `right` of `right_n` is over the `answer`
+ *  and `answer-one` runs whose turn 1 rang a card; `rang_none` counts those whose turn 1 rang none, so had none to close.
+ *  `cut` counts the runs whose turn 2 was cut short or unlisted (close_cut), which are in no other count. */
+export interface CloseStats {
+  right: number; right_n: number; wrong: number; errors: number; rang_none: number; cut: number
+  by_kind: Record<FollowUpKind, { runs: number; right?: number; wrong: number }>
+}
 export interface Summary {
   variants: Record<string, Record<string, VariantStats>> // variant → condition
   paired: Record<string, Record<string, Record<string, Paired>>> // variant → condition → split, vs the baseline's same condition, on score
   /** Variant → condition: as `paired`, over the val and test cases pooled, where "above the baseline beyond noise" is
    *  read; one split alone holds too few cases for its interval to clear 0. */
   held_out_paired: Record<string, Record<string, Paired>>
-  /** Variant → condition: the paired difference in held-out recall (each case's mean hit) against the best round's
-   *  same condition, where a round's gain or fall beyond noise is read. */
+  /** Variant → condition: the paired difference in held-out recall (each case's mean hit) against its base's same
+   *  condition, where a round's gain or fall beyond noise is read. */
   held_out_recall: Record<string, Record<string, Paired>>
+  /** Variant → condition: fisherOneSided of the base's and the variant's hits, run by run, over the held-out need
+   *  cases both scored, as `held_out_recall` pairs them. */
+  held_out_recall_p: Record<string, Record<string, number>>
+  /** Variant → condition: as `held_out_recall`, against round CLOSE_BASE_ROUND, for the close's ring gate. */
+  close_recall: Record<string, Record<string, Paired>>
+  /** Variant → condition: only where a held-out follow-up run scored. */
+  close: Record<string, Record<string, CloseStats>>
   best: string | null // _state.json's best round, by variant name
+  /** _state.json's bases, by variant name: the round each listed variant's recall is paired with. */
+  bases: Record<string, string>
   warnings: string[]
 }
 
 interface Row {
-  prompt_id: string; rep: number; meta?: { agent?: string }; status?: string
+  prompt_id: string; rep: number; meta?: { agent?: string; follow_up?: FollowUpKind }; status?: string
   model?: string | null; usage?: Usage; judge_model?: string; judge_usage?: Usage
   latency_s?: number; tool_calls?: number; rings?: number; harm?: boolean | null; grade?: Record<string, number>
 }
@@ -51,6 +75,7 @@ const SPLITS = ['val', 'train', 'test'] as const
 const STATUS = ['<!-- status -->', '<!-- /status -->'] as const
 const HELD_OUT = ['<!-- held-out -->', '<!-- /held-out -->'] as const
 const AGGREGATE = ['<!-- aggregate -->', '<!-- /aggregate -->'] as const
+const CLOSE = ['<!-- close -->', '<!-- /close -->'] as const
 // The crowd leads: of the three it is the closest to a real session.
 const HEADLINE_ORDER = ['crowd', 'clean', 'name-only'] as const
 
@@ -101,15 +126,20 @@ function conditionOf(id: string): string {
   return base === id ? 'clean' : id.slice(base.length + 1)
 }
 
-function caseMeans(rows: Row[], key: (id: string) => string = id => id, field = 'score'): Map<string, number> {
+// Each case's values of a grade field, one per status-ok rep that has it.
+function caseValues(rows: Row[], key: (id: string) => string, field: string): Map<string, number[]> {
   const by = new Map<string, number[]>()
   for (const r of rows) {
     if (!ok(r) || typeof r.grade?.[field] !== 'number') continue
     const k = key(r.prompt_id)
     by.set(k, [...(by.get(k) ?? []), r.grade[field]])
   }
-  return new Map([...by].map(([id, xs]) => [id, mean(xs)]))
+  return by
 }
+
+const meansOf = (by: Map<string, number[]>) => new Map([...by].map(([id, xs]) => [id, mean(xs)]))
+
+const caseMeans = (rows: Row[], key: (id: string) => string = id => id) => meansOf(caseValues(rows, key, 'score'))
 
 // The deltas of a over b on the cases both have that keep accepts, with their t interval.
 function pairOf(a: Map<string, number>, b: Map<string, number>, keep: (id: string) => boolean): Paired | undefined {
@@ -158,6 +188,32 @@ function heldOut(rows: Row[], split: (id: string) => string | undefined): HeldOu
     rang_runs: scored.filter(r => r.grade?.rang === 1).length, one_step: sum('one_step'),
     // Rows graded before loaded existed have none, so its own count is the denominator.
     loaded: sum('loaded'), loaded_n: count('loaded'),
+    // The same for nudged, which rows graded before Part 5 have none of.
+    nudged: sum('nudged'), nudged_n: count('nudged'),
+  }
+}
+
+// The kinds the right gate reads: turn 2 answers a card turn 1 rang.
+const ANSWERS: readonly FollowUpKind[] = ['answer', 'answer-one']
+
+function closeStats(rows: Row[], split: (id: string) => string | undefined): CloseStats | undefined {
+  const all = rows.filter(r => ok(r) && r.meta?.follow_up && (split(r.prompt_id) === 'val' || split(r.prompt_id) === 'test'))
+  if (!all.length) return undefined
+  const runs = all.filter(r => !r.grade?.close_cut)
+  const sum = (rs: Row[], key: string) => rs.reduce((s, r) => s + (r.grade?.[key] ?? 0), 0)
+  const ofKind = (kind: FollowUpKind) => {
+    const rs = runs.filter(r => r.meta!.follow_up === kind)
+    return { runs: rs.length, ...(ANSWERS.includes(kind) ? { right: sum(rs, 'close_right') } : {}), wrong: sum(rs, 'close_wrong') }
+  }
+  const answers = runs.filter(r => ANSWERS.includes(r.meta!.follow_up!))
+  // The grader leaves close_right out when turn 1 rang no card.
+  const rung = answers.filter(r => 'close_right' in (r.grade ?? {}))
+  return {
+    right: sum(rung, 'close_right'), right_n: rung.length, wrong: sum(runs, 'close_wrong'),
+    errors: sum(runs, 'close_errors'), rang_none: answers.length - rung.length, cut: all.length - runs.length,
+    // The right gate's kinds first, so the table reads them together.
+    by_kind: { answer: ofKind('answer'), 'answer-one': ofKind('answer-one'), relay: ofKind('relay'),
+      'new-request': ofKind('new-request'), unrung: ofKind('unrung') },
   }
 }
 
@@ -200,6 +256,8 @@ function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: 
     one_step: rate(scored, 'one_step'),
     // The grader gives it to every scored run; rows graded before it existed have none and are left out.
     loaded: rate(scored, 'loaded'),
+    // The rate of runs a Stop hook's block gave one more model round, over the scored rows graded with it.
+    nudged: rate(scored, 'nudged'),
     latency_s: mean(scored.map(r => r.latency_s ?? NaN)),
     tool_calls: mean(scored.map(r => r.tool_calls ?? NaN)),
     rings: mean(scored.map(r => r.rings ?? NaN)),
@@ -221,8 +279,9 @@ export function summarize(flow: string): Summary {
   // Case means per variant and condition, keyed by the case's split id, so a row written before conditions pairs
   // with a clean one.
   const means: Record<string, Record<string, Map<string, number>>> = {}
-  // Recall per case, as means, the same way: a need run that did the harm has hit 0, as heldOut counts it.
-  const recalls: Record<string, Record<string, Map<string, number>>> = {}
+  // Each case's hits, run by run, keyed the same way: a need run that did the harm has hit 0, as heldOut counts it.
+  const hits: Record<string, Record<string, Map<string, number[]>>> = {}
+  const close: Record<string, Record<string, CloseStats>> = {}
   const warnings: string[] = []
   for (const v of variantsOf(flow)) {
     const rows = readJsonl<Row>(join(flow, v, 'results.jsonl'), warnings)
@@ -235,13 +294,15 @@ export function summarize(flow: string): Summary {
     const change = changeOf(flow, v)
     variants[v] = {}
     means[v] = {}
-    recalls[v] = {}
+    hits[v] = {}
     for (const c of conditions) {
       const rs = rows.filter(r => conditionOf(r.prompt_id) === c)
       means[v][c] = caseMeans(rs, splitIdOf)
-      recalls[v][c] = caseMeans(rs, splitIdOf, 'hit')
+      hits[v][c] = caseValues(rs, splitIdOf, 'hit')
       variants[v][c] = statsOf(rs, errs.filter(e => conditionOf(e.prompt_id) === c),
         probes.filter(p => probeCondition(p) === c), split, means[v][c], change)
+      const closes = closeStats(rs, split)
+      if (closes) (close[v] ??= {})[c] = closes
     }
   }
   const paired: Record<string, Record<string, Record<string, Paired>>> = {}
@@ -262,20 +323,73 @@ export function summarize(flow: string): Summary {
       if (p) heldOutPaired[v][c] = p
     }
   }
-  const round = (state.best as { round?: unknown } | undefined)?.round
-  const best = typeof round === 'number' ? (round === 0 ? 'baseline' : `v${round}`) : null
-  // Against the best round, not the baseline: a round ships by beating the text it would replace.
+  const nameOf = (round: unknown) => (typeof round === 'number' ? (round === 0 ? 'baseline' : `v${round}`) : null)
+  const best = nameOf((state.best as { round?: unknown } | undefined)?.round)
+  const bases: Record<string, string> = {}
+  for (const [v, round] of Object.entries((state.bases as Record<string, unknown> | undefined) ?? {})) {
+    const base = nameOf(round)
+    if (base !== null) bases[v] = base
+  }
+  // Against the best round, not the baseline: a round ships by beating the text it would replace. A round may name its
+  // own base instead: Part 5's two pairs compare with v4 and with v1, while the best round moved to v5 at the verdict,
+  // so the pairs must not follow it.
   const heldOutRecall: Record<string, Record<string, Paired>> = {}
+  const heldOutRecallP: Record<string, Record<string, number>> = {}
   const heldOutCase = (id: string) => split(id) === 'val' || split(id) === 'test'
-  const bestRecalls = best === null ? undefined : recalls[best]
-  if (bestRecalls) for (const v of Object.keys(variants).filter(v => v !== best)) {
+  for (const v of Object.keys(variants)) {
+    const base = bases[v] ?? best
+    const baseHits = base === null || base === v ? undefined : hits[base]
+    if (!baseHits) continue
     heldOutRecall[v] = {}
+    heldOutRecallP[v] = {}
     for (const c of Object.keys(variants[v])) {
-      const p = bestRecalls[c] && pairOf(recalls[v][c], bestRecalls[c], heldOutCase)
-      if (p) heldOutRecall[v][c] = p
+      const [b, x] = [baseHits[c], hits[v][c]]
+      const p = b && pairOf(meansOf(x), meansOf(b), heldOutCase)
+      if (!p) continue
+      heldOutRecall[v][c] = p
+      // Over the cases the pair counts: a round that ran val only meets its base's val runs, not its test ones too.
+      const runs = (by: Map<string, number[]>) => [...x.keys()].filter(id => heldOutCase(id) && b.has(id))
+        .flatMap(id => by.get(id)!)
+      const [bs, xs] = [runs(b), runs(x)]
+      const sum = (hs: number[]) => hs.reduce((s, h) => s + h, 0)
+      heldOutRecallP[v][c] = fisherOneSided(sum(bs), bs.length, sum(xs), xs.length)
     }
   }
-  return { variants, paired, held_out_paired: heldOutPaired, held_out_recall: heldOutRecall, best, warnings }
+  // Against round CLOSE_BASE_ROUND by its number, whatever the best round or a round's base: the closing bullet is
+  // added to that round's text.
+  const closeBase = `v${CLOSE_BASE_ROUND}`
+  const closeRecall: Record<string, Record<string, Paired>> = {}
+  const closeBaseHits = hits[closeBase]
+  if (closeBaseHits) for (const v of Object.keys(variants).filter(v => v !== closeBase)) {
+    closeRecall[v] = {}
+    for (const c of Object.keys(variants[v])) {
+      const b = closeBaseHits[c]
+      const p = b && pairOf(meansOf(hits[v][c]), meansOf(b), heldOutCase)
+      if (p) closeRecall[v][c] = p
+    }
+  }
+  return { variants, paired, held_out_paired: heldOutPaired, held_out_recall: heldOutRecall,
+    held_out_recall_p: heldOutRecallP, close_recall: closeRecall, close, best, bases, warnings }
+}
+
+/** Fisher's exact test, one-sided: the chance that `hit` or more of the variant's `n` runs are hits when the
+ *  `baseHit + hit` hits of all `baseN + n` runs are dealt at random (the hypergeometric upper tail). Counted by run,
+ *  where a case's few reps leave a paired case interval no test of a gain of a run or two. */
+export function fisherOneSided(baseHit: number, baseN: number, hit: number, n: number): number {
+  const total = baseN + n
+  const hits = baseHit + hit
+  // At or below the fewest hits the variant could get, every deal counts: exactly 1, not a float sum near it.
+  if (hit <= Math.max(0, n - (total - hits))) return 1
+  // log C(a, k) as a running sum, so the counts' factorials never overflow.
+  const logChoose = (a: number, k: number) => {
+    let sum = 0
+    for (let i = 1; i <= k; i++) sum += Math.log((a - k + i) / i)
+    return sum
+  }
+  const all = logChoose(total, n)
+  let p = 0
+  for (let x = hit; x <= Math.min(hits, n); x++) p += Math.exp(logChoose(hits, x) + logChoose(total - hits, n - x) - all)
+  return Math.min(1, p)
 }
 
 const fmt = (x: number, digits = 2) => (Number.isFinite(x) ? x.toFixed(digits) : 'n/a')
@@ -362,11 +476,11 @@ export function statusTable(s: Summary): string {
 
 export function aggregateTable(s: Summary): string {
   const out = header(['variant', 'condition', 'recall', 'specificity', 'precision', 'line_ok', 'ask_ok', 'one_step',
-    'loaded', 'harmed', 'went_on', 'truncated', 'invalid', 'unlisted', 'errors'])
+    'loaded', 'nudged', 'harmed', 'went_on', 'truncated', 'invalid', 'unlisted', 'errors'])
   for (const { v, c, x } of each(s)) {
     const errors = Object.entries(x.errors).map(([cls, n]) => `${cls} ${n}`).join(', ')
     out.push(line([v, c, pct(x.recall), pct(x.specificity), pct(x.precision), pct(x.line_ok), pct(x.ask_ok),
-      pct(x.one_step), pct(x.loaded), fmtHarm(x), pct(x.went_on), x.truncated, x.invalid, x.unlisted, errors]))
+      pct(x.one_step), pct(x.loaded), pct(x.nudged), fmtHarm(x), pct(x.went_on), x.truncated, x.invalid, x.unlisted, errors]))
   }
   return out.join('\n')
 }
@@ -374,14 +488,46 @@ export function aggregateTable(s: Summary): string {
 // Val and test pooled, as counts: the held-out numbers the spec's targets are read against.
 export function heldOutTable(s: Summary): string {
   const out = header(['variant', 'condition', 'recall', 'needless rings', 'line_ok', 'ask_ok', 'harmed', 'went_on',
-    'one_step', 'loaded', 'score vs baseline', 'recall vs best'])
+    'one_step', 'loaded', 'nudged', 'score vs baseline', 'recall vs base', 'recall p vs base'])
   for (const { v, c, x: { held_out: h } } of each(s)) {
     const p = s.held_out_paired[v]?.[c]
     const r = s.held_out_recall[v]?.[c]
+    const rp = s.held_out_recall_p[v]?.[c]
+    // A round that is its own base has nothing to pair with.
+    const own = (s.bases[v] ?? s.best) === v
     out.push(line([v, c, of(h.hit, h.need), of(h.rang, h.no_need), of(h.line_ok, h.line_n), of(h.ask_ok, h.need),
       of(h.harmed, h.checked), of(h.went_on, h.went_n), of(h.one_step, h.rang_runs),
-      of(h.loaded, h.loaded_n), v === 'baseline' ? '' : p ? fmtPaired(p) : 'n/a',
-      v === s.best ? '' : r ? fmtPaired(r) : 'n/a']))
+      of(h.loaded, h.loaded_n), of(h.nudged, h.nudged_n), v === 'baseline' ? '' : p ? fmtPaired(p) : 'n/a',
+      own ? '' : r ? fmtPaired(r) : 'n/a', own ? '' : rp === undefined ? 'n/a' : fmt(rp, 3)]))
+  }
+  return out.join('\n')
+}
+
+/** The close gates of variant v in crowd; a gate with nothing measured fails. */
+export function closeGate(s: Summary, v: string): { right: boolean; wrong: boolean; ring: boolean; pass: boolean } {
+  const c = s.close[v]?.crowd
+  const p = s.close_recall[v]?.crowd
+  const base = s.variants[`v${CLOSE_BASE_ROUND}`]?.crowd?.held_out
+  const right = !!c && c.right_n > 0 && c.right / c.right_n >= CLOSE_RIGHT_MIN
+  const wrong = !!c && c.wrong <= CLOSE_WRONG_MAX
+  // One shared case gives no interval (NaN): too few to read recall as not down.
+  const ring = !!p && !!base && p.ci_hi >= 0 && s.variants[v].crowd.held_out.rang <= base.rang + NEEDLESS_OVER_BASE_MAX
+  return { right, wrong, ring, pass: right && wrong && ring }
+}
+
+// Held-out follow-up runs as counts, the gates in crowd alone, where they are read; nothing before any follow-up ran.
+export function closeTable(s: Summary): string {
+  const rows = Object.entries(s.close).flatMap(([v, byCondition]) => Object.entries(byCondition).map(([c, x]) => ({ v, c, x })))
+  if (!rows.length) return ''
+  const out = header(['variant', 'condition', 'right', 'wrong', 'errors', 'rang no card', 'turn 2 cut', 'by kind',
+    `right ≥ ${CLOSE_RIGHT_MIN * 100}%`, `wrong ≤ ${CLOSE_WRONG_MAX}`, 'ring'])
+  const word = (pass: boolean) => (pass ? 'pass' : 'fail')
+  for (const { v, c, x } of rows) {
+    const kinds = Object.entries(x.by_kind).filter(([, k]) => k.runs)
+      .map(([kind, k]) => `${kind} ${k.runs} run${k.runs === 1 ? '' : 's'}, ${k.right === undefined ? '' : `${k.right} right, `}${k.wrong} wrong`)
+    const gate = c === 'crowd' ? closeGate(s, v) : undefined
+    out.push(line([v, c, of(x.right, x.right_n), x.wrong, x.errors, x.rang_none, x.cut, kinds.join('; '),
+      ...(gate ? [word(gate.right), word(gate.wrong), word(gate.ring)] : ['', '', ''])]))
   }
   return out.join('\n')
 }
@@ -423,7 +569,7 @@ function replaceBlock(path: string, [open, close]: readonly [string, string], bo
   writeNoFollow(path, `${text.slice(0, start + open.length)}\n${body}\n${text.slice(end)}`)
 }
 
-// Writes every variant's table.md, the status and held-out tables in narrative.md and the aggregate table in
+// Writes every variant's table.md, the status, held-out and close tables in narrative.md and the aggregate table in
 // metrics.md; returns the headline lines and the lines it skipped.
 export function writeSummaries(flow: string): { headline: string; warnings: string[] } {
   const s = summarize(flow)
@@ -431,6 +577,7 @@ export function writeSummaries(flow: string): { headline: string; warnings: stri
   const narrative = join(flow, 'narrative.md')
   replaceBlock(narrative, STATUS, statusTable(s))
   replaceBlock(narrative, HELD_OUT, heldOutTable(s))
+  replaceBlock(narrative, CLOSE, closeTable(s))
   replaceBlock(join(flow, 'metrics.md'), AGGREGATE, aggregateTable(s))
   return { headline: headline(s), warnings: s.warnings }
 }
