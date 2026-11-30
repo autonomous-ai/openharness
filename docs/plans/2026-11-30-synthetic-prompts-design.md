@@ -41,9 +41,12 @@ INPUT]`, `Another Claude session sent a message:`) only after the hook.
 | A hook's feedback that wakes the session (asyncRewake, exit 2) | once | `<task-notification>\n<summary>… hook feedback</summary>\n</task-notification>\n<system-reminder>\n…\n</system-reminder>` | yes |
 | Another session's message, idle, busy or mid-turn | once | `<cross-session-message from=…>` at the start | yes, known |
 | An idle notice (`notify_when_idle`) | once | `[Cross-session idle notice] "<name>", …`, ending `… your user's earlier request calls for it.` | yes |
+| A delivery notice (held, denied) | once | `[Cross-session delivery notice] Your message to another session was held by …`; the other variants end otherwise (bundle only) | yes, its start |
 | A scheduled (cron) prompt | once | the stored text, nothing else | none: the person's |
 | `/loop` and a loop's wake-up | once | `/loop <text>`, as typed | none: the person's |
 | A Stop hook that blocks | not run | | |
+| A teammate's message (`<teammate-message`) | not run | | |
+| `!command`, `/context` | not run | | |
 | `/compact`, `--continue` (auto-compaction not driven) | not run | | |
 
 A tag a person types or pastes reaches the hook unescaped; only the shape (the opening line, the end) tells it apart.
@@ -54,6 +57,12 @@ left out: a person typing the same text would match, and the hook keeps no state
 
 A person's message can run the hook twice (at Enter, and when the mode or the hooks change before it is delivered); both
 are the person's.
+
+Codex 0.172.0 submits nothing itself that runs its hook: a unified exec ending, a subagent ending, a Stop hook's
+continuation and `/compact` run none (goals and auto-compaction were not driven). No Codex case exists.
+
+Not driven: auto-continuations (`Continue from where you left off.`, `Implement the following plan:`, `Goal set:`), agents
+the person stops, recurring crons. Linux arm64 only.
 
 ## Change
 
@@ -67,7 +76,8 @@ make one.
 | `<task-notification>`, a line break, `<task-id>` | `</task-notification>` |
 | `<task-notification>`, a line break, `<summary>` | `</system-reminder>` |
 | `<agent-message from="` | `</agent-message>` |
-| `[Cross-session idle notice] "` | `your user's earlier request calls for it.` |
+| `[Cross-session idle notice] ` | `your user's earlier request calls for it.` |
+| `[Cross-session delivery notice] ` | not read: its variants have no common end |
 
 It is posted as `relayed: true`, the flag another session's message has, so every rule that already asks whether the
 person prompted takes it: cards, present, rang, nudged, the follow, the counts and the dial's own words still to come.
