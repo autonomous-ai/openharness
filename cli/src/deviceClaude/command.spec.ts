@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { parse as parseToml } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILL } from '../devices/dialSkill.js'
-import { readOrcaConnected, readPluginHomes, readRemoved, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
+import { readOrcaConnected, readPluginHomes, readRemoved, writePluginHomes, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
 import { askDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { createDevicesProof, DEVICES_TOKEN_FILE, devicesPipe, devicesRecordPath, writeDevicesRecord } from '../devices/listenerPipe.js'
@@ -1773,6 +1773,28 @@ describe('a command of the engine that is not over, or could not be recorded', (
       // The accounts it was turned on in before it are recorded.
       if (verb === 'enable') expect({ asked, recorded: readPluginHomes(dataDir) }).toEqual({ asked: homes.slice(0, 2), recorded: { homes: [homes[0]] } })
     }
+  })
+
+  // Out of the list, one the person turned off since would be turned on again, and the uninstall would not look there.
+  it.each(ANSWERS)('claude enable, %s in an Orca account: it and those not asked stay in the list as an earlier enable left them', async (_, runOf, line) => {
+    const dataDir = folder()
+    const homes = [folder(), folder(), folder(), folder()].map((home) => realpathSync(home))
+    const gone = realpathSync(folder())
+    expect(writePluginHomes(dataDir, [homes[1], homes[2], gone])).toBeUndefined()
+    const run = runOf('claude', dataDir)
+    const claudeIn = (home: string): ClaudeRun => home === homes[1] ? run : fakeClaude(INSTALLED)
+    expect(await device(['claude', 'enable'], { dataDir, claude: () => fakeClaude(INSTALLED), claudeIn, orcaHomes: async () => homes }))
+      .toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    expect(readPluginHomes(dataDir)).toEqual({ homes: [homes[0], homes[1], homes[2]] })
+  })
+
+  it('claude enable whose turning on was left in an Orca account records it: it ends by itself, and is on then', async () => {
+    const dataDir = folder()
+    const home = realpathSync(folder())
+    const answers = fakeClaude({})
+    const run: ClaudeRun = (args, timeMs, waitMs) => (args[1] === 'enable' ? left('claude') : answers)(args, timeMs, waitMs)
+    expect((await device(['claude', 'enable'], { dataDir, claude: () => fakeClaude(INSTALLED), claudeIn: () => run, orcaHomes: async () => [home] })).code).toBe(1)
+    expect(readPluginHomes(dataDir)).toEqual({ homes: [home] })
   })
 
   it.each(ANSWERS)('in the default home from an Orca terminal, %s: the line once, exit 1, no account asked after it', async (_, runOf, line) => {

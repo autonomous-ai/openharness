@@ -1297,28 +1297,33 @@ describe('claudeRunIn', () => {
 })
 
 // One that is left keeps the folder it runs in open, which on Windows cannot be renamed or deleted then: never the
-// project its caller is in. From the home folder one pointed at another home takes the settings of ~/.claude as a
-// project's (lib/uninstall/dialPlugin.ts), so that one alone runs where its caller is.
+// project its caller is in. From the home folder, which is the devices' own, one pointed at another home takes the settings
+// of ~/.claude as a project's (lib/uninstall/dialPlugin.ts): that one runs in its own home.
 describe('the folder claude runs in', () => {
-  it('is the home folder when none is given, for ~/.claude alone', async () => {
+  it('is the home folder when none is given, and its own home for one pointed at another', async () => {
     const dir = throwawayPath()
     const script = join(dir, 'claude')
     writeExecutable(script, '#!/bin/sh\npwd -P\n')
-    const [own, other] = [join(dir, '.claude'), join(dir, 'profile-a')]
+    const [own, other] = [join(dir, '.claude'), join(dir, 'profile a')]
+    mkdirSync(other)
     const at = async (run: ClaudeRun | null): Promise<string> => (await run!(['--version'], 15_000)).stdout.trim()
+    const here = realpathSync(process.cwd())
 
     for (const run of [claudeRun(), claudeRunIn(own), await claudeFound(own, false), claudePointed(script, own)]) {
       expect(await at(run)).toBe(realpathSync(dir))
     }
     for (const run of [claudeRunIn(other), await claudeFound(other, false), claudePointed(script, other)]) {
-      expect(await at(run)).toBe(realpathSync(process.cwd()))
+      expect(await at(run)).toBe(realpathSync(other))
     }
-    mkdirSync(other)
-    expect(await at(claudePointed(script, other, other))).toBe(realpathSync(other))
     expect(await at(claudePointed(script, own, other))).toBe(realpathSync(other))
     vi.stubEnv('CLAUDE_CONFIG_DIR', other)
-    expect(await at(claudeRun())).toBe(realpathSync(process.cwd()))
+    expect(await at(claudeRun())).toBe(realpathSync(other))
     expect(await at(claudeRunIn(own))).toBe(realpathSync(dir))
+    // One Claude Code is still to make, or reads against its own folder: where its caller is.
+    for (const home of [join(dir, 'none yet'), 'src']) {
+      vi.stubEnv('CLAUDE_CONFIG_DIR', home)
+      expect(await at(claudeRun())).toBe(here)
+    }
   })
 })
 

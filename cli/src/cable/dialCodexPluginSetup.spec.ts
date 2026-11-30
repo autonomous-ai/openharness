@@ -683,6 +683,35 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.fake(r.home).calls).toEqual([...tried, '--version', REMOVE])
   })
 
+  // What is owed goes with this process: from there the record alone says where the plugin is.
+  it('a removal after a disable that fails records its home as not set up, until the plugin is out of it', async () => {
+    const r = await owing()
+    expect(r.state.recorded).toEqual({ [r.home]: NOT_SET_UP })
+
+    // Wanted again in another devices process: a first setup, as the home had none.
+    r.state.wanted = true
+    await r.make().pass()
+    expect(r.state.recorded).toEqual({ [r.home]: VERSION })
+    expect(r.counted).toEqual([['failed', 'remove · exit 1'], ['set up']])
+  })
+
+  it('a removal after a disable that fails, not recorded either, is failed · record too, and owed all the same', async () => {
+    const r = rig()
+    const home = codexHome()
+    const fail = [REMOVE]
+    r.state.homes = [home]
+    r.state.saves = false
+    r.options.set(home, { fail, on: (call) => { if (call === ADD) r.state.wanted = false } })
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', 'record'], ['failed', 'remove · exit 1']])
+    expect(r.state.recorded).toEqual({})
+
+    fail.pop()
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(existsSync(installedRoot(home))).toBe(false)
+  })
+
   it('an owed removal in a home whose marketplace became the person\'s own removes nothing there, and is owed no more', async () => {
     const r = await owing()
     const calls = [...r.fake(r.home).calls]

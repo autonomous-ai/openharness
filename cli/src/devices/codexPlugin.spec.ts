@@ -802,16 +802,16 @@ describe('the codex binary', () => {
   })
 
   // One that is left keeps the folder it runs in open, which on Windows cannot be renamed or deleted then: never the
-  // project its caller is in.
-  it.skipIf(onWindows)('each runs in the home folder, unless it is given one', async () => {
+  // project its caller is in. From the home folder Codex can take ~/.codex/config.toml as a project's.
+  it.skipIf(onWindows)('each runs in the home it is pointed at, unless it is given a folder', async () => {
     const { dir, bin } = codexOnPath()
     const script = join(bin, 'codex')
     writeExecutable(script, '#!/bin/sh\npwd -P\n')
     const home = join(dir, 'profile-a')
     mkdirSync(home)
     const at = async (run: CodexRun | null): Promise<string> => (await run!(['--version'], 15_000)).stdout.trim()
-    for (const run of [codexRunIn(home), await codexFound(home, false), codexPointed(script, home)]) expect(await at(run)).toBe(realpathSync(dir))
-    expect(await at(codexPointed(script, home, home))).toBe(realpathSync(home))
+    for (const run of [codexRunIn(home), await codexFound(home, false), codexPointed(script, home)]) expect(await at(run)).toBe(realpathSync(home))
+    expect(await at(codexPointed(script, home, dir))).toBe(realpathSync(dir))
   })
 
   it('both are null when no codex is found', async () => {
