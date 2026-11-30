@@ -7,7 +7,7 @@ import { BRIDGE_FILE, makeRealFolders, readBridge, removeBridge, writeBridge, ty
 import { moveLockPath } from '../../homeMove/lock.js'
 import { removePath } from '../removePath.js'
 import { labelHookRemoval, lockHolder, UNINSTALL_USAGE, uninstallCommand, UninstallLockBusy, type UninstallDeps } from './command.js'
-import { checkRemovable, listEntries, RemovalRefused, removeNow, type RemovalPlan } from './removal.js'
+import { checkRemovable, listEntries, RemovalRefused, removeNow, type RemovalPlan, type StillThere } from './removal.js'
 
 /** A write whose text matches reaches the disk half way, then the disk is full. */
 const tear = vi.hoisted(() => ({ text: undefined as RegExp | undefined }))
@@ -870,6 +870,44 @@ describe('harness uninstall on Windows, what it left', () => {
     // The data stays: not "the rest of ~\.harness".
     expect(t.out).toContain('· the rest of the program in ~\\.harness goes once this command has exited (anything left is listed in C:\\T\\h.log)')
     expect(t.err).toEqual([except, '  · could not remove ~\\.harness\\pty (EBUSY): the last step tries again once this command has exited. If it is still there afterwards, restart this computer'])
+  })
+
+  describe('a folder the last step refuses, as it became a link: none of the rest goes', () => {
+    const root = 'C:\\Users\\u\\.harness'
+    const partly = '✗ Harness is only partly uninstalled:'
+    const became = (what: string) => `  · ${what} became a link to another folder, so the last step removes nothing: remove the link yourself`
+    const uninstall = async (left: StillThere[], ...options: string[]) => {
+      const t = fake({ ...win, removeInline: () => left })
+      t.deps.listEntries = (dir) => (dir === root ? ['bin', 'cli', 'pty'] : ['current', 'data']).map((name) => ({ name, dir: true }))
+      expect(await uninstallCommand(['--yes', ...options], t.deps)).toBe(1)
+      return t
+    }
+
+    it.each([
+      ['the root', '~\\.harness', [root], []],
+      ['the root, with --keep-data, what is in it not called one', '~\\.harness', [root, `${root}\\cli`], ['--keep-data']],
+      // The pass says only that the way to cli's files has a link on it: cli, or the root.
+      ['cli with --keep-data', '~\\.harness\\cli, or ~\\.harness itself,', [`${root}\\cli`], ['--keep-data']],
+    ])('%s', async (_, what, paths, options) => {
+      const t = await uninstall(paths.map((path) => ({ path, code: 'ELOOP' })), ...options)
+      expect(t.err).toEqual([partly, became(what)])
+      expect(t.out.filter((line) => line.includes('once this command has exited'))).toEqual([])
+      // The marker is the last step's all the same: it would be removed through the link.
+      expect(t.marks).toEqual(['mark first'])
+    })
+
+    it('what else is left is the person\'s to delete, as no last step tries it again', async () => {
+      const t = await uninstall([{ path: `${root}\\pty`, code: 'EBUSY' }, { path: `${root}\\cli`, code: 'ELOOP' }], '--keep-data')
+      expect(t.err).toEqual([partly, became('~\\.harness\\cli, or ~\\.harness itself,'), '  · could not remove ~\\.harness\\pty (EBUSY): delete it yourself'])
+    })
+
+    it('a link in what the plan takes whole is the last step\'s, which removes the link alone', async () => {
+      for (const path of [`${root}\\cli`, `${root}\\cli\\data\\sessions`]) {
+        const t = await uninstall([{ path, code: 'ELOOP' }])
+        expect(t.out).toContain(rest)
+        expect(t.err).toEqual([except, `  · could not remove ${path.replace('C:\\Users\\u', '~')} (ELOOP): the last step tries again once this command has exited. If it is still there afterwards, restart this computer`])
+      }
+    })
   })
 
   it('a pass that failed is a problem, and not a claim that nothing was or will be deleted', async () => {
