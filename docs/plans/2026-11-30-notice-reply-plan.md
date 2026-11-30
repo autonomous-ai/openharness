@@ -1009,6 +1009,8 @@ Clarify asks for it.` (2,281 bytes become 2,336 of 4,096.) Red: the text differs
 
 ## Group G5: typing, off. TONIGHT; **not merged** before T-cron
 
+Not in the daemon branch; its code is on `feat/notice-reply` (tip 8a9e398dcd) as the record, typed was never on.
+
 ### Task 5.1: the bit
 
 **Effort:** medium. **Depends on:** B.1. **Rests on:** P10. **Overlap:** plugin-no-kill's branch may edit
