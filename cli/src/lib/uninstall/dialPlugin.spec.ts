@@ -78,6 +78,8 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   const timeouts: number[] = []
   /** Each home an engine was looked for in, as `<engine> <home>`. */
   const looked: string[] = []
+  /** How many calls there were each time the step said that it starts. */
+  const started: number[] = []
   /** A call's answer in place of what it does, by the call as [calls] holds it. */
   const answers = new Map<string, Answer | Error>()
   const missing = new Set<DialEngine>()
@@ -159,7 +161,7 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   const deps: DialPluginDeps = {
     platform: 'darwin', dataDir, folder, claudeHome, codexHome, tildify,
     claudeIn: async (home) => find('claude', home, claudeIn), codexIn: async (home) => find('codex', home, codexIn),
-    now: () => state.now, ...over,
+    starting: () => { started.push(calls.length) }, now: () => state.now, ...over,
   }
 
   /** A Claude Code home with the plugin installed, on or off, from Harness's marketplace folder or another [source],
@@ -215,7 +217,7 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   }
   /** The calls that change something. */
   const changes = (): string[] => calls.filter((call) => !/: (--version|plugin (marketplace )?list --json)$/.test(call))
-  return { at, dataDir, folder, claudeHome, codexHome, calls, changes, timeouts, looked, answers, missing, state, deps, settings, change, config, configFile, harnessToml, claude, orca, codex, skill, setup, run }
+  return { at, dataDir, folder, claudeHome, codexHome, calls, changes, timeouts, looked, started, answers, missing, state, deps, settings, change, config, configFile, harnessToml, claude, orca, codex, skill, setup, run }
 }
 type Rig = ReturnType<typeof rig>
 
@@ -505,9 +507,16 @@ describe('Claude Code', () => {
     const r = rig()
     r.claude(r.claudeHome)
     r.setup({ plugin: VERSION })
-    // On in the settings with nothing installed under it: Claude Code lists nothing to uninstall.
-    r.answers.set(`claude ~/.claude: ${LIST}`, { code: 0, stdout: '[]' })
-    expect(await r.run()).toEqual({ ...NOTHING, problems: [claudeLeft('not listed')] })
+    const work = r.claude(r.at('work'))
+    r.setup({ plugin: VERSION, pluginHomes: [work] })
+    // On in the settings with nothing installed under it: Claude Code lists nothing to uninstall, and only a disable ends it.
+    for (const home of ['~/.claude', '~/work']) r.answers.set(`claude ${home}: ${LIST}`, { code: 0, stdout: '[]' })
+    expect(await r.run()).toEqual({
+      ...NOTHING, problems: [
+        `Harness could not take the Harness Device plugin out of Claude Code (not listed): run \`claude plugin disable ${PLUGIN}\``,
+        `Harness could not take the Harness Device plugin out of Claude Code in ~/work (not listed): run \`CLAUDE_CONFIG_DIR='${work}' claude plugin disable ${PLUGIN}\``,
+      ],
+    })
   })
 
   it('an entry off with nothing installed under it is no plugin taken out: its marketplace goes', async () => {
@@ -644,6 +653,23 @@ describe('Codex', () => {
     expect(r.config(r.codexHome)).toBe(text)
   })
 
+  it.each<[string, (r: Rig) => string]>([
+    ['as it was', (r) => r.config(r.codexHome)],
+    ['off', (r) => r.config(r.codexHome).replace('enabled = true', 'enabled = false')],
+    ['in a config.toml that cannot be read', () => 'not = = toml'],
+  ])('a plugin Codex says it removed and leaves %s: a problem, and its trust records, its marketplace and its record stay', async (_, leaves) => {
+    const r = rig()
+    r.codex(r.codexHome, table(PLUGIN) + TRUST + r.harnessToml())
+    r.setup({ codexPlugin: { [r.codexHome]: VERSION } })
+    const left = leaves(r)
+    r.state.on = (call) => { if (call.endsWith(REMOVE)) writeFileSync(r.configFile(r.codexHome), left) }
+    r.answers.set(`codex ~/.codex: ${REMOVE}`, { code: 0 })
+    expect(await r.run()).toEqual({ ...NOTHING, problems: [codexLeft('still there')] })
+    expect(r.config(r.codexHome)).toBe(left)
+    expect(r.changes()).toEqual([`codex ~/.codex: ${REMOVE}`])
+    expect(readSetup(r.dataDir).codexPlugin).toEqual({ [r.codexHome]: VERSION })
+  })
+
   it.each<[string, Answer, string]>([
     ['too old', { code: 0, stdout: 'codex-cli 0.171.0\n' }, 'unsupported'],
     ['one Harness does not run', { code: null, refused: true }, 'launcher'],
@@ -750,6 +776,45 @@ describe('the dial skill', () => {
       ...NOTHING, done: ['removed the dial skill from ~/.codex/skills'],
       problems: ['could not remove ~/.claude/skills/dial/SKILL.md: delete it yourself'],
     })
+  })
+})
+
+describe('its start', () => {
+  it('is said once, before the first command', async () => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    r.codex(r.codexHome, table(PLUGIN) + r.harnessToml())
+    r.setup({ plugin: VERSION, pluginHomes: [r.orca('orca')] })
+    expect((await r.run()).problems).toEqual([])
+    expect(r.started).toEqual([0])
+  })
+
+  it('is said for a marketplace alone too', async () => {
+    const r = rig()
+    r.codex(r.codexHome, r.harnessToml())
+    expect((await r.run()).done).toEqual([CODEX_MARKETPLACE_OUT])
+    expect(r.started).toEqual([0])
+  })
+
+  it.each<[string, (r: Rig) => void]>([
+    ['nothing is there but the skill', (r) => { r.skill(r.claudeHome) }],
+    ['no engine is found', (r) => {
+      r.claude(r.claudeHome)
+      r.codex(r.codexHome, table(PLUGIN) + r.harnessToml())
+      for (const engine of ['claude', 'codex'] as const) r.missing.add(engine)
+    }],
+    ['what is there is the person\'s own', (r) => { r.codex(r.codexHome, table(PLUGIN) + OWN_GIT) }],
+    ['the marketplace left has another plugin', (r) => { r.codex(r.codexHome, table('harness@openharness') + r.harnessToml()) }],
+    ['the time is up before it', (r) => {
+      let asked = 0
+      r.deps.now = () => asked++ === 0 ? 0 : DIAL_PLUGIN_STEP_MS
+      r.claude(r.claudeHome)
+    }],
+  ])('is not said when no command runs: %s', async (_, there) => {
+    const r = rig()
+    there(r)
+    await r.run()
+    expect([r.calls, r.started]).toEqual([[], []])
   })
 })
 

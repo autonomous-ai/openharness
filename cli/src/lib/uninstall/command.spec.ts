@@ -266,6 +266,21 @@ describe('harness uninstall', () => {
     expect(asked).toEqual([false, true])
   })
 
+  it('says that the dial plugin\'s step starts once it does, before what it did', async () => {
+    const t = fake({
+      removeDialPlugin: async (_keepData, starting) => {
+        starting()
+        return { done: ['removed the plugin'], notes: [], problems: [] }
+      },
+    })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(0)
+    const at = t.out.indexOf('  Removing the Harness Device plugin…')
+    expect(t.out.slice(at - 1, at + 2)).toEqual(['✓ removed Harness\'s hooks from ~/.claude/settings.json', '  Removing the Harness Device plugin…', '✓ removed the plugin'])
+    const none = fake()
+    expect(await uninstallCommand(['--yes'], none.deps)).toBe(0)
+    expect(none.out.join('\n')).not.toContain('Removing')
+  })
+
   it('an error nobody expected in the dial plugin\'s step is one problem, and the files still go', async () => {
     const t = fake({ removeDialPlugin: async () => { throw new Error('EMFILE: too many open files') } })
     expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)

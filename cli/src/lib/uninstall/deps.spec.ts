@@ -99,8 +99,10 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
   })
   const { uninstallDeps } = await import('./deps.js')
   const tildify = (path: string): string => path.replace(home, '~').replaceAll(sep, '/')
-  const removal = await (await uninstallDeps({ tildify, ask: async () => 'n' })).removeDialPlugin(keepData)
+  let started = 0
+  const removal = await (await uninstallDeps({ tildify, ask: async () => 'n' })).removeDialPlugin(keepData, () => { started++ })
 
+  expect(started).toBe(1)
   expect(removal.problems).toEqual([])
   expect(removal.done).toEqual([
     'turned the Harness Device plugin off in ~/orca',
