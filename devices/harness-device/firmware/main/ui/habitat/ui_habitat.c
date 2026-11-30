@@ -70,6 +70,7 @@
 // A turn heard nothing of for this long is over: the daemon renews a running one with turn.started, an agent outside
 // a pane every REMIND_MS (cli/src/services/devices.ts), which test_touch_ui.py keeps below this.
 #define BUSY_FUSE_MS 25000u
+#define HT_NEEDS_LINES 4   // P11: a Needs you row's words, as a notice's; past them they end in "..."
 typedef enum {
     HOME,
     AGENTS,
@@ -131,7 +132,8 @@ typedef enum {
     A_SELECT_BEGIN, A_SELECT_FIND, A_SELECT_EXTEND, A_SELECT_SEND, A_RETURN, A_LATEST, A_VISIT_SEND,
     A_CARRY, A_CARRY_DROP, A_CARRY_SEND,
     A_DRAFT_EDIT, A_DRAFT_APPEND, A_DRAFT_UNDO, A_DRAFT_SEND, A_DRAFT_DISCARD,
-    A_DRAFT_STATE, A_DRAFT_OPTIONS, A_DRAFT_BACK, A_DRAFT_COMMAND, A_NOTICE_READ
+    A_DRAFT_STATE, A_DRAFT_OPTIONS, A_DRAFT_BACK, A_DRAFT_COMMAND, A_NOTICE_READ,
+    A_NEED, A_NEED_SEND   // a page of NEEDS, by its place; its buttons, by HT_NEED_VOICE or HT_NEED_CLARIFY
 } action_kind_t;
 typedef struct {
     action_kind_t kind;
@@ -258,7 +260,8 @@ static EXT_RAM_BSS_ATTR struct {
     unsigned bell_unread;     // the bell's count at the last home render, to see a notice arrive
     uint32_t notice_ms;       // the face clock when it last went up, 0 = none since boot (the pet's alert bubble)
     ht_focus_working_pick_t working_pick;   // which working scene the shown agent's pet plays (Claude: chef or builder)
-    uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h)
+    uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h);
+                            // on NEEDS, when the page's age does
     uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame next changes (clock_ms), 0 = never
     int start_x, start_y, last_x, last_y;
     int touch_far2;         // the largest squared distance from (start_x, start_y) this contact has reached, release included
@@ -276,6 +279,7 @@ static ht_workspace_t workspace;
 static ht_tab_carousel_t tab_carousel;
 static ht_tab_carousel_t pane_carousel;   // Focus's pane picker, the same pages as the tabs (design 2026-10-06)
 static ht_tab_carousel_t inbox_carousel;  // Focus's inbox, paged the same way; it follows s.offset when at rest
+static ht_tab_carousel_t needs_carousel;  // NEEDS, the inbox's pages again; it follows needs.index when at rest
 static ht_tab_carousel_t app_carousel;    // APPS, the tabs' pages again
 static ht_carry_t carry;
 static ht_visit_t visit;
@@ -1083,7 +1087,7 @@ static void surface_tick(uint32_t now)
     // The voice screen's listening scene runs while the finger is down (hold-to-talk); the pets do not.
     if (s.pet_next_ms && (((s.view == HOME || s.view == AGENT) && !s.touch_down) || s.view == VOICE) &&
         (int32_t)(now - s.pet_next_ms) >= 0) { s.pet_next_ms = 0; change(); }
-    if (s.timer_at && (s.view == HOME || s.view == AGENT) && (int32_t)(now - s.timer_at) >= 0) { s.timer_at = 0; change(); }
+    if (s.timer_at && (s.view == HOME || s.view == AGENT || s.view == NEEDS) && (int32_t)(now - s.timer_at) >= 0) { s.timer_at = 0; change(); }
     bool main = s.view == HOME || s.view == AGENT;
     bool visible = !display_is_asleep() &&
         ((main && s.connected && !s.loading) || s.view == VOICE);
@@ -1789,31 +1793,35 @@ static void inbox_line(ht_scene_t *f, int x, int y, const ht_font_t *font, uint1
     if (text[0]) focus_clipped(f, x, y, font, ink, text, strlen(text), 8, 458);
     if (f->count == before) ht_text(f, 0, 0, 1, font, BG, BG, "");
 }
-static void inbox_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
+// A page of the inbox or of the needs rows, as its block says it; no text, no page. `lift` raises it from the middle.
+typedef struct {
+    const char *machine, *engine, *name, *text;
+    const ht_font_t *body;
+    int lines, lift;
+} inbox_block_t;
+static void inbox_block(ht_scene_t *f, int cx, uint8_t alpha, const inbox_block_t *b)
 {
-    enum { LINE_W = 340, MARK = 20, MARK_GAP = 8, DOT = 8, GAP = 12, ROW = 32, PITCH = 43, LINES = 4 };
-    // One notice's block, centred on cx and the glass, every colour darkened to `alpha` (runs carry no alpha). Seven
-    // runs whether or not there is a notice: machine, mark or dot, name, four message lines; the mark is a placeholder
-    // while too faint to show (a sprite cannot fade).
-    const ht_font_t *mid = &ht_lv_inter_25.base, *body = &ht_lv_inter_30.base;
-    const cable_notif_t *n = i >= 0 && i < s.notice_count && alpha >= 8 ? &s.notice[i] : NULL;
-    if (!n) {
-        for (int k = 0; k < 3 + LINES; k++) ht_text(f, 0, 0, 1, mid, BG, BG, "");
+    enum { LINE_W = 340, MARK = 20, MARK_GAP = 8, DOT = 8, GAP = 12, ROW = 32, PITCH = 43 };
+    // Centred on cx and the glass, every colour darkened to `alpha` (runs carry no alpha). Three runs and one a line
+    // whether or not there is a page: machine, mark or dot, name, message lines; the mark is a placeholder while too
+    // faint to show (a sprite cannot fade).
+    const ht_font_t *mid = &ht_lv_inter_25.base, *body = b->body;
+    if (!b->text || alpha < 8) {
+        for (int k = 0; k < 3 + b->lines; k++) ht_text(f, 0, 0, 1, mid, BG, BG, "");
         return;
     }
     uint16_t muted = ht_character_caption_ink(color(0x8a8a99), BG, alpha);
     uint16_t green = ht_character_caption_ink(color(0x04fe08), BG, alpha);
     uint16_t ink = ht_character_caption_ink(color(s.connected ? 0xd6d6d2 : 0x8a8a99), BG, alpha);
-    const char *msg = n->summary[0] ? n->summary : n->question ? "Waiting for you" : "done";
     static ht_lv_label_t label;   // 340 B: off the stack
-    ht_lv_label(&label, body, msg, LINE_W, LINES, true);
-    int lines = label.lines < LINES ? label.lines : LINES;
+    ht_lv_label(&label, body, b->text, LINE_W, b->lines, true);
+    int lines = label.lines < b->lines ? label.lines : b->lines;
     char name[HT_TEXT_BYTES], machine[HT_TEXT_BYTES] = "";
-    if (n->machine[0]) ht_fit_width(machine, sizeof machine, n->machine, LINE_W, mid);
-    int a = find(n->agent_id), engine = a >= 0 ? ht_focus_engine_index(s.agents[a].engine) : -1;
+    if (b->machine[0]) ht_fit_width(machine, sizeof machine, b->machine, LINE_W, mid);
+    int engine = ht_focus_engine_index(b->engine);
     int lead = engine >= 0 ? MARK : DOT;
-    ht_fit_width(name, sizeof name, n->name[0] ? n->name : n->agent_id, LINE_W - lead - MARK_GAP, mid);
-    int h = (machine[0] ? ROW + GAP : 0) + ROW + GAP + lines * PITCH, top = (HT_HEIGHT - h) / 2;
+    ht_fit_width(name, sizeof name, b->name, LINE_W - lead - MARK_GAP, mid);
+    int h = (machine[0] ? ROW + GAP : 0) + ROW + GAP + lines * PITCH, top = (HT_HEIGHT - h) / 2 - b->lift;
     int mw = ht_measure(mid, machine);
     inbox_line(f, cx - mw / 2, css_line(mid, 24, top, ROW), mid, muted, machine);
     if (machine[0]) top += ROW + GAP;
@@ -1823,7 +1831,7 @@ static void inbox_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
     else ht_box(f, row, top + (ROW - DOT) / 2, DOT, DOT, DOT / 2, green, green);
     inbox_line(f, row + lead + MARK_GAP, css_line(mid, 24, top, ROW), mid, green, name);
     top += ROW + GAP;
-    for (int k = 0; k < LINES; k++) {
+    for (int k = 0; k < b->lines; k++) {
         char t[HT_TEXT_BYTES] = "";
         int x = 0;
         if (k < lines) {
@@ -1837,19 +1845,71 @@ static void inbox_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
         inbox_line(f, x, css_line(body, 30, top + k * PITCH, PITCH), body, ink, t);
     }
 }
-static void render_focus_inbox(ht_scene_t *f)
+static void inbox_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
 {
-    enum { PAGE = 320, ARROW_X = 26, ARROW_W = 60, CLOSE_X = 203, CLOSE_Y = 16, CLOSE_W = 60, CLOSE_H = 32 };
-    const ht_font_t *small = &ht_lv_inter_20.base, *mid = &ht_lv_inter_25.base, *arrow = &ht_lv_inter_44.base,
-                    *cross = &ht_lv_montserrat_22.base;
-    uint16_t fg = color(0xeaeaf0), close = color(0x171718), muted = color(0x8a8a99);
-    uint16_t arrow_ink = ht_character_caption_ink(muted, BG, 115);   // 45 %
+    inbox_block_t b = {.body = &ht_lv_inter_30.base, .lines = 4};
+    if (i >= 0 && i < s.notice_count) {
+        const cable_notif_t *n = &s.notice[i];
+        int a = find(n->agent_id);
+        b.machine = n->machine;
+        b.engine = a >= 0 ? s.agents[a].engine : "";
+        b.name = n->name[0] ? n->name : n->agent_id;
+        b.text = n->summary[0] ? n->summary : n->question ? "Waiting for you" : "done";
+    }
+    inbox_block(f, cx, alpha, &b);
+}
+static void inbox_close(ht_scene_t *f)
+{
+    enum { CLOSE_X = 203, CLOSE_Y = 16, CLOSE_W = 60, CLOSE_H = 32 };
     // make_close_pill: COL_FG at 10 % over black, the cross centred in it.
+    const ht_font_t *cross = &ht_lv_montserrat_22.base;
+    uint16_t close = color(0x171718);
     int cw = ht_measure(cross, HT_LV_CROSS);
     ht_box(f, CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H, CLOSE_H / 2, close, close);
-    ht_text(f, CLOSE_X + (CLOSE_W - cw) / 2, CLOSE_Y + (CLOSE_H - cross->height) / 2, cw, cross, fg,
+    ht_text(f, CLOSE_X + (CLOSE_W - cw) / 2, CLOSE_Y + (CLOSE_H - cross->height) / 2, cw, cross, color(0xeaeaf0),
             close, HT_LV_CROSS);
     s.hits[s.hit_count++] = (hit_t){{CLOSE_X - 40, 0, CLOSE_W + 80, CLOSE_Y + CLOSE_H + 20}, A_HOME, 0, true};
+}
+// The page in the middle and its two neighbours, each drawn by `page`; at rest the pages stand on `at`. Returns the
+// page that is in the middle.
+static int inbox_pages(ht_scene_t *f, ht_tab_carousel_t *c, int count, int at,
+                       void (*page)(ht_scene_t *f, int i, int cx, uint8_t alpha))
+{
+    enum { PAGE = 320 };
+    if (c->count != count || (!c->touching && !c->animating && ht_tab_carousel_index(c) != at))
+        ht_tab_carousel_reset(c, count, at);
+    int current = ht_tab_carousel_index(c);
+    for (int i = current - 1; i <= current + 1; i++) {
+        // Each page slides with the finger and fades with its distance from the middle: gone a page away.
+        int cx = 233 + (i * HT_TAB_PITCH - c->position) * PAGE / HT_TAB_PITCH, d = abs(cx - 233);
+        page(f, i, cx, (uint8_t)(d >= PAGE / 2 ? 0 : 255 - d * 255 / (PAGE / 2)));
+    }
+    return current;
+}
+// The middle page's target, from y 110 for `h` px, and the arrows beside it.
+static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int h, action_kind_t action)
+{
+    enum { ARROW_X = 26, ARROW_W = 60 };
+    const ht_font_t *arrow = &ht_lv_inter_44.base;
+    uint16_t ink = ht_character_caption_ink(color(0x8a8a99), BG, 115);   // 45 %
+    int current = ht_tab_carousel_index(c);
+    s.hits[s.hit_count++] = (hit_t){{ARROW_W, 110, HT_WIDTH - 2 * ARROW_W, h}, action, current, s.connected};
+    for (int side = -1; side <= 1; side += 2) {
+        // A faint chevron on a side with another page; that side's strip pages to it (see notice_contact).
+        int i = current + side;
+        bool more = i >= 0 && i < c->count && !c->touching;
+        const char *glyph = side < 0 ? "\xe2\x80\xb9" : "\xe2\x80\xba";
+        int w = ht_measure(arrow, glyph), x = side < 0 ? ARROW_X - w / 2 : HT_WIDTH - ARROW_X - w / 2;
+        ht_text(f, more ? x : 0, more ? 233 - arrow->height / 2 : 0, more ? w : 1, arrow, more ? ink : BG, BG,
+                more ? glyph : "");
+        if (more) s.hits[s.hit_count++] = (hit_t){{side < 0 ? 0 : HT_WIDTH - ARROW_W, 163, ARROW_W, 140}, action, i,
+                                                  s.connected};
+    }
+}
+static void render_focus_inbox(ht_scene_t *f)
+{
+    const ht_font_t *small = &ht_lv_inter_20.base, *mid = &ht_lv_inter_25.base;
+    inbox_close(f);
     if (!s.notice_count) {
         const char *empty = "No notification";
         int w = ht_measure(mid, empty);
@@ -1859,35 +1919,89 @@ static void render_focus_inbox(ht_scene_t *f)
     }
     if (s.offset >= s.notice_count) s.offset = s.notice_count - 1;
     if (s.offset < 0) s.offset = 0;
-    if (inbox_carousel.count != s.notice_count ||
-        (!inbox_carousel.touching && !inbox_carousel.animating && ht_tab_carousel_index(&inbox_carousel) != s.offset))
-        ht_tab_carousel_reset(&inbox_carousel, s.notice_count, s.offset);
-    int current = ht_tab_carousel_index(&inbox_carousel);
+    int current = inbox_pages(f, &inbox_carousel, s.notice_count, s.offset, inbox_page);
     s.offset = current;
-    for (int i = current - 1; i <= current + 1; i++) {
-        // Each page slides with the finger and fades with its distance from the middle: gone a page away.
-        int cx = 233 + (i * HT_TAB_PITCH - inbox_carousel.position) * PAGE / HT_TAB_PITCH, d = abs(cx - 233);
-        inbox_page(f, i, cx, (uint8_t)(d >= PAGE / 2 ? 0 : 255 - d * 255 / (PAGE / 2)));
-    }
-    s.hits[s.hit_count++] = (hit_t){{ARROW_W, 110, HT_WIDTH - 2 * ARROW_W, 270}, A_NOTICE, current, s.connected};
-    for (int side = -1; side <= 1; side += 2) {
-        // A faint chevron on a side with another notice; that side's strip pages to it (see notice_contact).
-        int i = current + side;
-        bool more = i >= 0 && i < s.notice_count && !inbox_carousel.touching;
-        const char *glyph = side < 0 ? "\xe2\x80\xb9" : "\xe2\x80\xba";
-        int w = ht_measure(arrow, glyph), x = side < 0 ? ARROW_X - w / 2 : HT_WIDTH - ARROW_X - w / 2;
-        ht_text(f, more ? x : 0, more ? 233 - arrow->height / 2 : 0, more ? w : 1, arrow, more ? arrow_ink : BG, BG,
-                more ? glyph : "");
-        if (more) s.hits[s.hit_count++] = (hit_t){{side < 0 ? 0 : HT_WIDTH - ARROW_W, 163, ARROW_W, 140}, A_NOTICE, i,
-                                                  s.connected};
-    }
+    inbox_arrows(f, &inbox_carousel, 270, A_NOTICE);
     char count[16];
     snprintf(count, sizeof count, "%d/%d", current + 1, s.notice_count);
     int w = ht_measure(small, count);
-    ht_text(f, (HT_WIDTH - w) / 2, css_line(small, 20, 400, 28), w, small, muted, BG, count);
+    ht_text(f, (HT_WIDTH - w) / 2, css_line(small, 20, 400, 28), w, small, color(0x8a8a99), BG, count);
     // The page on the glass is the one being read (owner, 2026-10-06: one notice at a time, so viewing it reads it).
     const cable_notif_t *top = &s.notice[current];
     s.notice_frame = top->read_on_dial ? 0 : top->display_revision;
+}
+/*
+ * THE NEEDS YOU ROWS (Diego, 2026-11-30: the notice-reply mockup's layout A): the inbox's page, 12 px up, with two
+ * pills under its text, Voice and Clarify, or one in the middle; a row that takes neither says where it is answered.
+ * The page's place among all the rows, or its one line, is under them. The text's target ends above the pills', which
+ * are a thumb's size each and do not meet. Thirty runs whatever the row is.
+ */
+static void needs_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
+{
+    inbox_block_t b = {.body = &ht_lv_inter_30.base, .lines = HT_NEEDS_LINES, .lift = 12};
+    char from[HT_TEXT_BYTES] = "";
+    if (i >= 0 && i < needs.count) {
+        const ht_need_t *row = &needs.row[i];
+        char age[24], when[32];
+        ht_needs_age(row, ms(), age, sizeof age);
+        snprintf(when, sizeof when, "%s%s", row->machine[0] ? " \xc2\xb7 " : "", age);
+        // A machine's name that runs long is cut, its age never.
+        ht_fit_width(from, sizeof from - sizeof when, row->machine, 340 - ht_measure(&ht_lv_inter_25.base, when),
+                     &ht_lv_inter_25.base);
+        copy(from + strlen(from), sizeof when, when);
+        b.machine = from;
+        b.engine = row->engine;
+        b.name = row->name[0] ? row->name : row->agent;
+        b.text = row->text[0] ? row->text : "Needs your answer";
+    }
+    inbox_block(f, cx, alpha, &b);
+}
+static void needs_pill(ht_scene_t *f, int x, int hit_x, const char *label, int button, bool on)
+{
+    enum { Y = 362, W = 128, H = 48 };
+    const ht_font_t *mid = &ht_lv_inter_25.base;
+    bool voice = button == HT_NEED_VOICE, down = s.hit_count == s.pressed;
+    s.hits[s.hit_count++] = (hit_t){{hit_x, 352, 165, 78}, A_NEED_SEND, button, on};
+    uint8_t alpha = on ? 255 : 102;   // 40 %
+    uint16_t fill = ht_character_caption_ink(color(down ? 0x2c2c2e : voice ? 0x06210a : 0x171718), BG, alpha);
+    ht_box(f, x, Y, W, H, H / 2, fill, ht_character_caption_ink(color(voice ? 0x00ff2f : 0x3a3f4b), BG, alpha));
+    int w = ht_measure(mid, label);
+    ht_text(f, x + (W - w) / 2, Y + (H - mid->height) / 2, w, mid,
+            ht_character_caption_ink(color(voice ? 0x00ff2f : 0xeaeaf0), BG, alpha), fill, label);
+}
+static void render_needs(ht_scene_t *f)
+{
+    const ht_font_t *small = &ht_lv_inter_20.base, *mid = &ht_lv_inter_25.base;
+    inbox_close(f);
+    if (!needs.count) return;
+    int current = inbox_pages(f, &needs_carousel, needs.count, needs.index, needs_page);
+    inbox_arrows(f, &needs_carousel, 241, A_NEED);
+    const ht_need_t *row = &needs.row[current];
+    bool voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
+    bool on = s.connected && !needs.sending[0];
+    int pills = f->count;
+    if (voice) needs_pill(f, clarify ? 97 : 169, clarify ? 60 : 150, strcmp(needs.again, row->id) ? "Voice" : "Again",
+                          HT_NEED_VOICE, on);
+    if (clarify) needs_pill(f, 241, 241, needs.sending_kind == HT_NEED_CLARIFY && !strcmp(needs.sending, row->id) ?
+                            "Sending" : "Clarify", HT_NEED_CLARIFY, on);
+    if (!row->act) {
+        // A pane question is answered on its own screens (P19); a card that proceeds has no place to answer (P3).
+        char label[40] = "";
+        if (row->kind == HT_NEED_PANE) COPY(label, "Tap to open");
+        else if (row->where[0]) snprintf(label, sizeof label, "Answer in %s", row->where);
+        focus_put(f, FACE_CX(340), 372, 340, mid, color(0x8a8a99), BG, label, true);
+    }
+    while (f->count < pills + 4) ht_text(f, 0, 0, 1, mid, BG, BG, "");
+    char under[sizeof needs.line] = "";
+    bool said = !strcmp(needs.line_id, row->id);
+    if (said) COPY(under, needs.line);
+    else if (needs.total > 1) snprintf(under, sizeof under, "%d/%d", current + 1, needs.total);
+    focus_put(f, FACE_CX(340), css_line(small, 20, 416, 28), 340, small, color(said ? 0xeaeaf0 : 0x8a8a99), BG,
+              under, true);
+    // The age is told in minutes and hours: it changes at one of the row's minutes.
+    uint32_t now = ms(), into = (row->age_s % 60 * 1000 + (now - row->received_ms)) % 60000;
+    s.timer_at = now + 60000 - into;
+    if (!s.timer_at) s.timer_at = 1;
 }
 static void render_list(ht_scene_t *f)
 {
@@ -2127,6 +2241,7 @@ bool habitat_scene_take(ht_scene_t *f)
         render_list(f);
         break;
     case NEEDS:
+        render_needs(f);
         break;
     case VOICE:
         render_voice(f);
@@ -2788,6 +2903,8 @@ static void dispatch(action_t a)
     case A_DRAFT_COMMAND:
     case A_VISIT_SEND:
     case A_SCROLL:
+    case A_NEED:
+    case A_NEED_SEND:
         break;
     }
 }
