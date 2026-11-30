@@ -579,6 +579,9 @@ describe('readsOnly', () => {
     'node --version 2>&1', 'git remote -v 2>/dev/null',
     // A substitution runs: it is read as the rest is.
     'echo "$(git status)"', 'echo `pwd`', 'echo "now: `pwd`"', 'harness device notify --done $(cat id)', 'echo $HOME "${USER}"', 'ls src/{a,b}',
+    'echo ${PWD##*/} "${#USER}"', 'wc -l 0< a', 'cat < "$FILE" | head', 'git diff < /dev/null', 'git show HEAD@{1}', 'git log "main..$BRANCH"', 'cat "$FILE"',
+    'find . -name "*.{js,ts}" -maxdepth 2', "rg -g '*.{js,ts}' 'host$' src", "sed -n '$p' a", "sed -n '/a/,/b/p;10q' a", "sed -n -e '1p' -e 's/a/b/gp' a", 'sed -n "1,\\$p" a',
+    'echo "say \\\\ and \\n"', 'git push --help', 'npm run deploy --help',
   ])('is true of %j', (command) => {
     expect(readsOnly(command)).toBe(true)
   })
@@ -603,6 +606,20 @@ describe('readsOnly', () => {
     // The command is the word after a leading input, not the file it reads.
     '<ls rm a', '< ls rm a', 'ls; <ls rm a', 'echo "$(<ls rm a)"', '< a',
     // A list's command told to write a file or to run another.
+    "sed -n 'w b' a", "sed -n '1w b' a", "sed -n 's/a/b/w c' a", "sed -n '/a/{w b' a", "sed -n -e '1p' -e 'w b' a", 'sed -n -f s.sed a', "sed -n '1p' a -i ''", "sed -n 's/a/b/e' a",
+    'sed -n "$SCRIPT" a', 'rg --hostname-bin ./run host', 'rg --hostname-bin=./run host', 'file -C -m a', 'file --compile -m a',
+    // The file a leading or a later input reads is no word of the command.
+    'git < status push', 'git <log commit -m x', 'npm test < --help', 'git 0<status push', 'cat < a > b', 'cat <#a; rm b',
+    // What the shell puts in a word may be its option, or the command itself.
+    'find . -{delete,print}', 'find . {-delete,-print}', 'find . $(echo -delete)', 'find . "$(echo -delete)"', 'find . -"$(echo delete)"', 'find . $X', 'find . "$X"', 'find . `echo -delete`',
+    'git diff --{stat,output=b}', 'git diff $X', 'git "$X"', 'git "status$(echo x)"', 'rg $X host', 'sed -n{i,} p a', 'file $X',
+    '$(echo rm)ls a', '`echo rm`ls', '"$(echo ./)"ls', 'ls$X', '"`echo rm`" --help', '$X --help', 'A=1 --help',
+    'echo a >&2"$(echo x)"', 'echo a > /dev/null"$(echo x)"', 'echo a >&1$X',
+    // An expansion's own words, which zsh may run and which may hold a quote or a sign that starts no comment there.
+    'echo "${(e):-\\$(rm a)}"', 'echo ${X:- # }; rm a', 'echo "${X:-"}" ; rm a ; "', "echo ${X:-'}'}", 'echo ${X:-a b}', 'echo "${X@P}"', 'echo "$[1]"',
+    // macOS's own tools stop at the first operand, and a script may read no option at all.
+    'rm gone --help', 'touch a --version', 'mkdir d --help', 'tee a --help', 'sh deploy.sh --help', 'deploy prod --help',
+    '"l\\s" a', '"2"> /dev/null',
     'git diff --output=b', 'git log --output b -1', 'git -C . show --output=b', 'rg --pre ./run host', 'rg --pre=./run host',
   ])('is false of %j', (command) => {
     expect(readsOnly(command)).toBe(false)
