@@ -153,9 +153,9 @@ export function engineRunner(options: EngineRunnerOptions, deps: { start: StartE
     if (code === 'up') {
       output.close()
       log(`[engine] ${engine} ${words} left running after ${Math.round(timeMs / 1000)} s · pid ${pid}`)
-      // Whatever this look says of it: the record's time is the clock's, which may have been set back.
+      // Whatever the look now says of it: the record's time is the clock's, which may have been set back.
       lookLater(dataDir, runs, 1)
-      void look(dataDir, runs, 1)
+      void look(dataDir, runs)
       void ended.then(() => isOver(made.id))
       return { ...NONE, timedOut: true, running: { engine, words, pid, began: made.began, left: true } }
     }
