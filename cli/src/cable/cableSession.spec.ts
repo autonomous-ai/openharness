@@ -3683,6 +3683,191 @@ describe('task voice draft over the cable', () => {
 })
 
 
+// Words from the dial that reached an agent close its cards (cable/notices.ts `spoken`), any dial's.
+describe('plain voice that reached an agent', () => {
+  const READ = { ok: true as const, selectionId: 'sel', revision: 2, text: 'const answer = 42;', excerpt: 'const answer = 42;', rows: 1, extending: false }
+  async function talk(over: Partial<CableHost> = {}) {
+    const spoke = vi.fn()
+    const c = await connect(makeHost({ spoke, ...over }))
+    onTestFinished(() => c.session.stop())
+    let asked = 0
+    /** One recording, from the press to the release. */
+    const speak = (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
+      const uploadId = `spoke-${++asked}`
+      c.port.say({ t: 'voice.begin', uploadId, ...begin })
+      for (const frame of heardClip()) c.port.pcm(frame)
+      c.port.say({ t: 'voice.end', uploadId, ...end })
+      return uploadId
+    }
+    /** A recording, and what the dial was told of it. */
+    const said = async (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
+      const uploadId = speak(begin, end)
+      const answer = () => c.port.sent.find(m => m.uploadId === uploadId && m.t !== 'voice.quota')
+      await vi.waitFor(() => expect(answer()).toBeDefined())
+      return answer()!
+    }
+    const draft = async (page: Record<string, unknown>, op: string) => {
+      const requestId = `spoke-cmd-${++asked}`
+      c.port.say({ t: 'draft.command', draftId: page.id, revision: page.revision, requestId, op })
+      await vi.waitFor(() => expect(c.port.sent.some(m => m.requestId === requestId)).toBe(true))
+      return c.port.sent.find(m => m.requestId === requestId)!
+    }
+    const carry = async () => {
+      c.port.say({ t: 'carry.prepare', carryId: 'quote', requestId: 'prepare', agentId: 'a2', selectionId: 'sel', revision: 2 })
+      await vi.waitFor(() => expect(c.port.types()).toContain('carry.state'))
+    }
+    return { ...c, spoke, speak, said, draft, carry }
+  }
+
+  // The count first: a card's wait ends by the close, and words told later, queued behind a turn, could not claim it.
+  it('told once, after the send answered and the count, before the dial is told', async () => {
+    const order: string[] = []
+    const told = () => port.types().includes('voice.transcript') ? ' late' : ''
+    const { port, said } = await talk({
+      sendTurn: async () => { await settle(); order.push('answered'); return { ok: true } },
+      voiceEnded: ({ outcome }) => { order.push(`${outcome}${told()}`) },
+      spoke: (agentId) => { order.push(`spoke ${agentId}${told()}`) },
+    })
+    expect((await said({ agentId: 'a1' })).t).toBe('voice.transcript')
+    expect(order).toEqual(['answered', 'sent', 'spoke a1'])
+  })
+
+  it('told of the router\'s pick, and of a send that returns nothing', async () => {
+    const { spoke, said } = await talk()
+    await said()
+    expect(spoke.mock.calls).toEqual([['a1']])
+  })
+
+  // Every dial's words close cards, the Pro's too (Diego, 2026-11-30).
+  it('told of a Harness Pro\'s voice too', async () => {
+    const { port, spoke, said } = await talk()
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', proto: 3, ...PRO }); await settle()
+    expect((await said({ agentId: 'a1' })).t).toBe('voice.transcript')
+    expect(spoke.mock.calls).toEqual([['a1']])
+  })
+
+  it.each<[string, CableHost['sendTurn']]>([
+    ['refused', async () => ({ ok: false, message: 'Busy' })],
+    ['thrown', async () => { throw new Error('gone') }],
+  ])('a %s send closes nothing, a voice\'s or a draft\'s', async (_, sendTurn) => {
+    const { spoke, said, draft } = await talk({ sendTurn })
+    expect((await said({ agentId: 'a1' })).t).toBe('voice.error')
+    expect((await draft(await said({ agentId: 'a1' }, { review: true }), 'send')).sent).not.toBe(true)
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('a send not answered yet closes nothing', async () => {
+    let answer!: (sent: { ok: true }) => void
+    const sendTurn = vi.fn(() => new Promise<{ ok: true }>((resolve) => { answer = resolve }))
+    const { spoke, speak } = await talk({ sendTurn })
+    speak({ agentId: 'a1' })
+    await vi.waitFor(() => expect(sendTurn).toHaveBeenCalled())
+    await settle()
+    expect(spoke).not.toHaveBeenCalled()
+    answer({ ok: true })
+    await vi.waitFor(() => expect(spoke.mock.calls).toEqual([['a1']]))
+  })
+
+  it('a draft is told once, at its Send, never at its recording', async () => {
+    const { spoke, said, draft } = await talk()
+    const page = await said({ agentId: 'a2' }, { review: true })
+    expect(page.t).toBe('voice.draft')
+    expect(spoke).not.toHaveBeenCalled()
+    await draft(page, 'send')
+    await draft(page, 'send')
+    expect(spoke.mock.calls).toEqual([['a2']])
+  })
+
+  it('a draft discarded closes nothing', async () => {
+    const { spoke, said, draft } = await talk()
+    await draft(await said({ agentId: 'a2' }, { review: true }), 'discard')
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('the window\'s pick is told, before the dial is', async () => {
+    const told: string[][] = []
+    const { port, said } = await talk({
+      routeInWindow: async () => ({ t: 'sent', agentId: 'a2' }),
+      spoke: (agentId) => { told.push([agentId, ...port.types().filter(t => t === 'voice.transcript')]) },
+    })
+    await said()
+    expect(told).toEqual([['a2']])
+  })
+
+  // The window delivers what it picks: an abort while it picks does not take the words back.
+  it('the window\'s pick is told though its recording was aborted meanwhile', async () => {
+    let picked!: (route: { t: 'sent'; agentId: string }) => void
+    const routeInWindow = vi.fn(() => new Promise<{ t: 'sent'; agentId: string }>((resolve) => { picked = resolve }))
+    const { port, spoke, speak } = await talk({ routeInWindow })
+    const uploadId = speak()
+    await vi.waitFor(() => expect(routeInWindow).toHaveBeenCalled())
+    port.say({ t: 'voice.abort', uploadId }); await settle()
+    picked({ t: 'sent', agentId: 'a2' })
+    await vi.waitFor(() => expect(spoke.mock.calls).toEqual([['a2']]))
+  })
+
+  it('words with a selection are told', async () => {
+    const { spoke, said, host } = await talk({ selectPassage: async () => READ })
+    await said({ agentId: 'a2', selectionId: 'sel', selectionRevision: 2 })
+    expect(vi.mocked(host.sendTurn).mock.calls[0][1]).toContain(READ.text)
+    expect(spoke.mock.calls).toEqual([['a2']])
+  })
+
+  it('words with a carried passage are told, of the agent they went to', async () => {
+    const { spoke, said, carry } = await talk({ selectPassage: async () => READ })
+    await carry()
+    expect(await said({ agentId: 'a1', carryId: 'quote' })).toMatchObject({ t: 'voice.transcript', carryId: 'quote' })
+    expect(spoke.mock.calls).toEqual([['a1']])
+  })
+
+  it('a question\'s answer closes nothing', async () => {
+    const { session, port, spoke, said } = await talk({ answerReviewed: async () => ({ ok: true }), canSpeakQuestion: () => true })
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' }); await settle()
+    await session.question('a1', 'q-speak', [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }])
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    const token = port.sent.find(m => m.t === 'question.state')!.token
+    const draft = await said({ agentId: 'a1', questionToken: token, questionIndex: 0 })
+    expect(draft.t).toBe('voice.question')
+    port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send', token, choices: [0], drafts: [draft.draftId] })
+    await vi.waitFor(() => expect(port.sent.some(m => m.requestId === 'send')).toBe(true))
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('a draft\'s edit closes nothing', async () => {
+    const { spoke, said } = await talk()
+    const page = await said({ agentId: 'a2' }, { review: true })
+    expect((await said({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })).t).toBe('voice.draft')
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, string, Partial<CableHost>, Record<string, unknown>]>([
+    ['a form', 'voice.form', { form: async (c) => ({ ok: true, active: true, canQuery: true, queryId: c.queryId, revision: 2 }) },
+      { formId: 'form-one', formRevision: 2 }],
+    ['a search', 'voice.search', { selectPassage: async (c) => c.op === 'read' ? READ : { ...READ, query: c.query, match: 0, matches: 0 } },
+      { agentId: 'a2', searchId: 'sel', searchRevision: 2 }],
+    ['Cancelled in the window', 'voice.error', { routeInWindow: async () => ({ t: 'cancelled' }) }, {}],
+    ['a window still picking', 'voice.error', { routeInWindow: async () => ({ t: 'abandoned' }) }, {}],
+    ['nothing heard', 'voice.error', { transcribe: async () => '' }, { agentId: 'a1' }],
+  ])('%s closes nothing', async (_, answer, over, begin) => {
+    const { spoke, said } = await talk(over)
+    expect((await said(begin)).t).toBe(answer)
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('a host that throws costs the dial nothing', async () => {
+    const lines: string[] = []
+    const spoke = vi.fn(() => { throw new Error('canary') })
+    const { said, draft, carry } = await talk({ spoke, selectPassage: async () => READ, log: (line) => lines.push(line) })
+    await carry()
+    expect(await said({ agentId: 'a1', carryId: 'quote' })).toMatchObject({ t: 'voice.transcript', carryId: 'quote' })
+    expect((await draft(await said({ agentId: 'a2' }, { review: true }), 'send')).sent).toBe(true)
+    expect(spoke).toHaveBeenCalledTimes(2)
+    expect(lines.filter(line => line.startsWith('cable: cards not closed'))).toHaveLength(2)
+    expect(lines.filter(line => line.includes('canary'))).toEqual([])
+  })
+})
+
 describe('spoken output search purpose', () => {
   const metadata = { agentId: 'a2', searchId: 'search-one', searchRevision: 3 }
   const read = { ok: true as const, selectionId: 'search-one', revision: 3, rows: 1, excerpt: 'line', extending: false }

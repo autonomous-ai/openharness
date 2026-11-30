@@ -7,6 +7,7 @@ import { delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
+import { heardClip } from '../cable/__fixtures__/heardClip.js'
 import { CableSession } from '../cable/cableSession.js'
 import { DialLog } from '../cable/dialLog.js'
 import { DIAL_USAGE_WRITE_MS } from '../cable/dialUsageFile.js'
@@ -7032,6 +7033,48 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     expect(said()).toEqual(['[device] voice · codex-timeout'])
     expect(orcaRuns).toEqual([])
   })
+
+  // A dial's own voice, through a real cable session: a queue that took the words closes the agent's card, and one that
+  // timed out keeps it, as nobody knows whether they arrived (P16).
+  it.each<[CodexRunEnd, string, string[]]>([[0, 'voice.transcript', []], ['unknown', 'voice.error', ['Waiting · Connect the VPN']]])(
+    'the dial\'s voice closes its card only when the queue took the words: ends %s', async (end, told, left) => {
+      const listener = fakeListener()
+      started({ codex: ending(end), listen: listener.listen, transcribe: async () => 'run the tests' })
+      const who = { engine: 'codex', sessionId: THREAD }
+      expect(listener.notice({ text: 'Waiting · Connect the VPN', ...who })).toEqual(SHOWN)
+      const heard: Array<Record<string, unknown>> = []
+      const dialLog = new DialLog(join(dataDir, 'dial'))
+      let feed = (_bytes: Buffer): void => {}
+      const session = new CableSession(host(), dialLog, async (onData) => {
+        const decoder = new CableDecoder()
+        feed = onData
+        return {
+          path: '/dev/dial',
+          isOpen: true,
+          write: async (bytes) => decoder.feed(Buffer.from(bytes), ({ type, payload }) => {
+            if (type === CableType.Json) heard.push(JSON.parse(Buffer.from(payload).toString('utf8')) as Record<string, unknown>)
+          }),
+          close: async () => {},
+        }
+      })
+      const say = (message: Record<string, unknown>) =>
+        feed(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
+      try {
+        session.start()
+        await landed()
+        say({ t: 'hello', product: 'harness', mac: 'aa:bb', proto: 3 })
+        await vi.waitFor(() => expect(heard.map(({ t }) => t)).toContain('agents.end'))
+        say({ t: 'voice.begin', uploadId: 'u1', agentId: ID })
+        for (const frame of heardClip()) feed(Buffer.from(encodeCableFrame(CableType.Pcm, frame)))
+        say({ t: 'voice.end', uploadId: 'u1' })
+        await vi.waitFor(() => expect(heard.map(({ t }) => t)).toContain(told))
+      } finally {
+        await session.stop()
+        await dialLog.flush()
+      }
+      expect(codexRuns).toHaveLength(1)
+      expect((listener.noticeList(who) as { cards: Array<{ line: string }> }).cards.map(({ line }) => line)).toEqual(left)
+    })
 
   it('no log line carries the thread id, the words, the transcript\'s path or the Codex home', async () => {
     madeBy('orca-agents')
@@ -18121,7 +18164,78 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await answered(port)).toBe(1)
     })
 
-    it('the person\'s prompt alone answers none, nor does the dial\'s voice', async () => {
+    // Words from the dial that reached an agent outside a pane answer its cards (Diego, 2026-11-30), as the cable session
+    // tells it: the voice's end, then `spoke`.
+    describe('the dial\'s voice that reached its agent', () => {
+      const voice = (agentId: string) => {
+        seen.host.voiceEnded!({ outcome: 'sent', agentId, since: Date.now(), spoken: Date.now() })
+        seen.host.spoke?.(agentId)
+      }
+      const closed = () => calls('questionClose') as Array<[string, string]>
+      const asked = () => (calls('question') as Array<[string, string]>).map(([agentId, id]) => [agentId, id])
+      const CARD = 'Waiting · Connect the VPN'
+
+      it.each<[string, (port: DevicesPort) => void]>([
+        ['its send answered before the turn\'s hook', (port) => {
+          voice(ID)
+          port.observed(hook('turn-start'))
+        }],
+        ['the turn\'s hook heard before its send answered', (port) => {
+          port.observed(hook('turn-start'))
+          voice(ID)
+        }],
+      ])('answers its waiting card, on the dial: %s', async (_, sends) => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        port.observed(hook('session-start'))
+        await attach(port)
+        outsideNotice(listener, CARD)
+        await vi.advanceTimersByTimeAsync(1_000)
+        sends(port)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asked()).toHaveLength(1)
+        expect(closed()).toEqual(asked())
+        expect(listed(listener, 'sess-1')).toEqual([])
+        expect(logs).toContain('[device] notice · voice')
+        await vi.advanceTimersByTimeAsync(10_000)
+        const counts = await counted(port)
+        expect(counts.dial_notice_answered_10m).toBe(1)
+        expect(Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_'))))
+          .toEqual({ dial_wait_dial_under_30s: 1 })
+      })
+
+      // Held behind the running turn, or steered into it, its words start none: at 10 s they answer the notice alone.
+      it('answers its waiting card, on the dial: queued behind its turn', async () => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        port.observed(hook('session-start'))
+        await attach(port)
+        port.observed(hook('turn-start'))
+        outsideNotice(listener, CARD)
+        await vi.advanceTimersByTimeAsync(1_000)
+        voice(ID)
+        expect(listed(listener, 'sess-1')).toEqual([])
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(await counted(port)).toMatchObject({ dial_voice_queued: 1, dial_notice_answered_10m: 1, dial_wait_dial_under_30s: 1 })
+      })
+
+      it('leaves another agent\'s card, and a pane\'s', async () => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        port.observed(hook('session-start'))
+        await attach(port)
+        outsideNotice(listener, CARD)
+        notice(listener, 'h1', CARD)
+        voice('h1')
+        voice('h2')
+        expect(closed()).toEqual([])
+        expect(listed(listener, 'sess-1')).toHaveLength(1)
+        expect(listed(listener, 's-h1')).toHaveLength(1)
+        expect(await answered(port)).toBe(0)
+      })
+    })
+
+    it('the person\'s prompt alone answers none, nor does the dial\'s voice to a pane', async () => {
       vi.useFakeTimers()
       const { port, listener } = withNotices()
       port.observed(hook('session-start'))

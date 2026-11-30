@@ -1790,6 +1790,13 @@ describe('the dial that shows one app at a time', () => {
     expect(host.latestFront()).toBe('orca')
   })
 
+  it('spoke reaches the wiring', () => {
+    const spoke = vi.fn()
+    const host = setup(five(), { spoke })
+    host.spoke('h1')
+    expect(spoke.mock.calls).toEqual([['h1']])
+  })
+
   it('localFollowed reaches the wiring', () => {
     const localFollowed = vi.fn()
     const host = setup(five(), { localFollowed })
