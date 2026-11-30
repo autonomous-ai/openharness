@@ -8750,10 +8750,8 @@ describe('ObservedSource and words on their way to a session', () => {
     ['no route', {}, {}],
     ['its mod holds the last words', {}, { mod: true, fakes: toMod('busy') }],
     ['its mod asked for nothing, and no terminal takes them', {}, { mod: true, fakes: toMod('missed') }],
-    ['its mod asked for nothing, and its terminal took none', inOrca, { mod: true, fakes: { ...toMod('missed'), orcaSend: async () => false } }],
     ['it works, for a terminal', inOrca, { hooks: ['turn-start'] }],
     ['it waits on a prompt, for a terminal', inOrca, { hooks: ['turn-start', 'needs-input'] }],
-    ['its terminal took none', inOrca, typed(false)],
     ['its terminal says busy', inOrca, typed('busy')],
     ['its terminal says it waits', inOrca, typed('waiting')],
     ['its terminal refuses', inOrca, typed({ refused: 'Not now.' })],
@@ -8774,6 +8772,26 @@ describe('ObservedSource and words on their way to a session', () => {
     const { src, agent, out } = given(cx, { fakes: queue(async () => ({ outcome: 'timeout' })) })
     expect(await src.send(agent, 'next', 'card')).toEqual({ ok: false, reason: 'proj did not answer.' })
     expect(out()).toBe(true)
+  })
+
+  // An adapter's `false` is said before its write and after it alike (Orca's of a send under way, and of a `terminal send` that
+  // failed or was stopped), and an answer outside the type says as little: not known either.
+  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
+    ['its terminal took none', inOrca, typed(false)],
+    ['its mod asked for nothing, and its terminal took none', inOrca, { mod: true, fakes: { ...toMod('missed'), orcaSend: async () => false } }],
+    ['its herdr pane took none', { hostHints: { HERDR_PANE_ID: 'w2:pE' } }, { fakes: { herdrPrompt: async () => ({ outcome: 'failed', fault: 'timeout' }) } }],
+    ['its terminal said nothing', inOrca, typed(undefined as unknown as TypeResult)],
+    ['its terminal gave a reason outside the list', inOrca, typed({ notSent: 'oops' } as unknown as TypeResult)],
+    ['its terminal refused with no sentence', inOrca, typed({ refused: 5 } as unknown as TypeResult)],
+  ])('kept when %s: off 5 s after its answer', async (_why, session, over) => {
+    const { src, clock, agent, out } = given(session, over)
+    const sent = src.send(agent, 'next', 'card')
+    expect(out()).toBe(true)
+    expect(await sent).toEqual({ ok: false, reason: 'proj did not answer.' })
+    clock.t += 4_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
   })
 
   // A tab's write that nothing answered, whose stream ended under it, or whose script failed in Harness Device may have been
