@@ -835,6 +835,127 @@ describe('AppFilter', () => {
       expect(causes()).toEqual(['pick', 'front'])
     })
 
+    // The table of docs/plans/2026-11-30-pro-app-swipe-plan.md, task 7: `b` is a bring (`b ?` names no app), `f` a front
+    // report, each 50 ms apart, `1 s` a settle. `kept` counts the settles that kept the page for the dial.
+    describe('two brings before either app came forward', () => {
+      const APPS: Record<string, string> = { A: 'ghostty', B: 'iterm', C: 'vscode', terminal: 'terminal', none: 'none' }
+
+      const run = (filter: AppFilter, steps: string): void => {
+        for (const step of steps.split(', ')) {
+          const [what, app] = step.split(' ')
+          if (what === 'b') filter.dialBrings(APPS[app])
+          else if (what === 'f') filter.front(APPS[app])
+          else vi.advanceTimersByTime(Number(what) * 1_000)
+          vi.advanceTimersByTime(50)
+        }
+        settle()
+      }
+
+      const everywhere = () => {
+        const s = setup()
+        s.agents({ ghostty: 1, iterm: 1, vscode: 1, tmux: 3 })
+        return s
+      }
+
+      /** tmux's page picked with [inFront] settled in front. */
+      const picked = (inFront: string) => {
+        const s = everywhere()
+        s.filter.front(APPS[inFront])
+        settle()
+        expect(s.filter.pick('tmux')).toBe('switched')
+        return s
+      }
+
+      it.each([
+        ['1', 'C', 'b A, b B, f A, f B', 'tmux', 1],
+        ['2', 'C', 'b terminal, b A, f terminal, f A', 'tmux', 1],
+        ['3', 'C', 'b A, b B, f A, b A, f B, f A', 'tmux', 1],
+        ['4, two swipes within one app', 'A', 'b A, b A, f B', 'tmux', 1],
+        ['4, three swipes within one app', 'A', 'b A, b A, b A, f B', 'tmux', 1],
+        ['5, two swipes within one app', 'A', 'b A, b A, f B, f C', 'vscode', 0],
+        ['5, three swipes within one app', 'A', 'b A, b A, b A, f B, f C', 'vscode', 0],
+        ['6', 'A', 'b A, b A, b A, f B, 1 s, f C', 'vscode', 1],
+        ['7', 'A', 'b A, b A, b A, f B, 1 s, f A', 'ghostty', 1],
+        ['8', 'A', 'b A, b A, b A, f B, f A', 'tmux', 0],
+        ['9, two swipes within one app', 'A', 'b A, b A, 2 s, f B', 'iterm', 0],
+        ['9, three swipes within one app', 'A', 'b A, b A, b A, 2 s, f B', 'iterm', 0],
+        ['10', 'A', 'b A, b B, f B, 1 s, f A', 'ghostty', 1],
+        ['11', 'A', 'b A, b B, f B, f C', 'vscode', 0],
+        ['12', 'C', 'b A, b B, f B, f A', 'ghostty', 0],
+        ['13', 'C', 'b A, b B, f B', 'tmux', 1],
+        ['14', 'C', 'b A, b B, f A, f C', 'tmux', 0],
+        ['15, settled', 'C', 'b A, b B, f A, f B, 1 s, f A', 'ghostty', 1],
+        ['15, not settled', 'C', 'b A, b B, f A, f B, f A', 'ghostty', 0],
+        ['16', 'C', 'b A, b B, f A, 1 s, f B', 'iterm', 1],
+        ['17', 'C', 'b A, b B, f none, f A, f B', 'iterm', 0],
+        ['18', 'C', 'b A, b B, b A, f A, f B', 'iterm', 0],
+        ['19', 'C', 'b A, b B, b A, f A, f B, f A', 'ghostty', 0],
+        ['20', 'C', 'b ?, b A, f none, f A', 'ghostty', 0],
+        ['21', 'C', 'b A, b ?, f A, f terminal', 'tmux', 0],
+        ['22', 'C', 'b A, b B, 2 s, f A', 'ghostty', 0],
+      ])('row %s: %s in front, %s', (_row, inFront, steps, page, kept) => {
+        const { filter, dialFront } = picked(inFront)
+        run(filter, steps)
+        expect(filter.shown()).toBe(page)
+        expect(dialFront).toHaveBeenCalledTimes(kept)
+      })
+
+      it.each([
+        ['an app not brought, twice', 'A', 'b A, b B, f C, f none, f C', 'vscode'],
+        ['an app not brought, then one brought', 'A', 'b A, b B, f C, f B', 'iterm'],
+        ['the last brought, twice', 'C', 'b A, b B, f B, f none, f B', 'iterm'],
+        ['the last brought, then the one before it', 'C', 'b A, b B, f B, f A', 'ghostty'],
+      ])("one app's report never uses another app's turn more than once: %s (%s in front, %s)", (_what, inFront, steps, page) => {
+        const { filter, dialFront } = picked(inFront)
+        run(filter, steps)
+        expect(filter.shown()).toBe(page)
+        expect(dialFront).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['row 1', 'C', 'b A, b B, f A, f B'],
+        ['row 5', 'A', 'b A, b A, b A, f B, f C'],
+        ['row 16', 'C', 'b A, b B, f A, 1 s, f B'],
+        ['2 s', 'C', 'b A, b B, 2 s'],
+      ])('one timer, ended with the window: %s (%s in front, %s)', (_row, inFront, steps) => {
+        const { filter } = picked(inFront)
+        run(filter, steps)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('one timer, however many brings', () => {
+        const { filter } = picked('C')
+        filter.dialBrings('iterm')
+        filter.dialBrings('iterm')
+        filter.dialBrings('iterm')
+        expect(vi.getTimerCount()).toBe(1)
+      })
+
+      it.each([
+        ['1', 'b A, b B, f A, f B', 'tmux', 1],
+        ['5, two swipes within one app', 'b A, b A, f B, f C', 'vscode', 0],
+        ['5, three swipes within one app', 'b A, b A, b A, f B, f C', 'vscode', 0],
+        ['7', 'b A, b A, b A, f B, 1 s, f A', 'ghostty', 1],
+        ['10', 'b A, b B, f B, 1 s, f A', 'ghostty', 1],
+      ])("the default's page, not picked: row %s: %s", (_row, steps, page, kept) => {
+        const { filter, dialFront } = everywhere()
+        expect(filter.shown()).toBe('tmux')
+        run(filter, steps)
+        expect(filter.shown()).toBe(page)
+        expect(dialFront).toHaveBeenCalledTimes(kept)
+      })
+
+      it("on an app's own page nothing is held", () => {
+        const { filter, dialFront } = everywhere()
+        filter.front('vscode')
+        settle()
+        expect(filter.pick('ghostty')).toBe('switched')
+        run(filter, 'b A, b B, f A, f B')
+        expect(filter.shown()).toBe('iterm')
+        expect(dialFront).not.toHaveBeenCalled()
+      })
+    })
+
     it('showing() reads the page without switching', () => {
       const { filter, agents, causes, random } = setup()
       agents({ ghostty: 2, vscode: 2 })
