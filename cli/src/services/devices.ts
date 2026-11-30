@@ -3578,8 +3578,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const requestId of questionWaits.get(agentId) ?? []) count((usage) => usage.waitEnded(questionWait(agentId, requestId), end))
     questionWaits.delete(agentId)
   }
-  /** Its row, by its first question's words, or by those its frame has when it has none (cable/questionInbox.ts). */
+  /** Its row, by its first question's words, or by those its frame has when it has none (cable/questionInbox.ts). None for a
+   *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
+   *  `cloudHarnessIn`): the list that names its engine may come after its question, as the dial attaches. */
   const paneAsked = (agentId: string, requestId: string, questions: unknown): void => {
+    if (agentId.startsWith('cloud_')) return
     const q = (questions as Array<{ q?: unknown } | null>)[0]?.q
     needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? q : '') || 'Needs your answer')
     needsChanged()
