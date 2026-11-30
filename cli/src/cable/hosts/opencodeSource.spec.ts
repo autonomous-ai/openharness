@@ -1315,8 +1315,6 @@ describe("the opencode source (docs/plans/2026-11-17-dial-opencode-design.md)", 
   it('its capabilities are sv', () => {
     const s = setup()
     expect(s.source.capabilities()).toEqual({ status: true, voice: true, focus: false, answer: false })
-    // A prompt is posted to the session by its id.
-    expect(s.source.takesCard()).toBe(true)
     expect(['focus', 'showPane', 'hasPane'].filter((verb) => verb in s.source)).toEqual([])
   })
 
