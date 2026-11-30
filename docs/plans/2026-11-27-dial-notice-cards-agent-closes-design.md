@@ -51,13 +51,18 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
      agent's other card may close at a turn another session started. A Harness agent's waiting card never closes at
      `turn_started`.
    - **A prompt Claude Code itself sends is not the person's** (2026-11-30: a background command's end closed a
-     proceeding card nobody had seen, and was counted as answered). For an agent outside a pane, a background command's
-     or a subagent's end (`<task-notification>`), as another session's message, is relayed everywhere the devices ask
-     whether the person prompted: this rule, the person being with the agent, what it rang in this turn and its second
-     look (Part 5), the dial's follow and the counts. Its turn still starts and ends as any other. A Harness agent's
-     turn start still cannot tell, as above. Only a mark in the hook's own input is read; a prompt without one is read
-     as the person's, as before, and so is one that also holds the person's own words. As another session's message
-     does, its start ends the person's being with the agent, so a ring soon after can be loud though they are there.
+     proceeding card nobody had seen, and was counted as answered). For an agent outside a pane, a prompt that carries
+     one of Claude Code's own marks (a background command's, a Monitor's or a subagent's end, a subagent's message, a
+     hook's feedback, another session's idle or delivery notice; docs/plans/2026-11-30-synthetic-prompts-design.md lists
+     them), as another session's message, is relayed everywhere the devices ask whether the person prompted: this rule,
+     the person being with the agent, what it rang in this turn and its second look (Part 5), the dial's follow and the
+     counts. Its turn still starts and ends as any other. A Harness agent's turn start still cannot tell, as above. Only
+     a mark in the hook's own input is read; a prompt without one is read as the person's, as before, and so is one that
+     also holds the person's own words (but after another session's message, which has no end to read, words cannot be
+     told, nor on a delivery notice's own line when they end with a period). As another session's message does, its
+     start ends the person's being with the agent, so a ring soon after can be loud though they are there. A scheduled
+     prompt (cron) and a `/loop`'s carry no mark: they are read as the person's, so one closes the other card and reads
+     as the person there. Waiting cards do not depend on this.
    - Nothing else closes a card.
 6. **Across agents:** the pending total stays at 20 (`NOTICES_PENDING_MAX`), the oldest dropped first.
 7. **The place** is `(1/m)`: the card shown is always the agent's first open card, `m` all its open cards, waiting and

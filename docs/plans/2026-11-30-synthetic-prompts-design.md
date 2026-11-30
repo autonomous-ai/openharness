@@ -6,10 +6,9 @@ Platforms: macOS, Linux, Windows (the hook reads one string of its input; nothin
 
 When a background command or a subagent ends, Claude Code submits a prompt of its own, and runs the `UserPromptSubmit`
 hook for it. `relayedPrompt()` (`cli/hook/notify.mjs`) knows one mark, `<cross-session-message `, so the devices take
-that prompt as the person's. On 2026-11-30, 108 of 110 such prompts on one computer were counted so, about half of the
-day's 222. A proceeding or plain card closes unseen and counts as answered; the person reads as present for 120 s, so a
-real ring is held quiet; what the agent rang and its second look (Part 5) are forgotten; value counts rise; the dial may
-turn to that agent.
+that prompt as the person's: on 2026-11-30, nearly every one that day, by the log's times. A proceeding or plain card
+closes unseen and counts as answered; the person reads as present for 120 s, so a real ring is held quiet; what the
+agent rang and its second look (Part 5) are forgotten; value counts rise; the dial may turn to that agent.
 
 ## Evidence
 
@@ -41,13 +40,24 @@ INPUT]`, `Another Claude session sent a message:`) only after the hook.
 | A hook's feedback that wakes the session (asyncRewake, exit 2) | once | `<task-notification>\n<summary>… hook feedback</summary>\n</task-notification>\n<system-reminder>\n…\n</system-reminder>` | yes |
 | Another session's message, idle, busy or mid-turn | once | `<cross-session-message from=…>` at the start | yes, known |
 | An idle notice (`notify_when_idle`) | once | `[Cross-session idle notice] "<name>", …`, ending `… your user's earlier request calls for it.` | yes |
-| A delivery notice (held, denied) | once | `[Cross-session delivery notice] Your message to another session was held by …`; the other variants end otherwise (bundle only) | yes, its start |
+| A delivery notice (held, denied) | once | `[Cross-session delivery notice] Your message to another session was held by …`; the other variants end otherwise, but each is one line that ends with a period (bundle only) | yes, one line |
 | A scheduled (cron) prompt | once | the stored text, nothing else | none: the person's |
 | `/loop` and a loop's wake-up | once | `/loop <text>`, as typed | none: the person's |
 | A Stop hook that blocks | not run | | |
 | A teammate's message (`<teammate-message`) | not run | | |
 | `!command`, `/context` | not run | | |
 | `/compact`, `--continue` (auto-compaction not driven) | not run | | |
+
+Read in the bundle, not run: Claude Code makes every `<task-notification>` in one place, its fields in one order, each
+only when it has a value (`task-id`, `tool-use-id`, `task-type`, `output-file`, `status`, `summary`). One with no task
+opens with another: a late tool result's with `<tool-use-id>`, an Artifact's comment's with `<task-type>`, a restart's
+with `<status>`, a wake-up's with `<summary>`. Some say more after `</task-notification>`: a hook's feedback, and a
+background command that waits for input, which always ends the same way. A quiet command's check-in (behind a flag,
+off) and a cloud review's have no end of their own: they stay the person's. So does a notice with no field at all
+(`<fork-source>`).
+
+These texts are Claude Code's own and can change in any version; a changed text falls back to the person's, as before
+this fix, with no error, so nothing tells us.
 
 A tag a person types or pastes reaches the hook unescaped; only the shape (the opening line, the end) tells it apart.
 Some notices carry no tag (`Background agent … was stopped by the user.`, `Continue from where you left off.`; from the
@@ -68,16 +78,18 @@ the person stops, recurring crons. Linux arm64 only.
 
 `relayedPrompt()` takes more marks, each the way Claude Code writes it: the prompt, whitespace at its ends aside, opens
 one way and ends one way. A notice with the person's words after its end is theirs, though Claude Code was not seen to
-make one.
+make one. Whole notices with the person's words between them would be relayed, and so would words after another
+session's message, or on a delivery notice's own line when they end with a period.
 
 | Opens | Ends |
 |---|---|
 | `<cross-session-message ` (as today) | not read |
-| `<task-notification>`, a line break, `<task-id>` | `</task-notification>` |
+| `<task-notification>`, a line break, `<task-id>`, `<tool-use-id>`, `<task-type>`, `<status>` or `<summary>` | `</task-notification>` |
 | `<task-notification>`, a line break, `<summary>` | `</system-reminder>` |
+| `<task-notification>`, a line break, `<task-id>` | `or a non-interactive flag if one exists.` |
 | `<agent-message from="` | `</agent-message>` |
 | `[Cross-session idle notice] ` | `your user's earlier request calls for it.` |
-| `[Cross-session delivery notice] ` | not read: its variants have no common end |
+| `[Cross-session delivery notice] ` | a period, all on one line |
 
 It is posted as `relayed: true`, the flag another session's message has, so every rule that already asks whether the
 person prompted takes it: cards, present, rang, nudged, the follow, the counts and the dial's own words still to come.
