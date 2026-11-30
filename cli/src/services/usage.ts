@@ -82,7 +82,8 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
   const codexReads = new Map<string, { value: Promise<CodexRateLimits>; until: number }>()
   const codex = (home: string): Promise<CodexRateLimits> => {
     const kept = codexReads.get(home), now = deps.now()
-    if (kept && now < kept.until) return kept.value
+    // Further ahead than any is kept for, the clock was set back since.
+    if (kept && now < kept.until && kept.until - now <= CODEX_LATE_MS) return kept.value
     const asked = { value: deps.codex({ codexHome: home }), until: now + CODEX_FRESH_MS }
     codexReads.set(home, asked)
     void asked.value.then((read) => {

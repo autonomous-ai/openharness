@@ -58,6 +58,7 @@ interface Reader {
   /** `asked` while its input is open. `unanswered`: it has settled with no answer, and may still be saving the login. */
   state: 'asked' | 'answered' | 'unanswered'
 }
+/** `at`: performance.now(), as a clock set back would keep an answer until it is that time again. */
 interface Home { readers: Set<Reader>; answer?: { result: CodexRateLimits; at: number } }
 
 const homes = new Map<string, Home>()
@@ -68,7 +69,7 @@ export function readCodexRateLimits(options: CodexRateLimitsOptions = {}): Promi
   const key = options.codexHome ?? ''
   const home = homes.get(key) ?? { readers: new Set() }
   homes.set(key, home)
-  if (home.answer && Date.now() - home.answer.at < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
+  if (home.answer && performance.now() - home.answer.at < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
   const readers = [...home.readers]
   const asked = readers.find(({ state }) => state === 'asked')
   if (asked) return asked.reply
@@ -111,7 +112,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   const finish = (state: 'answered' | 'unanswered', result: CodexRateLimits) => {
     if (reader.state !== 'asked') return
     reader.state = state
-    if (state === 'answered') home.answer = { result, at: Date.now() }
+    if (state === 'answered') home.answer = { result, at: performance.now() }
     clearTimeout(unanswered)
     stdin.end()
     // Whatever it still writes is read and dropped: a full pipe would hold its end.
