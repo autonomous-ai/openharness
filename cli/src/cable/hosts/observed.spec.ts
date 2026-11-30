@@ -9581,6 +9581,13 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       expect(r.typed()).toBe(false)
     })
 
+    it.each([[false, true], [true, false], [undefined, false]] as const)('a second one that says %s leaves what the first said: %s', async (crons, stays) => {
+      const r = rig()
+      await r.turn(false)
+      r.report(crons)
+      expect(r.typed()).toBe(stays)
+    })
+
     it.each((['before', 'after'] as const).flatMap((when) => own.map(([what, says]) => [when, what, says] as const)))(
       'a second one of a stop, heard %s the next stop, does not stand against it: %s', async (when, _what, says) => {
         const r = rig()
