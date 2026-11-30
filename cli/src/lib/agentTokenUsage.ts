@@ -2,10 +2,11 @@
  * Frames read a tiny in-memory snapshot; a bounded background queue maintains private checkpoints.
  * JSONL is scanned once, then only appended bytes are read. Nothing walks transcript directories. */
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, stat } from 'node:fs/promises'
+import { mkdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import { loadEngine } from '../engines/inProcess.js'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { openclawSessionDb } from './openclawStore.js'
 import { atomicWriteFileAsync } from './secureState.js'
 import { sqliteReadAll } from './sqliteRead.js'
@@ -399,10 +400,10 @@ export class AgentTokenUsageCache {
       state = counted
     } else {
       const path = entry.target.transcriptPath!
-      const file = await open(path, 'r')
+      const file = await openTranscript(path)
       try {
         const info = await file.stat()
-        if (!info.isFile() || info.size > MAX_TRANSCRIPT_BYTES) return false
+        if (info.size > MAX_TRANSCRIPT_BYTES) return false
         const inode = `${info.dev}:${info.ino}`
         const fingerprint = `${inode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`
         if (state.inode === inode && state.size === info.size && state.mtime === info.mtimeMs) {

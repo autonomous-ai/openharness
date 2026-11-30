@@ -3,6 +3,7 @@ import { isAbsolute, relative } from 'node:path'
 import { lastTurnTextFromRawLines } from '../../engines/claude/normalize.js'
 import { lastCodexTurnText } from '../../engines/codex/normalizer.js'
 import { lastCursorTurnText } from '../../engines/cursor/normalizer.js'
+import { transcriptRealpath } from '../../engines/kit/transcriptOpen.js'
 import { tailFileCapped } from '../../lib/transcriptTail.js'
 
 export const LAST_ANSWER_MAX_BYTES = 262_144
@@ -23,14 +24,16 @@ export interface LastAnswerOptions {
   roots: string[]
   maxBytes: number
   deadlineMs: number
+  /** The platform whose paths a transcript has. */
+  platform?: NodeJS.Platform
   /** Replaces the file read; tests use it to stall. */
   tail?: (path: string, maxBytes: number) => Promise<{ lines: string[] }>
 }
 
-async function inside(path: string, roots: string[]): Promise<string | null> {
+async function inside(path: string, roots: string[], platform?: NodeJS.Platform): Promise<string | null> {
   let real: string
   try {
-    real = await realpath(path)
+    real = await transcriptRealpath(path, platform)
   } catch {
     return null
   }
@@ -54,7 +57,7 @@ export async function readLastAnswer(engine: AnswerEngine, path: string, opts: L
     timer = setTimeout(() => resolve(undefined), opts.deadlineMs)
   })
   const work = (async (): Promise<string | undefined> => {
-    const real = await inside(path, opts.roots)
+    const real = await inside(path, opts.roots, opts.platform)
     if (!real) return undefined
     const { lines } = await (opts.tail ?? tailFileCapped)(real, opts.maxBytes)
     const turn = TURN_TEXT[engine](lines)

@@ -4,7 +4,8 @@
  * which re-exports it, so the adoption readers that only stream lines load none of the engines' normalizers that
  * file holds for search.
  */
-import { open, type FileHandle } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
 
 /** How much of a line is read before deciding whether to skip it. */
 const HEAD_BYTES = 1024
@@ -29,7 +30,7 @@ export async function forEachLine(
   visit: (line: LineVisit) => void | Promise<void>,
   options: { skip?: ((head: string) => boolean) | null; shouldStop?: () => boolean; handle?: FileHandle; end?: number } = {},
 ): Promise<{ end: number }> {
-  const handle = options.handle ?? await open(path, 'r')
+  const handle = options.handle ?? await openTranscript(path)
   try {
     const buffer = Buffer.allocUnsafe(CHUNK_BYTES)
     let position = start

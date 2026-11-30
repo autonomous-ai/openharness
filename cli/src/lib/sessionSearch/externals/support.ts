@@ -5,10 +5,11 @@
 
 import { execFile } from 'node:child_process'
 import type { Dirent } from 'node:fs'
-import { open, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises'
+import { readdir, readFile, readlink, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
 
+import { openTranscript } from '../../../engines/kit/transcriptOpen.js'
 import { isHarnessSession, paneOwnerFormat } from '../../harnessSessionLabel.js'
 import { lstartMs } from '../../lstart.js'
 import { startMarkerMs } from '../../processProof.js'
@@ -26,7 +27,7 @@ export async function entries(dir: string): Promise<Dirent[]> {
 
 /** Up to [bytes] from the start of a file; '' when it cannot be read. */
 export async function readHead(path: string, bytes: number): Promise<string> {
-  const handle = await open(path, 'r').catch(error => { externalReadFailed(error, 'file'); return null })
+  const handle = await openTranscript(path).catch(error => { externalReadFailed(error, 'file'); return null })
   if (!handle) return ''
   try {
     const buffer = Buffer.alloc(bytes)
@@ -39,7 +40,7 @@ export async function readHead(path: string, bytes: number): Promise<string> {
 
 /** Up to [bytes] from the end of a file; '' when it cannot be read. */
 export async function readTail(path: string, bytes: number): Promise<string> {
-  const handle = await open(path, 'r').catch(error => { externalReadFailed(error, 'file'); return null })
+  const handle = await openTranscript(path).catch(error => { externalReadFailed(error, 'file'); return null })
   if (!handle) return ''
   try {
     const { size } = await handle.stat()
@@ -61,13 +62,20 @@ export async function firstLine(path: string, bytes: number): Promise<string | n
 
 /** A file's text, or '' when it is missing or unreadable. */
 export async function readText(path: string): Promise<string> {
-  return readFile(path, 'utf8').catch(error => { externalReadFailed(error, 'file'); return '' })
+  try {
+    const handle = await openTranscript(path)
+    try { return await handle.readFile('utf8') } finally { await handle.close() }
+  } catch (error) {
+    externalReadFailed(error, 'file')
+    return ''
+  }
 }
 
 /** A JSON file's value, or null when it is missing, unreadable or being written. */
 export async function readJson(path: string): Promise<unknown> {
   try {
-    const value: unknown = JSON.parse(await readFile(path, 'utf8'))
+    const handle = await openTranscript(path)
+    const value: unknown = JSON.parse(await handle.readFile('utf8').finally(() => handle.close()))
     if (value === null) externalReadFailed(new Error('null document'), 'record')
     return value
   } catch (error) {
