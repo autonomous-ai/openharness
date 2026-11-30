@@ -2249,7 +2249,7 @@ const HANDLE = 'term_0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b'
 interface Fakes extends Omit<ObservedActions, 'adapters'> {
   orcaSend(handle: string, text: string): Promise<TypeResult>
   orcaSwitch(handle: string): Promise<PaneSwitch>
-  herdrPrompt(pane: string, kind: string, text: string): Promise<HerdrPrompt>
+  herdrPrompt(pane: string, kind: string, text: string, session?: string): Promise<HerdrPrompt>
   herdrStamp(): string | undefined
   hcPrompt(address: string, kind: string, text: string): Promise<HcPrompt>
   hcShows(address: string): boolean
@@ -2282,7 +2282,7 @@ function fakeActions(over: Partial<Fakes> = {}, platform: NodeJS.Platform = 'dar
     orcaSend: vi.fn(async (_handle: string, _text: string): Promise<TypeResult> => true),
     orcaSwitch: vi.fn(async (_handle: string): Promise<PaneSwitch> => 'ok'),
     // herdr takes every prompt.
-    herdrPrompt: vi.fn(async (_pane: string, _kind: string, _text: string): Promise<HerdrPrompt> => ({ outcome: 'sent' })),
+    herdrPrompt: vi.fn(async (_pane: string, _kind: string, _text: string, _session?: string): Promise<HerdrPrompt> => ({ outcome: 'sent' })),
     // herdr's socket is where the daemon looks.
     herdrStamp: vi.fn((): string | undefined => '1:1'),
     // hc types into every terminal, Herdr's window shows each, and hc reports an agent in each; Herdr is not in front.
@@ -2325,7 +2325,7 @@ function fakeActions(over: Partial<Fakes> = {}, platform: NodeJS.Platform = 'dar
   const claude = createClaudeAppAdapter({ ...deps, inFront: () => fake.claudeInFront() })
   const adapters: HostAdapter[] = [
     madeBy(createHerdrAdapter({ ...deps, log: () => {}, client: {
-      prompt: (pane, kind, text) => fake.herdrPrompt(pane, kind, text),
+      prompt: (...call) => fake.herdrPrompt(...call),
       socketStamp: () => fake.herdrStamp(),
       binary: () => undefined,
     }, front: () => undefined }), 'herdr'),
@@ -8712,6 +8712,184 @@ describe('ObservedSource and what a turn\'s start was', () => {
   })
 })
 
+// A card's words and its quote are for the session that rang it. A terminal holds whatever conversation the person is in by
+// then, and its hooks alone say which: a `session-end` that was lost, or is still to come, leaves the one before it listed.
+describe('ObservedSource and a card\'s words typed into a terminal', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const SILENT = { ok: false, reason: 'proj did not answer.' }
+  const OTHER = 'term_9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
+  const at = (handle: string, more: Partial<ObservedHookEvent> = {}): Partial<ObservedHookEvent> =>
+    ({ hostHints: { ORCA_TERMINAL_HANDLE: handle }, ...more })
+  /** Another session, heard in that terminal or in a process of its own. */
+  const next = (handle: string, callerPid: number): Partial<ObservedHookEvent> => at(handle, { sessionId: 's2', callerPid })
+  type Typed = Parameters<NonNullable<HostAdapter['type']>>
+  /** An adapter whose pane is the terminal's handle, which types: what each call of it was given, and what it answers. */
+  const typing = (over: Partial<HostAdapter> = { pins: true }) => {
+    const calls: Typed[] = []
+    const adapter: HostAdapter = { id: 'term', tap: 'instead', canFocus: () => true, focus: async () => true,
+      paneOf: ({ hints }) => (hints.ORCA_TERMINAL_HANDLE ? { adapter: 'term', id: hints.ORCA_TERMINAL_HANDLE } : undefined),
+      type: async (...call) => {
+        calls.push(call)
+        return true
+      },
+      ...over }
+    return { calls, adapter }
+  }
+  /** Session s1 in HANDLE's terminal, its turn over, before that adapter. */
+  const rung = (adapter: HostAdapter, hooks: ObservedHookEvent['event'][] = ['session-start', 'turn-start', 'turn-error']) => {
+    const { actions, ready } = fakeActions()
+    const t = setup({ actions: { ...actions, adapters: [adapter] } })
+    for (const event of hooks) t.src.ingest(t.ev(event, at(HANDLE)))
+    return { ...t, actions, ready, agent: () => t.src.list().find(({ sessionId }) => sessionId === 's1')! }
+  }
+  const CARDS = ['card', 'clarify'] as const
+
+  it.each(CARDS)('name that session to an adapter that holds them to it (%s); plain ones name none', async (what) => {
+    const { calls, adapter } = typing()
+    const { src, agent } = rung(adapter)
+    expect(await src.send(agent(), 'yes', what)).toEqual({ ok: true })
+    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+    const pane = { adapter: 'term', id: HANDLE }
+    expect(calls).toEqual([[pane, 'yes', 'claude', expect.any(Function), 's1'], [pane, 'run the tests', 'claude', expect.any(Function)]])
+  })
+
+  it.each(CARDS)('are not given to an adapter that does not (%s); plain ones are', async (what) => {
+    const { calls, adapter } = typing({})
+    const { src, agent } = rung(adapter)
+    expect(src.takesCard(agent())).toBe(false)
+    expect(await src.send(agent(), 'yes', what)).toEqual(SILENT)
+    expect(calls).toEqual([])
+    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('are for Claude Code\'s terminal alone: another engine\'s hooks tell of no conversation', async () => {
+    const { calls, adapter } = typing()
+    const { src, ev } = rung(adapter, [])
+    for (const event of ['session-start', 'turn-start', 'turn-error'] as const) src.ingest(ev(event, at(HANDLE, { engine: 'cursor' })))
+    const [agent] = src.list()
+    expect(src.takesCard(agent)).toBe(false)
+    expect(await src.send(agent, 'yes', 'card')).toEqual(SILENT)
+    expect(calls).toEqual([])
+    expect(await src.send(agent, 'run the tests')).toEqual({ ok: true })
+  })
+
+  // Its hooks may not be installed, or it started before they were: nothing would say that it was cleared.
+  it('are not for a session the scan found, until its first hook', async () => {
+    const { calls, adapter } = typing({ pins: true, paneOf: () => ({ adapter: 'term', id: HANDLE }) })
+    const { src, open, owners, externals, ev, agent } = rung(adapter, [])
+    open.set('s1', 'terminal')
+    owners.set('s1', { pid: 100, engine: 'claude' })
+    externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
+    await src.scanOpen()
+    expect(src.takesCard(agent())).toBe(false)
+    expect(await src.send(agent(), 'yes', 'card')).toEqual(SILENT)
+    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+    src.ingest(ev('session-start', at(HANDLE)))
+    expect(src.takesCard(agent())).toBe(true)
+    expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+    expect(calls.map(([, text]) => text)).toEqual(['run the tests', 'yes'])
+  })
+
+  // No end of s1 was heard: lost, or a hook that is late (on Windows, seconds).
+  const REPLACED: Array<[string, Partial<ObservedHookEvent>, ObservedHookEvent['event']]> = [
+    ['started in its process', next(OTHER, 100), 'session-start'],
+    ['started in its terminal', next(HANDLE, 200), 'session-start'],
+    ['took a prompt in its process', next(OTHER, 100), 'turn-start'],
+    ['took a prompt in its terminal', next(HANDLE, 200), 'turn-start'],
+  ]
+
+  it.each(REPLACED)('are typed nowhere once another session %s; plain ones are typed as they were', async (_what, other, event) => {
+    const { calls, adapter } = typing()
+    const { src, ev, agent } = rung(adapter)
+    src.ingest(ev(event, other))
+    for (const what of CARDS) expect(await src.send(agent(), 'yes', what)).toEqual(SILENT)
+    expect(calls).toEqual([])
+    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('are typed again once its own session started, or took a prompt, after that', async () => {
+    for (const event of ['session-start', 'turn-start'] as const) {
+      const { calls, adapter } = typing()
+      const { src, ev, agent } = rung(adapter)
+      src.ingest(ev('session-start', next(HANDLE, 100)))
+      src.ingest(ev(event, at(HANDLE)))
+      src.ingest(ev('turn-error', at(HANDLE)))
+      expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+      expect(calls).toHaveLength(1)
+    }
+  })
+
+  // A late hook of the turn before is no word of where the session is now.
+  it('are not typed again for another of its hooks', async () => {
+    const { calls, adapter } = typing()
+    const { src, ev, agent } = rung(adapter)
+    src.ingest(ev('session-start', next(HANDLE, 100)))
+    for (const event of ['subagent-start', 'subagent-stop', 'turn-error'] as const) src.ingest(ev(event, at(HANDLE)))
+    expect(await src.send(agent(), 'yes', 'card')).toEqual(SILENT)
+    expect(calls).toEqual([])
+  })
+
+  it('are typed beside a session of another process in another terminal', async () => {
+    const { calls, adapter } = typing()
+    const { src, ev, agent } = rung(adapter)
+    src.ingest(ev('session-start', next(OTHER, 200)))
+    src.ingest(ev('turn-start', next(OTHER, 200)))
+    expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+    expect(calls).toHaveLength(1)
+  })
+
+  // Read by the adapter after its own last look, right before what submits them.
+  it.each(REPLACED)('are no longer at their prompt once another session %s; plain ones still are', async (_what, other, event) => {
+    for (const [what, after] of [['card', false], ['clarify', false], ['plain', true]] as const) {
+      const seen: unknown[] = []
+      const { adapter } = typing({ pins: true, type: async (_pane, _text, _engine, atPrompt) => {
+        seen.push(atPrompt!())
+        src.ingest(ev(event, other))
+        seen.push(atPrompt!())
+        return 'busy'
+      } })
+      const { src, ev, agent } = rung(adapter)
+      expect(await src.send(agent(), 'yes', what)).toMatchObject({ ok: false })
+      expect(seen, what).toEqual([true, after])
+    }
+  })
+
+  // The poll it holds is of the session before, up to 25 s, and what is handed to it is submitted in the one that is there.
+  it('are handed to no poll of its mod once another session is in its process; plain ones are', async () => {
+    const { adapter } = typing()
+    const { src, ev, agent, ready, actions } = rung(adapter)
+    ready.add('s1')
+    expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+    // An agent it ran in its own terminal is in a process of its own.
+    src.ingest(ev('session-start', next(HANDLE, 200)))
+    expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+    src.ingest(ev('session-start', { ...next(OTHER, 100), sessionId: 's3' }))
+    for (const what of CARDS) expect(await src.send(agent(), 'yes', what)).toEqual(SILENT)
+    expect(actions.toMod).toHaveBeenCalledTimes(2)
+    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+    expect(actions.toMod).toHaveBeenCalledTimes(3)
+  })
+
+  it('go to its herdr pane with that session, and to no terminal of Herdr\'s', async () => {
+    const herdrPrompt = vi.fn(async (..._call: unknown[]): Promise<HerdrPrompt> => ({ outcome: 'sent' }))
+    const { actions } = fakeActions({ herdrPrompt })
+    const { src, ev } = setup({ actions })
+    const agent = (sessionId: string) => src.list().find((a) => a.sessionId === sessionId)!
+    src.ingest(ev('session-start', { hostHints: { HERDR_PANE_ID: 'w2:pE' } }))
+    src.ingest(ev('session-start', { sessionId: 'hc', callerPid: 200, hostHints: { HC_TERMINAL_ID: 't7', TERM_PROGRAM: 'ghostty' } }))
+    expect(await src.send(agent('s1'), 'yes', 'card')).toEqual({ ok: true })
+    expect(await src.send(agent('s1'), 'run the tests')).toEqual({ ok: true })
+    expect(herdrPrompt.mock.calls).toEqual([['w2:pE', 'claude', 'yes', 's1'], ['w2:pE', 'claude', 'run the tests']])
+    expect(src.paneOf(agent('hc').id, 'herdr-app')).toBe('t7')
+    expect([src.takesCard(agent('s1')), src.takesCard(agent('hc'))]).toEqual([true, false])
+    expect(await src.send(agent('hc'), 'yes', 'card')).toEqual(SILENT)
+    expect(actions.hcPrompt).not.toHaveBeenCalled()
+    expect(await src.send(agent('hc'), 'run the tests')).toEqual({ ok: true })
+  })
+})
+
 // The dial's words are told from typed ones only by being next in line: until the session rested after them, a turn's
 // start may be theirs or the person's (docs/plans/2026-11-30-notice-reply-design.md, "Typing", 3).
 describe('ObservedSource and words on their way to a session', () => {
@@ -8759,7 +8937,7 @@ describe('ObservedSource and words on their way to a session', () => {
 
   it('a plain voice\'s are no card\'s, nor another session\'s', async () => {
     const { src, ev, agent, out } = given({}, { mod: true })
-    src.ingest(ev('session-start', { sessionId: 's2' }))
+    src.ingest(ev('session-start', { sessionId: 's2', callerPid: 200 }))
     const other = src.list().find((a) => a.sessionId === 's2')!
     for (const sent of [src.send(agent, 'next'), src.send(agent, 'next', 'plain')]) {
       expect(out()).toBe(false)
