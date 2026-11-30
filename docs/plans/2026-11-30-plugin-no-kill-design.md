@@ -76,13 +76,14 @@ Two commands never run in one engine home at once from Harness, across all its p
 Windows, the `harness` command, the uninstall).
 
 - **The record** (`cli/src/lib/`, a file of its own; the other engine commands may count in it under their own kind).
-  In Harness's data folder, one entry a running command: kind, engine, a hash of the home's real path, the command in
+  In Harness's data folder, one entry a running command: kind, engine, hashes of the home's real path and of those files', the command in
   fixed words (`plugin add`), its pid and start, its starter's pid and start, when it began and when its time is up. No
   path, output or argument. The *command* holds it: it counts while that process lives, so a restarted daemon sees it. A
   reused pid is told by its start (`lib/processLiveness.ts`; on Windows the process table, as the daemon lock does). It
   is written before the command is started and completed with its pid after, both under one short lock.
-- **A home** is a home folder by its real path. Orca's homes share the default's plugin files but have their own login:
-  they are homes of their own.
+- **A home** is a home folder and every home that shares with it, by a link, a file these commands write or the login
+  itself: `plugins`, `settings.json`, `config.toml`, `auth.json`, `.credentials.json` (4685's rule, moved to the record).
+  Two renewals of one login can lose it as a kill can. The files are never opened for it, only their real paths taken.
 - **Waiting.** A call waits up to 15 s for a command in its home whose time is not up, even when its starter is gone
   (an uninstall just stopped the daemon), then is `busy`. Its own time starts once it runs. Past that command's time it
   is `busy` at once.

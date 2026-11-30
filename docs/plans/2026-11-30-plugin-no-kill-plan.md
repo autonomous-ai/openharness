@@ -179,14 +179,16 @@ export interface EngineRuns {
   look(): Promise<number>
 }
 export function engineRuns(dataDir: string, log?: (line: string) => void, deps?: Partial<EngineRunsDeps>): EngineRuns
-export function homeKey(home: string): string
+/** A hash of [home]'s real path and of the real path of each file in SHARED that is there. Two homes are one when any key is
+ *  in both lists. No file is opened. */
+export function homeKeys(home: string): string[]
 export function outputFolder(id: string): string
 // testing/engineRunRecord.ts: an entry that reads as running, its pid this test's own process
 export function recordRunning(dataDir: string, of: { engine: EngineName; home: string; words: string; minutes?: number; inTime?: boolean; kind?: EngineRunKind }): () => void
 ```
 `EngineRunsDeps`: `now`, `sleep`, and `runs(pid, start, by)`: off Windows `lockOwnerAlive`; on Windows a pid that exists and
 whose row in the process table started no later than `by` + 2 s (a table that cannot be read proves nothing: it runs). An
-entry: `{ id, kind, engine, home, words, pid, start, by, byStart, began, until, emptied? }` in `engine-runs.json`, lock
+entry: `{ id, kind, engine, keys, words, pid, start, by, byStart, began, until, emptied? }` in `engine-runs.json`, lock
 `engine-runs.lock`, both in the data folder; entries of a kind this version does not know are kept as they are and neither
 block nor count.
 
@@ -198,7 +200,8 @@ entry. A second write that fails leaves the entry with no pid: it counts while i
 
 - [ ] **Step 1: red.** With a fake clock and fake `runs()` unless said:
   - `two processes, one home, never two at once` (two real Node processes, a fake program of 50 ms, 5 each: its log alternates);
-  - `two homes run at once`; `a home under a link, another case (win32) or not there yet is one home`;
+  - `two homes run at once`; `two homes that share auth.json, .credentials.json, plugins, settings.json or config.toml
+    by a link are one home (each file its own case), for claude and codex`; `a home under a link, another case (win32) or not there yet is one home`;
   - `waits up to 15 s for one in time, then busy with its words` and `starts as soon as it has ended`;
   - `one past its time answers busy at once`, also after 3 days; `one whose starter is gone and whose time is not up is waited for`;
   - `4 left for codex: none of codex starts, in a home that is free too; claude's start`, then the same from a new
@@ -308,7 +311,7 @@ reason first; `failureWords` is the reason alone when `whole`.
     **no call after it** (the fake's calls end there). Named cases: `--version` so (a failure at step `launcher`, not "2.1.287 or
     later is needed"); the marketplace list so (no add); an install left (no marketplace update, no second install).
   - `failureWords`: `busy`, `still running`, `record ENOSPC`; a plain timeout is still `list · timeout`.
-  - Status: with a command in its own home (`seen.running` holds `homeKey` of it) nothing is run, `installed`/`enabled` from
+  - Status: with a command in its own home (`seen.running` holds a key of it) nothing is run, `installed`/`enabled` from
     the settings (`on`; turned off is installed, not enabled), `claudeVersion: null`; with one elsewhere it is asked, each call
     with `waitMs` 0; a call left or busy there ends it with `running` and no further call. `running` is left out when empty,
     and is `[{ command, pid, minutes }]`.
@@ -387,6 +390,10 @@ rows: `running`, the lines, "never ended"; `(timeout)` leaves the Claude row's e
 - [ ] **Step 4:** `npx vitest run src/deviceClaude/command.spec.ts` passes. Commit.
 
 ### Task 11: the uninstall (B1)
+
+4685's `WRITTEN`, `writtenIn`, `runningIn` and `Step.running` (78a40a8412) become the record's answer: `homeKeys` is the one
+place that list is in, with `.credentials.json` added. What they guard (no later command, no file edited, the skill kept in a
+busy home) stays, and so do its tests.
 
 **Files:** Modify `cli/src/lib/uninstall/dialPlugin.ts`, `cli/src/lib/uninstall/dialPlugin.spec.ts`,
 `cli/src/lib/uninstall/command.ts`, `cli/src/lib/uninstall/command.spec.ts`, `cli/src/lib/uninstall/deps.ts`,
