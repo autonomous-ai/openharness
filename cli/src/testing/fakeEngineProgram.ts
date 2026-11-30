@@ -118,7 +118,9 @@ export function fakeEngineProgram(dir: string): FakeEngineProgram {
       try {
         await soon(() => left().length === 0, 'ended', CLEANUP_MS)
       } catch {
-        for (const pid of left()) process.kill(pid, 'SIGKILL')
+        for (const pid of left()) {
+          try { process.kill(pid, 'SIGKILL') } catch { /* it ended in between */ }
+        }
       }
     },
   }

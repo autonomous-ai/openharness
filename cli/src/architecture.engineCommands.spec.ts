@@ -1,11 +1,11 @@
 /**
  * An engine's plugin command is never killed while it may be saving a login. So the files that give one are read here,
  * as code: each starts it through lib/engineCommand.ts and by no other way (`child_process` and lib/tied.ts both end a
- * command at its timeout), and that file, the start under it and the record signal nothing: signal 0 asks if a process
- * is there.
+ * command at its timeout), and that file, the start under it and the record signal nothing (signal 0 asks if a process
+ * is there), give a start no limit that ends it, and import only what is listed here.
  *
- * Its limits: a start through a third file, a module's name put together at run time, and a program that kills run by
- * its name.
+ * Its limits: a caller's start through a third file, what the runners' listed imports and a package do, a module's name
+ * put together at run time, code kept in a string, and a program that kills run by its name.
  */
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -25,7 +25,12 @@ const CALLERS = [
   join('lib', 'uninstall', 'dialPlugin.ts'),
   join('lib', 'connectors', 'elsewhere.ts'),
 ]
-const RUNNERS = ['engineCommand.ts', 'engineProcess.ts', 'engineRuns.ts'].map((file) => join('lib', file))
+/** What runs one, and the files it may import: a helper of another could end a command. */
+const RUNNERS = Object.entries({
+  'engineCommand.ts': ['../config/env.js', './engineLines.js', './engineProcess.js', './engineRuns.js', './log.js', './windows/program.js'],
+  'engineProcess.ts': ['./binaryOnPath.js', './tied.js', './windows/program.js'],
+  'engineRuns.ts': ['./engineLines.js', './fileLock.js', './log.js', './processLiveness.js', './processProof.js', './processTable.js', './secureState.js'],
+}).map(([file, own]) => ({ file: join('lib', file), own }))
 
 /** Each place in [code] that [finds] names, one line a finding. */
 function findings(code: string, file: string, finds: (node: ts.Node) => boolean): string[] {
@@ -55,12 +60,25 @@ const isProbe = (node: ts.Node): boolean => {
   return !!signal && ts.isNumericLiteral(signal) && signal.text === '0'
 }
 
-/** Each `kill` in [code] but a probe's: called, passed on, taken out of its object or named by a string. */
-const kills = (code: string, file: string): string[] => findings(code, file, (node) =>
-  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'kill' && !isProbe(node))
+/** What ends a command: the kill, what a start is told to end it by, and each start that bounds what it waits for. */
+const ENDS = new Set([
+  'kill', 'signal', 'timeout', 'killSignal', 'maxBuffer', 'AbortSignal', 'AbortController',
+  'exec', 'execFile', 'execSync', 'execFileSync', 'spawnSync', 'execFileTied', 'spawnTied',
+])
 
-/** Each file of Harness's that [code] names and that is not in [own]. */
-const strangers = (code: string, file: string, own: readonly string[]): string[] => findings(code, file, () => own.length === 0)
+/** Whether [node] is in a type alone: nothing of it runs. */
+const isTypeOnly = (node: ts.Node): boolean => !!ts.findAncestor(node, (each) =>
+  ts.isInterfaceDeclaration(each) || ts.isTypeOnlyImportDeclaration(each)
+  // A class's `extends` counts as a type too, and it runs.
+  || (ts.isTypeNode(each) && !ts.isExpressionWithTypeArguments(each)))
+
+/** Each of ENDS in [code] but a probe's `kill`: called, passed on, taken out of its object or named by a string. */
+const kills = (code: string, file: string): string[] => findings(code, file, (node) =>
+  (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && ENDS.has(node.text) && !isProbe(node) && !isTypeOnly(node))
+
+/** Each file beside [file] that its [code] names, in any form of import, and that is not in [own]. */
+const strangers = (code: string, file: string, own: readonly string[]): string[] => findings(code, file, (node) =>
+  ts.isStringLiteralLike(node) && /^\.\.?\//.test(node.text) && !own.includes(node.text))
 
 it.each([
   ['lib/engine.ts', "import { spawn } from 'node:child_process'"],
@@ -100,7 +118,7 @@ it.each([
   'process.kill(pid)',
   "process.kill(pid, 'SIGKILL')",
   'process.kill(-pid, 9)',
-  'process.kill(pid, signal)',
+  'process.kill(pid, how)',
   'const end = process.kill',
   'const { kill } = process',
   "import { kill as end } from 'node:process'",
@@ -161,7 +179,12 @@ it.each(CALLERS)('%s starts no process of its own', (file) => {
     + 'give it through lib/engineCommand.ts, which leaves one that is over its time.').toEqual([])
 })
 
-it.each(RUNNERS)('%s kills nothing', (file) => {
+it.each(RUNNERS)('$file kills nothing, and no start in it has a limit', ({ file }) => {
   expect(kills(codeOf(file), file), 'An engine\'s plugin command is never killed while it may be saving a login: '
     + 'one over its time is left, and recorded until it ends.').toEqual([])
+})
+
+it.each(RUNNERS)('$file has the imports it may', ({ file, own }) => {
+  expect(strangers(codeOf(file), file, own), 'An engine\'s plugin command is never killed while it may be saving a login: '
+    + 'look that what is imported here ends none, then add it to RUNNERS.').toEqual([])
 })
