@@ -34,7 +34,7 @@ static const void *board_(void) { return &b; }
 #define board() ((const typeof(b)*)board_())
 typedef struct {uint32_t ms; int rc; bool down; uint16_t x,y;} sample_t;
 static sample_t *samples; static int count, at, forwarded_down, forwarded_up, canceled, woke;
-static bool asleep;
+static bool asleep, held_at[16];   // what touch_stats says of a finger after each sample
 static int power_off_at, power_on_at, sleep_on_lock, locks;
 /* What the UI behind the driver sees: the same events habitat_touch() gets, reduced to the gesture that a
    completed contact makes. A horizontal swipe, a vertical swipe or a tap — the three things Focus tells apart
@@ -43,7 +43,7 @@ static struct {bool active,booped;int x0,y0,x1,y1,creature,mood;} gallery;
 static jmp_buf stop;
 static int64_t esp_timer_get_time(void) { return samples[at].ms*1000ll; }
 static bool open_touch(void) {controller=(void*)1;return true;}
-static void ulTaskNotifyTake(int a,int t) { (void)a;(void)t;if(++at==count)longjmp(stop,1); }
+static void ulTaskNotifyTake(int a,int t) { (void)a;(void)t;held_at[at]=atomic_load(&held);if(++at==count)longjmp(stop,1); }
 static int esp_lcd_touch_read_data(void *c) {
  (void)c;if(at==power_off_at)asleep=true;if(at==power_on_at)asleep=false;return samples[at].rc;
 }
@@ -121,6 +121,10 @@ int main(void) {
  // Screen power may change after the initial wake check, while waiting for the UI lock.
  RUN_POWER(off_mid_swipe,-1,-1,2);
  assert(gallery.creature==0&&!gallery.booped&&canceled==1&&forwarded_up==0);
+ // A swallowed contact is still a finger on the glass: after a bad reading, and after the touch that woke it.
+ RUN(broken_contact,false);assert(held_at[0]&&held_at[1]&&held_at[2]&&!held_at[3]&&held_at[4]&&!held_at[5]);
+ RUN(read_error,false);assert(held_at[0]&&held_at[2]&&!held_at[3]);
+ RUN(wake,true);assert(held_at[0]&&held_at[1]&&!held_at[2]);
  puts("touch driver: PASS (production task + a gesture recorder; ACK/error recovery, wake gestures, power off/on during contact and sleep at dispatch)");
 }
 '''

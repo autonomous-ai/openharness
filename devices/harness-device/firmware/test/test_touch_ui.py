@@ -193,6 +193,10 @@ static bool display_is_asleep(void) { return fake_asleep; }
 static bool audio_client_active(void) { return recording; }
 static void audio_client_abort(void) { recording = false; }
 static void voice_close(void) { s.voice_open = s.voice_start_pending = s.voice_waiting = false; }
+// The driver's own word of a finger, which habitat_touch is told nothing of after a bad reading or a wake.
+typedef struct { bool held_now; } touch_stats_t;
+static bool driver_held;
+__attribute__((unused)) static void touch_stats(touch_stats_t *out) { out->held_now=driver_held; }
 static bool fake_updating;
 static bool fw_update_active(void) { return fake_updating; }
 static int cable_client_models_list(const char *agent, const char *mode, const char *selected, model_item_t *rows, int max) {
@@ -439,7 +443,7 @@ static void reset(void) {
     recording = congestion = false; starts = stops = boops = switches = question_sends = 0;
     down_reports = moves = ups = travel = 0; target[0] = 0;
     desktop_opens=0; opened_agent[0]=0; notice_reads_sent=0; stopped_agent[0]=0;
-    queued=presses=refused=0; asked_agent[0]=opened_row[0]=0; fake_updating=needs_speaks=false; slots=8;
+    queued=presses=refused=0; asked_agent[0]=opened_row[0]=0; fake_updating=needs_speaks=driver_held=false; slots=8;
     clarifies=0; clarified[0]=clarify_request[0]=0; clarify_down=false;
     scene_take();
 }
@@ -2393,7 +2397,7 @@ static void needs_take_checks(void) {
 static void needs_guard_checks(void) {
     enum { UNPLUGGED,UPDATE_SHOWN,UPDATE_WRITTEN,BOOT,VOICE_OPEN,VOICE_SENDING,VOICE_AUDIO,ASKS,CHOICES,ANSWER,ANSWERING,FORM_UP,
         DRAFTED,DRAFT_UP,DRAFT_MORE,SELECTS,SELECTED,PICKS_UP,CARRIES,STOPS,TAB_SWITCH,MACHINE_SWITCH,APP_SWITCH,
-        PANE_SWITCH,VOICE_SAID,VOICE_ASKED,DRAFT_SAID,TRY_AGAIN,FINGER,GUARDS };
+        PANE_SWITCH,VOICE_SAID,VOICE_ASKED,DRAFT_SAID,TRY_AGAIN,SWALLOWED,FINGER,GUARDS };
     for(int g=0;g<GUARDS;g++) {
         needs_at(SETTINGS); COPY(s.title,"Harness");
         switch(g) {
@@ -2425,13 +2429,14 @@ static void needs_guard_checks(void) {
         case VOICE_ASKED: COPY(s.title,"Question changed"); view(MESSAGE); break;
         case DRAFT_SAID: COPY(s.title,"Draft"); view(MESSAGE); break;
         case TRY_AGAIN: view(AGENT); s.voice_retry_until=20001; break;   // a voice from a face that heard nothing
+        case SWALLOWED: needs_finger(true,20,233,9000); habitat_touch_cancel(); s.last_touch=0; driver_held=true; break;
         case FINGER: needs_finger(true,20,233,10000); break;
         }
         int v=s.view;
         needs_rows("A",10000);
         for(uint32_t t=10000;t<=20000;t+=1000) { needs_tick(t); assert(s.view==v && needs_state("a")==HT_NEED_AHEAD && !wakes); }
         // It is over.
-        s.connected=true; fake_updating=s.loading=s.voice_open=s.voice_waiting=recording=s.q.pending=draft.page.active=false;
+        s.connected=true; driver_held=fake_updating=s.loading=s.voice_open=s.voice_waiting=recording=s.q.pending=draft.page.active=false;
         selection.active=carry.pending=carry.active=visit.pending=false;
         workspace.phase=HT_WORKSPACE_IDLE; s.pending_machine[0]=s.app_landing[0]=0;
         if(g==FINGER) needs_finger(false,20,233,20000);
