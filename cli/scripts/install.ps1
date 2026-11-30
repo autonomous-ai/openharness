@@ -34,6 +34,8 @@ $HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'co
 # are Microsoft's, signed by Microsoft. cli/src/lib/windows/ptySignatures.ts holds the same two lists for the updater.
 $HarnessPublisher = 'AUTONOMOUS INC.'
 $HarnessMicrosoftFiles = @('conpty.dll', 'OpenConsole.exe')
+# What the daemon cannot start without, under .harness (computerIdentity.ts and hookAuth.ts in cli/src/lib).
+$HarnessStartFiles = @('computer-id', 'cli\data\hook-token', 'cli\data\hook-credential')
 
 function Get-HarnessPlatform {
   # The platform from the NATIVE architecture, read where Windows keeps it for the whole system. An x64
@@ -687,6 +689,34 @@ function Restart-HarnessDaemon {
   return $true
 }
 
+function Get-HarnessUnreadableFile {
+  # The first of $HarnessStartFiles that is there and cannot be opened, or nothing. A file that was deleted while a
+  # program held it stays in its folder's list until the last handle closes, and Windows answers "not there" for its
+  # name: only the list tells such a file from one that was never written. It is opened sharing everything, delete
+  # included: a file a running daemon has open opens here too, and the daemon can replace it meanwhile. What an
+  # antivirus scan holds is free in a moment, so the files still refused are tried again, all of them together.
+  param([string]$Root, [int]$Tries = 6, [int]$WaitMs = 500)
+  $paths = @($HarnessStartFiles | ForEach-Object { Join-Path $Root $_ })
+  for ($i = 1; ; $i++) {
+    $refused = @(foreach ($path in $paths) {
+      try {
+        $names = @([IO.Directory]::GetFileSystemEntries([IO.Path]::GetDirectoryName($path)) | ForEach-Object { [IO.Path]::GetFileName($_) })
+        if ($names -contains [IO.Path]::GetFileName($path)) {
+          [IO.File]::Open($path, 'Open', 'Read', [IO.FileShare]'ReadWrite, Delete').Dispose()
+        }
+      } catch {
+        # A folder that is not there holds no file. Anything else is the answer, in Windows' own words.
+        $cause = $_.Exception.GetBaseException()
+        if ($cause -isnot [IO.DirectoryNotFoundException]) { @{ path = $path; reason = $cause.Message.TrimEnd('.') } }
+      }
+    })
+    if ($refused.Count -eq 0) { return }
+    if ($i -ge $Tries) { return $refused[0] }
+    Start-Sleep -Milliseconds $WaitMs
+    $paths = @($refused | ForEach-Object { $_.path })
+  }
+}
+
 function Install-Harness {
   # install.sh's steps, in its order. Each step is named, so a failure says which one in a sentence a first-time
   # user can act on. Nothing outside %USERPROFILE%\.harness and the user's PATH is ever changed.
@@ -700,6 +730,11 @@ function Install-Harness {
     $tar = Test-HarnessHost
     $platform = Get-HarnessPlatform
     Write-Host "Installing Harness for $platform into $root"
+
+    # In every mode, and before anything is changed: without these files the daemon does not start.
+    $step = 'Reading Harness files'
+    $unreadable = Get-HarnessUnreadableFile -Root $root
+    if ($unreadable) { throw "$($unreadable.path) cannot be opened ($($unreadable.reason)). Restart this computer, then run the installer again. If it still cannot be opened, check its permissions." }
 
     $step = 'Reading the release manifests'
     $sources = Get-HarnessManifests -Manifest $Manifest -Platform $platform
