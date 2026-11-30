@@ -495,7 +495,7 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
   it('shows what each engine last held when its read could not be recorded', async () => {
     engine.onStart = (command) => command.end(0, command.words === 'mcp list' ? CLAUDE_LIST : CODEX_LIST)
     const page = await elsewhere(deps)
-    rmSync(RECORD)
+    rmSync(RECORD, { force: true })
     mkdirSync(RECORD)
     expect(await elsewhere(deps)).toEqual(page)
     expect(lines().filter((line) => line.startsWith('[connections]')).sort())
