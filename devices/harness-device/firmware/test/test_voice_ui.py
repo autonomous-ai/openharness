@@ -147,6 +147,8 @@ void notice_remove_question(const char *id) { assert(id && id[0]); }
 void notice_sync_view(void) {}
 int notice_pages(void) { return 0; }
 int notice_page(int row) { return row; }
+uint32_t notice_paged_rows(void) { return 0; }
+void notice_repage(uint32_t before) { assert(!before); }
 '''
 harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('view') + function('voice_close') + function('workspace_failed')
 for name in ['recap_preview', 'needs_closed', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',

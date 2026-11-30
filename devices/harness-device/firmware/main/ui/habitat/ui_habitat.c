@@ -4656,6 +4656,24 @@ void ui_notif_replace(const cable_notif_t *rows, int count)
     change();
     display_unlock();
 }
+// Which notices have a page, a bit a row.
+static uint32_t notice_paged_rows(void)
+{
+    _Static_assert(NOTICES <= 32, "a bit a notice");
+    uint32_t paged = 0;
+    for (int i = 0; i < s.notice_count; i++) paged |= (uint32_t)notice_paged(i) << i;
+    return paged;
+}
+// The needs rows changed, and these had a page before. The targets on the glass and a page on its way name pages by their
+// old places: the page that is read stays, at its place by now, with no target until it is drawn again.
+static void notice_repage(uint32_t before)
+{
+    if (notice_paged_rows() == before) return;
+    notice_sync_view();
+    if (s.view != INBOX) return;
+    s.hit_count = 0;
+    ht_tab_carousel_reset(&inbox_carousel, notice_pages(), notice_page(s.offset));
+}
 bool ui_needs_replace(const ht_need_t *rows, int count, int total)
 {
     display_lock();
@@ -4664,7 +4682,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     char shown[sizeof needs.row[0].id] = "";
     int at = needs.index;
     if (page) COPY(shown, page->id);
-    int news = notice_pages();
+    uint32_t news = notice_paged_rows();
     // Under a message a page closes with its row: the one that takes its place was on nobody's glass.
     bool goes = s.view == MESSAGE && page && page->state == HT_NEED_OPENED;
     for (int i = 0; i < count; i++) goes = goes && strcmp(rows[i].id, shown);
@@ -4695,7 +4713,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         if (needs_carousel.target > last) needs_carousel.target = last;
         if (needs_carousel.target < 0) needs_carousel.target = 0;
     }
-    if (notice_pages() != news) notice_sync_view();
+    notice_repage(news);
     change();
     if (rings) display_wake();
     display_unlock();
@@ -4704,10 +4722,10 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
 void ui_needs_forget(void)
 {
     display_lock();
-    int news = notice_pages();
+    uint32_t news = notice_paged_rows();
     ht_needs_forget(&needs);
     if (s.view == NEEDS) needs_back();
-    if (notice_pages() != news) notice_sync_view();
+    notice_repage(news);
     change();
     display_unlock();
 }
