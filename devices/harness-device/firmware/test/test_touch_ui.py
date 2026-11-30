@@ -128,6 +128,7 @@ static ht_workspace_t workspace;
 static ht_tab_carousel_t tab_carousel;
 static ht_tab_carousel_t pane_carousel;
 static ht_tab_carousel_t inbox_carousel;
+static ht_tab_carousel_t needs_carousel;
 static ht_tab_carousel_t app_carousel;
 static int tab_switches, app_picks;
 static char app_target[CABLE_APP_ID_MAX];
@@ -246,7 +247,9 @@ for name in ['copy', 'recap_preview', 'notice_unread', 'needs_bell', 'notice_was
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
-code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line') + function('inbox_page') + function('render_focus_inbox') + function('render_list')
+code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
+needs_page = ''.join(function(name) for name in ['inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_page', 'needs_pill', 'render_needs'])
+code += typedef('inbox_block_t', source) + defines('HT_NEEDS_LINES', source=source) + needs_page
 code += 'static void dispatch(action_t a);\n'
 for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'ui_needs_replace', 'ui_needs_forget', 'ui_clarify_result']:
     code += function(name)
@@ -376,7 +379,7 @@ static void scene_take(void) {
     else if (s.view == FORM) render_form(&scene);
     else if (s.view == VOICE) render_voice(&scene);
     else if (s.view == TABS || s.view == APPS || s.view == INBOX || s.view == MACHINES) render_list(&scene);
-    else if (s.view == NEEDS) {}
+    else if (s.view == NEEDS) render_needs(&scene);
     else if (s.view == AGENTS) render_agents(&scene);
     else if (s.view == SELECTION) render_selection(&scene);
     else render_home(&scene);
@@ -386,7 +389,7 @@ static void scene_take(void) {
 static void reset(void) {
     host_features=31; fake_ms=0; fake_asleep=false; present_scene=true; fake_random=122;
     memset(&visit,0,sizeof visit); visit_sends=visit_wire=returns=0; ht_needs_forget(&needs);
-    memset(&tab_carousel,0,sizeof tab_carousel); memset(&pane_carousel,0,sizeof pane_carousel); memset(&inbox_carousel,0,sizeof inbox_carousel); memset(&app_carousel,0,sizeof app_carousel); app_picks=0; app_target[0]=0;
+    memset(&tab_carousel,0,sizeof tab_carousel); memset(&pane_carousel,0,sizeof pane_carousel); memset(&inbox_carousel,0,sizeof inbox_carousel); memset(&needs_carousel,0,sizeof needs_carousel); memset(&app_carousel,0,sizeof app_carousel); app_picks=0; app_target[0]=0;
     memset(&workspace,0,sizeof workspace); tab_switches=0; tab_target[0]=0;
     memset(&selection,0,sizeof(selection)); selections=0;
     memset(&carry,0,sizeof(carry)); carry_prepares=carry_drops=0; voice_context[0]=0;
@@ -1293,6 +1296,235 @@ static void needs_door_checks(void) {
     reset();
     puts("needs: the bell's and the pull's door, the rows gone, Clarify's answer PASS");
 }
+// THE NEEDS PAGE (layout A of the notice-reply mockup): the inbox's own page, 12 px up for the two pills under it.
+static const hit_t *target_of(action_kind_t action, int value) {
+    for(int i=0;i<s.hit_count;i++) if(s.hits[i].action==action && s.hits[i].value==value) return &s.hits[i];
+    return NULL;
+}
+static bool target_is(const hit_t *h, int x, int y, int w, int height, bool enabled) {
+    return h && h->rect.x==x && h->rect.y==y && h->rect.w==w && h->rect.h==height && h->enabled==enabled;
+}
+// The pill at x and its label, in the colours it has when it is on or, at 40 %, when it is off.
+static bool button_is(int x, const char *label, unsigned ink, unsigned rim, unsigned fill, bool on) {
+    uint8_t a=on ? 255 : 102;
+    for(int i=0;i+1<scene.count;i++) {
+        const ht_run_t *b=&scene.runs[i],*t=b+1;
+        if(b->box.h!=48 || b->x!=x) continue;
+        return b->y==362 && b->w==128 && b->box.radius==24 && t->font==&ht_lv_inter_25.base && !strcmp(t->text,label) &&
+            t->x==x+(128-ht_measure(t->font,label))/2 && t->y==362+(48-t->font->height)/2 && t->bg==b->box.fill &&
+            t->fg==ht_character_caption_ink(color(ink),BG,a) && b->box.border==ht_character_caption_ink(color(rim),BG,a) &&
+            b->box.fill==ht_character_caption_ink(color(fill),BG,a);
+    }
+    return false;
+}
+static bool voice_pill(int x, const char *label, bool on) { return button_is(x,label,0x00ff2f,0x00ff2f,0x06210a,on); }
+static bool clarify_pill(const char *label, bool on) { return button_is(241,label,0xeaeaf0,0x3a3f4b,0x171718,on); }
+static int pills(void) {
+    int n=0;
+    for(int i=0;i<scene.count;i++) n+=scene.runs[i].box.h==48;
+    return n;
+}
+static const ht_run_t *drawn(const char *words) {
+    for(int i=0;i<scene.count;i++) if(!strcmp(scene.runs[i].text,words)) return &scene.runs[i];
+    return NULL;
+}
+static int body_lines(const ht_run_t **last) {
+    int n=0;
+    for(int i=0;i<scene.count;i++)
+        if(scene.runs[i].font==&ht_lv_inter_30.base && scene.runs[i].text[0]) { n++; *last=&scene.runs[i]; }
+    return n;
+}
+// Whatever the page shows: its runs and targets in number, in Inter, every letter one its face has, all on the glass.
+static void needs_page_holds(void) {
+    scene_take(); focus_only_inter(); focus_inside();
+    assert(scene.count<=31 && s.hit_count<=24);
+    for(int i=0;i<scene.count;i++) {
+        const ht_run_t *r=&scene.runs[i];
+        const ht_pfont_t *face=ht_pfont(r->font);
+        for(const char *p=r->text;*p;) {
+            uint32_t cp=ht_utf8_next(&p); bool has=false;
+            for(int k=0;k<face->count && !has;k++) has=face->codes[k]==cp;
+            assert(has);
+        }
+        if(r->box.h) for(int k=0;k<4;k++) {
+            int x=r->x+(k&1 ? r->w : 0)-233,y=r->y+(k&2 ? r->box.h : 0)-233;
+            assert(x*x+y*y<=230*230);
+        }
+    }
+    for(int i=0;i<s.hit_count;i++) {
+        ht_rect_t q=s.hits[i].rect;
+        assert(q.x>=0 && q.y>=0 && q.x+q.w<=HT_WIDTH && q.y+q.h<=HT_HEIGHT);
+    }
+}
+static void needs_portrait(const char *dir, const char *name) {
+    static uint16_t px[HT_WIDTH*HT_HEIGHT];
+    needs_page_holds();
+    ht_raster(&scene,(ht_rect_t){0,0,HT_WIDTH,HT_HEIGHT},px);
+    for(int y=0;y<HT_HEIGHT;y++) for(int x=0;x<HT_WIDTH;x++)
+        if((x-233)*(x-233)+(y-233)*(y-233)>233*233) assert(px[y*HT_WIDTH+x]==BG);
+    portrait(dir,name);
+}
+static ht_need_t needs_card(void) {
+    ht_need_t row=need("3fa91c2e","off-roster",
+        "Waiting \xc2\xb7 Keep the Safari 15 cookie fallback, or delete it? \xc2\xb7 Suggest: keep it",false);
+    COPY(row.name,"fix login redirect"); COPY(row.machine,"Studio Mac"); COPY(row.engine,"claude"); COPY(row.where,"Ghostty");
+    row.act=HT_NEED_VOICE|HT_NEED_CLARIFY;
+    return row;
+}
+// The page of those rows, as the bell opens it.
+static void needs_show(const ht_need_t *rows, int count, int total) {
+    reset(); fake_ms=50000; ui_needs_replace(rows,count,total); ui_notif_open(); assert(s.view==NEEDS);
+}
+static void needs_page_checks(const char *dir) {
+    const ht_run_t *last=NULL, *r;
+    ht_need_t card=needs_card(), rows[HT_NEEDS_MAX];
+    // Both pills, and every target: the cross, the text (it ends above the pills'), the two of 165 x 78.
+    needs_show(&card,1,1); needs_portrait(dir,"needs-vc");
+    assert(voice_pill(97,"Voice",true) && clarify_pill("Clarify",true) && pills()==2);
+    assert(target_is(target_of(A_HOME,0),163,0,140,68,true) && target_is(target_of(A_NEED,0),60,110,346,241,true));
+    assert(target_is(target_of(A_NEED_SEND,HT_NEED_VOICE),60,352,165,78,true));
+    assert(target_is(target_of(A_NEED_SEND,HT_NEED_CLARIFY),241,352,165,78,true) && s.hit_count==4);
+    assert(drawn(HT_LV_CROSS) && !drawn("\xe2\x80\xb9") && !drawn("\xe2\x80\xba") && !drawn_anywhere("/"));
+    assert(!drawn_anywhere("Answer in") && !drawn_anywhere("Tap to"));   // it has its buttons
+    // Machine and age, mark and name, the text: a block of four lines stands from 91 to 351.
+    r=drawn("Studio Mac \xc2\xb7 just now");
+    assert(r && r->font==&ht_lv_inter_25.base && r->fg==color(0x8a8a99) && abs(r->x+r->w/2-233)<=1);
+    assert(r->y==91+16+24*93/256-ht_lv_inter_25.ascent);
+    r=drawn("fix login redirect"); assert(r && r->font==&ht_lv_inter_25.base && r->fg==color(0x04fe08));
+    assert(r[-1].sprite.pixels==ht_icon_engine20[ht_focus_engine_index("claude")].px && r[-1].sprite.width==20);
+    assert(body_lines(&last)==4 && last->fg==color(0xd6d6d2) && !strcmp(last->text,"Suggest: keep it"));
+    assert(last->y==179+3*43+21+30*93/256-ht_lv_inter_30.ascent);
+    for(int i=0;i<scene.count;i++) if(scene.runs[i].font==&ht_lv_inter_30.base && scene.runs[i].text[0])
+        assert(scene.runs[i].x>=63 && scene.runs[i].x+scene.runs[i].w<=403);
+    // The mark is the row's engine, whatever the roster says of the agent; an engine with no mark has the dot.
+    COPY(card.agent,"a"); needs_show(&card,1,1); COPY(s.agents[0].engine,"codex"); needs_page_holds();
+    assert(drawn(card.name)[-1].sprite.pixels==ht_icon_engine20[ht_focus_engine_index("claude")].px);
+    COPY(card.engine,"later"); needs_show(&card,1,1); needs_page_holds();
+    assert(drawn(card.name)[-1].box.h==8 && drawn(card.name)[-1].box.fill==color(0x04fe08));
+    // No name: the agent's id. No words: what the face says then.
+    card=needs_card(); card.name[0]=0; COPY(card.text," "); needs_show(&card,1,1); needs_page_holds();
+    assert(drawn("off-roster") && body_lines(&last)==1 && !strcmp(last->text,"Needs your answer"));
+
+    // Voice alone stands in the middle.
+    card=needs_card(); card.act=HT_NEED_VOICE; needs_show(&card,1,1); needs_portrait(dir,"needs-v");
+    assert(voice_pill(169,"Voice",true) && pills()==1 && !target_of(A_NEED_SEND,HT_NEED_CLARIFY) && s.hit_count==3);
+    assert(target_is(target_of(A_NEED_SEND,HT_NEED_VOICE),150,352,165,78,true));
+    // No buttons: where it is answered (P20), or that a tap opens it, or nothing (P3).
+    card.act=0; needs_show(&card,1,1); needs_portrait(dir,"needs-answer-in");
+    r=drawn("Answer in Ghostty");
+    assert(r && r->font==&ht_lv_inter_25.base && r->fg==color(0x8a8a99) && r->y==372 && abs(r->x+r->w/2-233)<=1);
+    assert(!pills() && s.hit_count==2 && target_of(A_NEED,0)->enabled);
+    card.kind=HT_NEED_WAIT; needs_show(&card,1,1); needs_page_holds(); assert(drawn("Answer in Ghostty") && !pills());
+    card.kind=HT_NEED_PANE; COPY(card.where,"Harness"); needs_show(&card,1,1); needs_portrait(dir,"needs-tap");
+    assert(drawn("Tap to open") && drawn("Tap to open")->y==372 && !drawn_anywhere("Answer in") && !pills());
+    card.kind=HT_NEED_CARD; card.where[0]=0; COPY(card.text,"Proceeding \xc2\xb7 Rename AuthGate everywhere? \xc2\xb7 Doing: rename");
+    needs_show(&card,1,1); needs_portrait(dir,"needs-proceeding");
+    assert(!drawn_anywhere("Answer in") && !drawn_anywhere("Tap to") && !pills() && s.hit_count==2);
+
+    // Nothing heard: Again, on that row's page alone.
+    card=needs_card(); needs_show(&card,1,1); COPY(needs.again,card.id); needs_portrait(dir,"needs-again");
+    assert(voice_pill(97,"Again",true) && clarify_pill("Clarify",true));
+    COPY(needs.again,"another"); needs_page_holds(); assert(voice_pill(97,"Voice",true));
+    // While either sends both are off and dim, and Clarify's own reads Sending; the text still opens the agent.
+    needs_show(&card,1,1); assert(ht_needs_send(&needs,card.id,HT_NEED_CLARIFY,"c-1",ms())); needs_portrait(dir,"needs-sending");
+    assert(voice_pill(97,"Voice",false) && clarify_pill("Sending",false));
+    assert(target_is(target_of(A_NEED_SEND,HT_NEED_VOICE),60,352,165,78,false));
+    assert(target_is(target_of(A_NEED_SEND,HT_NEED_CLARIFY),241,352,165,78,false) && target_of(A_NEED,0)->enabled);
+    ui_clarify_result(card.id,"c-1",false,NULL); needs_portrait(dir,"needs-line");
+    assert(voice_pill(97,"Voice",true) && clarify_pill("Clarify",true));
+    r=drawn("Not sent. Try again.");
+    assert(r && r->font==&ht_lv_inter_20.base && r->fg==color(0xeaeaf0) && abs(r->x+r->w/2-233)<=1);
+    assert(r->y==416+14+20*93/256-ht_lv_inter_20.ascent);
+    COPY(needs.line_id,"another"); needs_page_holds(); assert(!drawn_anywhere("Not sent"));
+    needs_show(&card,1,1); assert(ht_needs_send(&needs,card.id,HT_NEED_VOICE,NULL,ms())); needs_page_holds();
+    assert(voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
+    // No session: both dim, and nothing but the cross takes a touch.
+    needs_show(&card,1,1); s.connected=false; needs_portrait(dir,"needs-dim");
+    assert(voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
+    for(int i=0;i<s.hit_count;i++) assert(s.hits[i].enabled==(s.hits[i].action==A_HOME));
+    // A finger on a pill shows on that pill.
+    for(int side=0;side<2;side++) {
+        needs_show(&card,1,1); scene_take(); habitat_touch(true,side ? 300 : 160,386,60000); needs_page_holds();
+        assert(side ? button_is(241,"Clarify",0xeaeaf0,0x3a3f4b,0x2c2c2e,true) && voice_pill(97,"Voice",true)
+                    : button_is(97,"Voice",0x00ff2f,0x00ff2f,0x2c2c2e,true) && clarify_pill("Clarify",true));
+        habitat_touch_cancel(); needs_page_holds(); assert(voice_pill(97,"Voice",true) && clarify_pill("Clarify",true));
+    }
+
+    // Past four lines the text ends in dots, above the pills (P11). A machine's name is cut, its age never.
+    card=needs_card(); card.text[0]=0;
+    while(strlen(card.text)<sizeof card.text-9) strcat(card.text,"Deploy? ");
+    COPY(card.machine,"The build machine in the corner, third"); COPY(card.name,"migrate the billing tables to the new b");
+    card.age_s=86400; needs_show(&card,1,1); needs_portrait(dir,"needs-long");
+    assert(body_lines(&last)==4 && !strcmp(last->text+strlen(last->text)-3,"...") && last->y+last->font->height<=352);
+    bool aged=false;
+    for(int i=0;i<scene.count;i++) if(strstr(scene.runs[i].text,"\xe2\x80\xa6 \xc2\xb7 24 h ago")) aged=scene.runs[i].w<=340;
+    assert(aged);
+    card=needs_card(); card.machine[0]=0; needs_show(&card,1,1); needs_page_holds(); assert(drawn("just now"));
+    // The age goes on while the page is up: the page is drawn again when its words change.
+    card=needs_card(); card.age_s=359; needs_show(&card,1,1); needs_page_holds(); assert(drawn("Studio Mac \xc2\xb7 5 min ago"));
+    surface_tick(fake_ms);
+    assert(s.timer_at==51000); fake_ms=50999; changes=0; surface_tick(fake_ms); assert(!changes);
+    fake_ms=51000; surface_tick(fake_ms); assert(changes==1); needs_page_holds(); assert(drawn("Studio Mac \xc2\xb7 6 min ago"));
+    assert(s.timer_at==111000); fake_ms=51500; needs_page_holds(); assert(s.timer_at==111000);
+
+    // Several: the page's own place among all there are, and an arrow on a side that has another.
+    for(int i=0;i<HT_NEEDS_MAX;i++) {
+        rows[i]=needs_card(); snprintf(rows[i].id,sizeof rows[i].id,"0000000%d",i);
+        snprintf(rows[i].name,sizeof rows[i].name,"agent %d",i+1);
+    }
+    needs_show(rows,5,5); needs_page_holds(); r=drawn("1/5");
+    assert(r && r->font==&ht_lv_inter_20.base && r->fg==color(0x8a8a99));
+    assert(r->y==416+14+20*93/256-ht_lv_inter_20.ascent && abs(r->x+r->w/2-233)<=1);
+    assert(drawn("\xe2\x80\xba") && !drawn("\xe2\x80\xb9") && drawn("agent 1") && !drawn("agent 2") && !target_of(A_NEED,-1));
+    assert(target_is(target_of(A_NEED,1),406,163,60,140,true));
+    assert(ht_needs_turn(&needs,1)); needs_portrait(dir,"needs-2-of-5");
+    assert(drawn("2/5") && drawn("agent 2") && !drawn("agent 1") && !drawn("agent 3"));
+    assert(drawn("\xe2\x80\xb9") && drawn("\xe2\x80\xba") && target_is(target_of(A_NEED,0),0,163,60,140,true));
+    assert(target_is(target_of(A_NEED,1),60,110,346,241,true) && target_is(target_of(A_NEED,2),406,163,60,140,true));
+    // A send dims every page and reads Sending on its own; its line stands in the count's place, on its own page too.
+    assert(ht_needs_send(&needs,rows[1].id,HT_NEED_CLARIFY,"c-2",ms())); ht_needs_turn(&needs,1); needs_page_holds();
+    assert(drawn("3/5") && voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
+    ui_clarify_result(rows[1].id,"c-2",false,"Still sending."); needs_page_holds(); assert(drawn("3/5"));
+    ht_needs_turn(&needs,-1); needs_page_holds(); assert(drawn("Still sending.") && !drawn_anywhere("2/5"));
+    // More than the dial holds count too. The last page has no arrow on.
+    needs_show(rows,8,999); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/999"));
+    needs_show(rows,2,2); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/2") && !drawn("\xe2\x80\xba"));
+    ui_needs_replace(rows,1,1); needs_page_holds(); assert(drawn("agent 1") && !drawn_anywhere("1/1"));
+    // Its runs stay in number while the pages slide, whatever buttons they have, and none leaves the glass.
+    rows[1].act=HT_NEED_VOICE; rows[2].act=0; needs_show(rows,3,3); ht_needs_turn(&needs,1); scene_take();
+    int runs=scene.count, keep=needs_carousel.position;
+    for(int d=-220;d<=220;d+=20) {
+        needs_carousel.position=keep+d; needs_carousel.touching=true; scene_take();
+        assert(scene.count==runs);
+        for(int i=0;i<scene.count;i++) { ht_rect_t b=ht_run_bounds(&scene.runs[i]); assert(b.x>=0 && b.x+b.w<=HT_WIDTH); }
+    }
+    // Every mix of what a row and its sends can be.
+    unsigned states=0; char line[120]; memset(line,'W',sizeof line-1); line[sizeof line-1]=0;
+    for(int act=0;act<4;act++) for(int kind=0;kind<3;kind++) for(int where=0;where<3;where++) for(int wide=0;wide<3;wide++)
+    for(int sends=0;sends<4;sends++) for(int said=0;said<3;said++) for(int at=0;at<3;at++) for(int on=0;on<2;on++) {
+        for(int i=0;i<3;i++) { rows[i]=needs_card(); rows[i].id[0]=(char)('0'+i); }
+        rows[at].act=(uint8_t)act; rows[at].kind=(uint8_t)kind; rows[at].age_s=(uint32_t)wide*3000;
+        COPY(rows[at].where,where==0 ? "" : where==1 ? "Claude" : "WWWWWWWWWWWWWWWWWWWWWWW");
+        if(wide) {
+            memset(rows[at].text,wide==1 ? 'i' : 'W',239);
+            memset(rows[at].name,'W',39); rows[at].name[39]=0; memset(rows[at].machine,'W',39); rows[at].machine[39]=0;
+        }
+        needs_show(rows,3,said==1 ? 999 : 3); for(int i=0;i<at;i++) ht_needs_turn(&needs,1);
+        if(sends) ht_needs_send(&needs,needs.row[sends==3 ? (at+1)%3 : at].id,sends==1 ? HT_NEED_VOICE : HT_NEED_CLARIFY,
+                                sends==1 ? NULL : "c",ms());
+        if(said) {
+            COPY(needs.line_id,needs.row[at].id); COPY(needs.again,needs.row[at].id);
+            COPY(needs.line,said==1 ? "Not sent. Its conversation changed." : line);
+        }
+        s.connected=on; needs_page_holds(); states++;
+        assert(scene.count==runs && pills()==!!(act&HT_NEED_VOICE)+!!(act&HT_NEED_CLARIFY));
+    }
+    // With no row only the cross is there. The cross closes the page.
+    reset(); view(NEEDS); scene_take(); assert(scene.count==2 && s.hit_count==1);
+    card=needs_card(); needs_show(&card,1,1); scene_take(); tap(60000,233,32); assert(s.view==HOME);
+    reset();
+    printf("needs: the page, %u states of %d runs PASS\n",states,runs);
+}
 static bool notice_has(const char *id, bool question) {
     for(int i=0;i<s.notice_count;i++)
         if(!strcmp(s.notice[i].agent_id,id) && s.notice[i].question==question) return true;
@@ -1975,6 +2207,7 @@ int main(int argc, char **argv) {
     needs_none_checks();
     needs_face_checks(argc>1 ? argv[1] : NULL);
     needs_door_checks();
+    needs_page_checks(argc>1 ? argv[1] : NULL);
     inbox_full_checks();
     // The companion screen is gone: character, edge text and still-character are the app's now
     // (Settings > Autonomous robots). What the glass kept is actions, and Nap is the one that moved
