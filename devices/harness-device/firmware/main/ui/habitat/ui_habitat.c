@@ -9,6 +9,7 @@
 #include "form.h"
 #include "draft.h"
 #include "gestures.h"
+#include "needs.h"
 #include "character.h"
 #include "focus.h"
 #include "command_face.h"
@@ -78,6 +79,7 @@ typedef enum {
     CHOICE,
     ANSWER_REVIEW,
     INBOX,
+    NEEDS,
     TABS,
     APPS,
     MACHINES,
@@ -262,6 +264,8 @@ static EXT_RAM_BSS_ATTR struct {
     int touch_far2;         // the largest squared distance from (start_x, start_y) this contact has reached, release included
     uint32_t touch_started;
 } s;
+// The Needs you rows; none from a daemon that takes no `needs`, and every screen is then the one without them.
+static EXT_RAM_BSS_ATTR ht_needs_t needs;
 static QueueHandle_t actions;
 static _Atomic(TaskHandle_t) reload_waiter;
 static atomic_bool reload_requested;
@@ -358,12 +362,15 @@ static void change(void)
  * counting it too told a person something else had happened, somewhere else (owner, 2026-09-30:
  * people took the +1 for another agent's news). Nothing is marked read by this: look away from that agent
  * and its unanswered question counts again, until it is answered.
+ *
+ * An agent with a Needs you row is left out: needs_bell counts it.
  */
 static unsigned notice_unread(const char *except)
 {
     unsigned count = 0;
     for (int i = 0; i < s.notice_count; i++) {
-        if (s.notice[i].read_on_dial || (except && !strcmp(s.notice[i].agent_id, except))) continue;
+        if (s.notice[i].read_on_dial || (except && !strcmp(s.notice[i].agent_id, except)) ||
+            ht_needs_of(&needs, s.notice[i].agent_id)) continue;
         // Counted at the agent's first unread row; NOTICES bounds this pairwise check.
         bool counted = false;
         for (int j = 0; j < i && !counted; j++)
@@ -371,6 +378,12 @@ static unsigned notice_unread(const char *except)
         count += !counted;
     }
     return count;
+}
+// The bell of the face that shows `face`. Every agent with a Needs you row counts, read or not, on its own face too and
+// a proceeding one as well: with no bell, a row that was set aside could not be opened again (Diego, 2026-11-30).
+static unsigned needs_bell(const char *face)
+{
+    return (unsigned)ht_needs_agents(&needs) + notice_unread(face);
 }
 static bool notice_was_read(const cable_notif_t *n)
 {
@@ -431,8 +444,17 @@ static void notice_mark_read(cable_notif_t *n)
     // Read is not answered, removed or focused. Keep this exact card in place.
     change();
 }
+// Opens the oldest Needs you row. False: there is none. A view that stays (a live recording) leaves it unopened.
+static bool needs_open(void)
+{
+    if (!needs.count) return false;
+    view(NEEDS);
+    if (s.view == NEEDS) ht_needs_open(&needs, needs.row[0].id, false, ms());
+    return true;
+}
 static void notice_open(void)
 {
+    if (needs_open()) return;
     view(s.notice_count ? INBOX : HOME);
     if (s.view == INBOX) for (int i = 0; i < s.notice_count; i++)
         if (!s.notice[i].read_on_dial) { s.offset = i; break; }
@@ -719,7 +741,7 @@ static void tabs_sync(void)
 }
 static int waiting(void)
 {
-    int n = 0;
+    int n = needs.count;
     for (int i = 0; i < s.notice_count; i++)
         n += s.notice[i].question;
     return n;
@@ -731,12 +753,15 @@ static int working(void)
         n += s.agents[i].busy;
     return n;
 }
-// The open question's prompt for this agent, as its notice carries it; NULL when it has none open.
+// The open question's prompt for this agent, as its notice carries it, else its oldest Needs you row's words; NULL when
+// it has neither. A pane question has both, and the notice is what its own screens answer.
 static const char *question_prompt(const char *id)
 {
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return s.notice[i].summary[0] ? s.notice[i].summary : "Needs your answer";
+    const ht_need_t *row = ht_needs_of(&needs, id);
+    if (row) return row->text[0] ? row->text : "Needs your answer";
     return NULL;
 }
 static bool is_question(const char *id)
@@ -744,7 +769,7 @@ static bool is_question(const char *id)
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return true;
-    return false;
+    return ht_needs_of(&needs, id) != NULL;
 }
 static uint16_t color(unsigned rgb)
 {
@@ -1192,7 +1217,7 @@ static void render_home(ht_scene_t *f)
     // The face has a row for the name and one for `activity`, so the name stays still.
     const char *caption = a ? a->name : "Choose a pane";
     bool bell = !s.voice_retry_until && !carry.active && !carry.error[0] && !visit.available;
-    unsigned unread = notice_unread(a ? a->id : NULL);
+    unsigned unread = needs_bell(a ? a->id : NULL);
     bell = bell && unread > 0;
     char status[100];
     if (s.voice_retry_until) snprintf(status, sizeof status, "%s", s.hint[0] ? s.hint : "Try again");
@@ -2101,6 +2126,8 @@ bool habitat_scene_take(ht_scene_t *f)
     case INBOX:
         render_list(f);
         break;
+    case NEEDS:
+        break;
     case VOICE:
         render_voice(f);
         break;
@@ -2810,7 +2837,7 @@ static void worker(void *unused)
             cable_client_send_focus(a.id);
             break;
         case A_DESKTOP:
-            cable_client_send_open(a.id, NULL);
+            cable_client_send_open(a.id, NULL, NULL);
             break;
         case A_NOTICE_READ:
             cable_client_notification_read(a.id, a.text);
@@ -3180,10 +3207,10 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 // Reading/choosing consumed this contact; motion cannot submit an answer.
             } else if (s.view == SELECTION) {
                 // Its bounded reading cursor already consumed this vertical drag.
-            } else if (surface && dy > 0 && notice_unread(face_id())) {
+            } else if (surface && dy > 0 && needs_bell(face_id())) {
                 // Pull down from the badge: it sits at the top edge and a pull is the gesture the rest of the
                 // world already means by it.
-                view(INBOX);
+                if (!needs_open()) view(INBOX);
             } else if (surface) {
                 // A congested scroll queue cannot turn a scroll into navigation or voice.
             } else if (s.start_y >= 400 && dy < 0)
@@ -4138,6 +4165,36 @@ void ui_notif_replace(const cable_notif_t *rows, int count)
     notice_restore_selection(selected, selected_question);
     notice_sync_view();
     change();
+    display_unlock();
+}
+bool ui_needs_replace(const ht_need_t *rows, int count, int total)
+{
+    display_lock();
+    bool rings = ht_needs_replace(&needs, rows, count, total, ms());
+    for (int i = 0; i < needs.count; i++) {
+        // Drawn as a notice's words are (notice_add).
+        char text[sizeof needs.row[i].text];
+        recap_preview(text, sizeof text, needs.row[i].text);
+        COPY(needs.row[i].text, text);
+    }
+    if (s.view == NEEDS && !needs.count) view(HOME);
+    change();
+    if (rings) display_wake();
+    display_unlock();
+    return rings;
+}
+void ui_needs_forget(void)
+{
+    display_lock();
+    ht_needs_forget(&needs);
+    if (s.view == NEEDS) view(HOME);
+    change();
+    display_unlock();
+}
+void ui_clarify_result(const char *id, const char *request, bool ok, const char *message)
+{
+    display_lock();
+    if (ht_needs_result(&needs, id, request, ok, message)) change();
     display_unlock();
 }
 static void question_load(const cJSON *questions)
