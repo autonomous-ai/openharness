@@ -11862,6 +11862,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(rows()).toEqual([])
     })
 
+    // It runs on its maker's servers, with no pane here (P22). The core in a process of its own lists it beside this
+    // computer's agents, the one in this process apart, and either tells the devices of its question before they read the
+    // list.
+    it.each<[string, (cloud: RegisteredSession) => CoreApi]>([
+      ['apart', (cloud) => Object.assign(bound(), { agents: { ...bound().agents, cloud: () => [cloud] } })],
+      ['beside this computer\'s', (cloud) => fakeCore({ dataDir, agents: { advertised: vi.fn(() => [...bound().agents.advertised(), cloud]) } })],
+      ['not yet', () => fakeCore({ dataDir })],
+    ])('a cloud agent\'s question has no row, and its frame is as before: the core lists it %s', (_, core) => {
+      const cloud = { agentId: 'cloud_1', sessionId: 'cloud_1', registeredAt: 1, engine: 'fo' } as unknown as RegisteredSession
+      const { port } = withNeeds({ core: core(cloud) })
+      port.card({ type: 'commander_question', agentId: 'cloud_1', payload: { requestId: 'cloud_q_1', questions: QUESTIONS } })
+      expect(calls('question')).toEqual([['cloud_1', 'cloud_q_1', QUESTIONS]])
+      expect(rows()).toEqual([])
+      // This computer's own has one beside it.
+      port.card(question())
+      expect(rows().map(({ agentId }) => agentId)).toEqual(['h1'])
+    })
+
     // It was never rung: on such a dial it rings then (O6).
     it('a card held back by a pane question is a row, and new, as that closes', async () => {
       const { port, listener } = withNeeds()
