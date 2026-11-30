@@ -1831,6 +1831,22 @@ describe('a temporary Codex home the scan finds', () => {
     expect(said(r)).toBe(0)
   })
 
+  it('the person\'s own homes are resolved once a scan, however many it finds temporary', () => {
+    const { home, temporary } = temporaryHome()
+    const second = join(temporary.roots[0], 'second')
+    mkdirSync(second)
+    const r = rig({ temporary })
+    r.writer.started()
+    const calls = fileCalls()
+    const resolved = (): number => calls.filter(([name, path]) => name === 'realpathSync' && path === r.codexHome).length
+
+    r.writer.scanned([])
+    expect(resolved()).toBe(0)
+
+    r.writer.scanned([ownerIn(home), ownerIn(second), ownerIn(home)])
+    expect(resolved()).toBe(1)
+  })
+
   it('a home adopted since waits for the next start pass', () => {
     const { home, temporary } = temporaryHome()
     let codex: string[] = []
