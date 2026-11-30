@@ -83,6 +83,13 @@ export function chargeOf(error: Spent, ended: Spent = {}): Spent {
   }
 }
 
+/** A row charged at least the reserve: what was billed beyond what it says (an attempt still going at its case's ceiling, a
+ *  judge call that gave nothing to read) is not known. */
+export function toReserve<B extends Billed>(b: B): B {
+  const short = RUN_RESERVE_USD - guardCost(b)
+  return short > 0 ? { ...b, cut_usd: (b.cut_usd ?? 0) + short } : b
+}
+
 /** Keeps a pass under its cap: a case or probe starts only while a reserve for it and for each one in flight fits. */
 export class SpendGuard {
   readonly #cap: number
