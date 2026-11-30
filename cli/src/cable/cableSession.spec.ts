@@ -7211,6 +7211,13 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(needRows).not.toHaveBeenCalled()
     })
 
+    it('name each agent and its machine as the dial keeps them, half an emoji as ?', async () => {
+      const { host, state } = desk({ describe: () => ({ name: `\ud83d${'n'.repeat(60)}`, engine: '', machine: `m ${'m'.repeat(60)}` }) })
+      state.rows = [needRow()]
+      const { port } = await greeted(host)
+      expect(ofType(port, 'needs')[0].items).toMatchObject([{ name: `?${'n'.repeat(38)}`, machine: `m ${'m'.repeat(37)}` }])
+    })
+
     // A dial that rebooted with its port open greets as a keepalive and asks for its lists.
     it("the dial's own agents.list says every row again, with no ring and no take; one that comes later has both", async () => {
       const { host, state } = desk()

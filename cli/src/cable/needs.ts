@@ -12,6 +12,7 @@ export interface NeedRow {
   id: string
   agentId: string
   engine: string
+  /** As the dial keeps it, and so is `where`: the row's maker cuts them, its frame does not. */
   text: string
   /** The wall clock it is from, in ms. */
   at: number
@@ -153,7 +154,6 @@ export class Needs {
 // What the dial keeps of a row (firmware ht_need_t), in bytes: it drops a row whole over one field that does not fit.
 const ID_MAX = 15
 const AGENT_MAX = 47
-const NAME_MAX = 39
 const ENGINE_MAX = 11
 const WHERE_MAX = 23
 const NEEDS_ROWS = 8
@@ -187,10 +187,11 @@ export class NeedsDial {
 
   /** The whole list as this dial shows it, the eight newest and those that ring; nothing when only ages changed, unless
    *  [always]. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
-   *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. */
+   *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
+   *  names as the dial keeps them. */
   frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
     always = false): { t: 'needs'; total: number; items: object[] } | undefined {
-    const kept = rows.filter(({ id, agentId, text }) => keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && noticeSummary(text))
+    const kept = rows.filter(({ id, agentId, text }) => keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && text)
     const newest = ({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
     const held = new Set([...kept]
       .sort((a, b) => Number(this.rings(a)) - Number(this.rings(b)) || newest(a) - newest(b)).slice(-NEEDS_ROWS))
@@ -198,10 +199,9 @@ export class NeedsDial {
     const items = shown.map((row) => {
       const { name, machine } = who(row.agentId)
       return {
-        id: row.id, agentId: row.agentId, name: dialText(name, NAME_MAX), machine: dialText(machine, NAME_MAX),
-        engine: dialText(row.engine, ENGINE_MAX), text: noticeSummary(row.text),
+        id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
-        where: dialText(row.where, WHERE_MAX), ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
+        where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
       }
     })
     const total = Math.min(TOTAL_MAX, kept.length)

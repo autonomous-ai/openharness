@@ -93,9 +93,9 @@ describe("a card's row", () => {
     expect(desk([card({ kind: 'proceeding' })]).row()).toMatchObject({ takes: false, newAt: 1_000 })
   })
 
-  it('folds its line and cuts it as a drawer row', () => {
-    const { row } = desk([card({ line: `  one\n two ${'x'.repeat(300)}` })])
-    expect(row().text).toBe(`one two ${'x'.repeat(231)}`)
+  it('folds its line and cuts it as a drawer row, half an emoji as ?', () => {
+    const { row } = desk([card({ line: `  one\n \ud83d two ${'x'.repeat(300)}` })])
+    expect(row().text).toBe(`one ? two ${'x'.repeat(229)}`)
   })
 })
 
@@ -672,7 +672,7 @@ describe("a frame's bytes", () => {
     ['no id', { id: '' }], ['an id of 16 bytes', { id: 'x'.repeat(16) }], ['an id of letters past 15 bytes', { id: 'ế'.repeat(6) }],
     ['no agent', { agentId: '' }], ['an agent id of 48 bytes', { agentId: 'x'.repeat(48) }],
     ['an agent id with half an emoji', { agentId: 'a\ud83d' }], ['an agent id with a control letter', { agentId: 'a\u0007' }],
-    ['an id with a control letter', { id: 'a\n' }], ['no words', { text: ' \n ' }],
+    ['an id with a control letter', { id: 'a\n' }], ['no words', { text: '' }],
   ])('leave out a row the dial would refuse: %s', (_, over) => {
     expect(dial().frame([row(over), nth(1)])).toMatchObject({ total: 1, items: [{ id: nth(1).id }] })
   })
@@ -681,13 +681,7 @@ describe("a frame's bytes", () => {
     expect(dial().frame([row({ id: 'x'.repeat(15), agentId: 'x'.repeat(47) })])?.total).toBe(1)
   })
 
-  it('cut each field as the dial keeps it, half an emoji as ?', () => {
-    const [item] = dial().items(
-      [row({ engine: 'an-engine-too-long', text: `a\ud83d\tb ${'x'.repeat(300)}`, where: 'a place with a long name' })], 60_000,
-      () => ({ name: `\ud83d${'n'.repeat(60)}`, machine: `m\u0007${'m'.repeat(60)}` }))!
-    expect(item).toMatchObject({
-      engine: 'an-engine-t', text: `a? b ${'x'.repeat(234)}`, where: 'a place with a long nam', name: `?${'n'.repeat(38)}`,
-      machine: `m\u0007${'m'.repeat(37)}`,
-    })
+  it('cut the engine as the dial keeps it', () => {
+    expect(dial().items([row({ engine: 'an-engine-too-long' })])?.[0].engine).toBe('an-engine-t')
   })
 })
