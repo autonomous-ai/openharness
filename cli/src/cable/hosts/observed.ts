@@ -628,9 +628,12 @@ export class ObservedSource implements HostSource {
     }
   }
 
-  /** Whether words of a card, Voice's or Clarify's, are on their way to that agent. */
+  /** Whether words of a card, Voice's or Clarify's, are on their way to that agent, or next in line there: a turn can start
+   *  for them long after it rested (`/compact`, a cold wake, a long Stop hook). */
   cardWordsOut(agentId: string): boolean {
     this.dropRested(agentId)
+    const next = this.entries.get(agentId)?.dialPrompts.find(({ at }) => this.deps.now() - at < DIAL_PROMPT_TTL_MS)
+    if (next && next.what !== 'plain') return true
     const out = this.onTheirWay.get(agentId)
     return !!out && [...out.sent, ...Array.from(out.open, ({ what }) => what)].some((what) => what !== 'plain')
   }
