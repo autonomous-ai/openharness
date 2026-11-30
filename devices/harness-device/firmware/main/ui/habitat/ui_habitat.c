@@ -394,6 +394,38 @@ static unsigned notice_unread(const char *except)
     }
     return count;
 }
+/*
+ * The inbox's pages are the notices but one: a pane question is one page, its needs row's (Diego, 2026-11-30), so its
+ * question row is left out for as long as that row is there. s.offset stays a notice's place; the carousel's is the page's.
+ */
+static bool notice_paged(int row)
+{
+    return !s.notice[row].question || !ht_needs_pane(&needs, s.notice[row].agent_id);
+}
+// How many pages stand before the notice at `row`: its own page, where it has one.
+static int notice_page(int row)
+{
+    int page = 0;
+    for (int i = 0; i < row && i < s.notice_count; i++) page += notice_paged(i);
+    return page;
+}
+static int notice_pages(void)
+{
+    return notice_page(s.notice_count);
+}
+// The notice on that page; -1: there is no such page.
+static int notice_row(int page)
+{
+    for (int i = 0; i < s.notice_count; i++)
+        if (notice_paged(i) && !page--) return i;
+    return -1;
+}
+// To the page beside, round the ends.
+static void notice_turn(int by)
+{
+    int pages = notice_pages();
+    s.offset = pages ? notice_row((notice_page(s.offset) + by + pages) % pages) : 0;
+}
 // The bell of the face that shows `face`. Every agent with a Needs you row counts, read or not, on its own face too and
 // a proceeding one as well: with no bell, a row that was set aside could not be opened again (Diego, 2026-11-30).
 static unsigned needs_bell(const char *face)
@@ -773,10 +805,10 @@ static void needs_back(void)
         if (!s.tab_count || workspace_index(s.selected_tab) >= 0) tabs_open();
     } else if (from == APPS) {
         if (hold_picks_app() || apps_switch()) apps_open();
-    } else if (from != INBOX || s.notice_count) {
+    } else if (from != INBOX || notice_pages()) {
         view(from);
         s.offset = offset;
-        if (from == INBOX) ht_tab_carousel_reset(&inbox_carousel, s.notice_count, offset);
+        if (from == INBOX) ht_tab_carousel_reset(&inbox_carousel, notice_pages(), notice_page(offset));
     }
     ht_gesture_guard(&gesture, ms());
 }
@@ -848,12 +880,13 @@ static void needs_follow(void)
 // To the page beside; past the last row's is the news.
 static void needs_step(int by, uint32_t now)
 {
-    if (needs.index + by < needs.count || !s.notice_count) {
+    if (needs.index + by < needs.count || !notice_pages()) {
         ht_tab_carousel_go(&needs_carousel, needs.index + by, now);
         return;
     }
     view(INBOX);
-    ht_tab_carousel_reset(&inbox_carousel, s.notice_count, 0);
+    s.offset = notice_row(0);
+    ht_tab_carousel_reset(&inbox_carousel, notice_pages(), 0);
     s.needs_news = true;
 }
 // A pick goes to the daemon, which answers with `apps` and that app's ring; the face lands on its first agent. The app
@@ -1286,7 +1319,8 @@ static void surface_tick(uint32_t now)
         ht_tab_carousel_tick(&pane_carousel, now)) change();
     if (s.view == INBOX && !display_is_asleep() &&
         ht_tab_carousel_tick(&inbox_carousel, now)) {
-        s.offset = ht_tab_carousel_index(&inbox_carousel);   // the page it settles on, rendered or not
+        int page = ht_tab_carousel_index(&inbox_carousel), row = notice_row(page);
+        s.offset = row < 0 ? page : row;   // the page it settles on, rendered or not; past the last, the render's to bound
         change();
     }
     if (s.view == NEEDS && !display_is_asleep() && ht_tab_carousel_tick(&needs_carousel, now)) {
@@ -2063,7 +2097,7 @@ static void inbox_block(ht_scene_t *f, int cx, uint8_t alpha, const inbox_block_
 static void inbox_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
 {
     inbox_block_t b = {.body = &ht_lv_inter_30.base, .lines = 4};
-    if (i >= 0 && i < s.notice_count) {
+    if ((i = notice_row(i)) >= 0) {
         const cable_notif_t *n = &s.notice[i];
         int a = find(n->agent_id);
         b.machine = n->machine;
@@ -2117,7 +2151,7 @@ static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int h, actio
         if (!more && side < 0 && action == A_NOTICE && needs.count) {
             to = (hit_t){.action = A_NEED, .value = needs.count - 1};
             more = true;
-        } else if (!more && side > 0 && action == A_NEED && s.notice_count) {
+        } else if (!more && side > 0 && action == A_NEED && notice_pages()) {
             to = (hit_t){.action = A_NOTICE};
             more = true;
         }
@@ -2134,24 +2168,23 @@ static void render_focus_inbox(ht_scene_t *f)
 {
     const ht_font_t *small = &ht_lv_inter_20.base, *mid = &ht_lv_inter_25.base;
     inbox_close(f, A_HOME);
-    if (!s.notice_count) {
+    int pages = notice_pages(), at = notice_page(s.offset);
+    if (!pages) {
         const char *empty = "No notification";
         int w = ht_measure(mid, empty);
         ht_text(f, (HT_WIDTH - w) / 2, css_line(mid, 25, 216, 35), w, mid, color(0xada6ad), BG, empty);
         s.notice_frame = 0;
         return;
     }
-    if (s.offset >= s.notice_count) s.offset = s.notice_count - 1;
-    if (s.offset < 0) s.offset = 0;
-    int current = inbox_pages(f, &inbox_carousel, s.notice_count, s.offset, inbox_page);
-    s.offset = current;
+    int current = inbox_pages(f, &inbox_carousel, pages, at < pages ? at : pages - 1, inbox_page);
+    s.offset = notice_row(current);
     inbox_arrows(f, &inbox_carousel, 270, A_NOTICE);
     char count[16];
-    snprintf(count, sizeof count, "%d/%d", current + 1, s.notice_count);
+    snprintf(count, sizeof count, "%d/%d", current + 1, pages);
     int w = ht_measure(small, count);
     ht_text(f, (HT_WIDTH - w) / 2, css_line(small, 20, 400, 28), w, small, color(0x8a8a99), BG, count);
     // The page on the glass is the one being read (owner, 2026-10-06: one notice at a time, so viewing it reads it).
-    const cable_notif_t *top = &s.notice[current];
+    const cable_notif_t *top = &s.notice[s.offset];
     s.notice_frame = top->read_on_dial ? 0 : top->display_revision;
 }
 /*
@@ -2616,8 +2649,8 @@ static action_t make_action(hit_t h)
         copy(a.text,sizeof carry.id,carry.id); a.revision=carry.serial;
     } else if (h.action == A_AGENT && h.value < s.count)
         COPY(a.id, s.agents[h.value].id);
-    else if (h.action == A_NOTICE && h.value < s.notice_count)
-        COPY(a.id, s.notice[h.value].agent_id);
+    else if (h.action == A_NOTICE && notice_row(h.value) >= 0)
+        COPY(a.id, s.notice[notice_row(h.value)].agent_id);
     else if (h.action == A_NEED && h.value < needs.count)
         COPY(a.text, needs.row[h.value].id);
     else if (h.action == A_NEED_SEND && ht_needs_page(&needs))
@@ -3173,7 +3206,7 @@ static void dispatch(action_t a)
         break;
     case A_DOWN:
         if (s.view == INBOX)
-            s.offset = s.notice_count ? (s.offset + 1) % s.notice_count : 0;
+            notice_turn(1);
         else s.offset += s.view == READER ? 5 : 3;
         change();
         break;
@@ -3529,8 +3562,8 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             bool back = gesture.axis == 2 ? dx > 60 && inbox_carousel.origin < HT_TAB_PITCH / 2 :
                 notice_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_NEED;
             if (back && needs.count) needs_enter(needs.row[needs.count - 1].id, false, ms());
-            else if (notice_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_NOTICE && index >= 0 &&
-                index < s.notice_count && !strcmp(pressed_action.id, s.notice[index].agent_id)) {
+            else if (notice_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_NOTICE &&
+                notice_row(index) >= 0 && !strcmp(pressed_action.id, s.notice[notice_row(index)].agent_id)) {
                 if (index != ht_tab_carousel_index(&inbox_carousel)) ht_tab_carousel_go(&inbox_carousel, index, now);
                 else dispatch(pressed_action);   // an arrow's side pages; the page opens
             }
@@ -3660,7 +3693,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 int next = s.offset + (dy < 0 ? 5 : -5);
                 s.offset = next < 0 ? 0 : next;
             } else if (s.view == INBOX && s.notice_count)
-                s.offset = (s.offset + (dy < 0 ? 1 : s.notice_count - 1)) % s.notice_count;
+                notice_turn(dy < 0 ? 1 : -1);
             else {
                 int count = s.view == AGENTS     ? s.count
                             : s.view == TABS     ? s.tab_count
@@ -3685,10 +3718,10 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 if (dx>0 && !s.q.pending) view(s.view==ANSWER_REVIEW ? CHOICE : s.view==CHOICE ? QUESTION : HOME);
             } else if (s.view == NEEDS)
                 needs_step(dx < 0 ? 1 : -1, now);
-            else if (s.view == INBOX && needs.count && dx > 0 && !s.offset)
+            else if (s.view == INBOX && needs.count && dx > 0 && !notice_page(s.offset))
                 needs_enter(needs.row[needs.count - 1].id, false, ms());
             else if (s.view == INBOX && s.notice_count)
-                s.offset = (s.offset + (dx < 0 ? 1 : s.notice_count - 1)) % s.notice_count;
+                notice_turn(dx < 0 ? 1 : -1);
             else if (surface && s.count && s.connected && !s.loading) {
                 int i = s.active < 0 ? 0 : (s.active + (dx < 0 ? 1 : s.count - 1)) % s.count;
                 action_t a = {.kind = A_AGENT};
@@ -4417,7 +4450,7 @@ static void notice_sync_view(void)
     // Reconcile after the complete mutation, never during remove-then-add.
     // Cancel a finger already down so the new home cannot receive its release.
     input_cancel();
-    if (!s.notice_count) view(HOME);
+    if (!notice_pages()) view(HOME);
     else if (s.offset >= s.notice_count) s.offset = s.notice_count - 1;
 }
 // The card being read is named by its agent and its kind: an agent's question and its news are two rows. Returns
@@ -4630,6 +4663,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     char shown[sizeof needs.row[0].id] = "";
     int at = needs.index;
     if (page) COPY(shown, page->id);
+    int news = notice_pages();
     // Under a message a page closes with its row: the one that takes its place was on nobody's glass.
     bool goes = s.view == MESSAGE && page && page->state == HT_NEED_OPENED;
     for (int i = 0; i < count; i++) goes = goes && strcmp(rows[i].id, shown);
@@ -4660,6 +4694,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         if (needs_carousel.target > last) needs_carousel.target = last;
         if (needs_carousel.target < 0) needs_carousel.target = 0;
     }
+    if (notice_pages() != news) notice_sync_view();
     change();
     if (rings) display_wake();
     display_unlock();
@@ -4668,8 +4703,10 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
 void ui_needs_forget(void)
 {
     display_lock();
+    int news = notice_pages();
     ht_needs_forget(&needs);
     if (s.view == NEEDS) needs_back();
+    if (notice_pages() != news) notice_sync_view();
     change();
     display_unlock();
 }

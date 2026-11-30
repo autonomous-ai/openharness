@@ -148,6 +148,12 @@ const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
     }
     return first;
 }
+bool ht_needs_pane(const ht_needs_t *n, const char *agent)
+{
+    for (int i = 0; i < n->count; i++)
+        if (n->row[i].kind == HT_NEED_PANE && !strcmp(n->row[i].agent, agent)) return true;
+    return false;
+}
 int ht_needs_agents(const ht_needs_t *n)
 {
     int agents = 0;
