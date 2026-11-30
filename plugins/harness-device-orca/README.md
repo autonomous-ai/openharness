@@ -18,7 +18,7 @@ A status bar item shows `Dial`, or the agent's name, while a dial is attached, a
 item change as the dial moves, with no refresh.
 
 While Orca is in front, a swipe on the dial stays among the agents of the worktree on screen, unless you picked Orca on
-the dial: then it goes through every Orca agent until another app comes forward.
+a Harness Pro: then a swipe there goes through every Orca agent until another app comes forward.
 
 ## What it never does
 

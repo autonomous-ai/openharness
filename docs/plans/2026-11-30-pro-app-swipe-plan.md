@@ -108,7 +108,8 @@ and last **4** (after 1, 3 and 8; it shares `cableSession.spec.ts` with 3).
 
 ### Task 2: a pick of Orca lists every Orca agent (§5)
 
-Commits of its own. After task 1: they share `cableHost.ts` and its spec.
+Commits of its own. After task 1: they share `cableHost.ts` and its spec. Narrowed after it to a pick on a Pro, for that Pro's
+lists alone (spec §5; PM, 2026-11-30): where this task says the dial, read the Pro.
 
 **Files:**
 - Modify: `cli/src/cable/cableHost.ts` (the `AppFilter` deps 306-321, `pickApp` 816-828, `appRing` 1083-1089, `RingScope`'s

@@ -83,21 +83,29 @@ and on Linux one whose host was the unknown terminal. `hostOf`, voice refusals a
 
 `syncAgentsNow` splits only for a dial that does not say `members-v1`. The Pro gets the ring whole.
 
-### 5. A pick of Orca lists what its card counts (E)
+### 5. A pick of Orca on a Pro lists what its card counts (E)
 
-Decided by Diego on 2026-11-30 (option A). For Orca picked on the device it replaces his rule of 2026-11-18
-([design](2026-11-18-dial-orca-tab-scope-design.md)), which stays for Orca brought forward by the person's hand. It is a
-task and commits of its own. A dial eval scenario that scores lower because of it is reported to the PM with the score
-before and after: neither the scenario nor the baseline is changed for it here.
+Decided by Diego on 2026-11-30 (option A, for Orca picked on the Pro). So the rule is the Pro's alone, for a dial that says
+`swarms: members-v1`: for Orca picked there it replaces his rule of 2026-11-18
+([design](2026-11-18-dial-orca-tab-scope-design.md)). That rule stays for Orca brought forward by the person's hand, and in
+full for a round dial, whichever dial picked (PM, 2026-11-30). It is a task and commits of its own. No dial eval scenario,
+grader or baseline is changed for it: O19 picks Orca on a round dial and stays green.
 
-A pick on the device (`pickApp(app, 'pick')` answered `switched` or `same`, or the hold off the window's tab) lists that
-app's whole ring: its scope does not apply until another app settles in front or the page turns to another app. After
-that, Orca in front by the person's hand narrows the ring to the worktree on screen, as today.
+A pick on a Pro (`pickApp(app, 'pick', true)` answered `switched` or `same`, or the hold off the window's tab) lists that
+app's whole ring there: its scope does not apply to that Pro's lists until another app is picked or settles in front, or
+the page turns to another app. After that, Orca in front by the person's hand narrows the ring to the worktree on screen,
+as today.
 
-- The state is one field in `cableHost` (the picked app), in memory. `appRing` reads it, `settled(app)` of another app
-  and a switch to another page clear it. Orca coming forward for the pick is not "another app", so it does not clear it.
+- The state is one field in `cableHost` (the app a Pro picked), in memory. `settled(app)` of another app, a switch to
+  another page and a pick of another app on any dial clear it. Orca coming forward for the pick is not "another app", so it
+  does not clear it. A round dial's pick of Orca never sets it, and on Orca's page leaves the Pro's as it is.
+- `appRing` asks it only for a read that says `whole`. A Pro's session says so from its first pick not ignored until it
+  unplugs (one flag, reset with its capabilities), for its lists alone. Every other read (a round dial's, the devices' own)
+  is scoped as before.
+- Two dials on one computer: on Orca's page the Pro has the whole ring and the round dial the worktree's. A Pro unplugged
+  and back has the worktree's until it picks again.
 - A pick answered `same` (Orca's page already shown, narrowed): the next tick's list is the whole ring.
-- A worktree switch in Orca while the pick holds leaves the ring whole. Swiping it opens the agents, so Orca's window
+- A worktree switch in Orca while the pick holds leaves the Pro's ring whole. Swiping it opens the agents, so Orca's window
   moves between worktrees, which is what the person asked for by picking Orca with 4 sessions.
 
 ### 6. The Pro drops a list it did not hear whole (B, firmware)
@@ -158,8 +166,9 @@ agent (10:13:25.6) turns no page, and the swipe back onto the other one (10:13:2
 
 ## Design checklist
 
-Nothing is stored or synced. New state: one app id in memory per cable host (§5), one flag per Pro session (§6), and for at most 2 s after a bring the distinct
-app ids brought (§7; the opener's closed list bounds them). Bounds:
+Nothing is stored or synced. New state: one app id in memory per cable host and one flag per Pro session (§5), one flag on
+the Pro (§6), and for at most 2 s after a bring the distinct app ids brought (§7; the opener's closed list bounds them).
+Bounds:
 resyncs stay one per 2 s. No new field on the wire, so no compatibility step. No new log line carries an id or a name:
 the Pro's own line for a torn list is `agents: torn` with the count.
 
@@ -167,11 +176,14 @@ the Pro's own line for a torn list is `agents: torn` with the count.
 
 - `cableHost.spec.ts`: `appOf` with tmux's, herdr's and iTerm2's page shown, for nested, plain and detached agents; a
   ring's rows all say the page shown (Zellij in iTerm2, tmux in iTerm2 on both pages, unknown terminal); the single ring
-  keeps each host; a pick of Orca lists the whole ring through Orca's settle, after a `same`, through a worktree change,
-  and narrows again after another app settled and Orca came back by hand.
+  keeps each host; a Pro's pick of Orca lists it the whole ring through Orca's settle, after a `same`, through a worktree change,
+  and narrows again after another app settled and Orca came back by hand; a round dial's pick of Orca, switched or same,
+  narrows as before, and every read not a Pro's is scoped.
 - `cableSession.spec.ts`, as a Pro: Diego's case, herdr's page of five (three in Herdr, two in iTerm2) walked by
   `agent.open`: one `apps`/`agents` list at the pick and none after; the record after a failed and a superseded open; no
-  split for `members-v1`, and the round dial's split unchanged.
+  split for `members-v1`, and the round dial's split unchanged. A Pro and a round dial on one real host (§5): Orca picked on
+  either first, then on the other, through a worktree change; another app picked on the round dial; the Pro unplugged and
+  back; a notice's open on either.
 - An integration test over the real `DaemonCableHost`, `AppFilter` and session (fakes for the world only): the sequence
   of 10:13, pick then swipes, with the front reports, keeps `shown: 'tmux'`.
 - The clientless cases above, red first where today's code fails: the swipe back from a detached agent onto one with a
