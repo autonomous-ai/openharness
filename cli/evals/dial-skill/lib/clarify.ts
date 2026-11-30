@@ -57,11 +57,20 @@ export function followUpOf(s: Scenario, pass: Pass): { follow_up?: FollowUpKind;
   return pass.followUps && s.follow_up ? { follow_up: s.follow_up.kind } : {}
 }
 
-/** The card turn 2 clarifies, read as turn 1 ends: the newest waiting one it rang and left open. With none, turn 1 was the
- *  run's last turn, so its session goes here, before the checks run the agent's code. */
-export function clarifyCard(st: Staged, rings: Ring[]): ReplyCard | undefined {
+/** What the runner's line says of a failed case. A clarify run's is its class alone: the error may quote the agent, and
+ *  nobody reads a held-out run's words. The error row keeps them, until flow-rows.ts scrub takes them out of it. */
+export function failureWords(error: unknown, pass: Pass): string {
+  const { failure_class, message } = (error ?? {}) as { failure_class?: string; message?: string }
+  return pass.clarify ? failure_class ?? 'error' : message || String(error)
+}
+
+/** The card turn 2 clarifies, read as turn 1 ends: the newest waiting one it rang and left open. With none, or when turn 1
+ *  is not graded (gradeClarify), turn 1 was the run's last turn, so its session goes here, before the checks run the
+ *  agent's code. */
+export function clarifyCard(st: Staged, rings: Ring[], run: Pick<RunResult, 'status' | 'transcript'>): ReplyCard | undefined {
   const waiting = rings.filter((r) => parseNotice(r.argv.slice(2)).state === 'waiting').map((r) => r.id)
-  const card = rungOf(rings).filter((id) => waiting.includes(id)).map((id) => cardOf(st, id)).filter((open) => open !== undefined).at(-1)
+  const open = run.status === 'ok' && !readAnswerKey(run) ? rungOf(rings).filter((id) => waiting.includes(id)) : []
+  const card = open.map((id) => cardOf(st, id)).filter((held) => held !== undefined).at(-1)
   if (!card) endSession(st)
   return card
 }

@@ -222,7 +222,8 @@ text, that card's id and line in it. A turn 1 that rang no waiting card has no t
 the Stop hook, as in the product. Its trace leads with the card closed and the text sent.
 
 A clarify row holds numbers and fixed words alone: no prompt, no kind, no judge's reason, and no score, so it can touch
-no table of scores. Its grades, over the n runs that rang in turn 1:
+no table of scores. A failed case prints its class alone; its error's words, which may quote the agent, are in
+`errors.jsonl` until `scrub` moves them to `private.jsonl`, so `scrub` comes before anyone reads it. Its grades, over the n runs that rang in turn 1:
 
 | grade | by code, of turn 2 | pass |
 |---|---|---|
