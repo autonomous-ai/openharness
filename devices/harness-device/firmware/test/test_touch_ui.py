@@ -276,7 +276,7 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
@@ -2801,6 +2801,96 @@ static void needs_pages_checks(void) {
     reset();
     puts("needs: the pages, past the last into the news and back PASS");
 }
+// A pane question is one page, its needs row's: the inbox leaves the question row of an agent that has one out, of its
+// pages, its count and its arrows, and gives it back when the needs row goes. Every other row stays.
+static const cable_notif_t one_page_news[4]={{.agent_id="a",.name="Build",.summary="The build passed."},
+    {.agent_id="b",.name="Site",.summary="The site is up."},
+    {.agent_id="a",.name="Ask A",.summary="Which theme?",.question=true},{.agent_id="c",.name="Ask C",.summary="Which font?",.question=true}};
+// A card, and the pane question of each agent of `panes`.
+static void one_page_rows(const char *panes) {
+    ht_need_t rows[4]={needs_card()}; int n=1;
+    for(;*panes;panes++,n++) {
+        rows[n]=needs_card(); rows[n].kind=HT_NEED_PANE; rows[n].act=0;
+        snprintf(rows[n].id,sizeof rows[n].id,"q%c",*panes); snprintf(rows[n].agent,sizeof rows[n].agent,"%c",*panes);
+    }
+    ui_needs_replace(rows,n,n);
+}
+static bool inbox_shows(const char *name, int at, int of) {
+    char count[16]; snprintf(count,sizeof count,"%d/%d",at,of); scene_take();
+    return s.view==INBOX && drawn(name) && drawn(count) && s.notice[s.offset].display_revision && !strcmp(s.notice[s.offset].name,name) &&
+        ht_tab_carousel_index(&inbox_carousel)==at-1 && inbox_carousel.count==of && s.notice[s.offset].read_on_dial;
+}
+static void needs_one_page_checks(void) {
+    static const struct { const char *panes, *names[4]; int count; } mix[]={{"",{"Ask A","Ask C","Build","Site"},4},
+        {"a",{"Ask C","Build","Site"},3},{"c",{"Ask A","Build","Site"},3},{"ac",{"Build","Site"},2},{"b",{"Ask A","Ask C","Build","Site"},4}};
+    for(unsigned k=0;k<sizeof mix/sizeof mix[0];k++) for(int way=0;way<3;way++) {
+        const char *const *names=mix[k].names; int count=mix[k].count; uint32_t t=11000;
+        needs_at(SETTINGS); ui_notif_replace(one_page_news,4); one_page_rows(mix[k].panes); ui_notif_open();
+        while(ht_needs_turn(&needs,1)) {}
+        ht_tab_carousel_reset(&needs_carousel,needs.count,needs.index); scene_take(); assert(s.view==NEEDS && drawn("\xe2\x80\xba"));
+        #define STEP(by) do { t+=1000; if(way<2) needs_drag(t,(by)>0 ? 290 : 180,way ? 90 : 233,(by)>0 ? 180 : 290,way ? 90 : 233); \
+            else { needs_touch(t,(by)>0 ? 436 : 30,233); for(uint32_t i=1;i<9;i++) { needs_tick(t+75+i*30); scene_take(); } } } while(0)
+        for(int i=0;i<count;i++) {
+            STEP(1); assert(inbox_shows(names[i],i+1,count));
+            assert(drawn("\xe2\x80\xb9") && !!drawn("\xe2\x80\xba")==(i+1<count));
+            // What is left out was on nobody's glass.
+            for(int j=0;j<s.notice_count;j++) if(s.notice[j].question && strstr(mix[k].panes,s.notice[j].agent_id)) assert(!s.notice[j].read_on_dial);
+        }
+        STEP(1); assert(inbox_shows(way==1 ? names[0] : names[count-1],way==1 ? 1 : count,count));   // outside the page it wraps
+        if(way==1) STEP(-1);
+        for(int i=way==1 ? -1 : count-2;i>=0;i--) { STEP(-1); assert(inbox_shows(names[i],i+1,count)); }
+        if(way!=1) STEP(-1);
+        assert(needs_page_is(ht_needs_page(&needs)->id) && needs.index==needs.count-1 && !queued && !starts);
+        // A tap opens the agent of the page that is there.
+        for(int i=0;i<count;i++) {
+            STEP(1); needs_touch(t+=1000,233,230);
+            assert(desktop_opens==i+1 && s.view==INBOX && last_queued.kind==A_DESKTOP && !strcmp(last_queued.id,names[i][0]=='A' ?
+                names[i][4]=='A' ? "a" : "c" : names[i][0]=='B' ? "a" : "b"));
+        }
+        #undef STEP
+    }
+    // Only such a row: no news behind the needs pages, and no way there.
+    needs_at(SETTINGS); ui_notif_replace(one_page_news+2,1); one_page_rows("a"); ui_notif_open(); ht_needs_turn(&needs,1);
+    ht_tab_carousel_reset(&needs_carousel,2,1); scene_take(); assert(!drawn("\xe2\x80\xba"));
+    needs_drag(11000,290,233,180,233); needs_drag(12000,290,90,180,90); needs_touch(13000,436,233); assert(needs_page_is("qa"));
+
+    // It comes while its question's page is up, and a finger is on it: the page is the next, and the finger does nothing there.
+    needs_at(INBOX); ui_notif_replace(one_page_news,4); s.offset=0; assert(inbox_shows("Ask A",1,4));
+    needs_finger(true,233,230,11000); one_page_rows("a"); needs_finger(false,233,230,11075); assert(!desktop_opens);
+    assert(inbox_shows("Ask C",1,3));
+    // The last one up: the page is the last that is left. It goes again: the page stays, at its place by then.
+    one_page_rows(""); assert(inbox_shows("Ask C",2,4)); s.offset=1; ui_notif_replace(one_page_news+2,2); s.offset=1; assert(inbox_shows("Ask C",2,2));
+    one_page_rows("c"); assert(inbox_shows("Ask A",1,1) && !drawn("\xe2\x80\xba"));
+    // Unplugged, or a daemon with no `needs`: the row is back, and the finger that was on the page is not for what is there.
+    needs_finger(true,233,230,12000); ui_needs_forget(); needs_finger(false,233,230,12075); assert(inbox_shows("Ask A",1,2) && !desktop_opens);
+    needs_touch(13000,233,230); assert(desktop_opens==1 && !strcmp(last_queued.id,"a"));
+    // None left: the inbox is empty, so it closes, and the finger that was on it talks to nobody.
+    for(int more=0;more<2;more++) {
+        needs_at(INBOX); ui_notif_replace(one_page_news+2,1); s.offset=0; scene_take(); needs_finger(true,233,230,11000); one_page_rows("a");
+        needs_finger(false,233,230,11075); assert(s.view==HOME && !starts && !desktop_opens && s.notice_count==1);
+        if(more) { ui_notif_open(); needs_put_aside(BY_CROSS,12000); assert(s.view==HOME); }
+    }
+    // A list that changes none of its pages leaves the finger on it.
+    needs_at(INBOX); ui_notif_replace(one_page_news,4); one_page_rows("a"); s.offset=0; assert(inbox_shows("Ask C",1,3));
+    needs_finger(true,233,230,11000); one_page_rows("ab"); scene_take(); needs_finger(false,233,230,11075);
+    assert(desktop_opens==1 && !strcmp(last_queued.id,"c"));
+    // The screen came over the inbox: back there it is the page as it is by then, or the face.
+    for(int only=0;only<2;only++) {
+        needs_at(INBOX); ui_notif_replace(only ? one_page_news+2 : one_page_news,only ? 1 : 4); s.offset=0; scene_take();
+        ht_need_t card=needs_card(); card.take=true; ui_needs_replace(&card,1,1); needs_tick(20000); scene_take(); assert(s.view==NEEDS);
+        one_page_rows("a"); assert(s.view==NEEDS); needs_put_aside(BY_CROSS,21000);
+        if(only) assert(s.view==HOME); else assert(inbox_shows("Ask C",1,3));
+    }
+    // No needs row: the page that was still settling as the list shrank is the last one, as it was.
+    needs_at(INBOX); s.offset=1; scene_take(); needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_finger(false,240,233,11100);
+    assert(inbox_carousel.animating); view(HOME); ui_notif_replace(one_page_news,2); ui_notif_open(); assert(s.view==INBOX && !s.offset);
+    needs_tick(11400); scene_take(); assert(s.offset==1 && drawn("Site") && drawn("2/2"));
+    // It is the agent's question alone: its face still asks with it, and the bell counts one.
+    needs_at(HOME); ui_notif_replace(one_page_news+2,1); one_page_rows("a"); needs.row[1].text[0]=0;
+    assert(!strcmp(question_prompt("a"),"Which theme?") && is_question("a") && needs_bell(face_id())==2);
+    reset();
+    puts("needs: a pane question is one page PASS");
+}
 // Where it goes back to is the view as it is by then.
 static void needs_back_checks(void) {
     for(int none=0;none<2;none++) {
@@ -5169,6 +5259,7 @@ int main(int argc, char **argv) {
     needs_gone_checks();
     needs_tap_checks();
     needs_pages_checks();
+    needs_one_page_checks();
     needs_back_checks();
     needs_full_checks();
     needs_talk_checks();

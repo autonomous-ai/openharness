@@ -61,6 +61,8 @@ static void tabs_open(void){assert(false);}
 static void apps_open(void){assert(false);}
 static bool hold_picks_app(void){return false;}
 static bool apps_switch(void){return false;}
+static int notice_pages(void){return 0;}
+static int notice_page(int row){return row;}
 '''
 code += defines('UI_FONT', source=source)
 code += defines('FACE_CX', source=source)
