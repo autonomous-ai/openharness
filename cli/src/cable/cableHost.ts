@@ -34,6 +34,7 @@ import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
+import type { NeedRow } from './needs.js'
 import type { PetStore } from './pets/store.js'
 import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE, type MachineFleet } from './machineFleet.js'
 import type { ReviewedAnswer, AnswerReceipt } from './questionInbox.js'
@@ -129,17 +130,21 @@ export interface CableHostWiring {
    */
   opened?: (machineId: string, agentId: string, reason?: OpenReason) => void
   /** A person's tap opens an agent (an open with no reason), told as it is taken, before the open and whatever becomes
-   *  of it: the dial's usage counts. Never a question screen that came up by itself. */
-  tapped?: (agentId: string) => void
+   *  of it: the dial's usage counts. `rowId` is the Needs you row tapped, on a dial that says `needs`. Never a question
+   *  screen that came up by itself. */
+  tapped?: (agentId: string, rowId?: string) => void
   /** Who sent a notice, for an agent no list holds: `describe` asks it last, after the outside agents and the fleet. */
   noticeFrom?: (agentId: string) => { name: string; engine: string; machine: string } | undefined
   /** A person's tap on an agent no list holds, which nothing here opens: the notice desk ends its card when its notice
    *  found no list for it either (a router that has read none knows no machine of a listed agent), as the dial has no
-   *  face of that agent to ask on. Never a question screen that came up by itself. */
-  tappedUnlisted?: (agentId: string) => void
+   *  face of that agent to ask on. `rowId` as in `tapped`. Never a question screen that came up by itself. */
+  tappedUnlisted?: (agentId: string, rowId?: string) => void
   /** The questions only the devices ask (an agent's notice, a prompt it waits on), as drawer rows: the dial keeps a
-   *  question as a row of the drawer that what is unread replaces whole. */
+   *  question as a row of the drawer that what is unread replaces whole. Nothing else is among them: a dial that says
+   *  `needs` is given none, as it shows each in a row of its own. */
   noticeRows?: () => UnreadNotification[]
+  /** The Needs you rows of the dials that say `needs`, oldest first. */
+  needRows?: () => NeedRow[]
   /** Whether a window's finished-turn row of that agent stays in the drawer: Needs you keeps a failed turn's alone.
    *  Absent, every row stays. */
   newsKept?: (agentId: string) => boolean
@@ -814,6 +819,14 @@ export class DaemonCableHost implements CableHost {
     return on?.source.voiceRefusal?.(on.agent)
   }
 
+  /** Whether a card's words would reach that agent. Asked of its own entry, as `sendTurn` sends, on the dial's ring or
+   *  not: with a window open on its tab an outside agent is on none, and its card still has Voice. No Harness agent's do:
+   *  nothing says whether its words reached its pane (P6). */
+  takesVoice(agentId: string): boolean {
+    const on = this.outsideEntry(agentId)
+    return on !== undefined && on.source.capabilities(on.agent).voice && !on.source.voiceRefusal?.(on.agent)
+  }
+
   hostOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
     return this.onMachine(agentId, opts)?.agent.host
   }
@@ -964,12 +977,17 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** What is unread, the devices' own questions first: a drawer carries one row an agent, the first the dial is sent. A
-   *  window's question always stays; its finished turn only as `newsKept` says. */
-  listUnread(): UnreadNotification[] {
-    const asked = this.wiring.noticeRows?.() ?? []
+   *  window's question always stays; its finished turn only as `newsKept` says. With `needs`, a dial that says it: none of
+   *  the devices' own, left out before one displaces its agent's news, which that dial keeps (Diego, 2026-11-30). */
+  listUnread(opts: { needs?: boolean } = {}): UnreadNotification[] {
+    const asked = opts.needs ? [] : this.wiring.noticeRows?.() ?? []
     const agents = new Set(asked.map((row) => row.agentId))
     const kept = this.wiring.newsKept
     return [...asked, ...this.unread.filter((row) => !agents.has(row.agentId) && (row.question || !kept || kept(row.agentId)))]
+  }
+
+  needRows(): NeedRow[] {
+    return this.wiring.needRows?.() ?? []
   }
 
   readNotification(agentId: string, readToken: string): void {
@@ -1203,7 +1221,7 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.machineOf(agentId))
   }
 
-  openAgent(agentId: string, reason?: OpenReason): void | Promise<void | 'superseded' | { ok: false; error: string }> {
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string): void | Promise<void | 'superseded' | { ok: false; error: string }> {
     // The last tap wins, whatever agent it is on: a tap still waiting for Desktop's window, or a rest's or a pick's open
     // still reading its client (brings), would open its agent over the app this one brings forward. A question screen
     // that came up by itself is no tap.
@@ -1211,7 +1229,7 @@ export class DaemonCableHost implements CableHost {
       this.taps++
       this.brings++
       this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
-      this.wiring.tapped?.(agentId)
+      this.wiring.tapped?.(agentId, rowId)
     }
     const outside = this.outsideEntry(agentId)
     if (outside) {
@@ -1234,7 +1252,7 @@ export class DaemonCableHost implements CableHost {
       // remote move used to land on a local agent.
       this.wiring.log(`cable: ignored open for unknown agent ${agentId}`)
       if (!reason) {
-        this.wiring.tappedUnlisted?.(agentId)
+        this.wiring.tappedUnlisted?.(agentId, rowId)
         this.openEnded(agentId, { outcome: 'failed', code: 'unknown_agent' })
       }
       return
