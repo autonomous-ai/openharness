@@ -12,8 +12,11 @@ import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
+import { notOver, type EngineAnswer, type EngineRun } from '../lib/engineCommand.js'
+import { listed as asListed } from '../lib/engineLines.js'
+import type { RunningCommand } from '../lib/engineRuns.js'
 import { windowsProgram } from '../lib/windows/program.js'
-import { DIAL_PLUGIN_ID } from './dialSkill.js'
+import { DIAL_PLUGIN_ID, readClaudePlugin } from './dialSkill.js'
 import { ensurePluginFolder } from './pluginFolder.js'
 import { runToEnd } from './runToEnd.js'
 
@@ -22,11 +25,9 @@ declare const __CLAUDE_PLUGIN__: string | undefined
 export const MARKETPLACE = 'openharness'
 export const MIN_CLAUDE = '2.1.287'
 
-/** A call's exit code (null: it did not exit, as at a kill) and what it wrote. [refused]: on Windows a batch file
- *  Harness does not run (claudeRunner), so nothing ran. [timedOut]: it ran out its time and was ended or, [stillRunning],
- *  goes on by itself (runToEnd). */
-export interface ClaudeAnswer { code: number | null; stdout: string; stderr: string; refused?: true; timedOut?: true; stillRunning?: true }
-export type ClaudeRun = (args: string[], timeoutMs: number) => Promise<ClaudeAnswer>
+/** [timedOut] alone: it ran out its time and was ended or, [stillRunning], goes on by itself (runToEnd). */
+export type ClaudeAnswer = EngineAnswer & { stillRunning?: true }
+export type ClaudeRun = ((...call: Parameters<EngineRun>) => Promise<ClaudeAnswer>) & Pick<EngineRun, 'hold'>
 
 export interface ClaudeDeps {
   run: ClaudeRun | null
@@ -52,6 +53,8 @@ export interface ClaudeStatus {
   installed: boolean
   enabled: boolean
   claudeVersion: string | null
+  /** Claude Code's commands that run; left out when there are none. */
+  running?: ReturnType<typeof asListed>[]
 }
 
 /** Whose `openharness` marketplace a home has: Harness's folder, the person's own, or none. */
@@ -59,8 +62,10 @@ export type MarketplaceOwner = 'harness' | 'own' | 'none'
 
 /** Which call failed: a fixed word the devices count, where Claude Code's own line could name a path. */
 export type ClaudeStep = 'unsupported' | 'launcher' | 'list' | 'folder' | 'marketplace' | 'install' | 'enable' | 'disable' | 'uninstall' | 'update'
-/** [reason]: why, in a fixed word (failureReason), or the folder write's error code; none for a failure that made no call. */
-export type ClaudeResult = { ok: true } | { ok: false; error: string; step: ClaudeStep; reason?: string }
+/** [reason]: why, in a fixed word (failureReason), or the folder write's error code; none for a failure that made no call.
+ *  [whole]: a command is not over or could not be recorded (notOver), and [error] is the whole line to say of it.
+ *  [left]: it is this call's own, which was left. */
+export type ClaudeResult = { ok: true } | { ok: false; error: string; step: ClaudeStep; reason?: string; whole?: true; left?: true }
 export type ClaudeFailure = Extract<ClaudeResult, { ok: false }>
 /** What the devices' setup did: installed or updated the plugin; found it current, on as it should be; or found it absent,
  *  not on as the person left it, and ran nothing for it. */
@@ -201,6 +206,13 @@ function atLeast(version: string, min: string): boolean {
   return true
 }
 
+/** Why a `--version` [answer] says nothing of what Claude Code is: its launcher is one Harness does not run, or it is not
+ *  over. null: whatever it says is its own. */
+function notAsked(answer: ClaudeAnswer): ClaudeFailure | null {
+  if (answer.refused) return LAUNCHER
+  return notOver('claude', answer) && failure(answer, 'launcher')
+}
+
 const askVersion = (run: ClaudeRun): Promise<ClaudeAnswer> => run(['--version'], LOCAL_MS)
 
 /** On Windows `claude` on PATH can be the Claude desktop app's `Claude.exe`, whose `--version` names no Claude Code and
@@ -224,8 +236,7 @@ function supports(platform: NodeJS.Platform, claudeVersion: string | null): bool
 async function supportedRun({ run, platform }: ClaudeDeps): Promise<ClaudeRun | ClaudeFailure> {
   if (!run) return UNSUPPORTED
   const answer = await askVersion(run)
-  if (answer.refused) return LAUNCHER
-  return supports(platform, versionIn(answer, platform)) ? run : UNSUPPORTED
+  return notAsked(answer) ?? (supports(platform, versionIn(answer, platform)) ? run : UNSUPPORTED)
 }
 
 /** [run], and on Windows only once its `--version` answered: the desktop app's answer has nothing of Claude Code's to
@@ -233,7 +244,8 @@ async function supportedRun({ run, platform }: ClaudeDeps): Promise<ClaudeRun | 
 async function claudeCodeRun({ run, platform }: ClaudeDeps): Promise<ClaudeRun | ClaudeFailure | null> {
   if (!run || platform !== 'win32') return run
   const answer = await askVersion(run)
-  if (answer.refused) return LAUNCHER
+  const unknown = notAsked(answer)
+  if (unknown) return unknown
   if (answer.code !== 0) return failure(answer, 'list')
   return desktopApp(answer, platform) ? null : run
 }
@@ -257,7 +269,10 @@ const NETWORK = /Could not resolve host|Failed to connect|Connection timed out|E
 const EXISTS = /already added from a different source|marketplace ['"][^'"\n]+['"] (?:is )?already exists/i
 
 /** Why a call failed, in a fixed word the devices can log: Claude Code's own line can name a path. The first that holds. */
-export function failureReason({ code, stderr, timedOut }: ClaudeAnswer): string {
+export function failureReason(answer: ClaudeAnswer): string {
+  const over = notOver('claude', answer)
+  if (over) return over.reason
+  const { code, stderr, timedOut } = answer
   if (code === null) return timedOut ? 'timeout' : 'no answer'
   if (/xcrun: error|invalid active developer path|CommandLineTools/.test(stderr)) return 'no xcode tools'
   if (NO_GIT.test(stderr)) return 'no git'
@@ -266,13 +281,18 @@ export function failureReason({ code, stderr, timedOut }: ClaudeAnswer): string 
   return `exit ${code}`
 }
 
-/** A failure as the devices log it: `<step> · <reason>`, or the step alone when it has no reason. */
-export function failureWords({ step, reason }: ClaudeFailure): string {
-  return reason ? `${step} · ${reason}` : step
+/** A failure as the devices log it: `<step> · <reason>`, the step alone when it has no reason, or the reason alone when
+ *  it is that a command is not over or could not be recorded: whichever call met it says nothing more. */
+export function failureWords({ step, reason, whole }: ClaudeFailure): string {
+  if (!reason) return step
+  return whole ? reason : `${step} · ${reason}`
 }
 
-/** A call's failure: the first line Claude Code wrote about it, or [none] when it wrote nothing, and why. */
+/** A call's failure: the first line Claude Code wrote about it, or [none] when it wrote nothing, and why. One that is
+ *  not over, or was not recorded, has its whole line. */
 function failure(answer: ClaudeAnswer, step: ClaudeStep, none = NO_ANSWER): ClaudeFailure {
+  const over = notOver('claude', answer)
+  if (over) return { ok: false, error: over.line, step, reason: over.reason, whole: true, ...(answer.timedOut && { left: true }) }
   return { ok: false, error: answer.stderr.split('\n').map((line) => line.trim()).find(Boolean) ?? none, step, reason: failureReason(answer) }
 }
 
@@ -325,16 +345,35 @@ async function userEntry(run: ClaudeRun): Promise<{ ok: true; entry?: Record<str
   return { ok: true, entry: plugins.find((plugin) => plugin.id === DIAL_PLUGIN_ID && plugin.scope === 'user') }
 }
 
-/** A list that cannot be read shows the plugin as not installed: the status has no failure to give. */
-export async function claudeStatus({ run, platform }: ClaudeDeps): Promise<ClaudeStatus> {
-  const none: ClaudeStatus = { supported: false, installed: false, enabled: false, claudeVersion: null }
-  if (!run) return none
-  const answer = await askVersion(run)
-  if (desktopApp(answer, platform)) return none
+/**
+ * A list that cannot be read shows the plugin as not installed: the status has no failure to give. [seen]: Claude Code's
+ * commands in the record, and the settings file: beside one that runs, Claude Code is not asked, and what it would have
+ * told is read from its settings. No call waits for its turn, and one that did not have it, or is not over, is the last.
+ */
+export async function claudeStatus({ run, platform }: ClaudeDeps, seen?: { running: readonly RunningCommand[]; settings: string }): Promise<ClaudeStatus> {
+  const running = [...seen?.running ?? []]
+  const status = (claudeVersion: string | null, installed: boolean, enabled: boolean): ClaudeStatus => ({
+    supported: supports(platform, claudeVersion), installed, enabled, claudeVersion,
+    ...(running.length > 0 && { running: running.map((command) => asListed(command)) }),
+  })
+  const bySettings = (claudeVersion: string | null): ClaudeStatus => {
+    const state = seen ? readClaudePlugin(seen.settings) : 'unknown'
+    return status(claudeVersion, state === 'on' || state === 'turned-off', state === 'on')
+  }
+  if (running.length > 0) return bySettings(null)
+  if (!run) return status(null, false, false)
+  const atOnce: ClaudeRun = async (args, timeMs) => {
+    const answer = await run(args, timeMs, 0)
+    if (answer.running) running.push(answer.running)
+    return answer
+  }
+  const answer = await askVersion(atOnce)
+  if (desktopApp(answer, platform)) return status(null, false, false)
   const claudeVersion = versionIn(answer, platform)
-  const listed = await userEntry(run)
-  const entry = listed.ok ? listed.entry : undefined
-  return { supported: supports(platform, claudeVersion), installed: !!entry, enabled: entry?.enabled === true, claudeVersion }
+  if (notOver('claude', answer)) return bySettings(claudeVersion)
+  const plugins = await userEntry(atOnce)
+  if (!plugins.ok) return plugins.whole ? bySettings(claudeVersion) : status(claudeVersion, false, false)
+  return status(claudeVersion, !!plugins.entry, plugins.entry?.enabled === true)
 }
 
 /** Runs one call that changes something; a failure is the first line Claude Code wrote about it, and the call's step. */
@@ -346,8 +385,10 @@ async function change(run: ClaudeRun, args: string[], timeoutMs: number, step: C
 /** Adds the written marketplace folder when no `openharness` marketplace is there, then installs the plugin. One there
  *  already, from GitHub or from the folder, is kept: removing it would uninstall every plugin it gave. */
 async function install(run: ClaudeRun, deps: ClaudeInstallDeps): Promise<ClaudeFailure | null> {
-  // Marketplaces that cannot be read are taken as none: at worst the add runs again, and its own failure is counted.
+  // Marketplaces that cannot be read are taken as none: at worst the add runs again, and its own failure is counted. A
+  // list that is not over is not taken so: nothing more is asked.
   const marketplaces = await jsonList(run, ['plugin', 'marketplace', 'list', '--json'])
+  if (!Array.isArray(marketplaces) && marketplaces.whole) return marketplaces
   const added = Array.isArray(marketplaces) && marketplaces.some((marketplace) => marketplace.name === MARKETPLACE)
   if (!added) {
     // The absolute path, on Windows too (`C:\...`, which Claude Code takes as a local path): a relative one could be
@@ -358,7 +399,7 @@ async function install(run: ClaudeRun, deps: ClaudeInstallDeps): Promise<ClaudeF
   const tryInstall = () => change(run, ['plugin', 'install', DIAL_PLUGIN_ID, '--scope', 'user'], FETCH_MS, 'install')
   let failed = await tryInstall()
   // A clone made before harness-device was in the marketplace does not list it: pulled once, the install is tried again.
-  if (failed && added) failed = await change(run, ['plugin', 'marketplace', 'update', MARKETPLACE], FETCH_MS, 'marketplace') ?? await tryInstall()
+  if (failed && !failed.whole && added) failed = await change(run, ['plugin', 'marketplace', 'update', MARKETPLACE], FETCH_MS, 'marketplace') ?? await tryInstall()
   return failed
 }
 
