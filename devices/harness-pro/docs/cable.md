@@ -168,6 +168,10 @@ The Pro's USB-Serial/JTAG path loses bytes host to device, each loss under one 6
   Round dials get no `seq`: their frames are byte-identical to before. The Pro takes the first `seq` of a session as
   the base and expects each next one to be exactly +1; anything else is a gap (a frame was lost) and counts in
   `seq_gaps` on the heartbeat. A frame without `seq` (an older daemon) is not checked.
+- **A torn list.** An agent list with a gap between its `agents.begin` and its `agents.end`, or heard without one of
+  them, is not installed: the Pro keeps the one it has, and logs `agents: torn <rows heard>` at the `agents.end` of one
+  with a gap. It then sends `resync` every 2 s, outside a firmware transfer, until a whole list lands or the session
+  ends. A frame lost with no later one yet is found by the CRC counter or by the next `ping` (5 s).
 
 A gap, or a frame that failed its CRC, makes the Pro send `{t:"resync"}`, at most once per 2 s (and not during a
 firmware transfer, which has its own resend). The daemon answers with a full snapshot, also rate-limited to once per
