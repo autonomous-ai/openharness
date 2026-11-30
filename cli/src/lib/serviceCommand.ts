@@ -17,6 +17,7 @@ import { PLATFORM_LABEL, type PlatformState, type ServiceDefinition } from '../h
 import { describeSpawnLockOwner, readSpawnLockOwner, withSpawnLock, type SpawnLockPurpose } from './daemonSpawnLock.js'
 import { stopDaemonProcess } from './daemonStop.js'
 import { settlePidFile } from './pidFileSettle.js'
+import { SERVICE_READ_MS, daemonCame, notWorkingLines, type DaemonCame } from './startReport.js'
 import { systemProgram } from './windows/powershell.js'
 import {
   CARRIED_ENV, PLATFORM_START_WAIT_MS, PLATFORM_STOP_WAIT_MS, TASK_RUN_WAIT_MS, describeState, platformDaemonDeps, serviceDefinition, waitForMaster, waitGone,
@@ -48,6 +49,8 @@ export interface ServiceCommandDeps extends PlatformDaemonDeps {
   userEnvironment?(name: string): Promise<string | null>
   /** Windows: someone holds the daemon spawn lock, as the task's own `harness start --if-down` does once it runs. */
   lockHeld?(): boolean
+  /** Windows: whether the daemon [pid] works, once it says so or [waitMs] has passed (./startReport.ts). */
+  came?(pid: number, waitMs: number): Promise<DaemonCame>
 }
 
 /**
@@ -58,6 +61,12 @@ export interface ServiceCommandDeps extends PlatformDaemonDeps {
  * and 4 for a Node that does not start (pty/src/command.rs), and the CLI exits 1 and 2 (usage).
  */
 export const SERVICE_REGISTERED_NOT_RUNNING = 5
+
+/**
+ * Its exit code on Windows when the task is registered but no daemon works: the task ran and none came up, or the one
+ * that runs is in safe mode. Apart from 5, which over SSH is no failure and install.ps1 takes as one that went well.
+ */
+export const SERVICE_STARTED_NOT_UP = 6
 
 /** As long as `reg query` is given: it reads one value. */
 export const USER_ENVIRONMENT_TIMEOUT_MS = 3_000
@@ -358,8 +367,13 @@ async function installTask(deps: ServiceCommandDeps): Promise<number> {
     if (up === null) {
       deps.err('✗ Task Scheduler started harnessd, but it did not come up: `harness start` starts it now.')
       deps.err(`  logs ${deps.tildify(deps.logFile)}   ·   harness service status`)
-      return SERVICE_REGISTERED_NOT_RUNNING
+      return SERVICE_STARTED_NOT_UP
     }
+  }
+  const came = await deps.came?.(up, SERVICE_READ_MS)
+  if (came?.works === false) {
+    for (const line of notWorkingLines(came.reason, { platform: 'win32', log: deps.logFile, tildify: deps.tildify })) deps.err(line)
+    return SERVICE_STARTED_NOT_UP
   }
   if (registered === 'already') deps.out(`harnessd is registered with Task Scheduler already (${service.target}); nothing to change.`)
   else {
@@ -408,5 +422,6 @@ export function serviceCommandDeps(options: { relaunch: () => Promise<void>; til
     tildify: options.tildify,
     userEnvironment: (name) => readUserEnvironment(name),
     lockHeld: () => readSpawnLockOwner() !== null,
+    came: (pid, waitMs) => daemonCame(pid, waitMs),
   }
 }
