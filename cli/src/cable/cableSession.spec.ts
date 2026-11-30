@@ -8109,7 +8109,7 @@ describe('the app filter', () => {
     describe('its agent.open is its move', () => {
       const FAILED = { ok: false as const, error: 'Harness did not open it.' }
       type Opened = Awaited<ReturnType<CableHost['openAgent']>>
-      /** An open that lasts until the test settles it. */
+      /** An open, or a read, that lasts until the test settles it. */
       function heldOpen() {
         let release!: (result: Opened) => void
         const result = new Promise<Opened>((resolve) => { release = resolve })
@@ -8209,6 +8209,37 @@ describe('the app filter', () => {
           expect(focuses(port)).toEqual([])
           expect(session.focusRecorded()).toBe('g3')
           expect(await afterRename(session, port, state, 'g1')).toEqual([{ t: 'focus', agentId: 'g3' }])
+        } finally { await session.stop() }
+      })
+
+      // A local follow that came before the swipe is older than it, wherever it waits: on its own read of the list, or on
+      // the list's push before its focus. The Pro drops a focus within 4 s of a touch, so a record such a follow wrote over
+      // the swipe's moved the Pro off its agent at a later list.
+      it.each([['its read of the list', 1], ['its push of the list', 2]])('a local follow still at %s as the Pro swipes takes nothing back', async (_where, at) => {
+        const list = heldOpen()
+        const g2 = heldOpen()
+        let reads = 0
+        const { host, state } = moving({ openAgent: vi.fn(() => g2.result) })
+        const read = host.listAgentSnapshot!
+        const { session, port } = await pro(host)
+        try {
+          host.listAgentSnapshot = async (opts) => {
+            if (++reads === at) await list.result
+            return read(opts)
+          }
+          clear(port)
+          const followed = session.followLocal('g3', 'prompt')
+          await vi.waitFor(() => expect(reads).toBe(at))
+          port.say({ t: 'agent.open', agentId: 'g2' })
+          await vi.waitFor(() => expect(host.openAgent).toHaveBeenCalledTimes(1))
+          list.release(undefined)
+          await followed
+          expect(focuses(port)).toEqual([])
+          g2.release(undefined)
+          await settle()
+          expect(focuses(port)).toEqual([{ t: 'focus', agentId: 'g2' }])
+          clear(port)
+          expect(await afterRename(session, port, state, 'g1')).toEqual([{ t: 'focus', agentId: 'g2' }])
         } finally { await session.stop() }
       })
 
