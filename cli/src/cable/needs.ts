@@ -1,0 +1,230 @@
+// The Needs you rows of a dial that says `needs`: every card, wait and pane question that waits on the person, each a row
+// of its own, and the frame each dial gets of them (Diego, 2026-11-30). Beside the question frames and the drawer rows of
+// the other dials, which it neither reads nor moves.
+
+import { createHash } from 'node:crypto'
+import { dialText, noticeSummary } from './dialText.js'
+import type { NeedCard } from './notices.js'
+import { roundDrawable } from './roundGlyphs.js'
+
+export interface NeedRow {
+  id: string
+  agentId: string
+  engine: string
+  text: string
+  /** The wall clock it is from, in ms. */
+  at: number
+  kind: 'card' | 'wait' | 'pane'
+  act: '' | 'v' | 'vc'
+  where: string
+  /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
+  newAt?: number
+  /** Whether it may take the screen: its agent does not go on without the person, who is not with it now. */
+  takes: boolean
+}
+
+export interface NeedsDeps {
+  cards(): NeedCard[]
+  /** Whether the person is with that agent now. */
+  present(agentId: string): boolean
+  /** Whether a card's words reach that agent: asked at most once a second an agent, as it may read a file. */
+  voice(agentId: string): boolean
+  /** The name of where that agent is: [host]'s when no list says ('' for a wait's). */
+  place(agentId: string, host: string): string
+  engineOf(agentId: string): string
+  now(): number                    // monotonic ms
+  clock(): number                  // wall-clock ms: a card's age is told by it
+  uuid(): string
+}
+
+const VOICE_KEEP_MS = 1_000
+
+/** A card's button: none for one that proceeds (P3), for a caller with no session (P5), in a Harness pane (P6), and where
+ *  no route takes words (P20). */
+export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice'>): NeedRow['act'] {
+  return card.kind !== 'proceeding' && card.session !== undefined && card.host !== 'harness' && deps.voice(card.agentId) ? 'v' : ''
+}
+
+interface Wait { id: string; text: string; at: number; newAt?: number }
+interface Pane { request: string; id: string; text: string; at: number; newAt: number }
+
+export class Needs {
+  /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
+  private readonly open = new Map<string, Wait>()
+  private shown = false
+  /** Each agent's newest pane question: this computer's alone, as another's takes no row (P22). */
+  private readonly panes = new Map<string, Pane>()
+  private readonly voices = new Map<string, { at: number; reaches: boolean }>()
+
+  constructor(private readonly deps: NeedsDeps) {}
+
+  /** Every agent whose hook says it waits, with what its prompt asks, and whether they have a row now: one keeps its id
+   *  until it is over, and is new when it is first shown. */
+  waits(open: ReadonlyMap<string, string>, shown: boolean): void {
+    for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
+    for (const [agentId, text] of open) {
+      const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, at: this.deps.clock() }
+      wait.text = text
+      if (shown) wait.newAt ??= this.deps.now()
+      this.open.set(agentId, wait)
+    }
+    this.shown = shown
+  }
+
+  /** That agent asks in its pane. The same request again changes nothing; another takes its place. */
+  pane(agentId: string, requestId: string, text: string): void {
+    if (this.panes.get(agentId)?.request === requestId) return
+    const id = `q${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
+    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt: this.deps.now() })
+  }
+
+  /** That request closed, or with none, whatever its agent asks: the close of an older one leaves the newer one's row. */
+  paneClosed(agentId: string, requestId?: string): void {
+    if (requestId === undefined || this.panes.get(agentId)?.request === requestId) this.panes.delete(agentId)
+  }
+
+  /** Every row, oldest first. */
+  rows(): NeedRow[] {
+    const { deps } = this
+    const now = deps.now()
+    for (const [agentId, { at }] of this.voices) if (now - at >= VOICE_KEEP_MS) this.voices.delete(agentId)
+    return [...deps.cards().map((card) => this.cardRow(card)), ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
+  }
+
+  private cardRow(card: NeedCard): NeedRow {
+    const { id, agentId, at, newAt } = card
+    const proceeds = card.kind === 'proceeding'
+    const where = card.who ? 'the app' : this.where(agentId, card.host)
+    return {
+      id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
+      act: cardAct(card, { voice: (agent) => this.voice(agent) }), where: proceeds ? '' : where, newAt,
+      takes: !proceeds && !this.deps.present(agentId),
+    }
+  }
+
+  private waitRows(): NeedRow[] {
+    if (!this.shown) return []
+    return [...this.open].map(([agentId, wait]) =>
+      this.prompt('wait', agentId, '', { ...wait, text: roundDrawable(wait.text) }))
+  }
+
+  private paneRows(): NeedRow[] {
+    return [...this.panes].map(([agentId, pane]) => this.prompt('pane', agentId, 'harness', pane))
+  }
+
+  /** A row with no button: it is answered where it is asked (P19). */
+  private prompt(kind: 'wait' | 'pane', agentId: string, host: string, { id, text, at, newAt }: Wait): NeedRow {
+    return {
+      id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(text), at, kind, act: '',
+      where: this.where(agentId, host), newAt, takes: !this.deps.present(agentId),
+    }
+  }
+
+  private where(agentId: string, host: string): string {
+    return dialText(this.deps.place(agentId, host), WHERE_MAX)
+  }
+
+  private voice(agentId: string): boolean {
+    const kept = this.voices.get(agentId)
+    if (kept) return kept.reaches
+    const reaches = this.deps.voice(agentId)
+    this.voices.set(agentId, { at: this.deps.now(), reaches })
+    return reaches
+  }
+}
+
+// What the dial keeps of a row (firmware ht_need_t), in bytes: it drops a row whole over one field that does not fit.
+const ID_MAX = 15
+const AGENT_MAX = 47
+const NAME_MAX = 39
+const ENGINE_MAX = 11
+const WHERE_MAX = 23
+const NEEDS_ROWS = 8
+const TOTAL_MAX = 999
+const DAY_S = 86_400
+/** The rows a dial is remembered to have been told of, those that left among them. */
+const TOLD_MAX = 64
+
+/** An id the dial keeps whole. A cut one would name another row; a control letter is written six bytes wide, and half an
+ *  emoji as '?', an id nothing has. */
+const keeps = (id: string, max: number): boolean =>
+  id !== '' && Buffer.byteLength(id) <= max && !/[\u0000-\u001f\ud800-\udfff]/u.test(id)
+
+/** One dial's rows: what it was told of them decides what its next frame rings and opens. One a session. */
+export class NeedsDial {
+  private greetedAt?: number
+  /** What the last frame held, but for its ages and its rings. */
+  private last?: string
+  /** By row: the `newAt` it rang for, whether its take was said, and whether it left the list after that. The dial keeps
+   *  a row's screen by its id and forgets it as the row goes, so one that came back with a take would open again. */
+  private readonly told = new Map<string, { rang?: number; took?: true; left?: true }>()
+
+  /** The dial's list is empty from [now]: what it was shown is gone with it, and only what is new after may ring or open. */
+  greeted(now: number): void {
+    this.greetedAt = now
+    this.last = undefined
+    this.leave(new Set())
+  }
+
+  /** The whole list as this dial shows it, the eight newest and those that ring; nothing when only ages changed, unless
+   *  [always]. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
+   *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. */
+  frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
+    always = false): { t: 'needs'; total: number; items: object[] } | undefined {
+    const kept = rows.filter(({ id, agentId, text }) => keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && noticeSummary(text))
+    const newest = ({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
+    const held = new Set([...kept]
+      .sort((a, b) => Number(this.rings(a)) - Number(this.rings(b)) || newest(a) - newest(b)).slice(-NEEDS_ROWS))
+    const shown = kept.filter((row) => held.has(row))
+    const items = shown.map((row) => {
+      const { name, machine } = who(row.agentId)
+      return {
+        id: row.id, agentId: row.agentId, name: dialText(name, NAME_MAX), machine: dialText(machine, NAME_MAX),
+        engine: dialText(row.engine, ENGINE_MAX), text: noticeSummary(row.text),
+        ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
+        where: dialText(row.where, WHERE_MAX), ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
+      }
+    })
+    const total = Math.min(TOTAL_MAX, kept.length)
+    const list = JSON.stringify([total, items.map(({ ageS: _age, ring: _ring, ...rest }) => rest)])
+    if (!always && list === this.last && !shown.some((row) => this.rings(row))) return undefined
+    this.last = list
+    this.leave(new Set(shown.map(({ id }) => id)))
+    for (const row of shown) this.tell(row)
+    return { t: 'needs', total, items }
+  }
+
+  /** Whether it became new once this dial's greeting was answered: one that rang with no such dial attached never takes a
+   *  screen later (P8). */
+  private newHere({ newAt }: NeedRow): boolean {
+    return newAt !== undefined && this.greetedAt !== undefined && newAt >= this.greetedAt
+  }
+
+  private rings(row: NeedRow): boolean {
+    return this.newHere(row) && this.told.get(row.id)?.rang !== row.newAt
+  }
+
+  private takes(row: NeedRow): boolean {
+    return row.takes && this.newHere(row) && !this.told.get(row.id)?.left
+  }
+
+  /** Those told of and not on [list] left the dial: one whose take was said never takes the screen again. */
+  private leave(list: ReadonlySet<string>): void {
+    for (const [id, told] of this.told) if (told.took && !list.has(id)) told.left = true
+  }
+
+  /** What the frame says of [row]. The rows of the last frame are the newest here, so those let go are of rows that left. */
+  private tell(row: NeedRow): void {
+    // One that neither rang nor opened here takes no place among those kept.
+    const told = this.told.get(row.id) ?? (this.newHere(row) ? {} : undefined)
+    if (!told) return
+    if (this.takes(row)) told.took = true
+    if (this.newHere(row)) told.rang = row.newAt
+    this.told.delete(row.id)
+    this.told.set(row.id, told)
+    for (const id of this.told.keys()) {
+      if (this.told.size <= TOLD_MAX) break
+      this.told.delete(id)
+    }
+  }
+}
