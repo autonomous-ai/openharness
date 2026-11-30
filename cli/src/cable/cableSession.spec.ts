@@ -24,12 +24,14 @@ import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { AppWake } from './hosts/appWake.js'
 import { ClaudeAppSource } from './hosts/claudeAppSource.js'
 import { CodexAppSource } from './hosts/codexAppSource.js'
+import { FRONT_NONE } from './hosts/frontApp.js'
 import { observedAgentId, ObservedSource } from './hosts/observed.js'
 import { HostRegistry } from './hosts/registry.js'
 import type { PtyProcess } from './hosts/scannedApp.js'
 import { createTmuxAdapter, createTmuxOuter, OUTER_EVERY_MS } from './hosts/tmux.js'
-import type { AppEntry, AppList, AppPick, HostAgent, HostSource } from './hosts/types.js'
+import type { AppEntry, AppList, AppPick, HostAgent, HostSource, Nest } from './hosts/types.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { ringOn } from '../testing/dialRing.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -5839,8 +5841,8 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
 
   /** A Pro greeted on the real host, filter and session over the source `make` gives, with `before` settled in front at
    *  the greeting. `host.front` alone is a report; `front` is the report and the app staying in front. A bring's window
-   *  stays open until a report or `after(DIAL_BRINGS_MS)`. */
-  async function pro(make: (host: () => DaemonCableHost) => HostSource, before: string) {
+   *  stays open until a report or `after(DIAL_BRINGS_MS)`. `says`: the greeting of a dial that is no Pro. */
+  async function pro(make: (host: () => DaemonCableHost) => HostSource, before: string, says: Record<string, string> = PRO) {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] })
     onTestFinished(() => { vi.useRealTimers() })
     let timers: Array<{ ms: number; run: () => void }> = []
@@ -5877,7 +5879,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
     session = c.session
     onTestFinished(() => c.session.stop())
     const { port } = c
-    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...says })
     await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
     /** A push gap later, whatever changed has gone. */
     const pushed = async (ms = 1_100) => {
@@ -6210,6 +6212,41 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       expect(lists(mark)).toEqual([{ [A]: 'tmux', [B]: 'tmux' }])
       expect(switched.mock.calls).toEqual([['empty']])
     })
+  })
+
+  // CI, 2026-11-30 (e2e dialHostHerdrKitty): the row said herdr on both pages, so the list never went again under herdr's.
+  it("a round dial's list goes again under herdr's page, which a herdr lookup turned it to", async () => {
+    const A = observedAgentId('claude', 'sess-a')
+    let place!: (found: { app: string; pid: number; nest: Nest }) => void
+    let src!: ObservedSource
+    const { port, pushed, pages } = await pro(() => {
+      src = new ObservedSource({
+        now: () => Date.now(),
+        log: () => {},
+        platform: 'linux',
+        processes: async () => [{ pid: 100, generation: 'g' }],
+        alive: () => true,
+        openSessions: { owners: async () => new Map(), busy: async () => true },
+        sessionRows: { find: async () => new Map() },
+        lastAnswer: async () => undefined,
+        fileStamp: async () => null,
+        excluded: [],
+        outer: () => new Promise((found) => { place = found }),
+      })
+      return src
+    }, FRONT_NONE, { appFilter: 'v1' })
+    const mark = port.sent.length
+    // herdr's own TERM_PROGRAM names no app: the unknown one's page until its lookup lands.
+    src.ingest({ engine: 'claude', sessionId: 'sess-a', event: 'session-start', cwd: '/work/proj', callerPid: 100,
+      hostHints: { HERDR_PANE_ID: 'w1:p1', TERM_PROGRAM: 'herdr' } })
+    expect(src.list()).toMatchObject([{ id: A, app: 'terminal', host: 'herdr', appPending: true }])
+    await pushed()
+    expect(ringOn(port.sent, 'terminal')?.map((m) => m.id)).toEqual([A])
+    place({ app: 'kitty', pid: 4300, nest: 'herdr' })
+    await vi.waitFor(() => expect(src.list()).toMatchObject([{ id: A, app: 'kitty', nest: 'herdr' }]))
+    await pushed()
+    expect(pages(mark)).toEqual(['terminal', 'herdr'])
+    expect(ringOn(port.sent, 'herdr')?.map((m) => [m.id, m.host])).toEqual([[A, 'herdr']])
   })
 })
 
