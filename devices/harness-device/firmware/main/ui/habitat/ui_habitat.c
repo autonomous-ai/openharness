@@ -4640,8 +4640,10 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         input_cancel();
         ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
     } else if (s.view == NEEDS) {
-        // The same page, at its place by now: a drag and what it settles on go on from there.
+        // The same page, at its place by now: a drag and what it settles on go on from there. The targets on the glass name
+        // rows by their old places, so there are none until it is drawn again.
         int by = (needs.index - at) * HT_TAB_PITCH, last = (needs.count - 1) * HT_TAB_PITCH;
+        if (by) s.hit_count = 0;
         needs_carousel.count = needs.count;
         needs_carousel.position += by;
         needs_carousel.origin += by;
