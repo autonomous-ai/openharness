@@ -529,6 +529,12 @@ export class ObservedSource implements HostSource {
     }
   }
 
+  takesCard(agent: HostAgent): boolean {
+    const e = this.entries.get(agent.id)
+    const actions = this.deps.actions
+    return !!e && !!actions && this.live(e) && this.routed(e, actions)
+  }
+
   /**
    * For a live agent no route takes words for: the first sentence its adapters give, in their order, as the sentence is
    * the app's; then, for Claude Code, how to reach it. Harness's plugin not on in the session's own home (claudeHomeOf)

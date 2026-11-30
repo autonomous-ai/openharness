@@ -810,11 +810,15 @@ export class DaemonCableHost implements CableHost {
   /** The machine list's copy, with the source a tap, a swipe or words act through. */
   private outsideEntry(agentId: string): HostEntry | undefined {
     const held = this.registry?.entries().find((e) => e.agent.id === agentId)
-    if (!held || held.source.id === 'harness') return undefined
+    return held && this.staysOutside(held) ? held : undefined
+  }
+
+  private staysOutside({ agent, source }: HostEntry): boolean {
+    if (source.id === 'harness') return false
     // The Harness source learns which session each Harness agent runs only when a machine list is read, which a dial on a
     // window's tab never does: a session moved into a Harness pane since then is a Harness agent's, asked of the core now.
-    const session = held.agent.sessionId
-    return session && this.wiring.sessions().some((s) => s.sessionId === session) ? undefined : held
+    const session = agent.sessionId
+    return !session || !this.wiring.sessions().some((s) => s.sessionId === session)
   }
 
   /** Whether the dial's id is another app's agent: the test `focus`, a tap and a swipe already make. */
@@ -833,12 +837,11 @@ export class DaemonCableHost implements CableHost {
     return on?.source.voiceRefusal?.(on.agent)
   }
 
-  /** Whether a card's words would reach that agent. Asked of its own entry, as `sendTurn` sends, on the dial's ring or
-   *  not: with a window open on its tab an outside agent is on none, and its card still has Voice. No Harness agent's do:
-   *  nothing says whether its words reached its pane (P6). */
-  takesVoice(agentId: string): boolean {
-    const on = this.outsideEntry(agentId)
-    return on !== undefined && on.source.capabilities(on.agent).voice && !on.source.voiceRefusal?.(on.agent)
+  /** Whether a card's words would reach that agent, [on] the caller's merge of the list; none when no list holds it. Asked
+   *  of its own entry, as `sendTurn` sends, on the dial's ring or not: with a window open on its tab an outside agent is on
+   *  none, and its card still has Voice. No Harness agent's do: nothing says whether its words reached its pane (P6). */
+  takesVoice(on: HostEntry | undefined): boolean {
+    return on !== undefined && this.staysOutside(on) && on.source.takesCard?.(on.agent) === true
   }
 
   hostOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {

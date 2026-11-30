@@ -218,6 +218,11 @@ export class OpencodeSource implements HostSource {
     return { status: true, voice: true, focus: false, answer: false }
   }
 
+  /** A prompt is posted to the session by its id: it reaches that conversation or none. */
+  takesCard(): boolean {
+    return true
+  }
+
   /** Turning the dial writes nothing to opencode. */
   markSeen(agentId: string): void {
     const row = this.find(agentId)

@@ -193,6 +193,10 @@ export class HerdrSource implements HostSource {
     return { status: true, voice: true, focus: true, answer: false }
   }
 
+  takesCard(): boolean {
+    return true
+  }
+
   markSeen(agentId: string): void {
     const row = this.find(agentId)
     if (!row?.agent.unseenDone) return

@@ -188,6 +188,11 @@ export class ClaudeAppSource implements HostSource {
     return { status: true, voice: !!row && this.deps.canLink(row.localId), focus: true, answer: false }
   }
 
+  /** Its words go to the poll of the row's own session alone, by that session's id (appWake.ts). */
+  takesCard(agent: HostAgent): boolean {
+    return this.capabilities(agent).voice
+  }
+
   /** The words wake the row's session, named by the row as they arrive. A row no longer listed opens nothing. */
   async send(agent: HostAgent, text: string, what?: SendKind): Promise<SendResult> {
     const row = this.find(agent.id)

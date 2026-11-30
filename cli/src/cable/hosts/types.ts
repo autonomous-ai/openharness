@@ -125,6 +125,9 @@ export interface HostSource {
   /** The dial's words for one of its agents, answered once they are delivered or refused. A source without it takes
    *  none. [what] they are, plain when not said: the observed source keeps it (ObservedSource.wordsOut). */
   send?(agent: HostAgent, text: string, what?: SendKind): Promise<SendResult>
+  /** Whether a route takes a card's words for that agent: asked each second for each card that stands, so no file is read
+   *  and no sentence chosen. A source without it takes none. */
+  takesCard?(agent: HostAgent): boolean
   /** A sentence that refuses the dial's words at every dictation's start, for an agent with `v` too (cableSession.ts),
    *  said in place of the generic one: so a source gives one only for an agent no route reaches; none lets them go. */
   voiceRefusal?(agent: HostAgent): string | undefined

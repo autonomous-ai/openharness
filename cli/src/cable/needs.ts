@@ -29,7 +29,7 @@ export interface NeedsDeps {
   cards(): NeedCard[]
   /** Whether the person is with that agent now. */
   present(agentId: string): boolean
-  /** Whether a card's words reach that agent: asked at most once a second an agent, as it may read a file. */
+  /** Whether a card's words reach that agent: asked at most once a second an agent. */
   voice(agentId: string): boolean
   /** The name of where that agent is: [host]'s when no list says ('' for a wait's). */
   place(agentId: string, host: string): string

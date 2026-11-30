@@ -196,6 +196,11 @@ export class CodexAppSource implements HostSource {
     return { status: true, voice, focus: true, answer: false }
   }
 
+  /** Its words go to Codex's queue of the row's own thread, by that thread's id (appWake.ts). */
+  takesCard(agent: HostAgent): boolean {
+    return this.capabilities(agent).voice
+  }
+
   /** The words wake the row's thread, named by the row as they arrive. A row no longer listed opens nothing. */
   async send(agent: HostAgent, text: string, what?: SendKind): Promise<SendResult> {
     const row = this.find(agent.id)

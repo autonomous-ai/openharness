@@ -2160,7 +2160,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const needs: Needs = new Needs({
     cards: () => notices.needCards(),
     present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
-    voice: (agentId) => cableHost.takesVoice(agentId),
+    voice: (agentId) => cableHost.takesVoice(rowEntries.get(agentId)),
     place: (agentId, host) => {
       const entry = rowEntries.get(agentId)
       return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
