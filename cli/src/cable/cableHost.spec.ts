@@ -12,6 +12,7 @@ import { DeviceLink } from '../device/deviceLink.js'
 import { HostRegistry } from './hosts/registry.js'
 import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
+import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent, SendOutcome } from './cableSession.js'
 import type { NeedRow } from './needs.js'
@@ -3606,6 +3607,68 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       expect(observed.send.mock.calls).toEqual([[scratch, 'ship it', 'card']])
       expect(host.sendTurn('r1', 'ship it', 'card')).toEqual({ ok: true })
       expect(fleet.sendTurn).toHaveBeenCalledWith('r1', 'ship it')
+    })
+
+    // Their start's hook reads as the person's, and what closes a card asks first whether a card's words are on their way
+    // (ObservedSource.cardWordsOut), by the session's id there.
+    describe('are on their way to its session, marked by the host where its source marks none', () => {
+      /** The host with that source, and in order each mark, each send and each mark's end. */
+      function marking(id: string, send: HostSource['send'] = async () => ({ ok: true }), agent: HostAgent = scratch) {
+        const told: unknown[][] = []
+        const { host, w } = setup({ id, list: () => [agent], send: (...args) => { told.push(['send', args[2]]); return send!(...args) } })
+        w.wordsOut = (agentId, what) => {
+          told.push(['out', agentId, what])
+          return (refused) => { told.push(['answered', refused]) }
+        }
+        return { host, told }
+      }
+      const OUT = observedAgentId('claude', 's-o1')
+
+      it.each(['herdr', 'herdr-app', 'cmux', 'opencode'])('%s: from before its send until it answered', async (id) => {
+        const { host, told } = marking(id)
+        expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+        expect(told).toEqual([['out', OUT, 'card'], ['send', 'card'], ['answered', false]])
+      })
+
+      it('plain words as plain', async () => {
+        const { host, told } = marking('herdr')
+        await host.sendTurn('o1', 'ship it')
+        expect(told).toEqual([['out', OUT, 'plain'], ['send', undefined], ['answered', false]])
+      })
+
+      it('for as long as it does not answer', async () => {
+        let answer!: (sent: SendResult) => void
+        const { host, told } = marking('cmux', () => new Promise((resolve) => { answer = resolve }))
+        const sent = host.sendTurn('o1', 'ship it', 'card')
+        expect(told).toEqual([['out', OUT, 'card'], ['send', 'card']])
+        answer({ ok: true })
+        await sent
+        expect(told.at(-1)).toEqual(['answered', false])
+      })
+
+      // Such a source says in one sentence that it refused before it typed and that what it typed was not answered: nothing
+      // closes a card on a guess.
+      it('also when it says they did not reach, or throws: they may have', async () => {
+        const refused = marking('herdr', async () => ({ ok: false, reason: 'scratch did not answer.' }))
+        expect(await refused.host.sendTurn('o1', 'ship it', 'card')).toMatchObject({ ok: false, message: 'scratch did not answer.' })
+        expect(refused.told.at(-1)).toEqual(['answered', false])
+        const thrown = marking('cmux', async () => { throw new Error('gone') })
+        await expect(thrown.host.sendTurn('o1', 'ship it', 'card')).rejects.toThrow('gone')
+        expect(thrown.told.at(-1)).toEqual(['answered', false])
+      })
+
+      // Twice marked, a refusal would take back one mark alone.
+      it.each(['observed', 'claude-app', 'codex-app'])('not %s, which marks its own', async (id) => {
+        const { host, told } = marking(id)
+        expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+        expect(told).toEqual([['send', 'card']])
+      })
+
+      it('not for an agent with no session, which rang no card that has a Voice', async () => {
+        const { host, told } = marking('herdr', undefined, { ...scratch, sessionId: undefined })
+        expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: true })
+        expect(told).toEqual([['send', undefined]])
+      })
     })
 
     it('a harness agent keeps the fleet\'s path', () => {

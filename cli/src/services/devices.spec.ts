@@ -24,7 +24,7 @@ import { HerdrSource } from '../cable/hosts/herdrSource.js'
 import { UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
 import type { LinuxRaise } from '../cable/hosts/linuxRaise.js'
 import type { WindowsRaise } from '../cable/hosts/windowsRaise.js'
-import { CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, CONTINUE_MAX_MS, CONTINUE_QUIET_MS, observedAgentId, ObservedSource } from '../cable/hosts/observed.js'
+import { CLAUDE_PLUGIN_OFF, CLAUDE_RESTART, CONTINUE_MAX_MS, CONTINUE_QUIET_MS, observedAgentId, ObservedSource, WORDS_SETTLE_MS } from '../cable/hosts/observed.js'
 import { OPENCODE_MESSAGE, opencodeClientDeps, type OpencodeAnswer, type OpencodeClient, type OpencodeEvent, type OpencodeFault, type OpencodePrompt } from '../cable/hosts/opencodeClient.js'
 import { OpencodeSource } from '../cable/hosts/opencodeSource.js'
 import { MAX_TEXT, type OrcaChild, type OrcaReads, type OrcaTabs, type OrcaTerminal } from '../cable/hosts/orca.js'
@@ -8790,6 +8790,27 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     expect(await host().sendReply(pin, 'Yes')).toEqual({ ok: true })
     expect(herdr.asked.filter(([what]) => what === 'prompt')).toEqual([['prompt', PANE, 'claude',
       `Yes\n\nMy reply to your dial notice ${id}, asked just now:\n> "Waiting · Merge it?"`]])
+    expect(host().needRows()).toEqual([])
+  })
+
+  // herdr types them, and the start they begin reads as the person's: a prompt hook ends no card of that session until it
+  // rested, as for the words the observed source sends itself (Diego, 2026-11-30).
+  it('a Voice on a card of an agent herdr alone lists is on its way to its session until that rested', async () => {
+    const listener = fakeListener()
+    const { live, port } = withHerdr({ listen: listener.listen })
+    await live([listing({ agent_session: { kind: 'id', agent: 'claude', value: 'sess-1' } })])
+    const [{ id: agentId }] = await listed()
+    const ring = (text: string) => (listener.notice({ text, engine: 'claude', sessionId: 'sess-1' }) as { id: string }).id
+    expect(await host().sendReply(pinned(ring('Waiting · Merge it?'), agentId), 'Yes')).toEqual({ ok: true })
+    // Its start, the first of its hooks: the session is the observed source's row from here.
+    port.observed(hook('turn-start'))
+    await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+    const plain = ring('Connect the VPN so I can run the staging tests')
+    port.observed(hook('turn-start'))
+    expect(host().needRows().map(({ id }) => id)).toEqual([plain])
+    port.observed(hook('turn-stop'))
+    await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS + WORDS_SETTLE_MS)
+    port.observed(hook('turn-start'))
     expect(host().needRows()).toEqual([])
   })
 
