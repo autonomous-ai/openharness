@@ -16,9 +16,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { hooks } from '../engines/codex/hookContract.js'
-import { reviewHash, withReviewRecords } from '../engines/kit/hookReview.js'
+import { headers, reviewHash, structure, tablePath, tomlKey, withReviewRecords } from '../engines/kit/hookReview.js'
 import { hookFileVersion } from '../engines/kit/nativeHookFiles.js'
 import { removeQuietly } from '../lib/removePath.js'
 import { pauseSync, RENAME_TRIES, RENAME_WAIT_MS, syncStateDirectory } from '../lib/secureState.js'
@@ -250,12 +251,15 @@ export function replaceConfigText(file: string, text: string, read: string): voi
   syncStateDirectory(dirname(target))
 }
 
-export type TrustFailure = 'plugin' | 'differs' | 'missing' | 'unreadable' | 'unparsed' | 'unsafe' | 'changed' | 'write'
+type EditFailure = 'unreadable' | 'unparsed' | 'unsafe' | 'changed' | 'write'
+export type TrustFailure = 'plugin' | 'differs' | 'missing' | EditFailure
 export type TrustWrite = { ok: true; changed: boolean } | { ok: false; kind: TrustFailure }
+export type TrustRemoval = { ok: true; removed: number } | { ok: false; kind: EditFailure }
 
+const parsed = (text: string) => parseToml(text, { integersAsBigInt: true, maxDepth: 64 })
 const parses = (text: string): boolean => {
   try {
-    parseToml(text, { integersAsBigInt: true, maxDepth: 64 })
+    parsed(text)
     return true
   } catch {
     return false
@@ -272,31 +276,14 @@ function withTrust(text: string, records: readonly PluginTrustRecord[]): string 
   return both === 'unchanged' ? hashed : both
 }
 
-/**
- * Trust the plugin installed at [root] in [codexHome]'s config.toml, only when its fingerprint is [expected], the
- * carried copy's. A missing config.toml is left missing: Codex writes it when it installs the plugin. [io]'s replace
- * is handed the text the new one was made from, which it replaces only while the file still holds it.
- */
-export function writePluginTrust(codexHome: string, root: string, expected: string,
-  io: { read(file: string): string | null; replace(file: string, text: string, read: string): void } = { read: readConfigText, replace: replaceConfigText }): TrustWrite {
-  const failed = (kind: TrustFailure): TrustWrite => ({ ok: false, kind })
-  let entries: Entry[]
-  try {
-    entries = folderEntries(root)
-  } catch {
-    return failed('plugin')
-  }
-  // The fingerprint first: a folder edited by hand, its hooks file emptied, removed or broken among the edits, differs
-  // from the carried copy, whatever it declares.
-  if (fingerprint(entries) !== expected) return failed('differs')
-  let records: PluginTrustRecord[]
-  try {
-    records = trustRecords(entries, expected)
-  } catch {
-    return failed('plugin')
-  }
-  // The carried copy itself declaring no hook would leave nothing trusted while saying it is.
-  if (records.length === 0) return failed('plugin')
+/** config.toml's reader and replacer. The replacer is handed the text the new one was made from, which it replaces only
+ *  while the file still holds it. */
+interface ConfigIo { read(file: string): string | null; replace(file: string, text: string, read: string): void }
+const CONFIG_IO: ConfigIo = { read: readConfigText, replace: replaceConfigText }
+
+/** [codexHome]'s config.toml as [edit] makes it, made again from the file's new text when another writer changes it. */
+function editConfig(codexHome: string, edit: (text: string) => string | 'unsafe', io: ConfigIo): { ok: true; changed: boolean } | { ok: false; kind: 'missing' | EditFailure } {
+  const failed = (kind: 'missing' | EditFailure) => ({ ok: false as const, kind })
   const file = join(codexHome, REVIEWED.fileName)
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let text: string | null, now: string | null
@@ -307,7 +294,7 @@ export function writePluginTrust(codexHome: string, root: string, expected: stri
     }
     if (text === null) return failed('missing')
     if (!parses(text)) return failed('unparsed')
-    const next = withTrust(text, records)
+    const next = edit(text)
     if (next === 'unsafe' || !parses(next)) return failed('unsafe')
     if (next === text) return { ok: true, changed: false }
     try {
@@ -327,4 +314,95 @@ export function writePluginTrust(codexHome: string, root: string, expected: stri
     return { ok: true, changed: true }
   }
   return failed('changed')
+}
+
+/**
+ * Trust the plugin installed at [root] in [codexHome]'s config.toml, only when its fingerprint is [expected], the
+ * carried copy's. A missing config.toml is left missing: Codex writes it when it installs the plugin.
+ */
+export function writePluginTrust(codexHome: string, root: string, expected: string, io: ConfigIo = CONFIG_IO): TrustWrite {
+  const failed = (kind: TrustFailure): TrustWrite => ({ ok: false, kind })
+  let entries: Entry[]
+  try {
+    entries = folderEntries(root)
+  } catch {
+    return failed('plugin')
+  }
+  // The fingerprint first: a folder edited by hand, its hooks file emptied, removed or broken among the edits, differs
+  // from the carried copy, whatever it declares.
+  if (fingerprint(entries) !== expected) return failed('differs')
+  let records: PluginTrustRecord[]
+  try {
+    records = trustRecords(entries, expected)
+  } catch {
+    return failed('plugin')
+  }
+  // The carried copy itself declaring no hook would leave nothing trusted while saying it is.
+  if (records.length === 0) return failed('plugin')
+  return editConfig(codexHome, (text) => withTrust(text, records), io)
+}
+
+const OWN_KEY = `${DIAL_PLUGIN_ID}:`
+const OWN_HEADER = new RegExp(String.raw`^[ \t]*\[[ \t]*${tablePath(REVIEWED.table)}[ \t]*\.[ \t]*("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')[ \t]*\]`)
+
+/** Where the table whose header ends at [from] ends, before [end]: after its last field and the blank lines that
+ *  follow. A comment below them is about what comes next. */
+function tableEnd(shape: string, from: number, end: number): number {
+  let last = from
+  for (let start = from; start < end;) {
+    const newline = shape.indexOf('\n', start)
+    const next = newline === -1 ? end : newline + 1
+    const line = shape.slice(start, next).trim()
+    if (line === '' ? start === last : !line.startsWith('#')) last = next
+    start = next
+  }
+  return last
+}
+
+/** What config.toml says besides the plugin's records, and how many of those it holds in any spelling. Tables left
+ *  empty above them are left out: a header of a record defines them. */
+function besideTrust(text: string): { settings: object; records: number } {
+  const settings: Record<string, unknown> = parsed(text)
+  const hooksTable = settings.hooks as { state?: Record<string, unknown> } | undefined
+  const state = hooksTable?.state ?? {}
+  const own = Object.keys(state).filter((key) => key.startsWith(OWN_KEY))
+  for (const key of own) delete state[key]
+  if (hooksTable?.state && Object.keys(hooksTable.state).length === 0) delete hooksTable.state
+  if (hooksTable && Object.keys(hooksTable).length === 0) delete settings.hooks
+  return { settings, records: own.length }
+}
+
+/** [text] without the plugin's tables; 'unsafe' where a record is spelled another way, or the edit would cost anything
+ *  else: the headers are found by lines, so what the parser reads of both texts is compared. */
+function withoutTrust(text: string): { text: string; removed: number } | 'unsafe' {
+  const shape = structure(text)
+  const list = headers(shape)
+  let next = '', kept = 0, removed = 0
+  for (const [i, line] of list.entries()) {
+    const match = OWN_HEADER.exec(line.text)
+    if (!match || !tomlKey(match[1])?.startsWith(OWN_KEY)) continue
+    next += text.slice(kept, line.start)
+    kept = tableEnd(shape, Math.min(line.end + 1, text.length), list[i + 1]?.start ?? text.length)
+    removed++
+  }
+  next += text.slice(kept)
+  if (!parses(next)) return 'unsafe'
+  const after = besideTrust(next)
+  return after.records === 0 && isDeepStrictEqual(after.settings, besideTrust(text).settings) ? { text: next, removed } : 'unsafe'
+}
+
+/**
+ * `harness uninstall`: the plugin's trust records taken out of [codexHome]'s config.toml, whatever their tables hold:
+ * a record left behind would let Codex run the plugin unasked should it come back. No config.toml holds none.
+ */
+export function removePluginTrust(codexHome: string, io: ConfigIo = CONFIG_IO): TrustRemoval {
+  let removed = 0
+  const edited = editConfig(codexHome, (text) => {
+    const without = withoutTrust(text)
+    if (without === 'unsafe') return without
+    removed = without.removed
+    return without.text
+  }, io)
+  if (edited.ok) return { ok: true, removed }
+  return edited.kind === 'missing' ? { ok: true, removed: 0 } : { ok: false, kind: edited.kind }
 }

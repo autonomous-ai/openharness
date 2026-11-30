@@ -82,7 +82,7 @@ const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\
 /** One key, bare or quoted: `hooks`, `"hooks"` and `'hooks'` name the same table. */
 const segment = (key: string): string => `(?:${escape(key)}|"${escape(key)}"|'${escape(key)}')`
 /** `hooks.state` as a header path, however its dots are spaced and its keys quoted. */
-const tablePath = (table: string): string => table.split('.').map(segment).join(String.raw`[ \t]*\.[ \t]*`)
+export const tablePath = (table: string): string => table.split('.').map(segment).join(String.raw`[ \t]*\.[ \t]*`)
 /** A key in a header: bare, or a one-line string. */
 const KEY = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')`
 const HEADER = new RegExp(String.raw`^[ \t]*\[\[?[ \t]*${KEY}(?:[ \t]*\.[ \t]*${KEY})*[ \t]*\]\]?[ \t]*(?:#.*)?\r?$`)
@@ -93,7 +93,7 @@ const HEADER = new RegExp(String.raw`^[ \t]*\[\[?[ \t]*${KEY}(?:[ \t]*\.[ \t]*${
  * refuses a config.toml that does not parse, every setting in it lost: a header appended in the wrong place would
  * cost a person far more than a hook review. The text has no BOM: inspectHookFile reads past one.
  */
-const structure = (text: string): string => text
+export const structure = (text: string): string => text
   .replace(/"""[\s\S]*?"""|'''[\s\S]*?'''/g, (string) => string.replace(/[^\n]/g, ' '))
 
 /** How many arrays and inline tables a line opens, less those it closes; its strings and comment left out. */
@@ -104,7 +104,7 @@ const opens = (line: string): number => {
 
 interface Line { start: number; end: number; text: string }
 /** The table headers, in order: a line of an array or inline table that spans lines (`["a"]`) is a value. */
-function headers(shape: string): Line[] {
+export function headers(shape: string): Line[] {
   const found: Line[] = []
   let depth = 0
   let start = 0
@@ -117,7 +117,7 @@ function headers(shape: string): Line[] {
 }
 
 /** The key a quoted TOML key names; null for an escape JSON does not share. */
-function tomlKey(quoted: string): string | null {
+export function tomlKey(quoted: string): string | null {
   if (quoted.startsWith("'")) return quoted.slice(1, -1)
   try { return JSON.parse(quoted) as string } catch { return null }
 }
