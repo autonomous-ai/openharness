@@ -3,7 +3,7 @@ export type EngineName = 'claude' | 'codex'
 const NAMES: Record<EngineName, string> = { claude: 'Claude Code', codex: 'Codex' }
 
 const MINUTE_MS = 60_000
-/** Past this, trying again is no longer the advice: a line says how long it has run and the way out. */
+/** Past this, a line's advice is the way out, no longer trying again: the advice is all it changes. */
 const LONG_MS = 10 * MINUTE_MS
 
 /** What a command may be called. These words are shown, logged and recorded, so none is ever made from an argument:
@@ -32,18 +32,14 @@ export function howLong(ms: number): string {
   return minutes === 1 ? '1 minute' : `${minutes} minutes`
 }
 
-export function stillWorking(engine: EngineName, of: { words: string; began: number }, now = Date.now()): string {
-  const ran = now - of.began
-  return ran > LONG_MS
-    ? `${NAMES[engine]} has been working (${of.words}) for ${howLong(ran)}. If it does not end, restart this computer.`
-    : `${NAMES[engine]} is still working (${of.words}). Try again in a minute.`
+/** The line's first sentence alone, for where no advice fits. */
+export function working(engine: EngineName, of: { words: string; began: number }, now = Date.now()): string {
+  return `${NAMES[engine]} has been working (${of.words}) for ${howLong(now - of.began)}.`
 }
 
-export function stillBusy(engine: EngineName, of: { began: number }, now = Date.now()): string {
-  const ran = now - of.began
-  return ran > LONG_MS
-    ? `${NAMES[engine]} has been busy for ${howLong(ran)}. If it does not end, restart this computer.`
-    : `${NAMES[engine]} is still working. Try again in a minute.`
+export function stillWorking(engine: EngineName, of: { words: string; began: number }, now = Date.now()): string {
+  const advice = now - of.began > LONG_MS ? 'If it does not end, restart this computer.' : 'Try again in a minute.'
+  return `${working(engine, of, now)} ${advice}`
 }
 
 export function notRecorded(engine: EngineName, code: string): string {
