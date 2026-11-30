@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { harnessPath } from '../config/harnessHome.js'
 import { OS_SYSTEMD_UNIT, OS_UNIT_FILE, PlatformService, SYSTEMD_UNIT, defaultPlatformDeps, logonTaskName, taskName, type CommandResult, type PlatformName } from '../harnessd/platform.js'
 import { fakePlatform, type FakePlatform } from '../testing/fakePlatform.js'
 import { HARNESSD_STATUS_FILE } from './daemonState.js'
@@ -10,6 +11,7 @@ import {
   SERVICE_REGISTERED_NOT_RUNNING, SERVICE_STARTED_NOT_UP, SERVICE_USAGE, USER_ENVIRONMENT_TIMEOUT_MS, WINDOWS_SERVICE_USAGE, readUserEnvironment, serviceCommand, serviceCommandDeps, type RegRun, type ServiceCommandDeps,
 } from './serviceCommand.js'
 import { SERVICE_READ_MS, daemonCame } from './startReport.js'
+import { UNINSTALL_MARKER } from './uninstall/marker.js'
 
 /**
  * A computer in a temporary folder: a home, a data folder, an installed bundle, a pid file, and fake
@@ -42,6 +44,7 @@ function computer(platform: PlatformName) {
     settlePid: async () => {},
     readPid,
     isAlive: (pid) => pid === outside.pid || pid === fake.state().pid,
+    masterRuns: async () => { throw new Error('only Task Scheduler asks it') },
     masterPlatform: () => null,
     now: () => clock.now,
     sleep: async (ms) => { clock.now += ms },
@@ -393,6 +396,7 @@ describe('harness service with Task Scheduler', () => {
     const clock = { now: 0 }
     const deps: ServiceCommandDeps = {
       service, logFile: 'C:\\d\\harness.log', settlePid: async () => {}, readPid: () => pid, isAlive: (p) => p === pid, masterPlatform: () => null,
+      masterRuns: async (p) => p === pid,
       now: () => clock.now, sleep: async (ms) => { clock.now += ms },
       definition: () => ({ nodePath: 'C:\\n\\node.exe', scriptPath: script, logFile: 'C:\\d\\harness.log', home: 'C:\\Users\\demo', env: over.carried ?? {}, launcherPath: launcher }),
       bundleExists: (path) => existsSync(path), ensureDir: () => {},
@@ -438,9 +442,42 @@ describe('harness service with Task Scheduler', () => {
       const name = taskName('demo')
       expect(schtasks(w.calls)).toEqual([expect.stringMatching(/harnessd-task\.xml \/F$/), expect.stringMatching(/harnessd-logon-task\.xml \/F$/), `schtasks /Run /TN ${name}`])
       expect(w.calls.find((call) => call.startsWith('schtasks /Create'))!.startsWith(`schtasks /Create /TN ${name} /XML `)).toBe(true)
-      expect(w.locks).toEqual(['start', 'start released'])
+      expect(w.locks).toEqual(['start', 'start released', 'start', 'start released'])
       expect(w.out[0]).toBe('✓ Task Scheduler starts the Harness daemon when you sign in to Windows, and again within 5 minutes if it stops (pid 4343 runs now).')
       expect(w.err).toEqual([])
+    } finally { rmSync(w.dir, { recursive: true, force: true }) }
+  })
+
+  // A daemon that died without its clean-up leaves its pid file, and Windows gives the pid to the next process: that
+  // process was "already running", the task was not run, and the install answered 0 with no daemon.
+  it('runs the task over a pid file whose pid is another process now, forgotten under the lock, as `harness start` does', async () => {
+    const w = windows({ pid: 4040 })
+    try {
+      const judged: string[] = []
+      w.deps.isAlive = () => true
+      w.deps.masterRuns = async (pid) => {
+        judged.push(`${pid} ${w.locks.at(-1)}`)
+        // What the process table's judge does under the lock (startIfDown.ts).
+        w.setPid(null)
+        return false
+      }
+      await expect(serviceCommand(['install'], w.deps)).resolves.toBe(0)
+      expect(judged).toEqual(['4040 start'])
+      expect(schtasks(w.calls).at(-1)).toBe(`schtasks /Run /TN ${taskName('demo')}`)
+      expect(w.out[0]).toContain('(pid 4343 runs now)')
+      expect(w.err).toEqual([])
+    } finally { rmSync(w.dir, { recursive: true, force: true }) }
+  })
+
+  it('runs the task when the lock to judge the pid file under is held, as `harness start` does', async () => {
+    const w = windows()
+    try {
+      let taken = 0
+      const withLock = w.deps.withLock
+      w.deps.withLock = (purpose, fn) => ++taken === 2 ? Promise.reject(new Error('held')) : withLock(purpose, fn)
+      await expect(serviceCommand(['install'], w.deps)).resolves.toBe(0)
+      expect(taken).toBe(2)
+      expect(schtasks(w.calls).at(-1)).toBe(`schtasks /Run /TN ${taskName('demo')}`)
     } finally { rmSync(w.dir, { recursive: true, force: true }) }
   })
 
@@ -587,6 +624,29 @@ describe('harness service with Task Scheduler', () => {
         'Task Scheduler will start Harness when you sign in to Windows. It did not start it now: it runs the task only in a session at the Windows desktop, not over SSH.',
         '  start it now: harness start',
       ])
+    } finally { rmSync(w.dir, { recursive: true, force: true }) }
+  })
+
+  // The task's own start does nothing while `harness uninstall` is at work (startIfDown.ts): it said that Task Scheduler
+  // runs the task only at the desktop, and install.ps1 took the 5 for an install that went well.
+  it('says when `harness uninstall` at work is what kept the task from starting Harness, and answers 6', async () => {
+    const w = windows({ answers: { 'schtasks /Run': { status: 0, stdout: 'SUCCESS', stderr: '' } } })
+    try {
+      await expect(serviceCommand(['install'], { ...w.deps, uninstalling: () => true })).resolves.toBe(SERVICE_STARTED_NOT_UP)
+      expect(w.err).toEqual(['✗ `harness uninstall` is at work here; run this again once it is done.'])
+      expect(w.out).toEqual([])
+    } finally { rmSync(w.dir, { recursive: true, force: true }) }
+  })
+
+  it.each([
+    ['a daemon that came up', { pid: 4040 }, 0],
+    ['the task\'s own start at work', { answers: { 'schtasks /Run': { status: 0, stdout: 'SUCCESS', stderr: '' } }, lockHeld: () => true }, SERVICE_STARTED_NOT_UP],
+  ])('does not ask for an uninstall over %s', async (_, over, code) => {
+    const w = windows(over)
+    try {
+      const uninstalling = vi.fn(() => true)
+      await expect(serviceCommand(['install'], { ...w.deps, uninstalling })).resolves.toBe(code)
+      expect(uninstalling).not.toHaveBeenCalled()
     } finally { rmSync(w.dir, { recursive: true, force: true }) }
   })
 
@@ -806,6 +866,22 @@ describe('this computer\'s command dependencies', () => {
     try {
       await expect(deps.came!(500, 0)).resolves.toEqual({ works: false, reason: 'no tmux' })
     } finally { rmSync(HARNESSD_STATUS_FILE, { force: true }) }
+    // The judge and the marker of `harness start --if-down`.
+    await expect(deps.masterRuns(process.pid)).resolves.toBe(true)
+    await expect(deps.masterRuns(2 ** 30)).resolves.toBe(false)
+    const home = mkdtempSync(join(tmpdir(), 'service-deps-home-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      expect(deps.uninstalling!()).toBe(false)
+      const marker = harnessPath(UNINSTALL_MARKER)
+      mkdirSync(dirname(marker), { recursive: true })
+      writeFileSync(marker, `${Math.floor(Date.now() / 1000)}\n`)
+      expect(deps.uninstalling!()).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
