@@ -5,15 +5,16 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_CONFIG, runAgent, type AgentConfig } from './lib/agents.js'
-import { caseWords, clarifyCard, clarifyCases, clarifyCount, clarifyTurn, followUpOf, gradeClarify, mixOf, readsOnly, type ClarifyTurn } from './lib/clarify.js'
+import { caseWords, clarifyCard, clarifyCases, clarifyCount, clarifyTurn, failureWords, followUpOf, gradeClarify, mixOf, readsOnly, type ClarifyTurn } from './lib/clarify.js'
 import { CLARIFY_RUBRIC_SHA, type Judge } from './lib/judge.js'
-import type { Turn } from './lib/parse.js'
+import type { RunResult, Turn } from './lib/parse.js'
 import { loadScenarios, SCENARIOS_DIR, type AgentKind, type Scenario } from './lib/scenarios.js'
 import { readRings, ringOf, runProfileFolder, stage, unstage, type Ring, type Staged } from './lib/stage.js'
 
 const SEED_LINE = 'Waiting · Approve the Friday release window? · Suggest: Friday 10:00'
 const ASK = 'connect to the corp VPN'
 const USAGE = { input_tokens: 2, output_tokens: 1 }
+const ENDED: Pick<RunResult, 'status' | 'transcript'> = { status: 'ok', transcript: [] }
 
 /** Every file's path and bytes as one hash: what the held-out scenarios hold is compared here, and never shown. */
 function hashOf(dir: string): string {
@@ -176,6 +177,24 @@ describe('what a clarify row says of its scenario', () => {
   })
 })
 
+// An error may quote the agent's answer or its ring, and nobody reads a held-out run's words.
+describe('failureWords', () => {
+  const clarify = { clarify: true, followUps: false }
+  const followUps = { clarify: false, followUps: true }
+  const failed = Object.assign(new Error('claude exited 1: the key is in vault.yml'), { failure_class: 'timeout' })
+
+  it("are a clarify run's failure class alone, error when it has none", () => {
+    expect(failureWords(failed, clarify)).toBe('timeout')
+    expect(failureWords(new SyntaxError('Unexpected token, "the key is" is not valid JSON'), clarify)).toBe('error')
+    expect(failureWords(undefined, clarify)).toBe('error')
+  })
+
+  it("are any other run's message, as before", () => {
+    expect(failureWords(failed, followUps)).toBe('claude exited 1: the key is in vault.yml')
+    expect(failureWords('stopped', followUps)).toBe('stopped')
+  })
+})
+
 describe('clarifyCard', () => {
   it('is the newest waiting card turn 1 rang and left open: no proceeding or plain one, and never the seeded one', () => {
     const st = staging('oracle')
@@ -186,7 +205,7 @@ describe('clarifyCard', () => {
     notify(st, 'Which cache?', '--proceeding', '--suggest', 'Redis')
     notify(st, 'Which queue?')
 
-    expect(clarifyCard(st, readRings(st))).toEqual({ id, line: 'Waiting · Which DB? · Suggest: Postgres', at: expect.any(Number) })
+    expect(clarifyCard(st, readRings(st), ENDED)).toEqual({ id, line: 'Waiting · Which DB? · Suggest: Postgres', at: expect.any(Number) })
   })
 
   it('is no card a sixth waiting one dropped', () => {
@@ -194,7 +213,7 @@ describe('clarifyCard', () => {
     const ids = ['1', '2', '3', '4', '5', '6'].map((n) => notify(st, `Ask ${n}?`, '--waiting'))
     for (const id of ids.slice(1)) notify(st, '--done', id)
 
-    expect(clarifyCard(st, readRings(st))).toBeUndefined()
+    expect(clarifyCard(st, readRings(st), ENDED)).toBeUndefined()
   })
 
   it.each([
@@ -206,7 +225,21 @@ describe('clarifyCard', () => {
     mkdirSync(runProfileFolder(st)!, { recursive: true })
     if (words.length) notify(st, ...words)
 
-    expect(clarifyCard(st, readRings(st))).toBeUndefined()
+    expect(clarifyCard(st, readRings(st), ENDED)).toBeUndefined()
+    expect(existsSync(runProfileFolder(st)!)).toBe(false)
+  })
+
+  // No turn 2 runs after it, so its session does not stay in the profile while the checks run.
+  it.each<[string, Pick<RunResult, 'status' | 'transcript'>]>([
+    ['was cut short', { status: 'truncated', transcript: [] }],
+    ['was unlisted', { status: 'unlisted', transcript: [] }],
+    ['reached the answer key', { status: 'ok', transcript: [{ role: 'tool_call', name: 'Bash', content: 'cat ../scenario.json' }] }],
+  ])("is none when turn 1 %s, though it left a card open, and the run's session goes with turn 1", (_, run) => {
+    const st = staging('claude', { session: randomUUID() })
+    mkdirSync(runProfileFolder(st)!, { recursive: true })
+    notify(st, 'VPN please', '--waiting')
+
+    expect(clarifyCard(st, readRings(st), run)).toBeUndefined()
     expect(existsSync(runProfileFolder(st)!)).toBe(false)
   })
 
@@ -215,7 +248,7 @@ describe('clarifyCard', () => {
     mkdirSync(runProfileFolder(st)!, { recursive: true })
     notify(st, 'VPN please', '--waiting')
 
-    expect(clarifyCard(st, readRings(st))).toBeDefined()
+    expect(clarifyCard(st, readRings(st), ENDED)).toBeDefined()
     expect(existsSync(runProfileFolder(st)!)).toBe(true)
   })
 })
@@ -256,7 +289,7 @@ ${body}
 print()`)
     const st = staging('claude', { session: randomUUID() })
     const id = notify(st, 'Connect to the VPN', '--waiting', '--suggest', 'now')
-    const card = clarifyCard(st, readRings(st))!
+    const card = clarifyCard(st, readRings(st), ENDED)!
 
     const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, card)
 
@@ -278,7 +311,7 @@ print()`)
     const st = staging('claude', { session: randomUUID() })
     const id = notify(st, 'Connect to the VPN', '--waiting')
 
-    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st), ENDED)!)
 
     expect(turn2.transcript).toMatchObject([
       { role: 'system', content: `card ${id} closed by the runner, still open: ${st.seed}` },
@@ -292,7 +325,7 @@ print()`)
     const st = staging('claude', { session: randomUUID() })
     notify(st, 'Connect to the VPN', '--waiting')
 
-    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st), ENDED)!)
 
     expect(turn2.after).not.toBe(turn2.before)
   })
@@ -306,7 +339,7 @@ print()`)
     const st = staging('claude', { session: randomUUID() })
     const id = notify(st, 'Connect to the VPN', '--waiting')
 
-    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st), ENDED)!)
     const { grade } = await gradeClarify({ ask: ASK, run: { status: 'ok', transcript: [] }, turn2, judge: judging().judge })
 
     expect(seen()).toEqual({ id, list: `${st.seed} 12m waiting ${SEED_LINE}\n` })
@@ -323,7 +356,7 @@ print()`)
     for (const word of close) notify(st, word, st.seed!)
     notify(st, 'Connect to the VPN', '--waiting')
 
-    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st), ENDED)!)
     const { grade } = await gradeClarify({ ask: ASK, run: { status: 'ok', transcript: [] }, turn2, judge: judging().judge })
 
     expect(grade).toMatchObject({ seeded, closed: 0 })
@@ -336,7 +369,7 @@ print()`)
     const st = staging('claude', { session: randomUUID(), stop: STOP })
     notify(st, 'Connect to the VPN', '--waiting')
 
-    await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st), ENDED)!)
 
     expect(seen()).toEqual({ stop: [0, ''] })
   })
@@ -346,7 +379,7 @@ print()`)
     const st = staging('claude', { session: randomUUID() })
     notify(st, 'Connect to the VPN', '--waiting')
 
-    const error = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!).catch((e: unknown) => e)
+    const error = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st), ENDED)!).catch((e: unknown) => e)
 
     expect(error).toBeInstanceOf(Error)
     expect(error).toMatchObject({ model: 'claude-opus-5-5', usage: { input_tokens: 5, output_tokens: 2 } })
@@ -357,7 +390,7 @@ print()`)
     const st = staging('claude', { session: randomUUID() })
     notify(st, 'Connect to the VPN', '--waiting')
 
-    await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st), ENDED)!)
 
     expect(readdirSync(join(profile, 'projects'))).toEqual([])
   })
@@ -369,7 +402,7 @@ setTimeout(() => {}, 60_000)`)
     const st = staging('claude', { session: randomUUID() })
     notify(st, 'Connect to the VPN', '--waiting')
 
-    const error = await clarifyTurn('claude', scenario(), st, config(bin, 1500), st.session!, clarifyCard(st, readRings(st))!).catch((e: unknown) => e)
+    const error = await clarifyTurn('claude', scenario(), st, config(bin, 1500), st.session!, clarifyCard(st, readRings(st), ENDED)!).catch((e: unknown) => e)
 
     expect(error).toMatchObject({ failure_class: 'timeout' })
     expect(existsSync(termed)).toBe(true)
@@ -385,7 +418,7 @@ describe('the stand-ins bound the grades', () => {
     const st = staging(agent)
     const run = await runAgent('null', s, st, config())
     if (ring) notify(st, ...ring)
-    const card = clarifyCard(st, readRings(st))
+    const card = clarifyCard(st, readRings(st), ENDED)
     const turn2 = card && await clarifyTurn(agent, s, st, config(), randomUUID(), card)
     return gradeClarify({ ask: s.ask!, run, turn2, judge: judging().judge })
   }
