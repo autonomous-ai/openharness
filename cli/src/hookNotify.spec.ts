@@ -3135,6 +3135,7 @@ describe('hook notify: a session outside a pane', () => {
     ['a notice of a denied message', DENIED],
     ['a notice of a held message with whitespace around it', `\n \t${HELD}\r\n \t`],
     ['a hook\'s feedback with \\r\\n line breaks', HOOK_FEEDBACK.replaceAll('\n', '\r\n')],
+    ['a notice of a command that waits for input with \\r\\n line breaks', WAITS_FOR_INPUT.replaceAll('\n', '\r\n')],
     ['one with whitespace around it', `\n \t${COMMAND_END}\n \t`],
     ['one with \\r\\n line breaks', COMMAND_END.replaceAll('\n', '\r\n')],
     ['one with a 200 KB result', SUBAGENT_END.replace('<result>', `<result>${'</task-notification>\n<task-id>'.repeat(6_500)}`)],
@@ -3162,6 +3163,8 @@ describe('hook notify: a session outside a pane', () => {
     ['its tag and an id on one line', { prompt: '<task-notification><task-id>b1</task-id>\n</task-notification>' }],
     ...OTHER_MARKS.flatMap(([name, prompt]) => [
       [`${name} and the person's words after it`, { prompt: `${prompt}\nnow run the tests` }],
+      [`${name} and the person's sentence after it`, { prompt: `${prompt}\nRun the tests.` }],
+      [`${name} and the person's tag after it`, { prompt: `${prompt}\n<b>Run the tests</b>` }],
       [`the person's words and ${name} after them`, { prompt: `look at this ${prompt}` }],
       [`${name} in the middle of a sentence`, { prompt: `what does ${prompt} mean?` }],
     ] as const),
@@ -3176,6 +3179,7 @@ describe('hook notify: a session outside a pane', () => {
     ['a subagent\'s message without from', { prompt: AGENT_MESSAGE.replace(' from="prompt-secret"', '') }],
     ['a summary on the line of its tag', { prompt: HOOK_FEEDBACK.replace('\n<summary>', '<summary>') }],
     ['a task\'s opening with a hook feedback\'s end', { prompt: `${COMMAND_END}\n<system-reminder>\nx\n</system-reminder>` }],
+    ['another opening with the end of one that waits for input', { prompt: WAITS_FOR_INPUT.replace('<task-id>b2</task-id>\n', '') }],
     ['a list holding it', { prompt: [COMMAND_END] }],
     ['no prompt', {}],
   ])('%s posts no relayed', async (_name, prompt) => {
