@@ -284,3 +284,16 @@ export async function codexRemove({ run, home }: CodexPluginDeps): Promise<Codex
   if (typeof supported !== 'function') return supported
   return await change(supported, ['plugin', 'remove', DIAL_PLUGIN_ID], LOCAL_MS, 'remove') ?? { ok: true }
 }
+
+/** Removes the `openharness` marketplace, only when it is Harness's [folder] and no plugin but harness-device comes from
+ *  it, on or off. Nothing to remove runs nothing. */
+export async function codexMarketplaceRemove({ run, home }: CodexPluginDeps, folder: string): Promise<{ ok: true; removed: boolean } | CodexFailure> {
+  if (!run) return { ok: true, removed: false }
+  const config = readConfig(home)
+  if (config === 'unknown') return CONFIG
+  const shared = Object.keys(table(config.plugins) ?? {}).some((id) => id !== DIAL_PLUGIN_ID && id.endsWith(`@${MARKETPLACE}`))
+  if (shared || marketplaceIn(config, folder) !== 'harness') return { ok: true, removed: false }
+  const supported = await supportedRun(run)
+  if (typeof supported !== 'function') return supported
+  return await change(supported, ['plugin', 'marketplace', 'remove', MARKETPLACE], LOCAL_MS, 'marketplace') ?? { ok: true, removed: true }
+}
