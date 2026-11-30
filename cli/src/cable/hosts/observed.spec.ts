@@ -8692,6 +8692,58 @@ describe('ObservedSource and words on their way to a session', () => {
     expect([out(), src.cardWordsOut(other.id)]).toEqual([true, false])
   })
 
+  // What closes no card at a start that may be a card's words closes none at one that may be Clarify's.
+  it('Clarify\'s are a card\'s: from the send until it rested 5 s, and off at once when refused', async () => {
+    const { src, clock, agent, out } = given({}, {
+      mod: true, fakes: { toMod: vi.fn(async (): Promise<Delivery> => 'taken').mockResolvedValueOnce('busy') },
+    })
+    for (const ok of [false, true]) {
+      const sent = src.send(agent, 'next', 'clarify')
+      expect(out()).toBe(true)
+      expect(await sent).toMatchObject({ ok })
+      expect(out()).toBe(ok)
+    }
+    clock.t += 4_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
+    ['its mod', {}, { mod: true }],
+    ['its terminal', inOrca, {}],
+    ['Codex\'s queue', cx, {}],
+  ])('the turn Clarify\'s words start by %s is Clarify\'s, and the next the person\'s', async (_route, session, over) => {
+    const { src, agent, hook } = given(session, over)
+    expect(await src.send(agent, 'next', 'clarify')).toEqual({ ok: true })
+    expect([hook('turn-start'), hook('turn-stop'), hook('turn-start')]).toEqual(['clarify', undefined, 'person'])
+  })
+
+  it('each words\' turn is what they were, in the order they went', async () => {
+    const { src, agent, hook } = given({}, { mod: true })
+    for (const what of ['card', 'clarify', 'plain', 'clarify'] as const) await src.send(agent, 'next', what)
+    await src.send(agent, 'next')
+    expect(Array.from({ length: 6 }, () => hook('turn-start'))).toEqual(['dial', 'clarify', 'dial', 'clarify', 'dial', 'person'])
+  })
+
+  // Its words are known only by being next in line.
+  it('a sentence typed while Clarify\'s words wait takes their place; another session\'s message does not', async () => {
+    const { src, ev, agent, hook } = given({}, { mod: true })
+    await src.send(agent, 'next', 'clarify')
+    expect(src.ingest(ev('turn-start', { relayed: true }))).toBe('relayed')
+    expect([hook('turn-start'), hook('turn-start')]).toEqual(['clarify', 'person'])
+  })
+
+  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
+    ['its mod', {}, { mod: true, fakes: toMod('busy') }],
+    ['its terminal', inOrca, typed(false)],
+    ['Codex\'s queue', cx, { fakes: queue(async () => FAILED) }],
+  ])('Clarify\'s words that %s did not take start no turn', async (_route, session, over) => {
+    const { src, agent, hook } = given(session, over)
+    expect(await src.send(agent, 'next', 'clarify')).toMatchObject({ ok: false })
+    expect(hook('turn-start')).toBe('person')
+  })
+
   it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1], string?]>([
     ['too long', inOrca, {}, 'x'.repeat(MAX_TEXT + 1)],
     ['its session ended', inOrca, { hooks: ['session-start', 'session-end'] }],
