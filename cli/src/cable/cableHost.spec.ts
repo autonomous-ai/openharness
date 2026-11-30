@@ -1441,7 +1441,7 @@ describe('the dial that shows one app at a time', () => {
       await today()
     })
 
-    it('another app shown is not scoped: with Orca in front, a pick of Ghostty lists Ghostty\'s two, and a pick back lists all of Orca\'s', async () => {
+    it('another app shown is not scoped: with Orca in front, a pick of Ghostty lists Ghostty\'s two, and a pick back lists Orca\'s scope', async () => {
       const { host, settle } = settling(mixed())
       settle('orca')
       host.setScope('orca', without('o2'))
@@ -1451,8 +1451,8 @@ describe('the dial that shows one app at a time', () => {
       expect(ghostty.total).toBe(2)
       expect(host.pickApp('orca')).toBe('switched')
       const orca = await host.listAgentSnapshot({ apps: true })
-      expect(ids(orca)).toEqual(['o1', 'o2', 'o3'])
-      expect(orca.total).toBe(3)
+      expect(ids(orca)).toEqual(['o1', 'o3'])
+      expect(orca.total).toBe(2)
     })
 
     it('a dial that does not say appFilter gets the single ring, scope or not', async () => {
@@ -1499,16 +1499,19 @@ describe('the dial that shows one app at a time', () => {
       expect(ids(await host.listAgentSnapshot({ apps: true }))).toContain('o17')
     })
 
-    describe('a pick of the app on the dial lists its whole ring (docs/plans/2026-11-30-pro-app-swipe-design.md §5)', () => {
+    describe('a pick of the app on a Pro lists its whole ring there (docs/plans/2026-11-30-pro-app-swipe-design.md §5)', () => {
       const whole = ['o1', 'o2', 'o3']
       const narrowed = ['o1', 'o3']
-      const list = async (host: DaemonCableHost): Promise<string[]> => ids(await host.listAgentSnapshot({ apps: true }))
+      /** The read of the Pro that picked. */
+      const list = async (host: DaemonCableHost): Promise<string[]> => ids(await host.listAgentSnapshot({ apps: true, whole: true }))
+      /** Any other dial's read. */
+      const scoped = async (host: DaemonCableHost): Promise<string[]> => ids(await host.listAgentSnapshot({ apps: true }))
       /** Orca picked over Ghostty in front, then in front itself as the pick brings it; o2 is in another worktree. */
       function picked(): ReturnType<typeof settling> {
         const on = settling(mixed())
         on.settle('ghostty')
         on.host.setScope('orca', without('o2'))
-        expect(on.host.pickApp('orca')).toBe('switched')
+        expect(on.host.pickApp('orca', 'pick', true)).toBe('switched')
         on.settle('orca')
         return on
       }
@@ -1517,12 +1520,12 @@ describe('the dial that shows one app at a time', () => {
         const { host, settle } = settling(mixed())
         settle('ghostty')
         host.setScope('orca', without('o2'))
-        expect(host.pickApp('orca')).toBe('switched')
-        const before = await host.listAgentSnapshot({ apps: true })
+        expect(host.pickApp('orca', 'pick', true)).toBe('switched')
+        const before = await host.listAgentSnapshot({ apps: true, whole: true })
         expect(ids(before)).toEqual(whole)
         expect(before.total).toBe(3)
         settle('orca')
-        const after = await host.listAgentSnapshot({ apps: true })
+        const after = await host.listAgentSnapshot({ apps: true, whole: true })
         expect(ids(after)).toEqual(whole)
         expect(after.total).toBe(3)
         expect(after.agents).toHaveLength(after.apps!.apps.find((a) => a.id === 'orca')!.count)
@@ -1533,7 +1536,7 @@ describe('the dial that shows one app at a time', () => {
         settle('orca')
         host.setScope('orca', without('o2'))
         expect(await list(host)).toEqual(narrowed)
-        expect(host.pickApp('orca')).toBe('same')
+        expect(host.pickApp('orca', 'pick', true)).toBe('same')
         expect(await list(host)).toEqual(whole)
       })
 
@@ -1562,8 +1565,57 @@ describe('the dial that shows one app at a time', () => {
 
       it('a pick the dial ignored ends nothing', async () => {
         const { host } = picked()
-        expect(host.pickApp('cursor')).toBe('ignored')
+        expect(host.pickApp('cursor', 'pick', true)).toBe('ignored')
         expect(await list(host)).toEqual(whole)
+      })
+
+      it('a round dial\'s read is scoped through all of it', async () => {
+        const { host } = picked()
+        expect(await scoped(host)).toEqual(narrowed)
+        host.setScope('orca', without('o1'))
+        expect([await scoped(host), await list(host)]).toEqual([['o2', 'o3'], whole])
+      })
+
+      it('a round dial\'s pick of Orca, switched, narrows as Orca settles, for a Pro too', async () => {
+        const { host, settle } = settling(mixed())
+        settle('ghostty')
+        host.setScope('orca', without('o2'))
+        expect(host.pickApp('orca')).toBe('switched')
+        expect([await scoped(host), await list(host)]).toEqual([whole, whole])
+        settle('orca')
+        expect([await scoped(host), await list(host)]).toEqual([narrowed, narrowed])
+      })
+
+      it('a round dial\'s pick of Orca, same, leaves it narrowed, for a Pro too', async () => {
+        const { host, settle } = settling(mixed())
+        settle('orca')
+        host.setScope('orca', without('o2'))
+        expect(await scoped(host)).toEqual(narrowed)
+        expect(host.pickApp('orca')).toBe('same')
+        expect([await scoped(host), await list(host)]).toEqual([narrowed, narrowed])
+      })
+
+      it('a Pro\'s pick of Orca after a round dial\'s, same, is the Pro\'s alone', async () => {
+        const { host, settle } = settling(mixed())
+        settle('ghostty')
+        host.setScope('orca', without('o2'))
+        expect(host.pickApp('orca')).toBe('switched')
+        settle('orca')
+        expect(host.pickApp('orca', 'pick', true)).toBe('same')
+        expect([await scoped(host), await list(host)]).toEqual([narrowed, whole])
+      })
+
+      it('a round dial\'s pick of Orca on its page leaves the Pro\'s as it is', async () => {
+        const { host } = picked()
+        expect(host.pickApp('orca')).toBe('same')
+        expect([await scoped(host), await list(host)]).toEqual([narrowed, whole])
+      })
+
+      it('a round dial\'s pick of another app ends the Pro\'s', async () => {
+        const { host } = picked()
+        expect(host.pickApp('ghostty')).toBe('switched')
+        expect(host.pickApp('orca')).toBe('switched')
+        expect([await scoped(host), await list(host)]).toEqual([narrowed, narrowed])
       })
 
       it('a notice of an Orca agent holds nothing', async () => {
@@ -1584,8 +1636,8 @@ describe('the dial that shows one app at a time', () => {
           on.settle('orca')
           on.host.setScope('orca', without('o2'))
           expect(await list(on.host)).toEqual(narrowed)
-          expect(on.host.pickApp('harness')).toBe('tabs')
-          expect(on.host.pickApp('orca')).toBe('switched')
+          expect(on.host.pickApp('harness', 'pick', true)).toBe('tabs')
+          expect(on.host.pickApp('orca', 'pick', true)).toBe('switched')
           return on
         }
 
@@ -1597,17 +1649,17 @@ describe('the dial that shows one app at a time', () => {
         it('Harness picked after it, then Orca by hand: narrowed', async () => {
           const { host, settle } = await pickedOffTab()
           expect(await list(host)).toEqual(whole)
-          expect(host.pickApp('harness')).toBe('tabs')
+          expect(host.pickApp('harness', 'pick', true)).toBe('tabs')
           settle('harness')
           settle('orca')
           expect(await list(host)).toEqual(narrowed)
         })
 
         // Nothing settles and no page turns, so only the pick of Harness itself ends the pick of Orca here.
-        it('Harness picked after it, then the window closed: narrowed', async () => {
+        it.each([['the Pro', true], ['a round dial', false]])('Harness picked after it by %s, then the window closed: narrowed', async (_who, pro) => {
           const { host } = await pickedOffTab()
           expect(await list(host)).toEqual(whole)
-          expect(host.pickApp('harness')).toBe('tabs')
+          expect(pro ? host.pickApp('harness', 'pick', true) : host.pickApp('harness')).toBe('tabs')
           host.setSwarms(null)
           expect(await list(host)).toEqual(narrowed)
         })

@@ -6214,6 +6214,146 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
     })
   })
 
+  describe('a Pro and a round dial on one host, Orca picked (§5)', () => {
+    const WHOLE = ['o1', 'o2', 'o3']
+    const SCOPED = ['o1', 'o3']
+
+    /** A Pro and a round dial, with Ghostty settled in front and o2 in another worktree than the one on Orca's screen. */
+    async function both() {
+      vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+      onTestFinished(() => { vi.useRealTimers() })
+      const settles: Array<() => void> = []
+      const sessions: CableSession[] = []
+      const host: DaemonCableHost = new DaemonCableHost({
+        sessions: () => [], displayName: () => '', machineName: () => 'this-mac', machineId: () => 'mac-local', computerId: () => 'abc',
+        sendTurn: vi.fn(), stopTurn: vi.fn(), answer: vi.fn(), recent: () => [], recentAsks: () => [], log: vi.fn(),
+        appTimer: (_ms, run) => { settles.push(run); return () => {} },
+        // As devices.ts tells its dials.
+        appSwitched: () => queueMicrotask(() => { for (const session of sessions) void session.syncAgents() }),
+      })
+      const agents = [agent('o1', 'orca'), agent('g1', 'ghostty'), agent('o2', 'orca'), agent('o3', 'orca')]
+      host.setRegistry(new HostRegistry([host.harness, {
+        id: 'observed', list: () => agents, focus: async () => true,
+        capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
+      }]))
+      const front = (app: string) => { host.front(app); settles.at(-1)!() }
+      const scope = (...out: string[]) => host.setScope('orca', { inScope: (id) => !out.includes(id) })
+      front('ghostty')
+      scope('o2')
+      const picks = vi.spyOn(host, 'pickApp')
+      const plug = async (hello: Record<string, string>) => {
+        const ports: LoopbackPort[] = []
+        const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
+          const next = new LoopbackPort(onData, onClosed)
+          ports.push(next)
+          return next
+        })
+        session.start()
+        sessions.push(session)
+        onTestFinished(() => session.stop())
+        const port = () => ports.at(-1)!
+        const greet = async (nth: number) => {
+          await vi.waitFor(() => expect(ports).toHaveLength(nth), NEXT_TICKS)
+          // The session takes the port it opened a step later, and a hello before that is forgotten.
+          await settle()
+          port().say({ t: 'hello', product: 'harness', ...hello })
+          await vi.waitFor(() => expect(port().types()).toContain('notif.replace'))
+        }
+        await greet(1)
+        const picked = async (msg: Record<string, unknown>) => {
+          picks.mockClear()
+          port().say(msg)
+          await vi.waitFor(() => expect(picks).toHaveBeenCalled())
+          await settle()
+          return picks.mock.results[0].value
+        }
+        return {
+          /** The whole list it holds, a push gap later. */
+          ring: async () => {
+            vi.advanceTimersByTime(1_100)
+            await session.syncAgents()
+            const { sent } = port()
+            return sent.slice(sent.findLastIndex((m) => m.t === 'agents.begin')).filter((m) => m.t === 'agent').map((m) => m.id)
+          },
+          pick: (app: string) => picked({ t: 'app.pick', app }),
+          tap: (agentId: string) => picked({ t: 'agent.open', agentId }),
+          replug: async () => {
+            await port().close('unplugged')
+            // The tick reopens a port 2 s after it last opened one.
+            vi.advanceTimersByTime(2_000)
+            await greet(ports.length + 1)
+          },
+          unplug: () => port().close('unplugged'),
+        }
+      }
+      const pro = await plug({ mac: 'aa:bb', ...PRO })
+      const round = await plug({ mac: 'cc:dd', appFilter: 'v1' })
+      return { front, scope, pro, round, rings: async () => [await pro.ring(), await round.ring()] }
+    }
+
+    /** Orca picked on the Pro, and settled in front as the pick brings it. */
+    async function picked() {
+      const on = await both()
+      expect(await on.pro.pick('orca')).toBe('switched')
+      expect(await on.rings()).toEqual([WHOLE, WHOLE])
+      on.front('orca')
+      return on
+    }
+
+    it("picked on the Pro: whole there and the worktree's on the round dial, through a worktree change", async () => {
+      const { scope, rings } = await picked()
+      expect(await rings()).toEqual([WHOLE, SCOPED])
+      scope('o1')
+      expect(await rings()).toEqual([WHOLE, ['o2', 'o3']])
+    })
+
+    it("the round dial's own pick of Orca after it changes neither", async () => {
+      const { round, rings } = await picked()
+      expect(await round.pick('orca')).toBe('same')
+      expect(await rings()).toEqual([WHOLE, SCOPED])
+    })
+
+    it('picked on the round dial, then on the Pro', async () => {
+      const { front, pro, round, rings } = await both()
+      expect(await round.pick('orca')).toBe('switched')
+      front('orca')
+      expect(await rings()).toEqual([SCOPED, SCOPED])
+      expect(await pro.pick('orca')).toBe('same')
+      expect(await rings()).toEqual([WHOLE, SCOPED])
+    })
+
+    it("another app picked on the round dial ends the Pro's pick", async () => {
+      const { round, rings } = await picked()
+      expect(await round.pick('ghostty')).toBe('switched')
+      expect(await rings()).toEqual([['g1'], ['g1']])
+      expect(await round.pick('orca')).toBe('switched')
+      expect(await rings()).toEqual([SCOPED, SCOPED])
+    })
+
+    it("the Pro unplugged and back: the worktree's, until it picks again", async () => {
+      const { pro, rings } = await picked()
+      await pro.replug()
+      expect(await rings()).toEqual([SCOPED, SCOPED])
+      expect(await pro.pick('orca')).toBe('same')
+      expect(await rings()).toEqual([WHOLE, SCOPED])
+    })
+
+    it("the round dial alone, the Pro unplugged after its pick: the worktree's", async () => {
+      const { pro, round } = await picked()
+      await pro.unplug()
+      expect(await round.ring()).toEqual(SCOPED)
+    })
+
+    it("a notice's open on either sets nothing", async () => {
+      const { front, pro, round, rings } = await both()
+      expect(await round.tap('o1')).toBe('switched')
+      front('orca')
+      expect(await rings()).toEqual([SCOPED, SCOPED])
+      expect(await pro.tap('o1')).toBe('same')
+      expect(await rings()).toEqual([SCOPED, SCOPED])
+    })
+  })
+
   // CI, 2026-11-30 (e2e dialHostHerdrKitty): the row said herdr on both pages, so the list never went again under herdr's.
   it("a round dial's list goes again under herdr's page, which a herdr lookup turned it to", async () => {
     const A = observedAgentId('claude', 'sess-a')
@@ -7352,15 +7492,37 @@ describe('the app filter', () => {
     } finally { await session.stop(); vi.useRealTimers() }
   })
 
+  // The list alone is asked for whole: what else the host is asked is as before (docs/plans/2026-11-30-pro-app-swipe-design.md §5).
+  it.each(['switched', 'same', 'tabs', 'ignored'] as const)("a Harness Pro's pick asks for the whole ring, and so do its lists unless it was ignored: %s", async (answer) => {
+    const appFocus = vi.fn()
+    const { host, pickApp, asked } = appHost({ appFocus })
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await session.syncAgents()
+      expect(asked.at(-1)).toEqual({ apps: true })
+      pickApp.mockReturnValueOnce(answer)
+      port.say({ t: 'app.pick', app: 'vscode' })
+      await vi.waitFor(() => expect(pickApp.mock.calls).toEqual([['vscode', 'pick', true]]))
+      await session.syncAgents()
+      expect(asked.at(-1)).toEqual(answer === 'ignored' ? { apps: true } : { apps: true, whole: true })
+      appFocus.mockClear()
+      await session.viewChanged()
+      expect(appFocus.mock.calls).toEqual([[{ apps: true }]])
+    } finally { await session.stop() }
+  })
+
   it('app.pick that switches is answered with apps and the new ring at once', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] })
-    const { host, pickApp } = appHost()
+    const { host, pickApp, asked } = appHost()
     const { session, port } = await greeted(host)
     try {
       port.sent.length = 0
       port.say({ t: 'app.pick', app: 'vscode' })
       await vi.waitFor(() => expect(listTypes(port)).toEqual(['apps', 'agents.begin', 'agent', 'agent', 'agents.end']))
       expect(pickApp.mock.calls).toEqual([['vscode']])
+      expect(asked.at(-1)).toEqual({ apps: true })
       expect(listFrames(port)[0]).toMatchObject({ t: 'apps', shown: 'vscode' })
       expect(listFrames(port).filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['v1', 'v2'])
       expect(listFrames(port).at(-1)).toEqual({ t: 'agents.end', total: 2, tab: '', view: 'machine' })
@@ -8106,7 +8268,7 @@ describe('the app filter', () => {
         clear(port)
         port.say({ t: 'app.pick', app: 'vscode' })
         await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
-        expect(pickApp).toHaveBeenCalledWith('vscode')
+        expect(pickApp).toHaveBeenCalledWith('vscode', 'pick', true)
         const frames = listFrames(port)
         expect(frames[0]).toMatchObject({ t: 'apps', shown: 'vscode' })
         expect(frames.filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['v1', 'v2'])
