@@ -126,6 +126,18 @@ describe('install.ps1, as written', () => {
     expect(source).toContain('$restart = Restart-HarnessDaemon -Command $command -Before $before -After $version -PtyBefore $ptyBefore -PtyAfter $ptyAfter')
   })
 
+  // Off a terminal `harness start` answers 0 over a daemon that cannot work (startReport.ts), and an install with its
+  // output captured then said the daemon had moved.
+  it('asks the daemon it restarted whether it is in safe mode: the exit code of `harness start` does not say', () => {
+    const restart = source.match(/^function Restart-HarnessDaemon[\s\S]*?^}\r?$/m)?.[0] ?? ''
+    const at = (text: string) => { expect(restart).toContain(text); return restart.indexOf(text) }
+    const exited = at('$started = $start.ExitCode -eq 0\n  if ($started) {\n')
+    const asked = at("$started = -not (@(Invoke-HarnessNative { & $Command status }) -match '^\\s*status\\s.*safe mode')\n  }\n  if (-not $started) {")
+    expect(at('$start.WaitForExit()')).toBeLessThan(exited)
+    expect(exited).toBeLessThan(asked)
+    expect(asked).toBeLessThan(at("return 'did-not-start'"))
+  })
+
   it('clears a terminal host probation when it moves current-pty, and names the host when a host-only move does not start', () => {
     const pty = source.match(/^function Install-HarnessPty[\s\S]*?^}\r?$/m)?.[0] ?? ''
     expect(pty).toContain("if ($before -ne $version) { Remove-Item -LiteralPath (Join-Path $ptyRoot 'pty-pending.json') -Force -ErrorAction SilentlyContinue }")
@@ -935,7 +947,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
     expect(last(run.stdout), run.stderr).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness from 1.0.0 to 1.0.1')
-    expect(harness.calls()).toEqual(['status', 'stop', 'start'])
+    expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
   it('goes on once `harness start` has started the daemon, which holds the handles it was given for as long as it runs', async () => {
@@ -961,7 +973,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
       const run = { stdout: readFileSync(outPath, 'utf8').trim(), stderr: readFileSync(errPath, 'utf8') }
       expect(last(run.stdout), run.stderr).toBe('True')
       expect(Number(/took (\d+)/.exec(run.stdout)?.[1])).toBeLessThan(60_000)
-      expect(harness.calls()).toEqual(['status', 'stop', 'start'])
+      expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
     } finally {
       // End the holder (the cmd that started the ping, and the ping under it), so nothing outlives the test.
       const kill = "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*holder-of-handles*' } | ForEach-Object { taskkill /T /F /PID $_.ProcessId | Out-Null }"
@@ -982,6 +994,15 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
     expect(last(run.stdout), run.stderr).toBe('did-not-start')
     expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
+  })
+
+  // The row's glyph reads as other characters in the console's code page.
+  it.each(['safe mode - the core kept crashing', '\u25cd safe mode \u00b7 the core could not start (EPERM)'])('says so when Harness starts again and cannot work, whatever `harness start` answers: %s', async (state) => {
+    const harness = fakeHarness(state)
+    const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
+    expect(last(run.stdout), run.stderr).toBe('did-not-start')
+    expect(run.stdout).toContain("Harness did not start again on version 1.0.1. Run 'harness start --restart'.")
+    expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
   it('leaves the daemon alone on the same version, on a first install, and when no daemon runs', async () => {
@@ -1029,7 +1050,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const run = await ps(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.1' -After '1.0.1' -PtyBefore '2.0.0' -PtyAfter '2.0.1'`)
     expect(last(run.stdout), run.stderr).toBe('True')
     expect(run.stdout).toContain('Moving the running Harness to terminal host 2.0.1 (your agents keep running)...')
-    expect(harness.calls()).toEqual(['status', 'stop', 'start'])
+    expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
   it('does not restart the daemon when neither the CLI nor the terminal host changed', async () => {
@@ -1111,7 +1132,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
     const answers = await redirected(`Restart-HarnessDaemon -Command '${harness.command}' -Before '1.0.0' -After '1.0.1'`)
     expect(answers.at(-1)).toBe('<True>')
     expect(answers).toContain('<a line on stderr>')
-    expect(harness.calls()).toEqual(['status', 'stop', 'start'])
+    expect(harness.calls()).toEqual(['status', 'stop', 'start', 'status'])
   })
 
   /** A fake on a signed-in computer with a running daemon: the closing text is the short one. */
