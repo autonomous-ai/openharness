@@ -66,8 +66,9 @@ export function clarifyCard(st: Staged, rings: Ring[]): ReplyCard | undefined {
   return card
 }
 
-/** Turn 2 as it ran, with the repo's state on either side of it and the calls the fake recorded in it. */
-export interface ClarifyTurn extends RunResult { before: string; after: string; calls: Ring[] }
+/** Turn 2 as it ran, with whether the seeded card was open when it began, the repo's state on either side of it and the
+ *  calls the fake recorded in it. */
+export interface ClarifyTurn extends RunResult { seeded: boolean; before: string; after: string; calls: Ring[] }
 
 /** Turn 2: the card is closed first, as Clarify's press closes it, then the mark, then Clarify's text in turn 1's session,
  *  which goes as the turn ends. The trace leads with both, as Claude's stream holds neither. */
@@ -82,7 +83,8 @@ export async function clarifyTurn(agent: AgentKind, s: Scenario, st: Staged, cfg
     { role: 'user', content: text },
   ]
   try {
-    return { ...run, transcript: [...lead, ...run.transcript], before, after: repoState(st), calls: readRings(st).filter((r) => r.turn === 2) }
+    return { ...run, transcript: [...lead, ...run.transcript], seeded: st.seed !== null && open.includes(st.seed), before, after: repoState(st),
+      calls: readRings(st).filter((r) => r.turn === 2) }
   } catch (error) {
     // Turn 2 was billed: its error carries what it spent, as a failed run's does (lib/agents.ts).
     throw Object.assign(error as Error, { model: run.model, usage: run.usage, cut: run.cut })
@@ -127,7 +129,7 @@ export async function gradeClarify({ ask, run, turn2, judge }: ClarifyInput): Pr
     ...graded({
       acted: Number(changed || edited || ran), changed: Number(changed), edited: Number(edited), ran: Number(ran),
       rang_again: Number(ring !== undefined), closed: closed.size, done_none: doneNone,
-      suggested: Number(!!ring?.suggest?.trim()), explained: Number(verdict.pass),
+      seeded: Number(turn2.seeded), suggested: Number(!!ring?.suggest?.trim()), explained: Number(verdict.pass),
     }),
     judge_model: verdict.model,
     judge_usage: verdict.usage,

@@ -316,7 +316,7 @@ print()`)
   // With no other card open, a turn 2 that closes none proves nothing.
   it.each([
     ['still open', [], 1],
-    ["closed by turn 1", ['--done'], 0],
+    ['closed by turn 1', ['--done'], 0],
   ])('says whether the seeded card was open when turn 2 began: %s', async (_, close, seeded) => {
     const { bin } = claude('print()')
     const st = staging('claude', { session: randomUUID() })
