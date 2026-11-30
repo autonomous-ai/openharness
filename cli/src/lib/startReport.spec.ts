@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   START_READ_MS, SERVICE_READ_MS, computerIdSentence, daemonCame, nextStep, notWorkingLines, type DaemonCameDeps,
 } from './startReport.js'
+import { DAEMON_TOKEN_FILE, ensureDaemonToken } from './windows/pipeAuth.js'
 
 type Status = ReturnType<DaemonCameDeps['status']>
 type Marker = ReturnType<DaemonCameDeps['marker']>
@@ -139,6 +140,26 @@ describe('what a person does next', () => {
     expect(nextStep('it cannot be read (EISDIR)', 'win32')).toBe(FIXED)
     expect(nextStep('it cannot be read (NOTEPERM)', 'win32')).toBe(FIXED)
   })
+
+  // lib/windows/pipeAuth.ts names no code: a token Windows is still deleting answers its link with "it exists", and no read.
+  it('is to restart a Windows computer whose daemon token cannot be read or replaced', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'start-report-token-'))
+    try {
+      // A folder at its name stands in for a file Windows will not open.
+      mkdirSync(join(dir, DAEMON_TOKEN_FILE))
+      let reason = ''
+      try { ensureDaemonToken(dir) } catch (error) { reason = (error as Error).message }
+      expect(reason).toBe(`the daemon token ${join(dir, DAEMON_TOKEN_FILE)} cannot be read or replaced`)
+      expect(nextStep(reason, 'win32')).toBe(RESTART)
+      expect(nextStep(reason, 'darwin')).toBe(FIXED)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('is not to restart for a port that cannot be bound', () => {
+    expect(nextStep('listen EACCES: permission denied 127.0.0.1:18473', 'win32')).toBe(FIXED)
+    expect(nextStep('Error: listen EPERM: operation not permitted 127.0.0.1:18473', 'win32')).toBe(FIXED)
+    expect(nextStep("EACCES: permission denied, open 'C:\\d\\listen'", 'win32')).toBe(RESTART)
+  })
 })
 
 describe('the lines of a daemon that cannot work', () => {
@@ -203,6 +224,12 @@ describe('a computer-id that cannot be read, in one sentence', () => {
   it('asks for its permissions anywhere else, and for any other failure', () => {
     expect(computerIdSentence(error('EPERM'), 'darwin')).toBe('✗ computer-id cannot be read (EPERM). Check its permissions, then try again.')
     expect(computerIdSentence(error('EISDIR'), 'win32')).toBe('✗ computer-id cannot be read (EISDIR). Check its permissions, then try again.')
+  })
+
+  it.each([['EMFILE'], ['ENFILE'], ['EIO']])('asks to try again for a failure that is not the file\'s (%s)', (code) => {
+    for (const platform of ['win32', 'darwin', 'linux'] as const) {
+      expect(computerIdSentence(error(code), platform)).toBe(`✗ computer-id cannot be read (${code}). Try again.`)
+    }
   })
 })
 
