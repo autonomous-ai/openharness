@@ -5,7 +5,7 @@
  * on macOS and Linux too; on Windows itself it is windows/engineCommand.windows.real.spec.ts that runs.
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -28,7 +28,6 @@ const ENDS_WITH_ITS_INPUT = "process.stdin.once('end', () => process.exit(0)).re
 
 let dir = ''
 let dataDir = ''
-let temp = ''
 let fake: FakeEngineProgram
 let lines: string[] = []
 let toEnd: Array<() => unknown> = []
@@ -125,7 +124,7 @@ async function endsByItself(platform: NodeJS.Platform, command: RunningCommand):
 /** No entry, no file, and no signal reached a fake. */
 function nothingLeft(): void {
   expect(record()).toEqual([])
-  expect(readdirSync(temp).filter((name) => name.startsWith('harness-engine-'))).toEqual([])
+  expect(existsSync(join(dataDir, 'engine-output'))).toBe(false)
   expect(fake.signals()).toBeNull()
 }
 
@@ -133,8 +132,6 @@ describe.skipIf(process.platform === 'win32')('an engine\'s command, on real pro
   beforeEach(() => {
     dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-command-')))
     dataDir = folder('data')
-    temp = folder('temp')
-    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp)
     vi.stubEnv('ADAPTER_DATA_DIR', dataDir)
     lines = []
     toEnd = []

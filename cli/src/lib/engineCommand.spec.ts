@@ -5,8 +5,8 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import {
-  chmodSync, closeSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, truncateSync,
-  writeFileSync,
+  closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync,
+  truncateSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,8 +20,10 @@ import { engineRuns, outputFolder, type EngineRuns, type RunningCommand } from '
 import { WindowsProgramRefused } from './windows/program.js'
 
 const disk = vi.hoisted(() => ({
-  before: null as ((call: 'open' | 'read', path: string) => void) | null,
+  before: null as ((call: 'open' | 'read' | 'folder', path: string) => void) | null,
   opened: null as ((path: string, fd: number) => void) | null,
+  /** How much of what a read read it says. */
+  got: null as ((bytes: number) => number) | null,
 }))
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
@@ -32,12 +34,21 @@ vi.mock('node:fs', async (original) => {
       disk.opened?.(String(args[0]), fd)
       return fd
     },
-    readSync: (...args: Parameters<typeof actual.readSync>) => { disk.before?.('read', ''); return actual.readSync(...args) },
+    readSync: (...args: Parameters<typeof actual.readSync>) => {
+      disk.before?.('read', '')
+      const bytes = actual.readSync(...args)
+      return disk.got?.(bytes) ?? bytes
+    },
+    mkdirSync: (...args: Parameters<typeof actual.mkdirSync>) => { disk.before?.('folder', String(args[0])); return actual.mkdirSync(...args) },
   }
+})
+// The record's own write opens its temporary file so.
+vi.mock('node:fs/promises', async (original) => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return { ...actual, open: async (...args: Parameters<typeof actual.open>) => { disk.before?.('open', String(args[0])); return actual.open(...args) } }
 })
 
 const onWindows = process.platform === 'win32'
-const asRoot = process.getuid?.() === 0
 const SOURCE = new URL('./engineCommand.ts', import.meta.url).href
 const LOADER = new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url).href
 const MINUTE = 60_000
@@ -51,13 +62,14 @@ const NONE = { code: null, stdout: '', stderr: '' }
 
 let dir = ''
 let dataDir = ''
-let temp = ''
+/** The data folder's, of the commands' output. */
+let outputFolders = ''
 /** What a runner of the test's starts. */
 let bin = ''
 let lines: string[] = []
 let starts: Array<Parameters<StartEngine>[0]> = []
-/** Each file a start was given, and what it was then. */
-let given: Array<{ fd: number; ino: number; mode: number; folder: number }> = []
+/** Each file a start was given, and what it and the folders it is in were then. */
+let given: Array<{ fd: number; ino: number; mode: number; folders: number[] }> = []
 let toEnd: Array<() => unknown> = []
 const at = (name: string): string => join(dir, name)
 const log = (line: string): void => { lines.push(line) }
@@ -66,11 +78,17 @@ const record = (): Array<Record<string, unknown> & { id: string; began: number }
 /** Nothing is left of a command: no entry, no file, none of this process's still open. */
 function nothingLeft(): void {
   expect(record()).toEqual([])
-  expect(folders()).toEqual([])
+  expect(existsSync(outputFolders)).toBe(false)
   expect(stillOpen()).toEqual([])
 }
-/** The output folders there are. */
-const folders = (): string[] => readdirSync(temp).filter((name) => name.startsWith('harness-engine-'))
+/** [code], as the disk refuses a call with it. */
+const refused = (code: string): Error => Object.assign(new Error(code), { code })
+/** From now on there is no room for the record, but for its first [more] writes. */
+function noRoom(more = 0): void {
+  disk.before = (call, path) => {
+    if (call === 'open' && path.startsWith(join(dataDir, 'engine-runs.json.')) && --more < 0) throw refused('ENOSPC')
+  }
+}
 /** The files a start was given that this process still has open. */
 const stillOpen = (): unknown[] => given.filter(({ fd, ino }) => { try { return fstatSync(fd).ino === ino } catch { return false } })
 /** No timer of vitest's: those are the test's to turn while it has taken them. */
@@ -85,12 +103,13 @@ const settled = (): Promise<void> => new Promise((done) => { setImmediate(() => 
 
 function note(options: Parameters<StartEngine>[0]): void {
   starts.push(options)
-  const { mode } = statSync(join(temp, folders()[0]!))
-  for (const fd of [options.stdout, options.stderr]) opened(Number(fd), mode & 0o777)
+  const own = record().find(({ pid }) => pid === null)!
+  const folders = [outputFolders, outputFolder(dataDir, own.id)].map((path) => statSync(path).mode & 0o777)
+  for (const fd of [options.stdout, options.stderr]) opened(Number(fd), folders)
 }
-function opened(fd: number, folder: number): void {
+function opened(fd: number, folders: number[]): void {
   const { ino, mode } = fstatSync(fd)
-  given.push({ fd, ino, mode: mode & 0o777, folder })
+  given.push({ fd, ino, mode: mode & 0o777, folders })
 }
 /** A real process in a session of its own, which does not hold this one. */
 const start: StartEngine = (options) => {
@@ -110,7 +129,7 @@ function command(pid: number | null = process.pid): { start: StartEngine; end(co
 const runner = (more: Partial<EngineRunnerOptions> = {}, deps: Partial<Parameters<typeof engineRunner>[1]> = {}): EngineRun =>
   engineRunner({ engine: 'codex', bin, maxBytes: MIB, dataDir, log, ...more }, { start, ...deps })
 /** The paths of [id]'s output files. */
-const outputs = (id: string): string[] => readdirSync(outputFolder(id)).map((name) => join(outputFolder(id), name))
+const outputs = (id: string): string[] => readdirSync(outputFolder(dataDir, id)).map((name) => join(outputFolder(dataDir, id), name))
 const sizes = (id: string): number[] => outputs(id).map((path) => statSync(path).size)
 /** As if the command had written it. */
 const flood = (id: string): void => { for (const path of outputs(id)) truncateSync(path, TOO_MUCH) }
@@ -118,8 +137,7 @@ const flood = (id: string): void => { for (const path of outputs(id)) truncateSy
 beforeEach(() => {
   dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-command-')))
   dataDir = folder('data')
-  temp = folder('temp')
-  for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp)
+  outputFolders = join(dataDir, 'engine-output')
   lines = []
   starts = []
   given = []
@@ -129,6 +147,7 @@ beforeEach(() => {
 afterEach(async () => {
   disk.before = null
   disk.opened = null
+  disk.got = null
   vi.useRealTimers()
   for (const end of toEnd.splice(0)) await end()
   vi.restoreAllMocks()
@@ -157,9 +176,15 @@ describe.skipIf(onWindows)('a command', () => {
     expect(answer).toEqual({ code: 3, stdout: expect.any(String), stderr: 'warned\n' })
     const output = { file: true, mode: 0o600 }
     expect(JSON.parse(answer.stdout)).toEqual({ args, cwd: at('elsewhere'), variable: 'the caller\'s', outputs: [output, output] })
-    expect(given).toMatchObject([{ mode: 0o600, folder: 0o700 }, { mode: 0o600, folder: 0o700 }])
+    expect(given).toMatchObject(Array(2).fill({ mode: 0o600, folders: [0o700, 0o700] }))
     nothingLeft()
     expect(lines).toEqual([])
+  })
+
+  it('runs whatever the temporary folder is', async () => {
+    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, at('nowhere'))
+    expect(await runner()(['plugin', 'list'], 20_000)).toMatchObject({ code: 3 })
+    nothingLeft()
   })
 
   it('has its stdin at its end from the start', async () => {
@@ -179,9 +204,27 @@ describe.skipIf(onWindows)('a command', () => {
 
   it('whose output cannot be read has no code, and nothing is left of it', async () => {
     const run = runner()
-    disk.before = (call) => { if (call === 'read') throw Object.assign(new Error('EIO'), { code: 'EIO' }) }
+    disk.before = (call) => { if (call === 'read') throw refused('EIO') }
     expect(await run(['plugin', 'list'], 20_000)).toEqual(NONE)
     disk.before = null
+    nothingLeft()
+  })
+
+  it('whose output was read short has no code', async () => {
+    disk.got = (bytes) => bytes - 1
+    expect(await runner()(['plugin', 'list'], 20_000)).toMatchObject({ code: null, stderr: 'warned' })
+    nothingLeft()
+  })
+
+  // This process is held up, as under a heavy load: by the time it looks, the command has ended and its time is up.
+  it('that ended in time is answered, though its end is heard after its time', async () => {
+    const answer = runner()(['plugin', 'add', 'wait'], 1_500)
+    await fake.pid()
+    await soon(() => record()[0]?.pid !== null)
+    await settled()
+    fake.go()
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_500)
+    expect(await answer).toEqual({ code: 0, stdout: 'x'.repeat(MUCH), stderr: 'x'.repeat(MUCH) })
     nothingLeft()
   })
 
@@ -200,7 +243,7 @@ describe.skipIf(onWindows)('a command', () => {
     expect(starts).toHaveLength(2)
     fake.go()
     expect(await fake.ended()).toBe('wrote it all')
-    await soon(() => record().length === 0 && folders().length === 0)
+    await soon(() => record().length === 0 && !existsSync(outputFolders))
     expect(fake.signals()).toBeNull()
   })
 
@@ -278,7 +321,10 @@ describe('what is not started, or gives no answer', () => {
   beforeEach(() => {
     slept = []
     clock = Date.now()
-    runs = engineRuns(dataDir, log, { now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms }, runs: async (pid) => pid === process.pid })
+    runs = engineRuns(dataDir, log, {
+      now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms },
+      runs: async (pid) => pid === process.pid, exists: (pid) => pid === process.pid,
+    })
     begin.mockClear()
   })
   const run = (): EngineRun => runner({}, { start: begin, runs })
@@ -314,21 +360,35 @@ describe('what is not started, or gives no answer', () => {
     writeFileSync(dataDir, '')
     expect(await run()(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, unrecorded: 'EEXIST' })
     expect(begin).not.toHaveBeenCalled()
-    expect(folders()).toEqual([])
   })
 
   it('so is one whose output files cannot be made', async () => {
-    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, at('nowhere'))
-    expect(await run()(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, unrecorded: 'ENOENT' })
+    disk.before = (call, path) => { if (call === 'folder' && path === outputFolders) throw refused('EACCES') }
+    expect(await run()(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, unrecorded: 'EACCES' })
     expect(begin).not.toHaveBeenCalled()
     nothingLeft()
   })
 
+  it('one whose data folder goes as it starts makes nothing again', async () => {
+    const gone: EngineRuns = { ...runs, start: async (_, start) => { rmSync(dataDir, { recursive: true }); return { id: 'x', began: 0, run: start('x') } } }
+    expect(await runner({}, { start: begin, runs: gone })(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, unrecorded: 'ENOENT' })
+    expect(begin).not.toHaveBeenCalled()
+    expect(existsSync(dataDir)).toBe(false)
+  })
+
+  it('another call takes the folder of them all away, empty, as this one\'s is made: it is made again', async () => {
+    let times = 0
+    disk.before = (call, path) => { if (call === 'folder' && path.startsWith(join(outputFolders, 'x').slice(0, -1)) && ++times < 3) rmdirSync(outputFolders) }
+    const cmd = command()
+    cmd.end(0)
+    expect(await runner({}, { start: cmd.start, runs })(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, code: 0 })
+    expect(times).toBe(3)
+    nothingLeft()
+  })
+
   it('so is one whose second output file cannot, and the first is not kept', async () => {
-    disk.before = (call, path) => {
-      if (call === 'open' && path.startsWith(temp) && given.length > 0) throw Object.assign(new Error('EMFILE'), { code: 'EMFILE' })
-    }
-    disk.opened = (path, fd) => { if (path.startsWith(temp)) opened(fd, 0) }
+    disk.before = (call, path) => { if (call === 'open' && path.startsWith(outputFolders) && given.length > 0) throw refused('EMFILE') }
+    disk.opened = (path, fd) => { if (path.startsWith(outputFolders)) opened(fd, []) }
     expect(await run()(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, unrecorded: 'EMFILE' })
     expect(given).toHaveLength(1)
     expect(begin).not.toHaveBeenCalled()
@@ -364,7 +424,12 @@ describe('its time', () => {
   })
   const pass = (ms: number): void => { clock += ms; vi.advanceTimersByTime(ms) }
   const timers = (count: number): Promise<void> => soon(() => vi.getTimerCount() === count)
-  const own = (): EngineRuns => engineRuns(dataDir, log, { now: () => clock, runs: async (pid) => live.has(pid) })
+  const own = (): EngineRuns => engineRuns(dataDir, log, { now: () => clock, runs: async (pid) => live.has(pid), exists: (pid) => live.has(pid) })
+  /** Once each look there was is over, and what it was for is done. */
+  async function looked(look: { mock: { results: Array<{ value: unknown }> } }): Promise<void> {
+    await Promise.allSettled(look.mock.results.map(({ value }) => value))
+    await settled()
+  }
 
   it('starts once it runs, not while it waits for its turn', async () => {
     const undo = recordRunning(dataDir, { engine: 'codex', words: 'plugin list', inTime: true })
@@ -389,7 +454,7 @@ describe('its time', () => {
     flood(id)
     pass(MINUTE)
     expect(await answer).toEqual({ ...NONE, timedOut: true, running: { engine: 'codex', words: 'plugin add', pid: PID, began, left: true } })
-    await timers(1)
+    await looked(look)
     expect(sizes(id)).toEqual([0, 0])
     expect(lines).toEqual([
       '[engine] codex plugin add left running after 60 s · pid 123',
@@ -404,29 +469,133 @@ describe('its time', () => {
     expect(sizes(id)).toEqual([0, 0])
     expect(look).toHaveBeenCalledTimes(2)
     cmd.end(0)
-    await soon(() => record().length === 0 && folders().length === 0)
+    await soon(() => record().length === 0 && !existsSync(outputFolders))
     expect(lines.at(-1)).toBe('[engine] codex plugin add ended after 2 minutes · pid 123')
     pass(MINUTE)
-    await Promise.all(look.mock.results.map(({ value }) => value as Promise<number>))
-    await settled()
+    await looked(look)
     expect(look).toHaveBeenCalledTimes(3)
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('up, with the record not to be read, it is left, and looked at again', async () => {
     const runs = own()
-    const look = vi.spyOn(runs, 'look').mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }))
+    const look = vi.spyOn(runs, 'look').mockRejectedValueOnce(refused('EACCES'))
     const answer = runner({}, { start: command(PID).start, runs })(['plugin', 'add'], MINUTE)
     await timers(1)
     flood(record()[0]!.id)
     pass(MINUTE)
     expect(await answer).toMatchObject({ timedOut: true, running: { pid: PID } })
-    await timers(1)
+    await looked(look)
     expect(sizes(record()[0]!.id)).toEqual([TOO_MUCH, TOO_MUCH])
     pass(MINUTE)
     await timers(1)
     expect(sizes(record()[0]!.id)).toEqual([0, 0])
     expect(look).toHaveBeenCalledTimes(2)
+  })
+
+  it('up, with its pid not written before, it is written by the look at the leaving', async () => {
+    const runs = own()
+    const look = vi.spyOn(runs, 'look')
+    noRoom(1)
+    const answer = runner({}, { start: command(PID).start, runs })(['plugin', 'add'], MINUTE)
+    await timers(1)
+    expect(record()).toMatchObject([{ pid: null }])
+    disk.before = null
+    pass(MINUTE)
+    expect(await answer).toMatchObject({ timedOut: true })
+    await looked(look)
+    expect(record()).toMatchObject([{ pid: PID }])
+  })
+
+  it('up, with the clock set back beneath it, it is looked at again: the record cannot say that it is left', async () => {
+    const runs = own()
+    const look = vi.spyOn(runs, 'look')
+    const answer = runner({}, { start: command(PID).start, runs })(['plugin', 'add'], MINUTE)
+    await timers(1)
+    flood(record()[0]!.id)
+    clock -= MINUTE / 2
+    pass(MINUTE)
+    expect(await answer).toMatchObject({ timedOut: true })
+    await looked(look)
+    expect(await look.mock.results[0]!.value).toBe(0)
+    expect(sizes(record()[0]!.id)).toEqual([TOO_MUCH, TOO_MUCH])
+    expect(vi.getTimerCount()).toBe(1)
+    pass(MINUTE)
+    await timers(1)
+    expect(sizes(record()[0]!.id)).toEqual([0, 0])
+  })
+
+  describe('over or never begun, on a full disk: its entry, which another process reads as a command that runs, goes at a later look', () => {
+    /** A minute on, the disk full, and then a minute with room. */
+    async function goesLater(look: Parameters<typeof looked>[0]): Promise<void> {
+      expect(record()).toHaveLength(1)
+      expect(vi.getTimerCount()).toBe(1)
+      pass(MINUTE)
+      await timers(1)
+      expect(record()).toHaveLength(1)
+      disk.before = null
+      pass(MINUTE)
+      await looked(look)
+      expect(record()).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    }
+
+    it('its output files could not be made', async () => {
+      const runs = own()
+      const look = vi.spyOn(runs, 'look')
+      noRoom(1)
+      const save = disk.before!
+      disk.before = (call, path) => {
+        if (call === 'folder' && path === outputFolders) throw refused('ENOSPC')
+        save(call, path)
+      }
+      expect(await runner({}, { runs })(['plugin', 'add'], MINUTE)).toEqual({ ...NONE, unrecorded: 'ENOSPC' })
+      await goesLater(look)
+    })
+
+    it('its program is not there', async () => {
+      const runs = own()
+      const look = vi.spyOn(runs, 'look')
+      noRoom(1)
+      expect(await runner({}, { runs, start: () => { throw refused('ENOENT') } })(['plugin', 'add'], MINUTE)).toEqual(NONE)
+      await goesLater(look)
+    })
+
+    it('it ended in time', async () => {
+      const runs = own()
+      const look = vi.spyOn(runs, 'look')
+      const cmd = command(PID)
+      const answer = runner({}, { start: cmd.start, runs })(['plugin', 'add'], MINUTE)
+      await timers(1)
+      noRoom()
+      cmd.end(0)
+      expect(await answer).toEqual({ ...NONE, code: 0 })
+      await goesLater(look)
+    })
+
+    it('it ended, left', async () => {
+      const runs = own()
+      const look = vi.spyOn(runs, 'look')
+      const cmd = command(PID)
+      const answer = runner({}, { start: cmd.start, runs })(['plugin', 'add'], MINUTE)
+      await timers(1)
+      pass(MINUTE)
+      await answer
+      await looked(look)
+      noRoom()
+      const ended = vi.spyOn(runs, 'ended')
+      cmd.end(0)
+      await soon(() => ended.mock.results.length === 1)
+      await looked(ended)
+      await goesLater(look)
+    })
+
+    it('and with room nothing is looked at later', async () => {
+      const runs = own()
+      expect(await runner({}, { runs, start: () => { throw refused('ENOENT') } })(['plugin', 'add'], MINUTE)).toEqual(NONE)
+      nothingLeft()
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 
   it('of both engines\' commands up, there is one look a minute', async () => {
@@ -454,8 +623,8 @@ describe('watchLeftCommands', () => {
   const timers = (count: number): Promise<void> => soon(() => vi.getTimerCount() === count)
   /** An output file of [id]'s, too large. */
   function output(id: string): string {
-    const path = join(outputFolder(id), 'stdout')
-    mkdirSync(outputFolder(id), { recursive: true })
+    const path = join(outputFolder(dataDir, id), 'stdout')
+    mkdirSync(outputFolder(dataDir, id), { recursive: true })
     writeFileSync(path, '')
     truncateSync(path, TOO_MUCH)
     return path
@@ -474,7 +643,7 @@ describe('watchLeftCommands', () => {
     const fake = engine('codex')
     const nowhere = openSync('/dev/null', 'a')
     const made = await engineRuns(dataDir).start({ engine: 'codex', words: 'plugin add', timeMs: 0, waitMs: 0 }, (id) => {
-      mkdirSync(outputFolder(id))
+      mkdirSync(outputFolder(dataDir, id), { recursive: true })
       return start({ file: fake.bin, args: ['wait'], stdin: 'ignore', stdout: nowhere, stderr: nowhere })
     })
     closeSync(nowhere)
@@ -498,23 +667,54 @@ describe('watchLeftCommands', () => {
     expect(fake.signals()).toBeNull()
   })
 
-  it.skipIf(onWindows || asRoot)('with the record not to be read looks again in a minute, and does not fail', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    recordRunning(dataDir, { engine: 'codex', words: 'plugin add' })
-    const path = output(record()[0]!.id)
-    chmodSync(join(dataDir, 'engine-runs.json'), 0)
-    await watchLeftCommands(dataDir, log)
-    expect(statSync(path).size).toBe(TOO_MUCH)
-    chmodSync(join(dataDir, 'engine-runs.json'), 0o600)
-    vi.advanceTimersByTime(MINUTE)
-    await timers(1)
-    expect(statSync(path).size).toBe(0)
+  describe('with the record not to be read', () => {
+    /** The record as it is not to be read: put back by what this answers. */
+    function unreadable(): () => void {
+      const file = join(dataDir, 'engine-runs.json')
+      const whole = readFileSync(file)
+      rmSync(file)
+      mkdirSync(file)
+      return () => { rmSync(file, { recursive: true }); writeFileSync(file, whole) }
+    }
+    beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      recordRunning(dataDir, { engine: 'codex', words: 'plugin add' })
+    })
+
+    it('looks once, and does not fail: nothing says there is one left', async () => {
+      unreadable()
+      await watchLeftCommands(dataDir, log)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('goes on looking for one it has seen left, and blocks this process for it once alone', async () => {
+      const path = output(record()[0]!.id)
+      await watchLeftCommands(dataDir, log)
+      expect(vi.getTimerCount()).toBe(1)
+      truncateSync(path, TOO_MUCH)
+      const readable = unreadable()
+      const blocked = vi.spyOn(Atomics, 'wait')
+      for (const times of [1, 0, 0]) {
+        blocked.mockClear()
+        vi.advanceTimersByTime(MINUTE)
+        await timers(1)
+        expect(blocked.mock.calls.length > 0).toBe(times > 0)
+      }
+      readable()
+      vi.advanceTimersByTime(MINUTE)
+      await timers(1)
+      expect(statSync(path).size).toBe(0)
+    })
   })
 })
 
 describe('what is said of an answer', () => {
-  const running: RunningCommand = { engine: 'codex', words: 'plugin add', pid: 4242, began: Date.now() - 3 * MINUTE - 1_000, left: true }
-  const hours: RunningCommand = { ...running, words: 'plugin marketplace list', began: Date.now() - 180 * MINUTE - 1_000 }
+  let running: RunningCommand
+  let hours: RunningCommand
+  beforeEach(() => {
+    running = { engine: 'codex', words: 'plugin add', pid: 4242, began: Date.now() - 3 * MINUTE - 1_000, left: true }
+    hours = { ...running, words: 'plugin marketplace list', began: Date.now() - 180 * MINUTE - 1_000 }
+  })
 
   it.each([['codex', 'Codex'], ['claude', 'Claude Code']] as const)('%s\'s call that is not over, or was not recorded, has its reason and its line', (engine, name) => {
     const three = `${name} has been working (plugin add) for 3 minutes. Try again in a minute.`

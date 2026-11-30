@@ -6,7 +6,7 @@
  *   cd cli && npx vitest run src/lib/windows/engineCommand.windows.real.spec.ts
  */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -15,7 +15,7 @@ import { fakeEngineProgram, type FakeEngineProgram } from '../../testing/fakeEng
 import { removeRoot } from '../../testing/removeRoot.js'
 import { alive } from '../../testing/spawnedRuns.js'
 import { engineRunner, type EngineAnswer } from '../engineCommand.js'
-import { engineRuns, type RunningCommand } from '../engineRuns.js'
+import { engineRuns, outputFolder, type RunningCommand } from '../engineRuns.js'
 import { modulesByPath, runPowershellAsync, type PowershellResult } from './powershell.js'
 
 const SOURCE = new URL('../engineCommand.ts', import.meta.url).href
@@ -34,9 +34,14 @@ const MUCH = 512 * 1024
 const ENDS_WITH_ITS_INPUT = "process.stdin.once('end', () => process.exit(0)).resume()"
 
 /** Says each visible window of a console's classes that was not there at its first look. It looks every 40 ms, a dot in the
- *  file LOOKS before each look, until there is a file STOP. A session no person sees (session 0) shows none: one that a
- *  person does is recorded by hand (docs/windows-rules.md, rule 1). */
+ *  file LOOKS before each look, until there is a file STOP. First of all it says in the file SESSION whether a person can see
+ *  its session, and that one's id: a session no person sees (SSH's, a service's) shows no window. Once there is a file
+ *  PROCESS, it asks the console of the process named there whether it has a window, seen or not, says so when it has one or
+ *  could not be asked, and makes the file ASKED. (To be confirmed on the Windows VM: so far it has run nowhere.) */
 const WATCHER = String.raw`
+$id = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+$seen = if ([Environment]::UserInteractive -and $id -ne 0) { 'interactive' } else { 'not interactive' }
+[System.IO.File]::WriteAllText($env:SESSION, "$seen, session $id.")
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
@@ -51,6 +56,9 @@ public static class ConsoleWindows {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(uint pid);
+  [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
   static readonly string[] Classes = { "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow" };
   static string Program(uint pid) {
     try { return Process.GetProcessById((int)pid).ProcessName; } catch (Exception) { return "gone"; }
@@ -68,7 +76,15 @@ public static class ConsoleWindows {
     }, IntPtr.Zero);
     return shown;
   }
-  public static string[] Opened(string looks, string stop) {
+  // A process has one console at most: this one lets go of its own, which it needs no more.
+  static string ConsoleOf(uint pid) {
+    FreeConsole();
+    if (!AttachConsole(pid)) return "the console of " + pid + " could not be asked: " + Marshal.GetLastWin32Error();
+    IntPtr window = GetConsoleWindow();
+    FreeConsole();
+    return window == IntPtr.Zero ? null : "the console of " + pid + " has a window: " + window.ToInt64();
+  }
+  public static string[] Opened(string looks, string process, string asked, string stop) {
     List<string> before = Shown();
     List<string> opened = new List<string>();
     DateTime giveUp = DateTime.UtcNow.AddSeconds(60);
@@ -76,24 +92,31 @@ public static class ConsoleWindows {
       File.AppendAllText(looks, ".");
       Thread.Sleep(40);
       foreach (string window in Shown()) if (!before.Contains(window) && !opened.Contains(window)) opened.Add(window);
+      if (!File.Exists(process) || File.Exists(asked)) continue;
+      string said = ConsoleOf(uint.Parse(File.ReadAllText(process)));
+      if (said != null) opened.Add(said);
+      File.WriteAllText(asked, "");
     }
     return opened.ToArray();
   }
 }
 '@
-[ConsoleWindows]::Opened($env:LOOKS, $env:STOP)
+[ConsoleWindows]::Opened($env:LOOKS, $env:PROCESS, $env:ASKED, $env:STOP)
 `
 
 let dir = ''
 let dataDir = ''
-let temp = ''
 let fake: FakeEngineProgram
 let lines: string[] = []
 let toEnd: Array<() => unknown> = []
 const at = (name: string): string => join(dir, name)
 const folder = (name: string): string => { mkdirSync(at(name)); return at(name) }
 const record = (): unknown[] => JSON.parse(readFileSync(join(dataDir, 'engine-runs.json'), 'utf8')) as unknown[]
-const folders = (): string[] => readdirSync(temp).filter((name) => name.startsWith('harness-engine-'))
+/** The commands' output folders. */
+const folders = (): string[] => {
+  const outputs = join(dataDir, 'engine-output')
+  return existsSync(outputs) ? readdirSync(outputs) : []
+}
 const log = (line: string): void => { lines.push(line) }
 const runs = () => engineRuns(dataDir, log)
 /** What [look] says, once it says something. */
@@ -198,8 +221,6 @@ describe.runIf(process.platform === 'win32')('an engine\'s command on real Windo
   beforeEach(() => {
     dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-command-')))
     dataDir = folder('data')
-    temp = folder('temp')
-    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, temp)
     vi.stubEnv('ADAPTER_DATA_DIR', dataDir)
     // The shim runs the fake on the node it finds there.
     vi.stubEnv('PATH', [dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')].join(';'))
@@ -300,7 +321,7 @@ describe.runIf(process.platform === 'win32')('an engine\'s command on real Windo
   it('has an output file it holds open emptied past 16 MiB, and writes on at its new end', async () => {
     const starter = harness(call(['plugin', 'add', 'wait', String(TOO_MUCH)], MINUTE))
     const { pid } = await started(starter)
-    const stdout = join(temp, folders()[0]!, 'stdout')
+    const stdout = join(outputFolder(dataDir, folders()[0]!), 'stdout')
     await soon(() => statSync(stdout).size === TOO_MUCH)
     starter.kill()
     await gone(starter.pid)
@@ -316,31 +337,39 @@ describe.runIf(process.platform === 'win32')('an engine\'s command on real Windo
     nothingLeft()
   })
 
-  it('opens no window', async () => {
+  it('opens no window', async (context) => {
     let over: PowershellResult | null = null
-    const opened = runPowershellAsync(`${modulesByPath()}\n${WATCHER}`, { LOOKS: at('looks'), STOP: at('stop') }, 100_000).then((result) => over = result)
+    const files = { SESSION: at('session'), LOOKS: at('looks'), PROCESS: at('process'), ASKED: at('asked'), STOP: at('stop') }
+    const opened = runPowershellAsync(`${modulesByPath()}\n${WATCHER}`, files, 100_000).then((result) => over = result)
     toEnd.push(async () => {
-      writeFileSync(at('stop'), '')
+      writeFileSync(files.STOP, '')
       await opened
     })
-    const looks = (): number => existsSync(at('looks')) ? readFileSync(at('looks'), 'utf8').length : 0
+    const text = (file: string): string => existsSync(file) ? readFileSync(file, 'utf8') : ''
+    const until = (said: () => boolean, waitMs?: number): Promise<boolean> => soon(() => {
+      if (over) throw new Error(`no one looks: ${JSON.stringify(over)}`)
+      return said()
+    }, waitMs)
     /** A whole look from now on: the next may have begun before. */
     const look = async (waitMs?: number): Promise<void> => {
-      const from = looks()
-      await soon(() => {
-        if (over) throw new Error(`no one looks: ${JSON.stringify(over)}`)
-        return looks() > from + 1
-      }, waitMs)
+      const from = text(files.LOOKS).length
+      await until(() => text(files.LOOKS).length > from + 1, waitMs)
     }
+    await until(() => text(files.SESSION).endsWith('.'), 60_000)
+    const session = text(files.SESSION)
+    if (!session.startsWith('interactive')) context.skip(`Nothing is proven of its windows: no person can see this session (${session})`)
     // PowerShell starts, and compiles what looks.
     await look(60_000)
     const answer = run(['plugin', 'add', 'wait'], MINUTE)
-    await fake.pid()
+    // Whole at once, as it is read once.
+    writeFileSync(at('pid'), String(await fake.pid()))
+    renameSync(at('pid'), files.PROCESS)
+    await until(() => existsSync(files.ASKED))
     await look()
     fake.go()
     expect(await answer).toMatchObject({ code: 0 })
     await look()
-    writeFileSync(at('stop'), '')
+    writeFileSync(files.STOP, '')
     expect(await opened).toEqual({ status: 0, stdout: '', stderr: '' })
     nothingLeft()
   }, 120_000)
