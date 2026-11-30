@@ -155,10 +155,12 @@ lines in each app and is proposed as its own pull request.
 
 Core untouched: `services/usage.ts` runs in the edge process; none of these files is in `architecture.coreFiles.txt`.
 macOS, Linux and Windows. No new setting. Tests use fake engines only. No log, state or test holds a path under a home.
-Cold path measured before and after on macOS, and on Windows in its VM or CI: time from call to answer (a fake app-server
-answering at once), starts per read, process lifetime and memory of one read. The start must not cost the caller more
-than today's tied start on macOS and Linux (1.7 to 3.7 ms more than plain, gone here). On Windows the small Node adds its
-own start to the number people see; the cost is measured and reported to harness-pm, not assumed.
+Cold path measured before and after with a fake app-server that answers at once (time from call to answer, starts a read,
+process lifetime, memory of one read), 30 reads a pass, three passes of each tree in turn. Linux arm64 container: median
+1.7, 2.0, 1.7 ms before and 1.5, 1.7, 1.5 ms after; the tie's watcher is gone. Windows 11 arm64 VM: median of 90 reads
+135.5 ms before and 257.5 ms after (a second set, the Mac under other load: 110 and 223 ms), so the small Node adds about
+113 to 122 ms a read, and 39 MB while a reader lives; accepted by harness-pm. macOS: not measured. Not measured with a real
+Codex on Windows, nor whether the account picker shows its numbers later there.
 
 ## Tests that must fail first
 
