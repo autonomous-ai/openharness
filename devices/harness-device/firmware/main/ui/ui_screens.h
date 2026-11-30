@@ -312,8 +312,11 @@ void ui_question_close(const char *project_id, const char *request_id);
 
 
 // Physical BOOT button pressed. Routes to "back" (cancel voice / dismiss the question) while a
-// question is on screen, otherwise offers to stop the Lead at work on this computer. Safe from any task.
-void ui_boot_pressed(void);
+// question is on screen, otherwise offers to stop the Lead at work on this computer. `woke`: the press woke the glass, and
+// does nothing to a needs page or a message over one. Safe from any task.
+void ui_boot_pressed(bool woke);
+// Let go, and not held to turn the glass off: on a needs page, or a message over one, the press counts now. Safe from any task.
+void ui_boot_released(void);
 
 void ui_question_state(const struct cJSON *payload);
 void ui_answer_receipt(const struct cJSON *payload);

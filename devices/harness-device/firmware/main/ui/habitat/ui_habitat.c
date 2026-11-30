@@ -210,6 +210,8 @@ static EXT_RAM_BSS_ATTR struct {
     int needs_offset;        // and where on it
     bool needs_news;         // INBOX was come to from NEEDS, past its last page
     bool needs_under;        // NEEDS is under what shows: its voice, that voice's draft, a message
+    view_t boot_view;        // the button went down on it and counts as it is let go: NEEDS, a MESSAGE over it; HOME, none
+    uint32_t boot_began;
     bool quiet, nap, focus_face, straight_title;
     ht_rect_t pressed_rect;   // the hit rect this contact went down on
     bool muted;
@@ -5339,14 +5341,15 @@ void ui_voice_routed(bool auto_sent, bool need_new, const char *route, const cha
     if (!auto_sent && route && *route && id && *id)
         cable_client_voice_confirm(route, id);
 }
-void ui_boot_pressed(void)
+void ui_boot_pressed(bool woke)
 {
     display_lock();
-    s.last_touch = ms();
-    if (s.view == NEEDS) {   // also while the clip of a voice cancelled from it is being ended
-        if (!ht_needs_dead(&needs, ms(), ms())) dispatch((action_t){.kind = A_NEED_ASIDE});
-    } else if (message_over()) {
-        // It is the needs page again.
+    s.last_touch = s.boot_began = ms();
+    s.boot_view = HOME;
+    if (s.view == NEEDS || (s.view == MESSAGE && s.needs_under)) {
+        // Also while the clip of a voice cancelled from the page is being ended. Held, the button turns the glass off and
+        // sets nothing aside, and a press that woke it was for that alone: ui_boot_released does what a tap does.
+        if (!woke) s.boot_view = s.view;
     } else if (s.voice_open || audio_client_active()) {
         dispatch((action_t){.kind = A_VOICE_ABORT});
     } else if (s.view == AGENT && active() && active()->busy) {
@@ -5354,6 +5357,17 @@ void ui_boot_pressed(void)
         view(STOP);
     } else
         view(HOME);
+    display_unlock();
+}
+void ui_boot_released(void)
+{
+    display_lock();
+    view_t pressed_on = s.boot_view;
+    s.boot_view = HOME;
+    s.last_touch = ms();
+    if (pressed_on == MESSAGE && s.view == MESSAGE) message_over();
+    else if (pressed_on == NEEDS && s.view == NEEDS && !ht_needs_dead(&needs, s.boot_began, ms()))
+        dispatch((action_t){.kind = A_NEED_ASIDE});
     display_unlock();
 }
 
