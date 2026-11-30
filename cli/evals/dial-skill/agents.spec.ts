@@ -433,6 +433,18 @@ describe('spawnGroup', () => {
     await expect(spawnGroup('/usr/bin/touch', ['ran'], st, 0)).rejects.toThrow("the run's repo is not a plain folder")
     expect(readdirSync(outside)).toEqual([])
   })
+
+  // --add-dir names these, so Claude's sandbox would write where a link in their place leads.
+  it.each(['rec', 'tmp', 'origin.git'])("starts nothing when a link stands in the place of the run's %s", async (name) => {
+    const st = { ...staged(), origin: join(root, 'origin.git') }
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    rmSync(join(root, name), { recursive: true, force: true })
+    symlinkSync(outside, join(root, name))
+
+    await expect(spawnGroup('/usr/bin/touch', ['ran'], st, 0)).rejects.toThrow(`the run's ${name} is not a plain folder`)
+    expect(readdirSync(st.repo)).toEqual([])
+  })
 })
 
 describe('killAgents', () => {
