@@ -90,7 +90,7 @@ static struct {
     int app_count;
     char app_shown[CABLE_APP_ID_MAX];
     bool apps_known;
-    char app_landing[CABLE_APP_ID_MAX];
+    char app_landing[CABLE_APP_ID_MAX]; uint32_t app_deadline;
     uint8_t status_phase;
     unsigned bell_unread;
     uint32_t notice_ms;
@@ -2423,7 +2423,7 @@ static void needs_guard_checks(void) {
         case STOPS: view(STOP); break;
         case TAB_SWITCH: workspace.phase=HT_WORKSPACE_WAIT_TAB; break;
         case MACHINE_SWITCH: COPY(s.pending_machine,"m2"); break;
-        case APP_SWITCH: COPY(s.app_landing,"orca"); break;
+        case APP_SWITCH: COPY(s.app_landing,"orca"); s.app_deadline=20001; break;
         case PANE_SWITCH: visit.pending=true; break;
         case VOICE_SAID: COPY(s.title,"Voice"); view(MESSAGE); break;
         case VOICE_ASKED: COPY(s.title,"Question changed"); view(MESSAGE); break;
@@ -2448,6 +2448,17 @@ static void needs_guard_checks(void) {
     for(int k=0;k<4;k++) {
         needs_at(k ? HOME : MESSAGE); if(k==1) s.nap=true; else if(k==2) s.quiet=true; else if(k==3) s.q.pending=s.q.uncertain=true;
         needs_rows("A",10000); needs_tick(10000); assert(needs_page_is("a"));
+    }
+    // An app picked here whose ring never comes: 6 s, as a machine's answer is waited for; another pick has 6 s of its own.
+    // Over the clock's wrap too. What lands after that lands as it did, with rows and with none.
+    for(int rows=0;rows<2;rows++) for(int wrap=0;wrap<2;wrap++) {
+        uint32_t at=wrap ? 0u-3000u : 20000;
+        needs_at(APPS); fake_ms=at-4000; dispatch((action_t){.kind=A_APP,.id="orca"}); assert(s.view==HOME && !strcmp(s.app_landing,"orca"));
+        fake_ms=at; apps_open(); dispatch((action_t){.kind=A_APP,.id="orca"}); assert(s.view==HOME); s.last_touch=at-5000;
+        if(rows) needs_rows("A",at);
+        needs_tick(at+5999); assert(s.view==HOME); needs_tick(at+6000); assert((s.view==NEEDS)==rows);
+        assert(!strcmp(s.app_landing,"orca")); s.active=1; ui_apps_replace(picker_rows,3,"orca"); ui_land_after_reload();
+        assert(!s.app_landing[0] && s.active==0 && (s.view==NEEDS)==rows);
     }
     // P2: the last touch is 2 s old. A contact that was taken back, the touch that wakes the glass and the button are touches.
     for(int touched=0;touched<4;touched++) {
