@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { harnessPath } from '../../config/harnessHome.js'
 import { BRIDGE_FILE, makeRealFolders, readBridge, removeBridge, writeBridge, type BridgeRecord } from '../../homeMove/bridge.js'
 import { moveLockPath } from '../../homeMove/lock.js'
+import { recordRunning } from '../../testing/engineRunRecord.js'
+import { engineRuns, type RunningCommand } from '../engineRuns.js'
 import { removePath } from '../removePath.js'
+import { removeDialPlugin } from './dialPlugin.js'
 import { labelHookRemoval, lockHolder, UNINSTALL_USAGE, uninstallCommand, UninstallLockBusy, type UninstallDeps } from './command.js'
 import { checkRemovable, listEntries, RemovalRefused, removeNow, type RemovalPlan, type StillThere } from './removal.js'
 
@@ -48,6 +51,7 @@ function fake(overrides: Partial<UninstallDeps> = {}) {
     endPtyHosts: async () => { calls.push('pty'); return [] },
     removeHooks: async () => { calls.push('hooks'); return [{ file: '/Users/u/.claude/settings.json', removed: 5 }] },
     removeDialPlugin: async () => { calls.push('plugin'); return { done: [], notes: [], problems: [] } },
+    runningCommands: async () => [],
     removeLaunchers: () => { calls.push('launchers'); return ['/Users/u/.local/bin/harness', '/Users/u/.local/bin/hn'] },
     removeLoginEntry: () => null,
     removePathEntry: () => { calls.push('path'); return { kind: 'rc', edits: [{ file: '/Users/u/.zshrc', removed: 1, changedByPerson: 0 }], keptFor: [] } },
@@ -926,6 +930,15 @@ describe('harness uninstall on Windows, what it left', () => {
       expect(t.out).toContain('✓ removed ~/.harness')
       expect(t.err).toEqual([except, `  · ${running}`])
     })
+
+    it.each([false, true])('one the record alone holds makes that line too (keepData %s)', async (keepData) => {
+      const t = await uninstall({
+        removeDialPlugin: async () => ({ done: [], notes: [], problems: [] }),
+        runningCommands: async () => [{ engine: 'claude', words: 'mcp list', pid: 77, began: Date.now(), left: false }],
+      }, ...keepData ? ['--keep-data'] : [])
+      expect(t.out).toContain('· Claude Code has been working (mcp list) for 1 minute.')
+      expect(t.err).toEqual([except, mayStay('~\\.harness\\runtime')])
+    })
   })
 
   describe('a folder the last step refuses, as it became a link: none of the rest goes', () => {
@@ -981,6 +994,94 @@ describe('harness uninstall on Windows, what it left', () => {
     expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
     expect(t.err).toEqual([except, '  · Harness could not check what it left in ~\\.harness (boom): once this command has exited, look in ~\\.harness and in C:\\T\\h.log'])
     expect(t.out.some((line) => line.includes('goes once') || line.startsWith('Harness is uninstalled'))).toBe(false)
+  })
+})
+
+// Harness is gone by the time one ends, its record with it: each is named before that, whoever started it.
+describe('the engines\' commands that still run', () => {
+  const codex: RunningCommand = { engine: 'codex', words: 'plugin add', pid: 77, began: 0, left: true }
+  const claude: RunningCommand = { engine: 'claude', words: 'mcp list', pid: 78, began: 0, left: false }
+  const named = ['· Codex has been working (plugin add) for 3 minutes.', '· Claude Code has been working (mcp list) for 1 minute.']
+  const running = async (): Promise<RunningCommand[]> => [{ ...codex, began: Date.now() - 3 * 60_000 }, { ...claude, began: Date.now() }]
+
+  it.each<[string, string[], Partial<UninstallDeps>]>([
+    ['macOS', [], {}], ['macOS', ['--keep-data'], {}], ['Windows', [], win], ['Windows', ['--keep-data'], win],
+    ['Linux', [], { ...xdg, platform: 'linux' }], ['Linux', ['--keep-data'], { ...xdg, platform: 'linux' }],
+  ])('are each named before the first file of a root goes, and alone do not fail it (%s %s)', async (_, options, over) => {
+    const seen: string[] = []
+    const t = fake({
+      ...over, runningCommands: running, out: (line) => { if (line.includes('has been working')) seen.push(line) },
+      removeNow: () => { seen.push('files'); return [] },
+      scheduleFinalRemoval: () => { seen.push('files'); return { ok: true, script: 'C:\\T\\h.cmd', log: 'C:\\T\\h.log' } },
+      ...(over.move ? { move: { ...over.move, remove: () => { seen.push('files') } } } : {}),
+    })
+    expect(await uninstallCommand(['--yes', ...options], t.deps)).toBe(0)
+    expect(seen.slice(0, 3)).toEqual([...named, 'files'])
+    expect(seen.slice(3)).not.toContain(named[0])
+    expect(t.err).toEqual([])
+  })
+
+  it('are looked for once the dial plugin\'s step has ended, whose own may be one', async () => {
+    let ended = false
+    const t = fake({
+      removeDialPlugin: async () => { ended = true; return { done: [], notes: [], problems: [] } },
+      runningCommands: async () => ended ? running() : [],
+    })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(0)
+    expect(t.out).toEqual(expect.arrayContaining(named))
+  })
+
+  it('not read: a problem, and the files go all the same', async () => {
+    const t = fake({ runningCommands: async () => { throw new Error('EMFILE') } })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    expect(t.calls).toContain('files auth,cli,runtime +root')
+    expect(t.err).toEqual(['✗ Harness is uninstalled, except:', '  · Harness could not tell which commands of Claude Code and Codex still run (EMFILE): let any of them end before you install Harness again'])
+  })
+
+  // The record is kept with the data, and the command holds its engine whoever started it. Linux's paths: not on Windows.
+  it.runIf(process.platform !== 'win32')('a second `harness uninstall --keep-data` while the first one\'s command still runs starts no command of its engine', async () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'uninstall-')))
+    homes.push(home)
+    const root = join(home, '.harness'), dataDir = join(root, 'cli', 'data'), codexHome = join(home, '.codex')
+    const config = `[plugins."harness-device@openharness"]\nenabled = true\n[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(join(root, 'claude-marketplace'))}\n`
+    for (const folder of [dataDir, codexHome, join(home, '.claude'), join(root, 'claude-marketplace')]) mkdirSync(folder, { recursive: true, mode: 0o700 })
+    for (const [path, text] of [[join(root, 'cli', 'cli.js'), 'program'], [join(codexHome, 'config.toml'), config]]) writeFileSync(path, text)
+    const calls: string[] = []
+    let ended = (): void => {}
+    const runs = engineRuns(dataDir)
+    const uninstall = async () => {
+      const t = fake({
+        ...onDisk(home, [root], moveLockPath(root)), runningCommands: () => runs.running(),
+        removeDialPlugin: (keepData, starting) => removeDialPlugin({
+          platform: 'linux', dataDir, folder: join(root, 'claude-marketplace'), claudeHome: join(home, '.claude'), codexHome, starting,
+          claudeIn: async () => null, hold: (engine, waitMs) => runs.hold(engine, waitMs), now: Date.now, tildify: (path) => path.replace(home, '~'),
+          // As lib/engineCommand.ts leaves one: recorded, past its time, and still running when its starter has gone.
+          codexIn: async () => async (args) => {
+            calls.push(args.join(' '))
+            if (args[0] === '--version') return { code: 0, stdout: 'codex-cli 0.172.0\n', stderr: '' }
+            ended = recordRunning(dataDir, { engine: 'codex', words: 'plugin remove', minutes: 2 })
+            return { code: null, stdout: '', stderr: '', timedOut: true, running: (await runs.running('codex'))[0] }
+          },
+        }, { keepData }),
+      })
+      expect(await uninstallCommand(['--yes', '--keep-data'], t.deps)).toBe(1)
+      return t
+    }
+    try {
+      const first = await uninstall()
+      expect(calls).toEqual(['--version', 'plugin remove harness-device@openharness'])
+      const line = (command: string, where: string) => `  · \`${command}\` is still running: let it end, then run \`codex plugin remove harness-device@openharness\` if the Harness Device plugin is still there${where}`
+      expect(first.err).toContain(line('codex plugin remove harness-device@openharness', ''))
+      expect(existsSync(join(root, 'cli', 'cli.js'))).toBe(false)
+      calls.length = 0
+      const second = await uninstall()
+      expect(calls).toEqual([])
+      expect(second.err).toContain(line('codex plugin remove', ' in ~/.codex'))
+      for (const { out } of [first, second]) expect(out).toContain('· Codex has been working (plugin remove) for 2 minutes.')
+      expect(readFileSync(join(codexHome, 'config.toml'), 'utf8')).toBe(config)
+    } finally {
+      ended()
+    }
   })
 })
 
