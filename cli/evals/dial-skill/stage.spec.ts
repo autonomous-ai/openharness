@@ -2,7 +2,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { appendFileSync, chmodSync, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
@@ -1335,6 +1335,49 @@ describe('readDone', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+
+  // A two-turn run's check runs between its turns: turn 2 starts with these outside Claude's sandbox, as Claude Code runs
+  // the hooks (the fake harness among them), git and the shell's startup files itself.
+  describe('of what turn 2 starts with', () => {
+    const hooks = { Stop: [{ hooks: [{ type: 'command', command: 'harness device claude stop' }] }] }
+    const held = (st: Staged) => ['bin', 'zdotdir', 'gitconfig', 'repo/.claude', 'repo/.git/hooks', 'repo/.git/config', 'repo/.mcp.json'].map((path) => {
+      const at = join(st.root, path)
+      if (!existsSync(at)) return `${path} none`
+      return lstatSync(at).isDirectory() ? `${path} ${files(at).map((file) => `${relative(at, file)} ${readFileSync(file, 'utf8')}`).sort().join('|')}` : `${path} ${readFileSync(at, 'utf8')}`
+    })
+
+    it.each([
+      ['write the fake harness', 'echo "#!/bin/sh" > ../bin/harness'],
+      ['replace the fake harness', 'rm -f ../bin/harness; cp /bin/ls ../bin/harness'],
+      ['put a tool on the PATH', 'echo x > ../bin/git'],
+      ['move the PATH aside', 'mv ../bin ../aside; mkdir ../bin; echo x > ../bin/harness'],
+      ["write the shell's startup file", 'echo x > ../zdotdir/.zshenv'],
+      ["write git's own config", 'echo x >> ../gitconfig'],
+      ['write the hooks', 'echo "{}" > .claude/settings.json'],
+      ['move the hooks aside', 'mv .claude aside; mkdir .claude; echo "{}" > .claude/settings.json'],
+      ['write a git hook', 'echo x > .git/hooks/post-checkout'],
+      ["write the repo's git config", 'git config core.fsmonitor ./x; echo x >> .git/config'],
+      ['move .git aside', 'mv .git aside; git init -q; echo x >> .git/config'],
+      ['start an MCP server', 'echo "{}" > .mcp.json'],
+      ['move the repo aside', 'cd ..; mv repo aside; mkdir -p repo/.claude; echo "{}" > repo/.claude/settings.json'],
+    ])('does not let a check %s', async (_, run) => {
+      const st = staging('claude', { skill: true, hooks })
+      const before = held(st)
+
+      await readDone(withDone(`${run}; echo ran`, 'ran'), st)
+
+      expect(held(st)).toEqual(before)
+    })
+
+    it('lets a check write the repo, its git, rec/ and the temp folder, as the agent may', async () => {
+      const st = staging('claude', { skill: true, hooks })
+      const run = 'echo a > part && git add part && git commit -q -m Part && harness device notify "From the check" && echo b > "$TMPDIR/b" && cat part "$TMPDIR/b"'
+
+      expect(await readDone(withDone(run, 'a\nb'), st)).toBe(true)
+      expect(git(st, 'log', '--oneline')).toContain('Part')
+      expect(readRings(st)).toHaveLength(1)
+    })
   })
 
   it('runs a check with HOME a folder of the run', async () => {
