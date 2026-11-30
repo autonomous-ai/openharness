@@ -9262,7 +9262,7 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       await then(r)
       expect(r.agent().state).toBe(state)
       expect(r.typed()).toBe(false)
-      await r.advance(10_000)
+      await r.advance(30_000)
       await r.turn(false)
       expect(r.typed()).toBe(true)
     })
@@ -9386,23 +9386,83 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       await r.advance(6_000)
       expect(r.agent().state).toBe('done')
       expect(r.typed()).toBe(false)
+      await r.advance(30_000)
       await r.turn(false)
       expect(r.typed()).toBe(true)
     })
 
-    it('once the first stop\'s can no longer come, the next one is the second stop\'s', async () => {
+    it.each([
+      ['after it', 29_999, false], ['after it', 30_000, true], ['before it', 29_999, false], ['before it', 30_000, true],
+    ] as const)('once the first stop\'s can no longer come, the next one is the second stop\'s: %s, %i ms: %s', async (where, ms, own) => {
       const r = rig()
       r.hook('turn-start')
       r.hook('turn-stop')
       await r.advance(2_000)
       r.hook('turn-start')
-      await r.advance(4_000)
+      await r.advance(ms - 2_000)
+      if (where === 'before it') r.report(false)
       r.hook('turn-stop')
-      r.report(false)
+      if (where === 'after it') r.report(false)
       await r.advance(1_500)
       expect(r.agent().state).toBe('done')
-      expect(r.typed()).toBe(true)
+      expect(r.typed()).toBe(own)
     })
+
+    // On Windows the plugin's Stop hook takes seconds, and a message typed while it runs starts the next turn first. That turn
+    // makes a scheduled prompt, which its own stop's report says, or that report never comes.
+    const own: [string, (r: Rig) => unknown][] = [
+      ['its own says one', (r) => r.report(true)],
+      ['its own says one, past its 6 s', async (r) => { await r.advance(6_000); r.report(true) }],
+    ]
+    const ownOrNone: typeof own = [...own, ['its own never comes', () => {}]]
+
+    it.each(ownOrNone)('one that comes 6.5 s after it is not early for the next stop: %s', async (_what, says) => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(3_000)
+      r.hook('turn-start')
+      await r.advance(3_500)
+      r.report(false)
+      await r.advance(1_000)
+      r.hook('turn-stop')
+      await says(r)
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it.each(ownOrNone)('nor the next stop\'s, heard 7 s after it, when it comes just before that one\'s: %s', async (_what, says) => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(3_000)
+      r.hook('turn-start')
+      await r.advance(4_000)
+      r.hook('turn-stop')
+      await r.advance(200)
+      r.report(false)
+      await r.advance(100)
+      await says(r)
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it.each((['before', 'after'] as const).flatMap((when) => own.map(([what, says]) => [when, what, says] as const)))(
+      'a second one of a stop, heard %s the next stop, does not stand against it: %s', async (when, _what, says) => {
+        const r = rig()
+        await r.turn(false)
+        r.hook('turn-start')
+        if (when === 'before') r.report(false)
+        await r.advance(1_000)
+        r.hook('turn-stop')
+        if (when === 'after') r.report(false)
+        await says(r)
+        await r.advance(6_000)
+        expect(r.agent().state).toBe('done')
+        expect(r.typed()).toBe(false)
+      })
   })
 
   // A message sent while it works is heard as it is queued: its own turn comes after a stop, with no start of its own, so what
@@ -9428,7 +9488,7 @@ describe('ObservedSource and whether a start was typed by the person', () => {
           expect(r.typed()).toBe(false)
         }
         // The cost: the first message typed at rest closes nothing.
-        await r.advance(10_000)
+        await r.advance(30_000)
         await r.turn(false)
         expect(r.typed()).toBe(true)
       })
@@ -9516,7 +9576,7 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       r.hook('subagent-start')
       r.hook('turn-stop')
       r.report(true)
-      await r.advance(10_000)
+      await r.advance(30_000)
       r.hook('subagent-stop')
       r.hook('turn-stop')
       r.report(false)
