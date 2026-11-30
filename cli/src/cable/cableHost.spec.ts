@@ -1391,9 +1391,9 @@ describe('the dial that shows one app at a time', () => {
   describe('the front app\'s ring scoped (docs/plans/2026-11-18-dial-orca-tab-scope-design.md)', () => {
     const without = (...out: string[]): RingScope => ({ inScope: (id) => !out.includes(id) })
     /** A host over these agents whose settles run when `settle` says. */
-    function settling(agents: HostAgent[]): { host: DaemonCableHost; settle: (app: string) => void } {
+    function settling(agents: HostAgent[], over: Partial<CableHostWiring> = {}): { host: DaemonCableHost; settle: (app: string) => void } {
       const settles: Array<() => void> = []
-      const host = setup(agents, { appTimer: (_ms, run) => { settles.push(run); return () => {} } })
+      const host = setup(agents, { ...over, appTimer: (_ms, run) => { settles.push(run); return () => {} } })
       return { host, settle: (app) => { host.front(app); settles.at(-1)!() } }
     }
     const orcas = (n: number): HostAgent[] => Array.from({ length: n }, (_, i) => agent(`o${i + 1}`, 'orca'))
@@ -1441,7 +1441,7 @@ describe('the dial that shows one app at a time', () => {
       await today()
     })
 
-    it('another app shown is not scoped: with Orca in front, a pick of Ghostty lists Ghostty\'s two, and a pick back lists Orca\'s scope', async () => {
+    it('another app shown is not scoped: with Orca in front, a pick of Ghostty lists Ghostty\'s two, and a pick back lists all of Orca\'s', async () => {
       const { host, settle } = settling(mixed())
       settle('orca')
       host.setScope('orca', without('o2'))
@@ -1451,8 +1451,8 @@ describe('the dial that shows one app at a time', () => {
       expect(ghostty.total).toBe(2)
       expect(host.pickApp('orca')).toBe('switched')
       const orca = await host.listAgentSnapshot({ apps: true })
-      expect(ids(orca)).toEqual(['o1', 'o3'])
-      expect(orca.total).toBe(2)
+      expect(ids(orca)).toEqual(['o1', 'o2', 'o3'])
+      expect(orca.total).toBe(3)
     })
 
     it('a dial that does not say appFilter gets the single ring, scope or not', async () => {
@@ -1497,6 +1497,121 @@ describe('the dial that shows one app at a time', () => {
       expect(ids(await host.listAgentSnapshot({ apps: true }))).not.toContain('o17')
       host.setScope('orca', without())
       expect(ids(await host.listAgentSnapshot({ apps: true }))).toContain('o17')
+    })
+
+    describe('a pick of the app on the dial lists its whole ring (docs/plans/2026-11-30-pro-app-swipe-design.md §5)', () => {
+      const whole = ['o1', 'o2', 'o3']
+      const narrowed = ['o1', 'o3']
+      const list = async (host: DaemonCableHost): Promise<string[]> => ids(await host.listAgentSnapshot({ apps: true }))
+      /** Orca picked over Ghostty in front, then in front itself as the pick brings it; o2 is in another worktree. */
+      function picked(): ReturnType<typeof settling> {
+        const on = settling(mixed())
+        on.settle('ghostty')
+        on.host.setScope('orca', without('o2'))
+        expect(on.host.pickApp('orca')).toBe('switched')
+        on.settle('orca')
+        return on
+      }
+
+      it('a pick of Orca lists its whole ring, through Orca\'s own settle', async () => {
+        const { host, settle } = settling(mixed())
+        settle('ghostty')
+        host.setScope('orca', without('o2'))
+        expect(host.pickApp('orca')).toBe('switched')
+        const before = await host.listAgentSnapshot({ apps: true })
+        expect(ids(before)).toEqual(whole)
+        expect(before.total).toBe(3)
+        settle('orca')
+        const after = await host.listAgentSnapshot({ apps: true })
+        expect(ids(after)).toEqual(whole)
+        expect(after.total).toBe(3)
+        expect(after.agents).toHaveLength(after.apps!.apps.find((a) => a.id === 'orca')!.count)
+      })
+
+      it('a pick answered same lists it whole', async () => {
+        const { host, settle } = settling(mixed())
+        settle('orca')
+        host.setScope('orca', without('o2'))
+        expect(await list(host)).toEqual(narrowed)
+        expect(host.pickApp('orca')).toBe('same')
+        expect(await list(host)).toEqual(whole)
+      })
+
+      it('another worktree on screen while the pick holds changes nothing', async () => {
+        const { host } = picked()
+        host.setScope('orca', without('o1'))
+        expect(await list(host)).toEqual(whole)
+      })
+
+      // With agents, with none, and no listed app in front.
+      it.each(['ghostty', 'vscode', 'none'])('another app settled (%s), then Orca by hand: narrowed', async (app) => {
+        const { host, settle } = picked()
+        expect(await list(host)).toEqual(whole)
+        settle(app)
+        settle('orca')
+        expect(await list(host)).toEqual(narrowed)
+      })
+
+      it('the page turned to another app by a notice, then back by a notice: narrowed', async () => {
+        const { host } = picked()
+        expect(await list(host)).toEqual(whole)
+        expect(host.pickApp('ghostty', 'notice')).toBe('switched')
+        expect(host.pickApp('orca', 'notice')).toBe('switched')
+        expect(await list(host)).toEqual(narrowed)
+      })
+
+      it('a pick the dial ignored ends nothing', async () => {
+        const { host } = picked()
+        expect(host.pickApp('cursor')).toBe('ignored')
+        expect(await list(host)).toEqual(whole)
+      })
+
+      it('a notice of an Orca agent holds nothing', async () => {
+        const { host, settle } = settling(mixed())
+        settle('orca')
+        host.setScope('orca', without('o2'))
+        expect(await list(host)).toEqual(narrowed)
+        expect(host.pickApp('orca', 'notice')).toBe('same')
+        expect(await list(host)).toEqual(narrowed)
+      })
+
+      describe('with a window open', () => {
+        /** Orca in front and narrowed, Harness picked over it, then Orca picked off the tab. */
+        async function pickedOffTab(): Promise<ReturnType<typeof settling>> {
+          const on = settling(mixed(), { sessions })
+          await list(on.host)
+          onTab(on.host, ['h1'])
+          on.settle('orca')
+          on.host.setScope('orca', without('o2'))
+          expect(await list(on.host)).toEqual(narrowed)
+          expect(on.host.pickApp('harness')).toBe('tabs')
+          expect(on.host.pickApp('orca')).toBe('switched')
+          return on
+        }
+
+        it('picked off the window\'s tab: whole', async () => {
+          const { host } = await pickedOffTab()
+          expect(await list(host)).toEqual(whole)
+        })
+
+        it('Harness picked after it, then Orca by hand: narrowed', async () => {
+          const { host, settle } = await pickedOffTab()
+          expect(await list(host)).toEqual(whole)
+          expect(host.pickApp('harness')).toBe('tabs')
+          settle('harness')
+          settle('orca')
+          expect(await list(host)).toEqual(narrowed)
+        })
+
+        // Nothing settles and no page turns, so only the pick of Harness itself ends the pick of Orca here.
+        it('Harness picked after it, then the window closed: narrowed', async () => {
+          const { host } = await pickedOffTab()
+          expect(await list(host)).toEqual(whole)
+          expect(host.pickApp('harness')).toBe('tabs')
+          host.setSwarms(null)
+          expect(await list(host)).toEqual(narrowed)
+        })
+      })
     })
   })
 
