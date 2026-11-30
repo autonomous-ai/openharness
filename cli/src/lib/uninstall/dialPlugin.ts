@@ -46,8 +46,9 @@ export interface DialPluginDeps {
   tildify(path: string): string
 }
 
-/** [problems]: what is left for the person to finish, which fails the uninstall; [notes] do not. */
-export interface DialPluginRemoval { done: string[]; notes: string[]; problems: string[] }
+/** [problems]: what is left for the person to finish, which fails the uninstall; [notes] do not. [running]: a command past
+ *  its time goes on by itself, named in a problem. */
+export interface DialPluginRemoval { done: string[]; notes: string[]; problems: string[]; running?: true }
 
 /** The whole step's time. A call under way when it is up is waited for until its own bound, and no other is made. */
 export const DIAL_PLUGIN_STEP_MS = 120_000
@@ -152,7 +153,7 @@ function commandIn({ deps }: Step, engine: DialEngine, home: Home, words: string
 
 /** [engine] in [home], asked nothing more once the step's time is up or a command is left running there, which takes the
  *  home off what was taken out; null when it is not on this computer. */
-async function engineIn({ deps, taken, running, inTime, starting }: Step, engine: DialEngine, home: Home): Promise<CodexRun | null> {
+async function engineIn({ deps, removal, taken, running, inTime, starting }: Step, engine: DialEngine, home: Home): Promise<CodexRun | null> {
   const run: CodexRun | null = await (engine === 'claude' ? deps.claudeIn(home.path) : deps.codexIn(home.path))
   if (!run) return null
   const timed: ClaudeRun = async (args, timeoutMs) => {
@@ -161,6 +162,7 @@ async function engineIn({ deps, taken, running, inTime, starting }: Step, engine
     const answer = await run(args, timeoutMs)
     if (answer.stillRunning) {
       running.set(home.real, `\`${engine} ${args.join(' ')}\``)
+      removal.running = true
       taken[engine].delete(home.real)
     }
     return answer

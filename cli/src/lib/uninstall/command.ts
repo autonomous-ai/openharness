@@ -323,10 +323,22 @@ function stillThere(deps: UninstallDeps, root: string, links: readonly StillTher
 }
 
 /**
- * The files of [dir], one of the roots. Returns false when they were not removed nor set to be: the uninstall is then
- * only partly done. [handover.done] is set once a Windows last step has them, and the uninstall marker with them.
+ * Windows: what a command of the dial plugin's step that still runs can keep past the last step's tries, as one problem.
+ * The runtime, whose node.exe holds it (devices/runToEnd.ts), and the plugin's folder, which it can read, when some of
+ * that is in [left].
  */
-function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, problems: string[], handover: { done: boolean }): boolean {
+function mayStay(deps: UninstallDeps, plan: RemovalPlan, left: readonly StillThere[]): string[] {
+  const [runtime, marketplace] = ['runtime', 'claude-marketplace'].map((name) => win32.join(plan.root, name))
+  const held = plan.remove.map(({ path }) => path).filter((path) => path === runtime || (path === marketplace && left.some((each) => inside(path, each.path, true))))
+  return held.length ? [`Windows may keep files in ${held.map(deps.tildify).join(' and ')} while a command is still running: once it has ended, restart this computer before you install Harness again`] : []
+}
+
+/**
+ * The files of [dir], one of the roots; [running]: a command of the dial plugin's step still runs. Returns false when
+ * they were not removed nor set to be: the uninstall is then only partly done. [handover.done] is set once a Windows last
+ * step has them, and the uninstall marker with them.
+ */
+function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, running: boolean, problems: string[], handover: { done: boolean }): boolean {
   const windows = deps.platform === 'win32'
   const root = deps.tildify(dir)
   let plan: RemovalPlan
@@ -346,7 +358,7 @@ function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, proble
       try { left = deps.removeInline(plan) } catch (error) {
         if (!(error instanceof RemovalRefused)) {
           // The last step is already started: what it removes is not known here, so neither "deleted" nor "not deleted".
-          problems.push(`Harness could not check what it left in ${root} (${clause(message(error))}): once this command has exited, look in ${root} and in ${final.log}`)
+          problems.push(`Harness could not check what it left in ${root} (${clause(message(error))}): once this command has exited, look in ${root} and in ${final.log}`, ...(running ? mayStay(deps, plan, []) : []))
           return true
         }
         // The last step was started on this plan, so all that the pass can refuse now is a root that became a link since.
@@ -355,7 +367,9 @@ function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, proble
       const links = becameLinks(plan, left)
       problems.push(...stillThere(deps, root, links, left))
       if (links.length) return false
-      deps.out(`${left.length ? '· the rest of' : '✓'} ${what} goes once this command has exited (anything left is listed in ${final.log})`)
+      const held = running ? mayStay(deps, plan, left) : []
+      problems.push(...held)
+      deps.out(`${left.length || held.length ? '· the rest of' : '✓'} ${what} goes once this command has exited (anything left is listed in ${final.log})`)
     } else {
       const left = deps.removeNow(plan)
       for (const stayed of left) if (stayed !== plan.root) problems.push(`could not remove ${deps.tildify(stayed)}: delete it yourself`)
@@ -518,8 +532,10 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
   await step(problems, (detail) => `Harness could not remove its hooks from your agents' settings (${detail}), so your agents may still try to reach Harness`,
     async () => reportHooks(deps, await deps.removeHooks(), problems))
 
+  let running = false
   await step(problems, (detail) => `Harness could not take its dial plugin out of Claude Code and Codex (${detail}): run \`claude plugin uninstall harness-device@openharness\` from your home folder and \`codex plugin remove harness-device@openharness\``, async () => {
     const dial = await deps.removeDialPlugin(keepData, () => deps.out('  Removing the Harness Device plugin…'))
+    running = dial.running === true
     for (const done of dial.done) deps.out(`✓ ${done}`)
     for (const note of dial.notes) deps.out(`· ${note}`)
     problems.push(...dial.problems)
@@ -544,7 +560,7 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
   if (deps.move) removeMoved(deps, deps.move, problems)
 
   // Every root, even after one that failed: the summary then lists what each left.
-  const filesDone = deps.roots.map((root) => removeFiles(deps, root, keepData, problems, handover)).every(Boolean)
+  const filesDone = deps.roots.map((root) => removeFiles(deps, root, keepData, running, problems, handover)).every(Boolean)
   if (!keepData) {
     for (const dir of [deps.dataDir, deps.authDir]) {
       if (!deps.roots.some((each) => inside(each, dir, windows)) && deps.exists(dir)) deps.out(`· left ${deps.tildify(dir)}: it is outside ${rootsNamed(deps)} (ADAPTER_DATA_DIR or HARNESS_AUTH_DIR names it); delete it yourself if it is Harness's`)
