@@ -8861,6 +8861,18 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     }
   })
 
+  it('are not answered once their session ended meanwhile; plain ones keep the app\'s busy', async () => {
+    for (const what of [...CARDS, 'plain'] as const) {
+      const { adapter } = typing({ pins: true, type: async () => {
+        src.ingest(ev('session-end', at(HANDLE)))
+        return 'busy'
+      } })
+      const { src, ev, agent } = rung(adapter)
+      expect(await src.send(agent(), 'yes', what), what)
+        .toEqual(what === 'plain' ? { ok: false, reason: 'proj is busy. Say it when it is done.' } : SILENT)
+    }
+  })
+
   it.each(CARDS)('keep the busy of a turn that began there meanwhile (%s)', async (what) => {
     const { adapter } = typing({ pins: true, type: async () => {
       src.ingest(ev('turn-start', at(HANDLE)))
@@ -8884,6 +8896,22 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(actions.toMod).toHaveBeenCalledTimes(2)
     expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
     expect(actions.toMod).toHaveBeenCalledTimes(3)
+  })
+
+  // No hook of its own names its process: the scan does.
+  it('are handed to no poll of a session the scan found once another session is in its process; plain ones are', async () => {
+    const { src, open, owners, externals, working, ev, agent, ready, actions } = rung(typing().adapter, [])
+    open.set('s1', 'terminal')
+    working.set('s1', false)
+    owners.set('s1', { pid: 100, engine: 'claude' })
+    externals.set('s1', { cwd: '/work/proj', transcriptPath: '/t/s1.jsonl' })
+    await src.scanOpen()
+    ready.add('s1')
+    expect(await src.send(agent(), 'yes', 'card')).toEqual({ ok: true })
+    src.ingest(ev('session-start', next(OTHER, 100)))
+    for (const what of CARDS) expect(await src.send(agent(), 'yes', what)).toEqual(SILENT)
+    expect(await src.send(agent(), 'run the tests')).toEqual({ ok: true })
+    expect(actions.toMod).toHaveBeenCalledTimes(2)
   })
 
   it('go to its herdr pane with that session, and to no terminal of Herdr\'s', async () => {
