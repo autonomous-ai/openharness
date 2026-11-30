@@ -3,10 +3,13 @@
 // start, at each attach and at each open scan. The plugin reads from the homes'
 // record whether a dial attached here once, the version that last set it up and the Orca homes it turned on. Harness's
 // extension (vscodeExtensionSetup.ts), in VS Code and in Cursor, reads and saves each editor's version through it too,
-// and Orca's own plugin its versions, so the record has one writer.
+// and Orca's own plugin its versions, so the record has one writer. The start also looks at the engines' commands that
+// were left, each minute while one is.
 import type { ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
 import { readPluginHomes } from '../devices/dialSkillFiles.js'
+import { watchLeftCommands } from '../lib/engineCommand.js'
+import { engineRuns } from '../lib/engineRuns.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
 import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup } from './dialCodexPluginSetup.js'
 import { createDialHomeSetup, type DialHomeSetup, type DialHomeSetupDeps } from './dialHomeSetup.js'
@@ -62,6 +65,7 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     count: (kind, reason) => deps.count('claude', kind, reason),
   })
   const codexCount = createEngineTally('[device] codex plugin', ['codex'], CODEX_SETUP_COUNTS, deps.log)
+  const runs = engineRuns(deps.dataDir, deps.log)
   const codexPlugin = createDialCodexPluginSetup({
     platform: deps.platform,
     version: deps.version,
@@ -72,6 +76,7 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     recorded: () => homes.codexPlugin(),
     record: (home, version) => homes.recordCodexPlugin(home, version),
     trust: writePluginTrust,
+    held: async () => await runs.hold('codex', 0) !== null,
     now: deps.now,
     count: (kind, reason) => codexCount('codex', kind, reason),
   })
@@ -86,7 +91,11 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
   }
 
   return {
-    started: () => moment(() => homes.started()),
+    started() {
+      // Before the pass, which a left command can hold up; a look that fails is never the pass's.
+      void watchLeftCommands(deps.dataDir, deps.log).catch(() => {})
+      return moment(() => homes.started())
+    },
     attached: () => moment(() => homes.attached(), true),
     scanned: (owners) => moment(() => homes.scanned(owners)),
     vscode: () => homes.vscode(),

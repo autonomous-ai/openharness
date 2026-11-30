@@ -1164,6 +1164,7 @@ describe('the records', () => {
     await createDialCodexPluginSetup({
       platform: process.platform, version: LATER, plugin, count, now: () => 0, trust: trust.writePluginTrust,
       codex: async (home) => r.deps.codexIn(home), homes: () => [r.codexHome],
+      held: async () => false,
       wanted: () => readRemoved(r.dataDir).codex !== true, recorded: () => readSetup(r.dataDir).codexPlugin ?? {},
       record: (home, version) => {
         const codexPlugin = { ...readSetup(r.dataDir).codexPlugin }
