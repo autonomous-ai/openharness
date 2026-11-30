@@ -7,9 +7,10 @@
  *
  * Nothing of Harness's ends a read. Codex may renew the login while it runs, and whatever Harness does, a renewal the
  * server has answered must be saved. So a read is started by lib/engineProcess.ts and ends when Codex does, once its input
- * is closed: when it has answered or refused, or 3 minutes after its start. One slower than 10 s is `late`, and still
- * delivers its answer. One that never ends is named in the log, and they are bounded: two a home, one when it never
- * answered, and once 8 are left none starts in any home.
+ * is closed: when it has answered or refused, or 3 minutes after its start. Its output is a pipe, as it must be read, and
+ * breaks with this process: what that can still cut is in docs/plans/2026-11-30-engine-login-kill-design.md. One slower
+ * than 10 s is `late`, and still delivers its answer. One that never ends is named in the log, and they are bounded: two a
+ * home, one when it never answered, and once 8 are left none starts in any home.
  */
 import { createInterface } from 'node:readline'
 import { engineBin } from './engineBin.js'

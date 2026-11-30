@@ -38,8 +38,8 @@ export interface EngineProcess {
   child: ChildProcess
   /** Null when nothing started; on Windows the small Node's, which lives exactly as long as the engine. */
   pid: number | null
-  /** Its exit code; null when it could not start or a signal ended it. Never rejects. A caller that only waits for it keeps
-   *  itself running, because the engine is unref'd. */
+  /** Its exit code; null when it could not start or a signal ended it. Never rejects. A caller that only waits for it must
+   *  keep itself running, as nothing of the engine does. */
   ended: Promise<number | null>
 }
 
