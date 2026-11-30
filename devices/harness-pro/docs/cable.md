@@ -59,11 +59,13 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `needs: "v1"` (round dial alone) | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; no dial on sale says it yet, and the Pro does not). Every
-notice card, wait and pane question of this computer is a row of its own in one frame, `needs`, daemon to dial. It is the
-whole list, replaced on arrival: sent at attach after the drawer, as the answer to an `agents.list` ends, and when a row
-changes or rings (what no event tells is read each second); a change of `ageS` alone sends none. The row a Voice answered
-is gone before that voice's `voice.transcript`. The dial takes the frame only once its welcome lists `needs`, beside at
-most 9 other names.
+notice card, wait and pane question of this computer, a cloud agent's excepted, is a row of its own in one frame, `needs`,
+daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
+`agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
+sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
+voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
+the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
+only once its welcome lists `needs`, beside at most 9 other names.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -79,8 +81,8 @@ most 9 other names.
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
 | `.act` | `""`, `"v"` | | `v`: Voice answers it; the dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
 | `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
-| `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting |
-| `.take` | `true` or absent | | while it may take the screen: new after this dial's greeting, its agent not going on without the person, who is not with it now; never again once it left the list. The dial opens an id once |
+| `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new |
+| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, its agent not going on without the person, who is not with it now. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
 question keeps its frame. A dial that does not say `needs` gets what it got before.

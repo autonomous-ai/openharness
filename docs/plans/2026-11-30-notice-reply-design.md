@@ -130,8 +130,9 @@ or a replug every row arrives without `take`, so all are behind the bell.
 A Needs you row may take the screen from the moment it rings (or, for a wait and a pane question, is first asked), while:
 1. the person is not with that agent (`present`, also for a wait and a pane question, whose ring itself does not change);
 2. it is new on this dial: it came after the dial's greeting was answered. Never a restored card, an attach, a list sent
-   again, a card coming up behind another, or one that was set aside. `PROPOSED P8`: a card that rang while no
-   `needs: "v1"` dial was attached never takes a screen later;
+   again, a card coming up behind another, or one that was set aside, also after a tab covered it. `PROPOSED P8`: a card
+   that rang, or a wait that came, while no `needs: "v1"` dial was attached never takes a screen later. A pane question
+   first heard within 5 s of the first dial's attach takes none either: the core tells that dial what is still asked;
 3. no `needs` frame since has withdrawn it.
 
 `take` on a row is that state, not an event: the daemon sends the list again without it when the person comes to the
@@ -348,7 +349,8 @@ of these must hold:
    sentence typed meanwhile takes their place, their own start then reads `person`, and after 10 minutes, a Codex
    timeout or a wake (`appWake.ts`) there is no record at all. From any send but a definite refusal, on every route and
    the wakes too, until the session has been idle for 5 s, `person` closes nothing. After a Voice with a card or a
-   Clarify, today's `prompted` end does not run either in that time.
+   Clarify, today's `prompted` end does not run either in that time. herdr's, Herdr's, cmux's and opencode's own lists
+   say one sentence of words refused before they were typed and of words that were not answered: theirs is never one.
 4. **Claude Code: the report of its last Stop said it has no scheduled prompt** (`PROPOSED P10`). Its Stop hook's input
    has `session_crons` (measured, `2026-11-27-needs-you-right-part5-plan.md:198`). The plugin's Stop command
    (`deviceClaude/stop.ts`) already reads that input and reports every stop to the devices' listener (`nudge`): it adds
@@ -385,7 +387,7 @@ unseen. Nothing in the hook or the transcript can tell. Written: accepted, and s
 Words from the dial that reached an agent outside a pane as a turn close all its cards: a press on its face, a carry or a
 selection spoken to it, a draft sent, words the window routed (`inWindow.sent` names the agent). Not: a question's
 answer, a form, a search, a draft's edit. A pane: nothing until Q5. Every dial's, the Pro's too. In the session's order the cards go after the send
-answered and before the dial is told, so its answer and its rows agree.
+answered and before the dial is told, its rows first, so its answer and its rows agree.
 
 ## Two cards, two dials, two presses
 
@@ -408,7 +410,7 @@ answered and before the dial is told, so its answer and its rows agree.
 | Unplugged while recording | today: the recording dies, nothing is sent, the card stays |
 | Unplugged after Done | the words may still go; the card goes when they reached, and is missing from the next attach's rows |
 | Unplugged while Clarify is on its way | the same |
-| A `needs` frame lost | the next one is the whole list; a lost `ring`/`take` is not sent again (as a lost question today) |
+| A `needs` frame lost | the next one is the whole list, and a press that is refused is answered after one; a lost `ring`/`take` is not sent again (as a lost question today) |
 | A `clarify.result` lost | the 80 s line; the rows say the truth |
 | The devices restart | a card in `sending` is back as `restored`; words already taken are with the agent. At most 1 s of ends not yet written can come back as rows (today's write delay) |
 | The last dial unplugs | a Harness agent's cards go (today) |
@@ -494,7 +496,7 @@ carry a `need` tag on the daemon's side; the list is built for each kind of dial
 displace its agent's news and before the cut to eight, so a `needs` dial keeps that news. `reholdNotice` (Pro) does not
 change. A pane question keeps its `question` frame (its ring, its face, its screens); its `needs` row adds the page, and
 the dial shows one page for the two. `questionsOpen` (an id alone today) keeps its first question's text and time too.
-Only this computer's pane questions have a row; another machine's stay as today (`PROPOSED P22`).
+Only this computer's pane questions have a row; another machine's, and a cloud agent's, stay as today (`PROPOSED P22`).
 
 **`agent.open.id`**, dial to daemon: the row's id, optional.
 

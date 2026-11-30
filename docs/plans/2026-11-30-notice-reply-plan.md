@@ -169,7 +169,9 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
    start (a message typed during Claude Code's Stop hooks; Windows' slow hook) is read as stop N+1's. The plan ties each
    report to its own stop, beside `earlyReport`, in `observed.ts`.
 8. **A row that leaves and comes back** (a wait a tab covers, a ninth row) would open again, as the dial's memory of it
-   goes with the row. The session keeps the ids it said `take` of, 64 at most, and never says it twice.
+   goes with the row. The session keeps, of 64 ids at most, the `newAt` it told the dial of, and a row that left has no
+   `take` for that one, said before or not. New again (a quiet card roused, the same dialog asked again in a pane, whose
+   id is of its words), it may.
 9. **A dial that reboots with its port open** greets as a keepalive (`cable_client.c` `session_up`), and would hold no
    needs rows until the next change. Its `agents.list` (1661) sends them again, with no `take`.
 10. **Firmware readers left out:** `waiting()` (the mood, the celebration), the pull-down that opens `INBOX` by itself
@@ -466,6 +468,7 @@ real Claude Code, this Mac, this session's account. No Codex, no T-cron, no meas
   but a Harness pane's (`private heardHere(card)`: `card.host !== 'harness'`).
 - `CableHost.spoke?(agentId: string): void`; `private spoke(agentId)` in the session, guarded as `voiceEnded` is, at the
   three places of claim 8: after the send answered `ok`, before the dial is told. The wiring's `spoke` → `notices.spoken`.
+  A needs dial is sent its rows between the two, when they changed (the final review, 3).
 
 - [ ] **Step 1: Write the failing tests.** `notices.spec.ts`: a, host `ghostty`, W1, W2 and P, b's W: `spoken('a')` takes
   a's three, told `spoken`; a Harness agent's stay; an agent with none changes and writes nothing. `cableSession.spec.ts`:
@@ -561,7 +564,9 @@ export interface NeedsDeps {
   now(): number; clock(): number; uuid(): string
 }
 export class Needs {
-  waits(open: ReadonlyMap<string, string>, shown: boolean): void   // agent → what its prompt asks, by the hook
+  // agent → what its prompt asks, by the hook; unheard: no needs dial is attached
+  waits(open: ReadonlyMap<string, string>, shown: boolean, unheard: boolean): void
+  attached(on: boolean): void                                      // the first dial came, the last one went
   pane(agentId: string, requestId: string, text: string): void; paneClosed(agentId: string, requestId?: string): void
   rows(): NeedRow[]                                                // oldest first, every one
 }
@@ -577,9 +582,12 @@ export class NeedsDial {                                           // one a sess
 - `where`: proceeding `''`; a caller no list holds `the app`; else the place, cut to 23 B. Text by `noticeSummary`; a wait's
   text is what it asks, `roundDrawable`, without `· answer in …` (O7).
 - A wait keeps its id (`w` and 8 hex) from when its hook said it until it is over; not `shown`: no row, the id stays; new
-  when first shown. A pane question: `q` and 8 hex of its request id's SHA-256, its first text and time, this computer's.
+  when first shown, or when first heard with no needs dial attached (the final review, 2). A pane question: `q` and 8 hex
+  of its request id's SHA-256, its first text and time, this computer's, and not new when first heard within 5 s of the
+  first dial's attach or with none: the core tells that dial what is still asked (the final review, 1). A cloud agent's has
+  none.
 - `newHere(row)`: `newAt !== undefined && newAt >= greetedAt` (P8). `ring` once an id and `newAt`; `take` while `takes` and
-  new here, and never for an id of a row that left after `take` was said (64 kept).
+  new here, and never for an id and `newAt` of a row that left the dial's list (64 kept).
 
 - [ ] **Step 1: Write the failing tests:** one row of each kind against the exact frame object; each `act` and `where` case;
   ids through a tab's cover, a changed line, the last dial gone and back; `take` withdrawn and given back as `present`
@@ -614,7 +622,8 @@ type they would carry one on, `lib/notificationRead.ts`, is a core file. `openAg
 and named with the others (865, 871); `welcome.features` gains `needs` with it and `host.needRows`.
 `CableSession.syncNeeds(always = false)`, `get wantsNeeds`; `CableFleet.syncNeeds()`, `wantsNeeds()`. Sent on `pushChain`;
 last in `pushAgents` (3275) after the drawer, with `always`; on the tick (1135); when the host says so; never while
-`greeting`. `NeedsDial.greeted` at a hello that is no keepalive and at `agents.list` (1661). `replaceNotifications(items =
+`greeting`. `NeedsDial.greeted` at a hello that is no keepalive and at `agents.list` (1661), but for one while the dial
+greets. `replaceNotifications(items =
 this.host.listUnread({ needs: this.needs }))` (3779), the fleet's with none. In `giveQuestion` (3321): on a needs session a
 `SHOWN_ONLY_PREFIX` question is marked asked and told, and no frame is written; the drawer holds none of them.
 `reholdNotice`, `owedQuestions`, `questionClose` do not change. `agent.open.id` (1810): 1..15 bytes, handed on as the row;
@@ -658,6 +667,8 @@ what?)`; `ObservedSource.wordsOut(agentId, what): (refused: boolean) => void`; `
 `WORDS_SETTLE_MS = 5_000`. One record an agent id, 64 at most, read lazily, no timer: it ends when no send is open and the
 session is listed, neither `working` nor `needs-you`, and 5 s passed since the later of its last state change and the
 send's answer. A definite refusal takes back its own mark alone; `codex queue`'s timeout, the wake's, and a throw do not.
+Words to an agent whose source marks none (herdr's, Herdr's, cmux's, opencode's) are marked by `DaemonCableHost.sendTurn`,
+by `observedAgentId(engine, sessionId)`; no answer of theirs is a definite refusal (the final review, 10).
 
 - [ ] **Step 1: Write the failing tests:** on for each route's `ok`, off at once for each definite refusal (one row a route),
   kept for a queue timeout; a second send refused keeps the first's; off 5 s after the words' turn ended, not 4.9 s; on
@@ -717,7 +728,8 @@ even malformed, selects the purpose and makes `plain` (2073) false; valid: 8 hex
 `cmd`; pinned at begin. Refused at Done, nothing uploaded: malformed or beside another purpose `Not sent. Try again.`, no
 card `Answered elsewhere.`, claimed `Still sending.` (O5). `answerVoice` (2599): the words go by `sendReply`, the recipient
 and its name are the pin's, a review's draft the same; reached: the usage end `sent`, `spoke` not called, `syncNeeds(true)`
-awaited, then `voice.transcript`.
+awaited, then `voice.transcript`. A pin the desk refuses, and a clarify the host refuses: `syncNeeds(true)` awaited, then
+the answer (the final review, 9).
 
 - [ ] **Step 1: Write the failing tests:** the pin and the words reach `sendReply` with a window's selection on another agent
   and with none; each other purpose beside `replyId`; `replyId` of 7, 9, upper case, a number; no `agentId`; the pin is the
