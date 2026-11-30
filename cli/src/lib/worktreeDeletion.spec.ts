@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -82,6 +82,25 @@ describe('explicit worktree deletion', { timeout: 30_000 }, () => {
     await git(tree, 'commit', '--quiet', '-am', 'detached work')
     await expect(inspectWorktree(session, [])).rejects.toThrow('no saved branch')
     expect(await exists(tree)).toBe(true)
+  })
+
+  // On POSIX each names a file inside the worktree, by its name or through a link, or one outside it.
+  it.skipIf(process.platform === 'win32')('on Windows conversation data inside a worktree keeps it, however it is spelled', async () => {
+    const link = join(root, 'link'), stream = join(root, 'of:stream'), host = Object.getOwnPropertyDescriptor(process, 'platform')!
+    for (const path of [link, stream]) await symlink(tree, path)
+    const review = await inspectWorktree(session, [])
+    const inside = [join(tree, 'source'), join(tree, 'missing'), join(tree, 'source:stream'), join(link, 'source'),
+      `/${link}/source`, `//.${link}/source`, join(stream, 'source')]
+    const outside = [join(repo, 'source'), `//.${repo}/source`, join(repo, 'missing'), '\\\\server\\share\\s.jsonl', '\\\\server\\pipe\\s.jsonl']
+    Object.defineProperty(process, 'platform', { ...host, value: 'win32' })
+    try {
+      for (const transcriptPath of inside) {
+        await expect(inspectWorktree({ ...session, transcriptPath }, []), transcriptPath).rejects.toThrow('history')
+      }
+      await expect(removeReviewedWorktree(review, { ...session, transcriptPath: `//.${link}/source` }, [], false)).rejects.toThrow('history')
+      for (const transcriptPath of outside) expect(await inspectWorktree({ ...session, transcriptPath }, []), transcriptPath).toMatchObject({ path: tree })
+    } finally { Object.defineProperty(process, 'platform', host) }
+    expect(await exists(join(tree, 'source'))).toBe(true)
   })
 
   it('answers the workspaces service in words, never a throw, which would count against it', async () => {

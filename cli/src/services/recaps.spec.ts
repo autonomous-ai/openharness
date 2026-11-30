@@ -267,6 +267,35 @@ describe('the recaps', () => {
     expect(opts.subagentActive!('s1', 'x')).toBe(false)
   })
 
+  // On POSIX each names the parent's transcript: with no sub-agent at work, its file was not asked for.
+  it.skipIf(process.platform === 'win32')('on Windows asks only beside a transcript on a drive whether a sub-agent is at work', () => {
+    const folder = temp(), stream = join(folder, 'of:stream')
+    for (const at of [folder, stream]) {
+      mkdirSync(join(at, 'main', 'subagents'), { recursive: true })
+      writeFileSync(join(at, 'main', 'subagents', 'agent-x.jsonl'), '{}\n')
+    }
+    const working = (platform: NodeJS.Platform) => [folder, `/${folder}`, `//.${folder}`, stream].map((at) => {
+      const { opts, tell } = setup({ platform })
+      tell({ kind: 'cancelled', session: { ...s1, transcriptPath: `${at}/main.jsonl` } })
+      return opts.subagentActive!('s1', 'x')
+    })
+    expect(working('linux')).toEqual([true, true, true, true])
+    expect(working('win32')).toEqual([true, false, false, false])
+  })
+
+  // On POSIX it names a file that is there, as above: a sub-agent's id is part of the path that is asked for.
+  it.skipIf(process.platform === 'win32')('on Windows asks for no sub-agent whose id leaves no path on a drive', () => {
+    const folder = temp()
+    mkdirSync(join(folder, 'main', 'subagents'), { recursive: true })
+    writeFileSync(join(folder, 'main', 'subagents', 'agent-of:x.jsonl'), '{}\n')
+    const working = (platform: NodeJS.Platform) => {
+      const { opts, tell } = setup({ platform })
+      tell({ kind: 'cancelled', session: { ...s1, transcriptPath: `${folder}/main.jsonl` } })
+      return opts.subagentActive!('s1', 'of:x')
+    }
+    expect([working('linux'), working('win32')]).toEqual([true, false])
+  })
+
   it('cuts no recap from a turn whose final answer the core cannot read', async () => {
     vi.useFakeTimers()
     const { core, tell } = setup()
