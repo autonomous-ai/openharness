@@ -1287,9 +1287,9 @@ static void needs_door_checks(void) {
     reset(); rows[0].act|=HT_NEED_CLARIFY; ui_needs_replace(rows,2,2);
     assert(ht_needs_send(&needs,"0000000a",HT_NEED_CLARIFY,"c-1",1000)); drawn=changes;
     ui_clarify_result("0000000a","c-0",false,"Not this one."); assert(needs.sending[0] && changes==drawn);
-    ui_clarify_result("0000000a","c-1",false,"Not sent. Its conversation changed.");
+    ui_clarify_result("0000000a","c-1",false,"Not sent. Its session changed.");
     assert(!needs.sending[0] && !strcmp(needs.line_id,"0000000a") && changes!=drawn);
-    assert(!strcmp(needs.line,"Not sent. Its conversation changed."));
+    assert(!strcmp(needs.line,"Not sent. Its session changed."));
     ui_clarify_result("0000000a","c-1",true,NULL); assert(needs.line_id[0]);   // answered once
     // An open that is no row's names none.
     desktop_work((action_t){.kind=A_DESKTOP,.id="a"}); assert(!strcmp(opened_row,"none"));
@@ -1327,6 +1327,11 @@ static int pills(void) {
 static const ht_run_t *drawn(const char *words) {
     for(int i=0;i<scene.count;i++) if(!strcmp(scene.runs[i].text,words)) return &scene.runs[i];
     return NULL;
+}
+// That run is a page's one line, in the row of 340 px and in its own ink.
+static bool line_is(const ht_run_t *r, const char *words) {
+    return r && !strcmp(r->text,words) && r->font==&ht_lv_inter_20.base && r->fg==color(0xeaeaf0) && r->w<=340 &&
+        abs(r->x+r->w/2-233)<=1;
 }
 static int body_lines(const ht_run_t **last) {
     int n=0;
@@ -1433,9 +1438,26 @@ static void needs_page_checks(const char *dir) {
     ui_clarify_result(card.id,"c-1",false,NULL); needs_portrait(dir,"needs-line");
     assert(voice_pill(97,"Voice",true) && clarify_pill("Clarify",true));
     r=drawn("Not sent. Try again.");
-    assert(r && r->font==&ht_lv_inter_20.base && r->fg==color(0xeaeaf0) && abs(r->x+r->w/2-233)<=1);
-    assert(r->y==416+14+20*93/256-ht_lv_inter_20.ascent);
-    COPY(needs.line_id,"another"); needs_page_holds(); assert(!drawn_anywhere("Not sent"));
+    // The line takes the machine's and the age's row, where 340 px are on the glass; cleared, they are back.
+    assert(line_is(r,"Not sent. Try again.") && r->y==91+16+20*93/256-ht_lv_inter_20.ascent);
+    assert(!drawn_anywhere("Studio Mac") && !drawn_anywhere("just now") && drawn("fix login redirect"));
+    COPY(needs.line_id,"another"); needs_page_holds();
+    assert(!drawn_anywhere("Not sent") && drawn("Studio Mac \xc2\xb7 just now"));
+    COPY(needs.line_id,card.id); assert(ht_needs_send(&needs,card.id,HT_NEED_CLARIFY,"c-2",ms())); needs_page_holds();
+    assert(!drawn_anywhere("Not sent") && drawn("Studio Mac \xc2\xb7 just now"));
+    // Every fixed line of the copy is drawn whole, with a machine or none; a route's own sentence that runs longer is cut.
+    static const char *const fixed[]={"Not sent. Try again.","Answered elsewhere.","No answer. Check your computer.",
+        "Still sending.","Not sent. Its session changed."};
+    for(unsigned i=0;i<sizeof fixed/sizeof fixed[0];i++) for(int named=0;named<2;named++) {
+        assert(ht_measure(&ht_lv_inter_20.base,fixed[i])<=340);
+        card=needs_card(); if(!named) card.machine[0]=0;
+        needs_show(&card,1,1); COPY(needs.line_id,card.id); COPY(needs.line,fixed[i]); needs_page_holds();
+        assert(line_is(drawn(fixed[i]),fixed[i]) && !drawn_anywhere("just now"));
+    }
+    card=needs_card(); needs_show(&card,1,1); COPY(needs.line_id,card.id);
+    COPY(needs.line,"Claude Code is not listening yet. Try again in a moment, or type it."); needs_page_holds();
+    r=NULL; for(int i=0;i<scene.count;i++) if(!strncmp(scene.runs[i].text,"Claude Code is",14)) r=&scene.runs[i];
+    assert(r && line_is(r,r->text) && !strcmp(r->text+strlen(r->text)-3,"\xe2\x80\xa6"));
     needs_show(&card,1,1); assert(ht_needs_send(&needs,card.id,HT_NEED_VOICE,NULL,ms())); needs_page_holds();
     assert(voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
     // No session: both dim, and nothing but the cross takes a touch.
@@ -1481,11 +1503,11 @@ static void needs_page_checks(const char *dir) {
     assert(drawn("2/5") && drawn("agent 2") && !drawn("agent 1") && !drawn("agent 3"));
     assert(drawn("\xe2\x80\xb9") && drawn("\xe2\x80\xba") && target_is(target_of(A_NEED,0),0,163,60,140,true));
     assert(target_is(target_of(A_NEED,1),60,110,346,241,true) && target_is(target_of(A_NEED,2),406,163,60,140,true));
-    // A send dims every page and reads Sending on its own; its line stands in the count's place, on its own page too.
+    // A send dims every page and reads Sending on its own; its line is on its own page too, and the count stays.
     assert(ht_needs_send(&needs,rows[1].id,HT_NEED_CLARIFY,"c-2",ms())); ht_needs_turn(&needs,1); needs_page_holds();
     assert(drawn("3/5") && voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
-    ui_clarify_result(rows[1].id,"c-2",false,"Still sending."); needs_page_holds(); assert(drawn("3/5"));
-    ht_needs_turn(&needs,-1); needs_page_holds(); assert(drawn("Still sending.") && !drawn_anywhere("2/5"));
+    ui_clarify_result(rows[1].id,"c-2",false,"Still sending."); needs_page_holds(); assert(drawn("3/5") && !drawn("Still sending."));
+    ht_needs_turn(&needs,-1); needs_page_holds(); assert(drawn("Still sending.") && drawn("2/5"));
     // More than the dial holds count too. The last page has no arrow on.
     needs_show(rows,8,999); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/999"));
     needs_show(rows,2,2); ht_needs_turn(&needs,1); needs_page_holds(); assert(drawn("2/2") && !drawn("\xe2\x80\xba"));
@@ -1514,7 +1536,7 @@ static void needs_page_checks(const char *dir) {
                                 sends==1 ? NULL : "c",ms());
         if(said) {
             COPY(needs.line_id,needs.row[at].id); COPY(needs.again,needs.row[at].id);
-            COPY(needs.line,said==1 ? "Not sent. Its conversation changed." : line);
+            COPY(needs.line,said==1 ? "Not sent. Its session changed." : line);
         }
         s.connected=on; needs_page_holds(); states++;
         assert(scene.count==runs && pills()==!!(act&HT_NEED_VOICE)+!!(act&HT_NEED_CLARIFY));
