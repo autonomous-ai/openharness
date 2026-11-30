@@ -36,9 +36,9 @@ const ENDS_WITH_ITS_INPUT = "process.stdin.once('end', () => process.exit(0)).re
 /** Says in the file OPENED each visible window of a console's classes that was not there at its first look. It looks every
  *  40 ms, a dot in the file LOOKS before each look, until there is a file STOP. First of all it says in the file SESSION
  *  whether a person can see its session, and that one's id: a session no person sees (SSH's, a service's) shows no window.
- *  Once there is a file PROCESS, it asks the console of the process named there whether it has a window, seen or not, has in
- *  OPENED that it has one or could not be asked, and makes the file ASKED. What asks the console is to be confirmed on the
- *  Windows VM: it has run nowhere so far. */
+ *  Once there is a file PROCESS, it asks the console of the process named there whether a person sees it, has in OPENED
+ *  that one does or that it could not be asked, and makes the file ASKED. Before its first look it asks the same of the
+ *  desktop, which a person sees, and of its own hidden console, and has a wrong answer in OPENED. */
 const WATCHER = String.raw`
 $id = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
 $seen = if ([Environment]::UserInteractive -and $id -ne 0) { 'interactive' } else { 'not interactive' }
@@ -60,34 +60,47 @@ public static class ConsoleWindows {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(uint pid);
   [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+  [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
   static readonly string[] Classes = { "ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "PseudoConsoleWindow" };
   static string Program(uint pid) {
     try { return Process.GetProcessById((int)pid).ProcessName; } catch (Exception) { return "gone"; }
   }
+  static string ClassOf(IntPtr window) {
+    StringBuilder name = new StringBuilder(256);
+    GetClassName(window, name, name.Capacity);
+    return name.ToString();
+  }
   static List<string> Shown() {
     List<string> shown = new List<string>();
     EnumWindows(delegate (IntPtr window, IntPtr data) {
-      StringBuilder name = new StringBuilder(256);
-      GetClassName(window, name, name.Capacity);
-      if (Array.IndexOf(Classes, name.ToString()) < 0 || !IsWindowVisible(window)) return true;
+      string name = ClassOf(window);
+      if (Array.IndexOf(Classes, name) < 0 || !IsWindowVisible(window)) return true;
       uint pid;
       GetWindowThreadProcessId(window, out pid);
-      shown.Add(name.ToString() + " " + window.ToInt64() + " of " + pid + " " + Program(pid));
+      shown.Add(name + " " + window.ToInt64() + " of " + pid + " " + Program(pid));
       return true;
     }, IntPtr.Zero);
     return shown;
+  }
+  // A console started hidden has a window too, which is never visible. One that a terminal shows has a window of the
+  // terminal's class, which is not visible itself.
+  static bool Seen(IntPtr window) {
+    return IsWindowVisible(window) || ClassOf(window) == "PseudoConsoleWindow";
   }
   // A process has one console at most, so this one lets go of its own: from then on it writes to files alone.
   static string ConsoleOf(uint pid) {
     FreeConsole();
     if (!AttachConsole(pid)) return "the console of " + pid + " could not be asked: " + Marshal.GetLastWin32Error();
     IntPtr window = GetConsoleWindow();
+    string seen = Seen(window) ? "a person sees the console of " + pid + ": " + ClassOf(window) + " " + window.ToInt64() : null;
     FreeConsole();
-    return window == IntPtr.Zero ? null : "the console of " + pid + " has a window: " + window.ToInt64();
+    return seen;
   }
   public static void Look(string looks, string process, string asked, string stop, string said) {
     List<string> before = Shown();
     List<string> opened = new List<string>();
+    if (!Seen(GetDesktopWindow())) opened.Add("the desktop is said not to be seen");
+    if (Seen(GetConsoleWindow())) opened.Add("its own hidden console is said to be seen");
     DateTime giveUp = DateTime.UtcNow.AddSeconds(60);
     while (!File.Exists(stop) && DateTime.UtcNow < giveUp) {
       File.AppendAllText(looks, ".");
@@ -316,7 +329,8 @@ describe.runIf(process.platform === 'win32')('an engine\'s command on real Windo
     fake.go()
     expect(await fake.ended()).toBe('wrote it all')
     await gone(...both)
-    await soon(() => folders().length === 0)
+    // Said last, once its folder and its entry have gone.
+    await soon(() => lines.at(-1) === `[engine] codex plugin add ended after 1 minute · pid ${running!.pid}`)
     nothingLeft()
   })
 
