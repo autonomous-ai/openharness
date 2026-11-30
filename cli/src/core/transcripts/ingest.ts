@@ -8,6 +8,7 @@
  * fourteen engines' normalizers left for their worker (docs/design/2026-11-15-core-plan/engines.md, step 1b).
  */
 import type { LiveFor, LiveParser, LiveTurn } from '../../engines/facets/live.js'
+import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { keepsStore } from '../../engines/otherEngines.js'
 import { OPENCLAW_STATES } from '../../engines/openclaw/contract.js'
 import type { StreamFrame } from '../../engines/worker/otherStreamProtocol.js'
@@ -16,7 +17,7 @@ import { errorKind, sid } from '../../lib/log.js'
 import type { LiveEvent } from '../../engines/kit/events.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { RuntimeProfileManager } from '../../lib/runtimeProfile.js'
-import type { HistoryEvent, LineEvent, RewrittenEvent, Watcher } from '../../watcher/watcher.js'
+import type { HistoryEvent, LineEvent, RefusedEvent, RewrittenEvent, Watcher } from '../../watcher/watcher.js'
 import type { SessionNormalizers } from './normalizers.js'
 import { createSideReads } from './sideReads.js'
 import type { LiveFrame } from '../../engines/worker/liveProtocol.js'
@@ -43,11 +44,13 @@ export interface IngestDeps {
   /** What the agent says while its engine's store cannot be read (OpenClaw's named states); undefined clears it. */
   setIdentityHold: (agentId: string, reason?: string) => boolean
   announceSession: (session: RegisteredSession) => void
+  /** The lifecycle's existing reservation: while a Stop or Close owns the row, no transcript's refusal holds it. */
+  stopping?: (session: RegisteredSession) => Promise<unknown> | undefined
 }
 
 export function createIngest({
   liveFor, has, bySession, tokenUsage, device, runtimeProfiles, normalizers, announceTurnAborted, emit, attachSession,
-  setIdentityHold, announceSession,
+  setIdentityHold, announceSession, stopping,
 }: IngestDeps) {
   const { liveParsers } = normalizers
   const sideRead = createSideReads()
@@ -84,6 +87,21 @@ export function createIngest({
     return { events: read.events, read: { at: read.at, over: read.over, turn } }
   }
   const ingestLine = (evt: LineEvent): LiveEvent[] | null => readLine(evt)?.events ?? null
+  /**
+   * A read of the session's transcript was refused: its row is held, in the words a discovery pass that finds it so says
+   * too, until one finds a regular file there. Its one line is said when the row takes the hold, not at each read. A row a
+   * Stop or Close owns is left as it is: the next read that is refused asks again. The local tailer has no timer for one:
+   * a hook or the reconciliation reads next. Nothing here throws, so no refusal is replaced and no read left unhandled.
+   */
+  const holdTranscript = ({ agentId, sessionId }: Pick<RegisteredSession, 'agentId' | 'sessionId'>): void => {
+    const session = bySession(sessionId)
+    if (session?.agentId !== agentId) return
+    try {
+      if (stopping?.(session) || !setIdentityHold(agentId, TRANSCRIPT_REPLACED)) return
+      console.warn(`[transcript] refused · not-a-file · ${session.engine} · ${sid(sessionId)}`)
+      announceSession(session)
+    } catch (error) { console.warn(`[transcript] hold failed · ${session.engine} · ${sid(sessionId)}`, errorKind(error)) }
+  }
   /** Feed what the watcher delivers through `ingestLine` into the funnel. */
   const wireWatcher = (watcher: Pick<Watcher, 'on'>): void => {
     watcher.on('line', (evt: LineEvent) => {
@@ -107,6 +125,10 @@ export function createIngest({
       if (!session || session.transcriptPath !== event.transcriptPath) return
       console.log(`[watcher] ${sid(event.sessionId)} transcript rewritten in place — attaching it again from its end`)
       void attachSession(session, true).catch((err) => console.error(`[cli] re-attach after rewrite failed (session ${sid(event.sessionId)}):`, errorKind(err)))
+    })
+    watcher.on('refused', (event: RefusedEvent) => {
+      const session = bySession(event.sessionId)
+      if (session?.transcriptPath === event.transcriptPath) holdTranscript(session)
     })
     watcher.on('history', (batch: HistoryEvent) => {
       try {
@@ -159,5 +181,5 @@ export function createIngest({
     if (frame.replay) emit(session.sessionId, frame.events, { replay: true })
     else emit(session.sessionId, frame.events)
   }
-  return { ingestLine, wireWatcher, acceptFrame, acceptStreamFrame }
+  return { ingestLine, wireWatcher, acceptFrame, acceptStreamFrame, holdTranscript }
 }

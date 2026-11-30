@@ -1,15 +1,20 @@
 import type { LiveState } from '../../engines/facets/live.js'
+import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
+import { rethrowRefused, TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { recoveryBoundary, type RecoveryBoundary } from '../../lib/transcriptBoundary.js'
-import type { TranscriptClose } from '../../lib/transcriptControls.js'
+import { TRANSCRIPT_BACK, type TranscriptClose } from '../../lib/transcriptControls.js'
 import type { SessionNormalizers } from './normalizers.js'
 
 export interface ReplacementPlan { readonly revision: number; readonly closes: readonly TranscriptClose[] }
 
 /** Control remains eager while interpretation is replaced. A cancellation is replayed at its original
  * file boundary, never against whichever turn a later retry happens to hydrate. Uncorrelated Stop
- * intent remains visible until native evidence can resolve it. */
-export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'liveParsers' | 'sessionTurnState'>) {
+ * intent remains visible until native evidence can resolve it. A transcript that is not read says so in
+ * its row's hold: `refused` is told of a Cancel that found it so, and a Stop or a Cancel under that `hold`
+ * is about history, which the transcript says once it is read again. They leave nothing to resolve. */
+export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'liveParsers' | 'sessionTurnState'>,
+  row: { hold(session: RegisteredSession): string | undefined; refused(session: RegisteredSession): void }) {
   const pending = new Map<string, ReturnType<typeof create>>()
   let generation = 0
   const create = (session: RegisteredSession, active = true) => {
@@ -18,13 +23,24 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
     let transcriptPath = session.transcriptPath
     let state = normalizers.liveParsers.get(id)?.snapshot()
       ?? { identity: `held:${++generation}`, turnOpen: normalizers.sessionTurnState(id) ?? false, continued: false }
-    let revision = 0, stopRevision = 0, cancelRevision = 0, failure: string | undefined
+    let revision = 0, stopRevision = 0, cancelRevision = 0, failure: Error | undefined, cancelledAt = -Infinity
+    /** Its transcript was replaced, and is not read since: its turn may have ended with nobody told. */
+    let back = false
     const boundaries: RecoveryBoundary[] = []
     const verify = (): void => {
-      if (failure) throw new Error(failure)
+      if (failure) throw failure
       for (const boundary of boundaries) recoveryBoundary(transcriptPath!, boundary)
     }
-    const stop = (): void => { stopRevision = ++revision }
+    const aboutHistory = (): boolean => row.hold(session) === TRANSCRIPT_REPLACED
+    const stop = (): void => { if (aboutHistory()) back = true; else stopRevision = ++revision }
+    /** A Cancel with no boundary to keep: it resolves what came before it, and is replayed at none. A turn the
+     *  transcript says began before it, and leaves open, is the one it ended, at each reading from then on. */
+    const resolve = (): void => {
+      boundaries.length = 0
+      cancelRevision = revision
+      failure = undefined
+      cancelledAt = Date.now()
+    }
     const handle: LiveState = {
       engine: session.engine,
       get turnOpen() { return state.turnOpen },
@@ -33,6 +49,7 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         state = { ...state, turnOpen: false }
         revision++
         if (reason !== 'cancel') { stop(); return }
+        if (aboutHistory()) { resolve(); return }
         try {
           if (!transcriptPath) throw new Error('the native store has no file cancellation boundary')
           const boundary = recoveryBoundary(transcriptPath)
@@ -41,7 +58,7 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
           // a new control decision, never a retry moving the old decision to a more convenient EOF.
           if (last) {
             try { recoveryBoundary(transcriptPath, last) }
-            catch { boundaries.length = 0 }
+            catch (error) { rethrowRefused(error); boundaries.length = 0 }
           }
           const current = boundaries.at(-1)
           if (current?.offset === boundary.offset) { recoveryBoundary(transcriptPath, current); cancelRevision = revision; failure = undefined; return }
@@ -49,15 +66,22 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
           boundaries.push(boundary)
           cancelRevision = revision
           failure = undefined
-        } catch (error) { failure = error instanceof Error ? error.message : String(error) }
+        } catch (error) {
+          if (!(error instanceof TranscriptRefused)) failure = error instanceof Error ? error : new Error(String(error))
+          else if (row.hold(session)) failure = new Error('the transcript was replaced or truncated')
+          else { resolve(); row.refused(session) }
+        }
       },
     }
     const replacement = {
       binding, handle, stop,
+      returned(): void { back = true },
+      /** A turn open when its transcript was replaced, and not cancelled since: if it ended meanwhile, nobody was told. */
+      untold: (): boolean => back && state.turnOpen,
       cancel(path: RegisteredSession['transcriptPath']): string | undefined {
         transcriptPath = path
         handle.closeTurn('cancel')
-        return failure
+        return failure?.message
       },
       activate(path: RegisteredSession['transcriptPath']): void {
         if (!active) {
@@ -82,8 +106,9 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
       commit(plan: ReplacementPlan, next?: LiveState): boolean {
         if (!active || pending.get(id) !== replacement || normalizers.liveParsers.get(id) !== handle) return false
         replacement.check(plan)
-        active = false
-        if (!boundaries.length && !stopRevision) pending.delete(id)
+        active = back = false
+        if (next?.turnOpen && (next.snapshot().openedAt ?? Infinity) <= cancelledAt) next.closeTurn('cancel')
+        if (!boundaries.length && !stopRevision && cancelledAt === -Infinity) pending.delete(id)
         if (next) normalizers.liveParsers.set(id, next)
         else normalizers.liveParsers.delete(id)
         return true
@@ -94,12 +119,11 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
   }
   const stage = (session: RegisteredSession) => {
     const previous = pending.get(session.sessionId)
-    if (previous && previous.binding === JSON.stringify([session.agentId, session.sessionId, session.engine])) {
-      previous.activate(session.transcriptPath)
-      return previous
-    }
-    const replacement = create(session)
+    const kept = previous?.binding === JSON.stringify([session.agentId, session.sessionId, session.engine]) ? previous : undefined
+    const replacement = kept ?? create(session)
+    kept?.activate(session.transcriptPath)
     pending.set(session.sessionId, replacement)
+    if (session.interpretationHold === TRANSCRIPT_BACK) replacement.returned()
     return replacement
   }
   const remember = (session: RegisteredSession) => {
