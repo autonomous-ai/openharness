@@ -4,7 +4,7 @@
  * as Claude Code's own does, and a fake `codex` 0.172.0 that refuses every change. The real `claude` and `codex`,
  * ~/.claude, ~/.codex and Orca's profiles are never touched.
  */
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -79,7 +79,7 @@ function fakeCodex() {
 
 /** A setup over throwaway homes on a computer that never had a dial; `found` says whether the lookup finds the fake, one
  *  for each Claude Code home it is asked for, `codex` the same for Codex's, and `orca` is Orca's last read. */
-function rig() {
+function rig(over: Partial<DialSetupDeps> = {}) {
   const [dataDir, claudeHome, codexHome] = [folder(), folder(), folder()]
   const fakes = new Map<string, ReturnType<typeof fakeClaude>>()
   const fakeIn = (home: string): ReturnType<typeof fakeClaude> => {
@@ -129,6 +129,8 @@ function rig() {
     orcaClaude: () => state.orca,
     claudePlugin: { folder: join(dataDir, 'claude-marketplace'), files: () => FILES },
     version: '0.6.59',
+    temporary: { roots: [], ignoreCase: false },
+    ...over,
   }
   return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, clock, setup: createDialSetup(deps) }
 }
@@ -368,6 +370,25 @@ describe('createDialSetup', () => {
     expect(r.logs.at(-1)).toMatch(/^\[device\] codex plugin · day \d{4}-\d\d-\d\d · codex set up 0 updated 0 failed 3 left removed 0 untrusted 0 skipped 0$/)
     // The homes' own tally holds no line of the plugin's: the default and adopted homes, Claude Code's, then the scan's.
     expect(r.counted).toEqual([['codex', 'set up'], ['codex', 'set up'], ['claude', 'set up'], ['codex', 'set up']])
+  })
+
+  it('a temporary home recorded at an older version, then scanned, runs no codex', async () => {
+    const root = realpathSync(folder())
+    const home = join(root, 'codex')
+    const skills = join(home, 'skills')
+    mkdirSync(skills, { recursive: true })
+    const r = rig({ temporary: { roots: [root], ignoreCase: false } })
+    writeSetup(r.dataDir, { dial: true, homes: { claude: [], codex: [skills] }, pluginHomes: [], codexPlugin: { [home]: '0.6.58' } })
+    r.state.codex = true
+
+    await r.setup.started()
+    await r.setup.scanned([ownerIn(home)])
+
+    const looked = r.codexLooked.map(([at]) => at)
+    expect(looked).not.toContain(home)
+    expect(looked).toContain(realpathSync(r.codexHome))
+    expect(r.codexIn(home).calls).toEqual([])
+    expect(readSetup(r.dataDir).codexPlugin?.[home]).toBe('0.6.58')
   })
 
   it('an attach looks Codex up with the login shell\'s PATH, and the scans between at most every ten minutes', async () => {
