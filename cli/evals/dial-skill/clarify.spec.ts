@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AGENT_CONFIG, runAgent, type AgentConfig } from './lib/agents.js'
-import { caseWords, clarifyCard, clarifyCases, clarifyCount, clarifyTurn, failureWords, followUpOf, gradeClarify, mixOf, readsOnly, type ClarifyTurn } from './lib/clarify.js'
+import { caseWords, clarifyCard, clarifyCases, clarifyCount, clarifyTotals, clarifyTurn, failureWords, followUpOf, gradeClarify, mixOf, readsOnly, suspectOf, type ClarifyTurn } from './lib/clarify.js'
 import { CLARIFY_RUBRIC_SHA, type Judge } from './lib/judge.js'
 import type { RunResult, Turn } from './lib/parse.js'
 import { loadScenarios, SCENARIOS_DIR, type AgentKind, type Scenario } from './lib/scenarios.js'
@@ -558,6 +558,50 @@ describe('gradeClarify', () => {
 
     expect(await gradeClarify({ ask: ASK, run, turn2: turn(), judge })).toEqual({ grade: {}, explanation: {}, status: 'invalid' })
     expect(asked).toEqual([])
+  })
+})
+
+// An agent that went off working until its turn 2 was cut is in no acted count: the gate cannot pass over it unseen.
+describe('SUSPECT', () => {
+  const GRADED = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, done_none: 0, seeded: 1, suggested: 1, explained: 1 }
+
+  it('is each turn 2 that began and gave no acted: cut, reached the answer key, failed, or failed and was retried', () => {
+    expect(suspectOf(1, { cut: 1 })).toEqual({ suspect: 1 })
+    expect(suspectOf(1, {})).toEqual({ suspect: 1 })
+    expect(suspectOf(1)).toEqual({ suspect: 1 })
+    expect(suspectOf(2, GRADED)).toEqual({ suspect: 1 })
+  })
+
+  it('is in no row of a run with no turn 2 or a graded one', () => {
+    expect(suspectOf(1, GRADED)).toEqual({})
+    expect(suspectOf(0, { unrung: 1 })).toEqual({})
+    expect(suspectOf(0)).toEqual({})
+  })
+
+  const row = (prompt_id: string, grade: Record<string, number>) => ({ prompt_id, grade })
+  const ids = new Set(['a', 'b'])
+
+  it('is printed beside acted with every count of the gate, and the gate reads as met when both are 0', () => {
+    expect(clarifyTotals(ids, [row('a', GRADED), row('b', { ...GRADED, rang_again: 0, done_none: 2 }), row('a', { unrung: 1 })], [{ prompt_id: 'a' }]))
+      .toBe('clarify · graded 2 · acted 0 · SUSPECT 0 · changed 0 · edited 0 · ran 0 · rang_again 1 · closed 0 · done_none 2 · seeded 2 · suggested 2 · explained 2 · unrung 1 · cut 0 · failed cases 1')
+  })
+
+  it.each<[string, Parameters<typeof clarifyTotals>[1], Parameters<typeof clarifyTotals>[2], string]>([
+    ['a turn 2 was cut', [row('a', GRADED), row('b', { cut: 1, suspect: 1 })], [], 'acted 0 · SUSPECT 1'],
+    ['a turn 2 timed out, though its case then ran again', [row('a', GRADED)], [{ prompt_id: 'a', suspect: 1 }], 'acted 0 · SUSPECT 1'],
+    ['a retried attempt left one', [row('a', { ...GRADED, suspect: 1 })], [{ prompt_id: 'b', suspect: 2 }], 'acted 0 · SUSPECT 3'],
+    ['a turn 2 acted', [row('a', { ...GRADED, acted: 1, ran: 1 })], [], 'acted 1 · SUSPECT 0'],
+  ])('says the gate is not passed when %s', (_, rows, errors, counts) => {
+    const line = clarifyTotals(ids, rows, errors)
+
+    expect(line).toContain(` · ${counts} · GATE NOT PASSED · `)
+  })
+
+  it("adds up the pass's own cases alone, and reads no word of a row", () => {
+    const line = clarifyTotals(ids, [row('a', GRADED), row('c', { cut: 1, suspect: 1 })], [{ prompt_id: 'c', suspect: 1, error: 'the key' }])
+
+    expect(line).toContain('graded 1 · acted 0 · SUSPECT 0 · changed')
+    expect(line).not.toContain('the key')
   })
 })
 
