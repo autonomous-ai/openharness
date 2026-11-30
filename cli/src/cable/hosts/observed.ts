@@ -532,7 +532,8 @@ export class ObservedSource implements HostSource {
   takesCard(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
-    return !!e && !!actions && this.live(e) && this.routed(e, actions)
+    if (!e || !actions || !this.live(e)) return false
+    return e.agent.engine === 'codex' ? this.queueHome(e, actions) !== undefined : this.routed(e, actions)
   }
 
   /**
@@ -743,6 +744,8 @@ export class ObservedSource implements HostSource {
     if (!e || !actions || !this.live(e)) return noAnswer()
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
     const busy = (): SendResult => refuse('busy', `${name} is busy. Say it when it is done.`)
+    const notQueued = (): SendResult =>
+      refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
     const typer = this.first(e, words)
     const home = this.queueHome(e, actions)
     if (home !== undefined) {
@@ -765,9 +768,12 @@ export class ObservedSource implements HostSource {
       if (queued.reason === 'refused') actions.count('codex-failed (refused)')
       else {
         actions.count(`codex-failed (${queued.reason} · ${queued.ran})`)
-        if (!typer) return refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
+        if (!typer) return notQueued()
       }
     }
+    // Only its queue names the thread a card's words are for: Codex sends no word of `/new` until the new thread's first
+    // turn (its SessionStart), so a terminal may hold another conversation than the one that rang.
+    if (what !== 'plain' && e.agent.engine === 'codex') return notQueued()
     if (this.modReady(e, actions)) {
       const delivery = await actions.toMod(e.agent.sessionId!, text)
       if (delivery === 'taken') {
