@@ -137,6 +137,15 @@ describe('the usage service', () => {
       .toEqual({ provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message: 'Codex did not answer when asked for its allowance on this machine.' })
   })
 
+  it.each<[CodexRateLimits, string]>([
+    [{ ok: false, reason: 'late', settled: new Promise(() => {}) }, 'Codex has not answered yet on this machine. Its allowance shows when it does.'],
+    [{ ok: false, reason: 'busy', since: NOW - 60_000 }, 'Codex is still running an earlier read on this machine. Try again in a minute.'],
+  ])('usage_read: Codex late or still busy, each said', async (read, message) => {
+    const reply = await usage({ codex: async () => read }).requests.usage_read!({}, ASKER) as { providers: unknown[] }
+    // No key more: what an older app reads.
+    expect(reply.providers[1]).toEqual({ provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message })
+  })
+
   it('usage_read: Codex is asked at most once per home every 3 minutes', async () => {
     let now = NOW
     const codex = vi.fn(async () => CODEX)
