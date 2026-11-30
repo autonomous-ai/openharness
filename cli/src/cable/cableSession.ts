@@ -2630,10 +2630,11 @@ export class CableSession {
     try { this.host.spoke?.(agentId) } catch (error) { this.log(`cable: cards not closed · ${errorKind(error)}`) }
   }
 
-  /** The words that answered a card reached: the dial's rows, without it, before its answer, so that both agree. What the
-   *  rows do never changes that answer: a person told that the words did not reach would say them again. */
-  private async rowsFirst(): Promise<void> {
-    try { await this.syncNeeds(true) } catch (error) { this.log(`cable: needs not sent · ${errorKind(error)}`) }
+  /** The words reached: the dial's rows, without the card they answered or all of that agent's, before its answer, so that
+   *  both agree. What the rows do never changes that answer: a person told that the words did not reach would say them
+   *  again. Not [always]: when they changed alone. */
+  private async rowsFirst(always = true): Promise<void> {
+    try { await this.syncNeeds(always) } catch (error) { this.log(`cable: needs not sent · ${errorKind(error)}`) }
   }
 
   /** Clarify, pressed on a Needs you card (Diego, 2026-11-30): answered whenever its request can be named, as the dial's
@@ -2891,6 +2892,7 @@ export class CableSession {
       if (inWindow.t === 'sent') {
         decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken })
         this.spoke(inWindow.agentId)
+        if (this.wantsNeeds) await this.rowsFirst(false)
       }
       if (!current()) return
       if (inWindow.t === 'sent') {
@@ -2968,9 +2970,10 @@ export class CableSession {
           const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(recipient, text))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
           this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since })
-          if (turn.reply) await this.rowsFirst()
-          else this.spoke(recipient)
+          if (!turn.reply) this.spoke(recipient)
           if (carried) this.passageCarry.clear(carried.id)
+          if (turn.reply) await this.rowsFirst()
+          else if (this.wantsNeeds) await this.rowsFirst(false)
           return { ok: true }
         } })
       if (!state.ok) { await reply({ t: 'voice.error', message: state.error }); return }
@@ -3001,12 +3004,13 @@ export class CableSession {
       return
     }
     decide({ outcome: 'sent', agentId, since, spoken })
-    if (turn.reply) await this.rowsFirst()
-    else this.spoke(agentId)
+    if (!turn.reply) this.spoke(agentId)
     if (carried) {
       this.passageCarry.clear(carried.id)
       this.voiceCarryId = undefined
     }
+    if (turn.reply) await this.rowsFirst()
+    else if (this.wantsNeeds) await this.rowsFirst(false)
     await reply(this.withinCap({ t: 'voice.transcript', routeId: '', text: transcript, agentId, agentName, needsConfirm: false,
       ...(carried ? { carryId: carried.id } : {}) }))
   }
