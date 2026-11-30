@@ -126,9 +126,9 @@ export function codexHomeState(home: string, folder: string): { marketplace: 'ha
   return config === 'unknown' ? config : { marketplace: marketplaceIn(config, folder), plugin: stateIn(config), shared: sharedIn(config) }
 }
 
-/** The [bin] engineLookup found, pointed at [home]. [cwd]: claudeRunner's. */
-export function codexPointed(bin: string, home: string, cwd?: string): CodexRun {
-  return codexRunner(bin, { ...foundEnv(bin), CODEX_HOME: home }, cwd)
+/** The [bin] engineLookup found, pointed at [home]. [cwd] and [toEnd]: claudeRunner's. */
+export function codexPointed(bin: string, home: string, cwd?: string, toEnd?: boolean): CodexRun {
+  return codexRunner(bin, { ...foundEnv(bin), CODEX_HOME: home }, cwd, toEnd)
 }
 
 /** The Codex the daemon would run, as engineLookup finds it, pointed at [home]; null when it does not. */
@@ -143,7 +143,7 @@ export function codexRunIn(home: string): CodexRun | null {
   return bin ? codexRunner(bin, { ...process.env, CODEX_HOME: home }) : null
 }
 
-const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string): CodexRun => Object.assign(claudeRunner(bin, env, process.platform, cwd), { bin })
+const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string, toEnd?: boolean): CodexRun => Object.assign(claudeRunner(bin, env, process.platform, cwd, toEnd), { bin })
 
 /** `--version`'s answer by the binary's real path, for its modification time then. Asked for each home, a hanging Codex
  *  could hold one pass up to 16 minutes (64 homes × 15 s). The promise is kept, so two asks at once share one; once it

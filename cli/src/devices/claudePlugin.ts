@@ -180,10 +180,10 @@ export function foundEnv(bin: string): NodeJS.ProcessEnv {
 /**
  * The [bin] engineLookup found, pointed at [home] whatever CLAUDE_CONFIG_DIR the daemon was started with (an Orca
  * profile's shell), so the plugin goes into the home whose settings the devices read; ~/.claude is Claude Code's own
- * default and needs none. [cwd]: claudeRunner's.
+ * default and needs none. [cwd] and [toEnd]: claudeRunner's.
  */
-export function claudePointed(bin: string, home: string, cwd?: string): ClaudeRun {
-  return claudeRunner(bin, pointedAt(home, foundEnv(bin)), process.platform, cwd)
+export function claudePointed(bin: string, home: string, cwd?: string, toEnd?: boolean): ClaudeRun {
+  return claudeRunner(bin, pointedAt(home, foundEnv(bin)), process.platform, cwd, toEnd)
 }
 
 /** Claude Code as engineLookup finds it, pointed at [home]; null when it does not. */

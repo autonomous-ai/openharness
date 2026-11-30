@@ -36,8 +36,9 @@ export interface DialPluginDeps {
   /** The default homes. */
   claudeHome: string
   codexHome: string
-  /** The engine pointed at [home] and run in it, on that child alone; null when it is not on this computer. In it, as a
-   *  marketplace's removal edits the project settings of where it runs too: a repository the person is in. */
+  /** The engine pointed at [home] and run in it, to its own end, on that child alone; null when it is not on this
+   *  computer. In it, as a marketplace's removal edits the project settings of where it runs too: a repository the person
+   *  is in. */
   claudeIn(home: string): Promise<ClaudeRun | null>
   codexIn(home: string): Promise<CodexRun | null>
   /** Once, right before the first command an engine is asked: the step can take as long as its bounds. */
