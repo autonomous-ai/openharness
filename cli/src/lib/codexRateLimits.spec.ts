@@ -381,6 +381,54 @@ describe('how a read ends', () => {
     expect(codex.stdout.listenerCount('data')).toBe(0)
   })
 
+  /** It answers `initialize`, then writes on until that is [bytes] together, in two parts that each end in [end]. */
+  const writes = async (codex: ReturnType<typeof fakeStart>, bytes: number, end = '\n'): Promise<void> => {
+    const half = 512 * 1024
+    codex.say(INITIALIZED)
+    for (const part of [half - JSON.stringify(INITIALIZED).length - 1, bytes - half]) {
+      codex.stdout.write('x'.repeat(part - end.length) + end)
+    }
+    await advance(0)
+  }
+
+  it('more than 1 MiB with no answer is collected no more, and its input stays open until 3 minutes', async () => {
+    const codex = fakeStart()
+    const first = outcome(read(codex))
+    // One line without end.
+    await writes(codex, 1024 * 1024 + 1, '')
+    expect(codex.stdout.listenerCount('data')).toBe(0)
+    codex.stdout.write(`${'x'.repeat(1024 * 1024)}\n`)
+    codex.say(ANSWERED)
+    await advance(10 * SECOND)
+    expect(codex.stdout.readableLength + codex.stdout.writableLength).toBe(0)
+    const settled = outcome(settledOf(first.value))
+    await advance(3 * MINUTE - 10 * SECOND - 1)
+    expect(codex.inputEnded()).toBe(false)
+    expect(settled.value).toBeUndefined()
+    await advance(1)
+    expect(codex.inputEnded()).toBe(true)
+    expect(settled.value).toEqual(FAILED)
+  })
+
+  it('one that wrote more than 1 MiB with no answer has failed at its end', async () => {
+    const codex = fakeStart()
+    const first = outcome(read(codex))
+    await writes(codex, 1024 * 1024 + 1)
+    codex.say(ANSWERED)
+    await codex.end()
+    expect(first.value).toEqual(FAILED)
+    expect(await read(fakeStart(answering()))).toEqual(ANSWER)
+  })
+
+  it('an answer after 1 MiB, no more, is still taken', async () => {
+    const codex = fakeStart()
+    const first = outcome(read(codex))
+    await writes(codex, 1024 * 1024)
+    codex.say(ANSWERED)
+    await advance(0)
+    expect(first.value).toEqual(ANSWER)
+  })
+
   it.each<[string, (message: Message) => unknown, CodexRateLimits | undefined]>([
     ['before its answer', () => undefined, undefined],
     ['after its answer', answering(), ANSWER],
