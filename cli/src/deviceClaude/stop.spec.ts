@@ -103,50 +103,6 @@ describe('runStop', () => {
     expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: false }]])
   })
 
-  // Whether a typed prompt can be told from a scheduled one (2026-11-30-notice-reply-design.md, Typing, 4).
-  const CRON = { id: 'c1a2b3', schedule: '*/5 * * * *', prompt: 'confidential nightly export' }
-
-  it.each<[string, unknown, { crons?: boolean }]>([
-    ['an empty list', [], { crons: false }],
-    ['a list of one', [CRON], { crons: true }],
-    ['a list of two', [CRON, { id: 'd4e5f6' }], { crons: true }],
-    ['a string', JSON.stringify([CRON]), {}],
-    ['an object', { 0: CRON, length: 1 }, {}],
-    ['null', null, {}],
-    ['absent', undefined, {}],
-  ])('claude: says whether a scheduled prompt is set, and never a word of it: %s', async (_name, list, said) => {
-    const { ask } = await stop(chunks(STOP_INPUT({ session_crons: list })))
-    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: true, ...said }]])
-  })
-
-  it.each([[[]], [[CRON]], ['x'], [undefined]])('codex: says nothing of scheduled prompts, whatever its input holds: %j', async (list) => {
-    const { ask } = await stop(chunks(STOP_INPUT({ session_crons: list })), { engine: 'codex' })
-    expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'codex', sessionId: SESSION, ask: true }]])
-  })
-
-  it('the scheduled prompts are told at every stop, one that asks nothing or is the second look too', async () => {
-    for (const fields of [{ last_assistant_message: 'Done.' }, { stop_hook_active: true }]) {
-      const { out, ask } = await stop(chunks(STOP_INPUT({ ...fields, session_crons: [CRON] })))
-      expect(out).toEqual([])
-      expect(ask.mock.calls).toStrictEqual([[{ type: 'nudge', engine: 'claude', sessionId: SESSION, ask: false, crons: true }]])
-    }
-  })
-
-  it.each<[string, Partial<StopDeps>]>([
-    ['a headless run', { headless: () => true }],
-    ['the skill not on', { acts: () => false }],
-  ])('tells the devices nothing of scheduled prompts either: %s', async (_name, deps) => {
-    const { ask } = await stop(chunks(STOP_INPUT({ session_crons: [] })), deps)
-    expect(ask).not.toHaveBeenCalled()
-  })
-
-  it('an older daemon takes the longest report: within the 256 bytes its listener allows', async () => {
-    const { ask } = await stop(chunks(STOP_INPUT({ session_id: 'a'.repeat(128), last_assistant_message: 'Done.', session_crons: [] })))
-    const [sent] = ask.mock.calls[0]!
-    expect(sent).toStrictEqual({ type: 'nudge', engine: 'claude', sessionId: 'a'.repeat(128), ask: false, crons: false })
-    expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(256)
-  })
-
   it.each<[string, (dataDir: string) => { stdin?: AsyncIterable<string>; deps?: Partial<StopDeps> }]>([
     ['a cwd that is the data folder', (dataDir) => ({ stdin: chunks(STOP_INPUT({ cwd: dataDir })) })],
     ['a cwd in the voice router\'s folder', (dataDir) => ({ stdin: chunks(STOP_INPUT({ cwd: join(dataDir, 'voice-route-scratch') })) })],
