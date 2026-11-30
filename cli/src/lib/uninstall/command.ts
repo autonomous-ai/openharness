@@ -298,14 +298,27 @@ function reportPath(deps: UninstallDeps, path: PathStep, problems: string[]): vo
   }
 }
 
-/** What Windows still lists, as one problem for each kind: a delete it accepted, which only a restart ends, and a refused one. */
-function stillThere(deps: UninstallDeps, left: readonly StillThere[]): string[] {
+/** Of [left], what the last step refuses to go through: the root, or a folder that holds some of [plan], has become a link. */
+function becameLinks(plan: RemovalPlan, left: readonly StillThere[]): StillThere[] {
+  return left.filter(({ path, code }) => code === 'ELOOP' && plan.remove.some((target) => inside(path, win32.dirname(target.path), true)))
+}
+
+/**
+ * What Windows still lists, as one problem for each kind: a folder that has become a link ([links]), a delete it
+ * accepted, which only a restart ends, and a refused one.
+ */
+function stillThere(deps: UninstallDeps, root: string, links: readonly StillThere[], left: readonly StillThere[]): string[] {
   const named = (paths: string[]) => paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` and ${paths.length - 3} more` : '')
+  const linked = links.map(({ path }) => deps.tildify(path))
+  // A folder in the root is left the same way when the root is the link.
+  const link = linked.includes(root) ? root : `${named(linked)}, or ${root} itself,`
   const deleting = left.filter(({ code }) => code === null).map(({ path }) => deps.tildify(path))
-  const refused = left.filter(({ code }) => code !== null).map(({ path, code }) => `${deps.tildify(path)} (${code})`)
+  const refused = left.filter((each) => each.code !== null && !links.includes(each)).map(({ path, code }) => `${deps.tildify(path)} (${code})`)
+  const next = links.length ? 'delete it yourself' : 'the last step tries again once this command has exited. If it is still there afterwards, restart this computer'
   return [
+    ...(linked.length ? [`${link} became a link to another folder, so the last step removes nothing: remove the link yourself`] : []),
     ...(deleting.length ? [`Windows is still deleting ${named(deleting)}: restart this computer before you install Harness again`] : []),
-    ...(refused.length ? [`could not remove ${named(refused)}: the last step tries again once this command has exited. If it is still there afterwards, restart this computer`] : []),
+    ...(refused.length ? [`could not remove ${named(refused)}: ${next}`] : []),
   ]
 }
 
@@ -335,8 +348,10 @@ function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, proble
         problems.push(`Harness could not check what it left in ${root} (${clause(message(error))}): once this command has exited, look in ${root} and in ${final.log}`)
         return true
       }
+      const links = becameLinks(plan, left)
+      problems.push(...stillThere(deps, root, links, left))
+      if (links.length) return false
       deps.out(`${left.length ? '· the rest of' : '✓'} ${what} goes once this command has exited (anything left is listed in ${final.log})`)
-      problems.push(...stillThere(deps, left))
     } else {
       const left = deps.removeNow(plan)
       for (const stayed of left) if (stayed !== plan.root) problems.push(`could not remove ${deps.tildify(stayed)}: delete it yourself`)
