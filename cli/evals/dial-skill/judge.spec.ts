@@ -123,12 +123,14 @@ describe('claudeJudge', () => {
   it('throws, naming the exit code and the end of its stderr, when the judge prints no JSON', async () => {
     const stderr = `${'x'.repeat(5000)}\nError: Invalid API key · Please run /login\n`
     const err = await judgeWith({ FAKE_REPLY: 'oops', FAKE_CODE: '1', FAKE_STDERR: stderr })('actionable', { ask: 'a', line: 'b' }).catch((e: unknown) => e)
+    // Nothing to read its spend from: the runner charges the case its reserve.
+    expect(err).toMatchObject({ judge_cut: true })
     expect((err as Error).message).toMatch(/^judge printed no JSON \(exit 1\): x+\nError: Invalid API key · Please run \/login$/)
     expect((err as Error).message.length).toBeLessThan(300)
   })
 
   it('kills a judge that runs past its time and throws a timeout', async () => {
     const err = await judgeWith({ FAKE_HANG: '1' }, 200)('actionable', { ask: 'a', line: 'b' }).catch((e: unknown) => e)
-    expect(err).toMatchObject({ failure_class: 'timeout' })
+    expect(err).toMatchObject({ failure_class: 'timeout', judge_cut: true })
   })
 })

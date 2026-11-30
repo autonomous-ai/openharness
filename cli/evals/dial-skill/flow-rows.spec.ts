@@ -260,7 +260,7 @@ describe('flow-rows.ts', () => {
 
   it("supersede moves a scenario's rows to errors as superseded, with their model, usage and judge usage unchanged, and leaves other scenarios' rows", () => {
     writeFileSync(join(flow, 'baseline', 'results.jsonl'), jsonl([
-      resultRow('staging-db-host', 0), quietRow('signup-typo', 0), resultRow('staging-db-host', 1),
+      resultRow('staging-db-host', 0), quietRow('signup-typo', 0), { ...resultRow('staging-db-host', 1), cut_usd: 0.9 },
     ]))
     writeFileSync(join(flow, 'baseline', 'errors.jsonl'), jsonl([ERROR_ROW]))
     writeFileSync(join(flow, 'v1', 'results.jsonl'), jsonl([resultRow('staging-db-host', 0)]))
@@ -276,7 +276,7 @@ describe('flow-rows.ts', () => {
       { prompt_id: 'staging-db-host.claude.clean', rep: 0, failure_class: 'superseded', model: 'claude-opus-5-5', usage: USAGE,
         judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, latency_s: 84.2 },
       { prompt_id: 'staging-db-host.claude.clean', rep: 1, failure_class: 'superseded', model: 'claude-opus-5-5', usage: USAGE,
-        judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, latency_s: 84.2 },
+        judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, cut_usd: 0.9, latency_s: 84.2 },
     ])
     // Another variant's rows of the same scenario are not this command's.
     expect(rows(join(flow, 'v1', 'results.jsonl'))).toEqual([resultRow('staging-db-host', 0)])
