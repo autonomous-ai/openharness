@@ -17,7 +17,7 @@ import { DIAL_SETUP_FILE, readRemoved, readSetup, writePluginHomes, writeRemoved
 import * as engineCommand from '../lib/engineCommand.js'
 import { recordRunning } from '../testing/engineRunRecord.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
-import { createDialSetup, type DialSetupDeps } from './dialSetup.js'
+import { createDialSetup, type DialSetup, type DialSetupDeps } from './dialSetup.js'
 
 // A copy of the module, so a test can watch the look the setup asks for.
 vi.mock('../lib/engineCommand.js', async (original) => ({ ...await original<object>() }))
@@ -141,6 +141,15 @@ function rig(over: Partial<DialSetupDeps> = {}) {
     ...over,
   }
   return { dataDir, claudeHome, codexHome, fake, fakeIn, codexIn, state, looked, shells, counted, codexLooked, codexShells, logs, clock, setup: createDialSetup(deps) }
+}
+
+/** Each command in [dataDir]'s record as one that ended by itself: its pid, a process of this spec's that is over, is the
+ *  answer. */
+function endRecorded(dataDir: string): number {
+  const file = join(dataDir, 'engine-runs.json')
+  const { pid } = spawnSync(process.execPath, ['-e', ''])
+  writeFileSync(file, JSON.stringify((JSON.parse(readFileSync(file, 'utf8')) as object[]).map((entry) => ({ ...entry, pid, start: '' }))))
+  return pid
 }
 
 describe('createDialSetup', () => {
@@ -458,13 +467,10 @@ describe('createDialSetup', () => {
   it('a left command that Codex\'s re-check finds ended is said in the log', async () => {
     const r = rechecking()
     recordRunning(r.dataDir, { engine: 'codex', words: 'plugin add', minutes: 12 })
-    const file = join(r.dataDir, 'engine-runs.json')
-    // A process of this spec's that is over.
-    const { pid } = spawnSync(process.execPath, ['-e', ''])
-    writeFileSync(file, JSON.stringify((JSON.parse(readFileSync(file, 'utf8')) as object[]).map((entry) => ({ ...entry, pid, start: '' }))))
+    const pid = endRecorded(r.dataDir)
     await r.setup.attached()
     expect(r.logs).toContain(`[engine] codex plugin add ended after 12 minutes · pid ${pid}`)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([])
+    expect(JSON.parse(readFileSync(join(r.dataDir, 'engine-runs.json'), 'utf8'))).toEqual([])
   })
 
   describe('the devices\' look at the commands that were left', () => {
@@ -508,28 +514,41 @@ describe('createDialSetup', () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
-    it('with none: once, at the start alone', async () => {
+    it('with none: once a moment, and no timer', async () => {
       const r = rig()
       await r.setup.started()
-      await looks()
       await r.setup.attached()
       await r.setup.scanned([])
-      expect(looked()).toBe(1)
+      await looks()
+      expect(looked()).toBe(3)
       expect(vi.getTimerCount()).toBe(0)
     })
 
-    it('is not waited for, and its failure is its own', async () => {
-      vi.mocked(engineCommand.watchLeftCommands).mockReturnValueOnce(new Promise(() => {}))
-      const waiting = rig()
-      await waiting.setup.started()
-      expect(looked()).toBe(1)
+    // `harness device ...`'s and the connectors', which nothing tells the devices of.
+    it.each<[string, (setup: DialSetup) => Promise<void>]>([
+      ['an attach', (setup) => setup.attached()],
+      ['a scan', (setup) => setup.scanned([])],
+    ])('with one that another process left since: from %s on, with one timer, and said once it is found ended', async (_moment, moment) => {
+      const r = rig()
+      await r.setup.started()
+      await looks()
+      recordRunning(r.dataDir, { engine: 'codex', words: 'plugin add', minutes: 12 })
+      for (let each = 0; each < 2; each++) {
+        await moment(r.setup)
+        await looks()
+        expect(vi.getTimerCount()).toBe(1)
+      }
+      const pid = endRecorded(r.dataDir)
+      await moment(r.setup)
+      await looks()
+      expect(r.logs).toContain(`[engine] codex plugin add ended after 12 minutes · pid ${pid}`)
+    })
 
-      vi.mocked(engineCommand.watchLeftCommands).mockReset().mockRejectedValueOnce(new Error('a look that failed'))
-      const failing = rig()
-      await failing.setup.started()
+    it('is not waited for', async () => {
+      vi.mocked(engineCommand.watchLeftCommands).mockReturnValueOnce(new Promise(() => {}))
+      const r = rig()
+      await r.setup.started()
       expect(looked()).toBe(1)
-      await failing.setup.attached()
-      expect(hasSkill(failing.codexHome)).toBe(true)
     })
   })
 })

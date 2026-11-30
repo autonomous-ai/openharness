@@ -1038,6 +1038,37 @@ describe('the engines\' commands that still run', () => {
     expect(t.err).toEqual(['✗ Harness is uninstalled, except:', '  · Harness could not tell which commands of Claude Code and Codex still run (EMFILE): let any of them end before you install Harness again'])
   })
 
+  // As deps.ts makes them. One may run, and on Windows hold the runtime.
+  it.each<[string, Partial<UninstallDeps>, string[]]>([
+    ['macOS', {}, []],
+    ['Windows', { ...win, listEntries: (dir) => (dir === 'C:\\Users\\u\\.harness' ? [{ name: 'cli', dir: true }, { name: 'runtime', dir: true }] : []) },
+      ['  · Windows may keep files in ~\\.harness\\runtime while a command is still running: once it has ended, restart this computer before you install Harness again']],
+  ])('in a record that cannot be read: a problem, as one that runs is, the dial plugin\'s step done (%s)', async (_, over, mayStay) => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), 'uninstall-')))
+    homes.push(home)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // A folder at its path opens on some systems and reads on none.
+    mkdirSync(join(home, 'engine-runs.json'))
+    const runs = engineRuns(home)
+    const step = {
+      platform: 'linux' as const, dataDir: home, folder: join(home, 'claude-marketplace'), claudeHome: join(home, '.claude'), codexHome: join(home, '.codex'),
+      claudeIn: async () => null, codexIn: async () => null, hold: runs.hold, running: runs.running, now: Date.now, tildify: (path: string) => path,
+    }
+    const t = fake({
+      ...over, removeDialPlugin: (keepData, starting) => removeDialPlugin({ ...step, starting }, { keepData }),
+      // Of such a record running() throws as look() does.
+      runningCommands: async () => {
+        await runs.look()
+        return runs.running()
+      },
+    })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    const line = expect.stringMatching(/^ {2}· Harness could not tell which commands of Claude Code and Codex still run \(engine-runs\.json could not be read \([A-Z]+\), so it was not changed\): let any of them end before you install Harness again$/)
+    expect(t.err).toEqual(['✗ Harness is uninstalled, except:', line, ...mayStay])
+    expect(t.out).not.toContain('  Removing the Harness Device plugin…')
+    warn.mockRestore()
+  })
+
   // The record is kept with the data, and the command holds its engine whoever started it. Linux's paths: not on Windows.
   it.runIf(process.platform !== 'win32')('a second `harness uninstall --keep-data` while the first one\'s command still runs starts no command of its engine', async () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'uninstall-')))

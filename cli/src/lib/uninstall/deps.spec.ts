@@ -161,7 +161,9 @@ it('asks the record in its own data folder: whose turn an engine\'s is before it
     vi.resetModules()
     const { uninstallDeps } = await import('./deps.js')
     const deps = await uninstallDeps({ tildify: (path) => path.replace(home, '~').replaceAll(sep, '/'), ask: async () => 'n' })
-    const removal = await deps.removeDialPlugin(true, () => {})
+    let started = 0
+    const removal = await deps.removeDialPlugin(true, () => { started++ })
+    expect(started).toBe(1)
     expect(removal).toEqual({
       done: [], notes: [], running: true,
       problems: [`\`codex plugin add\` is still running: let it end, then run \`codex plugin remove ${PLUGIN}\` if the Harness Device plugin is still there in ~/.codex`],
