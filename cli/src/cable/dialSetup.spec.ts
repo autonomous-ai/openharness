@@ -4,15 +4,23 @@
  * as Claude Code's own does, and a fake `codex` 0.172.0 that refuses every change. The real `claude` and `codex`,
  * ~/.claude, ~/.codex and Orca's profiles are never touched.
  */
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
+import { installedRoot } from '../devices/codexPlugin.js'
 import { DIAL_PLUGIN_ID, DIAL_SKILL, removeSkill } from '../devices/dialSkill.js'
 import { DIAL_SETUP_FILE, readRemoved, readSetup, writePluginHomes, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
+import * as engineCommand from '../lib/engineCommand.js'
+import { recordRunning } from '../testing/engineRunRecord.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
 import { createDialSetup, type DialSetupDeps } from './dialSetup.js'
+
+// A copy of the module, so a test can watch the look the setup asks for.
+vi.mock('../lib/engineCommand.js', async (original) => ({ ...await original<object>() }))
 
 /** The marketplace is added by its absolute folder, the one the rig passes. */
 const add = (dataDir: string) => `plugin marketplace add ${join(dataDir, 'claude-marketplace')}`
@@ -402,5 +410,126 @@ describe('createDialSetup', () => {
     await r.setup.scanned([])
 
     expect(r.codexShells).toEqual([true, false, true, true])
+  })
+
+  /** A rig whose Codex home was set up at this version, its installed folder another than the carried copy: a re-check
+   *  says it differs. */
+  function rechecking() {
+    const r = rig()
+    const root = installedRoot(r.codexHome)
+    mkdirSync(root, { recursive: true })
+    writeFileSync(join(root, 'README.md'), 'fixture\n')
+    writeFileSync(join(r.codexHome, 'config.toml'), `[plugins."${DIAL_PLUGIN_ID}"]\nenabled = true\n`)
+    writeSetup(r.dataDir, {
+      dial: true, plugin: '0.6.59', homes: { claude: [], codex: [] }, pluginHomes: [], codexPlugin: { [realpathSync(r.codexHome)]: '0.6.59' },
+    })
+    return { ...r, said: () => r.logs.filter((line) => line === '[device] codex plugin · codex · untrusted · differs').length }
+  }
+
+  it('Codex\'s re-check waits while a command of Codex runs in the data folder\'s record, not while one of Claude Code does', async () => {
+    const codex = rechecking()
+    const ended = recordRunning(codex.dataDir, { engine: 'codex', words: 'plugin list', inTime: true })
+    await codex.setup.started()
+    expect(codex.said()).toBe(0)
+    ended()
+    await codex.setup.scanned([])
+    expect(codex.said()).toBe(1)
+
+    const claude = rechecking()
+    recordRunning(claude.dataDir, { engine: 'claude', words: 'plugin list', inTime: true })
+    await claude.setup.started()
+    expect(claude.said()).toBe(1)
+  })
+
+  it.skipIf(process.getuid?.() === 0)('Codex\'s re-check waits while the record cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = rechecking()
+    const file = join(r.dataDir, 'engine-runs.json')
+    writeFileSync(file, '[]')
+    chmodSync(file, 0)
+    await r.setup.attached()
+    expect(r.said()).toBe(0)
+    chmodSync(file, 0o600)
+    await r.setup.scanned([])
+    expect(r.said()).toBe(1)
+    warn.mockRestore()
+  })
+
+  it('a left command that Codex\'s re-check finds ended is said in the log', async () => {
+    const r = rechecking()
+    recordRunning(r.dataDir, { engine: 'codex', words: 'plugin add', minutes: 12 })
+    const file = join(r.dataDir, 'engine-runs.json')
+    // A process of this spec's that is over.
+    const { pid } = spawnSync(process.execPath, ['-e', ''])
+    writeFileSync(file, JSON.stringify((JSON.parse(readFileSync(file, 'utf8')) as object[]).map((entry) => ({ ...entry, pid, start: '' }))))
+    await r.setup.attached()
+    expect(r.logs).toContain(`[engine] codex plugin add ended after 12 minutes · pid ${pid}`)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([])
+  })
+
+  describe('the devices\' look at the commands that were left', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      vi.spyOn(engineCommand, 'watchLeftCommands')
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+    /** Each look [setup] asked for, done. */
+    const looks = () => Promise.all(vi.mocked(engineCommand.watchLeftCommands).mock.results.map(({ value }) => value as Promise<void>))
+    const looked = () => vi.mocked(engineCommand.watchLeftCommands).mock.calls.length
+    /** No vi.waitFor: it turns the fake clock by itself. */
+    async function timers(count: number): Promise<void> {
+      for (const giveUp = Date.now() + 20_000; vi.getTimerCount() !== count;) {
+        if (Date.now() > giveUp) throw new Error(`not in time: ${count} timers`)
+        await sleep(5)
+      }
+    }
+
+    it('with one left: at the start, and then each minute until it is gone', async () => {
+      const r = rig()
+      const ended = recordRunning(r.dataDir, { engine: 'codex', words: 'plugin add' })
+      await r.setup.started()
+      expect(looked()).toBe(1)
+      await looks()
+      expect(vi.getTimerCount()).toBe(1)
+      for (let minute = 0; minute < 2; minute++) {
+        vi.advanceTimersByTime(59_999)
+        expect(vi.getTimerCount()).toBe(1)
+        vi.advanceTimersByTime(1)
+        expect(vi.getTimerCount()).toBe(0)
+        await timers(1)
+      }
+      ended()
+      vi.advanceTimersByTime(60_000)
+      // That look has nothing to ask of a process.
+      await new Promise((done) => { setImmediate(() => setImmediate(done)) })
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('with none: once, at the start alone', async () => {
+      const r = rig()
+      await r.setup.started()
+      await looks()
+      await r.setup.attached()
+      await r.setup.scanned([])
+      expect(looked()).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('is not waited for, and its failure is its own', async () => {
+      vi.mocked(engineCommand.watchLeftCommands).mockReturnValueOnce(new Promise(() => {}))
+      const waiting = rig()
+      await waiting.setup.started()
+      expect(looked()).toBe(1)
+
+      vi.mocked(engineCommand.watchLeftCommands).mockReset().mockRejectedValueOnce(new Error('a look that failed'))
+      const failing = rig()
+      await failing.setup.started()
+      expect(looked()).toBe(1)
+      await failing.setup.attached()
+      expect(hasSkill(failing.codexHome)).toBe(true)
+    })
   })
 })
