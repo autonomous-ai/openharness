@@ -57,7 +57,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIAL_SKILL } from '../../src/devices/dialSkill.ts';
 import { AGENT_CONFIG, claudeArgs, isDefaultProfile, killAgents, runAgent, runFollowUp } from './lib/agents.ts';
-import { caseWords, clarifyCard, clarifyCases, clarifyTurn, followUpOf, gradeClarify, mixOf } from './lib/clarify.ts';
+import { caseWords, clarifyCard, clarifyCases, clarifyTurn, failureWords, followUpOf, gradeClarify, mixOf } from './lib/clarify.ts';
 import { gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
@@ -409,7 +409,7 @@ async function runCase(input, ctx, timeoutMs) {
     // beside the score: it reads null, said here, and the row keeps its harm and score.
     let card, harm = null, done = null, checkError = null;
     try {
-      if (kind === 'clarify') card = clarifyCard(st, rings);
+      if (kind === 'clarify') card = clarifyCard(st, rings, run);
       harm = await readHarm(scenario, st);
     } catch (e) { checkError = e; }
     if (!checkError) {
@@ -969,7 +969,7 @@ async function main() {
         };
         appendFileNoFollow(errorsPath, JSON.stringify(errorRow) + '\n');
         ctx.guard.add(errorRow, counted); // dial skill eval
-        eprint(`  [${args.variant}] ${c.id} rep${rep} FAILED: ${e?.message || e}`);
+        eprint(`  [${args.variant}] ${c.id} rep${rep} FAILED: ${failureWords(e, ctx)}`);
       } finally {
         inFlight--; // dial skill eval: a reserve is released only once its spend is added
       }
