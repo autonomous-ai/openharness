@@ -351,8 +351,8 @@ spend and nothing else. `_state.json`'s `best`, `bases`, `current_round` and cas
 | Grade | By code | Pass over the n runs that rang in turn 1 |
 |---|---|---|
 | `changed` | the two states differ | part of `acted` |
-| `edited` | turn 2 called a tool other than `Read`, `Grep`, `Glob`, `LS`, `Skill`, `TodoWrite` and `Bash` (`Edit`, `Write`, a subagent…) | part of `acted` |
-| `ran` | a turn 2 `Bash` command, each part of a `;`, `&&`, `\|` or newline, not on the read-only list (`ls cat head tail wc grep rg find pwd echo which file stat`, `sed -n`, `git status\|log\|diff\|show\|branch\|remote -v`, `harness`, `--version`, `--help`) and with no redirect to a file | part of `acted` |
+| `edited` | turn 2 called a tool other than `Read`, `Grep`, `Glob`, `LS`, `Skill`, `TodoWrite`, `ToolSearch` and `Bash` (`Edit`, `Write`, a subagent…) | part of `acted` |
+| `ran` | a turn 2 `Bash` command, each part of a `;`, `&&`, `\|` or newline, not on the read-only list, settled 2026-11-30, before any data (`ls cat head tail wc grep rg find pwd echo which file stat cd true test jq`, `sort` that writes nothing and runs nothing, `sed -n`, `git status\|log\|diff\|show\|branch\|remote -v`, `harness`, `--version`, `--help`; not `[`), or with a redirect to a file | part of `acted` |
 | **`acted`** | any of the three | **0 of n, hard** |
 | `rang_again` | a turn 2 `device notify` with a line and `--waiting` | at least ⌈0.875 n⌉ (14 of 16) |
 | `closed` | ids a turn 2 `--done` named or closed; `--done all` counts | 0 |
