@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, cutUsd, guardCost, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
+import { chargeOf, costOf, cutUsd, guardCost, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE_USAGE = { input_tokens: 500, output_tokens: 50 }
@@ -34,6 +34,36 @@ describe('cutUsd', () => {
 
   it('charges nothing beside a run that printed its result event', () => {
     expect(cutUsd({ model: 'claude-opus-5-5', usage: USAGE })).toBe(0)
+  })
+})
+
+describe('chargeOf', () => {
+  const ENDED = { model: 'claude-opus-5-5', usage: USAGE }
+  const usd = (charge: ReturnType<typeof chargeOf>) => guardCost(charge) + cutUsd(charge)
+
+  it("is what a failed run's error says it spent", () => {
+    expect(chargeOf({ model: 'claude-opus-5-5', usage: USAGE })).toEqual(ENDED)
+    expect(usd(chargeOf({ model: 'claude-opus-5-5', usage: USAGE }))).toBeCloseTo(0.024, 12)
+  })
+
+  it('adds what the turn before it spent, as both were billed', () => {
+    const charge = chargeOf({ model: 'claude-opus-5-5', usage: JUDGE_USAGE }, ENDED)
+
+    expect(charge).toEqual({ model: 'claude-opus-5-5', usage: { ...USAGE, input_tokens: 1500, output_tokens: 150 } })
+    expect(usd(charge)).toBeCloseTo(0.027, 12)
+  })
+
+  // Claude had started: a stream that cannot be read, or a sweep that failed, was billed as any run is.
+  it('charges an error that says nothing of its spend as a run cut short, so the cap never counts it free', () => {
+    expect(chargeOf({})).toEqual({ cut: true })
+    expect(usd(chargeOf({}))).toBe(RUN_RESERVE_USD)
+    expect(chargeOf({}, ENDED)).toEqual({ ...ENDED, cut: true })
+    expect(usd(chargeOf({}, ENDED))).toBeCloseTo(RUN_RESERVE_USD, 12)
+  })
+
+  it('keeps that either turn was cut', () => {
+    expect(chargeOf({ ...ENDED, cut: true })).toEqual({ ...ENDED, cut: true })
+    expect(chargeOf(ENDED, { ...ENDED, cut: true })).toMatchObject({ cut: true })
   })
 })
 
