@@ -9,6 +9,10 @@
  * stops another, the engines' calls are bounded one by one and together, and what an engine wrote is never said: its
  * line can name a path.
  *
+ * No engine is ended (devices/runToEnd.ts): Codex's commands can refresh the login's token as they run. One past its
+ * time goes on by itself and is named, and nothing more is done in its home: no other command, no file edited or read
+ * back, the skill in it and its records left.
+ *
  * The removal marks in dial-skill.json are the person's word and stay. What was taken out leaves both records, so a
  * later install that finds them sets it up again: without --keep-data too, as the data can outlive the uninstall. What
  * the person had turned off or removed keeps its record, and with --keep-data a plugin they turned off that has no
@@ -45,7 +49,7 @@ export interface DialPluginDeps {
 /** [problems]: what is left for the person to finish, which fails the uninstall; [notes] do not. */
 export interface DialPluginRemoval { done: string[]; notes: string[]; problems: string[] }
 
-/** The whole step's time. A call under way when it is up ends by its own bound, and no other is made. */
+/** The whole step's time. A call under way when it is up is waited for until its own bound, and no other is made. */
 export const DIAL_PLUGIN_STEP_MS = 120_000
 
 const PLUGIN = 'the Harness Device plugin'
@@ -67,6 +71,8 @@ interface Step {
   removal: DialPluginRemoval
   /** The homes the plugin was on in and was taken out of, and the skills folders cleared, by real path. */
   taken: Record<DialEngine | 'skills', Set<string>>
+  /** The command past its time that goes on by itself in a home, as the person types it, by the home's real path. */
+  running: Map<string, string>
   inTime(): boolean
   starting(): void
 }
@@ -79,6 +85,7 @@ export async function removeDialPlugin(deps: DialPluginDeps, options: { keepData
     keepData: options.keepData,
     removal: { done: [], notes: [], problems: [] },
     taken: { claude: new Set(), codex: new Set(), skills: new Set() },
+    running: new Map(),
     inTime: () => deps.now() - started < DIAL_PLUGIN_STEP_MS,
     starting: () => {
       if (!said) deps.starting()
@@ -143,14 +150,20 @@ function commandIn({ deps }: Step, engine: DialEngine, home: Home, words: string
     : `\`${variable}='${home.path.replaceAll('\'', '\'\\\'\'')}' ${command}\`${from}`
 }
 
-/** [engine] in [home], asked nothing more once the step's time is up; null when it is not on this computer. */
-async function engineIn({ deps, inTime, starting }: Step, engine: DialEngine, home: Home): Promise<CodexRun | null> {
+/** [engine] in [home], asked nothing more once the step's time is up or a command is left running there, which takes the
+ *  home off what was taken out; null when it is not on this computer. */
+async function engineIn({ deps, taken, running, inTime, starting }: Step, engine: DialEngine, home: Home): Promise<CodexRun | null> {
   const run: CodexRun | null = await (engine === 'claude' ? deps.claudeIn(home.path) : deps.codexIn(home.path))
   if (!run) return null
   const timed: ClaudeRun = async (args, timeoutMs) => {
-    if (!inTime()) return { code: null, stdout: '', stderr: '', timedOut: true }
+    if (running.has(home.real) || !inTime()) return { code: null, stdout: '', stderr: '', timedOut: true }
     starting()
-    return run(args, timeoutMs)
+    const answer = await run(args, timeoutMs)
+    if (answer.stillRunning) {
+      running.set(home.real, `\`${engine} ${args.join(' ')}\``)
+      taken[engine].delete(home.real)
+    }
+    return answer
   }
   return Object.assign(timed, { bin: run.bin })
 }
@@ -163,8 +176,17 @@ const notFound = (step: Step, engine: DialEngine, home: Home, words: string): st
 
 const kept = (step: Step, engine: DialEngine, home: Home): string => `kept ${PLUGIN} in ${NAMES[engine]}${whereOf(step, home)}: you added it yourself`
 
+/** [what] was not done in [home], and the command of [words] that finishes it: with one left running there, once it has
+ *  ended, and only if [still] so. */
+function unfinished(step: Step, engine: DialEngine, home: Home, what: string, reason: string, words: string, still: string): string {
+  const [running, where, command] = [step.running.get(home.real), whereOf(step, home), commandIn(step, engine, home, words)]
+  return running === undefined
+    ? `Harness could not ${what}${where} (${reason}): run ${command}`
+    : `${running} is still running${where}: let it end, then run ${command} if ${still}`
+}
+
 const left = (step: Step, engine: DialEngine, home: Home, reason: string): string =>
-  `Harness could not take ${PLUGIN} out of ${NAMES[engine]}${whereOf(step, home)} (${reason}): run ${commandIn(step, engine, home, reason === NOT_LISTED ? DISABLES : REMOVES[engine])}`
+  unfinished(step, engine, home, `take ${PLUGIN} out of ${NAMES[engine]}`, reason, reason === NOT_LISTED ? DISABLES : REMOVES[engine], `${PLUGIN} is still there`)
 
 /** [work]'s answer: why the plugin is still in [home], in a fixed word; undefined when nothing is left to say. */
 async function reasonOf(work: () => Promise<string | undefined>): Promise<string | undefined> {
@@ -200,7 +222,7 @@ async function takeFromClaude(step: Step, { setup, written, orca }: Records): Pr
   const shared = homes.filter((home) => !home.isDefault && plugins !== null && realPath(join(home.path, 'plugins')) === plugins)
   for (const home of shared) {
     const reason = await reasonOf(() => fromClaude(step, home, { shared: true, recorded: defaultRecorded || isRecorded(home), known: true, versioned: false }))
-    if (reason) problems.push(`Harness could not turn ${PLUGIN} off${whereOf(step, home)} (${reason}): run ${commandIn(step, 'claude', home, DISABLES)}`)
+    if (reason) problems.push(unfinished(step, 'claude', home, `turn ${PLUGIN} off`, reason, DISABLES, `${PLUGIN} is still on`))
   }
   if (shared.some((home) => taken.claude.has(home.real))) notes.push('Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on')
   for (const home of homes) {
@@ -246,7 +268,7 @@ async function fromClaude(step: Step, home: Home, { shared, recorded, known, ver
   if (after === 'on') {
     // The desktop app's `Claude.exe`, which Windows can find as `claude`, was asked nothing: no Claude Code is here.
     const app = deps.platform === 'win32' && step.inTime() && (await claudeStatus(claude)).claudeVersion === null
-    if (!app) return NOT_LISTED
+    if (!app || step.running.has(home.real)) return NOT_LISTED
     missing()
     return undefined
   }
@@ -337,16 +359,22 @@ async function dropMarketplace(step: Step, engine: DialEngine, home: Home, named
     return undefined
   })
   if (shared && !keepData) notes.push(`kept Harness's plugin marketplace in ${NAMES[engine]}${whereOf(step, home)}: another plugin comes from it, but its folder goes with Harness`)
-  if (reason) problems.push(`Harness could not take its plugin marketplace out of ${NAMES[engine]}${whereOf(step, home)} (${reason}): run ${commandIn(step, engine, home, `plugin marketplace remove ${MARKETPLACE}`)}`)
+  if (reason) problems.push(unfinished(step, engine, home, `take its plugin marketplace out of ${NAMES[engine]}`, reason, `plugin marketplace remove ${MARKETPLACE}`, "Harness's plugin marketplace is still there"))
 }
 
-/** Each recorded folder and both default homes', once: the two engines can share one through a link. */
-function removeSkills({ deps, removal, taken }: Step, { setup, written }: Records): void {
+/** Each recorded folder and both default homes', once: the two engines can share one through a link. One in a home where
+ *  a command is left running stays. */
+function removeSkills({ deps, removal, taken, running }: Step, { setup, written }: Records): void {
   const defaults = [deps.claudeHome, deps.codexHome].map((home) => skillsFolderOf(home, false))
   const folders = [...setup.homes.claude, ...setup.homes.codex, ...written.claude, ...written.codex, ...defaults]
   for (const skills of new Set(folders.map((folder) => folder === null ? null : realPath(folder)))) {
     if (skills === null) continue
     const file = deps.tildify(join(skills, 'dial', 'SKILL.md'))
+    const command = running.get(dirname(skills))
+    if (command !== undefined) {
+      if (existsSync(join(skills, 'dial', 'SKILL.md'))) removal.notes.push(`left ${file}, as ${command} is still running: delete it if you do not want it`)
+      continue
+    }
     const result = removeWrittenSkill(skills)
     if (result === 'removed') {
       taken.skills.add(skills)
