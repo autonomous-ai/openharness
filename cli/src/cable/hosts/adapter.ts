@@ -115,8 +115,9 @@ export interface HostAdapter {
    *  before its words or between them and their Enter: false then, it sends nothing more. `session` is the one a card's
    *  words are for, and none for plain words: an adapter that `pins` types them into that conversation or not at all. */
   type?(pane: Pane, text: string, engine: string, atPrompt?: () => boolean, session?: string): Promise<TypeResult>
-  /** Its `type` holds a card's words to their session, right up to what submits them. One without it is given none. */
-  pins?: true
+  /** Its `type` holds a card's words to their session, right up to what submits them, or whether it can in that pane. One
+   *  without it, or that cannot, is given none. */
+  pins?: true | ((pane: Pane) => boolean)
   /** Whether `type` can reach the pane now (its app's socket there): asked at each look. One that cannot leaves the words
    *  to the agent's next pane whose app types. */
   canType?(pane: Pane): boolean

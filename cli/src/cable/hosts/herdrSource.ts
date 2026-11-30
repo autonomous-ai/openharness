@@ -198,6 +198,12 @@ export class HerdrSource implements HostSource {
     return engine === 'claude' ? sessionId : undefined
   }
 
+  /** Whether that pane's row has a session: which one, the read before the words says. The herdr adapter asks it for a
+   *  hooked agent's pane (herdr.ts `pins`). */
+  names(paneId: string): boolean {
+    return this.rows.get(paneId)?.agent.sessionId !== undefined
+  }
+
   markSeen(agentId: string): void {
     const row = this.find(agentId)
     if (!row?.agent.unseenDone) return

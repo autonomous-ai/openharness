@@ -600,7 +600,9 @@ export class ObservedSource implements HostSource {
    *  scan found nothing tells that it has any. */
   private cardTyper(e: Entry): Located | undefined {
     const typer = this.first(e, words)
-    return typer?.adapter.pins && e.agent.engine === 'claude' && e.caller !== undefined ? typer : undefined
+    if (!typer || e.agent.engine !== 'claude' || e.caller === undefined) return undefined
+    const { pins } = typer.adapter
+    return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
   }
 
   /** Whether another session started or took a prompt in its process, or in [pane], since it last did: its own conversation

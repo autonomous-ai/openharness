@@ -24,6 +24,8 @@ export interface HerdrAdapterDeps extends OrcaDeps {
   client: Pick<HerdrClient, 'prompt' | 'socketStamp' | 'binary'>
   /** The app in front, which a rest asks for. */
   front(): string | undefined
+  /** Whether herdr's list names a session in that pane (herdrSource.ts). */
+  names(paneId: string): boolean
   log(line: string): void
 }
 
@@ -118,8 +120,12 @@ export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
       const parts = herdrPaneParts(pane)
       return !!parts && !parts.held && (await prompt(parts.id, engine, text, ...(session === undefined ? [] : [session]))).outcome === 'sent'
     },
-    // herdr's read of the pane names its session, right before the words.
-    pins: true,
+    // herdr's read of the pane names its session, right before the words: only where its Claude Code integration is in, or
+    // every card's words would be refused there.
+    pins: (pane) => {
+      const parts = herdrPaneParts(pane)
+      return !!parts && !parts.held && deps.names(parts.id)
+    },
     // A daemon started by launchd or systemd may not have the shell's XDG_CONFIG_HOME, and so no socket where herdr
     // listens: the words then skip herdr, and no other app types into a multiplexer's pane (orca.ts), so the agent's
     // voice is its mod's or the Codex queue's alone.
