@@ -39,8 +39,8 @@ A question answered by reviewed speech is counted right already (`answer.reviewe
   `test:core` spec and both files' own, `registry.ts` misses 214 of 2,211 branches on 185 lines (about 100 tests) and
   `transcriptBindings.ts` 25 of 201 (about 15). The gate is untouched.
 - Codex in Zellij; a Claude pane closed before its first prompt; the voice failure counts.
-- No new name, so no backend or gateway behavior changes. `backend/src/types/dialUsage.ts`, the contract's byte-identical
-  copy, takes the new `DialVoiceEnd` line; no backend release is needed.
+- No new name, so no backend behavior changes. `backend/src/types/dialUsage.ts`, the contract's byte-identical copy, takes
+  the new `DialVoiceEnd` line; no backend release is needed.
 
 ## Approaches
 
@@ -67,6 +67,9 @@ A question answered by reviewed speech is counted right already (`answer.reviewe
 6. At most 64 (`WAITS_MAX`) are held; past it the oldest counts `elsewhere` at once. `stop()` counts every one held
    `elsewhere`. A detach leaves the held ones: their end was seen while the dial was on.
 7. Waits of another agent, and waits opened after `since`, are never marked by those words.
+8. The gateway reported no `dial_wait_dial_*` of a day with no dial use, so a spoken answer counted past UTC midnight, or
+   after an unplug before the send returned, would have left the report, where today it is an `elsewhere`. A day with an
+   answer on the dial is a used day for its waits, with no other use count (found in review, 2026-11-30).
 
 A draft is told by the session as its send succeeds: one more `DialVoiceEnd`, `{ outcome: 'draft_sent', agentId, since }`,
 through the same `voiceEnded`. `cableHost.ts` and `devices.ts` pass it on unchanged. Its words wait for the turn beside
