@@ -1697,6 +1697,92 @@ describe('the dial that shows one app at a time', () => {
       expect(await shown(host)).toBe('iterm')
     })
 
+    describe('the page a tap keeps, and a row\'s host (docs/plans/2026-11-30-pro-app-swipe-design.md §1, §3)', () => {
+      /** iTerm2's three and, with no app of their own, herdr's row and a detached tmux agent. */
+      const nested = (): HostAgent[] => [...iterm(), agent('r1', 'herdr'), agent('d1', 'terminal', { nest: 'tmux', host: 'tmux' })]
+      const KEPT: Array<[string, Record<string, string>]> = [
+        ['tmux', { a1: 'iterm', b1: 'tmux', c1: 'iterm', r1: 'herdr', d1: 'tmux' }],
+        ['herdr', { a1: 'iterm', b1: 'iterm', c1: 'herdr', r1: 'herdr', d1: 'tmux' }],
+        ['iterm', { a1: 'iterm', b1: 'iterm', c1: 'iterm', r1: 'herdr', d1: 'tmux' }],
+      ]
+
+      it.each(KEPT)('a tap keeps the page shown when it lists the agent: %s', async (page, pages) => {
+        const appSwitched = vi.fn()
+        const host = setup(nested(), { appSwitched })
+        host.pickApp(page)
+        expect(await shown(host)).toBe(page)
+        expect(Object.fromEntries(Object.keys(pages).map((id) => [id, host.appOf(id)]))).toEqual(pages)
+        appSwitched.mockClear()
+        for (const [id, at] of Object.entries(pages)) {
+          if (at !== page) continue
+          expect(host.pickApp(host.appOf(id)!, 'notice')).toBe('same')
+          expect(await shown(host)).toBe(page)
+        }
+        expect(appSwitched).not.toHaveBeenCalled()
+      })
+
+      it('with a window open on an app\'s ring the same, and undefined on its tab', async () => {
+        const [, pages] = KEPT[0]
+        const host = setup(nested(), { sessions })
+        await host.listAgentSnapshot({ apps: true })
+        onTab(host, ['h1'])
+        const asked = () => Object.fromEntries(Object.keys(pages).map((id) => [id, host.appOf(id, { apps: true })]))
+        const none = Object.fromEntries(Object.keys(pages).map((id) => [id, undefined]))
+        expect(asked()).toEqual(none)
+        expect(host.pickApp('tmux')).toBe('switched')
+        expect(asked()).toEqual(pages)
+        expect(host.pickApp(host.appOf('b1', { apps: true })!, 'notice')).toBe('same')
+        expect(await shown(host)).toBe('tmux')
+        expect(host.pickApp('harness')).toBe('tabs')
+        expect(asked()).toEqual(none)
+      })
+
+      it('a tap on tmux\'s page holds it through the settle of the app the tap brings', async () => {
+        const settles: Array<() => void> = []
+        const appDialFront = vi.fn()
+        const host = setup([...iterm(), agent('g1', 'ghostty')], { appDialFront, appTimer: (_ms, run) => { settles.push(run); return () => {} } })
+        const settle = (app: string) => { host.front(app); settles.at(-1)!() }
+        host.pickApp('tmux')
+        expect(host.appOf('b1')).toBe('tmux')
+        expect(host.pickApp(host.appOf('b1')!, 'notice')).toBe('same')
+        host.dialBrings()
+        settle('iterm')
+        expect(await shown(host)).toBe('tmux')
+        expect(appDialFront).toHaveBeenCalledTimes(1)
+        settle('ghostty')
+        expect(await shown(host)).toBe('ghostty')
+      })
+
+      it('an agent that left the page shown since the last list: its first page, and a tap turns to it', async () => {
+        const agents = nested()
+        const host = setup(agents)
+        host.pickApp('tmux')
+        expect(await shown(host)).toBe('tmux')
+        agents[1] = agent('b1', 'ghostty')
+        expect(host.appOf('b1')).toBe('ghostty')
+        expect(host.pickApp('ghostty', 'notice')).toBe('switched')
+      })
+
+      it('before any list was read, with no page shown: its first page', () => {
+        expect(setup(nested()).appOf('b1')).toBe('iterm')
+      })
+
+      it('every row of an app\'s ring names the page shown; the single ring keeps each agent\'s own host', async () => {
+        const host = setup([...nested(), agent('z1', 'iterm', { host: 'zellij' }), agent('u1', 'vscode', { host: 'terminal' })])
+        const rows = async (page: string) => {
+          host.pickApp(page)
+          return Object.fromEntries(hosts(await host.listAgentSnapshot({ apps: true })))
+        }
+        expect(await rows('iterm')).toEqual({ a1: 'iterm', b1: 'iterm', c1: 'iterm', z1: 'iterm' })
+        expect(await rows('vscode')).toEqual({ u1: 'vscode' })
+        expect(await rows('tmux')).toEqual({ b1: 'tmux', d1: 'tmux' })
+        expect(await rows('herdr')).toEqual({ c1: 'herdr', r1: 'herdr' })
+        expect(Object.fromEntries(hosts(await host.listAgentSnapshot())))
+          .toEqual({ a1: 'iterm', b1: 'tmux', c1: 'herdr', r1: 'herdr', d1: 'tmux', z1: 'zellij', u1: 'terminal' })
+        expect(['z1', 'u1'].map((id) => host.hostOf(id))).toEqual(['zellij', 'terminal'])
+      })
+    })
+
     it('Orca\'s scope ring keeps tmux in Orca, its row on Orca\'s page', async () => {
       const { host, settle } = settling([agent('o1', 'orca'), agent('o2', 'orca', { nest: 'tmux', host: 'tmux' }), agent('g1', 'ghostty')])
       settle('orca')
