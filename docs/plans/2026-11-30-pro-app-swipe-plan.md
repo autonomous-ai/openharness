@@ -51,7 +51,7 @@ line of `devices.ts` does.
 
 ## Order
 
-At the start, in parallel: **1, 3, 5, 7** (7 once the open question is answered). Then **2** (after 1), **8** (after 7;
+At the start, in parallel: **1, 3, 5, 7**. Then **2** (after 1), **8** (after 7;
 it shares `cableHost.ts` with 1 and 2, so never beside them), **6** (it shares `cable.md` with 5 and `cli/AGENTS.md` with 2)
 and last **4** (after 1, 3 and 8; it shares `cableSession.spec.ts` with 3).
 
