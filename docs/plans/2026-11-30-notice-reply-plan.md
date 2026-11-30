@@ -210,7 +210,7 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
 - The dial sends an id and which button, never text. Voice's words, exact: `<words>\n\nMy reply to your dial notice <id>,
   asked <age>:\n> <quote>`; `<age>` is `just now`, `N min ago` or `N h ago`; `<quote>` is `JSON.stringify(line)`.
 - Copy: `Voice`, `Clarify`, `Again`, `Sending`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered
-  elsewhere.`, `No answer. Check your computer.`, `Still sending.`, `Not sent. Its conversation changed.`
+  elsewhere.`, `No answer. Check your computer.`, `Still sending.`, `Not sent. Its session changed.`
 - Logs: `[device] notice · <reason>`, seven words: `done`, `typed`, `voice`, `clarify`, `gone`, `expired`, `dropped`. Never
   a line, id, session, app or folder. Anything unknown keeps the card.
 - Counts: Clarify is no answer, no presence, never through `tapped` or `voiceEnded`, and its turn gets no second look. A
@@ -695,8 +695,7 @@ export interface ReplySendsDeps {
 export class ReplySends { voice(pin: ReplyPin, words: string): Promise<SendOutcome> }
 ```
 
-In one tick: the claim (else `Still sending.`), the agent listed, live and its session the pin's (else `Not sent. Its
-conversation changed.`), the route with `replyText(words, pin, clock())` and `'card'`. `ok` → `replied(pin.id)`; else the
+In one tick: the claim (else `Still sending.`), the agent listed, live and its session the pin's (else `Not sent. Its session changed.`), the route with `replyText(words, pin, clock())` and `'card'`. `ok` → `replied(pin.id)`; else the
 route's message and the card untouched. The claim is released in a `finally`, after `replied`.
 
 - [ ] **Step 1: Write the failing tests:** the text handed over, exact; `listed` asked once, in the call's own tick; another

@@ -160,7 +160,7 @@ Several `ahead`: the oldest first; pages run oldest first over all agents.
 
 Layout A of the mockup, the firmware's own inbox page with room made for the buttons: machine and age, mark and name,
 four lines of the card at Inter 30 in 340 px (its touch area ends at y 351, above the pills'), the two pills at y 362 (Voice x 97 w 128, Clarify x 241 w 128, h 48; touch
-165 × 78 each at x 60 and x 241, y 352), the page count or one line under them at y 416. The text is the card's line,
+165 × 78 each at x 60 and x 241, y 352), the page count under them at y 416; one line, when there is one, stands in the machine and age row (340 px, Inter 20). The text is the card's line,
 239 bytes at most, and past four lines it ends in `…` as today (`PROPOSED P11`: the whole 120 letters fit five lines at
 Inter 25; not drawn). Age: `just now`, `N min ago`, `N h ago`; the dial counts on from `ageS`.
 
@@ -218,8 +218,7 @@ The daemon writes every word but the person's own. The dial sends an id and whic
 `Notices.pin(id)` gives, for a Needs you card that is listed and not `sending`:
 `{id, agentId, engine, session, line, at}`. `session` is the card's first key when it names one (`<engine>:<id>`,
 `noticeKeys`); a card without it has no buttons. At the send, in the same tick as the route is called:
-1. the agent is still listed under `agentId`, live, and its session key equals `session`; else `Not sent. Its
-   conversation changed.`, and nothing is sent;
+1. the agent is still listed under `agentId`, live, and its session key equals `session`; else `Not sent. Its session changed.`, and nothing is sent;
 2. no other send of that card is on its way; else `Still sending.`. Clarify only: the card is still open; else
    `Answered elsewhere.` (a Voice whose card went meanwhile is still sent, as pinned);
 3. the words go to `agentId` by its own route, never to the window's selection (`plain` in `voice.begin`,
