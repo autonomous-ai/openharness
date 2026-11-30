@@ -34,8 +34,9 @@ $HarnessPtyFiles = @('harness-pty.exe', 'harness-launch.exe', 'harness.exe', 'co
 # are Microsoft's, signed by Microsoft. cli/src/lib/windows/ptySignatures.ts holds the same two lists for the updater.
 $HarnessPublisher = 'AUTONOMOUS INC.'
 $HarnessMicrosoftFiles = @('conpty.dll', 'OpenConsole.exe')
-# What the daemon cannot start without, under .harness (computerIdentity.ts and hookAuth.ts in cli/src/lib).
-$HarnessStartFiles = @('computer-id', 'cli\data\hook-token', 'cli\data\hook-credential')
+# What the daemon cannot start without opening, under .harness (computerIdentity.ts, hookAuth.ts and
+# windows/pipeAuth.ts in cli/src/lib), and the default port's record, which each start replaces (daemonRecord.ts).
+$HarnessStartFiles = @('computer-id', 'cli\data\hook-token', 'cli\data\hook-credential', 'cli\data\daemon-token', 'cli\data\daemon-18473.json')
 
 function Get-HarnessPlatform {
   # The platform from the NATIVE architecture, read where Windows keeps it for the whole system. An x64
@@ -740,6 +741,7 @@ function Complete-HarnessInstall {
       return 1
     }
     Write-HarnessDone -Version $Version -Desktop
+    Write-HarnessGitNote
     return 0
   }
   Write-HarnessDone -Version $Version -Desktop:$Desktop -NoService:$NoService -Command $Command
@@ -761,7 +763,7 @@ function Install-Harness {
     $platform = Get-HarnessPlatform
     Write-Host "Installing Harness for $platform into $root"
 
-    # In every mode, and before anything is changed: without these files the daemon does not start.
+    # In every mode, and before anything is changed: while one of these cannot be opened the daemon does not start.
     $step = 'Reading Harness files'
     $unreadable = Get-HarnessUnreadableFile -Root $root
     if ($unreadable) { throw "$($unreadable.path) cannot be opened ($($unreadable.reason)). Restart this computer, then run the installer again. If it still cannot be opened, check its permissions." }
