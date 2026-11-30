@@ -34,7 +34,7 @@ import { createTabsAdapter, type TabApp, type TabTty } from './tabs.js'
 import type { TabsLine } from './tabsLines.js'
 import { tabsTyping } from './tabsType.js'
 import { createTmuxAdapter } from './tmux.js'
-import type { HostAgent, Nest, PaneSwitch, TypeResult } from './types.js'
+import { type HostAgent, type Nest, type PaneSwitch, type SendKind, TABS_REASONS, type TypeResult } from './types.js'
 import { createVscodeAdapter, createVscodeClientAdapter } from './vscode.js'
 import { createWeztermAdapter } from './wezterm.js'
 import { createZellijAdapter } from './zellij.js'
@@ -8776,6 +8776,19 @@ describe('ObservedSource and words on their way to a session', () => {
     expect(out()).toBe(true)
   })
 
+  // A tab's write that nothing answered, whose stream ended under it, or whose script failed in Harness Device may have been
+  // typed (tabsType.ts): not known either. Any other reason is said before the write, or of words with no Enter after them,
+  // which start no turn by themselves.
+  it.each(TABS_REASONS.map((reason) => [reason, ['no-answer', 'no-stream', 'no-session'].includes(reason)] as const))(
+    'kept when its terminal says they may have been typed, and for no other reason: %s, %s', async (reason, kept) => {
+      const { src, clock, agent, out } = given(inOrca, typed({ notSent: reason }))
+      expect(await src.send(agent, 'next', 'card')).toEqual({ ok: false, reason: 'proj did not answer.' })
+      clock.t += 4_999
+      expect(out()).toBe(kept)
+      clock.t += 1
+      expect(out()).toBe(false)
+    })
+
   it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
     ['its mod', {}, { mod: true, fakes: { toMod: () => Promise.reject(new Error('gone')) } }],
     ['its terminal', inOrca, { fakes: { orcaSend: () => Promise.reject(new Error('gone')) } }],
@@ -8943,6 +8956,453 @@ describe('ObservedSource and words on their way to a session', () => {
       src.wordsOut('a', 'card')(false)
       open(true)
       expect(src.cardWordsOut('a')).toBe(true)
+    })
+  })
+})
+
+// A start reads `person` for a scheduled prompt's round, a message heard again, and the dial's words too: whether it was the
+// person is asked before the source takes it (docs/plans/2026-11-30-notice-reply-design.md, "Typing").
+describe('ObservedSource and whether a start was typed by the person', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const SESSION = 'sess-typed-2b7c'
+  const TRANSCRIPT = '/t/typed.jsonl'
+
+  /** A session its hook told of, at its prompt, on the fake clock; a Claude Code's mod takes the dial's words. */
+  const rig = (engine: ObservedHookEvent['engine'] = 'claude', fakes: Partial<Fakes> = {}) => {
+    const { actions, ready } = fakeActions(fakes)
+    ready.add(SESSION)
+    const s = setup({ now: () => Date.now(), actions })
+    const id = observedAgentId(engine, SESSION)
+    const told = { engine, sessionId: SESSION, transcriptPath: TRANSCRIPT }
+    const hook = (event: ObservedHookEvent['event'], more: Partial<ObservedHookEvent> = {}) => s.src.ingest(s.ev(event, { ...told, ...more }))
+    const advance = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+    /** Its Stop hook's report; `crons` is whether it has a scheduled prompt. */
+    const report = (crons?: boolean, goesOn = false): boolean => s.src.stopReported(id, goesOn, crons)
+    hook('session-start')
+    return {
+      ...s, id, hook, advance, report,
+      agent: () => s.src.list()[0],
+      typed: () => s.src.typedByPerson(id),
+      asks: () => s.src.ingest({ engine, sessionId: SESSION, event: 'asked', tool: 'Bash', summary: 'npm test' }),
+      /** A turn that ended, its stop's report saying that. */
+      turn: async (crons?: boolean) => {
+        hook('turn-start')
+        hook('turn-stop')
+        report(crons)
+        await advance(1_500)
+      },
+      /** The person answered the prompt it waited on: no hook, only its transcript growing. */
+      answered: async () => {
+        await advance(5_000)
+        s.stamps.set(TRANSCRIPT, Date.now())
+        await s.src.checkWorking()
+      },
+      /** Its turn stopped with Esc, which sends no Stop: its owner's record reads idle. */
+      escaped: async () => {
+        s.open.set(SESSION, 'terminal')
+        s.owners.set(SESSION, { pid: 100, engine })
+        s.working.set(SESSION, false)
+        await advance(2_000)
+        await s.src.checkWorking()
+      },
+      /** Its process is gone. */
+      dropped: async () => {
+        s.gens.set(100, null)
+        await s.src.tick()
+        s.gens.delete(100)
+      },
+    }
+  }
+  type Rig = ReturnType<typeof rig>
+
+  it('true for an idle Claude Code whose last stop said it has no scheduled prompt, however long ago', async () => {
+    const r = rig()
+    await r.turn(false)
+    expect(r.agent().state).toBe('done')
+    expect(r.typed()).toBe(true)
+    await r.advance(3_600_000)
+    expect(r.typed()).toBe(true)
+  })
+
+  // Its report says nothing of a scheduled prompt: nothing it submits itself was seen to run its prompt hook (#4690).
+  it.each<[string, (r: Rig) => unknown, string]>([
+    ['as it opened', () => {}, 'idle'],
+    ['after a turn', (r) => r.turn(), 'done'],
+    ['after a turn the person stopped', (r) => { r.hook('turn-start'); r.hook('turn-aborted') }, 'idle'],
+    ['after a turn that failed', (r) => { r.hook('turn-start'); r.hook('turn-error') }, 'error'],
+  ])('true for an idle Codex: %s', async (_when, then, state) => {
+    const r = rig('codex')
+    await then(r)
+    expect(r.agent().state).toBe(state)
+    expect(r.typed()).toBe(true)
+  })
+
+  describe('false for each of these alone', () => {
+    it.each<[string, (r: Rig) => unknown]>([
+      ['its session ended', (r) => r.hook('session-end')],
+      ['it left the list', (r) => r.dropped()],
+      // Heard as it is queued, and it may be heard again at its delivery, behind a ring nobody saw (P7).
+      ['it works', (r) => r.hook('turn-start')],
+      ['it waits on a prompt', (r) => r.hook('needs-input')],
+      ['it waits on a permission prompt', (r) => r.asks()],
+    ])('%s', async (_why, then) => {
+      const r = rig('codex')
+      expect(r.typed()).toBe(true)
+      await then(r)
+      expect(r.typed()).toBe(false)
+    })
+
+    it('a session never listed', () => {
+      expect(rig('codex').src.typedByPerson(observedAgentId('codex', 'never-listed'))).toBe(false)
+    })
+
+    it('its turn is not told over yet', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      r.report(false)
+      await r.advance(1_499)
+      expect(r.typed()).toBe(false)
+      await r.advance(1)
+      expect(r.typed()).toBe(true)
+    })
+
+    it.each(['cursor', 'opencode', 'agy', 'commandcode'] as const)('another engine: %s', async (engine) => {
+      const r = rig(engine)
+      expect(r.typed()).toBe(false)
+      await r.turn(false)
+      expect(r.typed()).toBe(false)
+    })
+
+    // A cron's round and a `/loop`'s read as typed (P10).
+    it.each<[string, (r: Rig) => unknown]>([
+      ['has a scheduled prompt', (r) => r.turn(true)],
+      ['said nothing of one, as an older plugin', (r) => r.turn()],
+      ['sent no report', async (r) => { r.hook('turn-start'); r.hook('turn-stop'); await r.advance(1_500) }],
+      ['has not stopped yet', () => {}],
+    ])('a Claude Code that %s', async (_what, then) => {
+      const r = rig()
+      await then(r)
+      expect(['done', 'idle']).toContain(r.agent().state)
+      expect(r.typed()).toBe(false)
+    })
+
+    it.each<SendKind>(['plain', 'card', 'clarify'])('the dial\'s words are on their way to it, until it rested 5 s after them: %s', async (what) => {
+      const r = rig()
+      await r.turn(false)
+      const sent = r.src.send(r.agent(), 'next', what)
+      expect(r.typed()).toBe(false)
+      expect(await sent).toEqual({ ok: true })
+      await r.advance(4_999)
+      expect(r.typed()).toBe(false)
+      await r.advance(1)
+      expect(r.typed()).toBe(true)
+    })
+
+    it('the dial\'s words started its turn, until it rested 5 s after that turn', async () => {
+      const r = rig()
+      await r.turn(false)
+      await r.src.send(r.agent(), 'next')
+      expect(r.hook('turn-start')).toBe('dial')
+      await r.advance(60_000)
+      r.hook('turn-stop')
+      r.report(false)
+      await r.advance(1_500)
+      expect(r.agent().state).toBe('done')
+      await r.advance(4_999)
+      expect(r.typed()).toBe(false)
+      await r.advance(1)
+      expect(r.typed()).toBe(true)
+    })
+
+    it('a wake\'s words are on their way, which no send of this source marks', () => {
+      const r = rig('codex')
+      r.src.wordsOut(r.id, 'plain')
+      expect(r.typed()).toBe(false)
+    })
+
+    it('but not for words of the dial that were refused', async () => {
+      const r = rig('claude', { toMod: async () => 'busy' })
+      await r.turn(false)
+      expect(await r.src.send(r.agent(), 'next')).toMatchObject({ ok: false })
+      expect(r.typed()).toBe(true)
+    })
+
+    // Its start is the first hook heard of it (P4).
+    it.each(['claude', 'codex'] as const)('a session the scan found, until its own hooks told of it: %s', async (engine) => {
+      const s = setup({ now: () => Date.now() })
+      const id = observedAgentId(engine, SESSION)
+      s.open.set(SESSION, 'terminal')
+      s.owners.set(SESSION, { pid: 100, engine })
+      s.working.set(SESSION, false)
+      s.externals.set(SESSION, { cwd: '/work/proj' })
+      await s.src.scanOpen()
+      expect(s.src.list()).toMatchObject([{ id, state: 'idle' }])
+      s.src.stopReported(id, false, false)
+      expect(s.src.typedByPerson(id)).toBe(false)
+      s.src.ingest(s.ev('turn-start', { engine, sessionId: SESSION }))
+      s.src.ingest(s.ev('turn-stop', { engine, sessionId: SESSION }))
+      s.src.stopReported(id, false, false)
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(s.src.typedByPerson(id)).toBe(true)
+    })
+
+    it('a Claude Code whose last stop was heard before the devices restarted', async () => {
+      const before = rig()
+      await before.turn(false)
+      expect(before.typed()).toBe(true)
+      const after = rig()
+      expect(after.agent().state).toBe('idle')
+      expect(after.typed()).toBe(false)
+    })
+  })
+
+  // One made in a turn that was stopped, or whose report was lost, is never read as none.
+  describe('what its last stop said of a scheduled prompt goes', () => {
+    it('with the next start, once that start was asked about', async () => {
+      const r = rig()
+      await r.turn(false)
+      expect([r.typed(), r.hook('turn-start'), r.typed()]).toEqual([true, 'person', false])
+      await r.escaped()
+      expect(r.agent().state).toBe('idle')
+      expect(r.typed()).toBe(false)
+    })
+
+    it.each<[string, (r: Rig) => unknown, string]>([
+      ['a start that is another session\'s message', async (r) => { r.hook('turn-start', { relayed: true }); await r.escaped() }, 'idle'],
+      ['a turn that failed', (r) => r.hook('turn-error'), 'error'],
+      ['a turn the person stopped', (r) => r.hook('turn-aborted'), 'idle'],
+      ['its session\'s end, though it is resumed', (r) => { r.hook('session-end'); r.hook('session-start') }, 'done'],
+      ['a prompt in a turn with no start, stopped with Esc', async (r) => { r.hook('needs-input'); await r.answered(); await r.escaped() }, 'idle'],
+      ['a permission prompt in one, stopped with Esc', async (r) => { r.asks(); await r.answered(); await r.escaped() }, 'idle'],
+      ['a stop with no start before it and no report', async (r) => { r.hook('turn-stop'); await r.advance(6_000) }, 'done'],
+      ['a yes that came too late to hold its turn', (r) => r.report(false, true), 'done'],
+      ['its entry', async (r) => { await r.dropped(); expect(r.src.list()).toEqual([]); r.hook('session-start') }, 'idle'],
+    ])('with %s, until a stop says it again', async (_what, then, state) => {
+      const r = rig()
+      await r.turn(false)
+      expect(r.typed()).toBe(true)
+      await then(r)
+      expect(r.agent().state).toBe(state)
+      expect(r.typed()).toBe(false)
+      await r.advance(10_000)
+      await r.turn(false)
+      expect(r.typed()).toBe(true)
+    })
+
+    it('with a yes, whatever its report said: its turn went on', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      expect(r.report(false, true)).toBe(true)
+      // Its turn's next stop never came.
+      await r.advance(10_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it('with a yes, until the stop of the turn it kept going says it again', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      expect(r.report(false, true)).toBe(true)
+      await r.advance(3_000)
+      r.hook('turn-stop')
+      r.report(false)
+      await r.advance(1_500)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(true)
+    })
+  })
+
+  describe('a report is its own stop\'s', () => {
+    it.each([[5_999, true], [6_000, false]] as const)('%i ms after it: %s', async (ms, own) => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(ms)
+      r.report(false)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(own)
+    })
+
+    // The two hooks run side by side.
+    it.each([[0, true], [5_999, true], [6_000, false]] as const)('%i ms before it: %s, and not before that stop', async (ms, own) => {
+      const r = rig()
+      r.hook('turn-start')
+      r.report(false)
+      expect(r.typed()).toBe(false)
+      await r.advance(ms)
+      expect(r.typed()).toBe(false)
+      r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(own)
+    })
+
+    it.each([[true], [undefined]])('an early one that says %s of a scheduled prompt says no more at its stop', async (crons) => {
+      const r = rig()
+      r.hook('turn-start')
+      r.report(crons)
+      r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it('an early one whose turn started again before its stop is no stop\'s', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.report(false)
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    // A message typed while Claude Code's Stop hooks run starts the next turn first, and a slow hook on Windows comes late.
+    it('one that comes after the next start is not the next stop\'s', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(1_000)
+      r.hook('turn-start')
+      await r.advance(1_000)
+      r.report(false)
+      await r.advance(1_000)
+      r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it.each([
+      ['a start between', true],
+      ['none, as another Stop hook kept the turn going', false],
+    ] as const)('one that comes after a second stop may be either\'s: %s', async (_what, started) => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(1_000)
+      if (started) r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(1_000)
+      r.report(false)
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    // Whichever came first, the other may say one was made.
+    it('two that come while either may be the first stop\'s say nothing, and the next turn\'s does', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(1_000)
+      r.hook('turn-start')
+      await r.advance(1_000)
+      r.report(false)
+      await r.advance(1_000)
+      r.hook('turn-stop')
+      await r.advance(300)
+      r.report(false)
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+      await r.turn(false)
+      expect(r.typed()).toBe(true)
+    })
+
+    it('once the first stop\'s can no longer come, the next one is the second stop\'s', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('turn-stop')
+      await r.advance(1_000)
+      r.hook('turn-start')
+      await r.advance(5_000)
+      r.hook('turn-stop')
+      r.report(false)
+      await r.advance(1_500)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(true)
+    })
+  })
+
+  // Its turn is not over: the wrap-up after the last one can make a scheduled prompt, and be stopped with Esc.
+  describe('a stop while its subagents run', () => {
+    it.each<[string, (r: Rig) => unknown]>([
+      ['its report at once', (r) => { r.hook('turn-stop'); r.report(false); r.hook('subagent-stop') }],
+      ['its report once they ended', async (r) => { r.hook('turn-stop'); r.hook('subagent-stop'); await r.advance(1_000); r.report(false) }],
+      ['its report before the first of them', (r) => { r.hook('subagent-stop'); r.report(false); r.hook('subagent-start'); r.hook('turn-stop'); r.hook('subagent-stop') }],
+    ])('says nothing of a scheduled prompt: %s', async (_what, then) => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('subagent-start')
+      await then(r)
+      expect(r.typed()).toBe(false)
+      await r.escaped()
+      expect(r.agent().state).toBe('idle')
+      expect(r.typed()).toBe(false)
+    })
+
+    // Another Stop hook's work, or a turn whose start was not heard.
+    it.each<[string, (r: Rig) => unknown, string]>([
+      ['before its end was told', async (r) => { r.hook('turn-stop'); r.report(false); r.hook('subagent-start'); await r.advance(1_500) }, 'working'],
+      ['before its report', async (r) => { r.hook('turn-stop'); r.hook('subagent-start'); r.report(false); await r.advance(1_500) }, 'working'],
+      ['once its end was told', async (r) => { r.hook('turn-stop'); r.report(false); await r.advance(1_500); r.hook('subagent-start') }, 'done'],
+    ])('nor does a stop after which one starts, %s', async (_when, then, state) => {
+      const r = rig()
+      r.hook('turn-start')
+      await then(r)
+      expect(r.agent().state).toBe(state)
+      r.hook('subagent-stop')
+      expect(r.typed()).toBe(false)
+      await r.escaped()
+      expect(r.typed()).toBe(false)
+    })
+
+    it('nor does an early report, when one starts and ends before its stop', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.report(false)
+      r.hook('subagent-start')
+      r.hook('subagent-stop')
+      r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it('nor is its report, late, the stop\'s that ends the turn', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('subagent-start')
+      r.hook('turn-stop')
+      r.hook('subagent-stop')
+      await r.advance(1_000)
+      r.report(false)
+      await r.advance(1_000)
+      r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it('the stop that ends the turn says it', async () => {
+      const r = rig()
+      r.hook('turn-start')
+      r.hook('subagent-start')
+      r.hook('turn-stop')
+      r.report(true)
+      await r.advance(10_000)
+      r.hook('subagent-stop')
+      r.hook('turn-stop')
+      r.report(false)
+      await r.advance(1_500)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(true)
     })
   })
 })
