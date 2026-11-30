@@ -11415,7 +11415,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     const QUESTIONS = [{ key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }]
     const TAB = { active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] }
     type Listener = ReturnType<typeof fakeListener>
-    const cable = () => seen.cable as unknown as { needs: boolean; needsSaid: number }
+    const cable = () => seen.cable as unknown as { needs: boolean; needsSaid: number; apps: boolean }
     const rows = () => host().needRows()
     /** The devices with a dial that says `needs`, and the Harness agent h1. */
     const withNeeds = (over: Parameters<typeof devices>[0] = {}) => {
@@ -11686,6 +11686,31 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.observed(asked())
       expect(rows()).toEqual([expect.objectContaining({ text: 'npm test', takes: false })])
       expect(calls('question')).toHaveLength(5)
+    })
+
+    // With no dial there a window's tab covers every wait, and the plug uncovers it: it is none that just came (P8).
+    it('a wait asked with no dial there neither rings nor takes the screen as one is plugged in, and the next does both', async () => {
+      const { port } = devices()
+      cable().apps = false
+      port.observed(hook('turn-start'))
+      port.swarms(TAB)
+      host().front('orca')
+      await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+      port.observed(asked())
+      expect(rows()).toEqual([])
+      // The person left it: nothing but when it came keeps the screen from it.
+      await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
+      cable().apps = true
+      await plugged([NEEDS], async ([dial]) => {
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: ID, kind: 'wait', text: 'npm test' })])
+        expect(framed(dial, 'needs').flatMap((frame) => items(frame)!).filter(({ ring, take }) => ring || take)).toEqual([])
+        await stop(port)
+        host().front('vscode')
+        port.observed(hook('turn-start'))
+        port.observed(asked())
+        await vi.waitFor(() => expect(rang(dial)).toEqual([`${rows()[0].id} take`]))
+      })
     })
 
     it('a pane\'s question is a row with no button, and its frame and its ring are as before', async () => {

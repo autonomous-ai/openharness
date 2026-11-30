@@ -253,6 +253,27 @@ describe("a wait's row", () => {
     expect(row()).toMatchObject({ id: 'weeeeeee1', at: CLOCK, newAt: 6_000 })
   })
 
+  // Covered by a window's tab till a dial that shows apps came, it would be new in that dial's own greeting (P8).
+  it('is never new to a dial that came after it was first heard, though it is first shown then', () => {
+    const { needs, row, advance } = desk()
+    const open = new Map([['a1', 'Run it?']])
+    needs.waits(open, false, true)
+    advance(5_000)
+    needs.waits(open, true, false)
+    expect(row()).toMatchObject({ at: CLOCK, newAt: 1_000 })
+  })
+
+  it('nor to one that comes after the last went with it covered', () => {
+    const { needs, row, advance } = desk()
+    const open = new Map([['a1', 'Run it?']])
+    needs.waits(open, false, false)
+    advance(5_000)
+    needs.waits(open, false, true)
+    advance(5_000)
+    needs.waits(open, true, false)
+    expect(row()).toMatchObject({ at: CLOCK, newAt: 6_000 })
+  })
+
   it('is another once it was over, with the same words', () => {
     const { wait, needs, row } = desk()
     wait('Run it?')
