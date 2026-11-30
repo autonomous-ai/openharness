@@ -1233,9 +1233,10 @@ static ht_needs_guard_t needs_guard(void)
         .selecting = s.view == SELECTION || selection.active || carry.pending || carry.active,
         .stopping = s.view == STOP,
         .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || s.app_landing[0] || visit.pending,
-        // The messages that say what became of the person's words: a voice's, its draft's, its answer's to a question.
-        .told = s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
-                                      !strcmp(s.title, "Question changed")),
+        // What became of the person's words: the messages of a voice, its draft or its answer to a question, and the face's
+        // "Try again" after one that heard nothing.
+        .told = s.voice_retry_until || (s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
+                                                              !strcmp(s.title, "Question changed"))),
         .finger = s.touch_down,
         .last_touch = s.last_touch,
     };
