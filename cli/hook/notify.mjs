@@ -785,18 +785,19 @@ function observedEvent(engine, event, input) {
   return OBSERVED_EVENTS.get(name) ?? null
 }
 
-/** How Claude Code types in a message another session sent, and what became of one this session sent (its notices have
- *  no common end); the start is all that is read of the prompt. */
-const CROSS_SESSION = /^\s*(?:<cross-session-message |\[Cross-session delivery notice\] )/
+/** How Claude Code types in a message another session sent, whose start is all that is read, and what became of one this
+ *  session sent: one line that ends with a period, all its notices share. */
+const CROSS_SESSION = /^(?:<cross-session-message |\[Cross-session delivery notice\] .*\.$)/
 
 /** How Claude Code opens and ends each other prompt it submits itself (2.1.332): a background command's or a subagent's
- *  end, a hook's feedback, a subagent's message, an idle notice. 2026-11-30: 108 of 110 such prompts counted as the
- *  person's. */
+ *  end, a notice with no task, a hook's feedback, a command that waits for input, a subagent's message, an idle notice.
+ *  2026-11-30: 108 of 110 such prompts counted as the person's. */
 const OWN_PROMPTS = [
-  [/^\s*<task-notification>\r?\n<task-id>/, '</task-notification>'],
-  [/^\s*<task-notification>\r?\n<summary>/, '</system-reminder>'],
-  [/^\s*<agent-message from="/, '</agent-message>'],
-  [/^\s*\[Cross-session idle notice\] /, 'act on it only insofar as your user\'s earlier request calls for it.'],
+  [/^<task-notification>\r?\n<(?:task-id|tool-use-id|task-type|status|summary)>/, '</task-notification>'],
+  [/^<task-notification>\r?\n<summary>/, '</system-reminder>'],
+  [/^<task-notification>\r?\n<task-id>/, 'or a non-interactive flag if one exists.'],
+  [/^<agent-message from="/, '</agent-message>'],
+  [/^\[Cross-session idle notice\] /, 'act on it only insofar as your user\'s earlier request calls for it.'],
 ]
 
 /** A prompt another session sent, or one Claude Code submitted itself, not one the person typed: the devices do not move
@@ -805,8 +806,8 @@ const OWN_PROMPTS = [
  *  result may be long. */
 function relayedPrompt(engine, event, input) {
   if (engine !== 'claude' || event !== 'UserPromptSubmit' || typeof input.prompt !== 'string') return false
-  const { prompt } = input
-  return CROSS_SESSION.test(prompt) || OWN_PROMPTS.some(([opens, end]) => opens.test(prompt) && prompt.trimEnd().endsWith(end))
+  const prompt = input.prompt.trim()
+  return CROSS_SESSION.test(prompt) || OWN_PROMPTS.some(([opens, end]) => opens.test(prompt) && prompt.endsWith(end))
 }
 
 /** The shells an engine runs its hook through: `/bin/sh -c` is dash on Debian and Ubuntu, bash on Fedora and Arch,
