@@ -7307,6 +7307,24 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(marks(port)).toEqual([['0a1b2c3d'], ['0a1b2c3d', 'w0000001 r t']])
     })
 
+    // A dial asks for its lists as it greets, while the greeting's own push still waits for the reads its attach started:
+    // it holds no row to lose, and that push is yet to say them.
+    it('a row that comes between its greeting and its own agents.list rings and takes the screen', async () => {
+      let landed!: () => void
+      const reads = new Promise<void>((resolve) => { landed = resolve })
+      const { host, state } = desk({ onDialAttached: () => reads })
+      const { port } = await greeted(host)
+      vi.advanceTimersByTime(10)
+      state.rows = [needRow()]
+      vi.advanceTimersByTime(10)
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(marks(port)).toEqual([])
+      landed()
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
     it('nor does its agents.list ring a row that came before any frame said it (P8)', async () => {
       const { host, state } = desk()
       const { port } = await greeted(host)
