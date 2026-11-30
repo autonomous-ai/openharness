@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, rmSync, writeSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../../config/env.js'
@@ -63,6 +63,15 @@ const CODEX_LIST = JSON.stringify({
   available: [],
 })
 
+/** Every test's but the Windows ones: there `claude` is asked what it is first. */
+const platform: NodeJS.Platform = 'linux'
+
+// What an engine last held is shown while its turn is not had: nothing of the test before's.
+beforeEach(async () => {
+  const empty = { binary: (name: Via) => `/bin/${name}`, run: async () => '', platform }
+  await elsewhere(empty)
+})
+
 describe('Gmail, Calendar and Drive through Claude Code or Codex', () => {
   it('reads claude.ai\'s connectors from `claude mcp list`, and only those', () => {
     expect(claudeConnectors(CLAUDE_LIST)).toEqual({ Gmail: 'connected', 'Google Drive': 'reconnect', 'Claude Docs': 'reconnect' })
@@ -83,7 +92,8 @@ describe('Gmail, Calendar and Drive through Claude Code or Codex', () => {
       asked.push([command, ...args])
       return command === '/bin/claude' ? CLAUDE_LIST : CODEX_LIST
     }
-    const both = await elsewhere({ binary: (name) => `/bin/${name}`, run })
+    const deps = { binary: (name: Via) => `/bin/${name}`, run, platform }
+    const both = await elsewhere(deps)
     expect(both.engines).toEqual({ claude: true, codex: true })
     expect(both.connections).toEqual({
       gmail: { claude: 'connected', codex: 'installed' },
@@ -123,9 +133,13 @@ describe('Gmail, Calendar and Drive through Claude Code or Codex', () => {
     expect(none.parts).toEqual({})
     expect(none.pages.gmail).toEqual({})
 
-    // An engine that cannot answer (signed out, timed out) reads as nothing connected through it.
-    const failing = await elsewhere({ binary: (name) => `/bin/${name}`, run: () => Promise.reject(new Error('timed out')) })
+    // An engine that cannot answer (signed out) reads as nothing connected through it, whatever it held. Logged by its
+    // kind: what it says can name a path.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failing = await elsewhere({ ...deps, run: () => Promise.reject(new TypeError('not at /a/path')) })
     expect(failing.connections.gmail).toEqual({ claude: 'not_connected', codex: 'not_connected' })
+    expect(warn.mock.calls).toEqual(['claude', 'codex'].map((name) => [`[connections] ${name} could not say what it holds: TypeError`]))
+    warn.mockRestore()
   })
 
   it('lets a slow first read finish past the answer, once, so the next answer has it', async () => {
@@ -139,7 +153,7 @@ describe('Gmail, Calendar and Drive through Claude Code or Codex', () => {
       if (command === '/bin/claude') return Promise.resolve(CLAUDE_LIST)
       return new Promise((resolve) => { finish = resolve })
     }
-    const deps = { binary: (name: Via) => `/bin/${name}`, run: slow, answerMs: 5 }
+    const deps = { binary: (name: Via) => `/bin/${name}`, run: slow, platform, answerMs: 5 }
     const [first, second] = await Promise.all([elsewhere(deps), elsewhere(deps)])
     expect(first.connections.gmail).toEqual({ claude: 'connected', codex: 'not_connected' })
     expect(second.connections.gmail).toEqual(first.connections.gmail)
@@ -153,7 +167,75 @@ describe('Gmail, Calendar and Drive through Claude Code or Codex', () => {
     const fast: Run = async (command) => command === '/bin/claude' ? CLAUDE_LIST : CODEX_LIST
     const next = await elsewhere({ ...deps, run: fast })
     expect(next.connections.gmail).toEqual({ claude: 'connected', codex: 'installed' })
+    // A later read that is slow too: what Codex held, not that it holds nothing.
+    const slowAgain = await elsewhere(deps)
+    finish(CODEX_LIST)
+    expect(slowAgain.connections.gmail).toEqual({ claude: 'connected', codex: 'installed' })
     warn.mockRestore()
+  })
+
+  describe('on Windows', () => {
+    const CLAUDE_CODE = '2.1.332 (Claude Code)\n'
+    let dir = ''
+    let bin = ''
+    let warn = vi.spyOn(console, 'warn')
+    let asked: string[] = []
+    /** A `claude` that answers [version] when asked what it is. */
+    function claude(version: () => Promise<string>) {
+      const run: Run = async (_command, args) => {
+        asked.push(args.join(' '))
+        return args[0] === '--version' ? await version() : CLAUDE_LIST
+      }
+      return { binary: (name: Via) => name === 'claude' ? bin : null, run, platform: 'win32' as const }
+    }
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'connector-claude-'))
+      // Never run: it is there to be changed, or not.
+      bin = join(dir, 'claude.exe')
+      writeFileSync(bin, 'one')
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      asked = []
+    })
+    afterEach(() => {
+      warn.mockRestore()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    it('asks `claude` what it is before its list, once while it does not change', async () => {
+      const deps = claude(async () => CLAUDE_CODE)
+      for (const page of await Promise.all([elsewhere(deps), elsewhere(deps)])) expect(page.connections.gmail).toEqual({ claude: 'connected' })
+      expect((await elsewhere(deps)).connections.gmail).toEqual({ claude: 'connected' })
+      expect(asked).toEqual(['--version', 'mcp list', 'mcp list'])
+      writeFileSync(bin, 'another')
+      await elsewhere(deps)
+      expect(asked.slice(3)).toEqual(['--version', 'mcp list'])
+    })
+
+    it('asks the Claude desktop app nothing more, and says so once', async () => {
+      const app = claude(async () => '5.1231.2\n')
+      for (let look = 0; look < 2; look++) expect((await elsewhere(app)).connections.gmail).toEqual({ claude: 'not_connected' })
+      expect(asked).toEqual(['--version'])
+      expect(warn.mock.calls).toEqual([['[connections] this claude is not Claude Code: it is not asked what it holds']])
+      // Claude Code in its place is asked.
+      writeFileSync(bin, 'another')
+      expect((await elsewhere(claude(async () => CLAUDE_CODE))).connections.gmail).toEqual({ claude: 'connected' })
+    })
+
+    it('asks for no list when `claude` does not say what it is, and asks it again at the next look', async () => {
+      const deps = claude(() => Promise.reject(new ConnectorError('Claude Code has been working (--version) for 1 minute. Try again in a minute.')))
+      for (let look = 0; look < 2; look++) expect((await elsewhere(deps)).connections.gmail).toEqual({ claude: 'not_connected' })
+      expect(asked).toEqual(['--version', '--version'])
+    })
+
+    it('asks Codex for its list alone', async () => {
+      const run: Run = async (_command, args) => {
+        asked.push(args.join(' '))
+        return CODEX_LIST
+      }
+      const deps = { binary: (name: Via) => name === 'codex' ? '/bin/codex' : null, run, platform: 'win32' as const }
+      expect((await elsewhere(deps)).connections.gmail).toEqual({ codex: 'installed' })
+      expect(asked).toEqual(['plugin list --json --marketplace openai-curated-remote'])
+    })
   })
 
   it('installs the Codex plugin, then answers the page to sign in on', async () => {
@@ -258,7 +340,7 @@ function recorded(): { pid: number | null }[] {
 
 describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => {
   // Never an engine: what is started is a stand-in, and a program there is none of.
-  const deps: ElsewhereDeps = { binary: () => '/nowhere/engine' }
+  const deps = { binary: () => '/nowhere/engine', platform }
   const LIST = 'plugin list --json --marketplace openai-curated-remote'
   const asks = [
     ['connecting', connectVia, 'plugin add', 120],
@@ -268,6 +350,8 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
   let warn = vi.spyOn(console, 'warn')
   const words = () => engine.started.map((command) => command.words)
   const lines = () => warn.mock.calls.map(([line]) => String(line))
+  /** A refusal in the person's words, with what the log says of it. */
+  const refusal = (line: string, code: string) => Object.assign(new ConnectorError(line), { code })
   /** A command of the devices' that has its engine's turn, until what this answers takes it back. */
   function runs(of: Parameters<typeof recordRunning>[1]): () => void {
     const takeBack = recordRunning(env.ADAPTER_DATA_DIR, of)
@@ -334,7 +418,7 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
       [12, 'Codex has been working (plugin marketplace add) for 12 minutes. If it does not end, restart this computer.'],
     ] as const) {
       const takeBack = runs({ engine: 'codex', words: 'plugin marketplace add', minutes })
-      await expect(ask('gmail', 'codex', deps)).rejects.toEqual(new ConnectorError(line))
+      await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal(line, 'BUSY'))
       takeBack()
     }
     expect(turn.waited).toBe(0)
@@ -343,8 +427,10 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
 
   it.each(asks)('%s says its line after 15 s when Codex\'s command is in time, and starts nothing', async (_, ask) => {
     runs({ engine: 'codex', words: 'plugin list', minutes: 3, inTime: true })
-    await expect(ask('gmail', 'codex', deps)).rejects.toEqual(new ConnectorError('Codex has been working (plugin list) for 3 minutes. Try again in a minute.'))
-    expect(turn.waited).toBeGreaterThanOrEqual(14_000)
+    const began = Date.now()
+    await expect(ask('gmail', 'codex', deps)).rejects.toEqual(refusal('Codex has been working (plugin list) for 3 minutes. Try again in a minute.', 'BUSY'))
+    // The turn's clock runs on real time too, which a loaded computer has more of.
+    expect(turn.waited + Date.now() - began).toBeGreaterThanOrEqual(14_000)
     expect(turn.waited).toBeLessThanOrEqual(15_000)
     expect(words()).toEqual([])
   })
@@ -354,14 +440,16 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
     engine.onStart = (started) => { if (engine.started.length === 1) started.end(0) }
     const said = await afterTime(seconds * 1000, () => engine.started.length === 2 && vi.getTimerCount() === 1,
       () => ask('microsoft_365', 'codex', deps))
-    expect(said).toEqual(new ConnectorError(`Codex has been working (${command}) for ${seconds / 60 > 1 ? '2 minutes' : '1 minute'}. Try again in a minute.`))
+    expect(said).toEqual(refusal(
+      `Codex has been working (${command}) for ${seconds / 60 > 1 ? '2 minutes' : '1 minute'}. Try again in a minute.`, 'STILL_RUNNING'))
     expect(words()).toEqual([`${command} outlook-email@openai-curated-remote`, `${command} outlook-calendar@openai-curated-remote`])
     expect(lines()).toEqual([`[engine] codex ${command} left running after ${seconds} s · pid ${process.pid}`])
   })
 
   it.each(asks)('%s says so when it could not be recorded, and starts nothing', async (_, ask) => {
     mkdirSync(RECORD)
-    await expect(ask('gmail', 'codex', deps)).rejects.toEqual(new ConnectorError('Harness could not write its data folder (EISDIR), so it did not run Codex.'))
+    await expect(ask('gmail', 'codex', deps)).rejects
+      .toEqual(refusal('Harness could not write its data folder (EISDIR), so it did not run Codex.', 'RECORD_EISDIR'))
     expect(words()).toEqual([])
   })
 
@@ -382,22 +470,74 @@ describe('Gmail, Calendar and Drive beside the engine\'s other commands', () => 
     expect(starts).toEqual(['mcp list, 1 held', `${LIST}, 0 held`])
   })
 
-  it('shows an engine whose turn is not had as not connected, logged by its kind', async () => {
+  it('shows an engine whose turn is not had and that was never read as not connected, and logs why', async () => {
     engine.onStart = (command) => command.end(0, CODEX_LIST)
     runs({ engine: 'claude', words: 'plugin update', minutes: 3 })
     expect((await elsewhere(deps)).connections.gmail).toEqual({ claude: 'not_connected', codex: 'installed' })
     expect(words()).toEqual([LIST])
-    expect(lines()).toEqual(['[connections] claude could not say what it holds: ConnectorError'])
+    expect(lines()).toEqual(['[connections] claude could not say what it holds: ConnectorError BUSY'])
   })
 
-  it('shows an engine that is not done in its time as not connected, logged by its kind', async () => {
+  it('shows what each engine last held while its turn is not had: a Remove that was refused can be tried again', async () => {
+    engine.onStart = (command) => command.end(0, command.words === 'mcp list' ? CLAUDE_LIST : CODEX_LIST)
+    const page = await elsewhere(deps)
+    const takeBack = runs({ engine: 'codex', words: 'plugin marketplace add', minutes: 3 })
+    runs({ engine: 'claude', words: 'plugin update', minutes: 3 })
+    await expect(disconnectVia('gmail', 'codex', deps)).rejects.toThrow('Codex has been working')
+    expect(await elsewhere(deps)).toEqual(page)
+    expect(engine.started).toHaveLength(2)
+    // Codex's turn is had: what it holds now.
+    takeBack()
+    engine.onStart = (command) => command.end(0)
+    expect((await elsewhere(deps)).connections.gmail).toEqual({ claude: 'connected', codex: 'not_connected' })
+  })
+
+  it('shows what each engine last held when its read could not be recorded', async () => {
+    engine.onStart = (command) => command.end(0, command.words === 'mcp list' ? CLAUDE_LIST : CODEX_LIST)
+    const page = await elsewhere(deps)
+    rmSync(RECORD)
+    mkdirSync(RECORD)
+    expect(await elsewhere(deps)).toEqual(page)
+    expect(lines().filter((line) => line.startsWith('[connections]')).sort())
+      .toEqual(['claude', 'codex'].map((name) => `[connections] ${name} could not say what it holds: ConnectorError RECORD_EISDIR`))
+  })
+
+  it.each(asks)('%s drops what Codex last held once it worked, and not before', async (_, ask, command) => {
+    const whileBusy = async () => {
+      const takeBack = runs({ engine: 'codex', words: 'plugin marketplace add', minutes: 3 })
+      const page = await elsewhere(deps)
+      takeBack()
+      return page.connections.gmail
+    }
+    let code = 1
+    engine.onStart = (started) => {
+      if (started.words.startsWith(command)) started.end(code)
+      else started.end(0, started.words === 'mcp list' ? CLAUDE_LIST : CODEX_LIST)
+    }
+    await elsewhere(deps)
+    await expect(ask('gmail', 'codex', deps)).rejects.toThrow('Codex could not')
+    expect(await whileBusy()).toEqual({ claude: 'connected', codex: 'installed' })
+    code = 0
+    await ask('gmail', 'codex', deps)
+    expect(await whileBusy()).toEqual({ claude: 'connected', codex: 'not_connected' })
+  })
+
+  it('shows what an engine that is not done in its time last held', async () => {
+    const codexAlone: ElsewhereDeps = { binary: (name) => name === 'codex' ? '/nowhere/engine' : null, answerMs: 10 * 60_000 }
+    engine.onStart = (command) => command.end(0, CODEX_LIST)
+    const page = await elsewhere(codexAlone)
+    engine.onStart = () => {}
+    expect(await afterTime(5 * 60_000, () => engine.started.length === 2 && vi.getTimerCount() === 2, () => elsewhere(codexAlone))).toEqual(page)
+  })
+
+  it('shows an engine that is not done in its time and was never read as not connected, and logs why', async () => {
     const codexAlone: ElsewhereDeps = { binary: (name) => name === 'codex' ? '/nowhere/engine' : null, answerMs: 10 * 60_000 }
     // The answer's wait, and the read's.
     const said = await afterTime(5 * 60_000, () => engine.started.length === 1 && vi.getTimerCount() === 2, () => elsewhere(codexAlone))
     expect(said).toMatchObject({ connections: { gmail: { codex: 'not_connected' } } })
     expect(lines()).toEqual([
       `[engine] codex plugin list left running after 300 s · pid ${process.pid}`,
-      '[connections] codex could not say what it holds: ConnectorError',
+      '[connections] codex could not say what it holds: ConnectorError STILL_RUNNING',
     ])
   })
 
