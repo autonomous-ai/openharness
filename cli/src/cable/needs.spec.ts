@@ -280,9 +280,17 @@ describe("a wait's row", () => {
 
 describe("a pane question's row", () => {
   const id = (request: string) => `q${createHash('sha256').update(request).digest('hex').slice(0, 8)}`
+  /** A desk whose first dial has been there for long. */
+  const plugged = () => {
+    const d = desk()
+    d.state.now = -60_000
+    d.needs.attached(true)
+    d.state.now = 1_000
+    return d
+  }
 
   it('holds its words, its id from its request', () => {
-    const { needs, row } = desk()
+    const { needs, row } = plugged()
     needs.pane('a1', 'req-1', 'Which scope?')
     expect(row()).toEqual({
       id: id('req-1'), agentId: 'a1', engine: 'claude', text: 'Which scope?', at: CLOCK, kind: 'pane', act: '', where: 'Harness',
@@ -291,7 +299,7 @@ describe("a pane question's row", () => {
   })
 
   it('keeps its first words and time when it is asked again', () => {
-    const { needs, row, advance } = desk()
+    const { needs, row, advance } = plugged()
     needs.pane('a1', 'req-1', 'Which scope?')
     const first = row()
     advance(5_000)
@@ -306,7 +314,7 @@ describe("a pane question's row", () => {
   })
 
   it("gives way to its agent's next one", () => {
-    const { needs, advance } = desk()
+    const { needs, advance } = plugged()
     needs.pane('a1', 'req-1', 'Which scope?')
     advance(5_000)
     needs.pane('a1', 'req-2', 'Which file?')
@@ -357,7 +365,7 @@ describe("a pane question's row", () => {
   })
 
   it('may not take the screen while the person is with its agent', () => {
-    const { needs, state, row } = desk()
+    const { needs, state, row } = plugged()
     state.present.add('a1')
     needs.pane('a1', 'req-1', 'Which scope?')
     expect(row()).toMatchObject({ takes: false, newAt: 1_000 })

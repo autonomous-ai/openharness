@@ -40,6 +40,8 @@ export interface NeedsDeps {
 }
 
 const VOICE_KEEP_MS = 1_000
+/** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
+const PANE_SETTLE_MS = 5_000
 
 /** A card's buttons: none for one that proceeds (P3), for a caller with no session (P5), in a Harness pane (P6), and where
  *  no route takes words (P20). Clarify is Claude Code's alone: Diego said yes to no other (2026-11-30). */
@@ -49,7 +51,7 @@ export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'rules'>
 }
 
 interface Wait { id: string; text: string; at: number; newAt?: number }
-interface Pane { request: string; id: string; text: string; at: number; newAt: number }
+interface Pane extends Wait { request: string }
 
 export class Needs {
   /** What each outside agent's hook says it waits on, its row kept through a window's tab that covers it. */
@@ -58,6 +60,8 @@ export class Needs {
   /** Each agent's newest pane question: this computer's alone, as another's takes no row (P22). */
   private readonly panes = new Map<string, Pane>()
   private readonly voices = new Map<string, { at: number; reaches: boolean }>()
+  /** When the first dial came, of any kind. None: no dial is there. */
+  private attachedAt?: number
 
   constructor(private readonly deps: NeedsDeps) {}
 
@@ -74,11 +78,20 @@ export class Needs {
     this.shown = shown
   }
 
-  /** That agent asks in its pane. The same request again changes nothing; another takes its place. */
+  /** The first dial came, or the last one went. */
+  attached(on: boolean): void {
+    this.attachedAt = on ? this.deps.now() : undefined
+  }
+
+  /** That agent asks in its pane. The same request again changes nothing; another takes its place. First heard with no dial
+   *  or within PANE_SETTLE_MS of the first, it is none that just came: the core tells a dial that comes what is still
+   *  asked, which the person may have set aside before a restart, and it must not open again (Diego, 2026-11-30). */
   pane(agentId: string, requestId: string, text: string): void {
     if (this.panes.get(agentId)?.request === requestId) return
     const id = `q${createHash('sha256').update(requestId).digest('hex').slice(0, 8)}`
-    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt: this.deps.now() })
+    const now = this.deps.now()
+    const newAt = this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
+    this.panes.set(agentId, { request: requestId, id, text, at: this.deps.clock(), newAt })
   }
 
   /** That request closed, or with none, whatever its agent asks: the close of an older one leaves the newer one's row. */

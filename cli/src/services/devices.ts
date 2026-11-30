@@ -3382,6 +3382,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  may take ORCA_CHAT_TIMEOUT_MS, and its rows come to the dials with the change it tells. */
   const dialAttached = (on: boolean): Promise<void> => {
     dialOn = on
+    needs.attached(on)
     for (const timer of attached) clearInterval(timer)
     attached = []
     // The first dial coming, or the last going, can turn the gate (heldOnTab) when it says appFilter: what waits is asked,
