@@ -2,9 +2,11 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { daemonRecordPath } from '../lib/daemonRecord.js'
 import { SERVICE_REGISTERED_NOT_RUNNING, SERVICE_STARTED_NOT_UP } from '../lib/serviceCommand.js'
+import { DAEMON_TOKEN_FILE } from '../lib/windows/pipeAuth.js'
 import { type PowerShellRun, windowsPowerShell } from '../testing/windowsPowerShell.js'
 
 // vitest runs from cli/, so this is cli/scripts/install.ps1, the file published to the CDN.
@@ -75,7 +77,7 @@ describe('install.ps1, as written', () => {
     const failed = at("    if (-not $Desktop) {\n      Write-Host \"  Fix what it says above, then run 'harness start --restart'.\"\n      return 1\n    }")
     expect(at('Write-Host "Harness $Version is installed, but it did not start."')).toBeLessThan(at('Write-Host "  Its log: $Root\\cli\\data\\harness.log"'))
     expect(at('Its log')).toBeLessThan(failed)
-    expect(failed).toBeLessThan(at('Write-HarnessDone'))
+    expect(failed).toBeLessThan(at('    Write-HarnessDone -Version $Version -Desktop\n    Write-HarnessGitNote\n    return 0\n'))
     // `$true -eq 'did-not-start'` is true in PowerShell, and a restart that worked answers $true.
     expect(complete).not.toMatch(/\$(Restart|Service) -eq/)
   })
@@ -143,12 +145,15 @@ describe('install.ps1, as written', () => {
     expect(at('Assert-HarnessPtySigned $target')).toBeLessThan(at('Write-HarnessPointer -Path $pointer -Value $version'))
   })
 
-  // Without one of these three the daemon cannot start, and a file an uninstall left delete-pending stays so until the
+  // Without opening each of these, or replacing it, the daemon cannot start, and a file an uninstall left delete-pending stays so until the
   // computer restarts: an install over it would end with a Harness that does not start.
   it('opens what the daemon cannot start without, before it downloads anything, in every mode', () => {
     const code = (name: string) => (source.match(new RegExp(`^function ${name} [\\s\\S]*?^}\\r?$`, 'm'))?.[0] ?? '')
       .split(/\r?\n/).filter((line) => !line.trimStart().startsWith('#')).join('\n')
-    expect(source.split(/\r?\n/)).toContain("$HarnessStartFiles = @('computer-id', 'cli\\data\\hook-token', 'cli\\data\\hook-credential')")
+    // By name where the daemon has one: what it opens, and what it replaces at the default port (core/main.ts).
+    const started = ['computer-id', ...['hook-token', 'hook-credential', DAEMON_TOKEN_FILE, basename(daemonRecordPath('data', 18473))].map((name) => `cli\\data\\${name}`)]
+    expect(started.at(-1)).toBe('cli\\data\\daemon-18473.json')
+    expect(source.split(/\r?\n/)).toContain(`$HarnessStartFiles = @(${started.map((name) => `'${name}'`).join(', ')})`)
     const opens = code('Get-HarnessUnreadableFile')
     expect(opens).toContain("[IO.FileShare]'ReadWrite, Delete'")
     expect(opens).toContain('[IO.Directory]::GetFileSystemEntries(')
@@ -260,7 +265,7 @@ async function ps(script: string, env: NodeJS.ProcessEnv = {}, modulePath: Modul
 const thrown = async (call: string): Promise<string> => (await ps(`try { ${call} | Out-Null; 'no error' } catch { $_.Exception.Message }`)).stdout
 
 /** What the daemon cannot start without, under `.harness` (install.ps1 $HarnessStartFiles). */
-const STARTS_WITH = ['computer-id', join('cli', 'data', 'hook-token'), join('cli', 'data', 'hook-credential')]
+const STARTS_WITH = ['computer-id', ...['hook-token', 'hook-credential', DAEMON_TOKEN_FILE, 'daemon-18473.json'].map((name) => join('cli', 'data', name))]
 
 // Each case makes several calls, and the session's first pays module autoload's first command, 22 to 29 s on
 // windows-11-arm. When each call started a powershell.exe, the default 5 seconds timed out six of the seven cases on
@@ -419,7 +424,7 @@ describe.runIf(windows)('install.ps1 building blocks, in Windows PowerShell 5.1'
     expect(folder.stdout.split(/\r?\n/), folder.stderr).toEqual([file, 'True'])
   })
 
-  it('names no file when all three open, when a running daemon has one open, and when none is listed', async () => {
+  it('names no file when all of them open, when a running daemon has one open, and when none is listed', async () => {
     const root = startFiles()
     const none = (at: string) => `$null -eq (Get-HarnessUnreadableFile -Root '${at}' -Tries 1)`
     expect((await ps(none(root))).stdout).toBe('True')
@@ -1075,7 +1080,7 @@ describe.runIf(windows)('install.ps1, run again over a live install', { timeout:
 
   it('says with -Desktop that Harness did not start, and ends with 0: the app starts it', async () => {
     const run = await completes("-Restart 'did-not-start' -Service '' -Desktop", signedIn().command)
-    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual([...DID_NOT_START, '', '  harness 1.0.1 installed.', '0'])
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual([...DID_NOT_START, '', '  harness 1.0.1 installed.', 'the git note', '0'])
   })
 
   it.each([
