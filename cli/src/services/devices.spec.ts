@@ -12724,9 +12724,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(saved().cards).toEqual([])
     })
 
-    // The stop detaches the dial and empties herdr's list, which end their cards in memory as an unplug or an agent
-    // leaving does: the file must keep them for the next start.
-    it('a stop writes what was waiting; neither its detach nor herdr\'s emptied list is written', async () => {
+    // The stop detaches the dial and empties herdr's list, as an unplug or an agent leaving does: no card ends by it, for
+    // the file keeps each for the next start, where it has its own end.
+    it('a stop writes what was waiting, and no card ends by its detach or herdr\'s emptied list', async () => {
       const subs: HerdrSubscriber[] = []
       let list: Promise<HerdrAnswer> | undefined
       const agent = { pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', cwd: '/work/api', agent_session: { kind: 'id', agent: 'claude', value: 'sess-h' } }
@@ -12746,14 +12746,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const [{ id }] = (await host().listAgentSnapshot()).agents.filter((entry) => entry.id !== 'h1')
       listener.notice({ text: LINE, engine: 'claude', sessionId: 's-h1' })
       expect(listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-h' })).toEqual(SHOWN)
-      const [own, outside] = ids()
       await port.stop()
       expect(saved().cards.map((card: { agentId: string }) => card.agentId)).toEqual(['h1', id])
       expect(saved().cards[1].keys).toEqual(['claude:sess-h', 'herdr:w1:p1'])
-      expect(calls('questionClose')).toEqual(expect.arrayContaining([['h1', own], [id, outside]]))
       const kept = readFileSync(FILE(), 'utf8')
       vi.advanceTimersByTime(10_000)
       expect(readFileSync(FILE(), 'utf8')).toBe(kept)
+      expect(calls('questionClose')).toEqual([])
+      expect(logs.filter((line) => /^\[device\] notices? · (gone|day)/.test(line))).toEqual([])
+      const { days } = JSON.parse(readFileSync(join(dataDir, DIAL_USAGE_FILE), 'utf8')) as { days: Record<string, Record<string, number>> }
+      expect(Object.values(days).flatMap((day) => Object.keys(day)).filter((name) => name.startsWith('dial_wait_'))).toEqual([])
     })
 
     it('a write that fails is one line with the error\'s code', () => {
