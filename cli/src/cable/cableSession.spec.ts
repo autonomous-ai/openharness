@@ -4103,9 +4103,33 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(port.sent).toEqual([])
       port.say({ t: 'voice.end', uploadId })
       await settled()
-      expect(port.sent).toEqual(error(uploadId, message))
+      expect(port.sent.filter((m) => m.uploadId)).toEqual(error(uploadId, message))
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId: 'o9' }]])
       for (const call of [sendReply, transcribe, spoke, appFocus, host.sendTurn]) expect(call).not.toHaveBeenCalled()
+    })
+
+    // The frame that took its row may be lost, and the dial would hold a card that is gone, its buttons on, for good.
+    it('a card the desk does not pin: the dial is told its rows first', async () => {
+      const { host, state } = desk({ replyPin: () => ({ ok: false, message: 'Answered elsewhere.' }) })
+      const { press, port, order, rows } = await dial(host)
+      state.rows = []
+      const uploadId = press()
+      await settled()
+      expect(order).toEqual([])
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(order).toEqual(['needs', 'voice.error'])
+      expect(rows()).toEqual([[]])
+    })
+
+    it('a card the desk does not pin: also when they are as it was last told, and rows that cannot be read cost it no answer', async () => {
+      const { host, onFault } = desk({ replyPin: () => ({ ok: false, message: 'Still sending.' }) })
+      const { said, order } = await dial(host)
+      await said()
+      expect(order).toEqual(['needs', 'voice.error'])
+      host.needRows = () => { throw new Error('canary') }
+      expect(await said()).toEqual(error('reply-2', 'Still sending.'))
+      expect(onFault).not.toHaveBeenCalled()
     })
 
     it('a card, on a host that pins none', async () => {
@@ -4526,11 +4550,23 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
     ])('that the host refuses keeps the row, and is told %s', async (_, refusal, message) => {
       const { host, clarify } = desk()
       clarify.mockResolvedValueOnce(refusal)
-      const { press, answers, order } = await pressing(host)
+      const { press, answers, order, rows } = await pressing(host)
       await press('press-1')
       expect(answers()).toEqual([result('press-1', { ok: false, message })])
       expect(Buffer.byteLength(message)).toBeLessThanOrEqual(119)
-      expect(order).toEqual(['clarify.result'])
+      // Its rows first, also unchanged: the frame that took a card may be lost, and the dial would hold one that is gone.
+      expect(order).toEqual(['needs', 'clarify.result'])
+      expect(rows()).toEqual([[CARD]])
+    })
+
+    it('that the host refuses, of a card whose last frame was lost, takes its row before its answer', async () => {
+      const { host, state, clarify } = desk()
+      clarify.mockResolvedValueOnce({ ok: false, message: 'Answered elsewhere.' })
+      const { press, order, rows } = await pressing(host)
+      state.rows = []
+      await press('press-1')
+      expect(order).toEqual(['needs', 'clarify.result'])
+      expect(rows()).toEqual([[]])
     })
 
     it.each<[string, NonNullable<CableHost['clarify']>]>([
@@ -4559,10 +4595,11 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       ['that is a number', 12345678, ''], ['that is a list', [CARD], ''], ['that is null', null, ''], ['that is none', undefined, ''],
     ])('with an id %s is refused unasked, and named as it can be', async (_, id, named) => {
       const { host, clarify } = desk()
-      const { port, answers } = await pressing(host)
+      const { port, answers, rows } = await pressing(host)
       port.say({ t: 'clarify', requestId: 'press-1', ...(id !== undefined && { id }) })
       await settled()
       expect(answers()).toEqual([result('press-1', { ...NOT_OK, id: named })])
+      expect(rows()).toEqual([])
       expect(clarify).not.toHaveBeenCalled()
     })
 
