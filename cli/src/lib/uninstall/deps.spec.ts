@@ -1,7 +1,8 @@
 /**
  * The dial plugin's step as `harness uninstall` wires it, in a throwaway home, with `CLAUDE_PATH` and `CODEX_PATH` at
- * scripts that answer as the engines do and record the homes they were pointed at: a wrong home here would take the
- * plugin out of the account's own ~/.claude or ~/.codex. The real engines and folders are never touched.
+ * scripts that answer as the engines do and record the homes they were pointed at and the folder they ran in: a wrong
+ * home here would take the plugin out of the account's own ~/.claude or ~/.codex, and a wrong folder edit the settings
+ * of the repository the person is in. The real engines and folders are never touched.
  */
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
@@ -14,7 +15,7 @@ import { writeExecutable } from '../../testing/executableFixture.js'
 const PLUGIN = 'harness-device@openharness'
 const onWindows = process.platform === 'win32'
 
-interface Call { engine: string; home: string; claude?: string; codex?: string }
+interface Call { engine: string; cwd: string; home: string; claude?: string; codex?: string }
 
 /** Both engines: each answers what the step asks and changes what the real one does, in the home it was pointed at. */
 const ENGINE = String.raw`
@@ -23,7 +24,7 @@ const { join } = require('node:path')
 const [engine, log] = ENGINE_AND_LOG
 const args = process.argv.slice(2).join(' ')
 const { HOME: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex } = process.env
-appendFileSync(log, JSON.stringify({ engine, home, claude, codex }) + '\n')
+appendFileSync(log, JSON.stringify({ engine, cwd: process.cwd(), home, claude, codex }) + '\n')
 const settings = join(claude ?? join(home, '.claude'), 'settings.json')
 const read = () => JSON.parse(readFileSync(settings, 'utf8'))
 const change = (edit) => { const now = read(); edit(now); writeFileSync(settings, JSON.stringify(now)) }
@@ -46,6 +47,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.doUnmock('../engineBin.js')
   vi.resetModules()
   rmSync(home, { recursive: true, force: true })
 })
@@ -87,8 +89,14 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
   writeFileSync(join(codexHome, 'config.toml'), `[plugins."${PLUGIN}"]\nenabled = true\n[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(folder)}\n`)
   expect(writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [orca] })).toBeUndefined()
 
-  // config/env.ts reads its folders as it loads: again, in this home.
+  // config/env.ts reads its folders as it loads: again, in this home. A copy of engineBin too, which counts the lookup
+  // that reads the login shell's PATH (it starts no shell in a test).
   vi.resetModules()
+  let lookups = 0
+  vi.doMock('../engineBin.js', async (original) => {
+    const actual = await original<typeof import('../engineBin.js')>()
+    return { ...actual, agentCommandOwnershipSnapshotAsync: () => { lookups++; return actual.agentCommandOwnershipSnapshotAsync() } }
+  })
   const { uninstallDeps } = await import('./deps.js')
   const tildify = (path: string): string => path.replace(home, '~').replaceAll(sep, '/')
   const removal = await (await uninstallDeps({ tildify, ask: async () => 'n' })).removeDialPlugin(keepData)
@@ -108,6 +116,10 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
   const pointedAt = (engine: string, home: (call: Call) => string | undefined) => new Set(calls.filter((call) => call.engine === engine).map(home))
   expect(pointedAt('claude', (call) => call.claude ?? join(call.home, '.claude'))).toEqual(new Set([orca, claudeHome]))
   expect(pointedAt('codex', ({ codex }) => codex)).toEqual(new Set([codexHome]))
+  // Each in the home it was pointed at: `claude plugin marketplace remove` edits the project settings of where it runs.
+  expect(calls.map(({ cwd }) => cwd)).toEqual(calls.map(({ engine, home: own, claude, codex }) => engine === 'codex' ? codex : claude ?? join(own, '.claude')))
+  // Each engine is looked for as the devices do to set it up, and once, whatever the homes. Windows has no login shell.
+  expect(lookups).toBe(onWindows ? 0 : 2)
   const account = userInfo().homedir
   const theirs = [account, join(account, '.claude'), join(account, '.codex')].map((path) => {
     try { return realpathSync.native(path) } catch { return path }
