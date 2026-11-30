@@ -20,7 +20,7 @@ import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
-import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
+import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { AppWake } from './hosts/appWake.js'
 import { ClaudeAppSource } from './hosts/claudeAppSource.js'
 import { CodexAppSource } from './hosts/codexAppSource.js'
@@ -5933,7 +5933,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
         list: () => agents,
         capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
         focus: async ({ id, app }) => {
-          if (app !== 'terminal') host().dialBrings()
+          if (app !== 'terminal') host().dialBrings(app)
           return !unopened.includes(id)
         },
       }), 'ghostty')
@@ -5995,6 +5995,50 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       await pushed(5_000)
       expect(lists(mark).length).toBeGreaterThan(0)
       expect([...new Set(focuses(mark))]).toEqual(['d1'])
+    })
+
+    it("two swipes, both apps brought before either came forward, keep tmux's page", async () => {
+      const { host, pick, swipe, front, pushed, pages, shown } = await plain([...tmuxAgents(), inTmux('t3', 'vscode')])
+      const mark = await pick('tmux')
+      front('iterm')
+      await pushed()
+      await swipe('t2')
+      await swipe('t3')
+      host.front('ghostty')
+      front('vscode')
+      await pushed()
+      expect(await shown()).toBe('tmux')
+      expect(pages(mark)).toEqual(['tmux'])
+      front('ghostty')
+      expect(await shown()).toBe('ghostty')
+    })
+
+    describe.each([['two', ['t4', 't1']], ['three', ['t4', 't1', 't4']]])("%s swipes within iTerm2, then the person's switch", (_count, ids) => {
+      /** iTerm2 is in front already, so no swipe's bring is reported. */
+      async function swiped() {
+        const world = await plain([...tmuxAgents(), inTmux('t3', 'vscode'), inTmux('t4', 'iterm')])
+        await world.pick('tmux')
+        world.front('iterm')
+        await world.pushed()
+        for (const id of ids) await world.swipe(id)
+        expect(await world.shown()).toBe('tmux')
+        return world
+      }
+
+      it("after the bring's window: it turns the page", async () => {
+        const { after, front, shown } = await swiped()
+        after(DIAL_BRINGS_MS)
+        front('ghostty')
+        expect(await shown()).toBe('ghostty')
+      })
+
+      it('inside it: the first report keeps the page and the next turns it', async () => {
+        const { front, shown } = await swiped()
+        front('vscode')
+        expect(await shown()).toBe('tmux')
+        front('ghostty')
+        expect(await shown()).toBe('ghostty')
+      })
     })
 
     it('another app settling in front after the terminal app closed turns the page', async () => {
