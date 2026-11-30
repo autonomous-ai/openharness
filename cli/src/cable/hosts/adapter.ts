@@ -82,6 +82,12 @@ export function oncePerCaller(log: (line: string) => void, line: string): (pid: 
   }
 }
 
+/** What a `type` asks right before each thing it sends, after its last look at the pane: always yes for plain words, and
+ *  for a card's whether [session] is still at its prompt there, as the source's `atPrompt` says then of its hooks. */
+export function stillThere(session: string | undefined, atPrompt: (() => boolean) | undefined): () => boolean {
+  return () => session === undefined || atPrompt?.() === true
+}
+
 /** One app the dial reaches an outside agent through. */
 export interface HostAdapter {
   /** Its app's short name, fixed in its file: the word its log lines say (`[device] open · <id> · fallback`,
