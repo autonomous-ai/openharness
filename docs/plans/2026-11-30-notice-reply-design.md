@@ -270,7 +270,8 @@ negative. `<quote>`: `JSON.stringify(line)` of the desk's own line.
 - **Grow.** At most 120 letters and 239 bytes, beside 20,000 for any route. The line is cut by the desk between letters.
 - **Reach another session.** The pin above, and what each route that types asks right before it does ("Routes"); the quote
   goes only to the session that rang the card. Left: the moment between `/clear` and its hook being heard, for a terminal
-  typed into in it, and words Claude Code took and holds behind a turn, which are the person's queue there.
+  typed into or a mod's poll answered in it (up to 25 s in a Claude Code whose hooks are never heard but whose mod polls),
+  and words Claude Code took and holds behind a turn, which are the person's queue there.
 - **Show what the round dial cannot draw.** The line is `roundDrawable` already: such a letter is `?`, also in the quote.
 
 ### Routes
@@ -280,9 +281,9 @@ negative. `<quote>`: `JSON.stringify(line)` of the desk's own line.
 | Claude Code, plugin's mod polling | `vc` | the mod took the text (`toMod` `taken`) | taken now, run after the turn | `busy`: "… has not taken your last words yet."; no poll in 5 s: typed if it can, else "… is not listening yet. …" |
 | Codex, its own queue | `vc` | `codex queue` said queued | queued | timed out: **unknown**, so "… did not answer." and the card stays; failed, missing, or a home Harness does not trust: "Codex could not take it. Try again." (the app's: "Update ChatGPT, then try again."), and never typed: `/new` sends no hook before the new thread's first turn. No queue: no button |
 | Claude Code whose hooks are heard, typed into by Orca, tabs, kitty, WezTerm, Zellij, Rex, VS Code, Cursor or cmux | `vc` | the adapter's `type` said `true` | refused: "… is busy. Say it when it is done." | their own sentences; another session that started or took a prompt in its process or terminal since it last did: "… did not answer.", asked again after the adapter's last look and before its Enter |
-| Claude Code in herdr, hooked or not | `vc` | herdr took the prompt | refused, the same | herdr's read of the pane right before it (`agent.get`) does not name the session that rang, or names none: "… did not answer." A row with no session, or Codex's: no button |
+| Claude Code in herdr, hooked or not | `vc` | herdr took the prompt | refused, the same | herdr's read of the pane right before it (`agent.get`) does not name the session that rang, or names none: "… did not answer." A pane or a row herdr's list gives no session (its Claude Code integration is not in), or Codex's: no button |
 | Herdr's and cmux's own rows; Claude Code in Herdr with no mod; Claude Code with no mod that only the scan found | none | | | `Answer in <app>`: nothing there says which conversation the words would reach |
-| opencode, the Claude app, the ChatGPT app at rest, each by its session's own id | `vc` | the source's `send` said ok | the source's own | the source's own |
+| The Claude app, the ChatGPT app at rest, each by its session's own id | `vc` | the source's `send` said ok | the source's own | the source's own |
 | Harness pane | none until Q5 is answered (`PROPOSED P6`) | the core's delivery said `delivered` or `started` | taken back after 20 s: "… is busy. Say it when it is done." | `rejected`: `Not sent. Try again.`; `unknown`: "… did not answer.", the card stays |
 | Claude Code no route reaches (`voiceRefusal`), an app that only holds words (`held`), caps without `v` | none | | | `Answer in <app>` |
 | A caller with no session, a card no list holds (`who`) | none (`PROPOSED P5`) | | | `Answer in the app` |
@@ -291,6 +292,10 @@ negative. `<quote>`: `JSON.stringify(line)` of the desk's own line.
 `act` is computed from what the source says of its own route for a card (`HostSource.takesCard`) for the agent's own entry,
 read once for all the rows, not from the ring the dial holds: with a window open on its tab an outside agent is on no ring,
 and its card still has buttons. It chooses no sentence and reads no file; a source that does not say takes no card's words.
+
+Buttons that are there and refuse, each with the card kept: in a terminal typed into, while an agent this one started in
+it runs and up to 40 s after; a Codex from before `codex queue`, each time ("Codex could not take it. Try again."); a
+resting Claude app session whose plugin is not on, after 30 s ("… did not open in Claude. Try again.").
 
 A Codex timeout may have queued the words. The card stays, and pressing again can send them twice. That is the price of
 never closing on a guess (decision 4); the sentence says it did not answer, not that it failed.
