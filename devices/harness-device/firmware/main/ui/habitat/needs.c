@@ -1,0 +1,159 @@
+#include "needs.h"
+#include <stdio.h>
+#include <string.h>
+
+static int find(const ht_needs_t *n, const char *id)
+{
+    for (int i = 0; id && i < n->count; i++)
+        if (!strcmp(n->row[i].id, id)) return i;
+    return -1;
+}
+void ht_needs_forget(ht_needs_t *n)
+{
+    memset(n, 0, sizeof *n);
+}
+bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
+{
+    char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
+    uint8_t old_state[HT_NEEDS_MAX] = {0};
+    int old_count = n->count, page = n->index;
+    for (int i = 0; i < old_count; i++) {
+        memcpy(old_id[i], n->row[i].id, sizeof old_id[i]);
+        old_state[i] = n->row[i].state;
+    }
+    bool rings = false;
+    n->count = 0;
+    for (int i = 0; i < count && n->count < HT_NEEDS_MAX; i++) {
+        if (!rows[i].id[0] || find(n, rows[i].id) >= 0) continue;
+        ht_need_t *row = &n->row[n->count++];
+        *row = rows[i];
+        row->received_ms = now;
+        row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
+        // Seen once, it is never ahead again, whatever the list says.
+        for (int j = 0; j < old_count; j++)
+            if (!strcmp(old_id[j], row->id) && (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE))
+                row->state = old_state[j];
+        rings |= row->ring;
+    }
+    n->total = total > n->count ? total : n->count;
+
+    int at = find(n, old_id[page]);
+    n->index = at < 0 ? 0 : at;
+    if (at < 0 && n->count) {
+        // The row after the last one that stood before the page.
+        for (int i = 0; i < page; i++)
+            if ((at = find(n, old_id[i])) >= n->index) n->index = at + 1;
+        if (n->index >= n->count) n->index = n->count - 1;
+        // With the screen up it is on the glass now, so it is not left to open by itself later.
+        if (old_state[page] == HT_NEED_OPENED) n->row[n->index].state = HT_NEED_OPENED;
+    }
+    if (find(n, n->sending) < 0) n->sending[0] = 0;
+    if (find(n, n->again) < 0) n->again[0] = 0;
+    if (find(n, n->line_id) < 0) n->line_id[0] = 0;
+    return rings;
+}
+const ht_need_t *ht_needs_due(const ht_needs_t *n, const ht_needs_guard_t *g, bool showing, uint32_t now)
+{
+    if (showing || !g->connected || g->updating || g->booting || g->voice || g->question || g->form || g->draft ||
+        g->selecting || g->stopping || g->switching || g->told || g->finger ||
+        now - g->last_touch < HT_NEEDS_QUIET_MS) return NULL;
+    for (int i = 0; i < n->count; i++)
+        if (n->row[i].state == HT_NEED_AHEAD) return &n->row[i];
+    return NULL;
+}
+bool ht_needs_open(ht_needs_t *n, const char *id, bool by_itself, uint32_t now)
+{
+    int at = find(n, id);
+    if (at < 0 || (by_itself && n->row[at].state != HT_NEED_AHEAD)) return false;
+    n->index = at;
+    n->row[at].state = HT_NEED_OPENED;
+    n->opened_ms = now;
+    n->by_itself = by_itself;
+    return true;
+}
+const ht_need_t *ht_needs_page(const ht_needs_t *n)
+{
+    return n->index < n->count ? &n->row[n->index] : NULL;
+}
+static void leave_page(ht_needs_t *n)
+{
+    const ht_need_t *page = ht_needs_page(n);
+    if (!page) return;
+    if (!strcmp(n->again, page->id)) n->again[0] = 0;
+    if (!strcmp(n->line_id, page->id)) n->line_id[0] = 0;
+}
+void ht_needs_aside(ht_needs_t *n)
+{
+    leave_page(n);
+    for (int i = 0; i < n->count; i++)
+        if (n->row[i].state == HT_NEED_OPENED) n->row[i].state = HT_NEED_ASIDE;
+}
+bool ht_needs_turn(ht_needs_t *n, int delta)
+{
+    int to = n->index + delta;
+    if (to < 0 || to >= n->count) return false;
+    leave_page(n);
+    n->index = to;
+    n->row[to].state = HT_NEED_OPENED;
+    return true;
+}
+bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
+{
+    // Ages, not a comparison of the two times: a screen may stay up past half the clock's range.
+    uint32_t up = now - n->opened_ms, held = now - touch_began;
+    return n->by_itself && (held > up || up - held < HT_NEEDS_DEAD_MS);
+}
+const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
+{
+    for (int i = 0; agent && i < n->count; i++)
+        if (!strcmp(n->row[i].agent, agent)) return &n->row[i];
+    return NULL;
+}
+int ht_needs_agents(const ht_needs_t *n)
+{
+    int agents = 0;
+    for (int i = 0; i < n->count; i++)
+        agents += ht_needs_of(n, n->row[i].agent) == &n->row[i];
+    return agents;
+}
+bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
+{
+    int at = find(n, id);
+    if (at < 0 || n->sending[0] || !(n->row[at].act & kind)) return false;
+    if (!request) request = "";
+    if (strlen(request) >= sizeof n->request || (kind == HT_NEED_CLARIFY && !*request)) return false;
+    snprintf(n->sending, sizeof n->sending, "%s", id);
+    snprintf(n->request, sizeof n->request, "%s", request);
+    n->sending_kind = kind;
+    n->sending_until = now + HT_NEEDS_CLARIFY_MS;
+    if (!strcmp(n->line_id, id)) n->line_id[0] = 0;
+    return true;
+}
+// The send is over without its words having arrived: `line` goes under its buttons.
+static void not_sent(ht_needs_t *n, const char *line)
+{
+    snprintf(n->line_id, sizeof n->line_id, "%s", n->sending);
+    snprintf(n->line, sizeof n->line, "%s", line);
+}
+bool ht_needs_result(ht_needs_t *n, const char *id, const char *request, bool ok, const char *line)
+{
+    if (!n->sending[0] || !id || strcmp(n->sending, id) || strcmp(n->request, request ? request : "")) return false;
+    if (!ok && line && *line) not_sent(n, line);
+    else if (!ok && n->sending_kind == HT_NEED_CLARIFY) not_sent(n, "Not sent. Try again.");
+    n->sending[0] = 0;
+    return true;
+}
+bool ht_needs_tick(ht_needs_t *n, uint32_t now)
+{
+    if (!n->sending[0] || n->sending_kind != HT_NEED_CLARIFY || (int32_t)(now - n->sending_until) < 0) return false;
+    not_sent(n, "No answer. Check your computer.");
+    n->sending[0] = 0;
+    return true;
+}
+void ht_needs_age(const ht_need_t *row, uint32_t now, char *out, size_t cap)
+{
+    unsigned age = row->age_s + (now - row->received_ms) / 1000;
+    if (age < 60) snprintf(out, cap, "just now");
+    else if (age < 3600) snprintf(out, cap, "%u min ago", age / 60);
+    else snprintf(out, cap, "%u h ago", age / 3600);
+}

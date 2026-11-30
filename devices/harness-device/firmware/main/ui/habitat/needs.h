@@ -1,0 +1,62 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// The Needs you rows, oldest first, and the screen that shows them (Diego, 2026-11-30). Pure: every time is the caller's
+// `now`, and what is drawn or sent is the caller's too. A row's state is of its id, in RAM, for as long as the row is in
+// the list: after a reboot or a replug every row is behind the bell.
+#define HT_NEEDS_MAX 8
+#define HT_NEEDS_DEAD_MS 700u       // P2: nothing takes a touch this long after it opened by itself
+#define HT_NEEDS_QUIET_MS 2000u     // P2: the last touch must be this old before it may
+#define HT_NEEDS_CLARIFY_MS 80000u  // P15: past the longest route's 75 s
+
+typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
+// BEHIND the bell; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the glass;
+// ASIDE: and that screen was closed.
+typedef enum { HT_NEED_BEHIND, HT_NEED_AHEAD, HT_NEED_OPENED, HT_NEED_ASIDE } ht_need_state_t;
+enum { HT_NEED_VOICE = 1, HT_NEED_CLARIFY = 2 };
+typedef struct {
+    char id[16], agent[48], name[40], engine[12], machine[40], text[240], where[24];
+    uint32_t received_ms, age_s;
+    uint8_t act, kind, state;
+    bool ring, take;
+} ht_need_t;
+typedef struct {
+    ht_need_t row[HT_NEEDS_MAX];
+    int count, total, index;
+    uint32_t opened_ms, sending_until;
+    char sending[16], request[24];   // the row whose Voice or Clarify is on its way, "" = none
+    char again[16];                  // the row whose Voice heard nothing, the caller's to set; until its page is left
+    char line_id[16], line[120];     // the row with a line under its buttons; until its page is left or the next press
+    uint8_t sending_kind;
+    bool by_itself;
+} ht_needs_t;
+// All but `connected` is what the screen waits for.
+typedef struct {
+    bool connected, updating, booting, voice, question, form, draft, selecting, stopping, switching, told, finger;
+    uint32_t last_touch;
+} ht_needs_guard_t;
+
+// The whole list: a page whose row went moves to the next, else the one before. A row that is given `take` again (the
+// person left again, a quiet row's turn ended) is ahead again, but for one whose page was seen. True: some row rings.
+bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
+// The row to open by itself now, or NULL.
+const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);
+bool ht_needs_open(ht_needs_t *, const char *id, bool by_itself, uint32_t now);
+// The screen closed, in whatever way: without this the row a gone one hands its page to counts as seen.
+void ht_needs_aside(ht_needs_t *);
+const ht_need_t *ht_needs_page(const ht_needs_t *);
+bool ht_needs_turn(ht_needs_t *, int delta);          // false: past an end
+// Whether a contact that began at `touch_began` counts for nothing.
+bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
+const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
+int ht_needs_agents(const ht_needs_t *);              // distinct agents, for the bell
+// One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
+// has none and ends at its result or with its row: a recording and its upload have limits of their own.
+bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *request, uint32_t now);
+// False: not of the send that is on its way. A Voice that failed with no line shows none: its own screen said why.
+bool ht_needs_result(ht_needs_t *, const char *id, const char *request, bool ok, const char *line);
+bool ht_needs_tick(ht_needs_t *, uint32_t now);       // true: the 80 s are over, and its row says so
+void ht_needs_age(const ht_need_t *, uint32_t now, char *out, size_t cap);
+void ht_needs_forget(ht_needs_t *);
