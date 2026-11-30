@@ -36,6 +36,7 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
+import { NeedsDial, type NeedRow } from './needs.js'
 import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
@@ -50,6 +51,8 @@ export const SHOWN_ONLY_PREFIX = 'shown:'
 /** The key of an agent's notice card's one question (cable/notices.ts), which tells it from a prompt an outside agent
  *  waits on: both are shown only, but only the card stays open as its agent moves on. */
 export const NOTICE_KEY = 'notice'
+/** What a dial's hello says of `needs` when it holds the Needs you rows (cable/needs.ts; Diego, 2026-11-30). */
+export const NEEDS_V1 = 'v1'
 
 const PING_EVERY_MS = 5_000
 /** No bytes of any kind for this long → the handle is dead. Longer than the dial's own 15 s window, so a
@@ -207,6 +210,8 @@ export interface ActivitySnapshot {
 const ACTION_MAX_BYTES = 188
 /** An agent's name and machine on the device (CABLE_NAME_MAX, 40 B with its end). */
 const NAME_MAX = 39
+/** A Needs you row's id, in bytes: a longer one is none. */
+const ROW_ID_MAX = 15
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
 const SWARMS_MAX = 24
@@ -534,9 +539,10 @@ export interface CableHost {
    *
    * `reason` is why the dial sent it: absent for a person's tap; `'question'` when a question screen
    * came up on its own — the window then only brings the agent forward if it is already on screen,
-   * because a reconnect re-shows every unanswered question and each used to open a tab.
+   * because a reconnect re-shows every unanswered question and each used to open a tab. `rowId` is the Needs you
+   * row the person tapped.
    */
-  openAgent(agentId: string, reason?: OpenReason): void | Promise<void | 'superseded' | { ok: false; error: string }>
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string): void | Promise<void | 'superseded' | { ok: false; error: string }>
   readNotification?(agentId: string, readToken: string): void
   /** The dial asked for a fork of this agent — a second one with its history, opened in the window. */
   forkAgent(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
@@ -573,8 +579,11 @@ export interface CableHost {
   listModels(agentId: string): Promise<string[]>
   /** One agent's last turn summaries, newest first — what a reattached dial needs to redraw its tiles. */
   recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; fullText?: string }>>
-  /** What the window still has unread, newest first — replayed to a dial that has just attached. */
-  listUnread(): UnreadNotification[]
+  /** What the window still has unread, newest first — replayed to a dial that has just attached. With `needs` (a dial
+   *  that says it), without the cards and the waits, which are its Needs you rows. */
+  listUnread(opts?: { needs?: boolean }): UnreadNotification[]
+  /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
+  needRows?(): NeedRow[]
   /**
    * The custom pets kept on this computer, or null when there is no store (a host that never heard of pets).
    * Read by the session itself on every sync, so a mapping changed while a dial is attached is the one it sees.
@@ -845,6 +854,11 @@ export class CableSession {
   /** `appCards: 'v1'` (the Harness Pro, docs/plans/2026-11-20-pro-app-data-daemon-design.md): `working` on each `apps`
    *  row, and a change of it alone pushes `apps`. Any other device gets today's `apps` frame byte for byte. */
   private appCards = false
+  /** `needs: 'v1'` (the round dial, docs/plans/2026-11-30-notice-reply-design.md): it holds every card, wait and pane
+   *  question as a row with a ring and a screen of its own, so it is neither asked a card or a wait nor sent one as a
+   *  drawer row (isRow). Off with a host that has no rows: the dial then draws what it always did. */
+  private needs = false
+  private readonly needsDial = new NeedsDial()
   private playerOffset = 0
   private playerRequest = 0
   private playerLibraryKey = ''
@@ -866,14 +880,14 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.wholePick = false
+    this.questionTier = this.appCards = this.wholePick = this.needs = false
     this.seqOn = false
     this.seq = 0
     this.resyncAt = 0
@@ -1200,6 +1214,7 @@ export class CableSession {
       await this.syncSwarms()
       await this.syncAgents()
       await this.syncPlayerLibrary()
+      await this.syncNeeds()
       void this.refreshFocusedActivity()
     }
   }
@@ -1555,6 +1570,7 @@ export class CableSession {
         this.appFilter = str('appFilter') === 'v1'
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
+        this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.seqOn = str('board') === 'pro'
         this.seq = 0
         const mac = str('mac') ?? ''
@@ -1590,6 +1606,8 @@ export class CableSession {
             // The dial files a `tier: 'list'` question silently only when told, so a daemon that does not name it never
             // mutes a ring: such a frame stays an alert.
             ...(this.questionTier ? ['question.tier'] : []),
+            // The dial takes the rows, and leaves its own screens for them, only when told.
+            ...(this.needs ? ['needs'] : []),
             // The desktop will carry this device's preferences. A device that does not see this keeps
             // its own settings screens and never reports.
             'settings',
@@ -1635,13 +1653,14 @@ export class CableSession {
           // question): those wait for the push below. Its RAM held every question it was asked, and they went with it.
           this.greeting = true
           this.questionInbox.forget()
+          this.needsDial.greeted(performance.now())
           try {
             const reads = this.host.onDialAttached?.()
             if (reads) await this.awaitAttachReads(reads)
             // Both halves of the test above mean the same thing to this line: a dial with nothing on its
             // screen. A repeat greeting from the same dial on the same image is a keepalive and is skipped,
             // which is the whole reason the branch exists.
-            await this.pushAgents()
+            await this.pushAgents(true)
           } finally {
             // The push's drawer left its questions to here, after it; or the push failed before the drawer, and every
             // open question is asked now.
@@ -1667,6 +1686,8 @@ export class CableSession {
         // ring is re-asserted.
         this.lastRing = []
         this.splitAt = null
+        // Nor does it hold a row. One that rebooted with its port open greets as a keepalive, so this is what says them.
+        this.needsDial.greeted(performance.now())
         await this.pushAgents()
         return
       case 'agents.refresh':
@@ -1814,6 +1835,8 @@ export class CableSession {
         // Only the one reason the window knows; anything else reads as a tap, the older frame's meaning.
         const agentId = str('agentId'), reason = str('reason') === 'question' ? 'question' as const : undefined
         if (!agentId) return
+        const id = str('id')
+        const row: [rowId?: string] = id && Buffer.byteLength(id) <= ROW_ID_MAX ? [id] : []
         // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
         // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
         // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same.
@@ -1834,7 +1857,7 @@ export class CableSession {
           // The dial is on its face now: one the dial cannot bring forward would only add a toast.
           if (this.lacks(agentId, 'f')) return
         }
-        void Promise.resolve(this.host.openAgent(agentId, reason)).then((result) => {
+        void Promise.resolve(this.host.openAgent(agentId, reason, ...row)).then((result) => {
           // A later tap replaced this one before it acted: that tap toasts or moves the face for itself.
           if (result === 'superseded') return
           if (result && !result.ok) return this.toast(result.error)
@@ -3285,8 +3308,9 @@ export class CableSession {
     }
   }
 
-  /** Attach: tell the dial everything, whether or not any of it looks unchanged from here. */
-  async pushAgents(): Promise<void> {
+  /** Attach: tell the dial everything, whether or not any of it looks unchanged from here. `greets`: the push a greeting
+   *  makes, which alone says the Needs you rows while the dial greets. */
+  async pushAgents(greets = false): Promise<void> {
     // A dial that has just greeted us has no history at all — it rebooted, or the cable was out. This is
     // the one place that says so; everywhere else, [restored] is what keeps the link quiet.
     this.restored.clear()
@@ -3307,7 +3331,22 @@ export class CableSession {
     // …and the drawer, which is the one thing a dial that has just greeted us is KNOWN to have lost:
     // its rows live in RAM. Last, because it names agents the pushes above put on the carousel. Its questions with it:
     // see replaceNotifications.
-    await this.replaceNotifications(this.host.listUnread())
+    await this.replaceNotifications()
+    await this.syncNeeds(true, greets)
+  }
+
+  /**
+   * The Needs you rows, to a dial that says `needs`: when they changed but for their ages (NeedsDial), or `always`. In the
+   * push chain's turn, so the rows are read as they are then, and their frame follows what was pushed before it. Not while
+   * the dial greets, but by its greeting's own push: the rows come after the lists and the drawer.
+   */
+  async syncNeeds(always = false, greets = false): Promise<void> {
+    if (!this.wantsNeeds) return
+    await this.queued(async () => {
+      if (!this.wantsNeeds || (this.greeting && !greets)) return
+      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), always)
+      if (frame) await this.send(frame)
+    })
   }
 
   /** Every open, owed question the dial does not hold, given to it by giveQuestion's rule: rung if it was never told,
@@ -3326,7 +3365,8 @@ export class CableSession {
    * to a dial that says questionTier, as the plain frame to a Pro (it mutes a question sent again by its id and words),
    * and not at all to an older round dial, which would beep, nor for an id the dial cannot keep. A held one is never
    * given to a Pro: it mutes a repeat only by a hash in its RAM, and the restart that held it may have cleared that too.
-   * Each mark is set before its frame is written, so two paths cannot both send it.
+   * Each mark is set before its frame is written, so two paths cannot both send it. A card or a wait of a dial that says
+   * `needs` is marked the same and written nowhere: it is one of its rows, and nothing rings it later.
    *
    * Every frame carries only what the firmware reads of it, the first question's words as its drawer row shows them: a
    * question with kilobytes in fields the dial never reads passed the frame cap and was dropped (2026-11-19). The words
@@ -3337,9 +3377,10 @@ export class CableSession {
     if (!this.dialKeeps(agentId, id)) return
     const inbox = this.questionInbox
     // Read only for a frame: every drawer change walks each open question here, and most send nothing.
-    const send = (tier: Record<string, unknown>) => {
+    const send = async (tier: Record<string, unknown>) => {
+      if (this.isRow(id)) return
       const { name, machine } = this.whoIs(agentId)
-      return this.send({ t: 'question', agentId, name, machine, id, ...tier,
+      await this.send({ t: 'question', agentId, name, machine, id, ...tier,
         questions: [{ key: '', q: noticeSummary(words), options: [] }] })
     }
     if (!inbox.told(agentId, id)) {
@@ -3347,6 +3388,13 @@ export class CableSession {
     } else if ((this.questionTier || (this.seqOn && !inbox.held(agentId, id))) && inbox.refile(agentId, id)) {
       await send(this.questionTier ? { tier: 'list' } : {})
     }
+  }
+
+  /** Whether a question is a Needs you row of this dial, in place of its frame and its drawer row: a card or a wait, on one
+   *  that says `needs`. A pane question is a row too and keeps both. The inbox holds every one whole: owedQuestions fills a
+   *  dial of any kind plugged in beside this one. */
+  private isRow(id: string): boolean {
+    return this.needs && id.startsWith(SHOWN_ONLY_PREFIX)
   }
 
   /** Whether this dial keeps a question: its agent's drawer row (dialKeepsId), and on a Pro its id, which the Pro
@@ -3378,7 +3426,7 @@ export class CableSession {
     await this.syncMachines(true)
     await this.syncSwarms(true)
     await this.syncAgents(true)
-    await this.replaceNotifications(this.host.listUnread())
+    await this.replaceNotifications()
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────
@@ -3691,6 +3739,8 @@ export class CableSession {
   get wantsStats(): boolean { return this.statsTurn && this.isConnected }
   /** A connected dial that says `appFilter`: only its reads should drive the app filter's choices. */
   get wantsApps(): boolean { return this.appFilter && this.isConnected }
+  /** A connected dial that says `needs`: the rows are read for one alone. */
+  get wantsNeeds(): boolean { return this.needs && this.isConnected }
   /** What this dial asks the host as, wherever the answer differs by dial: one that says `appFilter` can hold an app's
    *  ring while a window is open, any other holds the window's tab. */
   private get asItself(): { apps: boolean } { return { apps: this.appFilter } }
@@ -3736,7 +3786,7 @@ export class CableSession {
   private async reholdNotice(agentId: string): Promise<void> {
     const open = this.questionInbox.read(agentId)
     if (this.seqOn && open.ok && open.id.startsWith(SHOWN_ONLY_PREFIX) && open.questions[0].key === NOTICE_KEY
-      && this.questionInbox.rehold(agentId, open.id)) await this.replaceNotifications(this.host.listUnread())
+      && this.questionInbox.rehold(agentId, open.id)) await this.replaceNotifications()
   }
 
   /**
@@ -3789,9 +3839,11 @@ export class CableSession {
    *
    * The window sends ids and kinds; the name, machine and recap are filled in HERE, from what this
    * daemon already knows, so those never have a second source that can disagree.
+   *
+   * With no list given the dial asks for its own: one that says `needs` is told fewer rows than the dial beside it.
    */
   async replaceNotifications(
-    items: UnreadNotification[],
+    items: UnreadNotification[] = this.host.listUnread({ needs: this.needs }),
   ): Promise<void> {
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
@@ -3825,7 +3877,7 @@ export class CableSession {
     const carried = new Set(listed.filter((row) => row.question).map((row) => row.agentId))
     // Owed is this dial's own rule here (dialKeeps); owedQuestions stays the same for any kind of dial beside it.
     const open = this.greeting ? []
-      : this.owedQuestions().filter(({ agentId, id }) => !carried.has(agentId) && this.dialKeeps(agentId, id))
+      : this.owedQuestions().filter(({ agentId, id }) => !carried.has(agentId) && this.dialKeeps(agentId, id) && !this.isRow(id))
     const back = new Set(open.map(({ agentId }) => agentId))
     const rest = listed.filter((row) => !back.has(row.agentId))
     // Questions before news within the eight: a question cut for a news row was asked again, a beep, at every change.
