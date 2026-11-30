@@ -47,6 +47,13 @@ sent.
 No other engine's prompt is read: their prompt event has the same name, but only Claude Code writes the tag. The core,
 its files and the protocol do not change. An agent in a Harness pane does not change (its turn start still cannot tell).
 
+## Known limit
+
+A relayed turn start also ends the time the person is read as with the agent (as another session's message always has).
+A notice delivered in the middle of the person's own turn does so too, though that turn is theirs: the agent's next ring
+may then be loud while they sit there. That is a ring too many, never a silent one. Keeping the time would need a way to
+tell the two kinds apart in the core's event; left out (harness-pm, 2026-11-30).
+
 ## Tests (red first)
 
 - `hookNotify.spec.ts`: a background command's end and a subagent's end post `relayed: true` and nothing of the prompt;
