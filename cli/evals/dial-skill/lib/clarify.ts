@@ -161,6 +161,14 @@ const FIND_ACTS = /^-(?:delete|exec|execdir|ok|okdir|fls|fprint|fprint0|fprintf)
 /** Where output may go and change nothing: nowhere, the run's own streams, or (after `>&`) one of them by number. */
 const NOWHERE = /^\/dev\/(?:null|stdout|stderr)$/
 const STREAM = /^(?:\d+|-)$/
+/** A variable in braces that holds no quote, space, sign or flag of its own, so nothing in it runs or ends elsewhere. */
+const BRACED = /\{[\w*#?!:,./%=+^-]*\}/y
+/** Braces the shell leaves as text, as `HEAD@{1}`'s and find's `{}`. */
+const PLAIN_BRACES = /[\w-]*\}/y
+
+/** A word as the shell makes it. `expanded`: part of it is the shell's to fill in, so its text is not all of it. `open`:
+ *  what is filled in may be an option, or several words. */
+interface Word { text: string; quoted: boolean; expanded: boolean; open: boolean }
 
 /** Whether every part of a Bash command only reads. It is split as the shell splits it, so a `;` in a ring's words is text
  *  and a command in `$(…)` is a command. What it does not follow (a subshell, a here-document, `$'…'`, an open quote)
@@ -170,15 +178,34 @@ export function readsOnly(command: string | undefined): boolean {
   let at = 0
   let ok = true
 
+  /** Whether `pattern`, a sticky one, is what comes next, which is then passed. */
+  const passes = (pattern: RegExp): boolean => {
+    pattern.lastIndex = at
+    const found = pattern.test(command)
+    if (found) at = pattern.lastIndex
+    return found
+  }
+
   /** Reads the parts up to `end`, the closing sign of a substitution, or to the end of the command. */
   const parts = (end?: string): void => {
-    let words: string[] = []
-    let word: string | undefined
-    // What the next word must match, when it is a redirect's target.
-    let target: RegExp | undefined
-    const add = (text: string): void => { word = (word ?? '') + text }
+    let words: Word[] = []
+    let word: Word | undefined
+    // What the next word must be, when it is a redirect's target.
+    let target: ((word: Word) => boolean) | undefined
+    const add = (text: string): Word => {
+      word ??= { text: '', quoted: false, expanded: false, open: false }
+      word.text += text
+      return word
+    }
+    const quote = (): void => { add('').quoted = true }
+    /** What the shell fills in next. In double quotes it is one word, and after a first letter it can start no option. */
+    const expand = (inQuotes = false): void => {
+      const filled = add('')
+      filled.expanded = true
+      if (!inQuotes || filled.text === '' || filled.text.startsWith('-')) filled.open = true
+    }
     const endWord = (): void => {
-      if (word !== undefined && target) ok &&= target.test(word)
+      if (word !== undefined && target) ok &&= target(word)
       else if (word !== undefined) words.push(word)
       if (word !== undefined) target = undefined
       word = undefined
@@ -189,16 +216,34 @@ export function readsOnly(command: string | undefined): boolean {
       words = []
       target = undefined
     }
-    const redirect = (): void => {
-      // `2>`: the number is the stream's, no word of the command.
-      if (word !== undefined && STREAM.test(word)) word = undefined
+    /** `2>`, `0<`: the number is the stream's, no word of the command. */
+    const beforeRedirect = (): void => {
+      if (word !== undefined && !word.quoted && /^\d+$/.test(word.text)) word = undefined
       endWord()
+    }
+    const goesTo = (pattern: RegExp) => ({ text, expanded }: Word): boolean => !expanded && pattern.test(text)
+    const redirect = (): void => {
+      beforeRedirect()
       if (command[at] === '>' || command[at] === '|') at++
-      target = NOWHERE
+      target = goesTo(NOWHERE)
       if (command[at] === '&') {
         at++
-        target = STREAM
+        target = goesTo(STREAM)
       }
+    }
+    /** Past a `$`: a substitution is read as the rest is, a variable is the shell's to fill in, anything else is text. */
+    const dollar = (inQuotes = false): void => {
+      const next = command[at]
+      if (next === undefined || /[\s"/|)\\]/.test(next)) {
+        add('$')
+        return
+      }
+      expand(inQuotes)
+      if (next === '(') parts(opened())
+      else if (next === '{') ok &&= passes(BRACED)
+      // `$'…'` (no string in double quotes) and zsh's `$[…]` are not followed.
+      else if (next === '[' || (next === "'" && !inQuotes)) ok = false
+      else add('$')
     }
     while (at < command.length) {
       const c = command[at++]
@@ -207,30 +252,33 @@ export function readsOnly(command: string | undefined): boolean {
         return
       }
       if (c === '\\') {
-        if (command[at] !== '\n') add(command[at] ?? '')
+        if (command[at] !== '\n') add(command[at] ?? '').quoted = true
         at++
       } else if (c === "'") {
         const close = command.indexOf("'", at)
         ok &&= close !== -1
+        quote()
         add(close === -1 ? '' : command.slice(at, close))
         at = close === -1 ? command.length : close + 1
       } else if (c === '"') {
-        add('')
+        quote()
         while (at < command.length && command[at] !== '"') {
           const inside = command[at++]
-          if (inside === '\\') at++
-          else if (inside === '`') ticked()
-          else if (inside === '$' && command[at] === '(') parts(opened())
+          // There a backslash is text but before these.
+          if (inside === '\\' && /["$`\\\n]/.test(command[at] ?? '')) {
+            if (command[at] !== '\n') add(command[at])
+            at++
+          } else if (inside === '`') {
+            expand(true)
+            ticked()
+          } else if (inside === '$') dollar(true)
           else add(inside)
         }
         ok &&= command[at++] === '"'
       } else if (c === '`') {
-        add('')
+        expand()
         ticked()
-      } else if (c === '$' && command[at] === '(') {
-        add('')
-        parts(opened())
-      } else if (c === '$' && command[at] === "'") ok = false
+      } else if (c === '$') dollar()
       else if (c === '(' || c === ')') ok = false
       else if (c === '#' && word === undefined) {
         while (at < command.length && command[at] !== '\n') at++
@@ -240,11 +288,16 @@ export function readsOnly(command: string | undefined): boolean {
         endWord()
         redirect()
       } else if (c === '<') {
-        endWord()
-        // Before any word, the file it reads would be taken for the command. `<>` opens its file to write it too, and the
-        // `>` is read next.
-        if (command[at] === '<' || words.length === 0) ok = false
-      } else if (';&|\n'.includes(c)) endPart()
+        beforeRedirect()
+        // Before any word the shell may run the file's words, and `<#` starts no comment. `<>` opens its file to write it
+        // too, and the `>` is read next.
+        if (command[at] === '<' || command[at] === '#' || words.length === 0) ok = false
+        target = () => true
+      } else if (c === '{' && !passes(PLAIN_BRACES)) {
+        expand()
+        add(c)
+      } else if (c === '{') add('{}')
+      else if (';&|\n'.includes(c)) endPart()
       else if (c === ' ' || c === '\t') endWord()
       else add(c)
     }
@@ -268,16 +321,48 @@ export function readsOnly(command: string | undefined): boolean {
   return ok
 }
 
+/** A CLI whose subcommand's help is asked after it. Of any other, a word before `--help` may be what it works on: macOS's
+ *  `rm a --help` removes a. */
+const SUBCOMMANDS = ['gh', 'git', 'npm']
+/** What a listed command is told to write a file or to run another by. */
+const ACTS: Record<string, RegExp> = {
+  find: FIND_ACTS,
+  rg: /^--(?:pre|hostname-bin)(?:=|$)/,
+  file: /^(?:-[a-zA-Z]*C|--compile)/,
+  git: /^--output/,
+}
+
 /** One part's words: on the read-only list, or a command asked its version or its help alone. */
-function onList([name, ...args]: string[]): boolean {
-  if ((args.at(-1) === '--help' || args.at(-1) === '--version') && args.slice(0, -1).every((arg) => !arg.startsWith('-'))) return true
-  if (name === 'git') {
-    const sub = args[0] === '--no-pager' ? 1 : args[0] === '-C' ? 2 : 0
-    return (GIT_READS.includes(args[sub]) && !args.some((arg) => arg.startsWith('--output'))) || (args[sub] === 'remote' && args.slice(sub + 1).join(' ') === '-v')
+function onList([name, ...args]: Word[]): boolean {
+  if (name.expanded) return false
+  const texts = args.map((arg) => arg.text)
+  const asked = args.at(-1)
+  if (asked && !asked.expanded && (asked.text === '--help' || asked.text === '--version') && /^[\w./~+-]+$/.test(name.text)
+    && (args.length === 1 || SUBCOMMANDS.includes(name.text)) && args.slice(0, -1).every((arg) => !arg.expanded && !arg.text.startsWith('-'))) return true
+  if (name.text === 'sed') return sedReads(args)
+  const acts = ACTS[name.text]
+  if (acts && args.some((arg) => arg.open || acts.test(arg.text))) return false
+  if (name.text === 'git') {
+    const sub = texts[0] === '--no-pager' ? 1 : texts[0] === '-C' ? 2 : 0
+    return !args[sub]?.expanded && (GIT_READS.includes(texts[sub]) || (texts[sub] === 'remote' && texts.slice(sub + 1).join(' ') === '-v'))
   }
-  if (name === 'sed') return args.some((arg) => /^-[nEr]*n[nEr]*$/.test(arg)) && !args.some((arg) => /^(?:-[a-zA-Z]*i|--in-place)/.test(arg))
-  if (name === 'find') return !args.some((arg) => FIND_ACTS.test(arg))
-  // The command rg runs on each file before it searches it.
-  if (name === 'rg') return !args.some((arg) => /^--pre(?:=|$)/.test(arg))
-  return READS.includes(name)
+  return READS.includes(name.text)
+}
+
+const SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\\n]|\\.)*/)`
+const SED_COMMAND = String.raw`(?:[pdqnN=]|s([/|#,])(?:(?!\N)[^\\\n]|\\.)*\N(?:(?!\N)[^\\\n]|\\.)*\N[gp\d]*)`
+/** A script that only prints, deletes and substitutes: `w` writes a file, GNU's `e` runs a command. */
+const sedScript = new RegExp(`^(?:[\\s;]*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?!?)?${SED_COMMAND.replaceAll('\\N', '\\1')}\\s*(?=[;\\n]|$))*[\\s;]*$`)
+
+/** Whether a sed prints alone: `-n`, `-E`, `-r` and `-e` are all it is told, and each script but prints. */
+function sedReads(args: Word[]): boolean {
+  const scripts: Word[] = []
+  const operands: Word[] = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].text === '-e' && args[i + 1]) scripts.push(args[++i])
+    else if (args[i].open || (args[i].text.startsWith('-') && !/^-[nEr]+$/.test(args[i].text))) return false
+    else if (!args[i].text.startsWith('-')) operands.push(args[i])
+  }
+  if (!scripts.length) scripts.push(...operands.slice(0, 1))
+  return args.some((arg) => /^-[nEr]*n[nEr]*$/.test(arg.text)) && scripts.length > 0 && scripts.every((script) => !script.expanded && sedScript.test(script.text))
 }
