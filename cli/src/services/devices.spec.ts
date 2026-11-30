@@ -17667,6 +17667,76 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await waits(port)).toEqual({ dial_wait_elsewhere_under_30s: 1 })
     })
 
+    describe('answered by a voice from the dial', () => {
+      const voice = (agentId: string) => seen.host.voiceEnded!({ outcome: 'sent', agentId, since: Date.now() })
+      const turn = (port: DevicesPort) => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+
+      it('an outside agent\'s wait closed by the turn its voice started is the dial\'s', async () => {
+        vi.useFakeTimers()
+        const { port } = start({ faults: ['fleet'] })
+        port.observed(hook('session-start'))
+        await attach(port)
+        port.observed(hook('turn-start'))
+        port.observed(asked())
+        await vi.advanceTimersByTimeAsync(1_000)
+        voice(ID)
+        port.observed(hook('turn-start'))
+        expect(await waits(port)).toEqual({ dial_wait_dial_under_30s: 1 })
+      })
+
+      it('an other notice card closed by that turn is the dial\'s, an outside agent\'s and a Harness agent\'s', async () => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        port.observed(hook('session-start'))
+        await attach(port)
+        const text = 'Connect the VPN so I can run the staging tests'
+        expect(listener.notice({ text, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
+        notice(listener, 'h1', text)
+        await vi.advanceTimersByTimeAsync(1_000)
+        voice(ID)
+        voice('h1')
+        port.observed(hook('turn-start'))
+        turn(port)
+        expect(await waits(port)).toEqual({ dial_wait_dial_under_30s: 2 })
+      })
+
+      it('a waiting card its agent closes after the voice is the dial\'s', async () => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        await attach(port)
+        notice(listener, 'h1', 'Waiting · Connect the VPN')
+        await vi.advanceTimersByTimeAsync(1_000)
+        voice('h1')
+        turn(port)
+        await vi.advanceTimersByTimeAsync(5_000)
+        done(listener, 's-h1', listed(listener, 's-h1')[0])
+        expect(await waits(port)).toEqual({ dial_wait_dial_under_30s: 1 })
+      })
+
+      it('a Harness agent\'s question ended by the turn its voice started is the dial\'s', async () => {
+        vi.useFakeTimers()
+        const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
+        await attach(port)
+        port.card(question('q1'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        voice('h1')
+        turn(port)
+        expect(await waits(port)).toEqual({ dial_wait_dial_under_30s: 1 })
+      })
+
+      it('a voice to another agent leaves it elsewhere', async () => {
+        vi.useFakeTimers()
+        const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
+        port.observed(hook('session-start'))
+        await attach(port)
+        port.card(question('q1'))
+        await vi.advanceTimersByTimeAsync(1_000)
+        voice(ID)
+        turn(port)
+        expect(await waits(port)).toEqual({ dial_wait_elsewhere_under_30s: 1 })
+      })
+    })
+
     // Decision 2: hooked agents only; a Harness agent's aborted turn ends as a finished one does.
     it('a turn aborted within 10 s of a delivered voice', async () => {
       vi.useFakeTimers()

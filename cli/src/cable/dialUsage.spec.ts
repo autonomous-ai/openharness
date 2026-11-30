@@ -217,6 +217,7 @@ describe('createDialUsage', () => {
     vi.setSystemTime(T0 - 3 * 3_600_000)
     back.usage.shown('a')
     back.usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
     expect(back.prefixed('dial_first_agent_')).toEqual([
       'dial_first_agent_first_under_1m_installations', 'dial_first_agent_day_under_1m_installations'])
     expect(back.prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
@@ -629,6 +630,7 @@ describe('createDialUsage', () => {
       vi.advanceTimersByTime(elapsed)
       usage.waitEnded('k', 'answered')
     }
+    vi.advanceTimersByTime(10_000)
     expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s', 'dial_wait_elsewhere_30s_to_2m',
       'dial_wait_elsewhere_2m_to_10m', 'dial_wait_elsewhere_over_10m'])
   })
@@ -642,6 +644,7 @@ describe('createDialUsage', () => {
     usage.tapped('a')
     usage.waitOpened('k1', 'a')
     usage.waitEnded('k1', 'answered')
+    vi.advanceTimersByTime(10_000)
     usage.waitOpened('k2', 'a')
     usage.answeredOnDial('k2')
     usage.waitEnded('k2', 'answered')
@@ -650,6 +653,7 @@ describe('createDialUsage', () => {
     usage.tapped('a')
     usage.waitEnded('k3', 'answered')
     usage.waitEnded('k4', 'answered')
+    vi.advanceTimersByTime(10_000)
     usage.waitOpened('k5', 'a')
     usage.waitEnded('k5', 'gone')
     usage.waitEnded('k5', 'gone')
@@ -670,6 +674,7 @@ describe('createDialUsage', () => {
     usage.waitEnded('m1', 'answered')
     expect(prefixed('dial_wait_')).toEqual([])
     usage.waitEnded('m65', 'answered')
+    vi.advanceTimersByTime(10_000)
     expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
     expect(logs).toEqual(['[device] usage · wait dropped · over 64 open'])
   })
@@ -681,10 +686,12 @@ describe('createDialUsage', () => {
     usage.waitOpened('k', 'a')
     usage.attached(false)
     usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
     expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
     usage.waitOpened('k', 'a')
     usage.attached(false)
     usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
     expect(prefixed('dial_wait_')).toHaveLength(1)
   })
 
@@ -704,6 +711,7 @@ describe('createDialUsage', () => {
       usage.turnAborted(id)
       usage.voiceEnded({ outcome: 'failed', code: 'refused', agentId: id })
       usage.voiceEnded({ outcome: 'cancelled', agentId: id })
+      usage.voiceEnded({ outcome: 'draft_sent', agentId: id, since: Date.now() })
       usage.opened(id, { outcome: 'failed', code: 'unknown_agent' })
       usage.opened(id, { outcome: 'ok' })
       usage.hooked(id, { engine: 'unheard', host: 'x', page: 'terminal', held: false, listed: true, otherApp: 'unlisted' })
@@ -720,6 +728,341 @@ describe('createDialUsage', () => {
     expect(added.length).toBeGreaterThan(30)
     expect(added.filter(m => !known.has(m))).toEqual([])
     expect(added.filter(m => m.includes('secret'))).toEqual([])
+  })
+})
+
+describe('a wait answered by the dial\'s words', () => {
+  const DIAL = ['dial_wait_dial_under_30s']
+  const ELSEWHERE = ['dial_wait_elsewhere_under_30s']
+  /** The dial attached, a wait of agent a open: a notice's, or a prompt's. */
+  const waiting = (notice = false) => {
+    const r = rig()
+    r.usage.attached(true)
+    if (notice) r.usage.noticeShown('k', false)
+    r.usage.waitOpened('k', 'a')
+    return { ...r, waits: () => r.prefixed('dial_wait_') }
+  }
+  type Waiting = ReturnType<typeof waiting>
+  const sent = (since = Date.now(), agentId = 'a') => ({ outcome: 'sent', agentId, since }) as const
+  const draft = (since = Date.now(), agentId = 'a') => ({ outcome: 'draft_sent', agentId, since }) as const
+  /** Plays it with a draft, then with a form field's recording in the draft's place, which must leave the same voice and
+   *  value counts. Answers the draft's run. */
+  const withDraft = (notice: boolean, play: (r: Waiting, drafted: (since?: number, agentId?: string) => void) => void) => {
+    const run = (end: (since?: number, agentId?: string) => Parameters<DialUsage['voiceEnded']>[0]) => {
+      const r = waiting(notice)
+      play(r, (since, agentId) => r.usage.voiceEnded(end(since, agentId)))
+      vi.advanceTimersByTime(20_000)
+      return r
+    }
+    const drafted = run(draft)
+    const other = run(() => ({ outcome: 'other' }))
+    for (const prefix of ['dial_voice_', 'dial_value_']) expect(drafted.prefixed(prefix)).toEqual(other.prefixed(prefix))
+    return drafted
+  }
+
+  it('the agent closes its card in the turn the voice started', () => {
+    const { usage, waits } = waiting(true)
+    usage.voiceEnded(sent())
+    usage.turnStarted('a', true)
+    vi.advanceTimersByTime(5_000)
+    usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('the wait ends before its turn\'s start is counted', () => {
+    const { usage, waits } = waiting()
+    usage.voiceEnded(sent())
+    usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual([])
+    usage.turnStarted('a')
+    expect(waits()).toEqual(DIAL)
+    vi.advanceTimersByTime(20_000)
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('the wait ends and the turn starts before the send returns', () => {
+    const { usage, waits } = waiting()
+    const since = Date.now()
+    vi.advanceTimersByTime(100)
+    usage.waitEnded('k', 'answered')
+    usage.turnStarted('a')
+    vi.advanceTimersByTime(900)
+    usage.voiceEnded(sent(since))
+    expect(waits()).toEqual(DIAL)
+    vi.advanceTimersByTime(20_000)
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('a voice queued into a working agent that holds a card, closed later', () => {
+    const { usage, waits, working } = waiting(true)
+    working.add('a')
+    usage.voiceEnded(sent())
+    vi.advanceTimersByTime(15_000)
+    usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('a voice queued into a working agent that holds a card, closed before the 10 s are over', () => {
+    const { usage, waits, working } = waiting(true)
+    working.add('a')
+    usage.voiceEnded(sent())
+    vi.advanceTimersByTime(5_000)
+    usage.waitEnded('k', 'answered')
+    // The card's end forgets its notice: the wait was a notice's as it opened.
+    usage.noticeEnded('k', true)
+    expect(waits()).toEqual([])
+    vi.advanceTimersByTime(5_000)
+    expect(waits()).toEqual(DIAL)
+    vi.advanceTimersByTime(20_000)
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('a draft whose turn starts after its send returned', () => {
+    const seen: string[][] = []
+    const { waits } = withDraft(false, (r, drafted) => {
+      drafted()
+      r.usage.waitEnded('k', 'answered')
+      seen.push(r.waits())
+      r.usage.turnStarted('a')
+      seen.push(r.waits())
+    })
+    expect(seen.slice(0, 2)).toEqual([[], DIAL])
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it('a draft whose turn starts before its send returned', () => {
+    const seen: string[][] = []
+    const { waits } = withDraft(false, (r, drafted) => {
+      const since = Date.now()
+      vi.advanceTimersByTime(100)
+      r.usage.waitEnded('k', 'answered')
+      r.usage.turnStarted('a')
+      vi.advanceTimersByTime(900)
+      drafted(since)
+      seen.push(r.waits())
+    })
+    expect(seen[0]).toEqual(DIAL)
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it.each([[true, DIAL], [false, ELSEWHERE]])('a queued draft marks a notice\'s wait only (a notice: %s)', (notice, expected) => {
+    const { waits } = withDraft(notice, ({ usage, working }, drafted) => {
+      working.add('a')
+      drafted()
+      vi.advanceTimersByTime(5_000)
+      usage.waitEnded('k', 'answered')
+    })
+    expect(waits()).toEqual(expected)
+  })
+
+  describe('a draft beside a voice changes none of its counts', () => {
+    it('a draft waiting before the voice does not take its turn', () => {
+      const { count } = withDraft(false, ({ usage }, drafted) => {
+        drafted()
+        usage.voiceEnded(sent())
+        usage.turnStarted('a')
+      })
+      expect(count('dial_voice_delivered')).toBe(1)
+      expect(count('dial_voice_queued')).toBe(0)
+      expect(count('dial_voice_failed')).toBe(0)
+    })
+
+    it('a draft told first does not spend the start the voice waits for', () => {
+      const { count } = withDraft(false, ({ usage }, drafted) => {
+        const since = Date.now()
+        usage.turnStarted('a')
+        drafted(since)
+        usage.voiceEnded(sent(since))
+      })
+      expect(count('dial_voice_delivered')).toBe(1)
+      expect(count('dial_voice_failed')).toBe(0)
+    })
+
+    it('a voice after a draft to another agent is no redirect', () => {
+      const { count } = withDraft(false, ({ usage }, drafted) => {
+        drafted(Date.now(), 'b')
+        usage.voiceEnded(sent())
+      })
+      expect(count('dial_voice_redirected_30s')).toBe(0)
+    })
+
+    it('a draft\'s turn, stopped, is no voice interrupted', () => {
+      const { count } = withDraft(false, ({ usage }, drafted) => {
+        drafted()
+        usage.turnStarted('a')
+        usage.turnAborted('a')
+      })
+      expect(count('dial_voice_interrupted_10s')).toBe(0)
+    })
+
+    it.each([[false, 0], [true, 1]])('a draft\'s turn is the person\'s prompt by its hook alone (by the person: %s)', (byPerson, prompts) => {
+      const { count } = withDraft(false, ({ usage, away }, drafted) => {
+        away.add('a')
+        usage.turnEnded('a')
+        usage.turnAnnounced('a')
+        drafted()
+        usage.turnStarted('a', byPerson)
+      })
+      expect(count('dial_value_done_away_prompted_10m')).toBe(prompts)
+    })
+  })
+
+  it('at most 16 drafts wait, the oldest ended by a 17th', () => {
+    const { usage, waits, working } = waiting(true)
+    working.add('a')
+    usage.voiceEnded(draft())
+    for (let i = 0; i < 16; i++) usage.voiceEnded(draft(Date.now(), 'b'))
+    usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual(DIAL)
+  })
+
+  it.each([['sent', sent], ['draft_sent', draft]] as const)('%s: a wait opened as the send began is dial', (_, words) => {
+    const { usage, waits } = waiting()
+    usage.voiceEnded(words())
+    usage.turnStarted('a')
+    usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual(DIAL)
+  })
+
+  // A plain notice's key, and an outside agent's, is the same each time.
+  it('a key opened again while its earlier wait is held', () => {
+    const { usage, waits } = waiting()
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(1)
+    usage.waitOpened('k', 'a')
+    usage.voiceEnded(sent())
+    usage.turnStarted('a')
+    usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual(DIAL)
+    vi.advanceTimersByTime(10_000)
+    expect(waits()).toEqual([...DIAL, ...ELSEWHERE])
+  })
+
+  it('an unplug leaves the held ones', () => {
+    const { usage, waits } = waiting()
+    usage.waitOpened('kb', 'b')
+    const since = Date.now()
+    vi.advanceTimersByTime(1)
+    usage.waitEnded('k', 'answered')
+    usage.waitEnded('kb', 'answered')
+    usage.attached(false)
+    usage.voiceEnded(sent(since))
+    usage.turnStarted('a')
+    expect(waits()).toEqual(DIAL)
+    vi.advanceTimersByTime(10_000)
+    expect(waits()).toEqual([...DIAL, ...ELSEWHERE])
+  })
+
+  it('an answer with no words from the dial is nothing at 9 999 ms, elsewhere at 10 000', () => {
+    const { usage, waits } = waiting()
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(9_999)
+    expect(waits()).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(waits()).toEqual(ELSEWHERE)
+  })
+
+  it('the 65th held counts the oldest', () => {
+    const { usage, waits } = waiting()
+    usage.waitEnded('k', 'answered')
+    for (let i = 0; i < 63; i++) {
+      usage.waitOpened(`k${i}`, 'a')
+      usage.waitEnded(`k${i}`, 'answered')
+    }
+    expect(waits()).toEqual([])
+    usage.waitOpened('k', 'a')
+    usage.waitEnded('k', 'answered')
+    expect(waits()).toEqual(ELSEWHERE)
+    vi.advanceTimersByTime(10_000)
+    expect(waits()).toHaveLength(65)
+  })
+
+  it('stop() counts every one held, once', () => {
+    const { usage, waits } = waiting()
+    usage.waitOpened('kb', 'b')
+    usage.waitEnded('k', 'answered')
+    usage.waitEnded('kb', 'answered')
+    // A draft on its way is dropped uncounted, as a voice is.
+    usage.voiceEnded(draft())
+    expect(waits()).toEqual([])
+    usage.stop()
+    expect(waits()).toEqual([...ELSEWHERE, ...ELSEWHERE])
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(10_000)
+    expect(waits()).toHaveLength(2)
+  })
+
+  describe.each([['sent', sent], ['draft_sent', draft]] as const)('%s words that leave it elsewhere', (_, words) => {
+    const elsewhere = ({ waits }: Waiting) => {
+      vi.advanceTimersByTime(20_000)
+      expect(waits()).toEqual(ELSEWHERE)
+    }
+
+    it('no turn and an idle agent', () => {
+      const r = waiting()
+      r.usage.voiceEnded(words())
+      r.usage.waitEnded('k', 'answered')
+      elsewhere(r)
+    })
+
+    it('words to another agent, whose turn starts', () => {
+      const r = waiting()
+      r.usage.voiceEnded(words(Date.now(), 'b'))
+      r.usage.turnStarted('b')
+      r.usage.waitEnded('k', 'answered')
+      elsewhere(r)
+    })
+
+    it('a wait opened 1 ms after the send began', () => {
+      const r = waiting()
+      r.usage.voiceEnded(words(Date.now() - 1))
+      r.usage.turnStarted('a')
+      r.usage.waitEnded('k', 'answered')
+      elsewhere(r)
+    })
+
+    it('a wait ended 1 ms before the send began', () => {
+      const r = waiting()
+      r.usage.waitEnded('k', 'answered')
+      vi.advanceTimersByTime(1)
+      r.usage.voiceEnded(words())
+      r.usage.turnStarted('a')
+      elsewhere(r)
+    })
+
+    it('queued words with a prompt\'s wait', () => {
+      const r = waiting()
+      r.working.add('a')
+      r.usage.voiceEnded(words())
+      vi.advanceTimersByTime(5_000)
+      r.usage.waitEnded('k', 'answered')
+      elsewhere(r)
+    })
+
+    // A send this slow: the approved limit.
+    it('words that reach the agent 10 000 ms after the wait ended', () => {
+      const r = waiting()
+      const since = Date.now()
+      r.usage.waitEnded('k', 'answered')
+      vi.advanceTimersByTime(10_000)
+      r.usage.turnStarted('a')
+      r.usage.voiceEnded(words(since))
+      elsewhere(r)
+    })
+  })
+
+  it.each([
+    ['failed', { outcome: 'failed', code: 'send_failed', agentId: 'a' }, false],
+    ['refused by a held agent', { outcome: 'failed', code: 'refused', agentId: 'a' }, true],
+    ['cancelled', { outcome: 'cancelled', agentId: 'a' }, false],
+  ] as const)('a voice %s leaves it elsewhere', (_, end, held) => {
+    const { usage, waits, agents } = waiting()
+    agents.a = { ...tmuxClaude, held }
+    usage.voiceEnded(end)
+    usage.turnStarted('a')
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(20_000)
+    expect(waits()).toEqual(ELSEWHERE)
   })
 })
 
