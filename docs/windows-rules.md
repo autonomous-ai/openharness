@@ -75,6 +75,9 @@ everywhere), [Process Creation Flags](https://learn.microsoft.com/en-us/windows/
   result the script should have made.
 - Node ends a child that is not detached when Node exits (a kill-on-close job). Only that direct child: what the child
   starts in turn is outside the job.
+- **A child gets every inheritable handle of its parent, the parent's own standard handles too**, beside its stdio, and
+  passes them on: whoever reads the parent's output then waits for what the child leaves running. Rust's `Command` does
+  not clear them (`keep_standard_handles_from_node`, `pty/src/command.rs`). Test: `pty/tests/harness_command.rs`.
 - SSH sessions and scheduled tasks end their children too. A survival test run through either one tells you nothing about
   a person's computer. Test from the app.
 - `-EncodedCommand` makes PowerShell write CLIXML to stderr. Use `-Command` when anyone reads the error.
