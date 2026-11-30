@@ -10,7 +10,10 @@ vi.mock('chokidar', () => ({ default: { watch: mocks.watch } }))
 /** The long name of each transcript a case names (lib/pathToWatch.ts), none for one whose long name cannot be read;
  *  any other is its own. */
 const toWatch = vi.hoisted(() => ({ long: {} as Record<string, string | undefined> }))
-vi.mock('../../lib/pathToWatch.js', () => ({ pathToWatch: (path: string) => path in toWatch.long ? toWatch.long[path] : path }))
+vi.mock('../../lib/pathToWatch.js', () => ({
+  guardTranscripts: (watcher: unknown) => watcher,
+  pathToWatch: (path: string) => path in toWatch.long ? toWatch.long[path] : path,
+}))
 
 function setup() {
   const local = { on: vi.fn(), start: vi.fn(), stop: vi.fn(async () => {}), addSession: vi.fn(async () => {}),
@@ -58,6 +61,25 @@ describe('live file signals', () => {
     p.watcher.start()
     expect(mocks.watch).toHaveBeenLastCalledWith(['/after'], { ignoreInitial: true })
     await p.watcher.stop()
+  })
+
+  it('reads a changed transcript once more after it, watched anew meanwhile or not, and no more once stopped', async () => {
+    vi.useFakeTimers()
+    try {
+      const p = setup()
+      p.watcher.start()
+      p.deps.watch('/changed'); p.deps.watch('/other')
+      p.events.get('change')!('/changed')
+      p.deps.unwatch('/changed'); p.deps.watch('/changed')
+      await vi.advanceTimersByTimeAsync(59)
+      expect(p.remote.changed.mock.calls).toEqual([['/changed']])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(p.remote.changed.mock.calls).toEqual([['/changed'], ['/changed']])
+      p.events.get('change')!('/other')
+      await p.watcher.stop()
+      await vi.advanceTimersByTimeAsync(60)
+      expect(p.remote.changed.mock.calls).toEqual([['/changed'], ['/changed'], ['/other']])
+    } finally { vi.useRealTimers() }
   })
 
   it('routes only the current isolated binding to the worker, preserving legacy tails and event listeners', async () => {

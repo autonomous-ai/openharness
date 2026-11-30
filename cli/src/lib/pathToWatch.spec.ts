@@ -1,6 +1,11 @@
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { pathToWatch, type PathToWatchDeps } from './pathToWatch.js'
+import chokidar, { type FSWatcher } from 'chokidar'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
+import { guardTranscripts, pathToWatch, type PathToWatchDeps } from './pathToWatch.js'
 
 const notThere = (): never => { throw Object.assign(new Error('not there'), { code: 'ENOENT' }) }
 
@@ -45,5 +50,92 @@ describe('the path a watch is given', () => {
     const deps: PathToWatchDeps = { ...windows({}, lines), realpath: () => { throw Object.assign(new Error(short), { code: 'EPERM' }) } }
     expect(pathToWatch(short, deps)).toBeUndefined()
     expect(lines).toEqual(['[watch] long name unreadable · not watched · EPERM'])
+  })
+})
+
+const win = process.platform === 'win32'
+
+/** A transcript that is watched becomes a file of the [kind] asked for: whether that one is watched, and whether a
+ *  regular one there is heard after. */
+const REPLACED = `
+  const { guardTranscripts } = await src('lib/pathToWatch.ts'), { notAFile } = await src('testing/notAFile.ts'), { default: chokidar } = await import('chokidar')
+  const fs = await import('node:fs'), { once } = await import('node:events'), [file, kind] = args
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  const regular = () => { fs.writeFileSync(file + '.n', 'b\\n'); fs.renameSync(file + '.n', file) }
+  fs.writeFileSync(file, 'a\\n')
+  const watcher = guardTranscripts(chokidar.watch([file], { ignoreInitial: true })), asked = []
+  let heard = 0
+  watcher.on('all', () => { heard++ })
+  await once(watcher, 'ready')
+  const handler = watcher._nodeFsHandler, next = handler._watchWithNodeFs.bind(handler)
+  handler._watchWithNodeFs = (path, listener) => { const closer = next(path, listener); if (path === file) asked.push(closer !== undefined); return closer }
+  const hears = async () => { const before = heard; for (let i = 0; i < 50 && heard === before; i++) { fs.appendFileSync(file, 'c\\n'); await wait(100) } return heard > before }
+  const first = await hears()
+  // Made once more when it was not heard of: a change within 5 ms of another is throttled.
+  for (let i = 0; i < 5 && !asked.length; i++) {
+    if (kind === 'other') notAFile(file); else regular()
+    for (let j = 0; j < 20 && !asked.length; j++) await wait(50)
+  }
+  const watched = asked[0]
+  if (kind === 'other') { regular(); watcher.unwatch(file); watcher.add(file) }
+  say({ first, watched, again: await hears() })
+  await watcher.close()`
+
+describe('a transcript watcher', () => {
+  let dir = '', file = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'path-to-watch-'))
+    file = join(dir, 's.jsonl')
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('the private member of chokidar it guards is there', async () => {
+    const watcher = chokidar.watch([], {})
+    expect(watcher._nodeFsHandler._watchWithNodeFs).toBeTypeOf('function')
+    await watcher.close()
+  })
+
+  it.skipIf(win)('a transcript that is not a regular file is not watched, and one followed anew is heard', () => {
+    expect(inChild(REPLACED, [file, 'other'])).toMatchObject({ ended: true, said: { first: true, watched: false, again: true } })
+  })
+
+  it.skipIf(win)('a regular file renamed over a transcript is watched and heard', () => {
+    expect(inChild(REPLACED, [file, 'regular'])).toMatchObject({ ended: true, said: { first: true, watched: true, again: true } })
+  })
+
+  it('a transcript, an empty one, one not there yet and a folder are watched as before, through a link too', () => {
+    const closer = (): void => {}, listener = (): void => {}, asked: unknown[][] = []
+    const watcher = guardTranscripts({ _nodeFsHandler: { _watchWithNodeFs: (...given: unknown[]) => { asked.push(given); return closer } } } as unknown as FSWatcher)
+    const link = join(dir, 'link.jsonl'), empty = join(dir, 'empty.jsonl')
+    writeFileSync(file, 'a\n')
+    writeFileSync(empty, '')
+    if (!win) symlinkSync(file, link) // On Windows making one takes a right of its own.
+    const paths = [file, empty, join(dir, 'missing.jsonl'), dir, ...(win ? [] : [link])]
+    for (const path of paths) expect(watcher._nodeFsHandler._watchWithNodeFs(path, listener), path).toBe(closer)
+    expect(asked).toEqual(paths.map((path) => [path, listener]))
+  })
+
+  it.skipIf(win)('a link to what is not a regular file is not watched', () => {
+    const watcher = guardTranscripts({ _nodeFsHandler: { _watchWithNodeFs: () => () => {} } } as unknown as FSWatcher)
+    notAFile(file)
+    const link = join(dir, 'link.jsonl')
+    symlinkSync(file, link)
+    for (const path of [file, link, '/dev/null']) expect(watcher._nodeFsHandler._watchWithNodeFs(path, () => {}), path).toBeUndefined()
+  })
+
+  it('both transcript watchers are guarded', () => {
+    for (const source of ['../watcher/watcher.ts', '../core/engines/liveWatcher.ts']) {
+      const text = readFileSync(new URL(source, import.meta.url), 'utf8')
+      expect(text.match(/(?<!guardTranscripts\()chokidar\.watch\(/g), source).toBeNull()
+      expect(text.match(/guardTranscripts\(chokidar\.watch\(/g), source).toHaveLength(1)
+    }
+  })
+
+  it('a watcher without that member is the watcher as made, and one line says so, once', () => {
+    const line = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      for (const made of [{}, { _nodeFsHandler: {} }] as FSWatcher[]) expect(guardTranscripts(made)).toBe(made)
+      expect(line.mock.calls).toEqual([['[watch] transcript guard unavailable']])
+    } finally { line.mockRestore() }
   })
 })
