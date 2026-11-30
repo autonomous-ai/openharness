@@ -8790,7 +8790,7 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     await relisted(running('sess-1'), 'w3:p1')
     expect(await host().sendReply(pin, 'Yes')).toEqual({ ok: true })
     expect(herdr.asked.filter(([what]) => what === 'prompt')).toEqual([['prompt', PANE, 'claude',
-      `Yes\n\nMy reply to your dial notice ${id}, asked just now:\n> "Waiting · Merge it?"`]])
+      `Yes\n\nMy reply to your dial notice ${id}, asked just now:\n> "Waiting · Merge it?"`, 'sess-1']])
     expect(host().needRows()).toEqual([])
   })
 

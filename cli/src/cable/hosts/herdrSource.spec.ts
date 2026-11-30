@@ -84,7 +84,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     const settle = () => { for (const check of checks) if (check()) checks.delete(check) }
     let ids = 0
     let changes = 0
-    const prompt = vi.fn((pane: string, kind: string, text: string): Promise<HerdrPrompt> => adapter.prompt(pane, kind, text))
+    const prompt = vi.fn((...call: Parameters<typeof adapter.prompt>): Promise<HerdrPrompt> => adapter.prompt(...call))
     const focus = vi.fn(async (_pane: string) => true)
     const onFocus = vi.fn((_pane: string) => settle())
     const deps: HerdrSourceDeps = {
@@ -1571,6 +1571,72 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       await turn()
       expect(again.ended).toBe(true)
       s.source.stop()
+    })
+  })
+
+  // The row keeps the session it was listed with: herdr's status names none, so `/clear` changes nothing here. Only the read
+  // before the words says which conversation they would reach.
+  describe('a card\'s words', () => {
+    const CARDS = ['card', 'clarify'] as const
+    const SILENT = { ok: false, reason: 'api did not answer.' }
+    const prompted = () => server.requests.filter(({ request }) => method(request) === 'agent.prompt').length
+    const started = async (more: Record<string, unknown> = {}) => {
+      server.agents = [agent('w1:p1', 'idle', more)]
+      const s = setup()
+      await live(s)
+      return { ...s, api: row(s, 'w1:p1')! }
+    }
+
+    it.each(CARDS)('reach the session that rang, which the read names (%s)', async (what) => {
+      const s = await started()
+      expect(await s.source.send(s.api, 'yes', what)).toEqual({ ok: true })
+      expect(s.prompt.mock.calls).toEqual([['w1:p1', 'claude', 'yes', 's-w1:p1']])
+      expect(s.counts).toEqual(['herdr'])
+    })
+
+    it.each(CARDS.flatMap((what) => [
+      ['another session took the pane', { agent_session: { agent: 'claude', kind: 'id', value: 's-next' } }, what],
+      ['the read names none', NO_SESSION, what],
+    ] as const))('are refused when %s, and plain voice is typed as it was', async (_why, says, what) => {
+      const s = await started()
+      Object.assign(server.agents[0], says)
+      expect(await s.source.send(s.api, 'yes', what)).toEqual(SILENT)
+      expect([prompted(), s.counts]).toEqual([0, ['no-answer']])
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+      expect(prompted()).toBe(1)
+    })
+
+    it('are refused to a row with no session, and no read is made', async () => {
+      const s = await started(NO_SESSION)
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual(SILENT)
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+    })
+
+    // herdr learns a session from its integration's hooks, and Codex sends no word of `/new` before the new thread's first
+    // turn: till then herdr names the thread that is no longer there.
+    it('are refused to a Codex row, whose session herdr learns late', async () => {
+      const s = await started({ agent: 'codex', agent_session: { agent: 'codex', kind: 'id', value: 's-cx' } })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual(SILENT)
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(await s.source.send(s.api, 'yes')).toEqual({ ok: true })
+    })
+
+    it('keep the sentences of a busy and a waiting agent', async () => {
+      const s = await started({ agent_status: 'working' })
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is busy. Say it when it is done.' })
+      server.event('pane.agent_status_changed', { agent: 'claude', agent_status: 'blocked', pane_id: 'w1:p1' })
+      await s.until(() => row(s, 'w1:p1')!.state === 'needs-you')
+      expect(await s.source.send(s.api, 'yes', 'card')).toEqual({ ok: false, reason: 'api is waiting for your answer in herdr.' })
+    })
+
+    it('have a route to a Claude Code row whose session herdr named, and to no other', async () => {
+      server.agents = [agent('w1:p1'), agent('w2:p1', 'idle', NO_SESSION),
+        agent('w3:p1', 'idle', { agent: 'codex', agent_session: { agent: 'codex', kind: 'id', value: 's-cx' } })]
+      const s = setup()
+      await live(s)
+      expect(['w1:p1', 'w2:p1', 'w3:p1'].map((pane) => s.source.takesCard(row(s, pane)!))).toEqual([true, false, false])
+      expect(s.source.takesCard({ ...row(s, 'w1:p1')!, id: 'nobody' })).toBe(false)
     })
   })
 

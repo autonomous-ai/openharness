@@ -14,7 +14,7 @@ interface Call { file: string; args: string[]; timeoutMs: number }
  *  says otherwise. */
 function recorder(over: Partial<HerdrAdapterDeps> = {}, codes: Array<number | null> = []) {
   const calls: Call[] = []
-  const prompt = vi.fn(async (_paneId: string, _kind: string, _text: string): Promise<HerdrPrompt> => ({ outcome: 'sent' }))
+  const prompt = vi.fn(async (_paneId: string, _kind: string, _text: string, _session?: string): Promise<HerdrPrompt> => ({ outcome: 'sent' }))
   const socketStamp = vi.fn((): string | undefined => '1:1')
   // No herdr found running: herdr is on PATH or nowhere.
   const client = { prompt, socketStamp, binary: (): string | undefined => undefined }
@@ -149,6 +149,15 @@ describe('the herdr adapter', () => {
       expect(await adapter.prompt('w1:p2', 'codex', 'run the tests')).toEqual(answer)
       expect(prompt.mock.calls).toEqual([['w1:p2', 'codex', 'run the tests']])
     }
+  })
+
+  // A card's words are for the session that rang it, which the client's read of the pane must name.
+  it('the session a card\'s words are for goes to the client, by the prompt and by type', async () => {
+    const { adapter, prompt } = recorder()
+    expect(await adapter.prompt('w1:p2', 'claude', 'yes', 'S1')).toEqual({ outcome: 'sent' })
+    expect(await adapter.type!(pane('w1:p2:terminal-app'), 'and this', 'claude', () => true, 'S1')).toBe(true)
+    expect(prompt.mock.calls).toEqual([['w1:p2', 'claude', 'yes', 'S1'], ['w1:p2', 'claude', 'and this', 'S1']])
+    expect(adapter.pins).toBe(true)
   })
 
   it('paneKey is herdr:<pane id>', () => {
