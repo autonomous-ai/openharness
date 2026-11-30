@@ -1,12 +1,12 @@
 # Windows: uninstall and reinstall tell the truth: design
 
-One pull request, three fixes found by the pty 0.7.3 staging end to end (Windows VM arm64 and Dell x64, 2026-11-30).
+One pull request, two fixes found by the pty 0.7.3 staging end to end (Windows VM arm64 and Dell x64, 2026-11-30).
 Each was checked on `main` at aa9e2aea23. Every behavior change gets a test that fails first, at the layer where the
 behavior lives. No new switch or setting.
 
 Goals: a reinstall or a start whose daemon was started and did not come up never exits 0 (a task Windows does not start
-over SSH, and a policy that refuses the task, stay a sentence and exit 0: nothing was started); an uninstall that leaves a file never says it is gone; a
-Claude Code pane that never got a prompt closes; uninstall takes out the harness-device plugin Harness turned on.
+over SSH, and a policy that refuses the task, stay a sentence and exit 0: nothing was started); an uninstall that leaves a file never says it is gone;
+uninstall takes out the harness-device plugin Harness turned on.
 
 Not here: `hn.exe` after a pty update (reported to the maintainer); Smart App Control; scenarios 4 and 6; the editors'
 extensions and Orca's plugin (a proposal, see the end).
@@ -17,9 +17,6 @@ extensions and Orca's plugin (a proposal, see the end).
   the last step write its result somewhere a later command reads: the person has left by then; (c, chosen) delete what
   nothing needs before the command exits, so the summary can report it, and leave only `runtime` and `bin` to the last
   step.
-- **Item 2:** (a) have the close pass `withoutConversation`: it covers the close alone, and drops an id; (b) keep the
-  row unbound until the file exists: undoes PR 4682; (c, chosen) the core's own absent-leaf proof stands in for the
-  file's at the stop.
 - **Item 3:** (a) edit the engines' files directly: a second way beside `disable`, and it leaves the engine's own
   install records behind; (b, chosen) the code `disable` runs, and direct edits only for Codex's trust tables, which no
   engine command removes.
@@ -98,54 +95,11 @@ decides is moved out of `cli.ts` into a `lib/` module so it can be tested withou
 daemon whose `computer-id` cannot be read (a folder at its name stands in on a Mac and Linux) and expects exit 1 with
 the sentence, from `harness start` twice (started, then already running).
 
-## 2. A Claude Code pane that never got a prompt is refused at close
+## 2. Taken out (2026-11-30)
 
-**Cause.** Claude Code reports its transcript's path at SessionStart and writes the file at the first prompt. PR 4682
-lets the core bind that path while the file is a proven absent leaf of the shape the core derives under its own Claude
-roots. `lib/captureResumeIdentity.ts` then demands the file: "the saved conversation file is unavailable", and the stop
-is refused (`IDENTITY_UNAVAILABLE`); `stopAgentService` and `sessionCheckpoint.save` demand it again behind it. So
-`agent_delete` (Stop Harness and `harness uninstall`), `agent_close` and `agent_purge` all refuse it, and uninstall
-exits 1 although its next step ends the pane.
-
-This finishes PR 4682 (released): it taught the bind an unwritten transcript and left the stop demanding the file.
-
-**Why the core.** Only the core stops an agent, and the files that refuse are in its process. No file is added to it.
-
-**Change, the smallest that holds.** For an engine whose unwritten path the core admits (`unwrittenProjectTranscript`,
-Claude's layout), a conversation whose bound file is that same proven absent leaf has nothing to resume:
-- `captureResumeIdentity` answers the session as it is instead of refusing. The row keeps its id and path, so a file
-  that comes back later (a disk that was away) can still be resumed; while there is none, resume says what it says now.
-- The proof is the one PR 4682 wrote, with every one of its checks, and the file's name for this session
-  (`namedForSession`). Anything else that is missing or unreadable (a root that is away, a link, another owner, another
-  shape, another name) stays held. Absent is only a certain "no such file" under a root that is there: the project
-  folder real, or itself the proven absent leaf of the real root (Claude Code makes it at the first write). EACCES,
-  EPERM, a timeout, a root that is away: held, with a test each.
-- Only a person's own request to close or remove takes it: `agent_close`, `agent_delete`, `agent_purge`. Anything that
-  stops an agent by itself (the cleanup of hidden harnesses) is held as today; the close an `after_task` timer runs is
-  the person's own, deferred, and takes it, with the timer's retries as they are. An absent file never deletes a record on
-  its own: `agent_purge` deletes only what the person reviewed and asked for.
-- `stopAgentService` holds the proof as it holds a transcript's: read again at each fence up to and including the
-  signal to the engine. A file that appears by then (the person sent the first prompt) holds the stop, and the next try
-  saves it as any conversation. Once the engine has ended, nothing about the transcript refuses the stop any more: a
-  file it wrote as it exited stays on disk under the id and path the record keeps, and a refusal there would leave the
-  pane impossible to close.
-- `sessionCheckpoint.save` saves the screen alone, as for a Pi chat with no history. An earlier checkpoint of this
-  conversation keeps its manifest and history as they are. The close answers `withoutConversation` unless one is kept.
-- `agent_purge` of such a pane deletes what there is and no transcript; its review takes the same proof, so a project
-  folder Claude Code has not made yet does not refuse it.
-
-A transcript a person deleted while its pane still runs is the same absent leaf, and closes the same way: there is
-nothing on disk to keep, the row keeps its id and path, and refusing left the pane impossible to close.
-
-A bound conversation with a turn under way and no file yet is closed only as the mode asks: `idle` and `inspect` still
-read the activity as today.
-
-**Tests, red first.** `captureResumeIdentity`, `stopAgentService`, `sessionCheckpoint`, `close` and `purge` specs: the
-absent leaf passes; each refused shape stays refused; a file that appears between the capture and the signal holds the
-stop, and one that appears after it does not; an earlier checkpoint with a source is kept; win32 names. Claude Code's
-own exit is measured once (a throwaway home, the model stub): what it writes on a close with no prompt. An e2e with the fake Claude that writes nothing
-before its first prompt: `agent_close` now, `agent_delete` and `agent_purge` succeed and no process is left. Its golden
-("capture · claude, unknown": an id with no path) stays held. `test:core` at 100%.
+A Claude Code pane that never got a prompt is still refused at close. Its fix stood on PR 4682's item 7, the proof that
+an unwritten transcript is a certain absent leaf; that item is withdrawn by a hotfix of its own, so the fix is out of
+this pull request and is made again on what replaces it. Numbers 1 and 3 keep theirs.
 
 ## 3. Uninstall leaves the harness-device plugin on
 
@@ -188,9 +142,11 @@ published with the CLI; an older install.ps1 treats it as any other failure sent
 
 ## Verification
 
-- Local gates: `test:core` 100%, `test:harnessd` if touched, `test:portability` if touched; the e2e files named above.
+- Local gates: those `scripts/local-checks.py --list` selects at the final head, and `test:core` once, since
+  `lib/computerIdentity.ts` runs in the core's process; the e2e files named above.
 - Windows VM (arm64), a temporary user, the model stub only: install from a branch build, uninstall, reinstall; a
-  Claude Code pane with no prompt, then uninstall exit 0; a plugin turned on, then uninstall, settings clean; a held
+  daemon that cannot come up under `irm | iex`, with and without `2>&1`, on Windows PowerShell 5.1: exit not 0 and the
+  reason; a plugin turned on, then uninstall, settings clean; a held
   file made with a small program that deletes a file another handle has open, for the leftover sentence, install.ps1's
   early refusal and `harness start`'s sentence. The VM goes back clean.
 - PR CI: `windows-e2e` by path.
