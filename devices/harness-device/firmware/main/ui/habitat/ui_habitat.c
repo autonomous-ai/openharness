@@ -4618,7 +4618,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         COPY(needs.row[i].text, text);
     }
     page = ht_needs_page(&needs);
-    if (s.view == NEEDS && !page) needs_back();
+    if (s.view == NEEDS && (!page || page->state != HT_NEED_OPENED)) needs_back();   // none may stand in its place
     else if (s.view == NEEDS && strcmp(page->id, shown)) {
         // Another page is there: the finger on the one before is not for it.
         input_cancel();

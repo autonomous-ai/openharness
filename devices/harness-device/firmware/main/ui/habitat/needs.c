@@ -12,6 +12,17 @@ void ht_needs_forget(ht_needs_t *n)
 {
     memset(n, 0, sizeof *n);
 }
+// The row to show in the place of one that stood before `at`: the first from there, else the nearest before it; -1 for
+// none. After a send any row; else only one that was on this screen's glass or may take it: what is behind the bell or was
+// set aside comes by the bell alone (Diego, 2026-11-30: decisions 2, 3 and 8).
+static int nearest(const ht_needs_t *n, int at, bool sent)
+{
+    for (int i = 0; i < n->count; i++) {
+        int to = at + i < n->count ? at + i : n->count - 1 - i;
+        if (sent || n->row[to].state == HT_NEED_OPENED || n->row[to].state == HT_NEED_AHEAD) return to;
+    }
+    return -1;
+}
 bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total, uint32_t now)
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
@@ -43,14 +54,15 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         // The row after the last one that stood before the page.
         for (int i = 0; i < page; i++)
             if ((at = find(n, old_id[i])) >= n->index) n->index = at + 1;
-        if (n->index >= n->count) n->index = n->count - 1;
-        // With the screen up it is on the glass now: it is not left to open by itself later, and it came under whatever
-        // finger was on the page before.
-        if (old_state[page] == HT_NEED_OPENED) {
-            n->row[n->index].state = HT_NEED_OPENED;
+        int to = old_state[page] == HT_NEED_OPENED ? nearest(n, n->index, !strcmp(n->sending, old_id[page])) : -1;
+        if (to >= 0) {
+            // It is on the glass now: it is not left to open by itself later, and it came under whatever finger was on
+            // the page before.
+            n->index = to;
+            n->row[to].state = HT_NEED_OPENED;
             n->opened_ms = now;
             n->by_itself = true;
-        }
+        } else if (n->index >= n->count) n->index = n->count - 1;
     }
     if (find(n, n->sending) < 0) n->sending[0] = 0;
     if (find(n, n->again) < 0) n->again[0] = 0;

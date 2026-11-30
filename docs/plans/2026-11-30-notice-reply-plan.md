@@ -822,13 +822,15 @@ void ht_needs_forget(ht_needs_t *);
 ```
 
 `replace` keeps a row's state by its id; a new row is `AHEAD` with `take`, else `BEHIND`; an `AHEAD` row that lost `take` is
-`BEHIND`; an opened or set-aside one is never `AHEAD` again; a page whose row went moves to the next, else the one before.
+`BEHIND`; an opened or set-aside one is never `AHEAD` again; a page whose row went moves to the next `OPENED` or `AHEAD`
+row, else to the nearest before, else none is open and the screen closes; one whose Voice or Clarify is on its way moves to
+the next row whatever it is, else to the nearest before.
 
 - [ ] **Step 1: Write `test_needs.c`:** each transition; each of the twelve guards alone; 1,999 and 2,000 ms, across `ms()`'s
   wrap; 699 and 700 ms, and a contact that began before; two `AHEAD`, the oldest first; `take` taken away while ahead; the
-  page's row gone with one before, after, none; `total` over 8; a row twice in a frame; the 80 s, a late result, another
-  request's; ages at 0, 59, 60 s, 59, 60 min, 24 h; both sizes under 448 and 4,096. Under `undefined,bounds` and `address`.
-  **Step 2: Fail. Steps 3 to 6** (`Dial firmware: the needs rows, their order and when they may open`).
+  page's row gone with one before, after, none, and with rows that may not take its place; `total` over 8; a row twice in a
+  frame; the 80 s, a late result, another request's; ages at 0, 59, 60 s, 59, 60 min, 24 h; both sizes under 448 and 4,096.
+  Under `undefined,bounds` and `address`. **Step 2: Fail. Steps 3 to 6** (`Dial firmware: the needs rows, their order and when they may open`).
 
 ### Task 3.2: the wire
 

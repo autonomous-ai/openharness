@@ -38,8 +38,9 @@ typedef struct {
     uint32_t last_touch;
 } ht_needs_guard_t;
 
-// The whole list: a page whose row went moves to the next, else the one before, and that one came by itself. A row that
-// is given `take` again (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was
+// The whole list. The page of a row that went moves to another that is open or ahead, and after its Voice or Clarify to any
+// row: the next, else the nearest before; it came by itself. With none no page is open: the caller closes the screen. A row
+// that is given `take` again (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was
 // seen. True: some row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
 // The row to open by itself now, or NULL.
