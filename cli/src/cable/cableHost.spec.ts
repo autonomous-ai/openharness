@@ -14,6 +14,7 @@ import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
 import type { HostAgent, HostSource, PaneSwitch, SendResult } from './hosts/types.js'
 import type { CableAgent } from './cableSession.js'
+import type { NeedRow } from './needs.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -130,6 +131,50 @@ describe('notification read receipts', () => {
     const all = new DaemonCableHost(wiring())
     all.setUnread([done, broke, asks])
     expect(all.listUnread()).toEqual([done, broke, asks])
+  })
+
+  // Cards and waits are Needs you rows on a dial that says `needs` (Diego, 2026-11-30), and its drawer holds none of them.
+  // The other dials' drawers do not move.
+  describe('a dial that says needs', () => {
+    const asked = (agentId: string) => ({ agentId, machineId: 'mine', question: true, text: 'Connect the VPN' })
+    const turn = (agentId: string) => ({ agentId, machineId: 'mine', question: false, text: 'Built.', readToken: `turn-${agentId}` })
+
+    it('keeps the news that a card or a wait displaces on the other dials', () => {
+      const host = new DaemonCableHost(wiring({ noticeRows: () => [asked('o1'), asked('o2')] }))
+      const news = [turn('o1'), turn('a2'), turn('o2')]
+      host.setUnread(news)
+      expect(host.listUnread({ needs: true })).toEqual(news)
+      const others = [asked('o1'), asked('o2'), turn('a2')]
+      expect(host.listUnread()).toEqual(others)
+      expect(host.listUnread({ needs: false })).toEqual(others)
+    })
+
+    it('eight news and one card: its drawer is the eight, the other dials\' the card and seven', () => {
+      const host = new DaemonCableHost(wiring({ noticeRows: () => [asked('o1')] }))
+      const news = Array.from({ length: 8 }, (_, i) => turn(`a${i}`))
+      host.setUnread(news)
+      expect(host.listUnread({ needs: true }).slice(0, 8)).toEqual(news)
+      expect(host.listUnread().slice(0, 8)).toEqual([asked('o1'), ...news.slice(0, 7)])
+    })
+
+    it('a pane question\'s row stays on both, a finished turn\'s only as the devices keep it', () => {
+      const pane = { ...asked('h1'), text: 'Ship it?' }
+      const host = new DaemonCableHost(wiring({ noticeRows: () => [asked('o1')], newsKept: (agentId) => agentId === 'a3' }))
+      host.setUnread([pane, turn('a2'), turn('a3')])
+      expect(host.listUnread({ needs: true })).toEqual([pane, turn('a3')])
+      expect(host.listUnread()).toEqual([asked('o1'), pane, turn('a3')])
+    })
+
+    it('its rows are the devices\' at each read, and none where the devices give none', () => {
+      const row: NeedRow = { id: '1a2b3c4d', agentId: 'o1', engine: 'claude', text: 'Connect the VPN', at: 5, kind: 'card', act: 'v',
+        where: 'Orca', takes: true }
+      let rows: NeedRow[] = []
+      const host = new DaemonCableHost(wiring({ needRows: () => rows }))
+      expect(host.needRows()).toEqual([])
+      rows = [row]
+      expect(host.needRows()).toEqual([row])
+      expect(new DaemonCableHost(wiring()).needRows()).toEqual([])
+    })
   })
 })
 
@@ -958,6 +1003,25 @@ describe('the dial with no window: this computer\'s agents', () => {
       await host.openAgent(id)
     }
     expect(told).toEqual(['tapped o1', 'focus o1', 'opened h1', 'tapped h1', 'opened h1', 'tapped ghost', 'unlisted ghost'])
+  })
+
+  // A dial that says `needs` names the row tapped: that card alone is the one the person went to, never another of its agent.
+  it('a tap\'s row reaches both tells, and a question screen\'s open tells neither', async () => {
+    const told: unknown[][] = []
+    const host = new DaemonCableHost(wiring({ sessions, opened: vi.fn(), tapped: (...tap) => told.push(['tapped', ...tap]),
+      tappedUnlisted: (...tap) => told.push(['unlisted', ...tap]) }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, { ...observed([observedAgent({ id: 'o1' })]), focus: async () => true }]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    for (const id of ['o1', 'h1', 'ghost']) {
+      await host.openAgent(id, 'question', '1a2b3c4d')
+      await host.openAgent(id, undefined, '1a2b3c4d')
+    }
+    await host.openAgent('ghost')
+    expect(told).toEqual([
+      ['tapped', 'o1', '1a2b3c4d'], ['tapped', 'h1', '1a2b3c4d'], ['tapped', 'ghost', '1a2b3c4d'], ['unlisted', 'ghost', '1a2b3c4d'],
+      ['tapped', 'ghost', undefined], ['unlisted', 'ghost', undefined],
+    ])
   })
 
   it('an agent no list holds is described by its notice', async () => {
@@ -2026,7 +2090,7 @@ describe('the dial that shows one app at a time', () => {
         await vi.waitFor(() => expect(swiped).toHaveBeenCalledWith('opened'))
         expect(focus.mock.calls.map(([a]) => a.id)).toEqual(['a1', 'b1'])
         expect(latests.map((latest) => latest())).toEqual([true, true])
-        expect(tapped.mock.calls).toEqual([['a1']])
+        expect(tapped.mock.calls).toEqual([['a1', undefined]])
         expect(showPane).not.toHaveBeenCalled()
       })
 
@@ -3586,6 +3650,42 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
       expect(host.isOutside('o1')).toBe(false)
       expect(host.isOutside('r1')).toBe(false)
+    })
+
+    // A card's Voice: whether its words would reach the agent it names, whatever the dial holds.
+    describe('takesVoice', () => {
+      const CAPS = { status: true, voice: true, focus: true, answer: true }
+
+      it('true where its source takes words, off the ring with a window on its tab too', () => {
+        const { host } = setup({ voiceRefusal: (agent) => (agent.id === 'o1' ? undefined : 'Not this one.') })
+        expect(host.takesVoice('o1')).toBe(true)
+        onTab(host, ['r1'])
+        expect(host.capsOf('o1')).toBeUndefined()
+        expect(host.takesVoice('o1')).toBe(true)
+      })
+
+      it.each<[string, Partial<HostSource>]>([
+        ['ended', { list: () => [{ ...scratch, ended: true }], capabilities: (agent) => ({ ...CAPS, voice: !agent.ended }) }],
+        ['with no v', { capabilities: () => ({ ...CAPS, voice: false }) }],
+        ['refused by its source', { voiceRefusal: () => 'Restart this Claude Code session for voice.' }],
+      ])('false for an agent %s, off the ring too', (_why, source) => {
+        const { host } = setup(source)
+        expect(host.takesVoice('o1')).toBe(false)
+        onTab(host, ['r1'])
+        expect(host.takesVoice('o1')).toBe(false)
+      })
+
+      // A Harness pane takes words by the core's door, which does not say whether they reached it.
+      it('false for a Harness agent, an unknown id and a session that moved into a Harness pane', () => {
+        const { host, w } = setup()
+        host.harness.update([{ id: 'r1', name: 'api', engine: 'claude', machineId: 'mine' }], 'mine', new Map())
+        expect(host.capsOf('r1')).toBe('sva')
+        expect([host.takesVoice('r1'), host.takesVoice('nobody')]).toEqual([false, false])
+        const advertised = w.sessions
+        w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+        expect(host.takesVoice('o1')).toBe(false)
+        expect(new DaemonCableHost(wiring()).takesVoice('o1')).toBe(false)
+      })
     })
 
     // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): an answer for an agent outside
