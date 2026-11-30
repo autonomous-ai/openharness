@@ -1069,11 +1069,7 @@ describe('the engines\' commands that still run', () => {
     }
     const t = fake({
       ...over, removeDialPlugin: (keepData, starting) => removeDialPlugin({ ...step, starting }, { keepData }),
-      // Of such a record running() throws as look() does.
-      runningCommands: async () => {
-        await runs.look()
-        return runs.running()
-      },
+      runningCommands: runs.running,
     })
     expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
     const line = expect.stringMatching(/^ {2}· Harness could not tell which commands of Claude Code and Codex still run \(engine-runs\.json could not be read \([A-Z]+\), so it was not changed\): let any of them end before you install Harness again$/)

@@ -217,7 +217,8 @@ async function reused({ pid, since }: { pid: number; since: number }, now: numbe
   return started !== null && started > since + START_SLACK_MS && started <= now
 }
 
-function failureCode(error: unknown): string {
+/** Why the record could not be read or written, as an error's code. */
+export function failureCode(error: unknown): string {
   if (error instanceof FileLockBusy) return 'EBUSY'
   if (error instanceof StateFileUnreadable) return error.failure
   return (error as NodeJS.ErrnoException).code ?? errorKind(error)

@@ -104,7 +104,7 @@ describe('a command of Codex that was left running', () => {
     const [{ id }] = json(join(d.dataDir, 'engine-runs.json'))
     left = {
       pid,
-      output: outputFolder(id),
+      output: outputFolder(d.dataDir, id),
       calls: () => lines(at('calls')),
       pluginCalls: () => lines(at('calls')).filter((call) => call.startsWith('plugin ')),
       untouched: () => IsolatedDaemon.alive(pid) && read(at('ended')) === null && read(at('signals')) === null,

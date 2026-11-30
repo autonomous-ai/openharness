@@ -50,11 +50,9 @@ import { type OrcaPluginDeps, type OrcaPluginRun, orcaRemove, orcaSetUp, orcaSta
 import { vscodeDisable, vscodeEnable, vscodeStatus, type VscodeChange, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { heldAs, notOver, TURN_WAIT_MS } from '../lib/engineCommand.js'
 import { listed as asListed, notRecorded } from '../lib/engineLines.js'
-import { engineRuns, type RunningCommand } from '../lib/engineRuns.js'
+import { engineRuns, failureCode, type RunningCommand } from '../lib/engineRuns.js'
 import { askDataFolderServer } from '../lib/localSocket.js'
 import { localSocketRoute, socketIsPrivate } from '../lib/localTransport.js'
-import { errorKind } from '../lib/log.js'
-import { StateFileUnreadable } from '../lib/secureState.js'
 import { daemonPipe } from '../lib/windows/daemonPipe.js'
 import type { PipeTarget } from '../lib/windows/pipeClient.js'
 import { daemonPost, runAsked } from './asked.js'
@@ -381,8 +379,7 @@ async function runningOf(engine: DialEngine, deps: DeviceDeps): Promise<RunningC
   try {
     return await engineRuns(deps.dataDir).running(engine)
   } catch (error) {
-    const code = error instanceof StateFileUnreadable ? error.failure : (error as NodeJS.ErrnoException).code
-    deps.err(notRecorded(engine, code ?? errorKind(error)))
+    deps.err(notRecorded(engine, failureCode(error)))
     return null
   }
 }

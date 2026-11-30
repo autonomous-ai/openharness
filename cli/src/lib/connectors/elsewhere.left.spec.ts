@@ -3,7 +3,7 @@
  * process ends it. The engine is a fake (testing/fakeEngineProgram.ts): the real ones are never run.
  */
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +15,7 @@ import { elsewhere } from './elsewhere.js'
 
 const MODULE = JSON.stringify(new URL('./elsewhere.ts', import.meta.url).href)
 const LOADER = new URL('../../../node_modules/tsx/dist/loader.mjs', import.meta.url).href
+const OUTPUTS = join(env.ADAPTER_DATA_DIR, 'engine-output')
 const MAX_BYTES = 4 * 1024 * 1024
 
 describe.skipIf(process.platform === 'win32')('an engine\'s connector read', { timeout: 60_000 }, () => {
@@ -32,14 +33,12 @@ describe.skipIf(process.platform === 'win32')('an engine\'s connector read', { t
 
   beforeEach(() => {
     dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'connector-read-')))
-    for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, dir)
     fake = fakeEngineProgram(join(dir, 'fake'))
     warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
   afterEach(async () => {
     await fake.cleanup()
     warn.mockRestore()
-    vi.unstubAllEnvs()
     rmSync(join(env.ADAPTER_DATA_DIR, 'engine-runs.json'), { force: true })
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
@@ -56,6 +55,7 @@ describe.skipIf(process.platform === 'win32')('an engine\'s connector read', { t
       starter.kill('SIGKILL')
       await gone
       expect(alive(pid)).toBe(true)
+      expect(readdirSync(OUTPUTS)).toHaveLength(1)
     } finally {
       starter.kill('SIGKILL')
     }
@@ -65,7 +65,7 @@ describe.skipIf(process.platform === 'win32')('an engine\'s connector read', { t
     const page = await read(program('answers', 'echo "claude.ai Gmail: https://gmail.mcp.example/mcp - ✔ Connected"'))
     expect(page.connections.gmail).toEqual({ claude: 'connected' })
     expect(fake.signals()).toBeNull()
-    expect(readdirSync(dir).filter((name) => name.startsWith('harness-engine-'))).toEqual([])
+    expect(existsSync(OUTPUTS)).toBe(false)
   })
 
   it('past 4 MiB is no answer, gets no signal, and ends by itself', async () => {

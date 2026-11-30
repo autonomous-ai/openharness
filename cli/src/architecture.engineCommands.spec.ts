@@ -29,7 +29,7 @@ const CALLERS = [
 const RUNNERS = Object.entries({
   'engineCommand.ts': ['../config/env.js', './engineLines.js', './engineProcess.js', './engineRuns.js', './log.js', './windows/program.js'],
   'engineProcess.ts': ['./binaryOnPath.js', './tied.js', './windows/program.js'],
-  'engineRuns.ts': ['./engineLines.js', './fileLock.js', './log.js', './processLiveness.js', './processProof.js', './processTable.js', './secureState.js'],
+  'engineRuns.ts': ['./bootId.js', './engineLines.js', './fileLock.js', './log.js', './processLiveness.js', './processProof.js', './processTable.js', './secureState.js'],
 }).map(([file, own]) => ({ file: join('lib', file), own }))
 
 /** Each place in [code] that [finds] names, one line a finding. */
