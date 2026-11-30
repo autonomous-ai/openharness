@@ -25,7 +25,7 @@ import { removeLoginEntry } from './loginEntry.js'
 import { UNINSTALL_MARKER } from './marker.js'
 import { endPtyHosts, ptyHostsDeps } from './ptyHosts.js'
 import { filesWithHarnessPathLines, removeHarnessPathLines } from './rcFiles.js'
-import { checkRemovable, finalRemovalDeps, listEntries, removeNow, scheduleFinalRemoval } from './removal.js'
+import { checkRemovable, finalRemovalDeps, listEntries, removeInline, removeNow, scheduleFinalRemoval } from './removal.js'
 import { removeUserPathEntry } from './windowsPath.js'
 
 const SERVICE_NAMES: Record<string, string> = { launchd: 'launchd', systemd: 'systemd', taskscheduler: 'Task Scheduler' }
@@ -144,6 +144,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
     checkRemovable: (plan) => { checkRemovable(plan, process.platform === 'win32' ? { tempDir: finalRemovalDeps().tempDir } : {}) },
     removeNow: (plan) => removeNow(plan),
     scheduleFinalRemoval: (plan) => scheduleFinalRemoval(plan, finalRemovalDeps()),
+    removeInline: (plan) => removeInline(plan),
     // Not `warnIfGridSignInRemains`: its `harness grid logout` is a command this one has just removed.
     afterword: () => {
       if (gridCredentialsExist()) out(`· left your Grid sign-in in ${options.tildify(gridCredentialsPath())}: it is Grid's, not Harness's. Delete it if you no longer use Grid.`)

@@ -7,9 +7,10 @@
  *     otherwise start it again in the middle;
  *  3. the daemon, then whatever the terminal host still runs (before anything under runtime/pty goes);
  *  4. the hooks, once no daemon is left to write them back on its next start;
- *  5. the launchers, Linux's login entry and the PATH entry, then the files. On Windows a program cannot delete the
- *     node.exe it runs from, nor bin\harness.exe while it waits for that node.exe, so the files go in a cmd.exe that
- *     waits for this process to exit (removal.ts).
+ *  5. the launchers, Linux's login entry and the PATH entry, then the files. On Windows they go in two parts. A program
+ *     cannot delete the node.exe it runs from, nor bin\harness.exe while it waits for that node.exe, so a cmd.exe that
+ *     waits for this process to exit takes those and whatever is left (removal.ts). It has no one to report to: so once
+ *     it is started, this process removes the rest itself, and the summary names what Windows still lists.
  * A service that would not go, or a daemon that would not stop, ends it before anything is deleted: what was left
  * would start a program that is no longer there. Everything after that is reported, and the rest is still done.
  *
@@ -32,7 +33,7 @@ import type { SpawnLockOwner, SpawnLockPurpose } from '../daemonSpawnLock.js'
 import type { AgentsStopped } from './agents.js'
 import type { PtyHostEnd } from './ptyHosts.js'
 import { RC_MARKER, type RcOutcome } from './rcFiles.js'
-import { DESKTOP_STATE, removalPlan, RemovalRefused, type FinalRemoval, type RemovalPlan, type RootEntry } from './removal.js'
+import { DESKTOP_STATE, removalPlan, RemovalRefused, type FinalRemoval, type RemovalPlan, type RootEntry, type StillThere } from './removal.js'
 import type { PathRemoval } from './windowsPath.js'
 
 export const UNINSTALL_USAGE = [
@@ -175,6 +176,8 @@ export interface UninstallDeps {
   removeNow(plan: RemovalPlan): string[]
   /** Throws RemovalRefused, writing and starting nothing, on a plan it will not carry out. */
   scheduleFinalRemoval(plan: RemovalPlan): FinalRemoval
+  /** Windows, once the last step is scheduled: removal.ts removeInline. */
+  removeInline(plan: RemovalPlan): StillThere[]
   /** What stays that is not Harness's to remove (grid's own sign-in). */
   afterword(): void
   out(line: string): void
@@ -289,6 +292,17 @@ function reportPath(deps: UninstallDeps, path: PathStep, problems: string[]): vo
   }
 }
 
+/** What Windows still lists, as one problem for each kind: a delete it accepted, which only a restart ends, and a refused one. */
+function stillThere(deps: UninstallDeps, left: readonly StillThere[]): string[] {
+  const named = (paths: string[]) => paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` and ${paths.length - 3} more` : '')
+  const deleting = left.filter(({ code }) => code === null).map(({ path }) => deps.tildify(path))
+  const refused = left.filter(({ code }) => code !== null).map(({ path, code }) => `${deps.tildify(path)} (${code})`)
+  return [
+    ...(deleting.length ? [`Windows is still deleting ${named(deleting)}: restart this computer before you install Harness again`] : []),
+    ...(refused.length ? [`could not remove ${named(refused)}: the last step tries again once this command has exited. If it is still there afterwards, restart this computer`] : []),
+  ]
+}
+
 /**
  * The files of [dir], one of the roots. Returns false when they were not removed nor set to be: the uninstall is then
  * only partly done. [handover.done] is set once a Windows last step has them, and the uninstall marker with them.
@@ -309,7 +323,14 @@ function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, proble
       // What Windows said, in brackets, for a bug report; the sentence around it is the person's.
       if (!final.ok) { problems.push(`${final.reason} (${final.detail}) ${final.manual}`); return false }
       handover.done = true
-      deps.out(`✓ ${what} goes once this command has exited (anything left is listed in ${final.log})`)
+      let left: StillThere[]
+      try { left = deps.removeInline(plan) } catch (error) {
+        // The last step is already started: what it removes is not known here, so neither "deleted" nor "not deleted".
+        problems.push(`Harness could not check what it left in ${root} (${clause(message(error))}): once this command has exited, look in ${root} and in ${final.log}`)
+        return true
+      }
+      deps.out(`${left.length ? '· the rest of' : '✓'} ${what} goes once this command has exited (anything left is listed in ${final.log})`)
+      problems.push(...stillThere(deps, left))
     } else {
       const left = deps.removeNow(plan)
       for (const stayed of left) if (stayed !== plan.root) problems.push(`could not remove ${deps.tildify(stayed)}: delete it yourself`)
