@@ -635,18 +635,20 @@ it('lists only files named by a harness identity, and never looks outside its fo
 // CLI 0.7.3 and 0.7.4 could archive a Claude session whose transcript never came.
 it.each(['missing', 'a link', 'a dangling link'] as const)(
   'keeps and lists a stopped Claude record whose transcript is %s, and offers it no resume evidence', async place => {
-    const transcriptPath = join(directory, 'projects', '-work', 'cccccccc-3333-4333-8333-cccccccccccc.jsonl')
+    const sessionId = 'cccccccc-3333-4333-8333-cccccccccccc'
+    const transcriptPath = join(directory, 'projects', '-work', `${sessionId}.jsonl`)
     mkdirSync(join(directory, 'projects', '-work'), { recursive: true })
     writeFileSync(join(directory, 'engine-homes.json'), '{}', { mode: 0o600 })
-    if (place === 'a link') writeFileSync(join(directory, 'outside.jsonl'), '{}\n')
+    // A whole opening of this very session: its place alone refuses it.
+    if (place === 'a link') writeFileSync(join(directory, 'outside.jsonl'), JSON.stringify({ type: 'user', sessionId, cwd: '/tmp/work', isSidechain: false }) + '\n')
     if (place !== 'missing') symlinkSync(join(directory, 'outside.jsonl'), transcriptPath)
     vi.stubEnv('CLAUDE_PROJECTS_DIR', join(directory, 'projects'))
     const { saved, store } = await fixture()
     const { controlTranscriptEvidence } = await import('../engines/transcriptBindings.js')
-    const kept = { agentId: saved.agentId, engine: 'claude', sessionId: 'cccccccc-3333-4333-8333-cccccccccccc', transcriptPath, cwd: saved.cwd }
+    const kept = { agentId: saved.agentId, engine: 'claude', sessionId, transcriptPath, cwd: saved.cwd, codexHome: null }
     store.save({ ...saved, ...kept, engine: 'claude' })
     // What a resume asks before it starts anything (resumeAgentService.ts).
-    expect(() => controlTranscriptEvidence('claude', kept.sessionId, transcriptPath, undefined, saved.cwd)).toThrow('unavailable')
+    expect(() => controlTranscriptEvidence('claude', sessionId, transcriptPath, undefined, saved.cwd)).toThrow('the saved conversation file is unavailable')
     expect(store.get(saved.agentId)).toMatchObject(kept)
     expect(store.list()).toMatchObject([kept])
     expect(store.available([])).toMatchObject([kept])

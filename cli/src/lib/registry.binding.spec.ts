@@ -264,7 +264,9 @@ it.each(Object.keys(claudePlaces) as Array<keyof typeof claudePlaces>)(
     registry.load()
     expect(registry.byAgent('fixture-claude')).toMatchObject(kept)
     const hook = { engine: 'claude' as const, sessionId: claudeId, transcriptPath: claudeFile(), tmuxPane: '%3', cwd: root, processIdentity }
-    await expect((async () => { if (!await registry.register(hook)) throw new Error('refused') })()).rejects.toThrow()
+    const early = (async () => await registry.register(hook))()
+    if (place === 'a link' || place === 'under a link') expect(await early).toBeNull()
+    else await expect(early).rejects.toThrow('the announced transcript is not yet available')
     expect(registry.byAgent('fixture-claude')).toMatchObject(kept)
     if (place.includes('link')) unlinkSync(place === 'under a link' ? dirname(claudeFile()) : claudeFile())
     mkdirSync(dirname(claudeFile()), { recursive: true }); writeFileSync(claudeFile(), claudeOpening())
