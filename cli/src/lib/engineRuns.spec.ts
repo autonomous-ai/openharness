@@ -114,6 +114,12 @@ function noRoom(from = 1): void {
     if (call === 'open' && isSave(path) && ++writes >= from) throw refused('ENOSPC')
   }
 }
+/** Each file that is opened, or cut, from now on. */
+function opens(): string[] {
+  const paths: string[] = []
+  disk.before = (_, path) => { paths.push(path) }
+  return paths
+}
 /** [act], done once just before the lock is next made. */
 function beforeTheLock(act: () => void): void {
   disk.before = (call, path) => {
@@ -140,7 +146,22 @@ const asWindows = <T>(act: () => Promise<T> | T): Promise<T> => asPlatform('win3
 const startAt = (ms: number): string => `w:${BigInt(clock + ms + 11_644_473_600_000) * 10_000n}`
 /** A row of that table, of a process that started then. */
 const row = (ms: number, pid = process.pid): ProcessRow => ({ pid, parentPid: 1, executable: 'node', startMarker: startAt(ms), args: '' })
-const quiet = (): void => { vi.spyOn(console, 'warn').mockImplementation(() => {}) }
+const EXACT = expect.stringMatching(/^w:\d+$/) as unknown
+/** That table's rows of the process [startedAsWindows] starts and of this one. */
+const exactStarts = (): ProcessRow[] => [row(7, process.ppid), row(-MINUTE)]
+/** A command started as Windows, its exact start not known before [say] says the table: each other read of it is refused. */
+async function startedAsWindows(): Promise<{ id: string; say(rows: ProcessRow[] | null): void }> {
+  let say!: (rows: ProcessRow[] | null) => void
+  setProcessTableSource(() => new Promise((done) => { say = done }))
+  const made = await asWindows(() => realTable().start(ask(), () => ({ pid: process.ppid })))
+  setProcessTableSource(async () => null)
+  return { id: (made as Begun).id, say }
+}
+/** A record that cannot be read is said, and read again after a wait that blocks: neither is the test's. */
+const quiet = (): void => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out')
+}
 
 beforeEach(() => {
   dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-runs-')))
@@ -156,6 +177,9 @@ beforeEach(() => {
   live = new Set([process.pid])
   nextPid = 1000
   lines = []
+  // On Windows each start reads the process table, and saves what it says once it is there: the system's own would change
+  // the record as a case looks at it.
+  setProcessTableSource(async () => null)
 })
 afterEach(async () => {
   disk.before = null
@@ -616,14 +640,46 @@ describe('what ended', () => {
   })
 
   it('as Windows, the exact starts are saved after the pid, and nothing waits for them (real)', async () => {
-    let say!: (rows: ProcessRow[] | null) => void
-    setProcessTableSource(() => new Promise((done) => { say = done }))
-    const made = await asWindows(() => realTable().start(ask(), () => ({ pid: process.ppid })))
+    const { id, say } = await startedAsWindows()
     const [first] = record()
-    expect(first).toMatchObject({ id: (made as Begun).id, pid: process.ppid, start: '' })
-    say([row(7, process.ppid), row(-MINUTE)])
-    await soon(() => expect(record()).toEqual([{ ...first, start: startAt(7), byStart: expect.stringMatching(/^w:\d+$/) }]))
-    expect(existsSync(lock)).toBe(false)
+    expect(first).toMatchObject({ id, pid: process.ppid, start: '' })
+    say(exactStarts())
+    await soon(() => {
+      expect(record()).toEqual([{ ...first, start: startAt(7), byStart: EXACT }])
+      expect(existsSync(lock)).toBe(false)
+    })
+    // This process's own is known from then on.
+    await asWindows(() => realTable().start(ask({ engine: 'claude' }), () => ({ pid: process.ppid })))
+    expect(record()[1]).toMatchObject({ engine: 'claude', start: '', byStart: EXACT })
+  })
+
+  it('as Windows, the exact starts that cannot be saved leave the pid that could not be either, and are saved with it (real)', async () => {
+    noRoom(2)
+    const { id, say } = await startedAsWindows()
+    let refusals = 0
+    const save = disk.before!
+    disk.before = (call, path) => { try { save(call, path) } catch (error) { refusals++; throw error } }
+    say(exactStarts())
+    await soon(() => expect([refusals, existsSync(lock)]).toEqual([1, false]))
+    expect(record()).toMatchObject([{ id, pid: null, start: '' }])
+    disk.before = null
+    await realTable().look()
+    expect(record()).toMatchObject([{ id, pid: process.ppid, start: startAt(7), byStart: EXACT }])
+  })
+
+  it('as Windows, the exact starts that come as the record is written are not taken for what that wrote (real)', async () => {
+    const { id, say } = await startedAsWindows()
+    write([...record(), entry({ engine: 'claude', pid: GONE })])
+    disk.before = (call, path) => {
+      if (call !== 'open' || !isSave(path)) return
+      disk.before = null
+      say(exactStarts())
+    }
+    await realTable().look()
+    await soon(() => {
+      expect(record()).toMatchObject([{ id, start: startAt(7) }])
+      expect(existsSync(lock)).toBe(false)
+    })
   })
 
   it.each<[string, (id: string) => unknown]>([
@@ -631,15 +687,52 @@ describe('what ended', () => {
     ['the record went', () => rmSync(file)],
     ['the data folder went', () => rmSync(dataDir, { recursive: true })],
   ])('as Windows, once %s the exact starts make nothing (real)', async (_, act) => {
-    let say!: (rows: ProcessRow[] | null) => void
-    setProcessTableSource(() => new Promise((done) => { say = done }))
-    const made = await asWindows(() => realTable().start(ask(), () => ({ pid: process.ppid })))
-    await act((made as Begun).id)
-    const opened: string[] = []
-    disk.before = (call, path) => { opened.push(`${call} ${path}`) }
-    say([row(7, process.ppid), row(-MINUTE)])
+    const { id, say } = await startedAsWindows()
+    await act(id)
+    const opened = opens()
+    say(exactStarts())
     await new Promise((done) => { setImmediate(done) })
     expect(opened).toEqual([])
+  })
+
+  it('as Windows, the record gone just before the exact starts are saved is not made again (real)', async () => {
+    const { say } = await startedAsWindows()
+    beforeTheLock(() => rmSync(file))
+    say(exactStarts())
+    await soon(() => expect(readdirSync(dataDir)).toEqual([]))
+  })
+
+  it('as Windows, with no process table nothing is saved after the pid (real)', async () => {
+    const { say } = await startedAsWindows()
+    const opened = opens()
+    say(null)
+    await new Promise((done) => { setImmediate(done) })
+    expect(opened).toEqual([])
+  })
+
+  it.skipIf(onWindows)('off Windows, the lock of a live pid holds whatever the process table would say, which is not read (real)', async () => {
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, since: clock - MINUTE }))
+    const table = vi.fn(async () => [row(2_001 - MINUTE)])
+    setProcessTableSource(table)
+    let waited = 0
+    const time = vi.spyOn(performance, 'now').mockImplementation(() => (waited += 500))
+    expect(await realTable().start(ask(), () => ({ pid: process.pid }))).toEqual({ unrecorded: 'EBUSY' })
+    time.mockRestore()
+    expect(table).not.toHaveBeenCalled()
+  })
+
+  it('one looked at before its pid was written, its starter gone right after that, runs', async () => {
+    const mine = entry({ pid: null, by: 4243 })
+    write([mine])
+    const written = (): void => beforeTheLock(() => { write([{ ...mine, pid: 4242 }]); live.add(4242) })
+    written()
+    await harness().look()
+    expect(record()).toEqual([{ ...mine, pid: 4242 }])
+    write([mine])
+    written()
+    const start = vi.fn(() => command())
+    expect(await harness().start(ask(), start)).toMatchObject({ busy: { pid: 4242, left: true } })
+    expect(start).not.toHaveBeenCalled()
   })
 
   it('an entry with no pid counts while its starter lives, and leaves once it is gone, with no line', async () => {
@@ -713,8 +806,7 @@ describe('its end, said by its starter', () => {
   it('after the record alone is gone makes no file, not for a moment', async () => {
     const { id } = await started()
     rmSync(file)
-    const opened: string[] = []
-    disk.before = (call, path) => { if (call === 'open') opened.push(path) }
+    const opened = opens()
     expect(await harness().ended(id)).toEqual({ emptied: true })
     expect(await harness().look()).toBe(0)
     expect(opened).toEqual([])
@@ -744,8 +836,7 @@ describe('its end, said by its starter', () => {
     const { id, run } = await started()
     live.delete(run.pid)
     await harness().look()
-    const opened: string[] = []
-    disk.before = (call, path) => { if (call === 'open') opened.push(path) }
+    const opened = opens()
     expect(await harness().ended(id)).toEqual({ emptied: false })
     expect(opened).toEqual([])
   })
@@ -835,6 +926,25 @@ describe('another boot of the computer', () => {
     await started({}, 123)
     const { boot: wroteId, uptime } = record()[0]!
     expect({ ...(wroteId !== undefined && { boot: wroteId }), ...(uptime !== undefined && { uptime }) }).toEqual(saved)
+  })
+
+  it('with no id but the time it began, which a clock that is set moves, it is told by how long it has run; it is asked once', async () => {
+    const currentBootId = vi.fn(() => 'time:1764460800')
+    vi.doMock('./bootId.js', () => ({ currentBootId }))
+    vi.resetModules()
+    try {
+      const { engineRuns: own } = await import('./engineRuns.js')
+      const { boot: _, ...others } = deps
+      const runs = own(dataDir, undefined, others)
+      await runs.start(ask(), () => command())
+      expect(record()).toMatchObject([{ uptime: 5_000 }])
+      expect(record()[0]).not.toHaveProperty('boot')
+      await runs.running()
+      expect(currentBootId).toHaveBeenCalledOnce()
+    } finally {
+      vi.doUnmock('./bootId.js')
+      vi.resetModules()
+    }
   })
 
   it('this one is told by the system\'s own id, never by the time (real)', async () => {
@@ -957,9 +1067,9 @@ describe('a start', () => {
       disk.before = null
       await step()
       expect(record()[0]).toMatchObject({ id: made.id, pid: 123, start: expect.any(String), began: made.began, until: made.began + MINUTE })
-      const text = readFileSync(file, 'utf8')
+      const opened = opens()
       await harness().look()
-      expect(readFileSync(file, 'utf8')).toBe(text)
+      expect(opened).toEqual([])
     })
 
     it('is tried again while the disk is full, and keeps what another process said of it', async () => {
@@ -1105,13 +1215,16 @@ describe('what a left command wrote', () => {
       const { id } = await started({}, 123)
       const over = output(id, 'out', 16 * MIB + 1)
       clock += MINUTE
-      if (starter === 'one that is gone') starterGone()
+      // Another process than this one.
+      if (starter === 'one that is gone') write(record().map((row) => ({ ...row, by: GONE })))
       full(needs, code)
       expect(await harness().look()).toBe(1)
       expect(size(over)).toBe(0)
       expect(record()).toMatchObject([{ id, emptied: true }])
       expect(lines).toEqual([EMPTIED])
+      const opened = opens()
       await harness().look()
+      expect(opened).toEqual([])
       expect(lines).toEqual([EMPTIED])
       expect(await harness().ended(id)).toEqual({ emptied: true })
     })
@@ -1121,9 +1234,12 @@ describe('what a left command wrote', () => {
       write([theirs])
       for (const pid of [4242, 4243]) live.add(pid)
       const over = output(String(theirs.id), 'out', 16 * MIB + 1)
-      full('the record')
+      let saves = 0
+      disk.before = (call, path) => { if (call === 'open' && isSave(path)) { saves++; throw refused('ENOSPC') } }
       await expect(harness().look()).rejects.toMatchObject({ code: 'ENOSPC' })
       expect(size(over)).toBe(16 * MIB + 1)
+      // With nothing emptied there is no more room than before.
+      expect(saves).toBe(1)
     })
 
     it('is kept when it could not be saved for another cause', async () => {
@@ -1152,6 +1268,43 @@ describe('what a left command wrote', () => {
       expect(await harness().ended(second.id)).toEqual({ emptied: true })
       expect(record()).toEqual([])
     })
+
+    it('that has no room even then is saved at the next look, with nothing else to do', async () => {
+      const { id } = await started({}, 123)
+      output(id, 'out', 16 * MIB + 1)
+      clock += MINUTE
+      noRoom()
+      await expect(harness().look()).rejects.toMatchObject({ code: 'ENOSPC' })
+      disk.before = null
+      expect(await harness().look()).toBe(1)
+      expect(record()).toMatchObject([{ id, emptied: true }])
+      expect(lines).toEqual([EMPTIED])
+    })
+  })
+
+  it('in time by another process\'s command that was just written is kept: nobody has judged that starter', async () => {
+    const [gone, theirs] = [entry({ engine: 'claude', pid: GONE }), entry()]
+    write([gone])
+    const over = output(String(theirs.id), 'out', 16 * MIB + 1)
+    beforeTheLock(() => { write([gone, theirs]); live.add(4242) })
+    await harness().look()
+    expect(size(over)).toBe(16 * MIB + 1)
+    expect(record()).toEqual([theirs])
+  })
+
+  it.skipIf(onWindows)('a link put in its place as it is emptied is not followed', async () => {
+    const { id } = await started({}, 123)
+    const [over, target] = [output(id, 'out', 16 * MIB + 1), at('target')]
+    writeFileSync(target, 'kept')
+    clock += MINUTE
+    disk.before = (call, path) => {
+      if (call !== 'open' || path !== over) return
+      disk.before = null
+      rmSync(over)
+      symlinkSync(target, over)
+    }
+    await harness().look()
+    expect(readFileSync(target, 'utf8')).toBe('kept')
   })
 
   it('by a command whose pid nobody wrote is said without one, and so is its end', async () => {
@@ -1236,22 +1389,30 @@ describe('what runs', () => {
     expect(readdirSync(dataDir)).toEqual(['engine-runs.json'])
   })
 
-  // A read that fails is tried again, which blocks the whole process meanwhile.
-  it('each look at a record that still cannot be read is refused, and the first one alone blocks this process', async () => {
+  // A read that fails is tried again, which blocks the whole process meanwhile. A process makes a record a call: the devices'
+  // own, one a scan.
+  it('a record that cannot be read blocks this process at the first call on it alone, until it can be', async () => {
     quiet()
     const blocked = vi.spyOn(Atomics, 'wait')
-    const runs = harness()
-    mkdirSync(file)
-    await expect(runs.look()).rejects.toMatchObject({ failure: 'EISDIR' })
+    const unreadable = (): void => { rmSync(file, { force: true }); mkdirSync(file) }
+    unreadable()
+    await expect(harness().look()).rejects.toMatchObject({ failure: 'EISDIR' })
     expect(blocked).toHaveBeenCalled()
     blocked.mockClear()
-    await expect(runs.look()).rejects.toMatchObject({ code: 'EISDIR' })
+    await expect(harness().look()).rejects.toMatchObject({ code: 'EISDIR' })
+    expect(await harness().hold('codex', 0)).toEqual({ unrecorded: 'EISDIR' })
+    expect(await harness().start(ask(), () => command())).toEqual({ unrecorded: 'EISDIR' })
+    expect(await harness().ended(randomUUID())).toEqual({ emptied: true, owed: true })
     expect(blocked).not.toHaveBeenCalled()
     rmSync(file, { recursive: true })
-    expect(await runs.look()).toBe(0)
+    expect(await harness().look()).toBe(0)
     write([entry({ until: clock })])
     live.add(4242)
-    expect(await runs.look()).toBe(1)
+    expect(await harness().look()).toBe(1)
+    expect(blocked).not.toHaveBeenCalled()
+    unreadable()
+    await expect(harness().look()).rejects.toMatchObject({ failure: 'EISDIR' })
+    expect(blocked).toHaveBeenCalled()
   })
 })
 

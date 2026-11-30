@@ -25,6 +25,13 @@ vi.mock('node:fs', async (original) => {
   }
 })
 
+/** Each pause of this process's, which then lasts no time; null: they last. */
+const pauses = vi.hoisted(() => ({ none: null as number[] | null }))
+vi.mock('node:timers/promises', async (original) => {
+  const actual = await original<typeof import('node:timers/promises')>()
+  return { ...actual, setTimeout: (ms: number) => { pauses.none?.push(ms); return actual.setTimeout(pauses.none ? 0 : ms) } }
+})
+
 const SOURCE = new URL('./fileLock.ts', import.meta.url).href
 const LOADER = new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url).href
 /** A pid no system gives. */
@@ -64,6 +71,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   disk.before = null
+  pauses.none = null
   vi.restoreAllMocks()
   for (const { child, ended } of children.splice(0)) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
@@ -390,6 +398,12 @@ describe('a live pid, with a say on whether it is another process by now', () =>
 })
 
 describe('the release', () => {
+  let paused: number[] = []
+  beforeEach(() => {
+    pauses.none = paused = []
+    vi.spyOn(Atomics, 'wait').mockImplementation((...[, , , ms]) => { paused.push(Number(ms)); return 'timed-out' })
+  })
+
   it('a body that throws releases the lock', async () => {
     const failed = new Error('the body failed')
     await expect(withFileLock(lock, async () => { throw failed }, { waitMs: 0 })).rejects.toBe(failed)
@@ -421,9 +435,11 @@ describe('the release', () => {
     refuse(2)
     expect(withFileLockSync(lock, () => 'ran', { waitMs: 0, stepMs: 1 })).toBe('ran')
     expect(left()).toEqual([])
+    expect(paused.splice(0)).toEqual(Array(4).fill(50))
     refuse(Infinity)
     expect(await withFileLock(lock, () => 'ran', { waitMs: 0, stepMs: 1 })).toBe('ran')
     expect(left()).toEqual(['a.lock'])
+    expect(paused).toEqual(Array(9).fill(50))
   })
 
   /** [path] is refused to whoever would remove it, for as many times as a release tries; [after] follows. */

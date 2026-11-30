@@ -3,7 +3,7 @@
  * process there is none of, in a throwaway folder; it is started by this spec's own stand-in, in a session of its own.
  * The record of what runs (engineRuns.ts) is the real one. The real start has specs of its own, on real processes.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import {
   closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync,
   truncateSync, writeFileSync,
@@ -11,12 +11,13 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { recordRunning } from '../testing/engineRunRecord.js'
 import { fakeEngineProgram, type FakeEngineProgram } from '../testing/fakeEngineProgram.js'
 import { alive } from '../testing/spawnedRuns.js'
 import { engineRunner, heldAs, notOver, watchLeftCommands, type EngineRun, type EngineRunnerOptions, type StartEngine } from './engineCommand.js'
 import { engineRuns, outputFolder, type EngineRuns, type RunningCommand } from './engineRuns.js'
+import { setProcessTableSource } from './processTable.js'
 import { WindowsProgramRefused } from './windows/program.js'
 
 const disk = vi.hoisted(() => ({
@@ -143,8 +144,11 @@ beforeEach(() => {
   given = []
   toEnd = []
   bin = at('not-there')
+  // On Windows each start reads the process table, under a timer: the system's own would be counted with a case's timers.
+  setProcessTableSource(async () => null)
 })
 afterEach(async () => {
+  setProcessTableSource(null)
   disk.before = null
   disk.opened = null
   disk.got = null
@@ -219,15 +223,15 @@ describe.skipIf(onWindows)('a command', () => {
   // This process is held up, as under a heavy load: by the time it looks, the command has ended and its time is up.
   it('that ended in time is answered, though its end is heard after its time', async () => {
     const answer = runner()(['plugin', 'add', 'wait'], 1_500)
-    await fake.pid()
+    const pid = await fake.pid()
     await soon(() => record()[0]?.pid !== null)
     await settled()
     fake.go()
     const cell = new Int32Array(new SharedArrayBuffer(4))
-    const [timeIsUp, giveUp] = [Date.now() + 2_000, Date.now() + 20_000]
-    while (Date.now() < timeIsUp || (!existsSync(join(at('codex'), 'ended')) && Date.now() < giveUp)) Atomics.wait(cell, 0, 0, 50)
-    // It ends right after it has noted that.
-    Atomics.wait(cell, 0, 0, 500)
+    // It waits to be reaped: that is this process's to do, once it looks.
+    const hasEnded = (): boolean => /^(Z|$)/.test(spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim())
+    const [timeIsUp, giveUp] = [Date.now() + 1_500, Date.now() + 20_000]
+    while (Date.now() <= timeIsUp || (!hasEnded() && Date.now() < giveUp)) Atomics.wait(cell, 0, 0, 20)
     expect(await answer).toEqual({ code: 0, stdout: 'x'.repeat(MUCH), stderr: 'x'.repeat(MUCH) })
     nothingLeft()
   })
@@ -680,15 +684,22 @@ describe('watchLeftCommands', () => {
       mkdirSync(file)
       return () => { rmSync(file, { recursive: true }); writeFileSync(file, whole) }
     }
+    /** The waits that block this process, which last no time. */
+    let blocked: MockInstance<typeof Atomics.wait>
     beforeEach(() => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
+      blocked = vi.spyOn(Atomics, 'wait').mockReturnValue('timed-out')
       recordRunning(dataDir, { engine: 'codex', words: 'plugin add' })
     })
 
-    it('looks once, and does not fail: nothing says there is one left', async () => {
+    it('looks once, and does not fail: nothing says there is one left. Asked to again, it does not block this process again', async () => {
       unreadable()
-      await watchLeftCommands(dataDir, log)
-      expect(vi.getTimerCount()).toBe(0)
+      for (const times of [1, 0, 0]) {
+        blocked.mockClear()
+        await watchLeftCommands(dataDir, log)
+        expect(vi.getTimerCount()).toBe(0)
+        expect(blocked.mock.calls.length > 0).toBe(times > 0)
+      }
     })
 
     it('goes on looking for one it has seen left, and blocks this process for it once alone', async () => {
@@ -697,7 +708,6 @@ describe('watchLeftCommands', () => {
       expect(vi.getTimerCount()).toBe(1)
       truncateSync(path, TOO_MUCH)
       const readable = unreadable()
-      const blocked = vi.spyOn(Atomics, 'wait')
       for (const times of [1, 0, 0]) {
         blocked.mockClear()
         vi.advanceTimersByTime(MINUTE)
