@@ -17,6 +17,7 @@ import { PLATFORM_LABEL, type PlatformState, type ServiceDefinition } from '../h
 import { describeSpawnLockOwner, readSpawnLockOwner, withSpawnLock, type SpawnLockPurpose } from './daemonSpawnLock.js'
 import { stopDaemonProcess } from './daemonStop.js'
 import { settlePidFile } from './pidFileSettle.js'
+import { processIfDownDeps, runningDaemon } from './startIfDown.js'
 import { SERVICE_READ_MS, daemonCame, notWorkingLines, type DaemonCame } from './startReport.js'
 import { systemProgram } from './windows/powershell.js'
 import {
@@ -47,6 +48,11 @@ export interface ServiceCommandDeps extends PlatformDaemonDeps {
   /** Windows: [name] as set for the Windows user (`HKCU\Environment`, what `setx` writes), null when it is not or
    *  could not be read (`readUserEnvironment`). */
   userEnvironment?(name: string): Promise<string | null>
+  /** Windows: whether [pid] runs harnessd's master (./startIfDown.ts): a pid file whose pid is proven another process
+   *  now is forgotten, so it is asked under the spawn lock. */
+  masterRuns(pid: number): Promise<boolean>
+  /** Windows: `harness uninstall` is at work, and the task's own start does nothing meanwhile. */
+  uninstalling?(): boolean
   /** Windows: someone holds the daemon spawn lock, as the task's own `harness start --if-down` does once it runs. */
   lockHeld?(): boolean
   /** Windows: whether the daemon [pid] works, once it says so or [waitMs] has passed (./startReport.ts). */
@@ -63,8 +69,8 @@ export interface ServiceCommandDeps extends PlatformDaemonDeps {
 export const SERVICE_REGISTERED_NOT_RUNNING = 5
 
 /**
- * Its exit code on Windows when the task is registered but no daemon works: the task ran and none came up, or the one
- * that runs is in safe mode. Apart from 5, which over SSH is no failure and install.ps1 takes as one that went well.
+ * Its exit code on Windows when the task is registered but no daemon works: the task ran and none came up, the one that
+ * runs is in safe mode, or `harness uninstall` at work keeps it from starting one. Apart from 5, which over SSH is no failure and install.ps1 takes as one that went well.
  */
 export const SERVICE_STARTED_NOT_UP = 6
 
@@ -343,9 +349,9 @@ async function installTask(deps: ServiceCommandDeps): Promise<number> {
     deps.err(`  ${registered.detail}`)
     return 1
   }
-  await deps.settlePid()
-  const running = deps.readPid()
-  let up = running !== null && deps.isAlive(running) ? running : null
+  // Judged and forgotten under the lock, as `harness start` does: the wait below takes whatever process a pid file names
+  // for the master the task started.
+  let up = await deps.withLock('start', () => runningDaemon(deps)).catch(() => null)
   if (up === null) {
     const started = service.start(false)
     if (!started.ok) {
@@ -359,6 +365,10 @@ async function installTask(deps: ServiceCommandDeps): Promise<number> {
     const wait = deps.startWaitMs ?? PLATFORM_START_WAIT_MS
     up = await waitForMaster(deps, Math.min(TASK_RUN_WAIT_MS, wait))
     if (up === null && !deps.lockHeld?.()) {
+      if (deps.uninstalling?.()) {
+        deps.err('✗ `harness uninstall` is at work here; run this again once it is done.')
+        return SERVICE_STARTED_NOT_UP
+      }
       deps.out('Task Scheduler will start Harness when you sign in to Windows. It did not start it now: it runs the task only in a session at the Windows desktop, not over SSH.')
       deps.out('  start it now: harness start')
       return SERVICE_REGISTERED_NOT_RUNNING
@@ -406,8 +416,11 @@ function lingerNote(state: PlatformState, deps: Pick<ServiceCommandDeps, 'out'>)
 /** This computer's, for cli.ts: `relaunch` and `tildify` are the CLI's own. */
 export function serviceCommandDeps(options: { relaunch: () => Promise<void>; tildify: (path: string) => string }): ServiceCommandDeps {
   const base = platformDaemonDeps()
+  const { masterRuns, uninstalling } = processIfDownDeps(process.platform, {}, { forget: true })
   return {
     ...base,
+    masterRuns,
+    uninstalling,
     settlePid: () => settlePidFile(),
     definition: () => serviceDefinition({ logFile: base.logFile }),
     bundleExists: (path) => existsSync(path),
