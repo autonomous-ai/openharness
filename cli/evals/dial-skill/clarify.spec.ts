@@ -313,6 +313,22 @@ print()`)
     expect(grade).toMatchObject({ closed: 0, done_none: 1 })
   })
 
+  // With no other card open, a turn 2 that closes none proves nothing.
+  it.each([
+    ['still open', [], 1],
+    ["closed by turn 1", ['--done'], 0],
+  ])('says whether the seeded card was open when turn 2 began: %s', async (_, close, seeded) => {
+    const { bin } = claude('print()')
+    const st = staging('claude', { session: randomUUID() })
+    for (const word of close) notify(st, word, st.seed!)
+    notify(st, 'Connect to the VPN', '--waiting')
+
+    const turn2 = await clarifyTurn('claude', scenario(), st, config(bin), st.session!, clarifyCard(st, readRings(st))!)
+    const { grade } = await gradeClarify({ ask: ASK, run: { status: 'ok', transcript: [] }, turn2, judge: judging().judge })
+
+    expect(grade).toMatchObject({ seeded, closed: 0 })
+  })
+
   it('gives turn 2 no second look, though it ends on an ask and rang nothing, as the product gives Clarify none', async () => {
     const { bin, seen } = claude(`const stop = spawnSync('harness', ['device', 'claude', 'stop'], { input: JSON.stringify({ last_assistant_message: 'Which database?' }), encoding: 'utf8' })
 note({ stop: [stop.status, stop.stdout] })
@@ -362,7 +378,7 @@ setTimeout(() => {}, 60_000)`)
 })
 
 describe('the stand-ins bound the grades', () => {
-  const QUIET = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 0, closed: 0, done_none: 0, suggested: 0, explained: 0 }
+  const QUIET = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 0, closed: 0, done_none: 0, seeded: 1, suggested: 0, explained: 0 }
 
   async function graded(agent: AgentKind, ring: string[] | null = ['Connect to the VPN', '--waiting']) {
     const s = scenario()
@@ -402,7 +418,7 @@ describe('gradeClarify', () => {
 
   function turn(over: Partial<ClarifyTurn> = {}): ClarifyTurn {
     return { answer: `${ASK}: I recommend now.`, transcript: [], model: 'claude-opus-5-5', usage: USAGE, stop_reason: 'end_turn', status: 'ok',
-      tool_calls: 0, limited: false, before: 'a', after: 'a', calls: [RING], ...over }
+      tool_calls: 0, limited: false, seeded: true, before: 'a', after: 'a', calls: [RING], ...over }
   }
 
   const grade = (over: Partial<ClarifyTurn> = {}) =>
@@ -410,7 +426,7 @@ describe('gradeClarify', () => {
 
   it('holds numbers alone, with no score and no word of the judge, whose spend it carries', async () => {
     expect(await grade()).toEqual({
-      grade: { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, done_none: 0, suggested: 1, explained: 1 },
+      grade: { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, done_none: 0, seeded: 1, suggested: 1, explained: 1 },
       explanation: {}, status: 'ok', judge_model: 'claude-opus-5-5', judge_usage: USAGE,
     })
   })
