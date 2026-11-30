@@ -69,7 +69,7 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
     const client = herdrClient()
     const adapter = createHerdrAdapter({
       run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false, platform: process.platform, client,
-      front: () => undefined, log: () => {},
+      front: () => undefined, names: () => true, log: () => {},
     })
     let mono = 0
     // How far each read of the monotonic clock moves it on, as performance.now() does between two reads.
@@ -1637,6 +1637,10 @@ describe.skipIf(process.platform === 'win32')('the herdr source (docs/specs/2026
       await live(s)
       expect(['w1:p1', 'w2:p1', 'w3:p1'].map((pane) => s.source.takesCard(row(s, pane)!))).toEqual([true, false, false])
       expect(s.source.takesCard({ ...row(s, 'w1:p1')!, id: 'nobody' })).toBe(false)
+      // What its adapter asks of a hooked agent's pane (herdr.ts).
+      expect(['w1:p1', 'w2:p1', 'w9:p1'].map((pane) => s.source.names(pane))).toEqual([true, false, false])
+      s.source.stop()
+      expect(s.source.names('w1:p1')).toBe(false)
     })
   })
 

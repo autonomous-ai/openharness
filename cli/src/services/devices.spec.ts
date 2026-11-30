@@ -8794,6 +8794,21 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     expect(host().needRows()).toEqual([])
   })
 
+  // Its read of the pane names a session only where its Claude Code integration is in (`herdr integration install claude`):
+  // without it every Voice would be refused.
+  it.each<[string, Record<string, unknown>, string]>([
+    ['names its session', { agent_session: { kind: 'id', agent: 'claude', value: 'sess-1' } }, 'v'],
+    ['names none', {}, ''],
+  ])('a card of an agent heard by its hooks has Voice by herdr\'s list of its pane: one that %s', async (_, over, act) => {
+    const listener = fakeListener()
+    const { live, port } = withHerdr({ listen: listener.listen })
+    await live([listing(over)])
+    port.observed(hook('session-start'))
+    await vi.advanceTimersByTimeAsync(0)
+    listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 'sess-1' })
+    expect(host().needRows()).toEqual([expect.objectContaining({ agentId: ID, act, where: 'herdr' })])
+  })
+
   // herdr types them, and the start they begin reads as the person's: a prompt hook ends no card of that session until it
   // rested, as for the words the observed source sends itself (Diego, 2026-11-30).
   it('a Voice on a card of an agent herdr alone lists is on its way to its session until that rested', async () => {

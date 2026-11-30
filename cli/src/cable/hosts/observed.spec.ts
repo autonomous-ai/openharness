@@ -2251,6 +2251,7 @@ interface Fakes extends Omit<ObservedActions, 'adapters'> {
   orcaSwitch(handle: string): Promise<PaneSwitch>
   herdrPrompt(pane: string, kind: string, text: string, session?: string): Promise<HerdrPrompt>
   herdrStamp(): string | undefined
+  herdrNames(pane: string): boolean
   hcPrompt(address: string, kind: string, text: string): Promise<HcPrompt>
   hcShows(address: string): boolean
   hcReports(address: string): boolean
@@ -2285,6 +2286,8 @@ function fakeActions(over: Partial<Fakes> = {}, platform: NodeJS.Platform = 'dar
     herdrPrompt: vi.fn(async (_pane: string, _kind: string, _text: string, _session?: string): Promise<HerdrPrompt> => ({ outcome: 'sent' })),
     // herdr's socket is where the daemon looks.
     herdrStamp: vi.fn((): string | undefined => '1:1'),
+    // And its list names each pane's session.
+    herdrNames: vi.fn((_pane: string) => true),
     // hc types into every terminal, Herdr's window shows each, and hc reports an agent in each; Herdr is not in front.
     hcPrompt: vi.fn(async (_address: string, _kind: string, _text: string): Promise<HcPrompt> => ({ outcome: 'sent' })),
     hcShows: vi.fn((_address: string) => true),
@@ -2328,7 +2331,7 @@ function fakeActions(over: Partial<Fakes> = {}, platform: NodeJS.Platform = 'dar
       prompt: (...call) => fake.herdrPrompt(...call),
       socketStamp: () => fake.herdrStamp(),
       binary: () => undefined,
-    }, front: () => undefined }), 'herdr'),
+    }, front: () => undefined, names: (pane) => fake.herdrNames(pane) }), 'herdr'),
     createTmuxAdapter({ run: ran, tmux: async () => ({ state: 'present' }), processes: async () => [{ pid: 100, ppid: 1, executable: 'claude' }],
       log: () => {}, front: () => fake.tmuxFront(), platform: 'darwin' }),
     // As devices.ts takes it where the hook's addresses are hc's own session's.
@@ -5117,7 +5120,7 @@ describe('ObservedSource and an Orca terminal or a herdr pane that only holds th
     const editor: HostAdapter = { id: 'editor', tap: 'before', canFocus: () => true, focus: async () => true, type: typed,
       paneOf: (place) => (place.hints.TERM_PROGRAM === 'vscode' ? { adapter: 'editor', id: 'e1' } : undefined) }
     const adapters = [
-      createHerdrAdapter({ ...deps, log, client: { prompt: herdrPrompt, socketStamp: () => '1:1', binary: () => undefined }, front: () => undefined }),
+      createHerdrAdapter({ ...deps, log, client: { prompt: herdrPrompt, socketStamp: () => '1:1', binary: () => undefined }, front: () => undefined, names: () => true }),
       createOrcaAdapter(deps, { worktreeOf: () => undefined, log, switching: () => {} }),
       editor,
     ]
@@ -8888,6 +8891,27 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
     expect(await src.send(agent('hc'), 'yes', 'card')).toEqual(SILENT)
     expect(actions.hcPrompt).not.toHaveBeenCalled()
     expect(await src.send(agent('hc'), 'run the tests')).toEqual({ ok: true })
+  })
+
+  // Without herdr's Claude Code integration its read of the pane names no session, and refuses each of them: no button then,
+  // as on herdr's own row.
+  it('have no route to a herdr pane whose session herdr\'s list does not name, but by the mod; plain ones do', async () => {
+    const herdrNames = vi.fn((_pane: string) => false)
+    const { actions, ready } = fakeActions({ herdrNames })
+    const { src, ev } = setup({ actions })
+    src.ingest(ev('session-start', { hostHints: { HERDR_PANE_ID: 'w2:pE' } }))
+    const [agent] = src.list()
+    expect(src.takesCard(agent)).toBe(false)
+    expect(herdrNames).toHaveBeenLastCalledWith('w2:pE')
+    expect(await src.send(agent, 'yes', 'card')).toEqual(SILENT)
+    expect(actions.herdrPrompt).not.toHaveBeenCalled()
+    expect(await src.send(agent, 'run the tests')).toEqual({ ok: true })
+    ready.add('s1')
+    expect(src.takesCard(agent)).toBe(true)
+    expect(await src.send(agent, 'yes', 'card')).toEqual({ ok: true })
+    ready.delete('s1')
+    herdrNames.mockReturnValue(true)
+    expect(src.takesCard(agent)).toBe(true)
   })
 })
 
