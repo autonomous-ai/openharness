@@ -256,10 +256,17 @@ export function claudePluginTurnedOff(settingsPath: string): boolean {
 
 const UNKNOWN = Symbol('unknown')
 
-/** Whether the user settings name the openharness marketplace themselves; a file that says nothing does not. */
-export function claudeMarketplaceNamed(settingsPath: string): boolean {
-  const marketplaces = readSettings(settingsPath)?.extraKnownMarketplaces
-  return !!marketplaces && typeof marketplaces === 'object' && Object.hasOwn(marketplaces, 'openharness')
+const fieldsOf = (value: unknown): Record<string, unknown> => value && typeof value === 'object' ? value as Record<string, unknown> : {}
+
+/** What the user settings say of the openharness marketplace: the folder they read it from, null for another source or
+ *  none; [shared]: they hold an entry of another plugin of it, whatever its value. A file that says nothing says neither. */
+export function readClaudeMarketplace(settingsPath: string): { folder: string | null; shared: boolean } {
+  const settings = readSettings(settingsPath)
+  const { source, path } = fieldsOf(fieldsOf(fieldsOf(settings?.extraKnownMarketplaces).openharness).source)
+  return {
+    folder: source === 'directory' && typeof path === 'string' ? path : null,
+    shared: Object.keys(fieldsOf(settings?.enabledPlugins)).some((id) => id !== DIAL_PLUGIN_ID && id.endsWith('@openharness')),
+  }
 }
 
 /** The plugin's entry as Claude Code's user settings hold it, undefined when they have none; UNKNOWN when the file says
@@ -267,8 +274,7 @@ export function claudeMarketplaceNamed(settingsPath: string): boolean {
 function pluginEntry(settingsPath: string): unknown {
   const settings = readSettings(settingsPath)
   if (!settings) return UNKNOWN
-  const plugins = settings.enabledPlugins
-  return !!plugins && typeof plugins === 'object' ? (plugins as Record<string, unknown>)[DIAL_PLUGIN_ID] : undefined
+  return fieldsOf(settings.enabledPlugins)[DIAL_PLUGIN_ID]
 }
 
 /**

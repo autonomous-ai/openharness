@@ -426,9 +426,10 @@ export async function claudeMarketplace(deps: ClaudeDeps, folder: string): Promi
   return typeof run === 'function' ? marketplaceOwner(run, folder) : run
 }
 
-/** Removes the marketplace only when its source is [folder] and no other plugin of it is listed, in any scope: a remove
- *  uninstalls every plugin it gave. Harness installs its own for the user alone, so a project's entry of it is another. */
-export async function claudeMarketplaceRemove(deps: ClaudeDeps, folder: string): Promise<{ ok: true; removed: boolean } | ClaudeFailure> {
+/** Removes the marketplace only when its source is [folder] and no other plugin of it is listed, in any scope ([shared]:
+ *  one is): a remove uninstalls every plugin it gave. Harness installs its own for the user alone, so a project's entry of
+ *  it is another. */
+export async function claudeMarketplaceRemove(deps: ClaudeDeps, folder: string): Promise<{ ok: true; removed: boolean; shared?: true } | ClaudeFailure> {
   const run = await claudeCodeRun(deps)
   if (!run) return { ok: true, removed: false }
   if (typeof run !== 'function') return run
@@ -438,7 +439,7 @@ export async function claudeMarketplaceRemove(deps: ClaudeDeps, folder: string):
   const plugins = await jsonList(run, ['plugin', 'list', '--json'])
   if (!Array.isArray(plugins)) return plugins
   const other = plugins.some(({ id, scope }) => typeof id === 'string' && id.endsWith(`@${MARKETPLACE}`) && !(id === DIAL_PLUGIN_ID && scope === 'user'))
-  if (other) return { ok: true, removed: false }
+  if (other) return { ok: true, removed: false, shared: true }
   return await change(run, ['plugin', 'marketplace', 'remove', MARKETPLACE], LOCAL_MS, 'marketplace') ?? { ok: true, removed: true }
 }
 

@@ -102,6 +102,11 @@ function stateIn(config: Config): 'on' | 'off' | 'absent' {
   return table(plugin)?.enabled === false ? 'off' : 'on'
 }
 
+/** Whether a plugin but harness-device comes from the `openharness` marketplace, on or off. */
+function sharedIn(config: Config): boolean {
+  return Object.keys(table(config.plugins) ?? {}).some((id) => id !== DIAL_PLUGIN_ID && id.endsWith(`@${MARKETPLACE}`))
+}
+
 /** Whose `openharness` marketplace [home] has: Harness's [folder], the person's own, none, or unknown when its
  *  config.toml cannot be read or parsed. */
 export function codexMarketplace(home: string, folder: string): 'harness' | 'own' | 'none' | 'unknown' {
@@ -115,10 +120,10 @@ export function codexPluginState(home: string): 'on' | 'off' | 'absent' | 'unkno
 }
 
 /** codexMarketplace's and codexPluginState's answers from one parse of [home]'s config.toml, for a caller that needs
- *  both. */
-export function codexHomeState(home: string, folder: string): { marketplace: 'harness' | 'own' | 'none'; plugin: 'on' | 'off' | 'absent' } | 'unknown' {
+ *  both, and whether another plugin comes from that marketplace. */
+export function codexHomeState(home: string, folder: string): { marketplace: 'harness' | 'own' | 'none'; plugin: 'on' | 'off' | 'absent'; shared: boolean } | 'unknown' {
   const config = readConfig(home)
-  return config === 'unknown' ? config : { marketplace: marketplaceIn(config, folder), plugin: stateIn(config) }
+  return config === 'unknown' ? config : { marketplace: marketplaceIn(config, folder), plugin: stateIn(config), shared: sharedIn(config) }
 }
 
 /** The [bin] engineLookup found, pointed at [home]. [cwd]: claudeRunner's. */
@@ -289,8 +294,7 @@ export async function codexMarketplaceRemove({ run, home }: CodexPluginDeps, fol
   if (!run) return { ok: true, removed: false }
   const config = readConfig(home)
   if (config === 'unknown') return CONFIG
-  const shared = Object.keys(table(config.plugins) ?? {}).some((id) => id !== DIAL_PLUGIN_ID && id.endsWith(`@${MARKETPLACE}`))
-  if (shared || marketplaceIn(config, folder) !== 'harness') return { ok: true, removed: false }
+  if (sharedIn(config) || marketplaceIn(config, folder) !== 'harness') return { ok: true, removed: false }
   const supported = await supportedRun(run)
   if (typeof supported !== 'function') return supported
   return await change(supported, ['plugin', 'marketplace', 'remove', MARKETPLACE], LOCAL_MS, 'marketplace') ?? { ok: true, removed: true }

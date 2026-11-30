@@ -4,9 +4,10 @@
  * sets them up again, with what `harness device claude|codex disable` is made of, in each home Harness recorded and in
  * the default ones.
  *
- * What is there is read from each home's own file first: where the plugin is not, no process starts. Only what is
- * Harness's goes, by its records or by its marketplace being Harness's own folder. No step stops another, the engines'
- * calls are bounded one by one and together, and what an engine wrote is never said: its line can name a path.
+ * What is there is read from each home's own file first: where neither the plugin nor Harness's marketplace is, no process
+ * starts. Only what is Harness's goes, by its records or by its marketplace being Harness's own folder. No step stops
+ * another, the engines' calls are bounded one by one and together, and what an engine wrote is never said: its line can
+ * name a path.
  *
  * The removal marks in dial-skill.json are the person's word and stay. With --keep-data what was taken out leaves both
  * records, so a later install sets it up again; what the person had turned off or removed keeps its record. An Orca
@@ -18,7 +19,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { claudeDisable, claudeHomeDisable, claudeMarketplace, claudeMarketplaceRemove, claudeStatus, MARKETPLACE, type ClaudeRun } from '../../devices/claudePlugin.js'
 import { codexHomeState, codexMarketplaceRemove, codexRemove, type CodexRun } from '../../devices/codexPlugin.js'
 import { removePluginTrust } from '../../devices/codexPluginTrust.js'
-import { claudeMarketplaceNamed, DIAL_PLUGIN_ID, readClaudePlugin, removeWrittenSkill, skillsFolderOf } from '../../devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, readClaudeMarketplace, readClaudePlugin, removeWrittenSkill, skillsFolderOf } from '../../devices/dialSkill.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
 
 export interface DialPluginDeps {
@@ -56,6 +57,7 @@ type Records = ReturnType<typeof readRecords>
 
 interface Step {
   deps: DialPluginDeps
+  keepData: boolean
   removal: DialPluginRemoval
   /** The homes the plugin was on in and was taken out of, and the skills folders cleared, by real path. */
   taken: Record<DialEngine | 'skills', Set<string>>
@@ -66,16 +68,17 @@ export async function removeDialPlugin(deps: DialPluginDeps, options: { keepData
   const started = deps.now()
   const step: Step = {
     deps,
+    keepData: options.keepData,
     removal: { done: [], notes: [], problems: [] },
     taken: { claude: new Set(), codex: new Set(), skills: new Set() },
     inTime: () => deps.now() - started < DIAL_PLUGIN_STEP_MS,
   }
   const records = readRecords(deps.dataDir)
   for (const file of records.unread) step.removal.problems.push(`could not read ${recordPath(deps, file)}: homes only it names may still have ${PLUGIN} and the dial skill`)
-  await takeFromClaude(step, records, options.keepData)
+  await takeFromClaude(step, records)
   await takeFromCodex(step, records)
   removeSkills(step, records)
-  if (options.keepData) forget(step, records)
+  if (step.keepData) forget(step, records)
   return step.removal
 }
 
@@ -124,8 +127,10 @@ function commandIn({ deps }: Step, engine: DialEngine, home: Home, words: string
     : `\`${variable}='${home.path.replaceAll('\'', '\'\\\'\'')}' ${command}\``
 }
 
-/** [run], asked nothing more once the step's time is up. */
-function bounded({ inTime }: Step, run: CodexRun): CodexRun {
+/** [engine] in [home], asked nothing more once the step's time is up; null when it is not on this computer. */
+async function engineIn({ deps, inTime }: Step, engine: DialEngine, home: Home): Promise<CodexRun | null> {
+  const run: CodexRun | null = await (engine === 'claude' ? deps.claudeIn(home.path) : deps.codexIn(home.path))
+  if (!run) return null
   const timed: ClaudeRun = (args, timeoutMs) => inTime() ? run(args, timeoutMs) : Promise.resolve({ code: null, stdout: '', stderr: '', timedOut: true })
   return Object.assign(timed, { bin: run.bin })
 }
@@ -155,8 +160,8 @@ async function reasonOf(work: () => Promise<string | undefined>): Promise<string
  * `disable` does (devices/claudePlugin.ts): an uninstall takes the files they all name. Every home but the default is
  * there by a record.
  */
-async function takeFromClaude(step: Step, { setup, written, orca }: Records, keepData: boolean): Promise<void> {
-  const { deps, removal: { notes, problems }, taken } = step
+async function takeFromClaude(step: Step, { setup, written, orca }: Records): Promise<void> {
+  const { deps, keepData, removal: { notes, problems }, taken } = step
   const folders = [...setup.homes.claude, ...written.claude]
   const homes = homesOf(deps.claudeHome, [...setup.pluginHomes, ...orca.homes, ...folders.map((skills) => dirname(skills))])
   const plugins = realPath(join(deps.claudeHome, 'plugins'))
@@ -179,15 +184,16 @@ async function fromClaude(step: Step, home: Home, shared: boolean, recorded: boo
   const settings = join(home.path, 'settings.json')
   const before = readClaudePlugin(settings)
   if (before === 'unknown') return recorded && existsSync(settings) ? 'settings not read' : undefined
-  if (before === 'off' || (shared && before !== 'on')) return undefined
+  if (shared && before !== 'on') return undefined
+  if (before === 'off') return dropClaudeMarketplace(step, home, () => engineIn(step, 'claude', home))
   if (!step.inTime()) return 'timeout'
-  const run = await deps.claudeIn(home.path)
+  const run = await engineIn(step, 'claude', home)
   const missing = (): void => { removal.notes.push(notFound(step, 'claude', home, shared ? DISABLES : REMOVES.claude)) }
   if (!run) {
     if (before === 'on') missing()
     return undefined
   }
-  const claude = { run: bounded(step, run), platform: deps.platform }
+  const claude = { run, platform: deps.platform }
   if (!recorded) {
     const marketplace = await claudeMarketplace(claude, deps.folder)
     if (!marketplace.ok) return wordOf(marketplace)
@@ -207,11 +213,18 @@ async function fromClaude(step: Step, home: Home, shared: boolean, recorded: boo
     missing()
     return undefined
   }
-  if (after === before) return undefined
-  if (before === 'on') taken.claude.add(home.real)
-  removal.done.push(shared ? `turned ${PLUGIN} off${whereOf(step, home)}` : `removed ${PLUGIN} from ${NAMES.claude}${whereOf(step, home)}`)
-  if (!shared && claudeMarketplaceNamed(settings)) await dropMarketplace(step, 'claude', home, () => claudeMarketplaceRemove(claude, deps.folder))
-  return undefined
+  if (after !== before) {
+    if (before === 'on') taken.claude.add(home.real)
+    removal.done.push(shared ? `turned ${PLUGIN} off${whereOf(step, home)}` : `removed ${PLUGIN} from ${NAMES.claude}${whereOf(step, home)}`)
+  }
+  return shared ? undefined : dropClaudeMarketplace(step, home, async () => run)
+}
+
+function dropClaudeMarketplace(step: Step, home: Home, find: () => Promise<ClaudeRun | null>): Promise<undefined> {
+  const { platform, folder } = step.deps
+  const named = readClaudeMarketplace(join(home.path, 'settings.json'))
+  const harness = named.folder !== null && (realPath(named.folder) ?? named.folder) === (realPath(folder) ?? folder)
+  return dropMarketplace(step, 'claude', home, { harness, shared: named.shared }, async () => claudeMarketplaceRemove({ run: await find(), platform }, folder))
 }
 
 async function takeFromCodex(step: Step, { setup, written }: Records): Promise<void> {
@@ -230,39 +243,50 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
   const { deps, removal, taken } = step
   const state = codexHomeState(home.path, deps.folder)
   if (state === 'unknown') return recorded ? 'config.toml not read' : undefined
-  if (state.plugin === 'absent') return undefined
-  if (state.marketplace !== 'harness' && !(state.marketplace === 'none' && named)) {
-    if (state.plugin === 'on') removal.notes.push(kept(step, 'codex', home))
+  const { marketplace, plugin, shared } = state
+  const drop = (find: () => Promise<CodexRun | null>): Promise<undefined> => dropMarketplace(step, 'codex', home, { harness: marketplace === 'harness', shared },
+    async () => codexMarketplaceRemove({ run: await find(), home: home.path, platform: deps.platform }, deps.folder))
+  if (plugin === 'absent') return drop(() => engineIn(step, 'codex', home))
+  if (marketplace !== 'harness' && !(marketplace === 'none' && named)) {
+    if (plugin === 'on') removal.notes.push(kept(step, 'codex', home))
     return undefined
   }
   if (!step.inTime()) return 'timeout'
-  const run = await deps.codexIn(home.path)
+  const run = await engineIn(step, 'codex', home)
   if (!run) {
-    if (state.plugin === 'on') removal.notes.push(notFound(step, 'codex', home, REMOVES.codex))
+    if (plugin === 'on') removal.notes.push(notFound(step, 'codex', home, REMOVES.codex))
     return undefined
   }
-  const codex = { run: bounded(step, run), home: home.path, platform: deps.platform }
-  const out = await codexRemove(codex)
+  const out = await codexRemove({ run, home: home.path, platform: deps.platform })
   if (!out.ok) return wordOf(out)
-  if (state.plugin === 'on') taken.codex.add(home.real)
+  if (plugin === 'on') taken.codex.add(home.real)
   removal.done.push(`removed ${PLUGIN} from ${NAMES.codex}${whereOf(step, home)}`)
   const trust = removePluginTrust(home.path)
   const config = deps.tildify(join(home.path, 'config.toml'))
   if (!trust.ok) removal.problems.push(`Codex's trust records of ${PLUGIN} are still in ${config} (${trust.kind}): remove its hooks.state tables that name ${DIAL_PLUGIN_ID}`)
   else if (trust.removed) removal.done.push(`removed Codex's trust records of it from ${config}`)
-  await dropMarketplace(step, 'codex', home, () => codexMarketplaceRemove(codex, deps.folder))
-  return undefined
+  return drop(async () => run)
 }
 
-/** Only in a home the plugin was just taken out of: a marketplace takes every plugin it gave with it. */
-async function dropMarketplace(step: Step, engine: DialEngine, home: Home, remove: () => Promise<{ ok: true; removed: boolean } | { ok: false; step: string; reason?: string }>): Promise<void> {
-  const { done, problems } = step.removal
-  const reason = await reasonOf(async () => {
+/**
+ * Harness's marketplace taken out of [home], once the plugin is out of it or was not there, only where the home's own file
+ * names Harness's folder. One another plugin comes from stays, as its removal takes every plugin it gave; its folder goes
+ * with Harness's files unless the data is kept, which is said.
+ */
+async function dropMarketplace(step: Step, engine: DialEngine, home: Home, named: { harness: boolean; shared: boolean },
+  remove: () => Promise<{ ok: true; removed: boolean; shared?: true } | { ok: false; step: string; reason?: string }>): Promise<undefined> {
+  const { keepData, removal: { done, notes, problems } } = step
+  if (!named.harness) return
+  let { shared } = named
+  const reason = shared ? undefined : await reasonOf(async () => {
+    if (!step.inTime()) return 'timeout'
     const out = await remove()
     if (!out.ok) return wordOf(out)
     if (out.removed) done.push(`removed Harness's plugin marketplace from ${NAMES[engine]}${whereOf(step, home)}`)
+    shared = out.shared === true
     return undefined
   })
+  if (shared && !keepData) notes.push(`kept Harness's plugin marketplace in ${NAMES[engine]}${whereOf(step, home)}: another plugin comes from it, but its folder goes with Harness`)
   if (reason) problems.push(`Harness could not take its plugin marketplace out of ${NAMES[engine]}${whereOf(step, home)} (${reason}): run ${commandIn(step, engine, home, `plugin marketplace remove ${MARKETPLACE}`)}`)
 }
 
