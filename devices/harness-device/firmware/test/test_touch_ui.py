@@ -2372,7 +2372,7 @@ static void needs_take_checks(void) {
         assert(s.view==v && needs_state("y")==HT_NEED_ASIDE && wakes==1);
         // The bell brings it, at once and to a finger at once.
         ui_notif_open(); assert(needs_page_is("x") && !needs.by_itself);
-        ht_needs_turn(&needs,1); scene_take(); needs_touch(30100,160,386);
+        ht_needs_turn(&needs,1); scene_take(); needs_touch(30500,160,386);
         assert(presses==1 && !strcmp(press.text,"y") && press.value==HT_NEED_VOICE);
     }
     // Two ahead: the oldest first, the other once the screen was closed and the dial left alone for 2 s.
@@ -2482,8 +2482,22 @@ static void needs_dead_checks(void) {
     // A finger already on its way: felt before the screen opened, and read by the screen after.
     needs_up("A",true); fake_ms=10003; habitat_touch(true,160,386,9996); assert(s.pressed<0);
     fake_ms=10075; habitat_touch(false,160,386,10071); assert(!presses && needs_page_is("a"));
-    // From the bell the person asked for it: it takes a finger at once.
-    needs_up("A",false); needs_touch(10001,160,386); assert(presses==1);
+    // From the bell the person asked for it: it takes a finger at once. But not on a button the second tap of two on the bell,
+    // which is there under it by then (a page with Voice alone has it in the middle).
+    needs_up("a",false); needs_touch(10001,233,230); assert(desktop_opens==1);
+    needs_up("a",false); needs_touch(10001,233,32); assert(s.view==HOME);
+    for(int door=0;door<2;door++) for(int act=1;act<3;act++) {
+        ht_need_t row=needs_card(); row.act=act==1 ? HT_NEED_VOICE : HT_NEED_VOICE|HT_NEED_CLARIFY;
+        needs_at(door ? SETTINGS : HOME); ui_needs_replace(&row,1,1); scene_take();
+        if(door) { fake_ms=10075; dispatch((action_t){.kind=A_INBOX}); scene_take(); } else needs_touch(10000,233,420);
+        assert(needs_page_is("3fa91c2e")); int x=act==1 ? 233 : 300;
+        needs_touch(10275,x,420); assert(!presses && needs_page_is("3fa91c2e"));
+        needs_touch(10524,x,420); assert(!presses); needs_finger(true,x,420,10524); needs_finger(false,x,420,11600); assert(!presses);
+        needs_touch(10525+450,x,420); assert(presses==1 && press.value==(act==1 ? HT_NEED_VOICE : HT_NEED_CLARIFY));
+    }
+    // The bell that opens nothing, over a recording, holds no tap back.
+    needs_at(HOME); needs_rows("a",10000); needs_touch(10000,233,220); assert(s.view==VOICE); fake_ms=10500; ui_notif_open();
+    needs_touch(10600,233,220); assert(stops==1);
     needs_up("A",false); fake_ms=10001; boot_tap(); assert(s.view==HOME);
     // The page that comes in the place of one that went came by itself, whoever opened the screen: a finger on the page
     // before presses nothing on it, nor does the next within 0.7 s. The page the person turned to is theirs at once.
@@ -3191,7 +3205,8 @@ static void needs_clarify_checks(void) {
     // 80 s from the press, also over the clock's wrap: the dial's own line, both buttons on.
     for(int wrap=0;wrap<2;wrap++) {
         uint32_t at=wrap ? 0u-40000u : 11000, over=at+HT_NEEDS_CLARIFY_MS;
-        needs_up("ab",false); needs_speaks=true; needs_rows("ab",at-1000); needs_touch(at-75,300,386); needs_work(last_queued);
+        needs_up("ab",false); needs_speaks=true; needs_rows("ab",at-1000); gesture.guard_valid=false;   // the clock jumped
+        needs_touch(at-75,300,386); needs_work(last_queued);
         needs_tick(over-1); scene_take(); assert(clarifying("a") && clarify_pill("Sending",false));
         unsigned was=changes; needs_tick(over);
         assert(changes!=was && clarify_over("a","No answer. Check your computer.") && queued==1 && !refused && !wakes);
