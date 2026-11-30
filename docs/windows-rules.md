@@ -46,7 +46,8 @@ The rules:
   unless that file lists it with the reason.
 - **A process that must outlive Node** (Node ends a child that is not detached when Node exits) starts through
   `bin\harness-launch.exe` (`cli/src/lib/windows/launcher.ts`), which uses `CREATE_NO_WINDOW`, or through a small
-  detached runner that starts the real work hidden (`cli/src/engines/kit/windowsInstall.ts`).
+  detached runner that starts the real work hidden (`cli/src/engines/kit/windowsInstall.ts`,
+  `cli/src/devices/runToEnd.ts`).
 - **Desktop (Dart): use `startHidden` and `runHidden`** (`desktop/lib/core/hidden_process.dart`). Plain
   `Process.start` and `Process.run` in normal mode are hidden too. `ProcessStartMode.detached` is only for a GUI
   program (`explorer.exe`, the launcher). `inheritStdio` and `runInShell` are not for a console program.
