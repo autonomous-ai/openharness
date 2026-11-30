@@ -165,11 +165,11 @@ export class AppWake {
         resolve(result)
       }
       const fail = (word: Word, reason: string) => end(word, { ok: false, reason }, word, true)
-      /** A timeout or a throw, no definite refusal: the words stay marked on their way. */
+      /** The queue's timeout or throw, no definite refusal: the words stay marked on their way. */
       const lose = (word: Word, reason: string) => end(word, { ok: false, reason })
       // Over the link only: once queueing, `codex queue`'s own timeout bounds it, and its answer stands (it may be
       // queued already).
-      const cancel = deps.after(WAKE_MS, () => lose('timeout', `${target.name} did not open in ChatGPT. Try again.`))
+      const cancel = deps.after(WAKE_MS, () => fail('timeout', `${target.name} did not open in ChatGPT. Try again.`))
       this.running = {
         app: 'codex',
         name: target.name,
