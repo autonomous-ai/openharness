@@ -805,11 +805,15 @@ export class DaemonCableHost implements CableHost {
     return this.onMachine(agentId, opts)?.agent.host
   }
 
-  /** The page a notice's pick turns the dial to: the agent's first page, its terminal app's for one nested in tmux or
-   *  herdr, the multiplexer's for one with no app (pagesOf). The name stays `appOf`, as the session asks it. */
+  /** The page a tap turns the dial to: the page shown when the agent is on it, else the agent's first, its terminal app's
+   *  for one nested in tmux or herdr, the multiplexer's for one with no app (pagesOf). The Pro says `agent.open` for a
+   *  swipe too, so a tap that turned the page closed its room (2026-11-30). `dialBrings` holds tmux's and herdr's page
+   *  over the settle of the app it brings. The name stays `appOf`, as the session asks it. */
   appOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
     const on = this.onMachine(agentId, opts)
-    return on && pagesOf(on.agent)[0]
+    if (!on) return undefined
+    const pages = pagesOf(on.agent)
+    return pages.find((page) => page === this.filter.showing()) ?? pages[0]
   }
 
   /** A pick from the dial's list of apps. With a window, on the tab another app with agents turns the dial to its ring;
@@ -1062,10 +1066,10 @@ export class DaemonCableHost implements CableHost {
     const agents = rows.map((a): CableAgent => {
       // A Harness agent keeps the row the window would show (its chips too); another app's is drawn from what was heard.
       const row = byId.get(a.id) ?? { id: a.id, name: a.name, engine: a.engine, machineId: local.id, machine: local.name }
-      // Every row is one of the entries. A nested agent on its app's page says that app (spec §2,
-      // docs/plans/2026-11-26-dial-mux-host-pages-design.md): the round dial draws it under the name, and the Pro's room
-      // lists the rows whose host is the shown app. Its multiplexer's page, and the single ring, say tmux or herdr.
-      const host = list && a.nest && pagesOf(a)[0] === list.shown && list.shown !== a.nest ? list.shown : a.host
+      // Every row is one of the entries. An app's ring says the page shown (§3,
+      // docs/plans/2026-11-30-pro-app-swipe-design.md): the round dial draws it under the name, and the Pro's room lists
+      // the rows whose host is the shown app. The single ring says the agent's own host.
+      const host = list ? list.shown : a.host
       return { ...row, host, caps: capsLetters(sourceOf.get(a)!.capabilities(a)) }
     })
     return { agents, tab: '', total, view: 'machine', ...(list ? { apps: list } : {}) }

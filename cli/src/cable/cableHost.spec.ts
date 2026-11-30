@@ -2368,6 +2368,7 @@ describe('the dial that shows one app at a time', () => {
       agent('o1', 'orca', { nest: 'tmux' }), agent('g1', 'ghostty'), agent('d1', 'tmux', { nest: 'tmux' }),
     ], { sessions })
     await host.listAgentSnapshot({ apps: true })
+    expect(host.pickApp('ghostty')).toBe('switched')
     expect(['a1', 'b1', 'c1', 'o1', 'd1'].map((id) => host.appOf(id))).toEqual(['iterm', 'iterm', 'ghostty', 'orca', 'tmux'])
     expect(host.pickApp(host.appOf('b1')!, 'notice')).toBe('switched')
     expect((await host.listAgentSnapshot({ apps: true })).apps?.shown).toBe('iterm')

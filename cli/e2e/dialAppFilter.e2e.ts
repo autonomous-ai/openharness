@@ -221,14 +221,14 @@ describe('the dial\'s app filter', () => {
     expect(d.opens()).toHaveLength(1)
   })
 
-  it('Claude Code in zellij inside Ghostty is in Ghostty\'s ring, and its row\'s host is zellij', async () => {
+  it('Claude Code in zellij inside Ghostty is in Ghostty\'s ring, and its row names the page it is on', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
     const plain = await startOutside(d, 'a1', GHOSTTY)
     const inZellij = await startOutside(d, 'a2', { ...GHOSTTY, ZELLIJ: 'e2e' })
     const { apps, roster } = await shows(dial, 'ghostty', [plain, inZellij])
     expect(same(counts(apps), { ghostty: 2 })).toBe(true)
-    expect(roster.rows.find((r) => r.id === inZellij.id)).toMatchObject({ host: 'zellij' })
+    expect(roster.rows.find((r) => r.id === inZellij.id)).toMatchObject({ host: 'ghostty' })
     expect(roster.rows.find((r) => r.id === plain.id)).toMatchObject({ host: 'ghostty' })
   })
 
