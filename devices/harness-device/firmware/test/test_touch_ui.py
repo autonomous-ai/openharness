@@ -2463,16 +2463,17 @@ static void needs_guard_checks(void) {
     reset();
     printf("needs: %d guards, each alone, and the last touch PASS\n",(int)GUARDS);
 }
-// P2: for 0.7 s what came by itself takes no touch, and a contact that began before counts for nothing.
+// P2: for 0.7 s what came by itself takes no touch and no button, and a contact that began before counts for nothing.
 static void needs_dead_checks(void) {
-    for(int late=0;late<3;late++) for(int spot=0;spot<5;spot++) {
+    for(int late=0;late<3;late++) for(int spot=0;spot<6;spot++) {
         needs_up("Ab",true); uint32_t t=10000+(late ? late==1 ? HT_NEEDS_DEAD_MS-1 : HT_NEEDS_DEAD_MS : 0);
         bool counts=late==2;
         if(spot==0) { needs_finger(true,160,386,t); assert((s.pressed>=0)==counts); needs_finger(false,160,386,t+75); assert(presses==counts); }
         else if(spot==1) { needs_touch(t,233,230); assert(desktop_opens==counts && (s.view==NEEDS)==!counts); }
         else if(spot==2) { needs_touch(t,233,32); assert((s.view==NEEDS)==!counts); }
         else if(spot==3) { needs_drag(t,300,233,180,233); assert(needs_page_is(counts ? "b" : "a")); }
-        else { needs_drag(t,233,440,233,330); assert((s.view==NEEDS)==!counts); }
+        else if(spot==4) { needs_drag(t,233,440,233,330); assert((s.view==NEEDS)==!counts); }
+        else { fake_ms=t; ui_boot_pressed(); scene_take(); assert((s.view==NEEDS)==!counts && s.last_touch==t); }
         if(!counts) assert(!queued && needs_state("a")==HT_NEED_OPENED && needs_page_is("a"));
     }
     // A finger already on its way: felt before the screen opened, and read by the screen after.
@@ -2480,6 +2481,7 @@ static void needs_dead_checks(void) {
     fake_ms=10075; habitat_touch(false,160,386,10071); assert(!presses && needs_page_is("a"));
     // From the bell the person asked for it: it takes a finger at once.
     needs_up("A",false); needs_touch(10001,160,386); assert(presses==1);
+    needs_up("A",false); fake_ms=10001; ui_boot_pressed(); assert(s.view==HOME);
     // The page that comes in the place of one that went came by itself, whoever opened the screen: a finger on the page
     // before presses nothing on it, nor does the next within 0.7 s. The page the person turned to is theirs at once.
     for(int bell=0;bell<2;bell++) for(int spot=0;spot<3;spot++) {
@@ -2489,6 +2491,7 @@ static void needs_dead_checks(void) {
         needs_finger(false,at[spot][0],at[spot][1],15075); scene_take();
         assert(needs_page_is("b") && !presses && !desktop_opens);
         needs_touch(15030+HT_NEEDS_DEAD_MS-1,160,386); assert(!presses);
+        fake_ms=15030+HT_NEEDS_DEAD_MS-1; ui_boot_pressed(); assert(needs_page_is("b"));
         needs_touch(15030+HT_NEEDS_DEAD_MS,160,386); assert(presses==1 && !strcmp(press.text,"b"));
     }
     needs_up("ab",false); needs_drag(15000,300,233,180,233); assert(needs_page_is("b"));
@@ -2945,6 +2948,7 @@ static void needs_message_checks(void) {
         assert(needs_page_is(page) && needs_state(page)==HT_NEED_OPENED && drawn("Again") && drawn("2/4") && needs_state("b")==HT_NEED_AHEAD);
         // It came by itself: for 0.7 s it takes no touch (P2).
         needs_touch(t+HT_NEEDS_DEAD_MS-1,160,386); needs_touch(t+HT_NEEDS_DEAD_MS-1,233,32); assert(!presses && needs_page_is(page));
+        fake_ms=t+HT_NEEDS_DEAD_MS-1; ui_boot_pressed(); assert(needs_page_is(page));
         needs_touch(t+HT_NEEDS_DEAD_MS,160,386); assert(presses==1 && !strcmp(press.text,page));
         // Set aside then, it goes where it would have gone, and what waited comes once the dial was left alone.
         needs_put_aside(BY_CROSS,t+2000); assert(s.view==SETTINGS && s.offset==2 && needs_state(page)==HT_NEED_ASIDE);

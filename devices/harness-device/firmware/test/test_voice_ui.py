@@ -306,8 +306,8 @@ static void needs_voice_checks(void) {
     // A need of the host's own routing never comes of a card; if it did, nothing is asked.
     needs_up("a"); said("a"); ui_voice_routed(true, true, NULL, NULL, NULL, 1); assert(back_where_it_came_from() && !confirms);
 
-    // The button cancels, starting, recording or sending: the page, and `Again`. Pressed once more it sets the page aside,
-    // though the clip is still being ended.
+    // The button cancels, starting, recording or sending: the page, and `Again`. Pressed once more, once the page has been
+    // there for 0.7 s (P2), it sets the page aside, though the clip is still being ended.
     for (int at = 0; at < 3; at++) for (int on = 0; on < 2; on++) {
         const char *id = on ? "A" : "a";
         needs_up(on ? "Ab" : "aB"); press(id); action_t start = queued;
@@ -318,7 +318,9 @@ static void needs_voice_checks(void) {
         if (!at) { work(start); assert(!starts && page_is(id)); }
         // What was still on its way says nothing more.
         routed(on); ui_voice_error("Transcription failed"); assert(page_is(id) && !strcmp(needs.again, id));
-        ui_boot_pressed(); assert(back_where_it_came_from() && needs_row(id)->state == HT_NEED_ASIDE && !needs.again[0] && aborts == 1);
+        now += HT_NEEDS_DEAD_MS - 1; ui_boot_pressed(); assert(page_is(id) && !strcmp(needs.again, id));
+        now++; ui_boot_pressed();
+        assert(back_where_it_came_from() && needs_row(id)->state == HT_NEED_ASIDE && !needs.again[0] && aborts == 1);
     }
     // Again is until the page turns, and it speaks.
     needs_up("Ab"); talk("A"); ui_boot_pressed(); finish_audio(); talk("A"); assert(starts == 2 && !strcmp(started_card, "A"));
