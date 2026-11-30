@@ -151,4 +151,6 @@ export type DialVoiceEnd =
   | { outcome: 'failed'; code: DialVoiceFailure; agentId?: string }
   | { outcome: 'cancelled'; agentId?: string }
   | { outcome: 'other' } // a draft, a form field, a search: use, not voice to an agent
+  // A reviewed draft the person sent: its words answer a wait, with no voice outcome of their own. since: as above.
+  | { outcome: 'draft_sent'; agentId: string; since: number }
 export type DialOpenEnd = { outcome: 'ok' } | { outcome: 'failed'; code: DialOpenFailure }

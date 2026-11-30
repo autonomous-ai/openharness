@@ -107,6 +107,10 @@ request (Ken, 2026-11-23).
     incomplete, each gets one line, with its Flutter test, in this pull request; if they speak generically, they stay,
     and the pull request says so.
   - Backend rule 5: a growth estimate from the vocabulary in the pull request, no production reads.
+- A wait answered by words from the dial, spoken or a reviewed draft, is the dial's once they reached the agent: a turn
+  within 10 s or while they were on their way, or, for a notice alone, queued behind its turn. An answer elsewhere is
+  counted 10 s after it. Numbers from that CLI on do not compare with earlier ones (harness-pm, 2026-11-30;
+  [the rule](2026-11-30-small-fixes-1130-design.md#the-rule)).
 
 ## Value
 

@@ -515,7 +515,8 @@ export interface CableHost {
    *  says so, which is how a host tells two dials apart. */
   dialShows?(dial: object, agent: DialAgent | null, agentId: string | null): void
   /** How a voice turn ended, once a turn, for the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md):
-   *  sent, failed by code, cancelled, or other (a draft, a form field, a search). */
+   *  sent, failed by code, cancelled, or other (a draft, a form field, a search). A reviewed draft's send is told too,
+   *  apart from its recording's `other`. */
   voiceEnded?(end: DialVoiceEnd): void
   focus(agentId: string): void
   /**
@@ -2821,8 +2822,11 @@ export class CableSession {
           const edited = turn.cmd ? `/${turn.cmd} ${words}` : words
           const text = carried ? withCarriedPassage(edited, carried)
             : selection?.ok && selection.text ? withSelectedPassage(edited, selection.text) : edited
+          // Taken before, as a voice's is below.
+          const since = Date.now()
           const result = await this.host.sendTurn(recipient, text)
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
+          this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since })
           if (carried) this.passageCarry.clear(carried.id)
           return { ok: true }
         } })

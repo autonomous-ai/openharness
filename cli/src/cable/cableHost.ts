@@ -147,7 +147,8 @@ export interface CableHostWiring {
   launchDesktop?: () => Promise<boolean>
   /** No window came for a waiting open in HARNESS_OPEN_WAIT_MS: the open has ended. */
   desktopTimedOut?: () => void
-  /** How a voice turn ended, once a turn: the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md). */
+  /** How a voice turn ended, once a turn: the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md). A
+   *  reviewed draft's send is told too, apart from its recording's `other`. */
   voiceEnded?: (end: DialVoiceEnd) => void
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
