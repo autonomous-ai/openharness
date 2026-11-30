@@ -358,7 +358,7 @@ one commit.
 - Test: `cli/src/cable/hosts/appFilter.spec.ts` (the describe of `tmuxPicked`, 723-840), `cli/src/cable/hosts/open.spec.ts`
   (1258-1326)
 
-**Depends on:** none (starts once the open question is answered). **Effort:** high.
+**Depends on:** none. **Effort:** high.
 
 **Interfaces:**
 - Produces: `AppFilter.dialBrings(app?: string): void`, `OpenDeps.bringing?(app?: string): void`.
@@ -418,8 +418,8 @@ Run on the real `AppFilter` and the changed copy (2026-11-30), tmux's page picke
 Every sequence of up to six steps 50 ms apart over `b A, b B, b ?, f A, f B, f X, 1 s, 2 s` (181,134, each from five starts:
 picked and default page, A or another app or none settled, with and without list reads): the new rule never turns
 a page today's holds, and it holds one today's turns in one shape alone: X and Y brought, X's last bring before Y's, then X reported, then Y with
-nothing between and no settle, inside 2 s of the last bring. That shape is row 1. Whether the person's hand made those two
-reports instead is the open question.
+nothing between and no settle, inside 2 s of the last bring. That shape is row 1. The person's hand can make the same two
+reports (spec §7).
 
 - [ ] **Step 1: Write the failing tests** in `appFilter.spec.ts`, by `it.each` over the table's rows (`Ghostty`, `iTerm2`, `VS
   Code` for A, B, C, each with an agent and tmux with more; what is in front settles, tmux's page is picked, then the steps
@@ -555,12 +555,4 @@ Heavy runs (2 and 4-6) wait for the PM's go, one at a time, never beside an eval
 
 ## Open questions
 
-1. **The one ambiguity task 7 cannot choose today's outcome for.** The PM's two conditions hold with no exception (table rows
-   4-9, 15 and 17). But the sequence to fix (`b A, b B, f A, f B`) is, report for report, also this one: the dial brought A,
-   then B, one of the two reported nothing (its `open -b` failed, or B was in front and A's coming was merged), and inside
-   2 s of the last bring the person's own hand went to A, left it within 1 s, and went to B. Today that shows B's page; the
-   new rule keeps tmux's or herdr's page, on the agent the person swiped to last, which is in B, until their next switch.
-   Every rule that fixes the bug has this case, as nothing the filter hears tells the two apart; the exhaustive run shows
-   it is the only one. A settle of A, any other app between, the other order or a third report is today's outcome.
-   Recommended: yes, take it. On a no, tasks 7 and 8 and their two cases in task 4 go, with the spec's §7, and the rest of
-   the plan stands.
+None. The PM accepted task 7's one ambiguity (spec §7) and the one line in `devices.ts` (2026-11-30).

@@ -119,6 +119,12 @@ in front already (which reports nothing) leaves no turn behind: swipes within on
 today inside the 2 s and after them. An app brought but not named (a window known by its process alone) is as today. The
 table of sequences is the plan's, task 7. (PM, 2026-11-30.)
 
+One sequence of the person's own hand is taken for the dial's (accepted by the PM, 2026-11-30). The dial brought A, then
+B, and one of the two reported nothing. Inside 2 s of the last bring the person goes to A and, within 1 s, on to B. The
+reports are those of the bug, so no rule that fixes it can tell the two apart. Today B's page shows; now tmux's or herdr's
+page stays, on the agent swiped to last, which is in B, until the person's next switch. Any other order, a settle of A, or
+an app between is as today.
+
 §§1-5 and §7 fix the report with the CLI alone, on the firmware Diego has. §6 needs a firmware build.
 
 ## Not changed
