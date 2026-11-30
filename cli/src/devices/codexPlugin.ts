@@ -207,10 +207,10 @@ async function supportedRun(run: CodexRun | null): Promise<ClaudeRun | CodexFail
   return versionAtLeast(answer.stdout, MIN) ? run : UNSUPPORTED
 }
 
-/** Codex held by another command, once its turn was waited for; null: free. Asked before a home's config.toml is read:
- *  what it says while a command of Codex still writes is no answer. */
-async function held(run: CodexRun): Promise<CodexFailure | null> {
-  const hold = await run.hold?.()
+/** Codex held by another command, once its turn was waited for, [waitMs] or as long as a call waits; null: free. Asked
+ *  before a home's config.toml is read or written: what it says while a command of Codex still writes is no answer. */
+async function held(run: CodexRun, waitMs?: number): Promise<CodexFailure | null> {
+  const hold = await run.hold?.(waitMs)
   return hold ? failure(heldAs(hold), 'launcher') : null
 }
 
@@ -280,6 +280,9 @@ async function bringCurrent(deps: CodexInstallDeps, update: boolean): Promise<Co
   const at = installedAt(added.stdout, root)
   if (at !== true) return { ok: false, step: 'install', error: INSTALL_ERROR, reason: at || 'path', added: true }
   const outcome = update ? 'updated' : 'installed'
+  // Another process can have taken Codex's turn as the add ended, and its command may write config.toml.
+  const taken = await held(run, 0)
+  if (taken) return { ...taken, step: 'trust', added: true }
   const trust = writePluginTrust(deps.home, root, carriedCodexHash(deps.files, deps.platform))
   if (trust.ok) return { ok: true, outcome, trusted: true }
   // A copy that is not the carried one is left for Codex to ask the person about.

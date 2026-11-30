@@ -1,13 +1,13 @@
 /**
- * Claude Code's harness-device plugin: whether it is installed and on, and installing, turning on, updating or
- * uninstalling it, all through Claude Code's own `claude plugin` commands. Harness never writes Claude Code's settings
- * itself. The plugin comes from a marketplace folder Harness writes from what cli.js carries, which Claude Code reads in
+ * Claude Code's harness-device plugin: whether it is installed and on, which a status reads in Claude Code's settings, and
+ * installing, turning on, updating or uninstalling it, all through Claude Code's own `claude plugin` commands. Harness
+ * never writes Claude Code's settings itself. The plugin comes from a marketplace folder Harness writes from what cli.js carries, which Claude Code reads in
  * place, so no git or GitHub is needed. It runs in the `harness` command's own process (`harness device claude …`) and
  * in the devices' process, which sets the plugin up once a dial has attached. On Windows that is the core's process,
  * where the devices run through the inline door (services/inline.ts `startDevices`) until Windows services run in their
  * own process; elsewhere never the core's.
  */
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
@@ -45,14 +45,20 @@ export interface ClaudeInstallDeps extends ClaudeDeps {
   files: ClaudePluginFiles
 }
 
+/** [supported] is null where Claude Code was not asked its version, or has not answered. [installed]: its settings have
+ *  the plugin's entry; [enabled]: turned on; both null where they cannot be read. */
 export interface ClaudeStatus {
-  supported: boolean
-  installed: boolean
-  enabled: boolean
+  supported: boolean | null
+  installed: boolean | null
+  enabled: boolean | null
   claudeVersion: string | null
   /** Claude Code's commands that run; left out when there are none. */
   running?: ReturnType<typeof asListed>[]
 }
+
+/** What a status reads besides Claude Code: its commands in the record, null when that cannot be read; its settings file;
+ *  and where a version that could not be recorded is said. */
+export interface ClaudeSeen { running: readonly RunningCommand[] | null; settings: string; err(line: string): void }
 
 /** Whose `openharness` marketplace a home has: Harness's folder, the person's own, or none. */
 export type MarketplaceOwner = 'harness' | 'own' | 'none'
@@ -80,12 +86,18 @@ const FOLDER_ERROR = "Harness could not write Claude Code's plugin folder."
 const NO_ANSWER = 'Claude Code did not answer.'
 const UNLISTED = 'Claude Code did not list its plugins.'
 
-/** [bin], which is [engine]'s, run by lib/engineCommand.ts; [env] the child's environment and [cwd] its folder, the
- *  process's own by default. [log]: where a command left running is said; nowhere when left out. */
+/**
+ * [bin], which is [engine]'s, run by lib/engineCommand.ts; [env] the child's environment, the process's own by default.
+ * [cwd]: its folder. With none it is the home folder, as one left running keeps its folder open, which on Windows cannot be
+ * renamed or deleted then: never the project its caller is in. But for a Claude Code pointed at another home than
+ * ~/.claude, which would take ~/.claude's settings as a project's there: that one runs where its caller is.
+ * [log]: where a command left running is said; nowhere when left out.
+ */
 export function claudeRunner(
-  bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string, engine: EngineName = 'claude', log?: (line: string) => void,
+  bin: string, env = process.env, platform: NodeJS.Platform = process.platform, cwd?: string, engine: EngineName = 'claude', log?: (line: string) => void,
 ): ClaudeRun {
-  return engineRunner({ engine, bin, env, platform, cwd, maxBytes: MAX_OUTPUT_BYTES, log })
+  const elsewhere = engine === 'claude' && !!env.CLAUDE_CONFIG_DIR
+  return engineRunner({ engine, bin, env, platform, cwd: cwd ?? (elsewhere ? undefined : homedir()), maxBytes: MAX_OUTPUT_BYTES, log })
 }
 
 /** The Claude Code binary as Harness finds it for its own agents, run with no shell; null when it is not installed. */
@@ -298,35 +310,32 @@ async function userEntry(run: ClaudeRun): Promise<{ ok: true; entry?: Record<str
   return { ok: true, entry: plugins.find((plugin) => plugin.id === DIAL_PLUGIN_ID && plugin.scope === 'user') }
 }
 
+/** Whether the plugin is installed and on, by Claude Code's [settings]: a file that is not there has no entry of it. */
+function inSettings(settings: string): Pick<ClaudeStatus, 'installed' | 'enabled'> {
+  const state = readClaudePlugin(settings)
+  if (state === 'unknown' && existsSync(settings)) return { installed: null, enabled: null }
+  return { installed: state === 'on' || state === 'turned-off', enabled: state === 'on' }
+}
+
 /**
- * A list that cannot be read shows the plugin as not installed: the status has no failure to give. [seen]: Claude Code's
- * commands in the record, and the settings file: beside one that runs, Claude Code is not asked, and what it would have
- * told is read from its settings. No call waits for its turn, and one that did not have it, or is not over, is the last.
+ * Claude Code is asked its `--version` alone, which touches no login: what its plugin commands would tell is read from its
+ * settings, as whoever asks for a status may end this process and all it started (`harness logs export`, on Windows). It
+ * is not asked beside a command of its own that runs, or where nothing can say whether one does, and its turn is not waited
+ * for. With nothing [seen] the version is all that is told.
  */
-export async function claudeStatus({ run, platform }: ClaudeDeps, seen?: { running: readonly RunningCommand[]; settings: string }): Promise<ClaudeStatus> {
-  const running = [...seen?.running ?? []]
-  const status = (claudeVersion: string | null, installed: boolean, enabled: boolean): ClaudeStatus => ({
-    supported: supports(platform, claudeVersion), installed, enabled, claudeVersion,
+export async function claudeStatus({ run, platform }: ClaudeDeps, seen?: ClaudeSeen): Promise<ClaudeStatus> {
+  const asked = seen?.running !== null && !seen?.running.length
+  const answer = asked && run ? await run(['--version'], LOCAL_MS, 0) : null
+  const over = answer && notOver('claude', answer)
+  if (over && answer.unrecorded !== undefined) seen?.err(over.line)
+  const claudeVersion = answer && versionIn(answer, platform)
+  const running = [...seen?.running ?? [], ...answer?.running ? [answer.running] : []]
+  return {
+    supported: asked && !over ? supports(platform, claudeVersion) : null,
+    ...seen ? inSettings(seen.settings) : { installed: null, enabled: null },
+    claudeVersion,
     ...(running.length > 0 && { running: running.map((command) => asListed(command)) }),
-  })
-  const bySettings = (claudeVersion: string | null): ClaudeStatus => {
-    const state = seen ? readClaudePlugin(seen.settings) : 'unknown'
-    return status(claudeVersion, state === 'on' || state === 'turned-off', state === 'on')
   }
-  if (running.length > 0) return bySettings(null)
-  if (!run) return status(null, false, false)
-  const atOnce: ClaudeRun = async (args, timeMs) => {
-    const answer = await run(args, timeMs, 0)
-    if (answer.running) running.push(answer.running)
-    return answer
-  }
-  const answer = await askVersion(atOnce)
-  if (desktopApp(answer, platform)) return status(null, false, false)
-  const claudeVersion = versionIn(answer, platform)
-  if (notOver('claude', answer)) return bySettings(claudeVersion)
-  const plugins = await userEntry(atOnce)
-  if (!plugins.ok) return plugins.whole ? bySettings(claudeVersion) : status(claudeVersion, false, false)
-  return status(claudeVersion, !!plugins.entry, plugins.entry?.enabled === true)
 }
 
 /** Runs one call that changes something; a failure is the first line Claude Code wrote about it, and the call's step. */

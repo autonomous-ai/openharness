@@ -49,10 +49,12 @@ import { NOTICE_USAGE, runNotice } from '../devices/notice.js'
 import { type OrcaPluginDeps, type OrcaPluginRun, orcaRemove, orcaSetUp, orcaStatus } from '../devices/orcaPlugin.js'
 import { vscodeDisable, vscodeEnable, vscodeStatus, type VscodeChange, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { heldAs, notOver, TURN_WAIT_MS } from '../lib/engineCommand.js'
-import { listed as asListed } from '../lib/engineLines.js'
-import { engineRuns } from '../lib/engineRuns.js'
+import { listed as asListed, notRecorded } from '../lib/engineLines.js'
+import { engineRuns, type RunningCommand } from '../lib/engineRuns.js'
 import { askDataFolderServer } from '../lib/localSocket.js'
 import { localSocketRoute, socketIsPrivate } from '../lib/localTransport.js'
+import { errorKind } from '../lib/log.js'
+import { StateFileUnreadable } from '../lib/secureState.js'
 import { daemonPipe } from '../lib/windows/daemonPipe.js'
 import type { PipeTarget } from '../lib/windows/pipeClient.js'
 import { daemonPost, runAsked } from './asked.js'
@@ -143,10 +145,10 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
   const verb = words.length === 2 && words[0] === 'claude' ? words[1] : null
   switch (verb) {
     case 'status': {
-      const running = await engineRuns(deps.dataDir).running('claude')
-      const plugin = await claudeStatus({ run: deps.claude(), platform: deps.platform }, { running, settings: claudeSettingsPath() })
+      const running = await runningOf('claude', deps)
+      const plugin = await claudeStatus({ run: deps.claude(), platform: deps.platform }, { running, settings: claudeSettingsPath(), err: deps.err })
       // Off once disable marked it, even when the uninstall after it failed: the devices service sets nothing up then.
-      const status = { ...plugin, enabled: plugin.enabled && readRemoved(deps.dataDir).claude !== true }
+      const status = { ...plugin, enabled: readRemoved(deps.dataDir).claude === true ? false : plugin.enabled }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
       return 0
     }
@@ -170,6 +172,9 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
     case 'disable': {
       let leftOn = false
       const code = await turnOff('claude', claudeHome(), deps, async () => {
+        // With no `claude` to ask as well: its install may still run, and would put the plugin back.
+        const line = await heldLine('claude', deps)
+        if (line) return { ok: false, error: line }
         // Once the removal is saved, so the devices service turns no Orca home on again, and before the uninstall.
         leftOn = await turnOffShared(deps)
         // Installed while another home is on: the uninstall would take the shared files it names, and a later disable
@@ -220,10 +225,10 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
   const supported = deps.platform === 'darwin' || deps.platform === 'linux' || deps.platform === 'win32'
   switch (verb) {
     case 'status': {
-      const running = await engineRuns(deps.dataDir).running('codex')
+      const running = await runningOf('codex', deps)
       const status = {
         supported, installed: deps.codex(), enabled: setUp('codex', deps.dataDir),
-        ...(running.length > 0 && { running: running.map((command) => asListed(command)) }),
+        ...(running?.length && { running: running.map((command) => asListed(command)) }),
       }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
       return 0
@@ -353,7 +358,8 @@ const NO_CODEX_PLUGIN = 'This Harness build carries no Codex plugin.'
 const CODEX_SETUP_FAILED = 'Could not set up the Codex plugin.'
 const CODEX_REMOVE_FAILED = 'Could not remove the Codex plugin.'
 const CODEX_LEFT_ON = 'Codex was not found, so its harness-device plugin is still on; codex plugin remove harness-device@openharness removes it.'
-/** Said once for each Orca home that failed, never its path: Claude Code's own line names the account's folder. */
+/** Said once for each Orca home that failed, never its path: Claude Code's own line names the account's folder. Not for a
+ *  command that is not over, or could not be recorded, which has its own line. */
 const ORCA_ON_FAILED = 'Could not turn on Claude Code in one Orca account.'
 const ORCA_OFF_FAILED = 'Could not turn off Claude Code in one Orca account.'
 /** The default home's, from an Orca terminal: where Claude Code's sessions outside Orca run. */
@@ -368,6 +374,24 @@ function claudeSkillOn(dataDir: string): boolean {
 /** The same for Codex. A config.toml that does not parse is not on: Codex cannot start a session on it. */
 function codexSkillOn(deps: DeviceDeps): boolean {
   return readRemoved(deps.dataDir).codex !== true && codexPluginState(deps.codexHome) === 'on' && ownSkillIn(deps.codexHome)
+}
+
+/** What runs of [engine] by the record; null, and said, when that cannot be read. */
+async function runningOf(engine: DialEngine, deps: DeviceDeps): Promise<RunningCommand[] | null> {
+  try {
+    return await engineRuns(deps.dataDir).running(engine)
+  } catch (error) {
+    const code = error instanceof StateFileUnreadable ? error.failure : (error as NodeJS.ErrnoException).code
+    deps.err(notRecorded(engine, code ?? errorKind(error)))
+    return null
+  }
+}
+
+/** The line of a command of [engine] that still has its turn, once that was waited for, or of a record that cannot be read
+ *  or written; undefined: free. */
+async function heldLine(engine: DialEngine, deps: DeviceDeps): Promise<string | undefined> {
+  const hold = await engineRuns(deps.dataDir).hold(engine, TURN_WAIT_MS)
+  return hold ? notOver(engine, heldAs(hold))?.line : undefined
 }
 
 /** The Stop hook's report to the devices' listener, with no answer in NUDGE_ANSWER_MS read as none. */
@@ -421,39 +445,48 @@ async function sharedHomes(deps: DeviceDeps): Promise<{ defaultHome: string | nu
  * The plugin turned on in the other homes, one after another; a failure is said and the next is still tried. The Orca
  * homes it is on in then replace the command's own list in dial-skill.json, so the devices service leaves them alone:
  * one the person turns off afterwards stays off. dial-setup.json is the service's, never written here. The default home
- * left off fails the command: sessions outside Orca would not ring, and the devices turn on no Orca home.
+ * left off fails the command: sessions outside Orca would not ring, and the devices turn on no Orca home. So does a
+ * command that is not over, or could not be recorded: it is every home's, so its line is said once and no other is asked
+ * after it.
  */
 async function turnOnShared(deps: DeviceDeps): Promise<number> {
   const { defaultHome, orca } = await sharedHomes(deps)
-  const defaultOff = defaultHome !== null && !(await claudeHomeEnable({ run: deps.claudeIn(defaultHome), platform: deps.platform })).ok
-  if (defaultOff) deps.err(DEFAULT_ON_FAILED)
+  let code = 0
   const on: string[] = []
-  for (const home of orca) {
-    if ((await claudeHomeEnable({ run: deps.claudeIn(home), platform: deps.platform })).ok) on.push(home)
-    else deps.err(ORCA_ON_FAILED)
+  for (const home of defaultHome === null ? orca : [defaultHome, ...orca]) {
+    const isDefault = home === defaultHome
+    const result = await claudeHomeEnable({ run: deps.claudeIn(home), platform: deps.platform })
+    if (result.ok) {
+      if (!isDefault) on.push(home)
+      continue
+    }
+    deps.err(result.whole ? result.error : isDefault ? DEFAULT_ON_FAILED : ORCA_ON_FAILED)
+    if (isDefault || result.whole) code = 1
+    if (result.whole) break
   }
   if (writePluginHomes(deps.dataDir, on) !== undefined) {
     deps.err(SAVE_FAILED)
     return 1
   }
-  return defaultOff ? 1 : 0
+  return code
 }
 
 /**
  * The plugin turned off in the other homes, one after another, each failure said; true when one was left on. With no
- * `claude` there, a home whose settings read it on is one left on, as the command's own is.
+ * `claude` there, a home whose settings read it on is one left on, as the command's own is. A command that is not over,
+ * or could not be recorded, is every home's: its line is said once, and no other is asked after it.
  */
 async function turnOffShared(deps: DeviceDeps): Promise<boolean> {
   const { defaultHome, orca } = await sharedHomes(deps)
   let leftOn = false
   for (const home of defaultHome === null ? orca : [defaultHome, ...orca]) {
     const run = deps.claudeIn(home)
-    const off = run
-      ? (await claudeHomeDisable({ run, platform: deps.platform })).ok
-      : claudePluginState(join(home, 'settings.json')) !== 'on'
-    if (off) continue
+    const result = run && await claudeHomeDisable({ run, platform: deps.platform })
+    if (result ? result.ok : claudePluginState(join(home, 'settings.json')) !== 'on') continue
     leftOn = true
-    deps.err(home === defaultHome ? DEFAULT_OFF_FAILED : ORCA_OFF_FAILED)
+    const line = result && !result.ok && result.whole ? result.error : null
+    deps.err(line ?? (home === defaultHome ? DEFAULT_OFF_FAILED : ORCA_OFF_FAILED))
+    if (line !== null) break
   }
   return leftOn
 }
@@ -529,9 +562,8 @@ async function codexPluginOn(deps: DeviceDeps): Promise<number> {
  * waited for before any home's file is read, as what one says while a command of it still writes is no answer.
  */
 async function codexPluginOff(deps: DeviceDeps): Promise<{ ok: true } | { ok: false; error: string }> {
-  const hold = await engineRuns(deps.dataDir).hold('codex', TURN_WAIT_MS)
-  const held = hold && notOver('codex', heldAs(hold))
-  if (held) return { ok: false, error: held.line }
+  const line = await heldLine('codex', deps)
+  if (line) return { ok: false, error: line }
   const folder = harnessPath('claude-marketplace', deps.home)
   const { homes, recorded } = codexPluginHomes(deps)
   let error: string | undefined
