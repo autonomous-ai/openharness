@@ -42,7 +42,7 @@ time has passed; and when `harness logs export` ends the `harness device` comman
 
 ## Approaches
 
-- **A, chosen: a session of its own, output to files, a record per home.** The command needs nothing from its starter,
+- **A, chosen: a session of its own, output to files, a record of what runs.** The command needs nothing from its starter,
   so nothing of the starter's can end it. No extra process off Windows.
 - **B: a small keeper process beside each command**, which holds a lock and its output. A lock the OS frees and a bound
   on output, for about 40 MB a command on every OS and one more process that can die under it.
@@ -73,32 +73,29 @@ device claude|codex`, the uninstall), and the connectors' `codex plugin list|add
 themselves: a test fails when one imports `node:child_process` or the tie. 4685's own way is deleted. `--version` in
 these files goes the same way: one way, and Claude Code's is not known to be safe.
 
-### 2. One at a time in a home
+### 2. One at a time for an engine
 
-Two commands never run in one engine home at once from Harness, across all its processes (devices, connectors, core on
-Windows, the `harness` command, the uninstall).
+Two commands of one engine never run at once from Harness, whatever the home and across all its processes (devices,
+connectors, core on Windows, the `harness` command, the uninstall). Homes can share a login in ways Harness does not read
+(it names and reads no login), and two renewals of one login can lose it as a kill can; so the engine is the unit. The
+price: with several accounts, a command hung in one makes every account of that engine wait. The other engine goes on.
 
 - **The record** (`cli/src/lib/`, a file of its own; the other engine commands may count in it under their own kind).
-  In Harness's data folder, one entry a running command: kind, engine, hashes of the home's real path and of those files', the command in
-  fixed words (`plugin add`), its pid and start, its starter's pid and start, when it began and when its time is up. No
+  In Harness's data folder, one entry a running command: kind, engine, the command in fixed words (`plugin add`), its pid and start, its starter's pid and start, when it began and when its time is up. No
   path, output or argument. The *command* holds it: it counts while that process lives, so a restarted daemon sees it. A
   reused pid is told by its start (`lib/processLiveness.ts`; on Windows the process table, as the daemon lock does). It
   is written before the command is started and completed with its pid after, both under one short lock.
-- **A home** is a home folder and every home that shares with it, by a link, a file these commands write or the login
-  itself: `plugins`, `settings.json`, `config.toml`, `auth.json`, `.credentials.json` (4685's rule, moved to the record).
-  Two renewals of one login can lose it as a kill can. The files are never opened for it, only their real paths taken.
-- **Waiting.** A call waits up to 15 s for a command in its home whose time is not up, even when its starter is gone
+- **Waiting.** A call waits up to 15 s for a command of its engine whose time is not up, even when its starter is gone
   (an uninstall just stopped the daemon), then is `busy`. Its own time starts once it runs. Past that command's time it
   is `busy` at once.
 - **Left**: its time is up, or its starter is gone, and it runs.
-- **Hung.** Never ended, however long: a save can wait on a person (a keychain prompt). Its home stays busy until it ends
+- **Hung.** Never ended, however long: a save can wait on a person (a keychain prompt). Its engine stays busy until it ends
   or the computer restarts, and the person is told that way out (section 3). A second command is not started beside it,
   however long it has run, because nothing is known to keep the two apart. Read: Codex takes a file lock for the save
   and saves only over the tokens it renewed from, but holds no lock across processes from the request to the save, so a
   second command can renew with a token the first has already spent. Not known: what the server does then. Claude Code has
   files that lock a renewal; what a second command does beside them is not known.
-- **Bound.** With 4 or more commands left for an engine, no command of that engine starts: `busy`. Those running at that
-  moment can still be left too (at most one a home), so it is where starting stops, not an exact count.
+- **Bound.** At most one command of an engine runs, so at most one is ever left: two on the computer.
 - **Not recordable** (the data folder cannot be read or written, the disk is full): nothing is started, and the answer is
   `unrecorded`, with the error's code, never `busy`. Each caller says that cause: "Harness could not write its data folder
   (ENOSPC), so it did not run Codex.", and the setup counts `failed · record ENOSPC`.
@@ -110,24 +107,24 @@ command ends while it lives.
 
 `timedOut` and `busy` are one thing to a caller: not known, and not over.
 
-- **All the plugin code.** In a home with a command still running it makes no other call and writes no trust record.
-  "Nothing to take out", read from such a home's file, is not an answer: a removal there fails `busy`. An install that
+- **All the plugin code.** With a command of that engine still running it makes no other call of it and writes no trust
+  record. "Nothing to take out", read from a home's file then, is not an answer: a removal fails `busy`. An install that
   timed out is not followed by its marketplace update. Harness's other writers (hooks, MCP entries, the skill's file) are
   as they are: they race a running engine's own writes today, and no login is in them. Harness's marketplace folder is
   written and removed as now; at worst a left add fails.
-- **Dial setup** (devices). Counted `failed · still running` or `failed · busy`, its hour waited, the next home tried.
-  An install the setup left, still running when the person disables, is owed: taken out at a pass after it ends, as a
-  failed undo is now.
-- **`harness device ... enable|disable`.** Fails with one line: "Codex is still working (plugin add). Try again in a
-  minute.", and for one that has run over 10 minutes: "Codex has been working (plugin add) for 3 hours. If it does not
-  end, restart this computer." The removal's mark is saved first, as now. An Orca account's home says its own line, as now.
-- **Uninstall.** As 4685 has it: names the command, does nothing more in that home, ends on time, exit 1. Every
+- **Dial setup** (devices). Counted `failed · still running` or `failed · busy`, its hour waited. An install the setup
+  left, still running when the person disables, is owed: taken out at a pass after it ends, as a failed undo is now.
+- **The line.** Wherever a person is told, it names the command and for how long: "Codex has been working (plugin add) for
+  3 minutes. Try again in a minute."; over 10 minutes: "Codex has been working (plugin add) for 3 hours. If it does not
+  end, restart this computer." One line, the same for every caller.
+- **`harness device ... enable|disable`.** Fails with that line. The removal's mark is saved first, as now. An Orca
+  account's home says its own line, as now.
+- **Uninstall.** As 4685 has it: names the command, asks that engine nothing more, ends on time, exit 1. Every
   command the record holds, whoever started it, is named on screen before the data folder goes. On Windows the
   left command's Node can hold `runtime`: the same line says what may stay in Harness's folder, and to restart this computer before
   installing again.
 - **Gmail, Calendar, Drive, Microsoft 365.** The list: unknown is shown as now, and the next look has it. Connect and
-  remove: "Codex is still working. Try again in a minute.", at once when the home is busy;
-  over 10 minutes, "Codex has been busy for 3 hours. If it does not end, restart this computer."
+  remove: that line, at once when the engine's command is past its time.
 - **`harness logs export`.** Unchanged: ending `harness device ... status` no longer ends the engine.
 
 ### 4. Seen
@@ -136,8 +133,8 @@ command ends while it lives.
   command is found ended. No path, argument or output. A one-off command (`harness device ...`, the
   uninstall) says its line and logs nothing.
 - `harness device claude status` and `codex status` read the record first and have `running`: a list, for that engine, of
-  each command's words, pid and minutes; left out when empty. With one running in the status's own home, Claude Code is
-  not asked: installed and on are read from its settings, and the version is null. The status never waits for a turn. The
+  each command's words, pid and minutes; left out when empty. With one of Claude Code running, it is not
+  asked: installed and on are read from its settings, and the version is null. The status never waits for a turn. The
   log bundle carries both already.
 - The setup's daily tally counts the two reasons.
 
@@ -167,20 +164,20 @@ on macOS and Windows: its time, and on Windows the memory of the extra Node, whi
 
 Runner, with a fake program that records each signal and its end: at its time it gets none and ends by itself; with too
 much output; when its starter is ended by SIGKILL; when its starter's process group gets SIGINT and SIGHUP; its answer
-when it ends in time. A Windows spec of the same on CI's Windows job. Record: two processes, one home, never two at
+when it ends in time. A Windows spec of the same on CI's Windows job. Record: two processes, one engine, two homes, never two at
 once; a wait of at most 15 s; one past its time answers busy at once, for as long as it runs; a dead starter's;
-4 hung for one engine, seen again by a new process (a restarted daemon): still listed, still said, none started, the
+one hung, seen again by a new process (a restarted daemon): still listed, still said, none of that engine started, the
 other engine's started; the 16 MiB; a dead entry and a reused pid leave; an unwritable folder starts nothing. Callers: each line of section 3. The import rule of section 1.
 
 ## Design (docs/feature-design-rules.md)
 
 1. **Growth.** Entry: created before a start; gone when its process ends (its starter, or the next call by anyone).
-   Left: kept while it runs; from 4 for an engine nothing new starts. Lost starter: kept while the process runs. Uninstall without `--keep-data`:
+   Left: kept while it runs, at most one an engine. Lost starter: kept while the process runs. Uninstall without `--keep-data`:
    goes with the data folder. Output files: with their entry; else the OS clears temporary files.
-2. **Concurrency.** One short lock on the record file. Invariants (one a home, no start from 4 left, recorded before it runs) are
+2. **Concurrency.** One short lock on the record file. Invariants (one an engine, recorded before it runs) are
    decided and written under it. A holder that dies leaves a lock told stale by its process.
 3. **Read cost.** One small file a call, and a liveness check an entry; no read on an idle daemon.
-4. **Scale.** 64 homes is the devices' own bound. The first sign: the tally's `busy`.
+4. **Scale.** 64 homes is the devices' own bound, run one after another as now. The first sign: the tally's `busy`.
 5. **Compatibility.** An older CLI ignores the record and does what it did. `running` in `status --json` is a new
    optional field; its readers are the log bundle (prints it whole) and the plugins, which read other fields.
 6. **Migration and rollback.** None; a rolled-back CLI leaves one small file.
