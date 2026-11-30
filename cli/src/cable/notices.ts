@@ -65,6 +65,10 @@ export const NOTICE_KEYS_MAX = 4
 export const NOTICE_KEY_MAX_CHARS = 160
 /** A card goes at this age, live or from the file: what it asked for is a day old. */
 export const NOTICE_MAX_AGE_MS = 24 * 3_600_000
+/** How long after Clarify its agent's next ring is excused from the limits: one that comes later is its own. */
+export const NOTICE_EXCUSE_MS = 600_000
+/** The agents excused at once, the one excused longest ago dropped first. */
+const NOTICE_EXCUSED_MAX = 20
 
 /** A pending card as `dial-notices.json` keeps it; `at` is the wall-clock ms it was shown. */
 export interface StoredNotice {
@@ -96,8 +100,8 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'replied' | 'sixth' | 'full' | 'replaced' | 'tapped' | 'gone'
-  | 'detached' | 'cleared' | 'expired'
+export type NoticeEnd = 'done' | 'prompted' | 'spoken' | 'replied' | 'clarified' | 'sixth' | 'full' | 'replaced' | 'tapped'
+  | 'gone' | 'detached' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when a dial rings for it now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
@@ -106,8 +110,8 @@ export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
-  done: 'done', prompted: 'typed', spoken: 'voice', replied: 'voice', gone: 'gone', detached: 'gone', tapped: 'gone',
-  cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+  done: 'done', prompted: 'typed', spoken: 'voice', replied: 'voice', clarified: 'clarify', gone: 'gone', detached: 'gone',
+  tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
@@ -156,6 +160,8 @@ interface Pending {
   needQuiet?: true
   /** The monotonic time it became new there (NeedCard). */
   newAt?: number
+  /** Rung as Clarify asked: it takes no part of the hour, shown or roused. */
+  excused?: true
 }
 
 /** A card as a dial that says `needs` shows it: a row of its own. `session` is its first key when that names a session of
@@ -211,6 +217,8 @@ export class Notices {
   /** The cards an answer is on its way for, there or gone: one send of a card at a time, from whichever dial. */
   private readonly claims = new Set<string>()
   private readonly limits: NoticeLimits
+  /** The agents whose next notice is excused, and when each was, the one excused longest ago first. */
+  private readonly excusedAt = new Map<string, number>()
   /** The one timer, due at the oldest card's 24 hours by the wall clock; none with no card. */
   private timer?: { due: number; cancel: () => void }
   /** What went since the start, and since the person's local day began, by reason: in memory, for tests and the log. */
@@ -250,7 +258,8 @@ export class Notices {
     // ask with the person away still rings.
     const present = this.deps.present(caller.agentId)
     const rang = this.deps.needs() ? !present : reaches && !present
-    if (!this.limits.take(caller.agentId, ask.text, rang)) return answer('limited')
+    const excused = this.takeExcuse(caller.agentId)
+    if (!this.limits.take(caller.agentId, ask.text, rang && !excused)) return answer('limited')
     // Drawn again while its first characters name a pending card: its agent closes it by them.
     let uuid = this.deps.uuid()
     while (this.cards.has(uuid.slice(0, CARD_ID_CHARS))) uuid = this.deps.uuid()
@@ -258,7 +267,7 @@ export class Notices {
     const card: Pending = {
       agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind: noticeKind(line), host: caller.host, who: caller.who,
       keys: caller.keys, at: this.deps.clock(), ...(reaches && present && { quiet: true as const }), ...(!reaches && { silent: true as const }),
-      ...(present && { needQuiet: true as const }),
+      ...(present && { needQuiet: true as const }), ...(excused && { excused: true as const }),
     }
     this.renew(card)
     this.change(() => {
@@ -347,10 +356,21 @@ export class Notices {
 
   /** A voice that answered that card reached its agent: that card goes, and no other. Whether it was still there. */
   replied(id: string): boolean {
-    const card = this.cards.get(id)
-    if (!card) return false
-    this.drop([card], 'replied')
-    return true
+    return this.dropOne(id, 'replied')
+  }
+
+  /** Clarify on that card reached its agent: that card goes, and no other. Whether it was still there. */
+  clarified(id: string): boolean {
+    return this.dropOne(id, 'clarified')
+  }
+
+  /** Clarify asked that agent to ring again, and no card holds the ask any more (Diego, 2026-11-30): its next notice is
+   *  refused by no limit and takes no part of the hour, within NOTICE_EXCUSE_MS. */
+  excuse(agentId: string): void {
+    this.limits.excuse(agentId)
+    this.excusedAt.delete(agentId)
+    this.excusedAt.set(agentId, this.deps.now())
+    if (this.excusedAt.size > NOTICE_EXCUSED_MAX) this.excusedAt.delete(this.excusedAt.keys().next().value!)
   }
 
   /** Its agent left: its cards go. Nothing for an agent with none. */
@@ -411,7 +431,7 @@ export class Notices {
    *  its agent closes it by; undefined when none was. */
   rouse(agentId: string): { id: string; kind: NoticeKind } | undefined {
     const card = this.faces().get(agentId)?.card
-    if (!card?.quiet || !this.deps.connected() || !this.limits.takeHour()) return undefined
+    if (!card?.quiet || !this.deps.connected() || !this.takeHour(card)) return undefined
     // A dial mutes a question under an id it holds, so the held one closes and the card rings under a new one, in the
     // same place of the order. It keeps the card's id: the agent closes it by the id it was given.
     this.deps.close(agentId, card.id)
@@ -431,7 +451,7 @@ export class Notices {
     const roused: Pending[] = []
     for (const card of this.of(agentId)) {
       if (!card.needQuiet || card.quiet) continue
-      if (!this.limits.takeHour()) break
+      if (!this.takeHour(card)) continue
       delete card.needQuiet
       this.renew(card)
       roused.push(card)
@@ -515,6 +535,18 @@ export class Notices {
     if (!card.needQuiet && !card.restored && !this.deps.held(card.agentId)) card.newAt = this.deps.now()
   }
 
+  /** Whether that agent's notice is excused: once, as it is its next. */
+  private takeExcuse(agentId: string): boolean {
+    const at = this.excusedAt.get(agentId)
+    this.excusedAt.delete(agentId)
+    return at !== undefined && this.deps.now() - at < NOTICE_EXCUSE_MS
+  }
+
+  /** Whether that quiet card may ring now: one of the hour's twenty, which an excused one takes no part of. */
+  private takeHour(card: Pending): boolean {
+    return card.excused === true || this.limits.takeHour()
+  }
+
   /** Whether an answered send tells that the words reached that card's agent: never a Harness pane's, whose send answers
    *  ok whatever came of it and whose turn's start says nothing of who wrote it. */
   private heardHere(card: Pending): boolean {
@@ -546,6 +578,13 @@ export class Notices {
    *  an id no card has names none. */
   private drop(cards: readonly Pending[], end: NoticeEnd): void {
     if (cards.length > 0) this.change(() => { for (const card of cards) this.remove(card, end) })
+  }
+
+  /** The card of that id goes. Whether it was there. */
+  private dropOne(id: string, end: NoticeEnd): boolean {
+    const card = this.cards.get(id)
+    if (card) this.drop([card], end)
+    return card !== undefined
   }
 
   private remove(card: Pending, end: NoticeEnd): void {

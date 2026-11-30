@@ -92,6 +92,7 @@ import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
 import { noticeSummary } from '../cable/dialText.js'
 import { Needs, type NeedRow } from '../cable/needs.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
+import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { listedAgent, noticeAnswered, noticeKeys, Notices, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
 import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
@@ -2166,6 +2167,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     now: monotonic,
     clock: Date.now,
     uuid: randomUUID,
+    rules: NOTICE_RULES,
   })
   const needRows = (): NeedRow[] => {
     rowEntries = new Map(outsideEntries().map((entry) => [entry.agent.id, entry]))

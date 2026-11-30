@@ -4,6 +4,7 @@
 
 import { createHash } from 'node:crypto'
 import { dialText, noticeSummary } from './dialText.js'
+import type { NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
@@ -35,14 +36,16 @@ export interface NeedsDeps {
   now(): number                    // monotonic ms
   clock(): number                  // wall-clock ms: a card's age is told by it
   uuid(): string
+  rules: NoticeRules
 }
 
 const VOICE_KEEP_MS = 1_000
 
-/** A card's button: none for one that proceeds (P3), for a caller with no session (P5), in a Harness pane (P6), and where
- *  no route takes words (P20). */
-export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice'>): NeedRow['act'] {
-  return card.kind !== 'proceeding' && card.session !== undefined && card.host !== 'harness' && deps.voice(card.agentId) ? 'v' : ''
+/** A card's buttons: none for one that proceeds (P3), for a caller with no session (P5), in a Harness pane (P6), and where
+ *  no route takes words (P20). Clarify is Claude Code's alone: Diego said yes to no other (2026-11-30). */
+export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'rules'>): NeedRow['act'] {
+  if (card.kind === 'proceeding' || card.session === undefined || card.host === 'harness' || !deps.voice(card.agentId)) return ''
+  return deps.rules.clarify && card.engine === 'claude' ? 'vc' : 'v'
 }
 
 interface Wait { id: string; text: string; at: number; newAt?: number }
@@ -97,7 +100,7 @@ export class Needs {
     const where = card.who ? 'the app' : this.where(agentId, card.host)
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
-      act: cardAct(card, { voice: (agent) => this.voice(agent) }), where: proceeds ? '' : where, newAt,
+      act: cardAct(card, { voice: (agent) => this.voice(agent), rules: this.deps.rules }), where: proceeds ? '' : where, newAt,
       takes: !proceeds && !this.deps.present(agentId),
     }
   }
