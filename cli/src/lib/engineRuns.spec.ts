@@ -1200,12 +1200,15 @@ describe('what a left command wrote', () => {
   })
 
   describe('on a full disk', () => {
-    /** There is no room for the lock or for the record, as [needs] says, until an output is cut. */
-    function full(needs: string, code = 'ENOSPC'): void {
+    /** There is no room for the lock or for the record, as [needs] says, while anything is in [taken]: what was tried. */
+    function full(taken: string, needs: string, code = 'ENOSPC'): string[] {
+      const tried: string[] = []
       disk.before = (call, path) => {
-        if (call === 'cut') disk.before = null
-        else if (needs === 'the lock' ? path === lock : isSave(path)) throw refused(code)
+        if (call === 'cut' || !(needs === 'the lock' ? path === lock : isSave(path))) return
+        tried.push(path)
+        if (existsSync(taken) && size(taken) > 0) throw refused(code)
       }
+      return tried
     }
 
     it.each([
@@ -1217,7 +1220,7 @@ describe('what a left command wrote', () => {
       clock += MINUTE
       // Another process than this one.
       if (starter === 'one that is gone') write(record().map((row) => ({ ...row, by: GONE })))
-      full(needs, code)
+      full(over, needs, code)
       expect(await harness().look()).toBe(1)
       expect(size(over)).toBe(0)
       expect(record()).toMatchObject([{ id, emptied: true }])
@@ -1246,7 +1249,7 @@ describe('what a left command wrote', () => {
       const { id } = await started()
       const over = output(id, 'out', 16 * MIB + 1)
       clock += MINUTE
-      full('the record', 'EACCES')
+      full(over, 'the record', 'EACCES')
       await expect(harness().look()).rejects.toMatchObject({ code: 'EACCES' })
       expect(size(over)).toBe(16 * MIB + 1)
     })
@@ -1279,6 +1282,72 @@ describe('what a left command wrote', () => {
       expect(await harness().look()).toBe(1)
       expect(record()).toMatchObject([{ id, emptied: true }])
       expect(lines).toEqual([EMPTIED])
+    })
+
+    describe('by a command that has ended', () => {
+      it.each(['the lock', 'the record'].flatMap((needs): Array<[string, string, () => Promise<unknown>, unknown]> => [
+        [needs, 'a look', () => harness().look(), 0],
+        [needs, 'its engine\'s hold', () => harness().hold('codex', 0), null],
+        [needs, 'the other engine\'s start', () => harness().start(ask({ engine: 'claude' }), () => command()), expect.objectContaining({ run: { pid: 1000 } })],
+      ]))('goes first, its starter gone, with no room for %s (%s)', async (needs, _, call, answer) => {
+        const [theirs, other] = [entry({ by: GONE }), entry({ engine: 'claude', pid: GONE, kind: 'another' })]
+        write([theirs, other])
+        const [taken, kept] = [theirs, other].map(({ id }) => output(String(id), 'out', 36 * MIB)) as [string, string]
+        full(taken, needs)
+        expect(await call()).toEqual(answer)
+        expect(existsSync(outputFolder(dataDir, String(theirs.id)))).toBe(false)
+        expect(record().map(({ id }) => id)).not.toContain(theirs.id)
+        expect(lines).toEqual(['[engine] codex plugin list ended after 1 minute · pid 4242'])
+        expect(size(kept)).toBe(36 * MIB)
+      })
+
+      it.each(['the lock', 'the record'])('goes first, its end said by this process and its folder not removed then, with no room for %s', async (needs) => {
+        const { id } = await started()
+        const taken = output(id, 'out', 36 * MIB)
+        full(taken, needs)
+        disk.removing = async () => { throw refused('EBUSY') }
+        expect(await harness().ended(id)).toEqual({ emptied: false, owed: true })
+        disk.removing = null
+        expect(await harness().look()).toBe(0)
+        expect(existsSync(outputFolder(dataDir, id))).toBe(false)
+        expect(record()).toEqual([])
+      })
+
+      it.each([
+        ['another process that lives', 4243], ['this process, which has not said its end', process.pid],
+      ])('is kept, its starter %s: it may be reading it', async (_, by) => {
+        const theirs = entry({ by, until: clock })
+        write([theirs])
+        live.add(by)
+        const taken = output(String(theirs.id), 'out', 36 * MIB)
+        const tried = full(taken, 'the record')
+        await expect(harness().look()).rejects.toMatchObject({ code: 'ENOSPC' })
+        expect(size(taken)).toBe(36 * MIB)
+        expect(record()).toEqual([theirs])
+        expect(tried).toHaveLength(1)
+      })
+
+      it('is kept, its starter gone, when there is no lock for another cause', async () => {
+        const theirs = entry({ by: GONE })
+        write([theirs])
+        const taken = output(String(theirs.id), 'out', 36 * MIB)
+        full(taken, 'the lock', 'EACCES')
+        await expect(harness().look()).rejects.toMatchObject({ code: 'EACCES' })
+        expect(size(taken)).toBe(36 * MIB)
+      })
+
+      it('is kept when it runs after all: its pid was written after the look, its starter gone right after that', async () => {
+        const mine = entry({ pid: null, by: GONE })
+        write([mine])
+        const taken = output(String(mine.id), 'out', 1)
+        beforeTheLock(() => {
+          write([{ ...mine, pid: 4242 }])
+          live.add(4242)
+          throw refused('ENOSPC')
+        })
+        await expect(harness().look()).rejects.toMatchObject({ code: 'ENOSPC' })
+        expect(size(taken)).toBe(1)
+      })
     })
   })
 
