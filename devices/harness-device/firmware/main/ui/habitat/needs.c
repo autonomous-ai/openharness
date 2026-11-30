@@ -174,7 +174,7 @@ bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *requ
     if (!strcmp(n->line_id, id)) n->line_id[0] = 0;
     return true;
 }
-// The send is over without its words having arrived: `line` goes under its buttons.
+// The send is over without its words having arrived: `line` takes the place of its machine and age.
 static void not_sent(ht_needs_t *n, const char *line)
 {
     snprintf(n->line_id, sizeof n->line_id, "%s", n->sending);

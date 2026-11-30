@@ -2943,7 +2943,8 @@ static void needs_back_checks(void) {
     needs_up("ab",false); s.voice_return=NEEDS; s.voice_open=true; view(VOICE); needs_tick(10100); needs_rows("ab",10200);
     assert(needs_state("a")==HT_NEED_OPENED && s.view==VOICE);
     s.voice_open=false; view(HOME); needs_tick(10300); assert(needs_state("a")==HT_NEED_ASIDE);
-    // What a page has under its buttons when it is closed goes with the page; what is said after that waits for the bell.
+    // The line a page has in its machine and age row when it is closed goes with the page; what is said after that waits for
+    // the bell.
     needs_up("a",false); COPY(needs.line_id,"a"); COPY(needs.again,"a"); view(HOME); needs_tick(10100);
     assert(!needs.line_id[0] && !needs.again[0]); COPY(needs.line_id,"a"); needs_tick(10200); needs_tick(10300); assert(needs.line_id[0]);
     needs_up("a",false); assert(ht_needs_send(&needs,"a",HT_NEED_CLARIFY,"c-1",10000)); view(HOME);

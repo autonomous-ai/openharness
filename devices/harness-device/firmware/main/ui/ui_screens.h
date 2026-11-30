@@ -284,7 +284,7 @@ void ui_notif_replace(const cable_notif_t *rows, int count);
 bool ui_needs_replace(const ht_need_t *rows, int count, int total);
 // The rows belonged to a daemon that is gone, or to one that no longer says it takes an answer to them.
 void ui_needs_forget(void);
-// The answer to cable_client_clarify. `message`, when there is one, is shown verbatim under the buttons.
+// The answer to cable_client_clarify. `message`, when there is one, is shown verbatim in the row of the machine and the age.
 void ui_clarify_result(const char *id, const char *request, bool ok, const char *message);
 // Append a commander event to a project's tile as a readable text card (keeps the last 2).
 // kind: "say" | "act" | "ask" | "done" | "error". session_id is the dbSessionId for voice resume.

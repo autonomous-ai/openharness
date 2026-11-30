@@ -28,7 +28,7 @@ typedef struct {
     uint32_t opened_ms, sending_until;   // opened_ms: the screen opened, or the page shown changed by itself
     char sending[16], request[24];   // the row whose Voice or Clarify is on its way, "" = none
     char again[16];                  // the row whose Voice heard nothing, the caller's to set; until its page is left
-    char line_id[16], line[120];     // the row with a line under its buttons; until its page is left or the next press
+    char line_id[16], line[120];     // the row with a line in its machine and age row; until its page is left or the next press
     uint8_t sending_kind;
     bool by_itself;
 } ht_needs_t;
