@@ -199,8 +199,9 @@ describe('the gateway\'s merge of the dial\'s day', () => {
   })
 
   it('waits go to the used or the unused day, with its flag', () => {
-    const usedDay = shift(TODAY, -3), unusedDay = shift(TODAY, -2), noWait = shift(TODAY, -1)
+    const elsewhereDay = shift(TODAY, -4), usedDay = shift(TODAY, -3), unusedDay = shift(TODAY, -2), noWait = shift(TODAY, -1)
     const file = fileOf({
+      [elsewhereDay]: { dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_wait_elsewhere_under_30s: 1 },
       [usedDay]: { dial_connected_installation_days: 1, dial_used_installation_days: 1, dial_wait_dial_under_30s: 2,
         dial_wait_elsewhere_over_10m: 1, dial_wait_none: 1 },
       [unusedDay]: { dial_connected_installation_days: 1, dial_wait_elsewhere_30s_to_2m: 3, dial_wait_none: 2 },
@@ -208,6 +209,7 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     })
     const adds = merge(freshDialRecord(false), file, TODAY).adds
     expect(totals(adds, /^dial_wait_/)).toEqual({
+      [`${elsewhereDay} dial_wait_used_day_installation_days`]: 1, [`${elsewhereDay} dial_wait_used_day_elsewhere_under_30s`]: 1,
       [`${usedDay} dial_wait_used_day_installation_days`]: 1, [`${usedDay} dial_wait_used_day_dial_under_30s`]: 2,
       [`${usedDay} dial_wait_used_day_elsewhere_over_10m`]: 1, [`${usedDay} dial_wait_used_day_none`]: 1,
       [`${unusedDay} dial_wait_unused_day_installation_days`]: 1, [`${unusedDay} dial_wait_unused_day_elsewhere_30s_to_2m`]: 3,
