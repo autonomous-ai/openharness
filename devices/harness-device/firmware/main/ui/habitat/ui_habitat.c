@@ -1793,9 +1793,10 @@ static void inbox_line(ht_scene_t *f, int x, int y, const ht_font_t *font, uint1
     if (text[0]) focus_clipped(f, x, y, font, ink, text, strlen(text), 8, 458);
     if (f->count == before) ht_text(f, 0, 0, 1, font, BG, BG, "");
 }
-// A page of the inbox or of the needs rows, as its block says it; no text, no page. `lift` raises it from the middle.
+// A page of the inbox or of the needs rows, as its block says it; no text, no page. `said` is a line in the machine's
+// place; `lift` raises the block from the middle.
 typedef struct {
-    const char *machine, *engine, *name, *text;
+    const char *machine, *said, *engine, *name, *text;
     const ht_font_t *body;
     int lines, lift;
 } inbox_block_t;
@@ -1817,13 +1818,16 @@ static void inbox_block(ht_scene_t *f, int cx, uint8_t alpha, const inbox_block_
     ht_lv_label(&label, body, b->text, LINE_W, b->lines, true);
     int lines = label.lines < b->lines ? label.lines : b->lines;
     char name[HT_TEXT_BYTES], machine[HT_TEXT_BYTES] = "";
-    if (b->machine[0]) ht_fit_width(machine, sizeof machine, b->machine, LINE_W, mid);
+    const char *first = b->said ? b->said : b->machine;
+    const ht_font_t *top_font = b->said ? &ht_lv_inter_20.base : mid;
+    if (first[0]) ht_fit_width(machine, sizeof machine, first, LINE_W, top_font);
     int engine = ht_focus_engine_index(b->engine);
     int lead = engine >= 0 ? MARK : DOT;
     ht_fit_width(name, sizeof name, b->name, LINE_W - lead - MARK_GAP, mid);
     int h = (machine[0] ? ROW + GAP : 0) + ROW + GAP + lines * PITCH, top = (HT_HEIGHT - h) / 2 - b->lift;
-    int mw = ht_measure(mid, machine);
-    inbox_line(f, cx - mw / 2, css_line(mid, 24, top, ROW), mid, muted, machine);
+    int mw = ht_measure(top_font, machine);
+    inbox_line(f, cx - mw / 2, css_line(top_font, b->said ? 20 : 24, top, ROW), top_font,
+               b->said ? ht_character_caption_ink(color(0xeaeaf0), BG, alpha) : muted, machine);
     if (machine[0]) top += ROW + GAP;
     int nw = ht_measure(mid, name), row = cx - (lead + MARK_GAP + nw) / 2;
     if (row < 8 || row + lead > 458 || (engine >= 0 && alpha < 128)) ht_text(f, 0, 0, 1, mid, BG, BG, "");
@@ -1933,8 +1937,9 @@ static void render_focus_inbox(ht_scene_t *f)
 /*
  * THE NEEDS YOU ROWS (Diego, 2026-11-30: the notice-reply mockup's layout A): the inbox's page, 12 px up, with two
  * pills under its text, Voice and Clarify, or one in the middle; a row that takes neither says where it is answered.
- * The page's place among all the rows, or its one line, is under them. The text's target ends above the pills', which
- * are a thumb's size each and do not meet. Thirty runs whatever the row is.
+ * Under them, the page's place among all the rows. Its one line takes the place of the machine and the age: under the
+ * pills the glass is too narrow for it. The text's target ends above the pills', which are a thumb's size each and do
+ * not meet. Thirty runs whatever the row is.
  */
 static void needs_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
 {
@@ -1950,6 +1955,7 @@ static void needs_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
                      &ht_lv_inter_25.base);
         copy(from + strlen(from), sizeof when, when);
         b.machine = from;
+        if (!strcmp(needs.line_id, row->id)) b.said = needs.line;
         b.engine = row->engine;
         b.name = row->name[0] ? row->name : row->agent;
         b.text = row->text[0] ? row->text : "Needs your answer";
@@ -1992,12 +1998,9 @@ static void render_needs(ht_scene_t *f)
         focus_put(f, FACE_CX(340), 372, 340, mid, color(0x8a8a99), BG, label, true);
     }
     while (f->count < pills + 4) ht_text(f, 0, 0, 1, mid, BG, BG, "");
-    char under[sizeof needs.line] = "";
-    bool said = !strcmp(needs.line_id, row->id);
-    if (said) COPY(under, needs.line);
-    else if (needs.total > 1) snprintf(under, sizeof under, "%d/%d", current + 1, needs.total);
-    focus_put(f, FACE_CX(340), css_line(small, 20, 416, 28), 340, small, color(said ? 0xeaeaf0 : 0x8a8a99), BG,
-              under, true);
+    char count[16] = "";
+    if (needs.total > 1) snprintf(count, sizeof count, "%d/%d", current + 1, needs.total);
+    focus_put(f, FACE_CX(340), css_line(small, 20, 416, 28), 340, small, color(0x8a8a99), BG, count, true);
     // The age is told in minutes and hours: it changes at one of the row's minutes.
     uint32_t now = ms(), into = (row->age_s % 60 * 1000 + (now - row->received_ms)) % 60000;
     s.timer_at = now + 60000 - into;
