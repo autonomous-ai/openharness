@@ -31,6 +31,8 @@ import type { HookFileRemoval } from '../../engines/kit/hookRemovalOutcome.js'
 import { BRIDGE_FILE, type BridgeRecord } from '../../homeMove/bridge.js'
 import { OWN_FILES } from '../../homeMove/plan.js'
 import type { SpawnLockOwner, SpawnLockPurpose } from '../daemonSpawnLock.js'
+import { working } from '../engineLines.js'
+import type { RunningCommand } from '../engineRuns.js'
 import type { AgentsStopped } from './agents.js'
 import type { DialPluginRemoval } from './dialPlugin.js'
 import type { PtyHostEnd } from './ptyHosts.js'
@@ -155,6 +157,8 @@ export interface UninstallDeps {
   removeHooks(): Promise<UninstallHookFile[]>
   /** [starting]: called once, only when an engine is asked to do something. */
   removeDialPlugin(keepData: boolean, starting: () => void): Promise<DialPluginRemoval>
+  /** The engines' commands that run, whoever started them (lib/engineRuns.ts), by the record in the data folder. */
+  runningCommands(): Promise<RunningCommand[]>
   /** mac and Linux: the launchers in ~/.local/bin (on Windows they are in ~\.harness\bin, with the rest). A launcher
    *  removed is its path; one that could not be, the path and why. */
   removeLaunchers(): Array<string | { path: string; failed: string }>
@@ -323,8 +327,8 @@ function stillThere(deps: UninstallDeps, root: string, links: readonly StillTher
 }
 
 /**
- * Windows: what a command of the dial plugin's step that still runs can keep past the last step's tries, as one problem.
- * The runtime, whose node.exe holds it (devices/runToEnd.ts), and the plugin's folder, which it can read, when some of
+ * Windows: what a command of an engine that still runs can keep past the last step's tries, as one problem.
+ * The runtime, whose node.exe holds it (lib/engineCommand.ts), and the plugin's folder, which it can read, when some of
  * that is in [left].
  */
 function mayStay(deps: UninstallDeps, plan: RemovalPlan, left: readonly StillThere[]): string[] {
@@ -334,9 +338,9 @@ function mayStay(deps: UninstallDeps, plan: RemovalPlan, left: readonly StillThe
 }
 
 /**
- * The files of [dir], one of the roots; [running]: a command of the dial plugin's step still runs. Returns false when
- * they were not removed nor set to be: the uninstall is then only partly done. [handover.done] is set once a Windows last
- * step has them, and the uninstall marker with them.
+ * The files of [dir], one of the roots; [running]: a command of an engine still runs. Returns false when they were not
+ * removed nor set to be: the uninstall is then only partly done. [handover.done] is set once a Windows last step has
+ * them, and the uninstall marker with them.
  */
 function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, running: boolean, problems: string[], handover: { done: boolean }): boolean {
   const windows = deps.platform === 'win32'
@@ -555,6 +559,14 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
 
   await step(problems, (detail) => `Harness could not take itself off your PATH (${detail}): remove its entry yourself`,
     () => reportPath(deps, deps.removePathEntry(), problems))
+
+  // Before the roots' files, which take the record.
+  await step(problems, (detail) => `Harness could not tell which commands of Claude Code and Codex still run (${detail}): let any of them end before you install Harness again`, async () => {
+    for (const command of await deps.runningCommands()) {
+      running = true
+      deps.out(`· ${working(command.engine, command)}`)
+    }
+  })
 
   // Before the roots' files: the bridge's record is in the state root, which they take.
   if (deps.move) removeMoved(deps, deps.move, problems)
