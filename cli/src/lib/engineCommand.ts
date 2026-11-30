@@ -5,11 +5,11 @@
  *
  * Its output goes to two files only this account reads, as a pipe would break under it once this process has gone.
  */
-import type { ChildProcess } from 'node:child_process'
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import { commandWords, notRecorded, stillWorking, type EngineName } from './engineLines.js'
+import { startEngine } from './engineProcess.js'
 import { engineRuns, outputFolder, type EngineHold, type EngineRuns, type RunningCommand } from './engineRuns.js'
 import { errorKind } from './log.js'
 import { WindowsProgramRefused } from './windows/program.js'
@@ -29,13 +29,7 @@ export interface EngineRun {
   readonly hold?: (waitMs?: number) => Promise<EngineHold | null>
 }
 
-type Stdio = 'pipe' | 'ignore' | number
-
-/** A session of its own, which nothing of this process's ends and which does not hold it. What it throws was not started. */
-export type StartEngine = (options: {
-  file: string; args: readonly string[]; env?: NodeJS.ProcessEnv; cwd?: string; platform?: NodeJS.Platform
-  stdin: Stdio; stdout: Stdio; stderr: Stdio
-}) => { child: ChildProcess; pid: number | null; ended: Promise<number | null> }
+export type StartEngine = typeof startEngine
 
 /** [maxBytes]: output past it, on either stream, is no answer. [dataDir]: env.ADAPTER_DATA_DIR when left out. */
 export interface EngineRunnerOptions {
@@ -96,7 +90,7 @@ export function watchLeftCommands(dataDir: string, log: (line: string) => void):
   return look(dataDir, engineRuns(dataDir, log))
 }
 
-export function engineRunner(options: EngineRunnerOptions, deps: { start: StartEngine; runs?: EngineRuns }): EngineRun {
+export function engineRunner(options: EngineRunnerOptions, deps: { start: StartEngine; runs?: EngineRuns } = { start: startEngine }): EngineRun {
   const { engine, bin: file, maxBytes, dataDir = env.ADAPTER_DATA_DIR, log = () => {} } = options
   const runs = deps.runs ?? engineRuns(dataDir, log)
 
