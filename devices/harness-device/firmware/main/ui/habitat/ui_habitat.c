@@ -17,6 +17,7 @@
 #include "focus_faces.h"
 #include "ui_screens.h"
 #include "display.h"
+#include "touch.h"
 #include "audio_client.h"
 #include "audio_capture.h"
 #include "config_store.h"
@@ -1227,6 +1228,8 @@ static bool question_view(view_t v);
 // What a Needs you row waits for before it takes the screen, as it is now.
 static ht_needs_guard_t needs_guard(void)
 {
+    touch_stats_t touch;
+    touch_stats(&touch);
     return (ht_needs_guard_t){
         .connected = s.connected,
         .updating = s.view == OTA || fw_update_active(),
@@ -1243,7 +1246,8 @@ static ht_needs_guard_t needs_guard(void)
         // "Try again" after one that heard nothing.
         .told = s.voice_retry_until || (s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
                                                               !strcmp(s.title, "Question changed"))),
-        .finger = s.touch_down,
+        // A contact the driver swallows, after a bad reading or to wake the glass, is told to nobody here.
+        .finger = s.touch_down || touch.held_now,
         .last_touch = s.last_touch,
     };
 }
