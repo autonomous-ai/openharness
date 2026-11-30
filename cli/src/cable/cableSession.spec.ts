@@ -20,11 +20,14 @@ import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
+import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { AppWake } from './hosts/appWake.js'
 import { ClaudeAppSource } from './hosts/claudeAppSource.js'
 import { CodexAppSource } from './hosts/codexAppSource.js'
-import { observedAgentId } from './hosts/observed.js'
+import { observedAgentId, ObservedSource } from './hosts/observed.js'
 import { HostRegistry } from './hosts/registry.js'
+import type { PtyProcess } from './hosts/scannedApp.js'
+import { createTmuxAdapter, createTmuxOuter, OUTER_EVERY_MS } from './hosts/tmux.js'
 import type { AppEntry, AppList, AppPick, HostAgent, HostSource } from './hosts/types.js'
 import type { RegisteredSession } from '../lib/registry.js'
 
@@ -5826,6 +5829,343 @@ describe('the machine list with no window', () => {
         { t: 'agent', id: 'o1', name: 'scratch', engine: 'claude', model: '', effort: '', machineId: 'mac-local', machine: 'this-mac', host: 'ghostty', caps: 's' },
       ])
     } finally { await session.stop() }
+  })
+})
+
+describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe-design.md)", () => {
+  const agent = (id: string, app: string, over: Partial<HostAgent> = {}): HostAgent => ({
+    id, engine: 'claude', name: id, host: app, app, state: 'idle', lastActivityAt: 0, unseenDone: false, ...over,
+  })
+
+  /** A Pro greeted on the real host, filter and session over the source `make` gives, with `before` settled in front at
+   *  the greeting. `host.front` alone is a report; `front` is the report and the app staying in front. A bring's window
+   *  stays open until a report or `after(DIAL_BRINGS_MS)`. */
+  async function pro(make: (host: () => DaemonCableHost) => HostSource, before: string) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    let timers: Array<{ ms: number; run: () => void }> = []
+    let session: CableSession | undefined
+    const switched = vi.fn()
+    const openEnded = vi.fn()
+    const appPickBrought = vi.fn()
+    const host: DaemonCableHost = new DaemonCableHost({
+      sessions: () => [], displayName: () => '', machineName: () => 'this-mac', machineId: () => 'mac-local', computerId: () => 'abc',
+      sendTurn: vi.fn(), stopTurn: vi.fn(), answer: vi.fn(), recent: () => [], recentAsks: () => [], log: vi.fn(),
+      openEnded, appPickBrought,
+      appRandom: () => 0,
+      appTimer: (ms, run) => {
+        const timer = { ms, run }
+        timers.push(timer)
+        return () => { timers = timers.filter((t) => t !== timer) }
+      },
+      // As devices.ts tells its dials.
+      appSwitched: (cause) => {
+        switched(cause)
+        queueMicrotask(() => { void session?.syncAgents() })
+      },
+    })
+    host.setRegistry(new HostRegistry([host.harness, make(() => host)]))
+    /** The last timer of that length still waiting runs out; none waiting, nothing does. */
+    const after = (ms: number) => {
+      const timer = timers.filter((t) => t.ms === ms).at(-1)
+      timers = timers.filter((t) => t !== timer)
+      timer?.run()
+    }
+    const front = (app: string) => { host.front(app); after(FRONT_SETTLE_MS) }
+    front(before)
+    const c = await connect(host)
+    session = c.session
+    onTestFinished(() => c.session.stop())
+    const { port } = c
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
+    await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+    /** A push gap later, whatever changed has gone. */
+    const pushed = async (ms = 1_100) => {
+      vi.advanceTimersByTime(ms)
+      await c.session.syncAgents()
+    }
+    await pushed()
+    switched.mockClear()
+    /** The Pro says `msg`, and once `meanwhile` is done the open it made has ended and what its end sends has gone. */
+    const opening = async (msg: Record<string, unknown>, ended: Mock, meanwhile?: () => Promise<void>) => {
+      const calls = ended.mock.calls.length
+      const mark = port.sent.length
+      port.say(msg)
+      await meanwhile?.()
+      await vi.waitFor(() => expect(ended).toHaveBeenCalledTimes(calls + 1))
+      await settle()
+      return mark
+    }
+    return {
+      host, session: c.session, port, switched, after, front, pushed,
+      pick: (app: string, meanwhile?: () => Promise<void>) => opening({ t: 'app.pick', app }, appPickBrought, meanwhile),
+      swipe: (agentId: string, meanwhile?: () => Promise<void>) => opening({ t: 'agent.open', agentId }, openEnded, meanwhile),
+      shown: async () => (await host.listAgentSnapshot({ apps: true })).apps?.shown,
+      /** The page each `apps` frame from `from` on says. */
+      pages: (from: number) => port.sent.slice(from).filter((m) => m.t === 'apps').map((m) => m.shown),
+      /** Each whole list from `from` on, as its rows' hosts by id. */
+      lists: (from: number) => {
+        const out: Array<Record<string, unknown>> = []
+        let rows: Record<string, unknown> = {}
+        for (const m of port.sent.slice(from)) {
+          if (m.t === 'agents.begin') rows = {}
+          else if (m.t === 'agent') rows[m.id as string] = m.host
+          else if (m.t === 'agents.end') out.push(rows)
+        }
+        return out
+      },
+      focuses: (from: number) => port.sent.slice(from).filter((m) => m.t === 'focus').map((m) => m.agentId),
+    }
+  }
+
+  describe('over a plain source', () => {
+    const inTmux = (id: string, app: string) => agent(id, app, { nest: 'tmux', host: 'tmux' })
+    /** t1's client is in iTerm2, t2's in Ghostty, and d1 has none; g1 leads Ghostty's page, so the greeting lands the
+     *  record on none of tmux's and a pick of tmux brings its first, t1. */
+    const tmuxAgents = () => [inTmux('t1', 'iterm'), agent('g1', 'ghostty'), inTmux('t2', 'ghostty'), inTmux('d1', 'terminal'),
+      agent('i1', 'iterm'), agent('i2', 'iterm')]
+
+    /** One in `unopened` does not come forward. As open.ts: an agent with no app known brings none. */
+    async function plain(start: HostAgent[] = tmuxAgents(), unopened: string[] = []) {
+      let agents = start
+      const world = await pro((host) => ({
+        id: 'observed',
+        list: () => agents,
+        capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
+        focus: async ({ id, app }) => {
+          if (app !== 'terminal') host().dialBrings()
+          return !unopened.includes(id)
+        },
+      }), 'ghostty')
+      const change = (id: string, over: Partial<HostAgent>) => { agents = agents.map((a) => a.id === id ? { ...a, ...over } : a) }
+      return { ...world, change }
+    }
+
+    it("the sequence of 10:13: tmux picked, then swiped, keeps tmux's page", async () => {
+      const { pick, swipe, front, pushed, pages, lists, shown } = await plain()
+      const mark = await pick('tmux')
+      front('iterm')
+      await pushed()
+      for (const [id, app] of [['t2', 'ghostty'], ['t1', 'iterm']]) {
+        await swipe(id)
+        front(app)
+        await pushed()
+      }
+      expect([...new Set(pages(mark))]).toEqual(['tmux'])
+      expect(lists(mark)).toEqual([{ t1: 'tmux', t2: 'tmux', d1: 'tmux' }])
+      expect(await shown()).toBe('tmux')
+    })
+
+    it("herdr's page of five, three in Herdr and two in iTerm2, walked by agent.open: one apps and one list at the pick and none after", async () => {
+      const apps: Array<[string, string]> = [['h1', 'herdr'], ['n1', 'iterm'], ['h2', 'herdr'], ['n2', 'iterm'], ['h3', 'herdr']]
+      const five = apps.map(([id, app]) => agent(id, app, app === 'herdr' ? {} : { nest: 'herdr', host: 'herdr' }))
+      const { pick, swipe, front, pushed, pages, lists, shown } = await plain([agent('g1', 'ghostty'), ...five])
+      const mark = await pick('herdr')
+      front('herdr')
+      await pushed()
+      for (const [id, app] of [...apps.slice(1), apps[0]]) {
+        await swipe(id)
+        front(app)
+        await pushed()
+      }
+      expect(pages(mark)).toEqual(['herdr'])
+      expect(lists(mark)).toEqual([{ h1: 'herdr', n1: 'herdr', h2: 'herdr', n2: 'herdr', h3: 'herdr' }])
+      expect(await shown()).toBe('herdr')
+    })
+
+    it('back from a detached agent onto one with a terminal app', async () => {
+      const { pick, swipe, front, pushed, shown } = await plain(tmuxAgents(), ['d1'])
+      await pick('tmux')
+      front('iterm')
+      await pushed()
+      await swipe('d1')
+      await swipe('t1')
+      await pushed()
+      expect(await shown()).toBe('tmux')
+    })
+
+    it("a detached agent's failed open is the record", async () => {
+      const { pick, swipe, front, pushed, change, lists, focuses } = await plain(tmuxAgents(), ['d1'])
+      await pick('tmux')
+      front('iterm')
+      await pushed()
+      await swipe('t1')
+      const mark = await swipe('d1')
+      change('d1', { name: 'renamed' })
+      await pushed(5_000)
+      expect(lists(mark).length).toBeGreaterThan(0)
+      expect([...new Set(focuses(mark))]).toEqual(['d1'])
+    })
+
+    it('another app settling in front after the terminal app closed turns the page', async () => {
+      const { pick, front, pushed, change, shown } = await plain()
+      await pick('tmux')
+      front('iterm')
+      change('t1', { app: 'terminal' })
+      await pushed()
+      expect(await shown()).toBe('tmux')
+      front('ghostty')
+      expect(await shown()).toBe('ghostty')
+    })
+  })
+
+  describe("over the observed source and the person's tmux", () => {
+    const A = observedAgentId('claude', 'sess-a')
+    const B = observedAgentId('claude', 'sess-b')
+    const C = observedAgentId('claude', 'sess-c')
+    /** A's agent (100) and B's (101), each under its pane's shell and tmux's server (80), and A's client (4300) in Terminal. */
+    const TABLE: PtyProcess[] = [
+      { pid: 100, ppid: 90, tty: 'ttys010', executable: 'claude' }, { pid: 90, ppid: 80, tty: 'ttys010', executable: 'zsh' },
+      { pid: 101, ppid: 91, tty: 'ttys011', executable: 'claude' }, { pid: 91, ppid: 80, tty: 'ttys011', executable: 'zsh' },
+      { pid: 80, ppid: 1, executable: 'tmux' }, { pid: 4300, ppid: 4298, executable: 'tmux' },
+      { pid: 4298, ppid: 1, executable: '/Users/u/Applications/Terminal.app/Contents/MacOS/Terminal' },
+    ]
+    const inPane = (pane: string) => ({ TMUX_PANE: pane, TERM_PROGRAM: 'tmux' })
+
+    /** A in pane %3, its client in Terminal, and B in %4, with none; with `tab`, C in a tab of Terminal's. Terminal is
+     *  settled in front at the greeting. Nothing is run: tmux's answers and each open's end are the test's. */
+    async function observed(tab = false) {
+      const tmux = { clients: '1794700050|4300|/dev/ttys004\n' }
+      const opens: Array<(opened: boolean) => void> = []
+      const now = () => Date.now()
+      const log = () => {}
+      const run = async (_file: string, args: string[]) => {
+        const a = args.includes('%3')
+        const stdout = args[0] === 'display-message' ? (a ? '90|work|\n' : '91|other|\n') : args[0] === 'list-clients' && a ? tmux.clients : ''
+        return { code: 0, stdout }
+      }
+      const tmuxDeps = { run, tmux: async () => ({ state: 'present' as const }), processes: async () => TABLE, log, platform: 'darwin' as const }
+      let src!: ObservedSource
+      const hook = (event: 'session-start' | 'turn-start', sessionId: string, callerPid: number, hostHints: Record<string, string>) =>
+        src.ingest({ engine: 'claude', sessionId, event, cwd: '/work/proj', callerPid, hostHints })
+      const listed = (id: string) => src.list().find((a) => a.id === id)
+      const world = await pro((host) => {
+        src = new ObservedSource({
+          now, log,
+          platform: 'darwin',
+          processes: async () => TABLE,
+          alive: () => true,
+          openSessions: { owners: async () => new Map(), busy: async () => true },
+          sessionRows: { find: async () => new Map() },
+          lastAnswer: async () => undefined,
+          fileStamp: async () => null,
+          excluded: [],
+          outer: createTmuxOuter({
+            ...tmuxDeps, now,
+            tty: async (pid) => TABLE.find((p) => p.pid === pid)?.tty,
+            roots: ['/Users/u/Applications/'],
+            bundleId: async () => 'com.apple.Terminal',
+          }),
+          actions: {
+            adapters: [createTmuxAdapter({ ...tmuxDeps, front: () => host().latestFront() })],
+            modReady: () => false,
+            toMod: async () => 'busy',
+            canOpen: () => true,
+            // As open.ts: only a known app is brought. Terminal, in front already, reports nothing.
+            open: (_id, { bundle }) => {
+              if (bundle) host().dialBrings()
+              return new Promise((end) => { opens.push(end) })
+            },
+            codexQueue: { can: () => false, send: async () => ({ outcome: 'busy' }) },
+            codexHomes: () => [],
+            claudeHome: '/Users/u/.claude',
+            claudePluginState: () => 'unknown',
+            count: () => {},
+          },
+        })
+        hook('session-start', 'sess-a', 100, inPane('%3'))
+        hook('session-start', 'sess-b', 101, inPane('%4'))
+        if (tab) hook('session-start', 'sess-c', 4301, { __CFBundleIdentifier: 'com.apple.Terminal' })
+        return src
+      }, 'terminal-app')
+      await vi.waitFor(() => expect([listed(A), listed(B)]).toMatchObject([{ app: 'terminal-app', nest: 'tmux' }, { app: 'terminal', nest: 'tmux' }]))
+      await world.pushed()
+      world.switched.mockClear()
+      return {
+        ...world,
+        /** The open under way ends so, once it was asked and `meanwhile` is done. */
+        ends: (opened: boolean, meanwhile?: () => Promise<void>) => {
+          const asked = opens.length
+          return async () => {
+            await vi.waitFor(() => expect(opens).toHaveLength(asked + 1))
+            await meanwhile?.()
+            opens[asked](opened)
+          }
+        },
+        /** Terminal closed, and A's next turn looks its client up, past the answer the lookup holds. */
+        clientGone: async () => {
+          tmux.clients = ''
+          vi.advanceTimersByTime(OUTER_EVERY_MS)
+          hook('turn-start', 'sess-a', 100, inPane('%3'))
+          await vi.waitFor(() => expect(listed(A)).toMatchObject({ app: 'terminal', nest: 'tmux' }))
+        },
+      }
+    }
+
+    /** tmux picked, and B, which has no client, swiped to: its open fails. */
+    async function onTmux() {
+      const world = await observed()
+      const mark = await world.pick('tmux', world.ends(true))
+      await world.pushed()
+      await world.swipe(B, world.ends(false))
+      await world.pushed()
+      return { ...world, mark }
+    }
+    /** tmux's page and A's row on it never went, and the record is A, the agent swiped to. */
+    async function kept({ mark, pushed, shown, pages, lists, session }: Awaited<ReturnType<typeof onTmux>>) {
+      await pushed()
+      expect(await shown()).toBe('tmux')
+      expect([...new Set(pages(mark))]).toEqual(['tmux'])
+      expect(lists(mark).filter((list) => !(A in list))).toEqual([])
+      expect(lists(mark).at(-1)).toMatchObject({ [A]: 'tmux' })
+      expect(session.focusRecorded()).toBe(A)
+    }
+
+    it('the lookup lands with no client before the swipe', async () => {
+      const world = await onTmux()
+      await world.clientGone()
+      await world.pushed()
+      await world.swipe(A, world.ends(false))
+      await kept(world)
+    })
+
+    it('the lookup lands with no client during its open', async () => {
+      const world = await onTmux()
+      await world.swipe(A, world.ends(true, async () => {
+        await world.clientGone()
+        await world.pushed()
+      }))
+      await kept(world)
+    })
+
+    it('the lookup lands with no client after it', async () => {
+      const world = await onTmux()
+      await world.swipe(A, world.ends(true))
+      await world.clientGone()
+      await kept(world)
+    })
+
+    it("on Terminal's own page the lookup takes the row off: with another agent there the page stays", async () => {
+      const { clientGone, pushed, shown, lists, switched, port } = await observed(true)
+      expect(await shown()).toBe('terminal-app')
+      const mark = port.sent.length
+      await clientGone()
+      await pushed()
+      expect(await shown()).toBe('terminal-app')
+      expect(lists(mark)).toEqual([{ [C]: 'terminal-app' }])
+      expect(switched).not.toHaveBeenCalled()
+    })
+
+    it("on Terminal's own page the lookup takes the row off: with none left the page turns", async () => {
+      const { clientGone, pushed, shown, lists, switched, port } = await observed()
+      expect(await shown()).toBe('terminal-app')
+      const mark = port.sent.length
+      await clientGone()
+      await pushed()
+      expect(await shown()).toBe('tmux')
+      expect(lists(mark)).toEqual([{ [A]: 'tmux', [B]: 'tmux' }])
+      expect(switched.mock.calls).toEqual([['empty']])
+    })
   })
 })
 
