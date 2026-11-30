@@ -411,7 +411,7 @@ describe('Claude Code', () => {
     const { done, problems } = await r.run()
     expect(done).toEqual(['turned the Harness Device plugin off in ~/orca-b', CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT])
     // Never its uninstall, which would take the files every home names.
-    expect(problems).toEqual([`Harness could not turn the Harness Device plugin off in ~/orca a's (exit 1): run \`CLAUDE_CONFIG_DIR='${a.replace('\'', '\'\\\'\'')}' claude plugin disable ${PLUGIN}\` from your home folder`])
+    expect(problems).toEqual([`Harness could not turn the Harness Device plugin off in ~/orca a's (exit 1): run \`CLAUDE_CONFIG_DIR='${a.replace('\'', '\'\\\'\'')}' claude plugin disable ${PLUGIN}\` from ~/orca a's`])
   })
 
   it('a home the person moved, with plugins of its own, is uninstalled in by name, known by its skills folder or an Orca list', async () => {
@@ -447,7 +447,7 @@ describe('Claude Code', () => {
     expect(await r.run()).toEqual({
       ...NOTHING,
       notes: [
-        `Claude Code was not found, so the Harness Device plugin is still on in ~/orca: once it is back, run \`CLAUDE_CONFIG_DIR='${orca}' claude plugin disable ${PLUGIN}\` from your home folder`,
+        `Claude Code was not found, so the Harness Device plugin is still on in ~/orca: once it is back, run \`CLAUDE_CONFIG_DIR='${orca}' claude plugin disable ${PLUGIN}\` from ~/orca`,
         `Claude Code was not found, so the Harness Device plugin is still on: once it is back, run \`${CLAUDE_COMMAND}\` from your home folder`,
       ],
     })
@@ -477,7 +477,7 @@ describe('Claude Code', () => {
     for (const home of ['~/.claude', '~/it\'s']) r.answers.set(`claude ${home}: --version`, { code: null, refused: true })
     expect((await r.run()).problems).toEqual([
       claudeLeft('launcher'),
-      `Harness could not take the Harness Device plugin out of Claude Code in ~/it's (launcher): run \`$env:CLAUDE_CONFIG_DIR='${work.replace('\'', '\'\'')}'; ${CLAUDE_COMMAND}\` from your home folder`,
+      `Harness could not take the Harness Device plugin out of Claude Code in ~/it's (launcher): run \`$env:CLAUDE_CONFIG_DIR='${work.replace('\'', '\'\'')}'; ${CLAUDE_COMMAND}\` from ~/it's`,
     ])
     expect(r.changes()).toEqual([])
   })
@@ -514,7 +514,7 @@ describe('Claude Code', () => {
     expect(await r.run()).toEqual({
       ...NOTHING, problems: [
         `Harness could not take the Harness Device plugin out of Claude Code (not listed): run \`claude plugin disable ${PLUGIN}\` from your home folder`,
-        `Harness could not take the Harness Device plugin out of Claude Code in ~/work (not listed): run \`CLAUDE_CONFIG_DIR='${work}' claude plugin disable ${PLUGIN}\` from your home folder`,
+        `Harness could not take the Harness Device plugin out of Claude Code in ~/work (not listed): run \`CLAUDE_CONFIG_DIR='${work}' claude plugin disable ${PLUGIN}\` from ~/work`,
       ],
     })
   })
@@ -832,7 +832,7 @@ describe('bounds', () => {
       ...NOTHING, done: ['removed the dial skill from ~/.claude/skills'],
       problems: [
         claudeLeft('timeout'),
-        `Harness could not take the Harness Device plugin out of Claude Code in ~/work (timeout): run \`CLAUDE_CONFIG_DIR='${work}' ${CLAUDE_COMMAND}\` from your home folder`,
+        `Harness could not take the Harness Device plugin out of Claude Code in ~/work (timeout): run \`CLAUDE_CONFIG_DIR='${work}' ${CLAUDE_COMMAND}\` from ~/work`,
         codexLeft('timeout'),
       ],
     })

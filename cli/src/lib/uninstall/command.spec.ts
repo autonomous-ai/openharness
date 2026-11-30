@@ -896,6 +896,16 @@ describe('harness uninstall on Windows, what it left', () => {
       expect(t.marks).toEqual(['mark first'])
     })
 
+    // Between the last step's start and the pass, whose own check then refuses it (checkRemovable).
+    it('the root, seen by the pass before it looks at anything', async () => {
+      const refused = new RemovalRefused(`Harness will not remove "${root}": it is a link to another folder.`)
+      const t = fake({ ...win, removeInline: () => { throw refused } })
+      expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+      expect(t.err).toEqual([partly, became('~\\.harness')])
+      expect(t.out.filter((line) => line.includes('once this command has exited'))).toEqual([])
+      expect(t.marks).toEqual(['mark first'])
+    })
+
     it('what else is left is the person\'s to delete, as no last step tries it again', async () => {
       const t = await uninstall([{ path: `${root}\\pty`, code: 'EBUSY' }, { path: `${root}\\cli`, code: 'ELOOP' }], '--keep-data')
       expect(t.err).toEqual([partly, became('~\\.harness\\cli, or ~\\.harness itself,'), '  · could not remove ~\\.harness\\pty (EBUSY): delete it yourself'])
@@ -911,12 +921,10 @@ describe('harness uninstall on Windows, what it left', () => {
   })
 
   it('a pass that failed is a problem, and not a claim that nothing was or will be deleted', async () => {
-    for (const error of [new RemovalRefused('Harness will not remove "C:\\Users\\u\\.harness": it is a link to another folder.'), new Error('boom')]) {
-      const t = fake({ ...win, removeInline: () => { throw error } })
-      expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
-      expect(t.err).toEqual([except, `  · Harness could not check what it left in ~\\.harness (${error.message.replace(/\.$/, '')}): once this command has exited, look in ~\\.harness and in C:\\T\\h.log`])
-      expect(t.out.some((line) => line.includes('goes once') || line.startsWith('Harness is uninstalled'))).toBe(false)
-    }
+    const t = fake({ ...win, removeInline: () => { throw new Error('boom') } })
+    expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+    expect(t.err).toEqual([except, '  · Harness could not check what it left in ~\\.harness (boom): once this command has exited, look in ~\\.harness and in C:\\T\\h.log'])
+    expect(t.out.some((line) => line.includes('goes once') || line.startsWith('Harness is uninstalled'))).toBe(false)
   })
 })
 
