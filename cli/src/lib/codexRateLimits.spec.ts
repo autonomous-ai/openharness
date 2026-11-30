@@ -390,11 +390,11 @@ describe('how a read ends', () => {
   it('what it writes on after its answer is read and dropped', async () => {
     const codex = fakeStart(answering())
     await read(codex)
-    // One line without end: nothing may collect it.
+    // One line without end: nothing may collect it, from its first byte.
+    expect(codex.stdout.listenerCount('data')).toBe(0)
     codex.stdout.write('x'.repeat(1024 * 1024))
     await advance(0)
     expect(codex.stdout.readableLength + codex.stdout.writableLength).toBe(0)
-    expect(codex.stdout.listenerCount('data')).toBe(0)
   })
 
   /** It answers `initialize`, then writes on until that is [bytes] together, in two parts that each end in [end]. */
