@@ -74,7 +74,11 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
       pin: (id, agentId) => notices.pin(id, agentId),
       excuse: (agentId) => {
         steps.push('excuse')
-        notices.excuse(agentId)
+        const takeBack = notices.excuse(agentId)
+        return () => {
+          steps.push('take back')
+          takeBack()
+        }
       },
       clarified: (id) => {
         steps.push('clarified')
@@ -483,11 +487,37 @@ describe('a Clarify on a card', () => {
     it('counts the press, claims its card, asks the list once and calls the route, all in the call\'s own tick', async () => {
       const { sends, ring, steps, answer } = rig(ON)
       const clarify = sends.clarify(ring())
-      expect(steps).toEqual(['used', 'claim', 'listed', 'send'])
+      // Excused before the route, whose agent may ring before it answers.
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send'])
       answer({ ok: true })
       await clarify
-      // Excused first, so no ring comes between its card's end and that; and the card goes before its claim does.
-      expect(steps).toEqual(['used', 'claim', 'listed', 'send', 'excuse', 'clarified', 'release'])
+      // The card goes before its claim does.
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'clarified', 'release'])
+    })
+
+    // A route that types answers seconds after its agent started, which may ring by then: that ring is the one asked for.
+    it('lets its agent ring while the route has yet to answer, and that ring is the one excused', async () => {
+      const { sends, ring, again, cards, ends, answer } = rig(ON)
+      const id = ring()
+      const clarify = sends.clarify(id)
+      const rang = again()
+      expect(rang).toMatchObject({ result: 'shown', card: { rang: true } })
+      answer({ ok: true })
+      expect(await clarify).toEqual({ ok: true })
+      expect(ends).toEqual([['a', id, 'clarified']])
+      expect(cards()).toEqual([rang.card!.id])
+      expect(again().result).toBe('limited')
+    })
+
+    it('refused, takes back no other Clarify\'s excuse of that agent', async () => {
+      const { sends, ring, again, answer } = rig(ON)
+      const cards = [ring(), ring('a', ASK_2)]
+      const presses = cards.map((id) => sends.clarify(id))
+      answer({ ok: true })
+      answer(BUSY)
+      await Promise.all(presses)
+      expect(again().result).toBe('shown')
+      expect(again().result).toBe('limited')
     })
 
     it('that reached its agent takes that card alone, and answers nothing', async () => {
@@ -554,7 +584,7 @@ describe('a Clarify on a card', () => {
       if (now) listed.set('a', now)
       else listed.delete('a')
       expect(await sends.clarify(id)).toEqual(CHANGED)
-      expect(steps).toEqual(['used', 'claim', 'listed', 'release'])
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'take back', 'release'])
       expect([sent, ends]).toEqual([[], []])
       expect(cards()).toEqual([id])
       state.clock += MIN - 1
@@ -570,7 +600,7 @@ describe('a Clarify on a card', () => {
       const clarify = sends.clarify(id)
       answer(refusal)
       expect(await clarify).toStrictEqual(refusal)
-      expect(steps).toEqual(['used', 'claim', 'listed', 'send', 'release'])
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'take back', 'release'])
       expect(ends).toEqual([])
       expect(cards()).toEqual([id])
       expect(notices.pin(id, 'a')).toEqual(pinned)
@@ -582,25 +612,29 @@ describe('a Clarify on a card', () => {
     it.each<[string, () => SendOutcome | Promise<SendOutcome>]>([
       ['throws at once', () => { throw new Error('broken') }], ['fails later', () => Promise.reject(new Error('broken'))],
     ])('its route %s: the card stays, nobody is excused, and a press after it goes', async (_, broken) => {
-      const { sends, ring, steps, ends, cards, routed } = rig(ON)
+      const { sends, ring, again, steps, ends, cards, routed, state } = rig(ON)
       const id = ring()
       routed(broken)
       await expect(sends.clarify(id)).rejects.toThrow('broken')
-      expect(steps).not.toContain('excuse')
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'take back', 'release'])
       expect(ends).toEqual([])
       expect(cards()).toEqual([id])
+      state.clock += MIN - 1
+      expect(again().result).toBe('limited')
       routed(() => ({ ok: true }))
       expect(await sends.clarify(id)).toEqual({ ok: true })
       expect(cards()).toEqual([])
     })
 
     it('lets go of its card also when the card\'s end throws', async () => {
-      const { sends, ring, notices, state, answer } = rig(ON)
+      const { sends, ring, notices, state, steps, answer } = rig(ON)
       const id = ring()
       const clarify = sends.clarify(id)
       state.endThrows = true
       answer({ ok: true })
       await expect(clarify).rejects.toThrow('the end')
+      // It reached, so its agent stays excused.
+      expect(steps).not.toContain('take back')
       expect(notices.claim(id)).toBeTypeOf('function')
     })
 
@@ -612,7 +646,7 @@ describe('a Clarify on a card', () => {
         expect(await sends.clarify(id)).toEqual(SENDING)
         // It had no claim, so it lets go of none: a third is told the same.
         expect(await sends.clarify(id)).toEqual(SENDING)
-        expect(steps).toEqual(['used', 'claim', 'listed', 'send', 'used', 'claim', 'used', 'claim'])
+        expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'used', 'claim', 'used', 'claim'])
         answer({ ok: true })
         expect(await first).toEqual({ ok: true })
         expect(await sends.clarify(id)).toEqual(ELSEWHERE)

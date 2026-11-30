@@ -2500,6 +2500,41 @@ describe('Clarify reached an agent', () => {
     expect(ring(rig, W(1)).result).toBe('shown')
   })
 
+  // Clarify excuses before it is sent, and one that did not reach asked for no ring.
+  it('an excuse taken back leaves the limits as they were', () => {
+    const rig = spent()
+    rig.notices.excuse('a')()
+    expect(ring(rig, W(1))).toEqual(LIMITED)
+    const minute = desk({ needs: true })
+    ring(minute, W(1))
+    minute.notices.excuse('a')()
+    minute.state.at += 59_999
+    expect(ring(minute, W(2))).toEqual(LIMITED)
+    minute.state.at += 1
+    expect(ring(minute, W(1))).toEqual(LIMITED)
+    expect(ring(minute, W(2)).result).toBe('shown')
+  })
+
+  it('an excuse taken back takes no other of that agent with it, nor one given after its ring', () => {
+    const rig = spent()
+    rig.notices.excuse('a')
+    const takeBack = rig.notices.excuse('a')
+    takeBack()
+    expect(ring(rig, W(1)).result).toBe('shown')
+    expect(ring(rig, W(2))).toEqual(LIMITED)
+    rig.notices.excuse('a')
+    takeBack()
+    expect(ring(rig, W(2)).result).toBe('shown')
+  })
+
+  it('one ring spends every excuse of that agent', () => {
+    const rig = spent()
+    rig.notices.excuse('a')
+    rig.notices.excuse('a')
+    expect(ring(rig, W(1)).result).toBe('shown')
+    expect(ring(rig, W(2))).toEqual(LIMITED)
+  })
+
   it('excuse tells the dials nothing and writes nothing', () => {
     const rig = desk({ needs: true })
     ring(rig, W(1))
