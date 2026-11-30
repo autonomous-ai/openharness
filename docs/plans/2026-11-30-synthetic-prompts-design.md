@@ -30,19 +30,50 @@ who sent it, so the text of `prompt` is the only mark.
 | Text in the input box, not sent | once | the notice alone; the text alone at Enter |
 | Two messages of the person's and two notices | four times | one each |
 
-The person's words never shared a prompt with a notice. What the model sees is wrapped (`<system-reminder>`,
-`[SYSTEM NOTIFICATION - NOT USER INPUT]`) only after the hook.
+The person's words never shared a prompt with a notice: the hook runs per queued prompt, and Claude Code joins them
+later, for the API request alone. What the model sees is wrapped (`<system-reminder>`, `[SYSTEM NOTIFICATION - NOT USER
+INPUT]`, `Another Claude session sent a message:`) only after the hook.
+
+| Other prompts | Hook runs | `prompt` the hook gets | Mark |
+|---|---|---|---|
+| A Monitor event, its stream's end | once each | `<task-notification>\n<task-id>…`, ending `</task-notification>` | yes, the same |
+| A subagent's message to the session | once | `<agent-message from="…">\n…\n</agent-message>` | yes |
+| A hook's feedback that wakes the session (asyncRewake, exit 2) | once | `<task-notification>\n<summary>… hook feedback</summary>\n</task-notification>\n<system-reminder>\n…\n</system-reminder>` | yes |
+| Another session's message, idle, busy or mid-turn | once | `<cross-session-message from=…>` at the start | yes, known |
+| An idle notice (`notify_when_idle`) | once | `[Cross-session idle notice] "<name>", …`, ending `… your user's earlier request calls for it.` | yes |
+| A scheduled (cron) prompt | once | the stored text, nothing else | none: the person's |
+| `/loop` and a loop's wake-up | once | `/loop <text>`, as typed | none: the person's |
+| A Stop hook that blocks | not run | | |
+| `/compact`, `--continue` (auto-compaction not driven) | not run | | |
+
+A tag a person types or pastes reaches the hook unescaped; only the shape (the opening line, the end) tells it apart.
+Some notices carry no tag (`Background agent … was stopped by the user.`, `Continue from where you left off.`; from the
+bundle, not run): they cannot be told apart, and stay the person's. The transcript's own row says who sent a prompt, but
+it is not in the file when the hook runs. The Stop hook's `session_crons` holds a cron's text, a state kept across hooks;
+left out: a person typing the same text would match, and the hook keeps no state.
+
+A person's message can run the hook twice (at Enter, and when the mode or the hooks change before it is delivered); both
+are the person's.
 
 ## Change
 
-`relayedPrompt()` takes a second mark: a Claude Code `UserPromptSubmit` whose `prompt`, whitespace at its ends aside,
-opens `<task-notification>\n<task-id>` and ends `</task-notification>`. It is posted as `relayed: true`, the flag
-another session's message has, so every rule that already asks whether the person prompted takes it: cards, present,
-rang, nudged, the follow, the counts and the dial's own words still to come. The turn still starts.
+`relayedPrompt()` takes more marks, each the way Claude Code writes it: the prompt, whitespace at its ends aside, opens
+one way and ends one way. A notice with the person's words after its end is theirs, though Claude Code was not seen to
+make one.
 
-A prompt that opens so and goes on with other words after the last `</task-notification>` is the person's, though
-Claude Code was not seen to make one. A prompt that only mentions the tag is the person's. The text is tested and never
-sent.
+| Opens | Ends |
+|---|---|
+| `<cross-session-message ` (as today) | not read |
+| `<task-notification>`, a line break, `<task-id>` | `</task-notification>` |
+| `<task-notification>`, a line break, `<summary>` | `</system-reminder>` |
+| `<agent-message from="` | `</agent-message>` |
+| `[Cross-session idle notice] "` | `your user's earlier request calls for it.` |
+
+It is posted as `relayed: true`, the flag another session's message has, so every rule that already asks whether the
+person prompted takes it: cards, present, rang, nudged, the follow, the counts and the dial's own words still to come.
+The turn still starts.
+
+A prompt that only mentions a tag is the person's. The text is tested and never sent.
 
 No other engine's prompt is read: their prompt event has the same name, but only Claude Code writes the tag. The core,
 its files and the protocol do not change. An agent in a Harness pane does not change (its turn start still cannot tell).
@@ -70,3 +101,5 @@ tell the two kinds apart in the core's event; left out (harness-pm, 2026-11-30).
 
 - **T1.** The hook and the three specs above. Files: `cli/hook/notify.mjs`, `cli/src/hookNotify.spec.ts`,
   `cli/src/services/devices.spec.ts`, `cli/e2e/deviceNotify.e2e.ts`. Effort: high.
+- **T2.** The marks T1 does not have (agent message, hook feedback, idle notice), in `cli/hook/notify.mjs` and
+  `cli/src/hookNotify.spec.ts`. After T1: they share both files. Effort: medium.
