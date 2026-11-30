@@ -426,14 +426,24 @@ interface DialPrompt {
   readonly what: SendKind
 }
 
+/** One send of the dial's words (wordsOut). */
+interface Sending {
+  readonly what: SendKind
+  readonly at: number
+  /** A start that may be its turn's was heard. */
+  started?: true
+}
+
 /** The dial's words on their way to one agent (wordsOut). */
 interface WordsOut {
   /** The sends not answered yet. */
-  readonly open: Set<{ what: SendKind }>
+  readonly open: Set<Sending>
   /** What the answered ones are, the refused left out. */
   readonly sent: Set<SendKind>
   /** When the latest of those was answered. */
   answeredAt: number
+  /** When the latest with no record in line (Entry.dialPrompts) was sent, until a start that may be theirs is heard. */
+  unstartedAt?: number
 }
 
 /** A pane's name as its app shows it, and whether the person set it. */
@@ -596,13 +606,15 @@ export class ObservedSource implements HostSource {
     const answered = this.wordsOut(agent.id, what)
     // Only an answer that says so is a refusal: after a throw, as after a timeout, they may have reached it.
     let refused = false
+    let recorded = false
     try {
       let lost = false
       const result = await this.deliver(agent, text, what, () => { lost = true })
       refused = !result.ok && !lost
+      recorded = result.ok
       return result
     } finally {
-      answered(refused)
+      answered(refused, recorded)
     }
   }
 
@@ -611,22 +623,25 @@ export class ObservedSource implements HostSource {
    * it is answered and it rested WORDS_SETTLE_MS after the latest. In that time a turn's start may be theirs or the
    * person's, as theirs are known only by being next in line (promptSource): what closes a card asks first (Diego,
    * 2026-11-30). In memory only. The result takes the send's answer, once: [refused] when they definitely did not reach
-   * it, which takes back this send's mark alone.
+   * it, which takes back this send's mark alone; [recorded] when a record in line tells their start. With none, as when
+   * the answer was lost or a wake sent them, that rest is one after a start heard since, or DIAL_PROMPT_TTL_MS passed
+   * from the send.
    */
-  wordsOut(agentId: string, what: SendKind): (refused: boolean) => void {
+  wordsOut(agentId: string, what: SendKind): (refused: boolean, recorded?: boolean) => void {
     this.dropRested(agentId)
     const out: WordsOut = this.onTheirWay.get(agentId) ?? { open: new Set(), sent: new Set(), answeredAt: 0 }
-    const mark = { what }
+    const mark: Sending = { what, at: this.deps.now() }
     out.open.add(mark)
     // Set again, so the first stays the one sent to longest ago.
     this.onTheirWay.delete(agentId)
     this.onTheirWay.set(agentId, out)
     if (this.onTheirWay.size > WORDS_KEPT) this.onTheirWay.delete(this.onTheirWay.keys().next().value!)
-    return (refused) => {
+    return (refused, recorded) => {
       out.open.delete(mark)
       if (!refused) {
         out.sent.add(what)
         out.answeredAt = this.deps.now()
+        if (!recorded && !mark.started) out.unstartedAt = Math.max(out.unstartedAt ?? 0, mark.at)
       } else if (!out.open.size && !out.sent.size && this.onTheirWay.get(agentId) === out) this.onTheirWay.delete(agentId)
     }
   }
@@ -673,7 +688,17 @@ export class ObservedSource implements HostSource {
     const out = this.onTheirWay.get(agentId)
     const e = this.entries.get(agentId)
     if (!out || out.open.size || !e || e.agent.state === 'working' || e.agent.state === 'needs-you') return
-    if (this.deps.now() - Math.max(e.since, out.answeredAt) >= WORDS_SETTLE_MS) this.onTheirWay.delete(agentId)
+    const now = this.deps.now()
+    if (out.unstartedAt !== undefined && now - out.unstartedAt < DIAL_PROMPT_TTL_MS) return
+    if (now - Math.max(e.since, out.answeredAt) >= WORDS_SETTLE_MS) this.onTheirWay.delete(agentId)
+  }
+
+  /** A start that may be the turn of the words on their way to it. */
+  private wordsStarted(agentId: string): void {
+    const out = this.onTheirWay.get(agentId)
+    if (!out) return
+    out.unstartedAt = undefined
+    for (const mark of out.open) mark.started = true
   }
 
   /**
@@ -1648,6 +1673,7 @@ export class ObservedSource implements HostSource {
         // A SubagentStop that was lost keeps the count no longer, as the core's pane turns (core/turns/turnHooks.ts).
         entry.subagents = 0
         source = this.promptSource(entry, e, now)
+        if (source !== 'relayed') this.wordsStarted(a.id)
         break
       case 'needs-input':
         // In every state: the hook hears a prompt only (hook/notify.mjs, never the idle notice), and one can open in any.
