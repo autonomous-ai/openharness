@@ -2390,7 +2390,7 @@ static void needs_take_checks(void) {
 static void needs_guard_checks(void) {
     enum { UNPLUGGED,UPDATE_SHOWN,UPDATE_WRITTEN,BOOT,VOICE_OPEN,VOICE_SENDING,VOICE_AUDIO,ASKS,CHOICES,ANSWER,ANSWERING,FORM_UP,
         DRAFTED,DRAFT_UP,DRAFT_MORE,SELECTS,SELECTED,PICKS_UP,CARRIES,STOPS,TAB_SWITCH,MACHINE_SWITCH,APP_SWITCH,
-        PANE_SWITCH,VOICE_SAID,VOICE_ASKED,DRAFT_SAID,FINGER,GUARDS };
+        PANE_SWITCH,VOICE_SAID,VOICE_ASKED,DRAFT_SAID,TRY_AGAIN,FINGER,GUARDS };
     for(int g=0;g<GUARDS;g++) {
         needs_at(SETTINGS); COPY(s.title,"Harness");
         switch(g) {
@@ -2421,6 +2421,7 @@ static void needs_guard_checks(void) {
         case VOICE_SAID: COPY(s.title,"Voice"); view(MESSAGE); break;
         case VOICE_ASKED: COPY(s.title,"Question changed"); view(MESSAGE); break;
         case DRAFT_SAID: COPY(s.title,"Draft"); view(MESSAGE); break;
+        case TRY_AGAIN: view(AGENT); s.voice_retry_until=20001; break;   // a voice from a face that heard nothing
         case FINGER: needs_finger(true,20,233,10000); break;
         }
         int v=s.view;
