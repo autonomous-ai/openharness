@@ -514,7 +514,7 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
   await step(problems, (detail) => `Harness could not remove its hooks from your agents' settings (${detail}), so your agents may still try to reach Harness`,
     async () => reportHooks(deps, await deps.removeHooks(), problems))
 
-  await step(problems, (detail) => `Harness could not take its dial plugin out of Claude Code and Codex (${detail}): run \`claude plugin uninstall harness-device@openharness\` and \`codex plugin remove harness-device@openharness\``, async () => {
+  await step(problems, (detail) => `Harness could not take its dial plugin out of Claude Code and Codex (${detail}): run \`claude plugin uninstall harness-device@openharness\` from your home folder and \`codex plugin remove harness-device@openharness\``, async () => {
     const dial = await deps.removeDialPlugin(keepData, () => deps.out('  Removing the Harness Device plugin…'))
     for (const done of dial.done) deps.out(`✓ ${done}`)
     for (const note of dial.notes) deps.out(`· ${note}`)

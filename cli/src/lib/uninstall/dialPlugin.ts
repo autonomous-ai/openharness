@@ -130,14 +130,16 @@ function homesOf(defaultHome: string, recorded: readonly string[]): Home[] {
 
 const whereOf = ({ deps }: Step, home: Home): string => home.isDefault ? '' : ` in ${deps.tildify(home.path)}`
 
-/** What the person types to finish in [home]: a home's path can hold spaces (an Orca account's does), so it is quoted. */
+/** What the person types to finish in [home]: a home's path can hold spaces (an Orca account's does), so it is quoted.
+ *  Claude Code's from their home folder: in a repository it edits the project's settings too. */
 function commandIn({ deps }: Step, engine: DialEngine, home: Home, words: string): string {
   const command = `${engine} ${words}`
-  if (home.isDefault) return `\`${command}\``
+  const from = engine === 'claude' ? ' from your home folder' : ''
+  if (home.isDefault) return `\`${command}\`${from}`
   const variable = HOME_VARIABLES[engine]
   return deps.platform === 'win32'
-    ? `\`$env:${variable}='${home.path.replaceAll('\'', '\'\'')}'; ${command}\``
-    : `\`${variable}='${home.path.replaceAll('\'', '\'\\\'\'')}' ${command}\``
+    ? `\`$env:${variable}='${home.path.replaceAll('\'', '\'\'')}'; ${command}\`${from}`
+    : `\`${variable}='${home.path.replaceAll('\'', '\'\\\'\'')}' ${command}\`${from}`
 }
 
 /** [engine] in [home], asked nothing more once the step's time is up; null when it is not on this computer. */
