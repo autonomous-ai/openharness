@@ -905,6 +905,19 @@ describe('harness uninstall on Windows, what it left', () => {
       }
     })
 
+    // A restart would end it, and its output files are in the data folder.
+    it.each<[string, Partial<UninstallDeps>]>([
+      ['it runs', {}],
+      ['it may', { removeDialPlugin: async () => ({ done: [], notes: [], problems: [running] }), runningCommands: async () => { throw new Error('EMFILE') } }],
+    ])('%s: lets it end before any restart', async (_, over) => {
+      const [stdout, stderr] = ['stdout', 'stderr'].map((name) => at(`engine-output\\3f1c\\${name}`))
+      const t = await uninstall({ ...over, removeInline: () => [{ path: stdout, code: null }, { path: stderr, code: 'EBUSY' }] })
+      expect(t.err).toEqual(expect.arrayContaining([
+        '  · Windows is still deleting ~\\.harness\\cli\\data\\engine-output\\3f1c\\stdout: let any command still running end, then restart this computer before you install Harness again',
+        '  · could not remove ~\\.harness\\cli\\data\\engine-output\\3f1c\\stderr (EBUSY): the last step tries again once this command has exited. If it is still there afterwards, let any command still running end, then restart this computer',
+      ]))
+    })
+
     it('--keep-data: the program\'s alone', async () => {
       const t = await uninstall({}, '--keep-data')
       expect(t.out).toContain('· the rest of the program in ~\\.harness goes once this command has exited (anything left is listed in C:\\T\\h.log)')
