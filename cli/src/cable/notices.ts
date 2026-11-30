@@ -321,10 +321,12 @@ export class Notices {
   }
 
   /** A press that answers that card begins: a waiting or plain card of that agent, listed, that names the session it rang
-   *  from, with no answer on its way. */
+   *  from, with no answer on its way, whose send tells whether the words reached it (P6). */
   pin(id: string, agentId: string): PinAnswer {
     const card = this.cards.get(id)
-    if (!card || card.unfound || card.agentId !== agentId || card.kind === 'proceeding') return { ok: false, why: 'gone' }
+    if (!card || card.unfound || card.agentId !== agentId || card.kind === 'proceeding' || !this.heardHere(card)) {
+      return { ok: false, why: 'gone' }
+    }
     const { engine, session, line, at } = needCard(card)
     if (!engine || !session) return { ok: false, why: 'gone' }
     if (this.claims.has(id)) return { ok: false, why: 'sending' }
