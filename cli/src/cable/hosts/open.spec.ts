@@ -1255,8 +1255,8 @@ describe('the opener says just before it brings an app', () => {
   const PANE: Pane = { adapter: 'made-up', id: 'p1' }
   const TERMINAL = 'com.apple.Terminal'
 
-  /** The opener on [platform], each step in one sequence: `bringing`, every command run, each Linux and Windows raise,
-   *  and the focus of a made-up pane that taps before its app, or [o.tap]. Each agent's window is [o.window]. */
+  /** The opener on [platform], each step in one sequence: `bringing` with the app it names, every command run, each
+   *  Linux and Windows raise, and the focus of a made-up pane that taps before its app, or [o.tap]. Each agent's window is [o.window]. */
   function sequenced(platform: NodeJS.Platform, o: { raise?: boolean; windows?: boolean; window?: Window; tap?: HostAdapter['tap'] } = {}) {
     const seq: string[] = []
     const noted = async (step: string) => { seq.push(step); return true }
@@ -1266,7 +1266,7 @@ describe('the opener says just before it brings an app', () => {
       platform,
       adapters: [adapter],
       log: () => {},
-      bringing: () => { seq.push('bringing') },
+      bringing: (app?: string) => { seq.push(app === undefined ? 'bringing' : `bringing ${app}`) },
       raise: o.raise ? { ready: () => true, raise: (window) => noted(['raise', window.pid, window.app].filter((part) => part !== undefined).join(' ')) } : undefined,
       windows: o.windows
         ? {
@@ -1288,11 +1288,14 @@ describe('the opener says just before it brings an app', () => {
     expect(await mac.opener.open('a1', { bundle: TERMINAL, pane: PANE })).toBe(true)
     expect(await mac.opener.bring!('iterm')).toBe('ok')
     expect(await mac.opener.desktop!()).toBe(true)
+    // Alacritty's front report is the unknown app's.
+    expect(await mac.opener.open('a1', { bundle: 'org.alacritty' })).toBe(true)
     expect(mac.seq).toEqual([
-      'bringing', `${OPEN} -b ${TERMINAL}`,
-      'focus', 'bringing', `${OPEN} -b ${TERMINAL}`,
-      'bringing', `${OPEN} -b com.googlecode.iterm2`,
-      'bringing', `${OPEN} -b ai.autonomous.harness`,
+      'bringing terminal-app', `${OPEN} -b ${TERMINAL}`,
+      'focus', 'bringing terminal-app', `${OPEN} -b ${TERMINAL}`,
+      'bringing iterm', `${OPEN} -b com.googlecode.iterm2`,
+      'bringing harness', `${OPEN} -b ai.autonomous.harness`,
+      'bringing terminal', `${OPEN} -b org.alacritty`,
     ])
 
     const linux = sequenced('linux', { raise: true, window: { pid: 4242, app: 'wezterm' } })
@@ -1300,16 +1303,19 @@ describe('the opener says just before it brings an app', () => {
     expect(await linux.opener.open('a1', { pane: PANE })).toBe(true)
     expect(await linux.opener.bring!('iterm')).toBe('ok')
     expect(linux.seq).toEqual([
-      'bringing', 'raise 4242 wezterm',
-      'focus', 'bringing', 'raise 4242 wezterm',
-      'bringing', 'raise iterm',
+      'bringing wezterm', 'raise 4242 wezterm',
+      'focus', 'bringing wezterm', 'raise 4242 wezterm',
+      'bringing iterm', 'raise iterm',
     ])
 
     const windows = sequenced('win32', { windows: true, window: { pid: 100, app: 'terminal', outer: true } })
     expect(await windows.opener.open('a1', { pane: PANE })).toBe(true)
     expect(await windows.opener.open('a1', { bundle: TERMINAL })).toBe(true)
     expect(await windows.opener.desktop!()).toBe(true)
-    expect(windows.seq).toEqual(['focus', 'bringing', 'window 100', 'bringing', `app ${TERMINAL}`, 'bringing', 'desktop'])
+    // A window known by its process alone names no app.
+    expect(windows.seq).toEqual([
+      'focus', 'bringing', 'window 100', 'bringing terminal-app', `app ${TERMINAL}`, 'bringing harness', 'desktop',
+    ])
 
     // A pane with no bundle and no raise brings no app; a target with neither runs nothing.
     const none = sequenced('darwin')
@@ -1322,6 +1328,11 @@ describe('the opener says just before it brings an app', () => {
   it('bringing is told just before the focus of a pane that brings its app instead of the opener', async () => {
     const mac = sequenced('darwin', { tap: 'instead' })
     expect(await mac.opener.open('a1', { bundle: TERMINAL, pane: PANE })).toBe(true)
-    expect(mac.seq).toEqual(['bringing', 'focus'])
+    expect(mac.seq).toEqual(['bringing terminal-app', 'focus'])
+
+    // With no bundle, its window's app.
+    const linux = sequenced('linux', { raise: true, window: { pid: 4242, app: 'wezterm' }, tap: 'instead' })
+    expect(await linux.opener.open('a1', { pane: PANE })).toBe(true)
+    expect(linux.seq).toEqual(['bringing wezterm', 'focus'])
   })
 })
