@@ -18,8 +18,11 @@ const PLUGINS = {
   'plugins/harness-device': [MANIFEST, '.codex-plugin/plugin.json', 'hooks/', 'README.md'],
   'plugins/harness': [MANIFEST, '.mcp.json', 'skills/', 'assets/', 'README.md'],
 }
-/** Claude Code and Codex run the device plugin's hooks by their paths, so the folder must write them executable. */
-const EXECUTABLE = ['plugins/harness-device/hooks/asked', 'plugins/harness-device/hooks/codex-asked', 'plugins/harness-device/hooks/start',
+/** Claude Code and Codex run the device plugin's hooks by their paths, so the folder must write them executable. `ask`
+ *  and `answered` are a Harness Max's AskUserQuestion hooks: not executable, Claude Code could not run them, and no
+ *  question would reach a Max. */
+const EXECUTABLE = ['plugins/harness-device/hooks/asked', 'plugins/harness-device/hooks/ask', 'plugins/harness-device/hooks/answered',
+  'plugins/harness-device/hooks/codex-asked', 'plugins/harness-device/hooks/start',
   'plugins/harness-device/hooks/codex-start', 'plugins/harness-device/hooks/stop', 'plugins/harness-device/hooks/codex-stop']
 /** Fatal, so a file that is not UTF-8 fails the build rather than ship mangled; the BOM kept, as `readFileSync`'s
  *  `utf8` keeps it. */

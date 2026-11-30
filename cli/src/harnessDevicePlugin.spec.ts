@@ -911,7 +911,7 @@ describe('the harness-device plugin', () => {
   // A launcher that stops reading early (an older CLI printing its usage, or one past its bound) leaves the rest of the
   // input in the pipe, as no launcher does: unread, the engine's write of one longer than the pipe holds fails, and the
   // hook with it, its output dropped.
-  posix.each(['asked', 'start', 'stop', 'codex-asked', 'codex-start', 'codex-stop'])('hooks/%s reads a long input to its end, after a launcher that reads none of it and with none', async (name) => {
+  posix.each(['asked', 'ask', 'answered', 'start', 'stop', 'codex-asked', 'codex-start', 'codex-stop'])('hooks/%s reads a long input to its end, after a launcher that reads none of it and with none', async (name) => {
     for (const launcher of ['#!/bin/sh\necho "usage: harness device" >&2\nexit 1\n', null]) {
       const home = tempDir()
       if (launcher) {
@@ -922,6 +922,18 @@ describe('the harness-device plugin', () => {
       const result = await runAsEngine(join(pluginRoot, 'hooks', name), [], LONG_INPUT, { env: { HOME: home, PATH: '/usr/bin:/bin' } })
       expect(result, launcher ?? 'no launcher').toStrictEqual({ writeError: null, status: 0, stdout: '', stderr: '' })
     }
+  })
+
+  // `ask` is the one of them whose launcher prints Claude Code's decision: read to its end after a launcher that took
+  // only the start of the input, the bar's answer still reaches Claude Code.
+  posix('hooks/ask passes on the answer of a launcher that read only the start of a long input, and reads the rest', async () => {
+    const home = tempDir()
+    const launcher = join(home, '.local', 'bin', 'harness')
+    mkdirSync(join(launcher, '..'), { recursive: true })
+    writeFileSync(launcher, `#!/bin/sh\nhead -c 100 >/dev/null\nprintf '%s' '${ANSWER}'\n`)
+    chmodSync(launcher, 0o755)
+    const result = await runAsEngine(ASK_HOOK, [], LONG_INPUT, { env: { HOME: home, PATH: '/usr/bin:/bin' } })
+    expect(result).toStrictEqual({ writeError: null, status: 0, stdout: ANSWER, stderr: '' })
   })
 
   it('the README names harness device claude disable, says no device answers a permission prompt or approves anything, and a question is answered only with a Max', () => {

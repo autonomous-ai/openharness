@@ -8,10 +8,13 @@
 #
 # hooks.json's command is read by two shells, as hooks/asked's is. Windows is out of this round: there the PowerShell
 # half reads the input and exits 0. Git Bash on Windows runs this script, where the mod sets HARNESS_DEVICE_MOD_ASKS:
-# nothing to tell. The input is read whole all the same: Claude Code's write of one longer than the pipe holds would
-# fail, and that hook with it.
+# nothing to tell.
+#
+# The input is read to its end after the launcher, as hooks/asked does: one that stops reading early (an older launcher
+# printing its usage, or one past its bound), or none, leaves the rest in the pipe, and Claude Code's write of one
+# longer than the pipe holds would fail, and that hook with it.
 if [ -n "$HARNESS_DEVICE_MOD_ASKS" ]; then
-  cat >/dev/null
+  :
 elif [ -x "$HOME/.local/bin/harness" ]; then
   "$HOME/.local/bin/harness" device claude answered >/dev/null 2>&1
 elif [ -n "$USERPROFILE" ] && [ -x "$USERPROFILE/.harness/bin/harness.exe" ]; then
@@ -19,4 +22,5 @@ elif [ -n "$USERPROFILE" ] && [ -x "$USERPROFILE/.harness/bin/harness.exe" ]; th
 elif command -v harness >/dev/null 2>&1; then
   harness device claude answered >/dev/null 2>&1
 fi
+cat >/dev/null
 exit 0
