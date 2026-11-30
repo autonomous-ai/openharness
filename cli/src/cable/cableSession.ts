@@ -466,7 +466,7 @@ export interface CableHost {
   /** A pick switched the dial to that app's ring, which landed on that agent (undefined for an empty ring): on tmux's or
    *  herdr's page the host brings the app holding its client. */
   pickLanded?(app: string, agentId: string | undefined): void
-  /** The app an agent of the machine view is in; undefined on a window's tab. */
+  /** The page a tap on an agent of the machine view turns the dial to; undefined on a window's tab. */
   appOf?(agentId: string, opts?: { apps?: boolean }): string | undefined
   /** Every agent across the account — the overview's number. The dial gets the count, never the rows. */
   agentTotal(): number
@@ -817,7 +817,7 @@ export class CableSession {
   // What the hello NAMED. Each switches on only its own fields; a hello that names none gets the frames it
   // always got. A positive string match, per session (see hello).
   /** `swarms: 'members-v1'`: `agentIds` and `members` on the swarms items, and the window's swarms while the view is an
-   *  app's ring (syncSwarmsNow). */
+   *  app's ring (syncSwarmsNow). The Harness Pro alone says it: its `agent.open` is its move, and its ring goes whole. */
   private swarmMembers = false
   /** `recap: 'long-v1'`: `full` on a summary. */
   private longRecap = false
@@ -1800,6 +1800,14 @@ export class CableSession {
         // Only the one reason the window knows; anything else reads as a tap, the older frame's meaning.
         const agentId = str('agentId'), reason = str('reason') === 'question' ? 'question' as const : undefined
         if (!agentId) return
+        // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
+        // on the agent before, and the next list moved the Pro back after 4 s.
+        const moved = !reason && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
+        if (moved) {
+          this.desiredFocus = agentId
+          this.appFocusUnsent = false
+          this.host.turned?.()
+        }
         // A tapped notice for an agent of another app turns the dial to that app's ring, on the agent (decision 7, A). A
         // question that opened by itself never moves it. A Harness agent's, on an app's ring, turns the dials to the
         // window's tab (`tabs`): the window then opens the agent, and the dial follows the window's focus.
@@ -1816,7 +1824,8 @@ export class CableSession {
           if (result && !result.ok) return this.toast(result.error)
           // Another app moves no window, so no window focus will bring the dial to this agent's face: the tap's own
           // open says it. The dial does not answer a focus with one, and its echo of a swipe only marks the agent seen.
-          if (!reason && this.outsideHarness(agentId)) return this.focusAgent(agentId)
+          // An open that ends after the Pro's next swipe would take the record back.
+          if (!reason && this.outsideHarness(agentId) && (!moved || this.desiredFocus === agentId)) return this.focusAgent(agentId)
         }).catch((error) => this.log(`cable: agent.open → failed · ${errorKind(error)}`))
         return
       }
@@ -3034,10 +3043,11 @@ export class CableSession {
     // 17:32:40: Orca's one agent refused, the 16 stale tiles removed, the dial on "Choose a pane". Step 1 is the ring's
     // agents the dial holds, in the ring's order, which adds nothing and removes the rest; step 2, the ring, then fits,
     // and the hold below sends it. Only the first RING_PLACES rows of a list count, the dial's and the ring's: the
-    // firmware keeps no more (cable_client.c handle_agent). A dial that holds none never splits.
+    // firmware keeps no more (cable_client.c handle_agent). A dial that holds none never splits, and a Pro never does: it
+    // replaces its whole list at agents.end and holds 32.
     const held = new Set(this.lastRing.slice(0, RING_PLACES).map((a) => a.id))
     const front = full.slice(0, RING_PLACES)
-    const split = held.size > 0 && new Set([...held, ...front.map((a) => a.id)]).size > RING_PLACES
+    const split = !this.swarmMembers && held.size > 0 && new Set([...held, ...front.map((a) => a.id)]).size > RING_PLACES
     const agents = split ? front.filter((a) => held.has(a.id)) : full
     // WHETHER there is a window is in the key, not WHICH tab: an empty tab after the window shut sends the
     // same zero rows and draws a different screen, so that flip has to push. The tab's id does not — the
