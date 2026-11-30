@@ -153,7 +153,8 @@ export interface UninstallDeps {
   stopDaemon(): Promise<{ pid: number | null; stopped: boolean }>
   endPtyHosts(): Promise<PtyHostEnd[]>
   removeHooks(): Promise<UninstallHookFile[]>
-  removeDialPlugin(keepData: boolean): Promise<DialPluginRemoval>
+  /** [starting]: called once, only when an engine is asked to do something. */
+  removeDialPlugin(keepData: boolean, starting: () => void): Promise<DialPluginRemoval>
   /** mac and Linux: the launchers in ~/.local/bin (on Windows they are in ~\.harness\bin, with the rest). A launcher
    *  removed is its path; one that could not be, the path and why. */
   removeLaunchers(): Array<string | { path: string; failed: string }>
@@ -499,7 +500,7 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
     async () => reportHooks(deps, await deps.removeHooks(), problems))
 
   await step(problems, (detail) => `Harness could not take its dial plugin out of Claude Code and Codex (${detail}): run \`claude plugin uninstall harness-device@openharness\` and \`codex plugin remove harness-device@openharness\``, async () => {
-    const dial = await deps.removeDialPlugin(keepData)
+    const dial = await deps.removeDialPlugin(keepData, () => deps.out('  Removing the Harness Device plugin…'))
     for (const done of dial.done) deps.out(`✓ ${done}`)
     for (const note of dial.notes) deps.out(`· ${note}`)
     problems.push(...dial.problems)

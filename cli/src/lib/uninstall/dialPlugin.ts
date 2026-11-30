@@ -35,6 +35,8 @@ export interface DialPluginDeps {
    *  marketplace's removal goes over the project settings of where it runs too, such as a repository the person is in. */
   claudeIn(home: string): Promise<ClaudeRun | null>
   codexIn(home: string): Promise<CodexRun | null>
+  /** Once, right before the first command an engine is asked: the step can take as long as its bounds. */
+  starting(): void
   now(): number
   tildify(path: string): string
 }
@@ -50,6 +52,8 @@ const NAMES: Record<DialEngine, string> = { claude: 'Claude Code', codex: 'Codex
 const HOME_VARIABLES: Record<DialEngine, string> = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' }
 const REMOVES: Record<DialEngine, string> = { claude: `plugin uninstall ${DIAL_PLUGIN_ID}`, codex: `plugin remove ${DIAL_PLUGIN_ID}` }
 const DISABLES = `plugin disable ${DIAL_PLUGIN_ID}`
+/** Claude Code lists nothing to uninstall under an entry that is on: only a disable ends it. */
+const NOT_LISTED = 'not listed'
 
 /** [path]: as the engine is pointed at it; [real]: the same through its links. */
 interface Home { path: string; real: string; isDefault: boolean }
@@ -63,16 +67,22 @@ interface Step {
   /** The homes the plugin was on in and was taken out of, and the skills folders cleared, by real path. */
   taken: Record<DialEngine | 'skills', Set<string>>
   inTime(): boolean
+  starting(): void
 }
 
 export async function removeDialPlugin(deps: DialPluginDeps, options: { keepData: boolean }): Promise<DialPluginRemoval> {
   const started = deps.now()
+  let said = false
   const step: Step = {
     deps,
     keepData: options.keepData,
     removal: { done: [], notes: [], problems: [] },
     taken: { claude: new Set(), codex: new Set(), skills: new Set() },
     inTime: () => deps.now() - started < DIAL_PLUGIN_STEP_MS,
+    starting: () => {
+      if (!said) deps.starting()
+      said = true
+    },
   }
   const records = readRecords(deps.dataDir)
   for (const file of records.unread) step.removal.problems.push(`could not read ${recordPath(deps, file)}: homes only it names may still have ${PLUGIN} and the dial skill`)
@@ -130,10 +140,14 @@ function commandIn({ deps }: Step, engine: DialEngine, home: Home, words: string
 }
 
 /** [engine] in [home], asked nothing more once the step's time is up; null when it is not on this computer. */
-async function engineIn({ deps, inTime }: Step, engine: DialEngine, home: Home): Promise<CodexRun | null> {
+async function engineIn({ deps, inTime, starting }: Step, engine: DialEngine, home: Home): Promise<CodexRun | null> {
   const run: CodexRun | null = await (engine === 'claude' ? deps.claudeIn(home.path) : deps.codexIn(home.path))
   if (!run) return null
-  const timed: ClaudeRun = (args, timeoutMs) => inTime() ? run(args, timeoutMs) : Promise.resolve({ code: null, stdout: '', stderr: '', timedOut: true })
+  const timed: ClaudeRun = async (args, timeoutMs) => {
+    if (!inTime()) return { code: null, stdout: '', stderr: '', timedOut: true }
+    starting()
+    return run(args, timeoutMs)
+  }
   return Object.assign(timed, { bin: run.bin })
 }
 
@@ -146,7 +160,7 @@ const notFound = (step: Step, engine: DialEngine, home: Home, words: string): st
 const kept = (step: Step, engine: DialEngine, home: Home): string => `kept ${PLUGIN} in ${NAMES[engine]}${whereOf(step, home)}: you added it yourself`
 
 const left = (step: Step, engine: DialEngine, home: Home, reason: string): string =>
-  `Harness could not take ${PLUGIN} out of ${NAMES[engine]}${whereOf(step, home)} (${reason}): run ${commandIn(step, engine, home, REMOVES[engine])}`
+  `Harness could not take ${PLUGIN} out of ${NAMES[engine]}${whereOf(step, home)} (${reason}): run ${commandIn(step, engine, home, reason === NOT_LISTED ? DISABLES : REMOVES[engine])}`
 
 /** [work]'s answer: why the plugin is still in [home], in a fixed word; undefined when nothing is left to say. */
 async function reasonOf(work: () => Promise<string | undefined>): Promise<string | undefined> {
@@ -158,8 +172,9 @@ async function reasonOf(work: () => Promise<string | undefined>): Promise<string
 }
 
 /**
- * Homes that share the default's `plugins/` (Orca's accounts) are turned off first and never uninstalled in, as
- * `disable` does (devices/claudePlugin.ts): an uninstall takes the files they all name.
+ * Homes that share the default's `plugins/` (Orca's accounts) are turned off first and never uninstalled in: an uninstall
+ * takes the files they all name. One that fails does not keep the default from going, as it does in `disable`
+ * (deviceClaude/command.ts): Harness goes either way, and its problem line names the command that turns it off.
  *
  * The plugin is Harness's, whatever its marketplace, where the devices or the command recorded it: the default home's
  * version, a home in either list, and the home whose own skills folder the command wrote into. A skills folder the devices
@@ -227,7 +242,7 @@ async function fromClaude(step: Step, home: Home, { shared, recorded, known, ver
   if (after === 'on') {
     // The desktop app's `Claude.exe`, which Windows can find as `claude`, was asked nothing: no Claude Code is here.
     const app = deps.platform === 'win32' && step.inTime() && (await claudeStatus(claude)).claudeVersion === null
-    if (!app) return 'not listed'
+    if (!app) return NOT_LISTED
     missing()
     return undefined
   }
@@ -279,6 +294,9 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
   }
   const out = await codexRemove({ run, home: home.path, platform: deps.platform })
   if (!out.ok) return wordOf(out)
+  // Read back, as Claude Code's is.
+  const after = codexHomeState(home.path, deps.folder)
+  if (after === 'unknown' || after.plugin !== 'absent') return 'still there'
   if (plugin === 'on') taken.codex.add(home.real)
   removal.done.push(`removed ${PLUGIN} from ${NAMES.codex}${whereOf(step, home)}`)
   const trust = removePluginTrust(home.path)

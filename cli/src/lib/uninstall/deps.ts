@@ -112,7 +112,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
       }
       return (await removeEngineHooks(targets)).map((hook) => labelHookRemoval(hook, labels))
     },
-    removeDialPlugin: async (keepData) => {
+    removeDialPlugin: async (keepData, starting) => {
       const { claudePointed, engineLookup } = await import('../../devices/claudePlugin.js')
       const { codexPointed } = await import('../../devices/codexPlugin.js')
       const { removeDialPlugin } = await import('./dialPlugin.js')
@@ -131,7 +131,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
           const bin = await (codex ??= engineLookup('codex', true))
           return bin === null ? null : codexPointed(bin, engineHome, engineHome)
         },
-        now: Date.now, tildify: options.tildify,
+        starting, now: Date.now, tildify: options.tildify,
       }, { keepData })
     },
     // The managed tmux link points into runtime, under the root the table gives it.
