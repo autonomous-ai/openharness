@@ -3092,7 +3092,7 @@ describe('hook notify: a session outside a pane', () => {
     + '<status>completed</status>\n<summary>Agent "prompt-secret" finished</summary>\n<note>prompt-secret</note>\n'
     + '<result>prompt-secret</result>\n<usage>prompt-secret</usage>\n</task-notification>'
   // And these: a subagent's message, a hook's feedback that wakes the session, and another session's idle and delivery
-  // notices. A delivery notice has no end of its own.
+  // notices. A delivery notice is one line that ends with a period: its variants share no more.
   const AGENT_MESSAGE = '<agent-message from="prompt-secret">\nprompt-secret\n</agent-message>'
   const HOOK_FEEDBACK = '<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n'
     + '<system-reminder>\nStop hook blocking error from command "Stop": prompt-secret\n\n</system-reminder>'
@@ -3108,12 +3108,19 @@ describe('hook notify: a session outside a pane', () => {
   const DENIED = '[Cross-session delivery notice] Your message to another session was denied by the recipient user (recipient: '
     + 'uds:/prompt-secret.sock; msg_id: prompt-secret). Not delivered to that session\'s Claude. Do not wait for a reply; continue, or '
     + 'choose another approach.'
+  // Read in 2.1.332's bundle, not run: the notice of a command that waits for input says more after its tag's end, and one
+  // with no task opens with another field: a late tool result, an Artifact's comment, a restart, a wake-up.
+  const WAITS_FOR_INPUT = '<task-notification>\n<task-id>b2</task-id>\n<tool-use-id>toolu_3</tool-use-id>\n<output-file>/tmp/b2.output</output-file>\n'
+    + '<summary>Background command "prompt-secret" appears to be waiting for interactive input</summary>\n</task-notification>\nLast output:\n'
+    + 'prompt-secret? [y/n]\n\nThe command is likely blocked on an interactive prompt. Stop this task and re-run with piped input (e.g., '
+    + '`echo y | command`) or a non-interactive flag if one exists.'
   const OTHER_MARKS = [
     ['a subagent\'s message', AGENT_MESSAGE],
     ['a hook\'s feedback', HOOK_FEEDBACK],
     ['an idle notice', IDLE_NOTICE],
     ['an exit notice', EXIT_NOTICE],
     ['a notice that no idle signal came', NO_SIGNAL],
+    ['a notice of a command that waits for input', WAITS_FOR_INPUT],
   ] as const
 
   it.each<readonly [string, string]>([
@@ -3121,9 +3128,11 @@ describe('hook notify: a session outside a pane', () => {
     ['a subagent\'s end', SUBAGENT_END],
     ...OTHER_MARKS,
     ...OTHER_MARKS.map(([name, prompt]) => [`${name} with whitespace around it`, `\n \t${prompt}\n \t`] as const),
+    ...['tool-use-id', 'task-type', 'status', 'summary'].map((field) =>
+      [`a notice that opens with its ${field}`, `<task-notification>\n<${field}>prompt-secret</${field}>\n</task-notification>`] as const),
     ['a notice of a held message', HELD],
     ['a notice of a denied message', DENIED],
-    ['a notice of a held message after whitespace', `\n \t${HELD}`],
+    ['a notice of a held message with whitespace around it', `\n \t${HELD}\r\n \t`],
     ['a hook\'s feedback with \\r\\n line breaks', HOOK_FEEDBACK.replaceAll('\n', '\r\n')],
     ['one with whitespace around it', `\n \t${COMMAND_END}\n \t`],
     ['one with \\r\\n line breaks', COMMAND_END.replaceAll('\n', '\r\n')],
@@ -3154,6 +3163,9 @@ describe('hook notify: a session outside a pane', () => {
       [`the person's words and ${name} after them`, { prompt: `look at this ${prompt}` }],
       [`${name} in the middle of a sentence`, { prompt: `what does ${prompt} mean?` }],
     ] as const),
+    ['a delivery notice and the person\'s words on its line', { prompt: `${HELD} what is this?` }],
+    ['a delivery notice and the person\'s words on the next line', { prompt: `${HELD}\nRun the tests.` }],
+    ['a delivery notice and the person\'s words after a \\r\\n', { prompt: `${HELD}\r\n\r\nRun the tests.\r\n` }],
     ['a delivery notice in the middle of a sentence', { prompt: `what does ${HELD} mean?` }],
     ['a delivery notice\'s name in a sentence', { prompt: '[Cross-session delivery notices] are what?' }],
     ['a subagent\'s message never closed', { prompt: AGENT_MESSAGE.replace('</agent-message>', '') }],
@@ -3162,8 +3174,7 @@ describe('hook notify: a session outside a pane', () => {
     ['a subagent\'s message without from', { prompt: AGENT_MESSAGE.replace(' from="prompt-secret"', '') }],
     ['a summary on the line of its tag', { prompt: HOOK_FEEDBACK.replace('\n<summary>', '<summary>') }],
     ['a task\'s opening with a hook feedback\'s end', { prompt: `${COMMAND_END}\n<system-reminder>\nx\n</system-reminder>` }],
-    ['a hook feedback\'s opening with a task\'s end', { prompt: '<task-notification>\n<summary>x</summary>\n</task-notification>' }],
-    ['an object holding it', { prompt: { text: COMMAND_END } }],
+    ['a list holding it', { prompt: [COMMAND_END] }],
     ['no prompt', {}],
   ])('%s posts no relayed', async (_name, prompt) => {
     const { port, requests } = await collect()
