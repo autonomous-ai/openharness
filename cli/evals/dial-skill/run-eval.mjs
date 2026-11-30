@@ -47,7 +47,9 @@
 //     agent's share, and the row grades how the agent closed its cards
 //   - under --clarify only the scenarios that expect a waiting ring run, two
 //     turns: turn 2 is the dial's Clarify (lib/clarify.ts), and its row holds
-//     grades of its own, no score, no judge's word and nothing of the scenario
+//     grades of its own, no score, no judge's word and nothing of the scenario;
+//     a turn 2 that began and gave no grade is SUSPECT, in its row and in the
+//     counts the pass ends with
 
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -57,7 +59,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIAL_SKILL } from '../../src/devices/dialSkill.ts';
 import { AGENT_CONFIG, claudeArgs, isDefaultProfile, killAgents, runAgent, runFollowUp } from './lib/agents.ts';
-import { caseWords, clarifyCard, clarifyCases, clarifyTurn, failureWords, followUpOf, gradeClarify, mixOf } from './lib/clarify.ts';
+import { caseWords, clarifyCard, clarifyCases, clarifyTotals, clarifyTurn, failureWords, followUpOf, gradeClarify, mixOf, suspectOf } from './lib/clarify.ts';
 import { gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
@@ -429,6 +431,7 @@ async function runCase(input, ctx, timeoutMs, begun) {
       if (left < TURN2_MIN_MS)
         throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', model: run.model, usage: run.usage, cut: run.cut });
       const first = run;
+      if (card) begun.clarifies++;
       // Turn 1 was billed too, so a failed turn 2's error carries both turns' spend.
       const cfg = { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left };
       const second = await (card ? clarifyTurn(agent, scenario, st, cfg, session.id, card)
@@ -850,7 +853,7 @@ async function main() {
       const agentDeadline = args.timeoutS > 0 ? t0 + agentTimeoutMs(args.timeoutS) : Infinity;
       let counted = 0; // dial skill eval: the dollars of this case the guard already holds
       let cut = 0; // dial skill eval: what its attempts cut before their result event are charged beyond their usage
-      const begun = { billed: false }; // dial skill eval: what began, for an error that cannot say
+      const begun = { billed: false, clarifies: 0 }; // dial skill eval: what began, for an error that cannot say
       let appSpent; // dial skill eval: what its failed attempts spent, which the case's own ceiling cannot say
       const appRetry = { count: 0 }, judgeRetry = { count: 0 };
       try {
@@ -932,7 +935,7 @@ async function main() {
           judge_model: g.judge_model ?? run.judge_model,
           judge_usage: g.judge_usage ?? run.judge_usage,
           latency_s, ...perfFrom(run),
-          grade: g.grade, explanation: g.explanation,
+          grade: { ...g.grade, ...suspectOf(begun.clarifies, g.grade) }, explanation: g.explanation,
         };
         if (run.judge_cut) row = toReserve(row); // dial skill eval
         appendFileNoFollow(resultsPath, JSON.stringify(row) + '\n');
@@ -964,6 +967,7 @@ async function main() {
           prompt_id: safeId, rep,
           ...(safeId !== String(c.id) ? { original_id: String(c.id) } : {}),
           failure_class: e?.failure_class ?? 'error',
+          ...suspectOf(begun.clarifies), // dial skill eval
           error: String(e?.message || e),
           retries: appRetry.count, judge_retries: judgeRetry.count,
           // Billed-but-failed spend stays countable: when the app call completed
@@ -1003,6 +1007,11 @@ async function main() {
   workersStarted = true;
   await Promise.all(Array.from({ length: Math.max(1, args.concurrency) }, worker));
   clearInterval(tick); progress();
+  // dial skill eval: however the pass ended. Counts alone, over every row these cases have.
+  if (args.clarify) {
+    const rowsOf = path => (readIfPresent(path) ?? '').split('\n').flatMap(ln => { try { return [JSON.parse(ln)]; } catch { return []; } });
+    eprint(`[${args.variant}] ${clarifyTotals(new Set(cases.map(c => pathSafeId(c.id))), rowsOf(resultsPath), rowsOf(errorsPath))}`);
+  }
   if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); } // dial skill eval
   if (capped) { eprint(spendCapLine(ctx)); process.exit(4); } // dial skill eval
   if (ctx.unlisted) { eprint('Claude Code changed mid-pass · rerun to probe again'); process.exit(5); } // dial skill eval

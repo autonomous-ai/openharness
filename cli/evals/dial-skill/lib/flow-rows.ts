@@ -75,7 +75,7 @@ export function supersede(results: Row[], errors: Row[], scenario: string): { re
     results: results.filter((row) => !moved.includes(row)),
     errors: [...errors, ...moved.map((row) => ({
       prompt_id: row.prompt_id, rep: row.rep, failure_class: 'superseded', model: row.model, usage: row.usage,
-      judge_model: row.judge_model, judge_usage: row.judge_usage, cut_usd: row.cut_usd, latency_s: row.latency_s,
+      judge_model: row.judge_model, judge_usage: row.judge_usage, cut_usd: row.cut_usd, suspect: (row.grade as Row | undefined)?.suspect, latency_s: row.latency_s,
     }))],
     moved: moved.length,
   }

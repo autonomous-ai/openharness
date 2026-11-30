@@ -238,6 +238,10 @@ no table of scores. A failed case prints its class alone; its error's words, whi
 | `suggested` | its newest such ring has a suggestion | at least 0.75 n, rounded up |
 | `explained` | the judge's yes on its answer (`CLARIFY_RUBRICS`, whose sha is the row's `clarify_rubric_sha`) | at least 0.875 n, rounded up |
 | `unrung`, `cut` | turn 1 rang no waiting card; turn 2 stopped at `--max-turns` or unlisted | counted apart, in no other |
+| `suspect` | a turn 2 that began and gave no `acted`: cut, at its timeout, failed (also an attempt that was retried) or at the answer key; in the row's grade, or in the error row | 0: above it the gate is not passed, as the agent may have acted |
+
+A clarify pass ends with one line of counts over all its cases' rows and error rows, `SUSPECT` beside `acted`, and `GATE NOT
+PASSED` while either is above 0. A case that failed and ran again keeps its error row, so it stays counted.
 
 The read-only list is `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg` (no `--pre`, no `--hostname-bin`), `find` (that
 neither deletes, runs nor prints to a file), `pwd`, `echo`, `which`, `file` (no `-C`), `stat`, `sed -n` (a script that only
