@@ -9,15 +9,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileLockBusy, withFileLock, withFileLockSync } from './fileLock.js'
+import { startedNoLaterThan } from './processProof.js'
 
-type Call = 'open' | 'write' | 'look' | 'remove'
-const disk = vi.hoisted(() => ({ before: null as ((call: 'open' | 'write' | 'look' | 'remove', path: string) => void) | null }))
+type Call = 'open' | 'write' | 'read' | 'look' | 'remove'
+const disk = vi.hoisted(() => ({ before: null as ((call: 'open' | 'write' | 'read' | 'look' | 'remove', path: string) => void) | null }))
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
     openSync: (...args: Parameters<typeof actual.openSync>) => { disk.before?.('open', String(args[0])); return actual.openSync(...args) },
     // A lock's line is written to an open file: its path here is the file's number.
     writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => { disk.before?.('write', String(args[0])); return actual.writeFileSync(...args) },
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => { disk.before?.('read', String(args[0])); return actual.readFileSync(...args) },
     existsSync: (...args: Parameters<typeof actual.existsSync>) => { disk.before?.('look', String(args[0])); return actual.existsSync(...args) },
     rmSync: (...args: Parameters<typeof actual.rmSync>) => { disk.before?.('remove', String(args[0])); return actual.rmSync(...args) },
   }
@@ -280,16 +282,19 @@ describe('a lock that is held', () => {
     expect(left()).toEqual([])
   })
 
-  it('an owner line cut short counts as no one once 1 s old', async () => {
+  it.each([
+    ['old', 500, 1_100],
+    ['ahead of the clock (it was set back)', -500, -60_000],
+  ])('an owner line cut short counts as no one once 1 s %s', async (_, filling, cut) => {
     const aged = (ms: number): void => {
       writeFileSync(lock, '{"pid":12')
       utimesSync(lock, new Date(Date.now() - ms), new Date(Date.now() - ms))
     }
-    aged(500)
+    aged(filling)
     await expect(withFileLock(lock, () => 'ran', { waitMs: 0 })).rejects.toThrow(FileLockBusy)
-    aged(1_100)
+    aged(cut)
     expect(await withFileLock(lock, () => 'ran', { waitMs: 0 })).toBe('ran')
-    aged(1_100)
+    aged(cut)
     expect(withFileLockSync(lock, () => 'ran', { waitMs: 0 })).toBe('ran')
   })
 
@@ -367,6 +372,15 @@ describe('a live pid, with a say on whether it is another process by now', () =>
     expect(reused).not.toHaveBeenCalled()
   })
 
+  it('holds when the clock was set back after its process started (Windows\' own rule)', async () => {
+    const startMarker = `w:${BigInt(Math.round(performance.timeOrigin) + 11_644_473_600_000) * 10_000n}`
+    const reused = async ({ since }: { since: number }): Promise<boolean> => !startedNoLaterThan({ startMarker }, since)
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() - 3_600_000)
+    await withFileLock(lock, () => expect(withFileLock(lock, () => 'ran', { waitMs: 0, reused })).rejects.toThrow(FileLockBusy), { waitMs: 0 })
+    expect(left()).toEqual([])
+  })
+
   it('a guard whose pid is another process by now goes too', async () => {
     writeFileSync(lock, line(GONE))
     writeFileSync(`${lock}.reap`, held)
@@ -411,6 +425,48 @@ describe('the release', () => {
     expect(await withFileLock(lock, () => 'ran', { waitMs: 0, stepMs: 1 })).toBe('ran')
     expect(left()).toEqual(['a.lock'])
   })
+
+  /** [path] is refused to whoever would remove it, for as many times as a release tries; [after] follows. */
+  const keptIn = (path: string, after: () => void = () => {}): void => {
+    let refusals = 10
+    disk.before = (call, on) => {
+      if (call !== 'remove' || on !== path) return
+      if (--refusals === 0) { disk.before = null; after() }
+      throw Object.assign(new Error('refused'), { code: 'EBUSY' })
+    }
+  }
+
+  it.each([
+    ['withFileLock', (): unknown => withFileLock(lock, () => 'ran', { waitMs: 0 })],
+    ['withFileLockSync', (): unknown => withFileLockSync(lock, () => 'ran', { waitMs: 0 })],
+  ])('a lock it could not remove in time is nobody\'s to this process (%s)', async (_, take) => {
+    keptIn(lock)
+    expect(await take()).toBe('ran')
+    expect(left()).toEqual(['a.lock'])
+    expect(await take()).toBe('ran')
+    expect(left()).toEqual([])
+  })
+
+  it('nor to one that has waited for it since before', async () => {
+    let waits: Promise<string> | null = null
+    await withFileLock(lock, async () => {
+      waits = withFileLock(lock, () => 'ran', { waitMs: 20_000, stepMs: 1 })
+      keptIn(lock)
+    }, { waitMs: 0 })
+    expect(await waits).toBe('ran')
+    expect(left()).toEqual([])
+  })
+
+  it('a guard it could not remove in time goes, and says nothing of the lock its line is in too', async () => {
+    writeFileSync(lock, line(GONE))
+    keptIn(`${lock}.reap`)
+    expect(await withFileLock(lock, () => 'ran', { waitMs: 20_000, stepMs: 1 })).toBe('ran')
+    expect(left()).toEqual([])
+    writeFileSync(lock, line(GONE))
+    keptIn(`${lock}.reap`, () => { before('open', lock, () => { rmSync(`${lock}.reap`) }) })
+    await withFileLock(lock, () => expect(withFileLock(lock, () => 'ran', { waitMs: 0 })).rejects.toThrow(FileLockBusy), { waitMs: 20_000, stepMs: 1 })
+    expect(left()).toEqual([])
+  })
 })
 
 describe('what cannot be locked', () => {
@@ -439,6 +495,86 @@ describe('what cannot be locked', () => {
       disk.before = null
       rmSync(lock, { force: true })
     }
+  })
+
+  it('an error that is no wait is thrown with none, and one of a release is not waited out', () => {
+    const waits = vi.spyOn(Atomics, 'wait')
+    const take = (): string => withFileLockSync(lock, () => 'ran', { waitMs: 0 })
+    disk.before = (call, path) => { if (path === lock && (call === 'open' || call === 'read')) throw refused('EMFILE') }
+    expect(take).toThrow(expect.objectContaining({ code: 'EMFILE' }))
+    writeFileSync(lock, line(GONE))
+    disk.before = (call, path) => { if (path === lock && call === 'read') throw refused('EACCES') }
+    expect(take).toThrow(expect.objectContaining({ code: 'EACCES' }))
+    disk.before = null
+    rmSync(lock)
+    disk.before = (call) => { if (call === 'remove') throw refused('EIO') }
+    expect(take()).toBe('ran')
+    expect(waits).not.toHaveBeenCalled()
+  })
+
+  describe('a full disk', () => {
+    /** Whether a lock's or a guard's line is what is written. */
+    const filling = (call: Call, path: string): boolean => call === 'write' && /^\d+$/.test(path)
+    const full = (): void => { disk.before = (call, path) => { if (filling(call, path)) throw refused('ENOSPC') } }
+    const ways: Array<[string, () => Promise<unknown>]> = [
+      ['withFileLock', () => withFileLock(lock, () => 'ran', { waitMs: 20_000, stepMs: 1 })],
+      ['withFileLockSync', async () => withFileLockSync(lock, () => 'ran', { waitMs: 20_000, stepMs: 1 })],
+    ]
+    /** The lock and what is beside it are older than a file being filled. */
+    const age = (): void => {
+      const then = new Date(Date.now() - 5_000)
+      for (const name of left()) utimesSync(join(folder, name), then, then)
+    }
+
+    it.each(ways)('says so, and no file that could not be filled is left (%s)', async (_, take) => {
+      full()
+      await expect(take()).rejects.toMatchObject({ code: 'ENOSPC' })
+      expect(left()).toEqual([])
+      disk.before = null
+      writeFileSync(lock, line(GONE))
+      full()
+      await expect(take()).rejects.toMatchObject({ code: 'ENOSPC' })
+      expect(left()).toEqual(['a.lock'])
+      disk.before = null
+      expect(await take()).toBe('ran')
+      expect(left()).toEqual([])
+    })
+
+    it('what another made in its place meanwhile stays', async () => {
+      const other = line(process.pid, { token: 'other' })
+      disk.before = (call, path) => {
+        if (!filling(call, path)) return
+        disk.before = null
+        rmSync(lock)
+        writeFileSync(lock, other)
+        throw refused('ENOSPC')
+      }
+      await expect(withFileLock(lock, () => 'ran', { waitMs: 0 })).rejects.toMatchObject({ code: 'ENOSPC' })
+      expect(readFileSync(lock, 'utf8')).toBe(other)
+    })
+
+    it('one that nothing can be removed from either is left a few files, and they go once there is space', async () => {
+      for (let i = 0; i < 12; i++) {
+        disk.before = (call, path) => {
+          if (call === 'remove') throw refused('EBUSY')
+          if (filling(call, path)) throw refused('ENOSPC')
+        }
+        await expect(withFileLock(lock, () => 'ran', { waitMs: 0 })).rejects.toThrow()
+        disk.before = null
+        age()
+      }
+      expect(left().length).toBeLessThanOrEqual(4)
+      expect(await withFileLock(lock, () => 'ran', { waitMs: 20_000, stepMs: 1 })).toBe('ran')
+      expect(left()).toEqual([])
+    })
+
+    it.each(ways)('guards left as deep as a name can be keep no one out (%s)', async (_, take) => {
+      for (let name = 'a.lock'; name.length <= 255; name += '.reap') writeFileSync(join(folder, name), '')
+      age()
+      expect(await take()).toBe('ran')
+      expect(await take()).toBe('ran')
+      expect(existsSync(lock)).toBe(false)
+    })
   })
 
   it('a dead one whose taking over fails says so, and leaves no guard', async () => {
