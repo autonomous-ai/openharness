@@ -4,6 +4,11 @@ Date: 2026-11-26. Branch: `feat/dial-mux-host-pages`. Replaces Diego's 2026-11-2
 herdr is only on the multiplexer's page (`docs/plans/2026-11-23-dial-tmux-herdr-apps-design.md`, #4578) and the page
 turn on a follow that came with it (#4591, `AppFilter.follow`, `CableHost.followPage`).
 
+Replaced in part by [a swipe stays in the app the person picked](2026-11-30-pro-app-swipe-design.md): a tapped notice
+keeps the page shown when it lists the agent (§1 there; here "Which app…", §1's appOf), and every row of a ring names the
+page shown (§3 there; here §2), and a later front report of an app the dial brought after the one just reported is the
+dial's too (§7 there; here §6).
+
 ## Diego's request (2026-11-26, his words)
 
 > "gom tmux/herdr gặp nhiều issue quá, xử lý theo logic này:
