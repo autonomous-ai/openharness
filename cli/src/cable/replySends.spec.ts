@@ -13,8 +13,8 @@ const CHANGED = { ok: false, message: 'Not sent. Its session changed.' }
 const SENDING = { ok: false, message: 'Still sending.' }
 const ELSEWHERE = { ok: false, message: 'Answered elsewhere.' }
 /** The rules as they ship, and with Clarify on. */
-const OFF: NoticeRules = { clarify: false }
-const ON: NoticeRules = { clarify: true }
+const OFF: NoticeRules = { clarify: false, typed: false }
+const ON: NoticeRules = { clarify: true, typed: false }
 
 /** The desk as it really is, with the agents that ring it, and a route whose every answer the test gives: outside Harness
  *  `a` is Claude Code's, `b` Codex's and `n` a caller with no session; `h` is Claude Code's in a Harness pane. */
