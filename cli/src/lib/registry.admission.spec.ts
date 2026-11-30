@@ -465,6 +465,22 @@ it('holds a missing announced transcript on the actual HTTP path and retries com
   expect(registry.bySession(A)?.agentId).toBe(source)
 })
 
+it('holds a Claude SessionStart whose transcript is not written yet, and binds it once it is', async () => {
+  const agent = (await registry.openProcessAgent({ engine: 'claude', tmuxPane: '%3', cwd: root,
+    processIdentity: { pid: 5103, startMarker: 'fixture-start', executable: '<claude>' } }))!.entry
+  const announced = join(root, '.claude', 'projects', root.replace(/[^A-Za-z0-9]/g, '-'), `${A}.jsonl`)
+  mkdirSync(dirname(announced), { recursive: true })
+  const f = await httpFixture()
+  expect(await f.post({ engine: 'claude', tmuxPane: '%3', transcriptPath: announced, hookEvent: 'SessionStart' }))
+    .toEqual({ status: 200, body: { pending: true } })
+  expect(f.reasons.at(-1)).toContain('not yet available')
+  expect(registry.byAgent(agent.agentId)).toMatchObject({ sessionId: '', transcriptPath: null })
+  expect(f.registered).not.toHaveBeenCalled()
+  writeFileSync(announced, JSON.stringify({ type: 'user', sessionId: A, cwd: root, isSidechain: false }) + '\n')
+  await vi.waitFor(() => expect(f.committed()).toEqual([A]), { timeout: 4_000 })
+  expect(registry.byAgent(agent.agentId)).toMatchObject({ sessionId: A, transcriptPath: announced })
+})
+
 it.each(['commandcode', 'grok', 'agy', 'copilot'] as const)('admits the %s SessionStart before its deterministic transcript directories exist', async engine => {
   const agent = (await registry.openProcessAgent({ engine, tmuxPane: '%3', cwd: root,
     processIdentity: { pid: 5103, startMarker: 'fixture-start', executable: `<${engine}>` } }))!.entry
