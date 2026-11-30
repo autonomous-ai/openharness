@@ -11,13 +11,14 @@ import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { hooks } from '../engines/codex/hookContract.js'
 import { reviewHash } from '../engines/kit/hookReview.js'
+import type { EngineHold, RunningCommand } from '../lib/engineRuns.js'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from './claudePlugin.js'
 import { filesContentHash, pluginContentHash, pluginTrustRecords } from './codexPluginTrust.js'
 import * as pluginFolder from './pluginFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import {
-  carriedCodexHash, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexRemove, codexRunIn,
-  codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexInstallDeps, type CodexRun,
+  carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexRemove,
+  codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
@@ -71,9 +72,36 @@ function codexHome(config?: string): string {
   if (config !== undefined) writeFileSync(join(home, 'config.toml'), config)
   return home
 }
+/** The plugin on, and [folder], made if it is not there, as Codex records them in a config.toml. */
+const ON = `[plugins."${PLUGIN}"]\nenabled = true\n`
+function recorded(folder: string): string {
+  mkdirSync(folder, { recursive: true })
+  return `[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(realpathSync(folder))}\n`
+}
 const configOf = (home: string): string => readFileSync(join(home, 'config.toml'), 'utf8')
 
 type Answer = Partial<ClaudeAnswer> | (() => Partial<ClaudeAnswer>)
+
+/** A command of Codex that has run for three minutes. */
+const working = (words: string, left = true): RunningCommand => ({ engine: 'codex', words, pid: 4242, began: Date.now() - 185_000, left })
+const BUSY = {
+  ok: false, error: 'Codex has been working (plugin list) for 3 minutes. Try again in a minute.', reason: 'busy', whole: true,
+}
+const UNRECORDED = {
+  ok: false, error: 'Harness could not write its data folder (ENOSPC), so it did not run Codex.', reason: 'record ENOSPC', whole: true,
+}
+/** A call that is not over, or was not recorded and so not started, each with the failure made of it, its step apart. */
+const NOT_OVER: Array<{ answer(): Partial<ClaudeAnswer>; failed: object }> = [
+  {
+    answer: () => ({ code: null, stdout: '', stderr: '', timedOut: true, running: working('plugin add') }),
+    failed: {
+      ok: false, error: 'Codex has been working (plugin add) for 3 minutes. Try again in a minute.',
+      reason: 'still running', whole: true, left: true,
+    },
+  },
+  { answer: () => ({ code: null, stdout: '', stderr: '', busy: true, running: working('plugin list', false) }), failed: BUSY },
+  { answer: () => ({ code: null, stdout: '', stderr: '', unrecorded: 'ENOSPC' }), failed: UNRECORDED },
+]
 
 /**
  * A `codex` for [home] that answers as codex-cli 0.172.0: `marketplace add` records the folder by its canonical path,
@@ -368,6 +396,29 @@ describe('the --version, asked once per binary', () => {
     expect(upgraded.result).toEqual({ ok: true, outcome: 'installed', trusted: true })
   })
 
+  it.each([NOT_OVER[1], NOT_OVER[2]])('a --version that was not started is never kept for another home: $failed.reason', async ({ answer, failed }) => {
+    const bin = binary()
+    expect((await setUpWith(bin, { '--version': answer() })).result).toStrictEqual({ ...failed, step: 'launcher' })
+    const next = await setUpWith(bin)
+    expect(next.calls[0]).toBe('--version')
+    expect(next.result).toEqual({ ok: true, outcome: 'installed', trusted: true })
+  })
+
+  it('a --version that was left is kept 15 s, as a hang is', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.now()
+    const bin = binary()
+    const failed = { ...NOT_OVER[0].failed, step: 'launcher' }
+    expect((await setUpWith(bin, { '--version': NOT_OVER[0].answer() })).result).toStrictEqual(failed)
+    vi.setSystemTime(start + 15_000 - 1)
+    const next = await setUpWith(bin)
+    expect(next.result).toStrictEqual(failed)
+    expect(next.calls).toEqual([])
+
+    vi.setSystemTime(start + 15_000)
+    expect((await setUpWith(bin)).calls[0]).toBe('--version')
+  })
+
   it('a binary that cannot be found is asked each time', async () => {
     const bin = join(temp(), 'gone')
     for (let at = 0; at < 2; at++) expect((await setUpWith(bin)).calls[0]).toBe('--version')
@@ -511,9 +562,6 @@ describe('codexRemove', () => {
 })
 
 describe('codexMarketplaceRemove', () => {
-  /** [folder] as Codex records it once it is added. */
-  const recorded = (folder: string): string =>
-    `[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(realpathSync(folder))}\n`
   function harnessFolder(): string {
     const folder = marketplaceFolder()
     mkdirSync(folder)
@@ -584,6 +632,115 @@ describe('codexMarketplaceRemove', () => {
     const codex = fakeCodex(home, folder, { [MARKETPLACE_REMOVE]: answer })
     expect(await codexMarketplaceRemove({ run: codex.run, home, platform: process.platform }, folder))
       .toEqual({ ok: false, step: 'marketplace', ...expected })
+  })
+})
+
+// A home's config.toml, read while a command of Codex runs, says nothing of what that command still writes.
+describe('Codex held by another command', () => {
+  const HOLDS: Array<[() => EngineHold, object]> = [
+    [() => ({ busy: working('plugin list', false) }), BUSY],
+    [() => ({ unrecorded: 'ENOSPC' }), UNRECORDED],
+  ]
+  const marketplaceRemove = (d: CodexInstallDeps) => codexMarketplaceRemove(d, d.folder)
+
+  /** A home whose config.toml is [config]'s, and a run of it whose engine is held as [hold] answers. */
+  function heldHome(config: (folder: string) => string, hold: (home: string, folder: string) => EngineHold | null) {
+    const folder = marketplaceFolder()
+    const home = codexHome(config(folder))
+    const codex = fakeCodex(home, folder)
+    const waits: unknown[][] = []
+    const run: CodexRun = Object.assign(codex.run, { hold: async (...wait: unknown[]) => {
+      waits.push(wait)
+      return hold(home, folder)
+    } })
+    return { home, folder, calls: codex.calls, waits, deps: deps(run, home, folder) }
+  }
+
+  it.each<[string, (d: CodexInstallDeps) => Promise<{ ok: boolean }>, (folder: string) => string]>([
+    ['codexSetUp', codexSetUp, () => ''],
+    ["codexSetUp, the marketplace the person's own", codexSetUp, () => OWN_GIT],
+    ['codexSetUp, a config.toml that cannot be parsed', codexSetUp, () => 'not = = toml\n'],
+    ['codexUpdate', codexUpdate, (folder) => recorded(folder) + ON],
+    ['codexUpdate, the plugin absent', codexUpdate, () => ''],
+    ['codexRemove', codexRemove, () => ON],
+    ['codexRemove, the plugin absent', codexRemove, () => ''],
+    ['codexMarketplaceRemove', marketplaceRemove, recorded],
+    ['codexMarketplaceRemove, the marketplace absent', marketplaceRemove, () => ''],
+  ])('%s fails with the line: no call, no folder and no trust record written', async (_, act, config) => {
+    for (const [hold, failed] of HOLDS) {
+      const held = heldHome(config, hold)
+      const written = vi.spyOn(pluginFolder, 'ensurePluginFolder')
+      expect(await act(held.deps)).toStrictEqual({ ...failed, step: 'launcher' })
+      expect(held.calls).toEqual([])
+      // It waits for its turn as long as the runner's own wait.
+      expect(held.waits).toEqual([[]])
+      expect(written).not.toHaveBeenCalled()
+      expect(configOf(held.home)).toBe(config(held.folder))
+      expect(existsSync(join(held.home, 'plugins'))).toBe(false)
+    }
+  })
+
+  it('is waited for before config.toml is read: what the command wrote as it ended is seen', async () => {
+    const ending = (wrote: (folder: string) => string) => heldHome(() => '', (home, folder) => {
+      writeFileSync(join(home, 'config.toml'), wrote(folder))
+      return null
+    })
+    const own = ending(() => OWN_GIT)
+    expect(await codexSetUp(own.deps)).toEqual({ ok: true, outcome: 'own', trusted: false })
+    const update = ending((folder) => recorded(folder) + ON)
+    expect(await codexUpdate(update.deps)).toEqual({ ok: true, outcome: 'updated', trusted: true })
+    const remove = ending(() => ON)
+    expect(await codexRemove(remove.deps)).toEqual({ ok: true })
+    expect(remove.calls).toEqual(['--version', REMOVE])
+    const marketplace = ending(recorded)
+    expect(await marketplaceRemove(marketplace.deps)).toEqual({ ok: true, removed: true })
+    expect(marketplace.calls).toEqual(['--version', MARKETPLACE_REMOVE])
+  })
+})
+
+// What a command that was left, or that has the turn, does is not known, and it is not over: an engine's plugin command
+// can be saving a login, so nothing more of Codex is asked. One that could not be recorded was not started.
+describe('a call that is not over', () => {
+  const MARKETPLACE_ADD = 'plugin marketplace add'
+  type Call = readonly [args: string, step: string]
+  const VERSION: Call = ['--version', 'launcher']
+  const INSTALL: readonly Call[] = [VERSION, [MARKETPLACE_ADD, 'marketplace'], [ADD, 'install']]
+
+  it.each<{ name: string; act(d: CodexInstallDeps): Promise<{ ok: boolean }>; config(folder: string): string; calls: readonly Call[] }>([
+    { name: 'codexSetUp', act: codexSetUp, config: () => 'model = "gpt-5"\n', calls: INSTALL },
+    { name: 'codexUpdate', act: codexUpdate, config: () => ON, calls: INSTALL },
+    { name: 'codexRemove', act: codexRemove, config: () => ON, calls: [VERSION, [REMOVE, 'remove']] },
+    {
+      name: 'codexMarketplaceRemove', act: (d) => codexMarketplaceRemove(d, d.folder), config: recorded,
+      calls: [VERSION, [MARKETPLACE_REMOVE, 'marketplace']],
+    },
+  ])("is the last one, its line and reason the failure's, and no trust record is written, at each of $name", async ({ act, config, calls }) => {
+    for (const { answer, failed } of NOT_OVER) {
+      for (const [at, [, step]] of calls.entries()) {
+        const folder = marketplaceFolder()
+        const home = codexHome(config(folder))
+        const codex = fakeCodex(home, folder)
+        const run: ClaudeRun = async (args, timeoutMs) => {
+          const told = await codex.run(args, timeoutMs)
+          return codex.calls.length === at + 1 ? { ...told, ...answer() } : told
+        }
+        // Strictly: a `plugin add` that was left is not said to have added it.
+        expect(await act(deps(run, home, folder)), `call ${at + 1}`).toStrictEqual({ ...failed, step })
+        expect(codex.calls).toEqual(calls.slice(0, at + 1).map(([args]) => args === MARKETPLACE_ADD ? `${MARKETPLACE_ADD} ${folder}` : args))
+        expect(trusted(home)).toEqual({})
+      }
+    }
+  })
+
+  it('is counted by its reason alone, and a plain timeout by its step too', async () => {
+    const words = async (answer: Answer): Promise<string> => {
+      const home = codexHome(ON)
+      const { run } = fakeCodex(home, marketplaceFolder(), { '--version': answer })
+      return codexFailureWords(await codexRemove({ run, home, platform: process.platform }) as CodexFailure)
+    }
+    expect(await Promise.all(NOT_OVER.map(({ answer }) => words(answer())))).toEqual(['still running', 'busy', 'record ENOSPC'])
+    expect(await words({ code: null, timedOut: true })).toBe('launcher · timeout')
+    expect(codexFailureWords({ step: 'unsupported' })).toBe('unsupported')
   })
 })
 
