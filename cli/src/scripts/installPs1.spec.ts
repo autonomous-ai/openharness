@@ -114,6 +114,33 @@ describe('install.ps1, as written', () => {
     expect(at('Assert-HarnessPtySigned $target')).toBeLessThan(at('Write-HarnessPointer -Path $pointer -Value $version'))
   })
 
+  // Without one of these three the daemon cannot start, and a file an uninstall left delete-pending stays so until the
+  // computer restarts: an install over it would end with a Harness that does not start.
+  it('opens what the daemon cannot start without, before it downloads anything, in every mode', () => {
+    const code = (name: string) => (source.match(new RegExp(`^function ${name} [\\s\\S]*?^}\\r?$`, 'm'))?.[0] ?? '')
+      .split(/\r?\n/).filter((line) => !line.trimStart().startsWith('#')).join('\n')
+    expect(source.split(/\r?\n/)).toContain("$HarnessStartFiles = @('computer-id', 'cli\\data\\hook-token', 'cli\\data\\hook-credential')")
+    const opens = code('Get-HarnessUnreadableFile')
+    expect(opens).toContain("[IO.FileShare]'ReadWrite, Delete'")
+    expect(opens).toContain('[IO.Directory]::GetFileSystemEntries(')
+    expect(opens).not.toMatch(/Test-Path|::Exists/)
+
+    const install = code('Install-Harness')
+    const at = (text: string) => { expect(install).toContain(text); return install.indexOf(text) }
+    const step = at("$step = 'Reading Harness files'")
+    const call = at('Get-HarnessUnreadableFile -Root $root')
+    const manifests = at('Get-HarnessManifests')
+    expect(at('$platform = Get-HarnessPlatform')).toBeLessThan(step)
+    expect(step).toBeLessThan(call)
+    expect(call).toBeLessThan(manifests)
+    // Past the param line no mode is read before the call: nothing can switch the check off.
+    expect(install.slice(at("$ErrorActionPreference = 'Stop'"), call)).not.toMatch(/\$(Desktop|NoService)/)
+    // Never "delete it": the backend binds this computer by computer-id.
+    const said = install.slice(call, manifests)
+    expect(said).toContain('throw "$($unreadable.path) cannot be opened ($($unreadable.reason)). Restart this computer, then run the installer again. If it still cannot be opened, check its permissions."')
+    expect(said).not.toMatch(/delete/i)
+  })
+
   it('keeps exactly one app-default line off in the CLI source', () => {
     expect(source.split(/\r?\n/).filter((line) => line.startsWith('$HarnessInstallApp ='))).toEqual(['$HarnessInstallApp = $false'])
     expect(source).toContain('if ($App -or $HarnessInstallApp) {')
@@ -202,6 +229,9 @@ async function ps(script: string, env: NodeJS.ProcessEnv = {}, modulePath: Modul
 
 /** The message a call throws, or `no error`. */
 const thrown = async (call: string): Promise<string> => (await ps(`try { ${call} | Out-Null; 'no error' } catch { $_.Exception.Message }`)).stdout
+
+/** What the daemon cannot start without, under `.harness` (install.ps1 $HarnessStartFiles). */
+const STARTS_WITH = ['computer-id', join('cli', 'data', 'hook-token'), join('cli', 'data', 'hook-credential')]
 
 // Each case makes several calls, and the session's first pays module autoload's first command, 22 to 29 s on
 // windows-11-arm. When each call started a powershell.exe, the default 5 seconds timed out six of the seven cases on
@@ -337,6 +367,54 @@ describe.runIf(windows)('install.ps1 building blocks, in Windows PowerShell 5.1'
     const allowed = await ps(`Assert-HarnessPtySigned '${dir}'; 'ok'`, { HARNESS_ALLOW_UNSIGNED: '1' })
     expect(allowed.stdout).toContain('HARNESS_ALLOW_UNSIGNED=1')
     expect(allowed.stdout.endsWith('ok')).toBe(true)
+  })
+
+  /** A `.harness` with the three files the daemon cannot start without. */
+  function startFiles(): string {
+    const root = mkdtempSync(join(tmpdir(), 'harness-ps1-start-'))
+    scratch.push(root)
+    mkdirSync(join(root, 'cli', 'data'), { recursive: true })
+    for (const name of STARTS_WITH) writeFileSync(join(root, name), 'x')
+    return root
+  }
+
+  it.each(STARTS_WITH)('names %s when it cannot be opened: held, or a folder at its name', async (name) => {
+    const root = startFiles()
+    const file = join(root, name)
+    const unreadable = `$f = Get-HarnessUnreadableFile -Root '${root}' -Tries 2 -WaitMs 1; $f.path; [bool]$f.reason`
+    const held = await ps(`$h = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); try { ${unreadable} } finally { $h.Dispose() }`)
+    expect(held.stdout.split(/\r?\n/), held.stderr).toEqual([file, 'True'])
+    rmSync(file)
+    mkdirSync(file)
+    const folder = await ps(unreadable)
+    expect(folder.stdout.split(/\r?\n/), folder.stderr).toEqual([file, 'True'])
+  })
+
+  it('names no file when all three open, when a running daemon has one open, and when none is listed', async () => {
+    const root = startFiles()
+    const none = (at: string) => `$null -eq (Get-HarnessUnreadableFile -Root '${at}' -Tries 1)`
+    expect((await ps(none(root))).stdout).toBe('True')
+    const open = await ps(`$h = [IO.File]::Open('${join(root, 'computer-id')}', 'Open', 'ReadWrite', 'ReadWrite'); try { ${none(root)} } finally { $h.Dispose() }`)
+    expect(open.stdout, open.stderr).toBe('True')
+    // The folders with none of the files, then no cli\data, then no .harness at all: a first install.
+    for (const name of STARTS_WITH) rmSync(join(root, name))
+    expect((await ps(none(root))).stdout).toBe('True')
+    rmSync(join(root, 'cli'), { recursive: true })
+    expect((await ps(none(root))).stdout).toBe('True')
+    expect((await ps(none(join(root, '.harness')))).stdout).toBe('True')
+  })
+
+  // Start-Sleep is the case's own in these two: what happens while the installer waits, with no time spent.
+  it('tries a file that cannot be opened again, and names none once it is freed', async () => {
+    const root = startFiles()
+    const run = await ps(`$global:waits = @(); $h = [IO.File]::Open('${join(root, 'computer-id')}', 'Open', 'Read', 'None'); function Start-Sleep { param([int]$Milliseconds) $global:waits += $Milliseconds; $h.Dispose() }; $f = Get-HarnessUnreadableFile -Root '${root}'; $null -eq $f; $global:waits -join ','`)
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual(['True', '500'])
+  })
+
+  it('waits once between two tries, however many files cannot be opened', async () => {
+    const root = startFiles()
+    const run = await ps(`$global:waits = @(); function Start-Sleep { param([int]$Milliseconds) $global:waits += $Milliseconds }; $h = @($HarnessStartFiles | ForEach-Object { [IO.File]::Open((Join-Path '${root}' $_), 'Open', 'Read', 'None') }); try { (Get-HarnessUnreadableFile -Root '${root}' -Tries 3 -WaitMs 20).path; $global:waits -join ',' } finally { foreach ($s in $h) { $s.Dispose() } }`)
+    expect(run.stdout.split(/\r?\n/), run.stderr).toEqual([join(root, 'computer-id'), '20,20'])
   })
 })
 
@@ -568,6 +646,25 @@ describe.runIf(windows)('install.ps1, installing for real from a local manifest'
     expect(run.stdout).toContain('Harness could not be installed. The step that failed: Installing the Harness CLI.')
     expect(run.stdout).toContain('failed its checksum')
     expect(() => readFileSync(join(home, '.harness', 'cli', 'current'))).toThrow()
+  })
+
+  it.each(['-NoService', '-Desktop'])('refuses with %s, before it downloads anything, when computer-id cannot be opened', async (mode) => {
+    const home = profile()
+    mkdirSync(join(home, '.harness'))
+    const file = join(home, '.harness', 'computer-id')
+    writeFileSync(file, 'x')
+    const manifest = build(await platform())
+    // The session holds the file while a powershell.exe of its own runs the installer.
+    const run = await session.run(`$h = [IO.File]::Open('${file}', 'Open', 'Read', 'None'); try { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '${installer}' -Manifest '${manifest}' ${mode}; "code $LASTEXITCODE" } finally { $h.Dispose() }`, { env: installEnv(home, freshKey()) })
+    const said = `${run.stdout}\n${run.stderr}`
+    const at = (text: string) => { expect(run.stdout, said).toContain(text); return run.stdout.indexOf(text) }
+    // Not the whole path: the profile's letters do not survive a pipe's code page.
+    const failed = at('Harness could not be installed. The step that failed: Reading Harness files.')
+    const named = at('\\.harness\\computer-id cannot be opened (')
+    expect(named).toBeGreaterThan(failed)
+    expect(at('Restart this computer, then run the installer again.')).toBeGreaterThan(named)
+    expect(run.stdout.split(/\r?\n/).at(-1), said).toBe('code 1')
+    expect(existsSync(join(home, '.harness', 'runtime'))).toBe(false)
   })
 
   it('reports the failure and leaves the PowerShell it was iex-ed into running', () => {
