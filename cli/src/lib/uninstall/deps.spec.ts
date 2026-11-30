@@ -15,16 +15,16 @@ import { writeExecutable } from '../../testing/executableFixture.js'
 const PLUGIN = 'harness-device@openharness'
 const onWindows = process.platform === 'win32'
 
-interface Call { engine: string; cwd: string; home: string; claude?: string; codex?: string }
+interface Call { engine: string; args: string; out: boolean; cwd: string; home: string; claude?: string; codex?: string }
 
 /** Both engines: each answers what the step asks and changes what the real one does, in the home it was pointed at. */
 const ENGINE = String.raw`
-const { appendFileSync, readFileSync, writeFileSync } = require('node:fs')
+const { appendFileSync, fstatSync, readFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const [engine, log] = ENGINE_AND_LOG
 const args = process.argv.slice(2).join(' ')
 const { HOME: home, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex } = process.env
-appendFileSync(log, JSON.stringify({ engine, cwd: process.cwd(), home, claude, codex }) + '\n')
+appendFileSync(log, JSON.stringify({ engine, args, out: fstatSync(1).isFile(), cwd: process.cwd(), home, claude, codex }) + '\n')
 const settings = join(claude ?? join(home, '.claude'), 'settings.json')
 const read = () => JSON.parse(readFileSync(settings, 'utf8'))
 const change = (edit) => { const now = read(); edit(now); writeFileSync(settings, JSON.stringify(now)) }
@@ -121,6 +121,8 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
   expect(pointedAt('codex', ({ codex }) => codex)).toEqual(new Set([codexHome]))
   // Each in the home it was pointed at: `claude plugin marketplace remove` edits the project settings of where it runs.
   expect(calls.map(({ cwd }) => cwd)).toEqual(calls.map(({ engine, home: own, claude, codex }) => engine === 'codex' ? codex : claude ?? join(own, '.claude')))
+  // Each is run to its own end, its output in a file (devices/runToEnd.ts): the marketplaces' commands too.
+  expect(calls.filter(({ out }) => !out).map(({ engine, args }) => `${engine} ${args}`)).toEqual([])
   // Each engine is looked for as the devices do to set it up, and once, whatever the homes. Windows has no login shell.
   expect(lookups).toBe(onWindows ? 0 : 2)
   const account = userInfo().homedir
