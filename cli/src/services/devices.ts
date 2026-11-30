@@ -2089,7 +2089,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     countOutsideWaits(entries, new Set(waits.map(({ agent }) => agent.id)))
     const covered = heldOnTab()
     // By the hook, as they are counted: a row keeps its id while a tab covers it. A prompt that names nothing says so.
-    needs.waits(new Map(waits.map(({ agent }) => [agent.id, observed!.waitingOn(agent.id) || 'Waiting for you'])), !covered)
+    needs.waits(new Map(waits.map(({ agent }) => [agent.id, observed!.waitingOn(agent.id) || 'Waiting for you'])), !covered, !cable.wantsNeeds())
     needsChanged()
     const want = new Map(covered ? [] : waits.map((entry) => [entry.agent.id, entry]))
     const closed: string[] = []

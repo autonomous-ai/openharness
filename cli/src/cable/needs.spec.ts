@@ -40,7 +40,7 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
   return {
     needs, state, row: () => needs.rows()[0],
     advance: (ms: number) => { state.now += ms; state.clock += ms },
-    wait: (text: string, shown = true) => { needs.waits(new Map([['a1', text]]), shown) },
+    wait: (text: string, shown = true) => { needs.waits(new Map([['a1', text]]), shown, false) },
   }
 }
 
@@ -277,7 +277,7 @@ describe("a wait's row", () => {
   it('is another once it was over, with the same words', () => {
     const { wait, needs, row } = desk()
     wait('Run it?')
-    needs.waits(new Map(), true)
+    needs.waits(new Map(), true, false)
     expect(needs.rows()).toEqual([])
     wait('Run it?')
     expect(row().id).toBe('weeeeeee2')
@@ -286,7 +286,7 @@ describe("a wait's row", () => {
   it('ends while covered', () => {
     const { wait, needs, row } = desk()
     wait('Run it?', false)
-    needs.waits(new Map(), false)
+    needs.waits(new Map(), false, false)
     wait('Run it?')
     expect(row().id).toBe('weeeeeee2')
   })

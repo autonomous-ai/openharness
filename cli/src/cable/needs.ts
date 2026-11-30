@@ -66,13 +66,14 @@ export class Needs {
   constructor(private readonly deps: NeedsDeps) {}
 
   /** Every agent whose hook says it waits, with what its prompt asks, and whether they have a row now: one keeps its id
-   *  until it is over, and is new when it is first shown. */
-  waits(open: ReadonlyMap<string, string>, shown: boolean): void {
+   *  until it is over, and is new when it is first shown, or was with no dial to show it to ([unheard]): the one that is
+   *  plugged in later uncovers it, and it neither rings nor opens there (P8). */
+  waits(open: ReadonlyMap<string, string>, shown: boolean, unheard: boolean): void {
     for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
     for (const [agentId, text] of open) {
       const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, at: this.deps.clock() }
       wait.text = text
-      if (shown) wait.newAt ??= this.deps.now()
+      if (shown || unheard) wait.newAt ??= this.deps.now()
       this.open.set(agentId, wait)
     }
     this.shown = shown
