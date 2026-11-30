@@ -17,7 +17,7 @@ static ht_need_t row(const char *id, const char *agent, bool take)
     snprintf(r.agent, sizeof r.agent, "%s", agent);
     return r;
 }
-// The whole list, one letter a row and its agent; a capital has `take`. "aBc" is a, b with take, c.
+// The whole list, one letter a row and its agent; a capital has `take`, p and q proceed. "aBc" is a, b with take, c.
 static bool frame(const char *letters, uint32_t now)
 {
     static ht_need_t rows[12];
@@ -25,6 +25,7 @@ static bool frame(const char *letters, uint32_t now)
     for (; letters[count]; count++) {
         char id[2] = {(char)(letters[count] | 0x20), 0};
         rows[count] = row(id, id, letters[count] < 'a');
+        if (id[0] >= 'p') rows[count].act = 0;
     }
     return ht_needs_replace(&n, rows, count, count, now);
 }
@@ -400,6 +401,29 @@ static void page_gone(void)
         assert(ht_needs_send(&n, "a", (uint8_t)kind, kind == HT_NEED_VOICE ? "" : "r1", 20000));
         frame(last ? "b" : "bC", 21000);
         assert(page_is("b") && state("b") == HT_NEED_OPENED && !n.sending[0]);
+    }
+    // Never to one that proceeds, also one that was turned to: with those alone left, none is open.
+    static const struct { const char *rows, *after, *page; } sent[] = {{"apb", "pb", "b"}, {"apq", "pq", NULL},
+        {"pa", "p", NULL}, {"bpaq", "bpq", "b"}, {"bpaqc", "bpqc", "c"}, {"pbaq", "pbq", "b"}};
+    for (unsigned k = 0; k < sizeof sent / sizeof sent[0]; k++) for (int seen = 0; seen < 2; seen++) {
+        start_read(sent[k].rows, "a");
+        for (int i = 0; i < n.count; i++) if (!seen && n.row[i].id[0] != 'a') n.row[i].state = HT_NEED_BEHIND;
+        assert(ht_needs_send(&n, "a", HT_NEED_CLARIFY, "r1", 20000));
+        frame(sent[k].after, 21000);
+        if (sent[k].page) assert(page_is(sent[k].page) && state(sent[k].page) == HT_NEED_OPENED);
+        else assert(closed() && state("p") == (seen ? HT_NEED_ASIDE : HT_NEED_BEHIND));
+    }
+    // A wait and a pane question have no buttons either, and wait on the person; so does a card that is answered in an app.
+    for (int kind = HT_NEED_CARD; kind <= HT_NEED_PANE; kind++) {
+        ht_need_t other = row("b", "b", false);
+        start("a");
+        ht_needs_open(&n, "a", false, 20000);
+        assert(ht_needs_send(&n, "a", HT_NEED_VOICE, "", 20000));
+        other.kind = (uint8_t)kind;
+        other.act = 0;
+        if (kind == HT_NEED_CARD) snprintf(other.where, sizeof other.where, "Ghostty");
+        ht_needs_replace(&n, &other, 1, 1, 21000);
+        assert(page_is("b") && state("b") == HT_NEED_OPENED);
     }
     start_read("ab", "b");
     n.row[0].state = HT_NEED_ASIDE;

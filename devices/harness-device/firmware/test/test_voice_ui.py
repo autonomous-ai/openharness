@@ -177,7 +177,7 @@ static void finish_audio(void) { audio_active = recording = false; }
 static void begin(void) { speak(); work(queued); assert(recording && s.view == VOICE); }
 /*
  * VOICE FROM A NEEDS PAGE (Diego, 2026-11-30). A row is a letter, its id and name: a capital's agent is on the roster, a
- * small one's is off it. The page is the first row's, opened from SETTINGS two rows down.
+ * small one's is off it; p proceeds. The page is the first row's, opened from SETTINGS two rows down.
  */
 static void needs_list(const char *letters) {
     ht_need_t rows[HT_NEEDS_MAX] = {0};
@@ -189,6 +189,7 @@ static void needs_list(const char *letters) {
         COPY(row->agent, letters[count] < 'a' ? "agent" : "gone");
         snprintf(row->name, sizeof row->name, "Row %c", letters[count]);
         COPY(row->engine, "codex"); COPY(row->text, "Keep it?"); COPY(row->where, "Ghostty");
+        if (letters[count] == 'p') { row->act = 0; row->where[0] = 0; }
     }
     ui_needs_replace(rows, count, count);
 }
@@ -278,11 +279,12 @@ static void needs_voice_checks(void) {
     assert(page_is("A") && !s.voice_open && !sends && !strcmp(needs.line, "Not sent. Try again.") && s.voice_return == HOME);
     audio_active = false; talk("A");
 
-    // Reached: the next row's page, also one that was set aside, else that agent's face, else where the screen came from.
-    // The list without the card comes first, or is lost: its page is not shown again.
+    // Reached: the page of the next row that waits on the person, also one that was set aside, else that agent's face, else
+    // where the screen came from. The list without the card comes first, or is lost: its page is not shown again.
     static const struct { const char *rows, *after; const char *page; } reached[] = {
         {"Ab", "b", "b"}, {"ab", "b", "b"}, {"bA", "b", "b"}, {"cAb", "cb", "b"}, {"cA", "c", "c"}, {"AB", "B", "B"},
-        {"A", "", NULL}, {"a", "", NULL}};
+        {"A", "", NULL}, {"a", "", NULL},
+        {"Apb", "pb", "b"}, {"bpA", "bp", "b"}, {"bApc", "bpc", "c"}, {"Ap", "p", NULL}, {"pA", "p", NULL}, {"ap", "p", NULL}};
     for (unsigned k = 0; k < sizeof reached / sizeof reached[0]; k++) for (int lost = 0; lost < 2; lost++) for (int aside = 0; aside < 2; aside++) {
         bool on = strchr(reached[k].rows, 'A'); const char *id = on ? "A" : "a";
         needs_up(reached[k].rows);
@@ -298,6 +300,7 @@ static void needs_voice_checks(void) {
         else assert(back_where_it_came_from() && s.active == -1);
         // A card whose list was lost is behind the bell, and does not come by itself.
         if (lost && !reached[k].page) assert(needs_row(id)->state == HT_NEED_ASIDE && !needs.sending[0]);
+        if (strchr(reached[k].rows, 'p')) assert(needs_row("p")->state != HT_NEED_OPENED);
         if (reached[k].page) { dispatch((action_t){.kind = A_NEED_ASIDE}); assert(back_where_it_came_from()); }
     }
     // A need of the host's own routing never comes of a card; if it did, nothing is asked.
@@ -386,6 +389,9 @@ static void needs_voice_checks(void) {
         else if (end == 5 && on) { needs_closed(); assert(s.view == AGENT && s.active == 0); }
         else assert(back_where_it_came_from());
     }
+    // Cancelled with one that proceeds alone left: no page comes.
+    needs_up("Ap"); talk("A"); needs_list("p"); ui_boot_pressed();
+    assert(back_where_it_came_from() && needs_row("p")->state == HT_NEED_BEHIND);
     // It ended, and a new one came before the voice is over. Sent, that is the next page; otherwise it is no page the
     // person had up, and waits as any does.
     needs_up("A"); said("A"); needs_list(""); needs_list("c"); routed(true); assert(came_back("c"));

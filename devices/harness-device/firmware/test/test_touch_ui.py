@@ -2268,7 +2268,7 @@ static void apps_switch_checks(const char *dir) {
 /*
  * THE NEEDS SCREEN (Diego, 2026-11-30): when it takes the glass, and what a finger does there. One clock for the rows,
  * the ticks and the touches. A row is a letter, its id and its agent's ("a" and "b" are on the roster); a capital may
- * take the screen: "aBc" is a, b with `take`, c.
+ * take the screen: "aBc" is a, b with `take`, c; p proceeds.
  */
 static bool needs_rows(const char *letters, uint32_t t) {
     ht_need_t rows[HT_NEEDS_MAX]={0};
@@ -2277,6 +2277,7 @@ static bool needs_rows(const char *letters, uint32_t t) {
         char id[2]={(char)(letters[count]|0x20),0};
         rows[count]=needs_card(); COPY(rows[count].id,id); COPY(rows[count].agent,id); COPY(rows[count].name,id);
         rows[count].take=letters[count]<'a';
+        if(id[0]=='p') { rows[count].act=0; rows[count].where[0]=0; }
     }
     fake_ms=t;
     return ui_needs_replace(rows,count,count);
@@ -3095,10 +3096,12 @@ static void needs_clarify_checks(void) {
     needs_up("aB",false); needs_speaks=true; needs_finger(true,300,386,11000); needs_rows("B",11030); scene_take();
     needs_finger(false,300,386,11075); assert(!queued && needs_page_is("b"));
 
-    // The words reached: the list without the row comes first, then the result. The next row's page, also one that was set
-    // aside or never seen, else the view the screen came from, never the agent's face. With the list lost the same.
+    // The words reached: the list without the row comes first, then the result. The page of the next row that waits on the
+    // person, also one that was set aside or never seen, else the view the screen came from, never the agent's face. With the
+    // list lost the same.
     static const struct { const char *rows, *id, *after, *page; } reached[]={{"ab","a","b","b"},{"ba","a","b","b"},
-        {"cab","a","cb","b"},{"aB","a","B","b"},{"xz","z","x","x"},{"a","a","",NULL},{"z","z","",NULL}};
+        {"cab","a","cb","b"},{"aB","a","B","b"},{"xz","z","x","x"},{"a","a","",NULL},{"z","z","",NULL},
+        {"apb","a","pb","b"},{"bpa","a","bp","b"},{"capb","a","cpb","b"},{"ap","a","p",NULL},{"pa","a","p",NULL}};
     for(unsigned k=0;k<sizeof reached/sizeof reached[0];k++) for(int none=0;none<2;none++) for(int aside=0;aside<2;aside++) {
         clarify_up(reached[k].rows,reached[k].id);
         if(aside) for(int i=0;i<needs.count;i++) if(i!=needs.index) needs.row[i].state=HT_NEED_ASIDE;
@@ -3115,6 +3118,7 @@ static void needs_clarify_checks(void) {
             assert(clarify_back());
             // A card whose list was lost is behind the bell, and does not come by itself.
             if(none) assert(needs_state(reached[k].id)==HT_NEED_ASIDE);
+            assert(needs_state("p")!=HT_NEED_OPENED);
             needs_tick(20000); assert(clarify_back());
         }
     }

@@ -76,10 +76,11 @@ code+=r'''
 #define N(key,v) {.string=key,.type=NUMBER,.valueint=v,.valuedouble=v}
 #define B(key) {.string=key,.type=TRUE}
 // A card's voice reviewed before it is sent (Diego, 2026-11-30): its page is under the draft. A row is its letter: a
-// capital's agent, "a", is on the roster, a small one's, "gone", is off it. The screen came from SETTINGS, two rows down.
+// capital's agent, "a", is on the roster, a small one's, "gone", is off it; p proceeds. The screen came from SETTINGS, two
+// rows down.
 static void needs_list(const char *letters){
     ht_need_t rows[HT_NEEDS_MAX]={0};int n=0;
-    for(;letters[n];n++){rows[n].id[0]=letters[n];COPY(rows[n].agent,letters[n]<'a'?"a":"gone");rows[n].act=HT_NEED_VOICE;}
+    for(;letters[n];n++){rows[n].id[0]=letters[n];COPY(rows[n].agent,letters[n]<'a'?"a":"gone");rows[n].act=letters[n]=='p'?0:HT_NEED_VOICE;}
     ht_needs_replace(&needs,rows,n,n,ms());
 }
 static bool page_is(const char *id){
@@ -118,10 +119,12 @@ static void drafted(const char *letters,const char *card){
 }
 static void command(ht_draft_op_t op){assert(ht_draft_command(&draft,op,1,0,ms()));}
 static void needs_checks(void){
-    // Send, as a voice that reached: the next row's page, else that agent's face, else where the screen came from. The list
-    // without the card comes first, or is lost, or came while the draft was read. Learned by asking how it stands too.
+    // Send, as a voice that reached: the page of the next row that waits on the person, else that agent's face, else where
+    // the screen came from. The list without the card comes first, or is lost, or came while the draft was read. Learned by
+    // asking how it stands too.
     static const struct{const char *rows,*card,*after,*page;}sent[]={{"Ab","A","b","b"},{"ab","a","b","b"},{"bA","A","b","b"},
-        {"cAb","A","cb","b"},{"A","A","",NULL},{"a","a","",NULL}};
+        {"cAb","A","cb","b"},{"A","A","",NULL},{"a","a","",NULL},{"Apb","A","pb","b"},{"bpA","A","bp","b"},{"pA","A","p",NULL},
+        {"Ap","A","p",NULL},{"ap","a","p",NULL}};
     for(unsigned k=0;k<sizeof sent/sizeof *sent;k++)for(int lost=0;lost<3;lost++)for(int asked=0;asked<2;asked++)for(int options=0;options<2;options++){
         bool on=sent[k].card[0]<'a';const char *agent=on?"a":"gone";
         drafted(sent[k].rows,sent[k].card);
