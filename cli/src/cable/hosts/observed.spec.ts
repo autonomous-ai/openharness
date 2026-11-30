@@ -9144,6 +9144,16 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       expect(r.typed()).toBe(true)
     })
 
+    // A devices restart, or the turn of words Codex had queued: the stop of a turn whose start was not heard.
+    it('nor is one whose start was not heard, while its stop is held', async () => {
+      const r = rig('codex')
+      expect(r.typed()).toBe(true)
+      r.hook('turn-stop')
+      expect(r.agent().state).toBe('idle')
+      await r.advance(1_499)
+      expect(r.typed()).toBe(false)
+    })
+
     it.each(['cursor', 'opencode', 'agy', 'commandcode'] as const)('another engine: %s', async (engine) => {
       const r = rig(engine)
       expect(r.typed()).toBe(false)
