@@ -18,6 +18,7 @@ import type { MachineFleet } from './machineFleet.js'
 import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type SendOutcome } from './cableSession.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
+import type { NeedRow } from './needs.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
 import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
@@ -30,6 +31,7 @@ import { HostRegistry } from './hosts/registry.js'
 import type { PtyProcess } from './hosts/scannedApp.js'
 import { createTmuxAdapter, createTmuxOuter, OUTER_EVERY_MS } from './hosts/tmux.js'
 import type { AppEntry, AppList, AppPick, HostAgent, HostSource, Nest } from './hosts/types.js'
+import type { UnreadNotification } from '../lib/notificationRead.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ringOn } from '../testing/dialRing.js'
 
@@ -5849,6 +5851,747 @@ describe("a notice card after its agent's turn start", () => {
       expect(ofType(port, 'notif.replace')).toEqual([])
       expect(ofType(port, 'question')).toEqual([])
     } finally { await session.stop() }
+  })
+})
+
+describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The cable")', () => {
+  // As each firmware greets. The round dial's next one says needs too.
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const POD = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO }
+  const THREE: CableAgent[] = [...AGENTS, { id: 'h3', name: 'Pane agent', engine: 'claude' }]
+  const CARD = `${SHOWN_ONLY_PREFIX}0a1b2c3d`
+  const WAIT = `${SHOWN_ONLY_PREFIX}w2`
+  const notice = [{ key: 'notice', q: 'Waiting · Merge it?', options: ['In Orca'] }]
+  const prompt = [{ key: 'prompt', q: 'Run the tests? · answer in Ghostty', options: ['In Ghostty'] }]
+  const pane = [{ key: 'scope', q: 'Which scope?', options: ['All', 'This file'] }]
+  const unread = (agentId: string, text: string, question = true): UnreadNotification =>
+    ({ agentId, machineId: 'mac-local', question, text })
+  const needRow = (over: Partial<NeedRow> = {}): NeedRow => ({
+    id: '0a1b2c3d', agentId: 'a1', engine: 'claude', text: 'Waiting · Merge it?', at: Date.now(), kind: 'card', act: '', where: 'Orca',
+    newAt: performance.now(), takes: true, ...over,
+  })
+  const waitRow = () => needRow({ id: 'w0000001', agentId: 'a2', engine: 'codex', text: 'Run the tests?', kind: 'wait', where: 'Ghostty' })
+  const paneRow = () => needRow({ id: 'q0000001', agentId: 'h3', text: 'Which scope?', kind: 'pane', where: 'Harness' })
+  const ofType = (port: LoopbackPort, t: string) => port.sent.filter((m) => m.t === t)
+  const only = (port: LoopbackPort, ...types: string[]) => port.types().filter((t) => types.includes(t))
+  /** Each needs frame's rows by their ids, with `r` and `t` for a ring and a take. */
+  const marks = (port: LoopbackPort) => ofType(port, 'needs').map((m) =>
+    (m.items as Array<{ id: string; ring?: true; take?: true }>).map(({ id, ring, take }) => `${id}${ring ? ' r' : ''}${take ? ' t' : ''}`))
+  const clear = (port: LoopbackPort) => { port.sent.length = 0 }
+  // The session's clock stands still but for a tick, so everything a message sets off has gone after a few turns.
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** What the devices hold: the rows, the drawer rows of the cards and the waits, and the window's news. */
+  function desk(over: Partial<CableHost> = {}) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const state = { rows: [] as NeedRow[], asked: [] as UnreadNotification[], news: [] as UnreadNotification[] }
+    const listUnread = vi.fn((opts?: { needs?: boolean }) => {
+      const asked = opts?.needs ? [] : state.asked
+      return [...asked, ...state.news.filter((row) => !asked.some(({ agentId }) => agentId === row.agentId))]
+    })
+    const needRows = vi.fn(() => state.rows)
+    const host = makeHost({
+      listAgents: async () => THREE, agentTotal: () => THREE.length, listUnread, needRows,
+      describe: (id) => {
+        const agent = THREE.find((a) => a.id === id)
+        return agent && { name: agent.name, engine: agent.engine ?? '', machine: 'Mac' }
+      },
+      ...over,
+    })
+    return { host, state, listUnread, needRows }
+  }
+
+  async function greeted(host: CableHost, says: Record<string, unknown> = NEEDS, log?: DialLog) {
+    const c = await connect(host, log)
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return c
+  }
+
+  /** A machine list under way in the push chain until it is released: what is queued after it waits. */
+  function heldPush(session: CableSession, host: CableHost) {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    host.listMachines = async () => {
+      await held
+      return { machines: [LOCAL_ROW], source: 'backend' }
+    }
+    const pushed = session.syncMachines(true)
+    return { pushed, release }
+  }
+
+  describe('the capability', () => {
+    const features = (port: LoopbackPort) => ofType(port, 'welcome')[0].features as string[]
+
+    it.each<[string, Record<string, unknown>]>([
+      ['absent', {}], ['true', { needs: true }], ['1', { needs: 1 }], ['v2', { needs: 'v2' }], ['empty', { needs: '' }],
+    ])('%s is off: no rows go, and none are read', async (_, says) => {
+      const { host, state, needRows, listUnread } = desk()
+      state.rows = [needRow()]
+      const { session, port } = await greeted(host, { ...ROUND, ...says })
+      expect(features(port)).not.toContain('needs')
+      expect(session.wantsNeeds).toBe(false)
+      await session.syncNeeds(true)
+      await tick()
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(ofType(port, 'needs')).toEqual([])
+      expect(needRows).not.toHaveBeenCalled()
+      expect(listUnread.mock.calls).toEqual([[{ needs: false }], [{ needs: false }]])
+    })
+
+    const FULL: Partial<CableHost> = {
+      form: async () => ({ ok: false, active: false, error: 'test' }),
+      visit: async () => ({ ok: false, active: false, error: 'test' }),
+      selectPassage: async () => ({ ok: false, error: 'test' }),
+      answerReviewed: async () => ({ ok: false, error: 'test' }),
+      needRows: () => [],
+    }
+    const NINE = ['voice.draft', 'agents.refresh', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings']
+
+    it('is a tenth name in the fullest round-dial welcome, which had nine', async () => {
+      const ten = features((await greeted(appHost(FULL).host)).port)
+      expect(ten).toEqual([...NINE.slice(0, 8), 'needs', 'settings'])
+      // The dial drops every feature of a welcome that lists more than 16 names.
+      expect(ten.length).toBeLessThanOrEqual(16)
+      expect(features((await greeted(appHost(FULL).host, ROUND)).port)).toEqual(NINE)
+    })
+
+    it('is not named, nor on, with a host that has no rows', async () => {
+      const { session, port } = await greeted(appHost({ ...FULL, needRows: undefined }).host)
+      expect(features(port)).toEqual(NINE)
+      expect(session.wantsNeeds).toBe(false)
+    })
+
+    it("is named in the greeting's log line", async () => {
+      const log = vi.fn()
+      await greeted(desk({ log }).host)
+      expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/caps appFilter,questionTier,needs$/))
+    })
+
+    it('is wanted while the dial that says it is connected', async () => {
+      const { session, port } = await greeted(desk().host)
+      expect(session.wantsNeeds).toBe(true)
+      await port.close()
+      expect(session.wantsNeeds).toBe(false)
+    })
+
+    it('ends with its port', async () => {
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(desk().host, tmpLog(), async (onData, onClosed) => {
+        const port = new LoopbackPort(onData, onClosed)
+        ports.push(port)
+        return port
+      })
+      onTestFinished(() => session.stop())
+      session.start()
+      await settled()
+      ports[0].say(NEEDS)
+      await settled()
+      await ports[0].close()
+      for (let i = 0; i < 3; i++) await tick()
+      // Nothing has greeted on the new port: what it is, is not known.
+      await session.question('a1', CARD, notice)
+      expect(ofType(ports[1], 'question')).toMatchObject([{ agentId: 'a1', id: CARD }])
+    })
+
+    it('is off for a dial without it that greets on the same port', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      clear(port)
+      port.say({ ...ROUND, mac: 'cc:dd' })
+      await settled()
+      await tick()
+      expect(session.wantsNeeds).toBe(false)
+      expect(ofType(port, 'needs')).toEqual([])
+    })
+
+    it('is neither wanted nor served before its greeting is answered', async () => {
+      const { host, state, needRows } = desk()
+      state.rows = [needRow()]
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      let answer!: () => void
+      const answered = new Promise<void>((resolve) => { answer = resolve })
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        await answered
+        return write(bytes)
+      }
+      port.say(NEEDS)
+      await settled()
+      expect(session.wantsNeeds).toBe(false)
+      await session.syncNeeds(true)
+      expect(needRows).not.toHaveBeenCalled()
+      answer()
+      await settled()
+      expect(session.wantsNeeds).toBe(true)
+      expect(ofType(port, 'needs')).toHaveLength(1)
+    })
+  })
+
+  describe('the list', () => {
+    it('comes at the attach after the lists and the drawer, and before the questions asked meanwhile', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow({ newAt: undefined })]
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      host.onDialAttached = () => { void c.session.question('h3', 'req-1', pane) }
+      c.port.say(NEEDS)
+      await settled()
+      expect(only(c.port, 'welcome', 'machines.end', 'swarms', 'agents.end', 'notif.replace', 'needs', 'question'))
+        .toEqual(['welcome', 'machines.end', 'swarms', 'agents.end', 'notif.replace', 'needs', 'question'])
+      expect(ofType(c.port, 'needs')).toEqual([{ t: 'needs', total: 1, items: [{
+        id: '0a1b2c3d', agentId: 'a1', name: 'Fix login screen', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 0,
+        kind: 'card', act: '', where: 'Orca',
+      }] }])
+    })
+
+    it('is said at the attach when it is empty', async () => {
+      const { port } = await greeted(desk().host)
+      expect(ofType(port, 'needs')).toEqual([{ t: 'needs', total: 0, items: [] }])
+    })
+
+    it('is not said while the dial greets: not by the tick, by the host, nor by the dial asking for its lists', async () => {
+      let land!: () => void
+      const { host, state } = desk({ onDialAttached: () => new Promise<void>((resolve) => { land = resolve }) })
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      port.say({ t: 'agents.list' })
+      await settled()
+      await tick()
+      await session.syncNeeds(true)
+      expect(ofType(port, 'needs')).toEqual([])
+      state.rows = [needRow()]
+      land()
+      await settled()
+      // It rang while the dial greeted: the greeting's push says it, after its drawer, and only it.
+      expect(only(port, 'agents.end', 'notif.replace', 'needs').slice(-3)).toEqual(['agents.end', 'notif.replace', 'needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
+    it('one on its way as the dial greets anew waits for the push too', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      clear(port)
+      const { pushed, release } = heldPush(session, host)
+      const said = session.syncNeeds(true)
+      let land!: () => void
+      host.onDialAttached = () => new Promise<void>((resolve) => { land = resolve })
+      port.say({ ...NEEDS, fw: '0.1.7' })
+      await settled()
+      state.rows = [needRow()]
+      release()
+      await Promise.all([pushed, said])
+      expect(ofType(port, 'needs')).toEqual([])
+      land()
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
+    it('goes on the push chain, with the rows as they are at its turn', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      clear(port)
+      const { pushed, release } = heldPush(session, host)
+      const said = session.syncNeeds()
+      await settled()
+      expect(port.types()).toEqual([])
+      state.rows = [needRow()]
+      release()
+      await Promise.all([pushed, said])
+      expect(port.types()).toEqual(['machines.begin', 'machine', 'machines.end', 'needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
+    it('is said at once when the host says it changed, and once', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      clear(port)
+      state.rows = [needRow()]
+      await session.syncNeeds()
+      expect(port.types()).toEqual(['needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+      await session.syncNeeds()
+      expect(ofType(port, 'needs')).toHaveLength(1)
+      await session.syncNeeds(true)
+      expect(marks(port)).toEqual([['0a1b2c3d r t'], ['0a1b2c3d t']])
+    })
+
+    it('is said by the tick when a row changed, and not for its ages alone', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow()]
+      const { port } = await greeted(host)
+      clear(port)
+      for (let i = 0; i < 4; i++) await tick()
+      expect(ofType(port, 'needs')).toEqual([])
+      state.rows = [{ ...state.rows[0], text: 'Waiting · Merge it now?' }]
+      await tick()
+      expect(ofType(port, 'needs')).toMatchObject([{ total: 1, items: [{ text: 'Waiting · Merge it now?', ageS: 5 }] }])
+      state.rows = []
+      await tick()
+      expect(ofType(port, 'needs').slice(1)).toEqual([{ t: 'needs', total: 0, items: [] }])
+    })
+
+    it('a keepalive says nothing again', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow()]
+      const { port } = await greeted(host)
+      clear(port)
+      port.say(NEEDS)
+      await settled()
+      expect(port.types()).toContain('welcome')
+      await tick()
+      expect(ofType(port, 'needs')).toEqual([])
+    })
+
+    it('one on its way as a keepalive no longer says needs is not sent', async () => {
+      const { host, needRows } = desk()
+      const { session, port } = await greeted(host)
+      const { pushed, release } = heldPush(session, host)
+      const said = session.syncNeeds(true)
+      clear(port)
+      needRows.mockClear()
+      port.say(ROUND)
+      await settled()
+      release()
+      await Promise.all([pushed, said])
+      expect(ofType(port, 'needs')).toEqual([])
+      expect(needRows).not.toHaveBeenCalled()
+    })
+
+    // A dial that rebooted with its port open greets as a keepalive and asks for its lists.
+    it("the dial's own agents.list says every row again, with no ring and no take; one that comes later has both", async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      await session.syncNeeds()
+      expect(marks(port)).toEqual([[], ['0a1b2c3d r t']])
+      await tick()
+      clear(port)
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(only(port, 'agents.end', 'notif.replace', 'needs')).toEqual(['agents.end', 'notif.replace', 'needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d']])
+      state.rows = [...state.rows, waitRow()]
+      await tick()
+      expect(marks(port)).toEqual([['0a1b2c3d'], ['0a1b2c3d', 'w0000001 r t']])
+    })
+
+    it('nor does its agents.list ring a row that came before any frame said it (P8)', async () => {
+      const { host, state } = desk()
+      const { port } = await greeted(host)
+      clear(port)
+      state.rows = [needRow()]
+      vi.advanceTimersByTime(10)
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d']])
+    })
+
+    it('its agents.list says them after its drawer, though a frame went meanwhile', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow()]
+      const { session, port } = await greeted(host)
+      clear(port)
+      port.say({ t: 'agents.list' })
+      await session.syncNeeds()
+      await settled()
+      expect(only(port, 'machines.end', 'agents.end', 'notif.replace', 'needs'))
+        .toEqual(['machines.end', 'needs', 'agents.end', 'notif.replace', 'needs'])
+    })
+
+    it('a dial that greets anew has every row, with no ring and no take', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      await session.syncNeeds()
+      await tick()
+      clear(port)
+      port.say({ ...NEEDS, fw: '0.1.7' })
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d']])
+    })
+  })
+
+  describe('what it takes the place of', () => {
+    /** A dial that greeted, with a card, a wait and a pane question asked of it. */
+    async function asked(says: Record<string, unknown> = NEEDS) {
+      const d = desk()
+      const c = await greeted(d.host, says)
+      d.state.asked = [unread('a1', notice[0].q), unread('a2', prompt[0].q)]
+      d.state.rows = [needRow(), waitRow(), paneRow()]
+      await c.session.question('a1', CARD, notice)
+      await c.session.question('a2', WAIT, prompt)
+      await c.session.question('h3', 'req-1', pane)
+      return { ...d, ...c }
+    }
+    const rows = (port: LoopbackPort) => ofType(port, 'notif.replace').map((m) =>
+      (m.items as Array<{ agentId: string; question: boolean }>).map(({ agentId, question }) => `${agentId}${question ? ' ?' : ''}`))
+
+    it('a card and a wait are not asked of it: a pane question is, once', async () => {
+      const { session, port } = await asked()
+      expect(ofType(port, 'question').map((m) => m.id)).toEqual(['req-1'])
+      await session.question('a1', CARD, notice)
+      await session.question('a2', WAIT, prompt)
+      await session.question('h3', 'req-1', pane)
+      await tick()
+      expect(ofType(port, 'question').map((m) => m.id)).toEqual(['req-1'])
+      expect(marks(port)).toEqual([[], ['0a1b2c3d r t', 'w0000001 r t', 'q0000001 r t']])
+    })
+
+    it.each<[string, (session: CableSession, port: LoopbackPort) => Promise<void> | void]>([
+      ['a drawer that names nothing', (session) => session.replaceNotifications([])],
+      ['a drawer of its own', (session) => session.replaceNotifications()],
+      ['a drawer of news', (session) => session.replaceNotifications([unread('a1', 'Merged.', false), unread('a2', 'Built.', false)])],
+      ["the dial's agents.list", (_, port) => port.say({ t: 'agents.list' })],
+      ['a resync', (_, port) => port.say({ t: 'resync' })],
+      ['a turn that starts and ends', async (session) => {
+        await session.turnStarted('a1', 'Working')
+        await session.turnDone('a1')
+        await session.summary('a2', 'Built.', 'Built.')
+      }],
+      ['another greeting', (_, port) => port.say({ ...NEEDS, fw: '0.1.7' })],
+    ])('%s rings none of them later, nor files one as a row', async (_, change) => {
+      const { session, port } = await asked()
+      clear(port)
+      await change(session, port)
+      await settled()
+      await session.question('a1', CARD, notice)
+      await session.question('a2', WAIT, prompt)
+      await session.replaceNotifications()
+      await tick()
+      expect(ofType(port, 'question').map((m) => m.agentId)).not.toContain('a1')
+      expect(ofType(port, 'question').map((m) => m.agentId)).not.toContain('a2')
+      expect(rows(port).flat()).not.toContain('a1 ?')
+      expect(rows(port).flat()).not.toContain('a2 ?')
+      expect(rows(port).at(-1)).toEqual(['h3 ?'])
+    })
+
+    it('a card restored after the devices restarted is no row of its drawer', async () => {
+      const { host, state } = desk()
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      state.asked = [unread('a1', notice[0].q)]
+      state.rows = [needRow({ newAt: undefined })]
+      host.onDialAttached = () => { void c.session.hold('a1', CARD, notice) }
+      c.port.say(NEEDS)
+      await settled()
+      await c.session.replaceNotifications()
+      expect(rows(c.port)).toEqual([[], []])
+      expect(ofType(c.port, 'question')).toEqual([])
+      expect(marks(c.port)).toEqual([['0a1b2c3d']])
+    })
+
+    it("its drawer keeps the news of an agent that asks, which the others' does not", async () => {
+      const old = await asked(ROUND)
+      old.state.news = [unread('a1', 'Merged the branch.', false)]
+      clear(old.port)
+      await old.session.replaceNotifications()
+      expect(rows(old.port)).toEqual([['h3 ?', 'a1 ?', 'a2 ?']])
+      vi.useRealTimers()
+      const { session, port, state } = await asked()
+      state.news = [unread('a1', 'Merged the branch.', false)]
+      clear(port)
+      await session.replaceNotifications()
+      expect(rows(port)).toEqual([['h3 ?', 'a1']])
+    })
+
+    it('asks the host for the drawer as itself: at the attach, at its agents.list, at a resync, and when it is told with no list', async () => {
+      const { listUnread, session, port } = await asked()
+      port.say({ t: 'agents.list' })
+      await settled()
+      port.say({ t: 'resync' })
+      await settled()
+      await session.replaceNotifications()
+      expect(listUnread.mock.calls).toEqual([[{ needs: true }], [{ needs: true }], [{ needs: true }], [{ needs: true }]])
+    })
+
+    it('a Pro given its card back after a turn asks the host as itself', async () => {
+      const { listUnread, session, port } = await asked(POD)
+      listUnread.mockClear()
+      await session.turnStarted('a1', 'Working')
+      expect(listUnread.mock.calls).toEqual([[{ needs: false }]])
+      expect(rows(port).at(-1)).toEqual(['h3 ?', 'a1 ?', 'a2 ?'])
+    })
+
+    it('still holds them for a dial plugged in beside it, reads them, and closes them', async () => {
+      const { session, port } = await asked()
+      expect(session.owedQuestions().map(({ id }) => id)).toEqual([CARD, WAIT, 'req-1'])
+      port.say({ t: 'question.read', agentId: 'a1', requestId: 'r1' })
+      await settled()
+      expect(ofType(port, 'question.state')).toMatchObject([{ ok: true, id: CARD }])
+      await session.questionClose('a1', CARD)
+      expect(ofType(port, 'question.close')).toEqual([{ t: 'question.close', agentId: 'a1', id: CARD }])
+      expect(session.owedQuestions().map(({ id }) => id)).toEqual([WAIT, 'req-1'])
+    })
+  })
+
+  describe("a tap's row", () => {
+    const opened = (host: CableHost) => vi.mocked(host.openAgent).mock.calls
+
+    it.each(['0a1b2c3d', 'q0011aabb', 'x', 'x'.repeat(15), 'é'.repeat(7)])('%s is handed on', async (id) => {
+      const { host } = desk()
+      const { port } = await greeted(host)
+      port.say({ t: 'agent.open', agentId: 'a2', id })
+      port.say({ t: 'agent.open', agentId: 'a2', id, reason: 'question' })
+      await settled()
+      expect(opened(host)).toEqual([['a2', undefined, id], ['a2', 'question', id]])
+    })
+
+    it.each<[string, unknown]>([
+      ['absent', undefined], ['empty', ''], ['16 bytes', 'x'.repeat(16)], ['16 bytes of 8 letters', 'é'.repeat(8)], ['a number', 7], ['null', null],
+    ])('%s is a tap with none', async (_, id) => {
+      const { host } = desk()
+      const { port } = await greeted(host)
+      port.say({ t: 'agent.open', agentId: 'a2', ...(id !== undefined && { id }) })
+      await settled()
+      expect(opened(host)).toEqual([['a2', undefined]])
+    })
+
+    // #4686: the Pro's agent.open is its swipe.
+    it("leaves a Pro's swipe its move, before its open acts", async () => {
+      const recorded: string[] = []
+      const { host } = desk({ turned: () => { recorded.push(session.focusRecorded()) } })
+      const { session, port } = await greeted(host, POD)
+      port.say({ t: 'agent.open', agentId: 'a2' })
+      port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
+      await settled()
+      expect(recorded).toEqual(['a2', 'h3'])
+      expect(opened(host)).toEqual([['a2', undefined], ['h3', undefined, '0a1b2c3d']])
+    })
+  })
+
+  describe('a list that throws', () => {
+    it("is this dial's fault at a tick, after its lists, and the next one is said", async () => {
+      const onFault = vi.fn()
+      const { host, state } = desk({ onFault })
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      const read = host.needRows!
+      host.needRows = () => { throw new Error('no rows') }
+      clear(port)
+      host.listAgents = async () => THREE.slice(0, 2)
+      await tick()
+      expect(port.types()).toContain('agents.end')
+      expect(onFault.mock.calls).toEqual([[expect.objectContaining({ message: 'no rows' }), false]])
+      await expect(session.syncNeeds()).rejects.toThrow('no rows')
+      host.needRows = read
+      await tick()
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+      expect(port.isOpen).toBe(true)
+    })
+
+    it('at the attach costs the dial no question', async () => {
+      const { host } = desk({ needRows: () => { throw new Error('no rows') }, onFault: vi.fn() })
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      host.onDialAttached = () => { void c.session.question('h3', 'req-1', pane) }
+      c.port.say(NEEDS)
+      await settled()
+      expect(ofType(c.port, 'question')).toMatchObject([{ agentId: 'h3', id: 'req-1' }])
+      expect(ofType(c.port, 'notif.replace')).toHaveLength(1)
+      expect(host.onFault).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // Recorded from the commit before the capability (3ba7cbcd82): what each dial was sent then, byte for byte.
+  describe('old and new', () => {
+    const welcome = (...features: string[]) => '{"t":"welcome","proto":3,"app":"harness","machine":{"id":"mac-local","name":"MacBook Pro"},' +
+      `"selected":"mac-local","voiceLang":"en","features":${JSON.stringify(features)}}`
+    const LISTS = [
+      '{"t":"machines.begin"}',
+      '{"t":"machine","id":"mac-local","name":"MacBook Pro","state":"ready","local":true}',
+      '{"t":"machines.end","selected":"mac-local","source":"backend"}',
+      '{"t":"swarms","selected":"","items":[],"tiles":[]}',
+      '{"t":"agents.begin"}',
+      '{"t":"agent","id":"a1","name":"Fix login screen","engine":"claude","model":"","effort":"","machineId":"","machine":""}',
+      '{"t":"agent","id":"a2","name":"Device firmware voice","engine":"codex","model":"","effort":"","machineId":"","machine":""}',
+      '{"t":"agent","id":"h3","name":"Pane agent","engine":"claude","model":"","effort":"","machineId":"","machine":""}',
+      '{"t":"agents.end","total":3,"tab":"t1"}',
+    ]
+    const drawer = (...rows: string[]) => `{"t":"notif.replace","items":[${rows.join(',')}]}`
+    const ROW = {
+      card: '{"agentId":"a1","name":"Fix login screen","machine":"Mac","summary":"Waiting · Merge it?","question":true}',
+      wait: '{"agentId":"a2","name":"Device firmware voice","machine":"Mac","summary":"Run the tests? · answer in Ghostty","question":true}',
+      pane: '{"agentId":"h3","name":"Pane agent","machine":"Mac","summary":"Which scope?","question":true}',
+      a1News: '{"agentId":"a1","name":"Fix login screen","machine":"Mac","summary":"Merged the branch.","question":false}',
+      h3News: '{"agentId":"h3","name":"Pane agent","machine":"Mac","summary":"Read the whole of the repo.","question":false}',
+    }
+    const ASK = {
+      card: '{"t":"question","agentId":"a1","name":"Fix login screen","machine":"Mac","id":"shown:0a1b2c3d","questions":[{"key":"","q":"Waiting · Merge it?","options":[]}]}',
+      wait: '{"t":"question","agentId":"a2","name":"Device firmware voice","machine":"Mac","id":"shown:w2","questions":[{"key":"","q":"Run the tests? · answer in Ghostty","options":[]}]}',
+      pane: '{"t":"question","agentId":"h3","name":"Pane agent","machine":"Mac","id":"req-1","questions":[{"key":"","q":"Which scope?","options":[]}]}',
+    }
+    const CLOSE = {
+      card: '{"t":"question.close","agentId":"a1","id":"shown:0a1b2c3d"}',
+      wait: '{"t":"question.close","agentId":"a2","id":"shown:w2"}',
+      pane: '{"t":"question.close","agentId":"h3","id":"req-1"}',
+    }
+    const PING = '{"t":"ping"}'
+    const STARTED = '{"t":"turn.started","agentId":"a1","text":"Working"}'
+    const SUMMARY = '{"t":"summary","agentId":"a1","name":"Fix login screen","engine":"claude","machine":"Mac","recap":"Merged the branch.","text":"Merged the branch.","tier":"silent","silent":true}'
+
+    /** A round dial that does not say needs, before the devices restart and after. */
+    const OLD_ROUND = [
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'settings'), ...LISTS, drawer(),
+        drawer(ROW.card), ASK.card, PING,
+        drawer(ROW.wait, ROW.card), ASK.wait, ASK.pane,
+        STARTED, SUMMARY, drawer(ROW.pane, ROW.wait, ROW.card),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.card, ROW.h3News),
+      ],
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'settings'), ...LISTS, drawer(ROW.card, ROW.h3News),
+        ...LISTS, drawer(ROW.card, ROW.h3News),
+        CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING,
+      ],
+    ]
+    /** A Pro: the round dial's, with its card given back after the turn starts, and a resync. */
+    const OLD_PRO = [
+      [
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'settings'), ...LISTS, drawer(),
+        drawer(ROW.card), ASK.card, PING,
+        drawer(ROW.wait, ROW.card), ASK.wait, ASK.pane,
+        STARTED, drawer(ROW.pane, ROW.wait, ROW.card), SUMMARY, drawer(ROW.pane, ROW.wait, ROW.card),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.card, ROW.h3News),
+      ],
+      [
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'settings'), ...LISTS, drawer(ROW.card, ROW.h3News),
+        ...LISTS, drawer(ROW.card, ROW.h3News),
+        ...LISTS, drawer(ROW.card, ROW.h3News),
+        CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING,
+      ],
+    ].map((port) => port.map((frame, seq) => `${frame.slice(0, -1)},"seq":${seq}}`))
+
+    const needs = (...items: string[]) => `{"t":"needs","total":${items.length},"items":[${items.join(',')}]}`
+    const ITEM = {
+      card: (ageS: number, marks = '') => `{"id":"0a1b2c3d","agentId":"a1","name":"Fix login screen","machine":"Mac","engine":"claude","text":"Waiting · Merge it?","ageS":${ageS},"kind":"card","act":"","where":"Orca"${marks}}`,
+      wait: (ageS: number, marks = '') => `{"id":"w0000001","agentId":"a2","name":"Device firmware voice","machine":"Mac","engine":"codex","text":"Run the tests?","ageS":${ageS},"kind":"wait","act":"","where":"Ghostty"${marks}}`,
+      pane: (ageS: number, marks = '') => `{"id":"q0000001","agentId":"h3","name":"Pane agent","machine":"Mac","engine":"claude","text":"Which scope?","ageS":${ageS},"kind":"pane","act":"","where":"Harness"${marks}}`,
+    }
+    const NEW = ',"ring":true,"take":true'
+    const TAKE = ',"take":true'
+    /** A round dial that says needs: no question and no drawer row of a card or a wait, the pane question once, the rows. */
+    const NEW_ROUND = [
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'settings'), ...LISTS, drawer(), needs(),
+        drawer(), PING, needs(ITEM.card(1, NEW)),
+        drawer(), ASK.pane, needs(ITEM.card(2, TAKE), ITEM.wait(1, NEW), ITEM.pane(1, NEW)),
+        STARTED, SUMMARY, drawer(ROW.pane, ROW.a1News),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
+      ],
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
+      ],
+    ]
+
+    /** Every frame, its JSON as it was written: the seq a Pro's carry among it. */
+    function wire({ frames }: LoopbackPort): string[] {
+      const out: string[] = []
+      const decoder = new CableDecoder()
+      for (const bytes of frames) decoder.feed(Buffer.from(bytes), ({ payload }) => { out.push(Buffer.from(payload).toString('utf8')) })
+      return out
+    }
+
+    /** A dial's day, told as the devices tell every dial: a card, a wait and a pane question come, a turn starts and ends,
+     *  the window's list changes, the wait and the pane question close, the devices restart with the card restored, the
+     *  dial asks for its lists, a Pro for a resync, and the card closes. Each frame of its port before the restart, and of
+     *  the one after. */
+    async function day(says: Record<string, unknown>, over: Partial<CableHost> = {}): Promise<string[][]> {
+      const { host, state } = desk(over)
+      const drawn = (session: CableSession) => session.replaceNotifications(host.listUnread({ needs: 'needs' in says && !!host.needRows }))
+      const { session, port } = await greeted(host, says)
+      state.asked = [unread('a1', notice[0].q)]
+      state.rows = [needRow()]
+      await drawn(session)
+      await session.question('a1', CARD, notice)
+      await tick()
+      state.asked = [unread('a2', prompt[0].q), ...state.asked]
+      state.rows = [...state.rows, waitRow(), paneRow()]
+      await drawn(session)
+      await session.question('a2', WAIT, prompt)
+      await session.question('h3', 'req-1', pane)
+      await tick()
+      await session.turnStarted('a1', 'Working')
+      await session.summary('a1', 'Merged the branch.', 'Merged the branch.', 'silent')
+      state.news = [unread('a1', 'Merged the branch.', false), unread('h3', 'Read the whole of the repo.', false)]
+      await drawn(session)
+      await tick()
+      await session.questionClose('a2', WAIT)
+      await session.questionClose('h3', 'req-1')
+      state.asked = state.asked.slice(1)
+      state.rows = state.rows.slice(0, 1)
+      await drawn(session)
+      await tick()
+      await session.stop()
+      const back = await connect(host)
+      onTestFinished(() => back.session.stop())
+      state.rows = [needRow({ newAt: undefined })]
+      host.onDialAttached = () => { void back.session.hold('a1', CARD, notice) }
+      back.port.say(says)
+      await settled()
+      back.port.say({ t: 'agents.list' })
+      await settled()
+      if (says.board === 'pro') back.port.say({ t: 'resync' })
+      await settled()
+      state.asked = state.rows = []
+      await back.session.questionClose('a1', CARD)
+      await drawn(back.session)
+      await tick()
+      return [wire(port), wire(back.port)]
+    }
+
+    it.each<[string, Record<string, unknown>, Partial<CableHost>, string[][]]>([
+      ['an old round dial on an old host', ROUND, { needRows: undefined }, OLD_ROUND],
+      ['an old round dial on a new host', ROUND, {}, OLD_ROUND],
+      ['a Pro on an old host', POD, { needRows: undefined }, OLD_PRO],
+      ['a Pro on a new host', POD, {}, OLD_PRO],
+      ['a new round dial on an old host', NEEDS, { needRows: undefined }, OLD_ROUND],
+    ])('%s is sent what it was sent before', async (_, says, over, frames) => {
+      expect(await day(says, over)).toEqual(frames)
+    })
+
+    it('a new round dial on a new host is sent the rows, and the questions and drawer without them', async () => {
+      expect(await day(NEEDS)).toEqual(NEW_ROUND)
+    })
+
+    // The rows go in the push chain's turn. A dial that has none must not wait there for the questions of its greeting.
+    it("an old dial's greeting waits for no push between its drawer and its questions", async () => {
+      let land!: () => void
+      const saved = new Promise<void>((resolve) => { land = resolve })
+      let reads = 0
+      const { host, state } = desk({
+        // The three agents' restores, then the drawer's own read of what its news row says.
+        recentSummaries: async () => {
+          if (++reads > THREE.length) await saved
+          return []
+        },
+      })
+      state.news = [unread('a1', 'Done.', false)]
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      host.onDialAttached = () => { void c.session.question('h3', 'req-1', pane) }
+      c.port.say(ROUND)
+      await settled()
+      expect(reads).toBe(4)
+      const { pushed, release } = heldPush(c.session, host)
+      land()
+      await settled()
+      expect(only(c.port, 'notif.replace', 'question')).toEqual(['notif.replace', 'question'])
+      release()
+      await pushed
+    })
   })
 })
 
