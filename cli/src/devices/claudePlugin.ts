@@ -7,27 +7,24 @@
  * where the devices run through the inline door (services/inline.ts `startDevices`) until Windows services run in their
  * own process; elsewhere never the core's.
  */
-import { type ChildProcess, execFile } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } from '../lib/engineBin.js'
-import { notOver, type EngineAnswer, type EngineRun } from '../lib/engineCommand.js'
-import { listed as asListed } from '../lib/engineLines.js'
+import { engineRunner, notOver, type EngineAnswer, type EngineRun } from '../lib/engineCommand.js'
+import { listed as asListed, type EngineName } from '../lib/engineLines.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
-import { windowsProgram } from '../lib/windows/program.js'
 import { DIAL_PLUGIN_ID, readClaudePlugin } from './dialSkill.js'
 import { ensurePluginFolder } from './pluginFolder.js'
-import { runToEnd } from './runToEnd.js'
 
 declare const __CLAUDE_PLUGIN__: string | undefined
 
 export const MARKETPLACE = 'openharness'
 export const MIN_CLAUDE = '2.1.287'
 
-/** [timedOut] alone: it ran out its time and was ended or, [stillRunning], goes on by itself (runToEnd). */
-export type ClaudeAnswer = EngineAnswer & { stillRunning?: true }
-export type ClaudeRun = ((...call: Parameters<EngineRun>) => Promise<ClaudeAnswer>) & Pick<EngineRun, 'hold'>
+/** [timedOut] alone: a call that was not made, as its step's time was up. */
+export type ClaudeAnswer = EngineAnswer
+export type ClaudeRun = EngineRun
 
 export interface ClaudeDeps {
   run: ClaudeRun | null
@@ -83,57 +80,12 @@ const FOLDER_ERROR = "Harness could not write Claude Code's plugin folder."
 const NO_ANSWER = 'Claude Code did not answer.'
 const UNLISTED = 'Claude Code did not list its plugins.'
 
-/** [bin] run with no shell, its stdin closed; [env] the child's environment and [cwd] its folder, the process's own by
- *  default. Its time ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would
- *  hold the pass. On Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that
- *  is not such a shim only cmd.exe could run, and is refused. With [toEnd] its time ends nothing: it goes on by itself
- *  (runToEnd). */
-export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string, toEnd = false): ClaudeRun {
-  return (args, timeoutMs) => new Promise((resolve) => {
-    let program
-    try {
-      program = windowsProgram(bin, args, { platform, environment: env ?? process.env })
-    } catch {
-      resolve({ code: null, stdout: '', stderr: '', refused: true })
-      return
-    }
-    if (toEnd) {
-      resolve(runToEnd({ ...program, env: program.env ?? env }, { cwd, timeoutMs, maxOutputBytes: MAX_OUTPUT_BYTES, platform }))
-      return
-    }
-    let answered = false
-    let deadline: ReturnType<typeof setTimeout> | undefined
-    const answer = (result: ClaudeAnswer): void => {
-      if (answered) return
-      answered = true
-      clearTimeout(deadline)
-      resolve(result)
-    }
-    let child: ChildProcess
-    try {
-      child = execFile(program.file, program.args,
-        { encoding: 'utf8', killSignal: 'SIGKILL', maxBuffer: MAX_OUTPUT_BYTES, env: program.env ?? env, cwd, windowsHide: true },
-        (error, stdout, stderr) => {
-          // A missing file or output past the bound has no exit code: it is no answer.
-          const code = !error ? 0 : typeof error.code === 'number' ? error.code : null
-          answer({ code, stdout, stderr })
-        })
-    } catch {
-      // A start the system refuses at once (ENOTDIR, EINVAL) throws rather than emits: no answer, and no time to end.
-      answer({ code: null, stdout: '', stderr: '' })
-      return
-    }
-    // Killed, and answered by itself, as orcaHomes' run: a child stuck where even SIGKILL waits never closes, and
-    // execFile answers only at its close.
-    if (!answered) deadline = setTimeout(() => {
-      child.kill('SIGKILL')
-      child.stdout?.destroy()
-      child.stderr?.destroy()
-      answer({ code: null, stdout: '', stderr: '', timedOut: true })
-    }, timeoutMs)
-    // Nothing is asked on stdin: a `claude` that waits for it would only run out its time.
-    child.stdin?.end()
-  })
+/** [bin], which is [engine]'s, run by lib/engineCommand.ts; [env] the child's environment and [cwd] its folder, the
+ *  process's own by default. [log]: where a command left running is said; nowhere when left out. */
+export function claudeRunner(
+  bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string, engine: EngineName = 'claude', log?: (line: string) => void,
+): ClaudeRun {
+  return engineRunner({ engine, bin, env, platform, cwd, maxBytes: MAX_OUTPUT_BYTES, log })
 }
 
 /** The Claude Code binary as Harness finds it for its own agents, run with no shell; null when it is not installed. */
@@ -185,16 +137,17 @@ export function foundEnv(bin: string): NodeJS.ProcessEnv {
 /**
  * The [bin] engineLookup found, pointed at [home] whatever CLAUDE_CONFIG_DIR the daemon was started with (an Orca
  * profile's shell), so the plugin goes into the home whose settings the devices read; ~/.claude is Claude Code's own
- * default and needs none. [cwd] and [toEnd]: claudeRunner's.
+ * default and needs none. [cwd] and [log]: claudeRunner's.
  */
-export function claudePointed(bin: string, home: string, cwd?: string, toEnd?: boolean): ClaudeRun {
-  return claudeRunner(bin, pointedAt(home, foundEnv(bin)), process.platform, cwd, toEnd)
+export function claudePointed(bin: string, home: string, cwd?: string, log?: (line: string) => void): ClaudeRun {
+  return claudeRunner(bin, pointedAt(home, foundEnv(bin)), process.platform, cwd, 'claude', log)
 }
 
-/** Claude Code as engineLookup finds it, pointed at [home]; null when it does not. */
+/** Claude Code as engineLookup finds it, pointed at [home]; null when it does not. The devices' own, so what it leaves
+ *  running is in their log. */
 export async function claudeFound(home: string, shell: boolean): Promise<ClaudeRun | null> {
   const bin = await engineLookup('claude', shell)
-  return bin ? claudePointed(bin, home) : null
+  return bin ? claudePointed(bin, home, undefined, (line) => console.log(line)) : null
 }
 
 const VERSION = /(\d+)\.(\d+)\.(\d+)/

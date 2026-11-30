@@ -127,11 +127,11 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
         claudeHome: dirname(env.CLAUDE_PROJECTS_DIR), codexHome: env.CODEX_HOME,
         claudeIn: async (engineHome) => {
           const bin = await (claude ??= engineLookup('claude', true))
-          return bin === null ? null : claudePointed(bin, engineHome, engineHome, true)
+          return bin === null ? null : claudePointed(bin, engineHome, engineHome)
         },
         codexIn: async (engineHome) => {
           const bin = await (codex ??= engineLookup('codex', true))
-          return bin === null ? null : codexPointed(bin, engineHome, engineHome, true)
+          return bin === null ? null : codexPointed(bin, engineHome, engineHome)
         },
         hold: (engine, waitMs) => runs.hold(engine, waitMs),
         starting, now: Date.now, tildify: options.tildify,

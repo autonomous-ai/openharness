@@ -47,10 +47,9 @@ The rules:
 - **A process that must outlive Node** (Node ends a child that is not detached when Node exits) starts through
   `bin\harness-launch.exe` (`cli/src/lib/windows/launcher.ts`), which uses `CREATE_NO_WINDOW`, or through a small
   detached runner that starts the real work hidden (`cli/src/engines/kit/windowsInstall.ts`,
-  `cli/src/devices/runToEnd.ts`).
+  `cli/src/lib/engineProcess.ts`).
   An engine process that may hold the login starts in `cli/src/lib/engineProcess.ts`, its stdio passed straight through
-  and nothing ending it. Start a new one there. Still elsewhere, besides agents' panes: the plugin commands
-  (`cli/src/devices/runToEnd.ts` and the dial setup's), the connectors' lists and plugins, Claude's lists, one-shots,
+  and nothing ending it. Start a new one there. Still elsewhere, besides agents' panes: Claude's lists, one-shots,
   sign-in, the provider move, `codex queue` and the other engines' commands.
 - **Desktop (Dart): use `startHidden` and `runHidden`** (`desktop/lib/core/hidden_process.dart`). Plain
   `Process.start` and `Process.run` in normal mode are hidden too. `ProcessStartMode.detached` is only for a GUI

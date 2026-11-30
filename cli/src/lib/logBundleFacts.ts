@@ -50,8 +50,8 @@ export interface FactsDeps {
 
 export interface BundleFacts { status: string; versions: string[]; deviceAppLogsDir: string | undefined }
 
-/** The real runner. Its time ends it with SIGKILL, as `claudeRunner` (devices/claudePlugin.ts): a status command that
- *  does not end on TERM would hold the export past the desktop app's wait. */
+/** The real runner. Its time ends it with SIGKILL: a status command that does not end on TERM would hold the export past
+ *  the desktop app's wait. An engine it asks is not ended with it (lib/engineCommand.ts). */
 export const runCommand: Run = (file, args, timeoutMs) => new Promise((resolve) => {
   const child = execFile(file, [...args],
     { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: FACT_OUTPUT_MAX_BYTES, windowsHide: true },

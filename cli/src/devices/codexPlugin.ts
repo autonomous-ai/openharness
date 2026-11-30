@@ -129,15 +129,16 @@ export function codexHomeState(home: string, folder: string): { marketplace: 'ha
   return config === 'unknown' ? config : { marketplace: marketplaceIn(config, folder), plugin: stateIn(config), shared: sharedIn(config) }
 }
 
-/** The [bin] engineLookup found, pointed at [home]. [cwd] and [toEnd]: claudeRunner's. */
-export function codexPointed(bin: string, home: string, cwd?: string, toEnd?: boolean): CodexRun {
-  return codexRunner(bin, { ...foundEnv(bin), CODEX_HOME: home }, cwd, toEnd)
+/** The [bin] engineLookup found, pointed at [home]. [cwd] and [log]: claudeRunner's. */
+export function codexPointed(bin: string, home: string, cwd?: string, log?: (line: string) => void): CodexRun {
+  return codexRunner(bin, { ...foundEnv(bin), CODEX_HOME: home }, cwd, log)
 }
 
-/** The Codex the daemon would run, as engineLookup finds it, pointed at [home]; null when it does not. */
+/** The Codex the daemon would run, as engineLookup finds it, pointed at [home]; null when it does not. It logs as
+ *  claudeFound's. */
 export async function codexFound(home: string, shell: boolean): Promise<CodexRun | null> {
   const bin = await engineLookup('codex', shell)
-  return bin ? codexPointed(bin, home) : null
+  return bin ? codexPointed(bin, home, undefined, (line) => console.log(line)) : null
 }
 
 /** Codex as claudeRunIn finds Claude Code, pointed at [home] on this child alone; null: no `codex`. */
@@ -146,7 +147,8 @@ export function codexRunIn(home: string): CodexRun | null {
   return bin ? codexRunner(bin, { ...process.env, CODEX_HOME: home }) : null
 }
 
-const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string, toEnd?: boolean): CodexRun => Object.assign(claudeRunner(bin, env, process.platform, cwd, toEnd), { bin })
+const codexRunner = (bin: string, env: NodeJS.ProcessEnv, cwd?: string, log?: (line: string) => void): CodexRun =>
+  Object.assign(claudeRunner(bin, env, process.platform, cwd, 'codex', log), { bin })
 
 /** `--version`'s answer by the binary's real path, for its modification time then. Asked for each home, a hanging Codex
  *  could hold one pass up to 16 minutes (64 homes × 15 s). The promise is kept, so two asks at once share one; once it
