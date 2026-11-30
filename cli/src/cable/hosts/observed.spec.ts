@@ -9607,6 +9607,32 @@ describe('ObservedSource and whether a start was typed by the person', () => {
     })
   })
 
+  // Another plugin's Stop hook that blocks, a Codex turn that goes on at its Stop: a turn with no start heard, as its stop
+  // tells, so what reads as rest after it may be one more.
+  describe('after a stop in a turn whose start was not heard', () => {
+    it.each((['claude', 'codex'] as const).flatMap((engine) => ([
+      ['as it opened', () => {}, 'idle'],
+      ['after a turn', (r) => r.turn(false), 'done'],
+      ['after a turn that failed', (r) => { r.hook('turn-start'); r.hook('turn-error') }, 'error'],
+      ['at a prompt', (r) => { r.hook('turn-start'); r.hook('needs-input') }, 'needs-you'],
+    ] as Array<[string, (r: Rig) => unknown, string]>).map(([when, then, state]) => [engine, when, then, state] as const)))(
+      'no stop says it rests, until a start at rest: %s, %s', async (engine, _when, then, state) => {
+        const r = rig(engine)
+        await then(r)
+        expect(r.agent().state).toBe(state)
+        for (let stop = 0; stop < 2; stop++) {
+          await r.advance(10_000)
+          r.hook('turn-stop')
+          r.report(false)
+          await r.advance(1_500)
+          expect(r.agent().state).toBe('done')
+          expect(r.typed()).toBe(false)
+        }
+        await r.turn(false)
+        expect(r.typed()).toBe(true)
+      })
+  })
+
   // Its turn is not over: the wrap-up after the last one can make a scheduled prompt, and be stopped with Esc.
   describe('a stop while its subagents run', () => {
     it.each<[string, (r: Rig) => unknown]>([
