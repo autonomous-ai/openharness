@@ -1016,6 +1016,22 @@ describe('a wait answered by the dial\'s words', () => {
     })
   })
 
+  // Answered elsewhere while the words were transcribed: they had no wait left to answer as their send began.
+  it.each([
+    ['1 ms before the send began is elsewhere', 1_999, ELSEWHERE],
+    ['as the send began is dial', 2_000, DIAL],
+  ] as const)('a wait open as the person finished speaking, ended %s', (_, ended, expected) => {
+    const { usage, waits } = waiting()
+    const spoken = Date.now()
+    vi.advanceTimersByTime(ended)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(2_000 - ended)
+    usage.voiceEnded(sent(spoken + 2_000, 'a', spoken))
+    usage.turnStarted('a')
+    vi.advanceTimersByTime(20_000)
+    expect(waits()).toEqual(expected)
+  })
+
   // A plain notice's key, and an outside agent's, is the same each time.
   it('a key opened again while its earlier wait is held', () => {
     const { usage, waits } = waiting()

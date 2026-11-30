@@ -234,7 +234,6 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     expect(totals(two.adds, /^dial_(wait|used)_/)).toEqual(expected)
   })
 
-  // An invariant, green before the spoken time came and after it.
   describe('every kind of day closed', () => {
     const DIAL_WAITS = { dial_wait_dial_under_30s: 1, dial_wait_dial_over_10m: 2 }
     const ELSEWHERE_WAITS = { dial_wait_elsewhere_under_30s: 4, dial_wait_elsewhere_2m_to_10m: 8 }
@@ -254,7 +253,6 @@ describe('the gateway\'s merge of the dial\'s day', () => {
       expect(groups.size).toBe(Object.keys(kind.waits).length ? 1 : 0)
     })
 
-    // The rule before 093cc4083b differed only by the dial_wait_dial_* it dropped of a day with no dial_used.
     it.each(kinds)('reports the waits it held: $name', (kind) => {
       const held: number[] = Object.values(kind.waits)
       const reported = closedWaits(kind).filter(({ metric }) => !metric.endsWith('_installation_days')).map(({ value }) => value)
