@@ -12667,12 +12667,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           after(port)
           expect(rows().map(({ text }) => text)).toEqual([ASK])
           await vi.advanceTimersByTimeAsync(11_000)
+          // The other is answered at the keyboard, which its agent says.
+          await vi.advanceTimersByTimeAsync(30_000)
+          expect(listener.noticeDone({ engine: 'claude', sessionId: 'sess-1' }, rows()[0].id)).toEqual({ closed: 1 })
+          await vi.advanceTimersByTimeAsync(11_000)
         })
         expect(logs).toContainEqual(expect.stringMatching(
-          /^\[device\] notices · day \d{4}-\d\d-\d\d · done 0 · typed 0 · voice 1 · clarify 0 · gone 0 · expired 0 · dropped 0$/))
+          /^\[device\] notices · day \d{4}-\d\d-\d\d · done 1 · typed 0 · voice 1 · clarify 0 · gone 0 · expired 0 · dropped 0$/))
         const counts = await counted(port)
-        expect(counts).toMatchObject({ [outcome]: 1, dial_notice_answered_10m: 1, dial_used_installation_days: 1 })
-        expect(waits(counts)).toEqual({ dial_wait_dial_under_30s: 1 })
+        expect(counts).toMatchObject({ [outcome]: 1, dial_notice_answered_10m: 2, dial_used_installation_days: 1 })
+        expect(waits(counts)).toEqual({ dial_wait_dial_under_30s: 1, dial_wait_elsewhere_30s_to_2m: 1 })
       })
 
       it('a draft\'s Send on a card answers it on the dial, its agent at work', async () => {

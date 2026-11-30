@@ -3981,7 +3981,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         expect(await said()).toEqual(transcript('reply-1'))
         expect(replyPin.mock.calls).toEqual([['0a1b2c3d', 'o9']])
         expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
-        expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now }]])
+        expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now, card: true }]])
         // The send closed its card: spoke would close every card of that agent.
         for (const other of [spoke, appFocus, host.sendTurn, host.route, host.routeInWindow, host.focus, host.openAgent]) {
           expect(other).not.toHaveBeenCalled()
@@ -3993,7 +3993,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       const { said } = await dial(host)
       expect(await said()).toEqual(
         transcript('reply-1', { agentId: 'a1', agentName: 'Ghostty Ghostty Ghostty Ghostty Ghostty' }))
-      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'a1' })]])
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'a1', since: expect.any(Number), spoken: expect.any(Number) }]])
     })
 
     // A list read over a lane, or one that throws, costs the words nothing: whom they answer is the pin's to say.
@@ -4265,7 +4265,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
       expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
       expect(replyPin).toHaveBeenCalledTimes(1)
-      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'o9', since: now }]])
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'o9', since: now, card: true }]])
       for (const call of [host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
     })
 
