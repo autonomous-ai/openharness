@@ -194,13 +194,13 @@ static bool audio_client_active(void) { return recording; }
 static void audio_client_abort(void) { recording = false; }
 static void voice_close(void) { s.voice_open = s.voice_start_pending = s.voice_waiting = false; }
 // The driver's own word of a finger, which habitat_touch is told nothing of after a bad reading or a wake.
-typedef struct { bool held_now; uint32_t last_down_ms_ago; } touch_stats_t;
+typedef struct { uint32_t last_down_ms_ago; } touch_stats_t;
 static uint32_t fake_ms;
 static bool driver_held;
 static uint32_t driver_down;   // its last sample with a finger
 __attribute__((unused)) static void touch_stats(touch_stats_t *out) {
     if(driver_held) driver_down=fake_ms;
-    *out=(touch_stats_t){driver_held,fake_ms-driver_down};
+    *out=(touch_stats_t){fake_ms-driver_down};
 }
 static bool fake_updating;
 static bool fw_update_active(void) { return fake_updating; }

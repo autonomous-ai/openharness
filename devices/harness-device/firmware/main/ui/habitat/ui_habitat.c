@@ -1262,11 +1262,14 @@ static uint32_t status_wake_ms(uint32_t now)
 static void dispatch(action_t a);   // the hold below acts at once; defined with the other actions
 static void notice_expire(uint32_t now);
 static bool question_view(view_t v);
-// What a Needs you row waits for before it takes the screen, as it is now.
-static ht_needs_guard_t needs_guard(void)
+// What a Needs you row waits for before it takes the screen, as it is at `now`: no time in it is later than that.
+static ht_needs_guard_t needs_guard(uint32_t now)
 {
     touch_stats_t touch;
     touch_stats(&touch);
+    uint32_t since = now - s.last_touch;
+    // A contact the driver swallows, after a bad reading or to wake the glass, is told to nobody here.
+    if (touch.last_down_ms_ago < since) since = touch.last_down_ms_ago;
     return (ht_needs_guard_t){
         .connected = s.connected,
         .updating = s.view == OTA || fw_update_active(),
@@ -1279,14 +1282,13 @@ static ht_needs_guard_t needs_guard(void)
         .selecting = s.view == SELECTION || selection.active || carry.pending || carry.active,
         .stopping = s.view == STOP,
         .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || visit.pending ||
-            (s.app_landing[0] && (int32_t)(ms() - s.app_deadline) < 0),
+            (s.app_landing[0] && (int32_t)(now - s.app_deadline) < 0),
         // What became of the person's words: the messages of a voice, its draft or its answer to a question, and the face's
         // "Try again" after one that heard nothing.
         .told = s.voice_retry_until || (s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
                                                               !strcmp(s.title, "Question changed"))),
-        // A contact the driver swallows, after a bad reading or to wake the glass, is told to nobody here.
-        .finger = s.touch_down || touch.held_now,
-        .last_touch = s.last_touch,
+        .finger = s.touch_down,
+        .last_touch = now - since,
     };
 }
 // The row to open by itself now. None pushes a page that is up, or that a message gives way to again.
@@ -1306,7 +1308,7 @@ static void surface_tick(uint32_t now)
     }
     needs_closed();
     if (ht_needs_tick(&needs, now)) change();
-    ht_needs_guard_t guard = needs_guard();
+    ht_needs_guard_t guard = needs_guard(now);
     const ht_need_t *due = needs_due(&guard, now);
     if (due) needs_enter(due->id, true, now);
     if (due && s.view == NEEDS) display_wake();
@@ -3762,7 +3764,7 @@ uint32_t habitat_next_wake_ms(void)
     if (s.view == INBOX && inbox_carousel.animating && !display_is_asleep()) delay = 16;
     if (s.view == NEEDS && needs_carousel.animating && !display_is_asleep()) delay = 16;
     // A row that waits for the last touch alone opens as its 2 s end.
-    ht_needs_guard_t guard = needs_guard();
+    ht_needs_guard_t guard = needs_guard(now);
     uint32_t quiet = now - guard.last_touch;
     guard.last_touch = now - HT_NEEDS_QUIET_MS;
     if (quiet < HT_NEEDS_QUIET_MS && HT_NEEDS_QUIET_MS - quiet < delay &&
