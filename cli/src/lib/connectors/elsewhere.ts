@@ -10,9 +10,9 @@
  */
 import { homedir } from 'node:os'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
+import { engineRunner, notOver } from '../engineCommand.js'
 import { loginShellEnvironment } from '../loginShellEnv.js'
 import { errorKind } from '../log.js'
-import { execFileTied } from '../tied.js'
 import { ConnectorError } from './store.js'
 
 export type Via = 'claude' | 'codex'
@@ -127,19 +127,23 @@ export interface Elsewhere {
   pages: Record<string, Partial<Record<Via, string>>>
 }
 
-export type Run = (command: string, args: string[], timeoutMs: number) => Promise<string>
+export type Run = (command: string, args: string[], timeoutMs: number, engine: Via) => Promise<string>
 
 /** The engine's program, on the login shell's PATH (where a launch finds it), then the daemon's own. */
 export function engineBinary(name: Via, env: NodeJS.ProcessEnv = process.env): string | null {
   return resolveBinaryOnPath(name, { PATH: loginShellEnvironment().PATH }) ?? resolveBinaryOnPath(name, env)
 }
 
-// Tied: a read runs up to 5 minutes, and each crash of the connections' service left one running.
+// Never ended, as each can be saving the person's login (engineCommand.ts). One that is not over, or could not be recorded,
+// is refused in the words the person is shown.
 // From the home folder: `claude mcp list` also checks the servers of the folder it runs in.
-// Its stdin is ended: neither `claude mcp list` nor `codex plugin list/add/remove` reads it (codex-rs/cli/src/plugin_cmd.rs).
-const run: Run = async (command, args, timeoutMs) => {
+const run: Run = async (bin, args, timeoutMs, engine) => {
   const env = { ...process.env, ...loginShellEnvironment(), NO_COLOR: '1' }
-  return (await execFileTied(command, args, { cwd: homedir(), env, timeout: timeoutMs, maxBuffer: 4 << 20 })).stdout
+  const answer = await engineRunner({ engine, bin, env, cwd: homedir(), maxBytes: 4 << 20, log: console.warn })(args, timeoutMs)
+  const held = notOver(engine, answer)
+  if (held) throw new ConnectorError(held.line)
+  if (answer.code !== 0) throw new Error(`${engine} gave no answer`)
+  return answer.stdout
 }
 
 /** The claude.ai connectors `claude mcp list` printed, by name. */
@@ -186,11 +190,11 @@ const READ_MS = 5 * 60_000
 /** The reads still running, by command line: pages asking at once share one, as do pages asking again while it runs. */
 const reads = new Map<string, Promise<string>>()
 
-function read(exec: Run, command: string, args: string[]): Promise<string> {
+function read(exec: Run, command: string, args: string[], engine: Via): Promise<string> {
   const key = [command, ...args].join('\0')
   let reading = reads.get(key)
   if (!reading) {
-    reading = exec(command, args, READ_MS).finally(() => reads.delete(key))
+    reading = exec(command, args, READ_MS, engine).finally(() => reads.delete(key))
     reads.set(key, reading)
   }
   return reading
@@ -222,8 +226,8 @@ export async function elsewhere(deps: ElsewhereDeps = {}): Promise<Elsewhere> {
   const codex = binary('codex')
   // Codex's listing as it printed it: what is installed, and each plugin's page.
   const [claudeSaid, codexListing] = await Promise.all([
-    claude ? answer('claude', read(exec, claude, ['mcp', 'list']), claudeConnectors, answerMs).then((said) => said ?? {}) : null,
-    codex ? answer('codex', read(exec, codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE]), (listing) => listing, answerMs)
+    claude ? answer('claude', read(exec, claude, ['mcp', 'list'], 'claude'), claudeConnectors, answerMs).then((said) => said ?? {}) : null,
+    codex ? answer('codex', read(exec, codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE], 'codex'), (listing) => listing, answerMs)
       .then((said) => said ?? '') : null,
   ])
   const codexSaid = codexListing === null ? null : codexPlugins(codexListing)
@@ -273,7 +277,8 @@ export async function connectVia(code: unknown, viaName: unknown, deps: Elsewher
     const codex = (deps.binary ?? engineBinary)('codex')
     if (!codex) throw new ConnectorError('Codex is not installed on this computer.')
     const plugins = pluginsOf(route, part)
-    try { for (const plugin of plugins) await (deps.run ?? run)(codex, ['plugin', 'add', plugin], 120_000) } catch {
+    try { for (const plugin of plugins) await (deps.run ?? run)(codex, ['plugin', 'add', plugin], 120_000, 'codex') } catch (error) {
+      if (error instanceof ConnectorError) throw error
       throw new ConnectorError('Codex could not install its plugin. Sign in to Codex with ChatGPT, then try again.')
     }
     return { url: await pluginPage(codex, plugins[0], deps) }
@@ -290,7 +295,8 @@ export async function disconnectVia(code: unknown, viaName: unknown, deps: Elsew
   // Codex's plugin is removed here, and that is all Remove is: no page to open. Codex gone since: nothing to remove.
   const codex = (deps.binary ?? engineBinary)('codex')
   if (!codex) return {}
-  try { for (const plugin of pluginsOf(route, part)) await (deps.run ?? run)(codex, ['plugin', 'remove', plugin], 60_000) } catch {
+  try { for (const plugin of pluginsOf(route, part)) await (deps.run ?? run)(codex, ['plugin', 'remove', plugin], 60_000, 'codex') } catch (error) {
+    if (error instanceof ConnectorError) throw error
     throw new ConnectorError('Codex could not remove its plugin. Try again.')
   }
   return {}
@@ -306,7 +312,7 @@ function pluginsOf(route: Route, part: unknown): string[] {
 /** [plugin]'s own page on ChatGPT, or ChatGPT's list when Codex does not say which it is. */
 async function pluginPage(codex: string, plugin: string, deps: ElsewhereDeps): Promise<string> {
   try {
-    const listing = await (deps.run ?? run)(codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE], 45_000)
+    const listing = await (deps.run ?? run)(codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE], 45_000, 'codex')
     return codexPluginPages(listing).get(plugin) ?? CHATGPT_CONNECTORS
   } catch {
     return CHATGPT_CONNECTORS

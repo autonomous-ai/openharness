@@ -1,6 +1,7 @@
 /**
  * A command that ends when this process ends, however it ends. Every service starts this way each child that runs until
- * stopped or can run 30 s or more, but an engine lib/engineProcess.ts starts, as it may hold the login.
+ * stopped or can run 30 s or more, but an engine lib/engineProcess.ts starts, as it may hold the login. An engine's own
+ * commands (`codex plugin add`, `claude mcp list`) are among those, run by lib/engineCommand.ts.
  *
  * Why: each crash of a service's process (an uncaught error, SIGKILL, the OOM killer, the master's hung-heartbeat kill)
  * left the children it started running on the person's computer, one more per crash: a `podman events`, a headless
