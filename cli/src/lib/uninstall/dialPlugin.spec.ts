@@ -303,8 +303,12 @@ describe('Claude Code', () => {
   // Harness added the GitHub marketplace itself before it carried its own (638248490b).
   it.each<[string, (r: Rig) => void]>([
     ['the plugin\'s version in dial-setup.json', (r) => r.setup({ plugin: VERSION })],
-    ['a Claude Code folder in dial-setup.json', (r) => r.setup({ homes: { claude: [join(r.claudeHome, 'skills')], codex: [] } })],
-    ['a Claude Code folder in dial-skill.json', (r) => writeRemoved(r.dataDir, 'claude', false, [join(r.claudeHome, 'skills')])],
+    ['its own skills folder in dial-skill.json', (r) => writeRemoved(r.dataDir, 'claude', false, [r.skill(r.claudeHome, 'mine\n')])],
+    ['its own skills folder through a link in dial-skill.json', (r) => {
+      writeRemoved(r.dataDir, 'claude', false, [r.skill(r.at('dotfiles'), 'mine\n')])
+      symlinkSync(r.at('dotfiles', 'skills'), join(r.claudeHome, 'skills'), 'junction')
+    }],
+    ['an Orca list that names it', (r) => writePluginHomes(r.dataDir, [r.claudeHome])],
   ])('recorded by %s: out though its marketplace is GitHub\'s, and that marketplace stays', async (_, record) => {
     const r = rig()
     r.claude(r.claudeHome, { source: GITHUB })
@@ -312,6 +316,48 @@ describe('Claude Code', () => {
     expect(await r.run()).toEqual({ ...NOTHING, done: [CLAUDE_OUT] })
     expect(r.changes()).toEqual([`claude ~/.claude: ${UNINSTALL}`])
     expect(r.settings(r.claudeHome).extraKnownMarketplaces).toEqual({ openharness: { source: GITHUB } })
+  })
+
+  // A skills folder in dial-setup.json only says where to look: the devices write the skill into homes whose plugin is
+  // the person's own.
+  it.each<[string, (r: Rig) => void]>([
+    ['its own skills folder in dial-setup.json', (r) => r.setup({ homes: { claude: [r.skill(r.claudeHome, 'mine\n')], codex: [] } })],
+    ['another home\'s skills folder in dial-skill.json', (r) => writeRemoved(r.dataDir, 'claude', false, [r.skill(r.at('work'), 'mine\n')])],
+    ['a skills folder in dial-skill.json it no longer has', (r) => writeRemoved(r.dataDir, 'claude', false, [join(r.claudeHome, 'skills')])],
+    ['its own skills folder in dial-skill.json as Codex\'s', (r) => writeRemoved(r.dataDir, 'codex', false, [r.skill(r.claudeHome, 'mine\n')])],
+    ['another home in an Orca list', (r) => writePluginHomes(r.dataDir, [r.orca('orca', false)])],
+    ['a Codex home', (r) => r.setup({ codexPlugin: { [r.codexHome]: VERSION } })],
+  ])('%s is no record of the plugin: the person\'s own is kept and said, Harness\'s is out', async (_, record) => {
+    const r = rig()
+    r.claude(r.claudeHome, { source: GITHUB })
+    record(r)
+    expect(await r.run()).toEqual({ ...NOTHING, notes: ['kept the Harness Device plugin in Claude Code: you added it yourself'] })
+    expect(r.changes()).toEqual([])
+    r.change(r.claudeHome, (now) => { now.extraKnownMarketplaces.openharness = { source: { source: 'directory', path: r.folder } } })
+    expect(await r.run()).toEqual({ ...NOTHING, done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT] })
+  })
+
+  it('a moved home named by its skills folder alone: recorded by dial-skill.json, and by its marketplace for dial-setup.json', async () => {
+    const r = rig()
+    const [command, service] = [r.claude(r.at('command'), { source: GITHUB }), r.claude(r.at('service'), { source: GITHUB })]
+    const skills = [command, service].map((home) => r.skill(home, 'mine\n'))
+    r.setup({ homes: { claude: [skills[1]], codex: [] } })
+    writeRemoved(r.dataDir, 'claude', false, [skills[0]])
+    expect(await r.run()).toEqual({ ...NOTHING, done: [`${CLAUDE_OUT} in ~/command`], notes: ['kept the Harness Device plugin in Claude Code in ~/service: you added it yourself'] })
+    expect(r.changes()).toEqual([`claude ~/command: ${UNINSTALL}`])
+  })
+
+  // Its files are the default's, so whose they are is the same for both: one kept on would name files that are gone.
+  it.each<[string, Partial<DialSetupRecord>, string[], string[]]>([
+    ['recorded in the default home: off there first, whatever names it', { plugin: VERSION }, ['turned the Harness Device plugin off in ~/orca', CLAUDE_OUT], []],
+    ['recorded in neither: kept and said in both', {}, [], ['kept the Harness Device plugin in Claude Code in ~/orca: you added it yourself', 'kept the Harness Device plugin in Claude Code: you added it yourself']],
+  ])('a home that shares the default\'s plugins, known by its skills folder alone, %s', async (_, record, done, notes) => {
+    const r = rig()
+    r.claude(r.claudeHome, { source: GITHUB })
+    const orca = r.orca('orca')
+    r.change(orca, (now) => { now.extraKnownMarketplaces.openharness = { source: GITHUB } })
+    r.setup({ ...record, homes: { claude: [r.skill(orca, 'mine\n')], codex: [] } })
+    expect(await r.run()).toEqual({ ...NOTHING, done, notes })
   })
 
   it('not recorded, from Harness\'s own folder: out', async () => {
@@ -445,8 +491,11 @@ describe('Claude Code', () => {
     const r = rig()
     writeFileSync(join(r.claudeHome, 'settings.json'), '{ broken')
     expect(await r.run()).toEqual(NOTHING)
-    r.setup({ plugin: VERSION })
-    expect(await r.run()).toEqual({ ...NOTHING, problems: [claudeLeft('settings not read')] })
+    // A skills folder is no record of the plugin, and still says that Harness was here.
+    for (const record of [{ plugin: VERSION }, { homes: { claude: [join(r.claudeHome, 'skills')], codex: [] } }]) {
+      r.setup(record)
+      expect(await r.run()).toEqual({ ...NOTHING, problems: [claudeLeft('settings not read')] })
+    }
     expect(r.calls).toEqual([])
   })
 
