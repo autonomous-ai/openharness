@@ -895,11 +895,12 @@ export class DaemonCableHost implements CableHost {
     this.filter.front(app)
   }
 
-  /** The opener is about to bring an app forward for a pick, a rest or a tap: the next front report is the dial's, so
+  /** The opener is about to bring an app forward for a pick, a rest or a tap (`app`, when it knows it): the next
+   *  front report is the dial's, and a later one of an app it named (two quick swipes across two apps, 2026-11-30), so
    *  the app it brings from tmux's or herdr's page keeps that page at its settle (spec §6). A dial on the window's tab
    *  shows no page to keep: there the app it brings settles as the person's would, and turns the view to its ring. */
-  dialBrings(): void {
-    if (this.swarms === null || this.view === 'apps') this.filter.dialBrings()
+  dialBrings(app?: string): void {
+    if (this.swarms === null || this.view === 'apps') this.filter.dialBrings(app)
   }
 
   /** The app that settled in front, with or without a window. Not the shown app: the person may have picked another. */
