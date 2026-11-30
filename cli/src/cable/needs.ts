@@ -172,9 +172,10 @@ export class NeedsDial {
   private greetedAt?: number
   /** What the last frame held, but for its ages and its rings. */
   private last?: string
-  /** By row: the `newAt` it rang for, whether its take was said, and whether it left the list after that. The dial keeps
-   *  a row's screen by its id and forgets it as the row goes, so one that came back with a take would open again. */
-  private readonly told = new Map<string, { rang?: number; took?: true; left?: true }>()
+  /** By row: the `newAt` it rang for, the one its take was said for, and that one again once it left the list after that.
+   *  The dial keeps a row's screen by its id and forgets it as the row goes, so one that came back with a take would open
+   *  again. New again, as the same dialog asked again in a pane is under its one id, it may. */
+  private readonly told = new Map<string, { rang?: number; took?: number; left?: number }>()
 
   /** The dial's list is empty from [now]: what it was shown is gone with it, and only what is new after may ring or open. */
   greeted(now: number): void {
@@ -222,12 +223,13 @@ export class NeedsDial {
   }
 
   private takes(row: NeedRow): boolean {
-    return row.takes && this.newHere(row) && !this.told.get(row.id)?.left
+    return row.takes && this.newHere(row) && this.told.get(row.id)?.left !== row.newAt
   }
 
-  /** Those told of and not on [list] left the dial: one whose take was said never takes the screen again. */
+  /** Those told of and not on [list] left the dial: one whose take was said takes the screen no more while it is as new as
+   *  it was then. */
   private leave(list: ReadonlySet<string>): void {
-    for (const [id, told] of this.told) if (told.took && !list.has(id)) told.left = true
+    for (const [id, told] of this.told) if (!list.has(id)) told.left = told.took
   }
 
   /** What the frame says of [row]. The rows of the last frame are the newest here, so those let go are of rows that left. */
@@ -235,7 +237,7 @@ export class NeedsDial {
     // One that neither rang nor opened here takes no place among those kept.
     const told = this.told.get(row.id) ?? (this.newHere(row) ? {} : undefined)
     if (!told) return
-    if (this.takes(row)) told.took = true
+    if (this.takes(row)) told.took = row.newAt
     if (this.newHere(row)) told.rang = row.newAt
     this.told.delete(row.id)
     this.told.set(row.id, told)
