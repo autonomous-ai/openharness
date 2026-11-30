@@ -35,6 +35,7 @@ import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import type { NeedRow } from './needs.js'
+import type { PinAnswer, ReplyPin } from './notices.js'
 import type { PetStore } from './pets/store.js'
 import { LANE_SESSION_OVER, LANE_TOKEN_UNAVAILABLE, type MachineFleet } from './machineFleet.js'
 import type { ReviewedAnswer, AnswerReceipt } from './questionInbox.js'
@@ -158,6 +159,10 @@ export interface CableHostWiring {
   voiceEnded?: (end: DialVoiceEnd) => void
   /** The person's words from the dial reached that agent: its notice cards close (cable/notices.ts `spoken`). */
   spoke?: (agentId: string) => void
+  /** Pins the card a voice answers (cable/notices.ts `pin`). Absent, no card is. */
+  replyPin?: (id: string, agentId: string) => PinAnswer
+  /** Sends the words that answer a pinned card (cable/replySends.ts). */
+  sendReply?: (pin: ReplyPin, words: string) => Promise<SendOutcome>
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
   /** The dial answered a Harness agent's question, told before the answer is routed, for the same counts: with the fleet
@@ -1340,6 +1345,16 @@ export class DaemonCableHost implements CableHost {
     }
     if (this.outside(agentId)) return { ok: false, machine: this.wiring.machineName(), reason: 'it runs outside Harness' }
     return this.viaFleet((r) => r.sendTurn(agentId, text))
+  }
+
+  replyPin(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string } {
+    const answer = this.wiring.replyPin?.(id, agentId)
+    if (answer?.ok) return { ok: true, pin: answer.pin, name: this.describe(agentId)?.name ?? '' }
+    return { ok: false, message: answer?.why === 'sending' ? 'Still sending.' : 'Answered elsewhere.' }
+  }
+
+  sendReply(pin: ReplyPin, words: string): Promise<SendOutcome> {
+    return this.wiring.sendReply?.(pin, words) ?? Promise.resolve({ ok: false })
   }
 
   /** Who the last delivered turn went to, and how long ago — by any of the router's callers. */

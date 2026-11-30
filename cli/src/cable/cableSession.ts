@@ -37,6 +37,7 @@ import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { NeedsDial, type NeedRow } from './needs.js'
+import type { ReplyPin } from './notices.js'
 import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
@@ -53,6 +54,8 @@ export const SHOWN_ONLY_PREFIX = 'shown:'
 export const NOTICE_KEY = 'notice'
 /** What a dial's hello says of `needs` when it holds the Needs you rows (cable/needs.ts; Diego, 2026-11-30). */
 export const NEEDS_V1 = 'v1'
+/** Said of a press on a card that makes no sense. */
+const NOT_SENT = 'Not sent. Try again.'
 
 const PING_EVERY_MS = 5_000
 /** No bytes of any kind for this long → the handle is dead. Longer than the dial's own 15 s window, so a
@@ -528,6 +531,11 @@ export interface CableHost {
   /** The person's words from the dial reached that agent, once a send that answered ok: its notice cards close. Never for
    *  a question's answer, a form, a search or a draft's edit. Told after the words' voiceEnded and before the dial is. */
   spoke?(agentId: string): void
+  /** The card a voice answers, pinned as the voice begins: whom its words go to, and that agent's name. Else the sentence
+   *  that refuses it. */
+  replyPin?(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string }
+  /** Sends the words that answer a pinned card. Ok once they reached its agent, the card gone by then. */
+  sendReply?(pin: ReplyPin, words: string): Promise<SendOutcome>
   focus(agentId: string): void
   /**
    * "Put this one in front of me" — a NOTIFICATION was tapped.
@@ -784,6 +792,7 @@ const PET_TRANSIENT = new Set(['timeout', 'unreadable', 'memory', 'busy'])
 type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number;
   selectionId?: string; selection?: Promise<SelectionResult>;
   carry?: CarryRead;
+  reply?: { pin: ReplyPin; name: string };
   question?: { pin?: QuestionSpeech };
   draft?: { pin?: DraftPin };
   search?: { command?: SelectionCommand; pin: Promise<SelectionResult> };
@@ -1081,9 +1090,10 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceSegments
   private voiceUploadId = ''
-  /** A recording refused at `voice.begin` (its agent has no `v`), said on `voice.end`: today's firmware drops a voice
-   *  error that arrives before the person lets go. Any later turn, abort or close moves the generation on and drops it. */
-  private voiceRefusal?: { generation: number; message: string; agentId: string }
+  /** A recording refused at `voice.begin` (its agent has no `v`, the card it answers is gone), said on `voice.end`: today's
+   *  firmware drops a voice error that arrives before the person lets go. Any later turn, abort or close moves the
+   *  generation on and drops it. */
+  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string }
 
   constructor(
     private readonly host: CableHost,
@@ -2046,6 +2056,20 @@ export class CableSession {
         const draftVoice = 'draftId' in msg || 'draftRevision' in msg || 'draftOp' in msg
         const questionVoice = 'questionToken' in msg || 'questionIndex' in msg
         const carryVoice = 'carryId' in msg
+        // A press of Voice on a card (Diego, 2026-11-30): it answers that card, pinned now, or nothing. Refused, it counts
+        // as carried text that was gone does: no agent was asked.
+        let reply: VoiceTurn['reply']
+        if ('replyId' in msg) {
+          const id = str('replyId'), to = str('agentId')
+          const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
+          const pinned = id && /^[0-9a-f]{8}$/.test(id) && to && alone ? this.host.replyPin?.(id, to) : undefined
+          if (!pinned?.ok) {
+            this.voice = null
+            this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT }
+            return
+          }
+          reply = { pin: pinned.pin, name: dialText(pinned.name, NAME_MAX) }
+        }
         const carry: CarryRead | undefined = !formVoice && !questionVoice && !draftVoice && !searchVoice && carryVoice
           ? (typeof msg.carryId === 'string' && str('agentId') && !('cmd' in msg) && !('selectionId' in msg)
             ? this.passageCarry.read(msg.carryId)
@@ -2094,11 +2118,11 @@ export class CableSession {
         }
         // The dial can still name the previous pane while a focus frame is in flight, or after the
         // devices process restarted. Ordinary dictation belongs to the window's selection at capture
-        // start. Quoted text, carried text, questions and edits already have their own pinned targets.
+        // start. Quoted text, carried text, questions, cards and edits already have their own pinned targets.
         // On an app's ring the host names no selection: the words go to the agent on the dial's face, as with no window.
-        const plain = str('agentId') && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
+        const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain ? this.host.appFocus?.(this.asItself) : undefined
-        const agentId = focused?.agentId ?? str('agentId')
+        const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
@@ -2106,7 +2130,7 @@ export class CableSession {
         const sentence = agentId && terminal ? this.host.voiceRefusal?.(agentId, this.asItself) : undefined
         if (agentId && terminal && (sentence || this.lacks(agentId, 'v'))) {
           this.voice = null
-          this.voiceRefusal = { generation: this.voiceGeneration, agentId,
+          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused',
             message: sentence ?? `This agent is in ${this.hostName(agentId)}. Type your reply in ${this.hostName(agentId)}.` }
           return
         }
@@ -2121,6 +2145,7 @@ export class CableSession {
           bytes: 0,
           form,
           carry,
+          reply,
           question,
           draft,
           search,
@@ -2587,6 +2612,12 @@ export class CableSession {
     try { this.host.spoke?.(agentId) } catch (error) { this.log(`cable: cards not closed · ${errorKind(error)}`) }
   }
 
+  /** The words that answered a card reached: the dial's rows, without it, before its answer, so that both agree. What the
+   *  rows do never changes that answer: a person told that the words did not reach would say them again. */
+  private async rowsFirst(): Promise<void> {
+    try { await this.syncNeeds(true) } catch (error) { this.log(`cable: needs not sent · ${errorKind(error)}`) }
+  }
+
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
    *  carry, the port closing or the length cap took it. A voice.end already taken says its own (finishVoice). */
   private dropRecording(code?: DialVoiceFailure): void {
@@ -2645,7 +2676,7 @@ export class CableSession {
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
     this.voiceRefusal = undefined
     if (refusal) {
-      decide({ outcome: 'failed', code: 'refused', agentId: refusal.agentId })
+      decide({ outcome: 'failed', code: refusal.code, agentId: refusal.agentId })
       await reply({ t: 'voice.error', message: refusal.message }); return
     }
     if (turn?.draft && (!turn.draft.pin || !this.voiceDraft.current(turn.draft.pin))) {
@@ -2780,10 +2811,10 @@ export class CableSession {
 
     // Named an agent: the dial was on a tile and there is nothing to decide.
     let agentId = turn.agentId
-    let agentName = ''
+    let agentName = turn.reply?.name ?? ''
     // The single ring, never the shown app's: who a voice turn may reach must not hang on the app in front, and the
     // backend routing over these candidates must not learn which app that is.
-    const agents = await this.host.listAgents()
+    const agents: CableAgent[] = turn.reply ? [] : await this.host.listAgents()
     if (!current()) return
     if (review && !agentId) {
       await reply({ t: 'voice.error', message: 'Choose a recipient before drafting.' }); return
@@ -2851,7 +2882,7 @@ export class CableSession {
         return
       }
     }
-    agentName = agents.find((a) => a.id === agentId)?.name ?? ''
+    agentName = agents.find((a) => a.id === agentId)?.name ?? agentName
 
     if (!agentId) {
       decide({ outcome: 'failed', code: 'no_agent' })
@@ -2882,10 +2913,11 @@ export class CableSession {
             : selection?.ok && selection.text ? withSelectedPassage(edited, selection.text) : edited
           // Taken before, as a voice's is below.
           const since = Date.now()
-          const result = await this.host.sendTurn(recipient, text)
+          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(recipient, text))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
           this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since })
-          this.spoke(recipient)
+          if (turn.reply) await this.rowsFirst()
+          else this.spoke(recipient)
           if (carried) this.passageCarry.clear(carried.id)
           return { ok: true }
         } })
@@ -2897,12 +2929,13 @@ export class CableSession {
       : selection?.ok && selection.text ? withSelectedPassage(instruction, selection.text) : instruction
     // Another app's words name its agent by the name the person gave its session or the folder it runs in, which no log
     // line carries: only the app is logged. Decided before the words go: a window that opens or an entry that drops
-    // while they are on their way leaves the list without the agent by the time it refuses.
-    const refusedIn = this.outsideHarness(agentId) ? `(refused in ${this.hostName(agentId)})` : undefined
+    // while they are on their way leaves the list without the agent by the time it refuses. A card's agent is another
+    // app's always, which a dial on a window's tab has no name of.
+    const refusedIn = this.outsideHarness(agentId) ? `(refused in ${this.hostName(agentId)})` : turn.reply && '(refused)'
     // Taken before: a send can return after its words started the turn (`codex queue` exits after an idle Codex began it).
     const since = Date.now()
     try {
-      const submitted = await this.host.sendTurn(agentId, text)
+      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(agentId, text))
       if (submitted && !submitted.ok) {
         decide({ outcome: 'failed', code: 'refused', agentId })
         await reply({ t: 'voice.error', message: submitted.message ?? (carried
@@ -2916,7 +2949,8 @@ export class CableSession {
       return
     }
     decide({ outcome: 'sent', agentId, since, spoken })
-    this.spoke(agentId)
+    if (turn.reply) await this.rowsFirst()
+    else this.spoke(agentId)
     if (carried) {
       this.passageCarry.clear(carried.id)
       this.voiceCarryId = undefined
