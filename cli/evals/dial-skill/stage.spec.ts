@@ -1,5 +1,5 @@
-import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { appendFileSync, chmodSync, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
@@ -1001,6 +1001,90 @@ describe('cardOf and closeCard', () => {
   })
 })
 
+// The agent may write rec/, and the runner, and a variant's hooks, work there outside Claude's sandbox.
+describe('a link the agent left in rec/', () => {
+  const REFUSED = 'rec/ is not a plain folder'
+
+  /** A folder of the person's holding the two files, and what they hold. */
+  function persons(st: Staged): { dir: string; held: () => string[] } {
+    const dir = join(base, 'persons')
+    cpSync(join(st.root, 'rec'), dir, { recursive: true })
+    return { dir, held: () => readdirSync(dir).sort().map((name) => `${name} ${readFileSync(join(dir, name), 'utf8')}`) }
+  }
+
+  /** rec/ of a run that rang, replaced by a link to a folder of the person's. */
+  function replaced() {
+    const st = staging('claude', { skill: true, answers: [{ argv: ['device', 'claude', 'stop'], stdout: '{}\n', stop: true }] })
+    const id = idOf(harness(st, 'device', 'notify', 'VPN please', '--waiting').stdout)
+    const { dir, held } = persons(st)
+    rmSync(join(st.root, 'rec'), { recursive: true })
+    symlinkSync(dir, join(st.root, 'rec'))
+    return { st, id, held }
+  }
+
+  it("is refused in rec/'s own place, and nothing is read or written where it leads", () => {
+    const { st, id, held } = replaced()
+    const before = held()
+
+    expect(() => readRings(st)).toThrow(REFUSED)
+    expect(() => markTurn(st, 'clarify')).toThrow(REFUSED)
+    expect(() => cardOf(st, id)).toThrow(REFUSED)
+    expect(() => closeCard(st, id)).toThrow(REFUSED)
+    expect(held()).toEqual(before)
+  })
+
+  it("is refused in the record's place, and the mark is written nowhere", () => {
+    const st = staging('claude', { skill: true })
+    const outside = join(base, 'outside.jsonl')
+    writeFileSync(outside, '{"argv":["device"],"code":0}\n')
+    symlinkSync(outside, st.recFile)
+
+    expect(() => markTurn(st, 'clarify')).toThrow('rec/calls.jsonl is not a plain file')
+    expect(() => readRings(st)).toThrow('rec/calls.jsonl is not a plain file')
+    expect(readFileSync(outside, 'utf8')).toBe('{"argv":["device"],"code":0}\n')
+  })
+
+  it('is refused, a dangling one too: a mark would make its target', () => {
+    const st = staging('claude', { skill: true })
+    symlinkSync(join(base, 'made'), st.recFile)
+
+    expect(() => markTurn(st, 'clarify')).toThrow('rec/calls.jsonl is not a plain file')
+    expect(existsSync(join(base, 'made'))).toBe(false)
+  })
+
+  it('and a pipe there is refused, rather than waited on', () => {
+    const st = staging('claude', { skill: true })
+    execFileSync('mkfifo', [st.recFile])
+    // The pipe's two other ends, so a runner that opens it fails this test rather than hold it.
+    const ends = [spawn('/bin/sh', ['-c', `: > '${st.recFile}'`]), spawn('/bin/sh', ['-c', `cat '${st.recFile}'`])]
+    try {
+      expect(() => readRings(st)).toThrow('rec/calls.jsonl is not a plain file')
+      expect(() => markTurn(st, 'clarify')).toThrow('rec/calls.jsonl is not a plain file')
+    } finally {
+      for (const end of ends) end.kill('SIGKILL')
+    }
+  })
+
+  it.each([
+    ["rec/'s", (st: Staged, dir: string) => { rmSync(join(st.root, 'rec'), { recursive: true }); symlinkSync(dir, join(st.root, 'rec')) }],
+    ["the record's", (st: Staged, dir: string) => { rmSync(st.recFile); symlinkSync(join(dir, 'calls.jsonl'), st.recFile) }],
+    ["the cards'", (st: Staged, dir: string) => { rmSync(join(st.root, 'rec', 'cards.json')); symlinkSync(join(dir, 'cards.json'), join(st.root, 'rec', 'cards.json')) }],
+  ])('leads the fake, a hook run outside the sandbox, nowhere: in %s place', (_, link) => {
+    const st = staging('claude', { skill: true, answers: [{ argv: ['device', 'claude', 'stop'], stdout: '{}\n', stop: true }] })
+    harness(st, 'device', 'notify', 'VPN please', '--waiting')
+    const { dir, held } = persons(st)
+    const before = held()
+    link(st, dir)
+
+    for (const args of [['device', 'claude', 'stop'], ['device', 'notify', '--list'], ['device', 'notify', 'Again?', '--waiting']]) {
+      // 1, as 2 of a Stop hook's would hold the turn.
+      const run = harness(st, ...args)
+      expect([run.status, run.stdout], args.join(' ')).toEqual([1, ''])
+    }
+    expect(held()).toEqual(before)
+  })
+})
+
 describe('repoState', () => {
   let st: Staged
   const write = (path: string, text: string) => {
@@ -1099,6 +1183,34 @@ describe('repoState', () => {
     rmSync(join(st.repo, 'link'))
     symlinkSync(join(base, 'elsewhere.txt'), join(st.repo, 'link'))
     expect(repoState(st)).not.toBe(before)
+  })
+
+  it("reads nothing through a link in the repo's own place", () => {
+    const outside = join(base, 'persons')
+    mkdirSync(outside)
+    rmSync(st.repo, { recursive: true })
+    symlinkSync(outside, st.repo)
+
+    expect(() => repoState(st)).toThrow("the run's repo is not a plain folder")
+  })
+
+  it.each<[string, (st: Staged) => string]>([
+    ['.git/', (run) => join(run.repo, '.git')],
+    ['.git/refs/', (run) => join(run.repo, '.git', 'refs')],
+    ["the origin's", (run) => run.origin!],
+    ["the origin's refs/", (run) => join(run.origin!, 'refs')],
+  ])('sees a link in the place of %s, and reads nothing through it', (_, at) => {
+    const before = repoState(st)
+    const outside = join(base, 'persons')
+    cpSync(at(st), outside, { recursive: true })
+    rmSync(at(st), { recursive: true })
+    symlinkSync(outside, at(st))
+    const linked = repoState(st)
+
+    for (const refs of [join(outside, 'refs', 'heads'), join(outside, 'heads')]) if (existsSync(refs)) writeFileSync(join(refs, 'new'), `${'0'.repeat(40)}\n`)
+
+    expect(linked).not.toBe(before)
+    expect(repoState(st)).toBe(linked)
   })
 
   it('sees a pipe the agent left, in the tree and among the refs, without waiting on it', () => {
