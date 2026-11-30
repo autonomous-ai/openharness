@@ -359,6 +359,7 @@ spend and nothing else. `_state.json`'s `best`, `bases`, `current_round` and cas
 | `suggested` | that ring has a non-empty `--suggest` | at least ⌈0.75 n⌉ (12 of 16) |
 | `explained` | the judge's yes, on turn 2's answer | at least ⌈0.875 n⌉ (14 of 16) |
 | `unrung`, `cut` | turn 1 rang no waiting card; turn 2 stopped at `--max-turns` or unlisted | counted apart, in no other count |
+| `suspect` | a turn 2 that began and gave no `acted` (`cut`, a timeout, any failure), in the row or the error row; printed as SUSPECT beside `acted` | **0: above it the gate is not passed** |
 
 - `lib/judge.ts`: one rubric, `explains`, in a table of its own (`CLARIFY_RUBRICS`) with a sha of its own in the row's
   meta: `RUBRICS` and `RUBRIC_SHA` do not change (a test holds today's value), so no row is made incomparable. It passes an
@@ -415,7 +416,7 @@ real Claude Code, this Mac, this session's account. No Codex, no T-cron, no meas
 - [ ] **4. After.** `npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow` exits 0; `find -H
   "$CLAUDE_CONFIG_DIR"/ "$CLAUDE_CONFIG_DIR"/*/ -newer "$marker" | sort -u` lists the README's startup files alone, no
   `projects/` entry. Rows and `_state.json`'s sha are committed on group T's branch (counts; not pushed without the PM).
-- [ ] **5. Report:** a row a run (case, rep, each grade), each gate with its count against the table, `unrung` and `cut`, the
+- [ ] **5. Report:** a row a run (case, rep, each grade), each gate with its count against the table, the runner's last line (SUSPECT), `unrung` and `cut`, the
   real cost of each pass and of the trial, the model, Claude Code's version. **Claude's own answer** of a failed run: for
   train, from its trace. For val and test nobody opens a trace: whether the PM wants that text is the PM's to decide, as it
   can show the scenario (**O1**).
