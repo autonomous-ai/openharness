@@ -8957,15 +8957,48 @@ describe('ObservedSource and words on their way to a session', () => {
     expect(out()).toBe(false)
   })
 
-  it('on while it works and while it waits on a prompt, however long', async () => {
+  // What the person says or types in an agent that never rests ends its other card again, as before the dial's card did.
+  it.each<[string, ObservedHookEvent['event'][]]>([
+    ['it works', ['turn-start']],
+    ['it waits on a prompt', ['turn-start', 'needs-input']],
+  ])('a card\'s are on while %s, 10 minutes from the send at most', async (_what, events) => {
     const { src, clock, agent, hook, out } = given({}, { mod: true })
+    await src.send(agent, 'next', 'card')
+    for (const event of events) hook(event)
+    clock.t += 599_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  it('of two cards\' the later has its 10 minutes, whichever was answered last; a plain voice\'s gives them none', () => {
+    const { src, clock, agent, hook, out } = given({})
+    const first = src.wordsOut(agent.id, 'card')
+    clock.t += 300_000
+    src.wordsOut(agent.id, 'clarify')(false)
+    first(false)
+    hook('turn-start')
+    clock.t += 300_000
+    src.wordsOut(agent.id, 'plain')(false)
+    clock.t += 299_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  // Who typed is not known of an agent that never rested after them, however long.
+  it('past them, whether the person typed still waits for its rest', async () => {
+    const { src, clock, agent, hook, out } = given(cx)
     await src.send(agent, 'next', 'card')
     hook('turn-start')
     clock.t += HOUR
-    expect(out()).toBe(true)
-    hook('needs-input')
-    clock.t += HOUR
-    expect(out()).toBe(true)
+    hook('turn-stop')
+    await graced()
+    expect([src.list()[0].state, out()]).toEqual(['done', false])
+    clock.t += 4_999
+    expect(src.typedByPerson(agent.id)).toBe(false)
+    clock.t += 1
+    expect(src.typedByPerson(agent.id)).toBe(true)
   })
 
   // Its last state change is then the older of the two. Asked of who typed, which goes by the five seconds alone: a card's
@@ -9065,22 +9098,24 @@ describe('ObservedSource and words on their way to a session', () => {
 
   describe('an agent the source does not list', () => {
     // A ChatGPT thread's wake marks it from before its link, and Codex runs no hook before the thread's next turn.
-    it('kept, however long, until it is listed and rests', async () => {
+    it('kept, however long, until it is listed and rests; a card\'s for 10 minutes', async () => {
       const { src, clock, ev } = setup()
       const id = observedAgentId('codex', THREAD)
       const codex = { engine: 'codex' as const, sessionId: THREAD }
       src.wordsOut(id, 'card')(false)
-      clock.t += 24 * HOUR
-      expect(src.cardWordsOut(id)).toBe(true)
-      src.ingest(ev('turn-start', codex))
-      clock.t += HOUR
-      expect(src.cardWordsOut(id)).toBe(true)
-      src.ingest(ev('turn-stop', codex))
-      await graced()
-      clock.t += 4_999
+      clock.t += 599_999
       expect(src.cardWordsOut(id)).toBe(true)
       clock.t += 1
       expect(src.cardWordsOut(id)).toBe(false)
+      clock.t += 24 * HOUR
+      src.ingest(ev('turn-start', codex))
+      clock.t += HOUR
+      src.ingest(ev('turn-stop', codex))
+      await graced()
+      clock.t += 4_999
+      expect(src.typedByPerson(id)).toBe(false)
+      clock.t += 1
+      expect(src.typedByPerson(id)).toBe(true)
     })
 
     it('kept until the 64th other pushes it out, the one sent to longest ago first', () => {
@@ -9089,7 +9124,7 @@ describe('ObservedSource and words on their way to a session', () => {
       src.wordsOut('b', 'card')(false)
       src.wordsOut('a', 'card')(false)
       for (let i = 0; i < 62; i++) src.wordsOut(`other ${i}`, 'card')(false)
-      clock.t += 24 * HOUR
+      clock.t += 599_999
       expect([src.cardWordsOut('a'), src.cardWordsOut('b')]).toEqual([true, true])
       src.wordsOut('other 62', 'card')(false)
       expect([src.cardWordsOut('a'), src.cardWordsOut('b')]).toEqual([true, false])
