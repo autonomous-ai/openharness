@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { SafeModeRequest } from './daemonSafeMode.js'
 import {
-  START_READ_MS, SERVICE_READ_MS, computerIdSentence, daemonCame, nextStep, notWorkingLines, type DaemonCameDeps,
+  START_READ_MS, SERVICE_READ_MS, computerIdSentence, daemonCame, nextStep, notWorkingLines, startExitCode, type DaemonCameDeps,
 } from './startReport.js'
 import { DAEMON_TOKEN_FILE, ensureDaemonToken } from './windows/pipeAuth.js'
 
@@ -101,6 +101,20 @@ describe('what a started daemon came up as', () => {
   it('waits for a status that is not written yet', async () => {
     const { deps } = world([null, null, { state: 'running', safeMode: 'no tmux' }])
     expect(await daemonCame(PID, START_READ_MS, deps)).toEqual({ works: false, reason: 'no tmux' })
+  })
+})
+
+describe('what `harness start` exits with', () => {
+  const broken = { works: false, reason: REASON } as const
+
+  it('is 1 over a daemon that cannot work, in a terminal alone', () => {
+    expect(startExitCode(broken, true)).toBe(1)
+    expect(startExitCode(broken, false)).toBe(0)
+  })
+
+  it('is 0 over one that works, wherever it is said', () => {
+    expect(startExitCode({ works: true }, true)).toBe(0)
+    expect(startExitCode({ works: true }, false)).toBe(0)
   })
 })
 

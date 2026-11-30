@@ -81,6 +81,21 @@ function harness(m: Machine, ...args: string[]): Promise<{ status: number | null
     child.on('close', (status) => resolve({ status, stdout, stderr }))
   })
 }
+/** Run it as a person does, its stdout a terminal: a pane of this machine's private tmux server. */
+async function inTerminal(m: Machine, ...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  const quote = (text: string) => `'${text.replace(/'/g, "'\\''")}'`
+  const dir = mkdtempSync(join(m.daemon.root, 'terminal-'))
+  const [errors, status] = [join(dir, 'stderr'), join(dir, 'status')]
+  const env = Object.entries(m.env).flatMap(([name, value]) => value === undefined ? [] : ['-e', `${name}=${value}`])
+  const pane = await m.daemon.tmux.run('new-session', '-d', '-P', '-F', '#{pane_id}', '-c', m.daemon.root, ...env, [
+    `${[m.node, m.cli, ...args].map(quote).join(' ')} 2>${quote(errors)}`, `echo $? >${quote(`${status}.tmp`)}`,
+    `mv ${quote(`${status}.tmp`)} ${quote(status)}`, 'sleep 600',
+  ].join('; '))
+  try {
+    const code = await until('the command in the terminal to end', () => existsSync(status) ? readFileSync(status, 'utf8').trim() : null, 60_000)
+    return { status: Number(code), stdout: await m.daemon.tmux.run('capture-pane', '-p', '-J', '-S', '-', '-t', pane), stderr: readFileSync(errors, 'utf8') }
+  } finally { await m.daemon.tmux.run('kill-pane', '-t', pane) }
+}
 const said = (run: { stdout: string; stderr: string }) => `${run.stdout}\n${run.stderr}`
 
 const row = async (client: LocalClient, agentId: string) =>
@@ -264,7 +279,8 @@ describe('harness start, stop and status from the installed bundle', () => {
 
   // A folder stands in for a computer-id Windows will not open: the core stays up in safe mode, its pid file claimed,
   // and every start said "started" or "already running" over it.
-  it('says a daemon that cannot work, at its start and beside it running, and exits 1', async () => {
+  // Only a terminal's start fails by it: Desktop and Harness Device capture its output (lib/startReport.ts).
+  it('says a daemon that cannot work, at its start and beside it running: 1 in a terminal, 0 to a program that reads it', async () => {
     const m = await install()
     const id = join(m.daemon.env.HOME!, '.harness', 'computer-id')
     // The harness pins an id, which needs no file.
@@ -274,27 +290,33 @@ describe('harness start, stop and status from the installed bundle', () => {
     mkdirSync(id)
     /** What the printed next step runs, as a person types it. */
     const advised = (run: { stderr: string }) => /run `harness ([^`]+)`/.exec(run.stderr)?.[1]!.split(' ') ?? []
-    const cannotWork = (run: { status: number | null; stdout: string; stderr: string }) => {
-      expect(run.status, said(run)).toBe(1)
+    const cannotWork = (run: { status: number | null; stdout: string; stderr: string }, status: number) => {
+      expect(run.status, said(run)).toBe(status)
       expect(run.stderr).toContain('✗ Harness started, but it cannot work: could not establish a computer id')
       expect(advised(run)[0]).toBe('start')
       expect(run.stdout).not.toContain('already running')
       expect(run.stdout).not.toContain('● started')
     }
 
-    cannotWork(await harness(m, 'start'))
+    cannotWork(await harness(m, 'start'), 0)
     const first = pidOf(m)!
     seen.add(first)
     expect(alive(first), 'the daemon is up, in safe mode').toBe(true)
 
-    cannotWork(await harness(m, 'start'))
+    cannotWork(await harness(m, 'start'), 0)
+    cannotWork(await inTerminal(m, 'start'), 1)
     expect(pidOf(m), 'a start beside it leaves it alone').toBe(first)
 
-    const restarted = await harness(m, 'start', '--restart')
-    cannotWork(restarted)
+    cannotWork(await harness(m, 'start', '--restart'), 0)
     const second = pidOf(m)!
     seen.add(second)
     expect(second).not.toBe(first)
+
+    const restarted = await inTerminal(m, 'start', '--restart')
+    cannotWork(restarted, 1)
+    const third = pidOf(m)!
+    seen.add(third)
+    expect(third).not.toBe(second)
 
     // readState's own line about the file may come first on stderr.
     const made = await harness(m, 'new')
@@ -304,7 +326,8 @@ describe('harness start, stop and status from the installed bundle', () => {
 
     rmdirSync(id)
     // The safe-mode daemon is still up: the printed next step alone gets past it.
-    const works = await harness(m, ...advised(restarted))
+    const works = await inTerminal(m, ...advised(restarted))
+    expect(pidOf(m)).not.toBe(third)
     seen.add(pidOf(m)!)
     expect(works.status, said(works)).toBe(0)
     expect(works.stdout).toContain('● started')
