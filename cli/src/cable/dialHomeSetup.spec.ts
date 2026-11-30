@@ -1933,22 +1933,25 @@ describe('a temporary Codex home the scan finds', () => {
     expect(skillIn(home)).toBe(DIAL_SKILL)
   })
 
-  it.each<[string, (home: string) => Partial<DialHomeSetupDeps>]>([
-    ['the default', (codexHome) => ({ codexHome })],
-    ['an adopted', (home) => ({ adopted: () => ({ claude: [], codex: [home] }) })],
-  ])('%s home\'s skills linked there is still brought current', (_, given) => {
+  it.each<[string, string, (home: string) => Partial<DialHomeSetupDeps>]>([
+    ['the default', 's', (codexHome) => ({ codexHome })],
+    ['an adopted', 's', (home) => ({ adopted: () => ({ claude: [], codex: [home] }) })],
+    // Recorded in one case and linked in the other: one folder where the platform ignores case, as its roots say.
+    ['the default', 'S', (codexHome) => ({ codexHome })],
+  ])('%s home\'s skills linked there (%s) is still brought current', (_, named, given) => {
     const { temporary } = temporaryHome()
     const skills = join(temporary.roots[0], 's', 'skills')
-    mkdirSync(skills, { recursive: true })
+    const linked = join(temporary.roots[0], named, 'skills')
+    for (const path of [skills, linked]) mkdirSync(path, { recursive: true })
     const home = folder()
-    symlinkSync(skills, join(home, 'skills'))
-    const r = rig({ temporary, ...given(home) })
+    symlinkSync(linked, join(home, 'skills'))
+    const r = rig({ temporary: { ...temporary, ignoreCase: named !== 's' }, ...given(home) })
     // The home's own write fails and waits out its hour, so only the look at the record can bring the folder current.
-    chmodSync(skills, 0o500)
+    chmodSync(linked, 0o500)
     try {
       r.writer.started()
     } finally {
-      chmodSync(skills, 0o700)
+      chmodSync(linked, 0o700)
     }
     expect(readdirSync(skills)).toEqual([])
     oldSkillIn(skills)
@@ -1957,7 +1960,7 @@ describe('a temporary Codex home the scan finds', () => {
     r.writer.started()
 
     expect(r.writer.codexHomes()).not.toContain(home)
-    expect(skillIn(home)).toBe(DIAL_SKILL)
+    expect(skillIn(join(temporary.roots[0], 's'))).toBe(DIAL_SKILL)
   })
 
   it('a scanned home\'s skills linked there is brought current at its scan', () => {
