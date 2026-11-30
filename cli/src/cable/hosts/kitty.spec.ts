@@ -220,6 +220,25 @@ describe('the kitty adapter', () => {
     expect(calls).toEqual([ran(focusWindow.args)])
   })
 
+  // A card's words are for the session that rang: each thing sent of them is asked of right before it goes.
+  it('a card\'s words go, and are submitted, only while its session is at its prompt; a plain voice\'s are asked nothing', async () => {
+    const steps = async (left: number, session?: string) => {
+      const { calls, adapter } = recorder()
+      const atPrompt = vi.fn(() => left-- > 0)
+      const typed = await adapter.type!(OWN, 'yes', 'claude', atPrompt, ...(session === undefined ? [] : [session]))
+      return { typed, words: calls.filter(({ args }) => args.includes('yes')).length, enter: calls.filter(({ args }) => args.includes('\\r')).length,
+        asked: atPrompt.mock.calls.length }
+    }
+    expect(await steps(9, 'S1')).toEqual({ typed: true, words: 1, enter: 1, asked: 2 })
+    expect(await steps(1, 'S1')).toEqual({ typed: false, words: 1, enter: 0, asked: 2 })
+    expect(await steps(0, 'S1')).toEqual({ typed: false, words: 0, enter: 0, asked: 1 })
+    expect(await steps(0)).toEqual({ typed: true, words: 1, enter: 1, asked: 0 })
+    const { calls, adapter } = recorder()
+    expect(await adapter.type!(OWN, 'yes', 'claude', undefined, 'S1')).toBe(false)
+    expect(calls.filter(({ args }) => args.includes('yes'))).toEqual([])
+    expect(adapter.pins).toBe(true)
+  })
+
   it('types the words with the recorded send-text, then Enter as send-text to the same window', async () => {
     const { calls, adapter } = recorder()
     expect(await adapter.type(OWN, 'hello agent', 'claude')).toBe(true)

@@ -137,6 +137,11 @@ function world(over: Partial<TabsTypeDeps> = {}, answers?: WroteAnswer[]) {
   return { log, stream, clock, typing, atPrompt, send, replace: (line: TabsLine | undefined) => { current = line } }
 }
 
+// Its checks end with `atPrompt`, before the words and before their Enter: what the source holds a card's words to.
+it('a card\'s words are held to their session by the check it makes last', () => {
+  expect(world().typing.pins).toBe(true)
+})
+
 /** A probe that answers [first] when first asked and [then] after. */
 function secondly<T>(first: T, then: T): () => Promise<T> {
   let asked = 0
