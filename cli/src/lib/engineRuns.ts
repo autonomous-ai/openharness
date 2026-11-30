@@ -356,13 +356,17 @@ export function engineRuns(dataDir: string, log: (line: string) => void = () => 
     try {
       await locked(() => settle(seen))
     } catch (error) {
+      if (!FULL.includes(failureCode(error))) throw error
       // To be saved first, it needs the room it takes. Another process hears from the record alone that its own was emptied.
       const flooded = seen.filter((each) => (!each.starter || each.entry.by === process.pid) && flood(each).length > 0)
-      if (!FULL.includes(failureCode(error)) || flooded.length === 0) throw error
       for (const each of flooded) {
         cut.add(each.entry.id)
         flood(each).forEach(empty)
       }
+      // So does what ended, and nobody is to read. Read again: one whose pid was written since [seen] runs.
+      const spent = again(read() ?? [], seen).filter(({ entry, ended, starter }) => ended && (!starter || over.has(entry.id)))
+      for (const { entry } of spent) await removeOutput(dataDir, entry.id)
+      if (flooded.length + spent.length === 0) throw error
       await locked(() => settle(seen))
     }
   }
