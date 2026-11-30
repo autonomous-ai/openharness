@@ -113,8 +113,10 @@ const procStat = (pid: number): string => readFileSync(`/proc/${pid}/stat`, 'utf
 function unreaped(pid: number, stat: EngineRunsDeps['stat']): boolean {
   try {
     const line = stat(pid)
-    // `pid (comm) S ...`: comm may hold spaces and parentheses, so the state is read after the LAST `)`.
-    return /^ [ZX]/.test(line.slice(line.lastIndexOf(')') + 1))
+    // `pid (comm) S ...`: comm may hold spaces and parentheses, so fields count from the LAST `)`.
+    const fields = line.slice(line.lastIndexOf(')') + 2).trim().split(/\s+/)
+    // Z is its first thread's state: the others may still run, and are counted (num_threads).
+    return fields[0] === 'X' || (fields[0] === 'Z' && /^[01]$/.test(fields[17] ?? ''))
   } catch {
     return false // that proves nothing: it runs
   }
