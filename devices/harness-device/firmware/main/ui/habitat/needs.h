@@ -7,7 +7,7 @@
 // `now`, and what is drawn or sent is the caller's too. A row's state is of its id, in RAM, for as long as the row is in
 // the list: after a reboot or a replug every row is behind the bell.
 #define HT_NEEDS_MAX 8
-#define HT_NEEDS_DEAD_MS 700u       // P2: nothing takes a touch this long after it opened by itself
+#define HT_NEEDS_DEAD_MS 700u       // P2: nothing takes a touch this long after the screen or its page came by itself
 #define HT_NEEDS_QUIET_MS 2000u     // P2: the last touch must be this old before it may
 #define HT_NEEDS_CLARIFY_MS 80000u  // P15: past the longest route's 75 s
 
@@ -25,7 +25,7 @@ typedef struct {
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
     int count, total, index;
-    uint32_t opened_ms, sending_until;
+    uint32_t opened_ms, sending_until;   // opened_ms: the screen opened, or the page shown changed by itself
     char sending[16], request[24];   // the row whose Voice or Clarify is on its way, "" = none
     char again[16];                  // the row whose Voice heard nothing, the caller's to set; until its page is left
     char line_id[16], line[120];     // the row with a line under its buttons; until its page is left or the next press
@@ -38,8 +38,9 @@ typedef struct {
     uint32_t last_touch;
 } ht_needs_guard_t;
 
-// The whole list: a page whose row went moves to the next, else the one before. A row that is given `take` again (the
-// person left again, a quiet row's turn ended) is ahead again, but for one whose page was seen. True: some row rings.
+// The whole list: a page whose row went moves to the next, else the one before, and that one came by itself. A row that
+// is given `take` again (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was
+// seen. True: some row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
 // The row to open by itself now, or NULL.
 const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);

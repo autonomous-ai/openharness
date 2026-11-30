@@ -44,8 +44,13 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         for (int i = 0; i < page; i++)
             if ((at = find(n, old_id[i])) >= n->index) n->index = at + 1;
         if (n->index >= n->count) n->index = n->count - 1;
-        // With the screen up it is on the glass now, so it is not left to open by itself later.
-        if (old_state[page] == HT_NEED_OPENED) n->row[n->index].state = HT_NEED_OPENED;
+        // With the screen up it is on the glass now: it is not left to open by itself later, and it came under whatever
+        // finger was on the page before.
+        if (old_state[page] == HT_NEED_OPENED) {
+            n->row[n->index].state = HT_NEED_OPENED;
+            n->opened_ms = now;
+            n->by_itself = true;
+        }
     }
     if (find(n, n->sending) < 0) n->sending[0] = 0;
     if (find(n, n->again) < 0) n->again[0] = 0;
