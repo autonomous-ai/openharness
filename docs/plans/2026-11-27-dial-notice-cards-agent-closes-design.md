@@ -85,6 +85,10 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
    - **Voice on a card**, on a dial that says `needs` (the same design): the person's words, once their route says they
      reached the session that rang, close that card alone, as answered. A prompt heard while they are on their way does
      not close the agent's other card.
+   - **Clarify on a card is off and closes nothing** (the same design): no dial is given its button, and the daemon refuses
+     the frame and leaves the card. Written, and unreachable until a commit of its own turns it on: for Claude Code alone,
+     a Clarify whose route says it reached the session that rang closes that card alone, not as answered, and its turn's
+     start, which is not the person's, closes none.
    - Nothing else closes a card.
 6. **Across agents:** the pending total stays at 20 (`NOTICES_PENDING_MAX`), the oldest dropped first.
 7. **The place** is `(1/m)`: the card shown is always the agent's first open card, `m` all its open cards, waiting and
@@ -159,7 +163,7 @@ answer: unit tests hold it. What the eval measures is the agent's judgment, whic
   gone.
 - Logs: every close, in fixed words only (`[device] notice · <reason>`), never a line, id or session. Seven reasons:
   `done`; `typed` (the other card, at a prompt or a Harness agent's turn start); `voice`; `clarify` (no close has it
-  yet); `gone` (its agent left, the last dial unplugged, a tap on an unlisted agent's card, a new conversation);
+  while Clarify is off); `gone` (its agent left, the last dial unplugged, a tap on an unlisted agent's card, a new conversation);
   `expired`; `dropped` (a cap, or a newer other card). The day's count of each follows each close
   (`[device] notices · day <date> · …`).
 

@@ -95,6 +95,29 @@ and `voice.end` is answered with `voice.error`: `Answered elsewhere.` (none open
 to it is on its way) or `Not sent. Try again.` (malformed). At the send, another session there is `Not sent. Its session
 changed.`; the card stays, as at every refused send.
 
+**`clarify` and `clarify.result`: off.** Clarify asks a card's agent to say its ask again. The shipped daemon refuses every
+one: a well-formed `clarify` gets `ok: false`, `Not sent. Try again.`, and nothing is sent, claimed, closed or counted. No
+row's `act` holds `c`, the letter that would draw its button. One constant in the daemon's code holds it off
+(`cli/src/cable/noticeRules.ts`); no setting, message or file turns it on.
+
+| Message | Field | Type | Limit | Meaning |
+|---|---|---|---|---|
+| `clarify` (dial to daemon) | `id` | string | 8 hex digits | the card |
+| | `requestId` | string | 1..23 B | the dial's own, one a press; a frame without one, or with a longer one, gets no answer |
+| `clarify.result` (daemon to dial) | `id` | string | 0..15 B | as asked, cut to what the dial can keep |
+| | `requestId` | string | 1..23 B | as asked |
+| | `ok` | bool | | `true` would mean it reached the agent: never, while off |
+| | `message` | string | 1..119 B | beside `ok: false`; absent beside `true` |
+
+A request id sent again gets the first one's result and presses nothing, among the last 16. A malformed `id`, or a press
+within 1 s of the last, is `Not sent. Try again.`.
+
+What the daemon's code would do once on, which nothing reaches now: the fixed text goes to the session that rang, outside
+a Harness pane and for Claude Code alone. Once its route says it reached, that card goes, no other, and the `needs` without
+it comes before the result. A refused one keeps the card: `Still sending.` (an answer to it is on its way), `Answered
+elsewhere.` (no card that takes it), `Not sent. Its session changed.`, or the route's own words. A send that failed
+part-way is `Could not send. Check the terminal before trying again.`
+
 **`swarms` on an app's ring.** A device that says `swarms: "members-v1"` keeps getting the window's `swarms`
 (`selected`, `items`, `tiles`) while the view is an app's ring. A flip of the view sends no `swarms`; a real tab change
 still does. So `agents.end` can say `tab: ""` while the last `swarms` still holds the window's tabs: a window is open
@@ -169,7 +192,7 @@ The Pro counts these as unknown and does nothing (debug log only): `wifi.configu
 separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `notif.replace`, `notif.seen`,
 `question.state`, `answer.receipt`, `draft.state`, `voice.draft`, `voice.question`, `voice.search`, `voice.form`,
 `selection.state`, `carry.state`, `form.state`, `visit.state`, `metrics.state` (and `metrics.get`),
-`player.overview`, `needs`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
+`player.overview`, `needs`, `clarify.result`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
 `machine.error`, `toast`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
