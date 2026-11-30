@@ -8243,6 +8243,46 @@ describe('the app filter', () => {
         } finally { await session.stop() }
       })
 
+      // The machine wheel follows the window, whatever the Pro shows: the swipe ends the follow's record and focus, never
+      // its machine. A swipe onto the window's own agent, one whose open fails and one onto an agent outside Harness move
+      // no window, so no later follow would bring the wheel.
+      it.each([
+        ['its turn after another follow', 'g2'], ['its push of the list', 'g3'], ['its push of the list', 'g2'],
+        ['its machine', 'g3'], ['its machine', 'g2'],
+      ])(
+        "the window's follow still at %s as the Pro swipes to %s brings the machine wheel, and takes nothing back", async (where, swiped) => {
+          const held = heldOpen()
+          let selected = 'mac-local', reads = 0, asked = 0
+          const { host } = moving({
+            selectedMachine: () => selected,
+            selectMachine: async (machineId) => {
+              asked++
+              if (where === 'its machine') await held.result
+              selected = machineId
+              return { ok: true }
+            },
+          })
+          const read = host.listAgentSnapshot!
+          const { session, port } = await pro(host)
+          try {
+            host.listAgentSnapshot = async (opts) => {
+              if (++reads === 1 && where !== 'its machine') await held.result
+              return read(opts)
+            }
+            clear(port)
+            const before = where === 'its turn after another follow' ? session.followApp('mac-local', 'g2') : undefined
+            const followed = session.followApp('m2', 'g3')
+            await vi.waitFor(() => expect(where === 'its machine' ? asked : reads).toBe(1))
+            port.say({ t: 'agent.open', agentId: swiped })
+            await vi.waitFor(() => expect(host.openAgent).toHaveBeenCalledTimes(1))
+            held.release(undefined)
+            await Promise.all([before, followed])
+            expect(focuses(port)).toEqual(where === 'its machine' ? [{ t: 'focus', agentId: 'g3' }] : [])
+            expect(session.focusRecorded()).toBe(swiped)
+            expect(port.sent.filter((m) => m.t === 'machine.selected')).toEqual([{ t: 'machine.selected', machineId: 'm2' }])
+          } finally { await session.stop() }
+        })
+
       it("a Pro's swipe is told as its move before its open acts", async () => {
         const recorded: string[] = []
         const { host } = appHost({ turned: () => { recorded.push(session.focusRecorded()) }, openAgent: vi.fn(() => heldOpen().result) })
