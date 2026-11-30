@@ -328,6 +328,20 @@ static void needs_voice_checks(void) {
     needs_up("Ab"); talk("A"); boot_tap(); finish_audio(); talk("A"); assert(starts == 2 && !strcmp(started_card, "A"));
     boot_tap(); finish_audio(); ht_needs_turn(&needs, 1); assert(!needs.again[0]);
 
+    // Only on the page it was recorded from: a capture found going on, which is no page's, after a voice that was one's. Its
+    // ends are the face's.
+    for (int end = 0; end < 4; end++) {
+        needs_up("ab"); talk("a"); boot_tap(); finish_audio(); dispatch((action_t){.kind = A_NEED_ASIDE}); view(HOME); needs_closed();
+        assert(s.voice_return == NEEDS && !strcmp(s.voice_need, "a") && !needs.again[0]);
+        audio_active = recording = true; speak(); assert(s.view == VOICE && s.voice_open && !s.needs_under && sends == 1);
+        if (end == 0) boot_tap();
+        else if (end == 1) { done(); finish_audio(); now += 900; ui_voice_error("Didn't catch that"); }
+        else if (end == 2) { done(); finish_audio(); now += 900; ui_voice_error("Transcription failed"); }
+        else { finish_audio(); now += 701; habitat_tick(); }
+        assert(!needs.again[0] && !s.voice_open && s.view == (end < 2 ? HOME : MESSAGE) && !!s.voice_retry_until == (end == 1));
+        needs_closed(); assert(needs_row("a")->state == HT_NEED_ASIDE && needs_row("b")->state == HT_NEED_BEHIND);
+    }
+
     // Nothing heard: the page, Again, and not the face's own retry line.
     for (int reviewed = 0; reviewed < 2; reviewed++) for (int on = 0; on < 2; on++) {
         const char *id = on ? "A" : "a";
