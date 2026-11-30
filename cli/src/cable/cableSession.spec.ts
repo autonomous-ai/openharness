@@ -7513,6 +7513,29 @@ describe('the app filter', () => {
     } finally { await session.stop() }
   })
 
+  // The port does not close when a dial reboots, or when its board is swapped behind it.
+  it.each([
+    ['a dial that does not say members-v1', { mac: 'aa:bb', fw: '0.2.0', appFilter: 'v1' }],
+    ['another Pro', { mac: 'cc:dd', ...PRO }],
+  ])("a Pro's pick is not the next dial's on the same port: %s", async (_who, next) => {
+    const { host, pickApp, asked } = appHost()
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      port.say({ t: 'app.pick', app: 'vscode' })
+      await vi.waitFor(() => expect(pickApp).toHaveBeenCalled())
+      await session.syncAgents()
+      expect(asked.at(-1)).toEqual({ apps: true, whole: true })
+      port.sent.length = asked.length = 0
+      port.say({ t: 'hello', product: 'harness', ...next })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await session.syncAgents()
+      expect(asked.length).toBeGreaterThan(0)
+      expect(asked.every((opts) => !('whole' in (opts ?? {})))).toBe(true)
+    } finally { await session.stop() }
+  })
+
   it('app.pick that switches is answered with apps and the new ring at once', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] })
     const { host, pickApp, asked } = appHost()
