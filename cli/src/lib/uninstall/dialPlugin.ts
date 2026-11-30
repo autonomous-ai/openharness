@@ -284,7 +284,11 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
   const { marketplace, plugin, shared } = state
   const drop = (find: () => Promise<CodexRun | null>): Promise<undefined> => dropMarketplace(step, 'codex', home, { harness: marketplace === 'harness', shared },
     async () => codexMarketplaceRemove({ run: await find(), home: home.path, platform: deps.platform }, deps.folder))
-  if (plugin === 'absent') return drop(() => engineIn(step, 'codex', home))
+  if (plugin === 'absent') {
+    // `harness device codex disable` leaves them with the marketplace.
+    if (marketplace === 'harness') dropTrust(step, home)
+    return drop(() => engineIn(step, 'codex', home))
+  }
   if (marketplace !== 'harness' && !(marketplace === 'none' && named)) {
     if (plugin === 'on') removal.notes.push(kept(step, 'codex', home))
     return undefined
@@ -303,11 +307,15 @@ async function fromCodex(step: Step, home: Home, named: boolean, recorded: boole
   if (after === 'unknown' || after.plugin !== 'absent') return 'still there'
   if (plugin === 'on') taken.codex.add(home.real)
   removal.done.push(`removed ${PLUGIN} from ${NAMES.codex}${whereOf(step, home)}`)
+  dropTrust(step, home)
+  return drop(async () => run)
+}
+
+function dropTrust({ deps, removal: { done, problems } }: Step, home: Home): void {
   const trust = removePluginTrust(home.path)
   const config = deps.tildify(join(home.path, 'config.toml'))
-  if (!trust.ok) removal.problems.push(`Codex's trust records of ${PLUGIN} are still in ${config} (${trust.kind}): remove its hooks.state tables that name ${DIAL_PLUGIN_ID}`)
-  else if (trust.removed) removal.done.push(`removed Codex's trust records of it from ${config}`)
-  return drop(async () => run)
+  if (!trust.ok) problems.push(`Codex's trust records of ${PLUGIN} are still in ${config} (${trust.kind}): remove its hooks.state tables that name ${DIAL_PLUGIN_ID}`)
+  else if (trust.removed) done.push(`removed Codex's trust records of ${PLUGIN} from ${config}`)
 }
 
 /**
