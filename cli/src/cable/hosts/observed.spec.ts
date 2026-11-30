@@ -8694,7 +8694,7 @@ describe('ObservedSource and words on their way to a session', () => {
 
   // What closes no card at a start that may be a card's words closes none at one that may be Clarify's.
   it('Clarify\'s are a card\'s: from the send until it rested 5 s, and off at once when refused', async () => {
-    const { src, clock, agent, out } = given({}, {
+    const { src, clock, agent, hook, out } = given({}, {
       mod: true, fakes: { toMod: vi.fn(async (): Promise<Delivery> => 'taken').mockResolvedValueOnce('busy') },
     })
     for (const ok of [false, true]) {
@@ -8703,6 +8703,8 @@ describe('ObservedSource and words on their way to a session', () => {
       expect(await sent).toMatchObject({ ok })
       expect(out()).toBe(ok)
     }
+    hook('turn-start')
+    hook('turn-aborted')
     clock.t += 4_999
     expect(out()).toBe(true)
     clock.t += 1
@@ -8811,9 +8813,11 @@ describe('ObservedSource and words on their way to a session', () => {
     ['its mod', {}, { mod: true, fakes: { toMod: () => Promise.reject(new Error('gone')) } }],
     ['its terminal', inOrca, { fakes: { orcaSend: () => Promise.reject(new Error('gone')) } }],
     ['Codex\'s queue', cx, { fakes: queue(() => Promise.reject(new Error('gone'))) }],
-  ])('kept when %s threw, and that is their answer: off 5 s after it', async (_route, session, over) => {
-    const { src, clock, agent, out } = given(session, over)
+  ])('kept when %s threw: off 5 s after the turn that followed', async (_route, session, over) => {
+    const { src, clock, agent, hook, out } = given(session, over)
     await expect(src.send(agent, 'next', 'card')).rejects.toThrow('gone')
+    hook('turn-start')
+    hook('turn-aborted')
     clock.t += 4_999
     expect(out()).toBe(true)
     clock.t += 1
@@ -8821,10 +8825,12 @@ describe('ObservedSource and words on their way to a session', () => {
   })
 
   it('a second send refused keeps the first\'s, and moves nothing of it', async () => {
-    const { src, clock, agent, out } = given({}, {
+    const { src, clock, agent, hook, out } = given({}, {
       mod: true, fakes: { toMod: vi.fn(async (): Promise<Delivery> => 'busy').mockResolvedValueOnce('taken') },
     })
     expect(await src.send(agent, 'next', 'card')).toEqual({ ok: true })
+    hook('turn-start')
+    hook('turn-aborted')
     clock.t += 4_000
     expect(await src.send(agent, 'and then this', 'card')).toMatchObject({ ok: false })
     expect(out()).toBe(true)
@@ -8889,29 +8895,79 @@ describe('ObservedSource and words on their way to a session', () => {
     expect(out()).toBe(true)
   })
 
-  // Its last state change is then the older of the two.
+  // Its last state change is then the older of the two. Asked of who typed, which goes by the five seconds alone: a card's
+  // words are also next in line.
   it('an hour idle before the send is not the five seconds', async () => {
-    const { src, clock, agent, out } = given({}, { mod: true })
+    const { src, clock, agent } = given(cx)
     clock.t += HOUR
     await src.send(agent, 'next', 'card')
     clock.t += 4_999
-    expect(out()).toBe(true)
+    expect(src.typedByPerson(agent.id)).toBe(false)
     clock.t += 1
-    expect(out()).toBe(false)
+    expect(src.typedByPerson(agent.id)).toBe(true)
   })
 
   it('on while a send is open, though it rests, and the five seconds are its answer\'s', async () => {
-    let submitted!: (sent: boolean) => void
-    const { src, clock, agent, out } = given(inOrca, { fakes: { orcaSend: () => new Promise<boolean>((resolve) => { submitted = resolve }) } })
+    let queued!: (answer: CodexQueueResult) => void
+    const { src, clock, agent, out } = given(cx, { fakes: queue(() => new Promise((resolve) => { queued = resolve })) })
     const sent = src.send(agent, 'next', 'card')
     clock.t += HOUR
-    expect(out()).toBe(true)
-    submitted(true)
+    expect([out(), src.typedByPerson(agent.id)]).toEqual([true, false])
+    queued({ outcome: 'queued' })
     expect(await sent).toEqual({ ok: true })
     clock.t += 4_999
-    expect(out()).toBe(true)
+    expect(src.typedByPerson(agent.id)).toBe(false)
     clock.t += 1
-    expect(out()).toBe(false)
+    expect(src.typedByPerson(agent.id)).toBe(true)
+  })
+
+  // Claude Code in `/compact`, a cold wake, a long Stop hook, a slow prompt hook: their turn can start long after the session
+  // rested, and their place in line still tells it.
+  describe('a card\'s words that are next in line', () => {
+    it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
+      ['its mod', {}, { mod: true }],
+      ['its terminal', inOrca, {}],
+      ['Codex\'s queue', cx, {}],
+    ])('taken by %s: on their way while it rests, 10 minutes at most', async (_route, session, over) => {
+      const { src, clock, agent, hook, out } = given(session, over)
+      await src.send(agent, 'next', 'card')
+      clock.t += 5_000
+      expect(out()).toBe(true)
+      clock.t += 594_999
+      expect(out()).toBe(true)
+      clock.t += 1
+      expect(out()).toBe(false)
+      expect(hook('turn-start')).toBe('person')
+    })
+
+    it('for one start', async () => {
+      const { src, clock, agent, hook, out } = given({}, { mod: true })
+      await src.send(agent, 'next', 'card')
+      clock.t += 60_000
+      expect([out(), hook('turn-start')]).toEqual([true, 'dial'])
+      hook('turn-aborted')
+      clock.t += 5_000
+      expect(out()).toBe(false)
+    })
+
+    // The next start is taken for the plain voice's.
+    it.each<[string, (t: ReturnType<typeof given>) => void]>([
+      ['its start', (t) => {
+        expect(t.hook('turn-start')).toBe('dial')
+        t.hook('turn-aborted')
+        t.clock.t += 5_000
+      }],
+      ['the end of its 10 minutes', (t) => { t.clock.t += 295_000 }],
+    ])('not behind a plain voice\'s, until %s', async (_what, over) => {
+      const t = given({}, { mod: true })
+      await t.src.send(t.agent, 'next', 'plain')
+      t.clock.t += 300_000
+      await t.src.send(t.agent, 'and then this', 'card')
+      t.clock.t += 5_000
+      expect(t.out()).toBe(false)
+      over(t)
+      expect(t.out()).toBe(true)
+    })
   })
 
   // Nobody asked while it rested: what it does next is not theirs.
@@ -8927,6 +8983,8 @@ describe('ObservedSource and words on their way to a session', () => {
   ])('once over they stay over, asked or not, when %s', async (_what, then) => {
     const t = given({}, { mod: true })
     await t.src.send(t.agent, 'next', 'card')
+    t.hook('turn-start')
+    t.hook('turn-aborted')
     t.clock.t += 5_000
     await then(t)
     expect(t.out()).toBe(false)

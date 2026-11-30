@@ -10908,7 +10908,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
     it.each<[string, string, number]>([
       ['plain', LINE, 0], ['proceeding', PROCEEDING, 0],
-      // Its words are no longer on their way: only whose start it is keeps the card.
+      // It rested after its words: whose start it is keeps the card.
       ['plain', LINE, 5_000], ['proceeding', PROCEEDING, 5_000],
     ])('closes no card: a %s one, "%s", %i ms after its words went', async (_, text, after) => {
       const { port, listener } = listed()
@@ -12032,6 +12032,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         port.observed(hook('turn-start'))
         expect(left(listener)).toEqual([])
         expect(ends()).toEqual(['[device] notice · voice', '[device] notice · typed'])
+      })
+
+      // Claude Code in `/compact`, a cold wake, a long Stop hook: the session rested, and its words are still next in line.
+      it('ends no other card of its agent as its turn starts 5,000 ms after its words went', async () => {
+        const { port, listener, cards: [id] } = await rung([SECOND, PROCEEDING])
+        expect(await speak(id)).toEqual({ ok: true })
+        await vi.advanceTimersByTimeAsync(5_000)
+        port.observed(hook('turn-start'))
+        expect(left(listener)).toEqual([PROCEEDING])
+        await stop(port)
+        await vi.advanceTimersByTimeAsync(5_000)
+        port.observed(hook('turn-start'))
+        expect(left(listener)).toEqual([])
       })
 
       it('ends no other card of its agent while its send is not answered', async () => {
