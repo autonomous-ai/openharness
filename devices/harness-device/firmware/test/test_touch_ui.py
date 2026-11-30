@@ -2890,6 +2890,16 @@ static void needs_one_page_checks(void) {
     needs_at(INBOX); s.offset=1; scene_take(); needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_finger(false,240,233,11100);
     assert(inbox_carousel.animating); view(HOME); ui_notif_replace(one_page_news,2); ui_notif_open(); assert(s.view==INBOX && !s.offset);
     needs_tick(11400); scene_take(); assert(s.offset==1 && drawn("Site") && drawn("2/2"));
+    // The drawer comes again while its news are read: the row that has no page is filed before the others, and the inbox is
+    // not empty for that. The news that was read here and left the list stays for as long as it is read.
+    for(int held=0;held<2;held++) {
+        cable_notif_t list[2]={one_page_news[held ? 1 : 3],one_page_news[2]}; COPY(list[0].read_token,"b.1");
+        needs_at(INBOX); ui_notif_replace(list,2); one_page_rows("a"); s.offset=held; assert(inbox_shows(held ? "Site" : "Ask C",1,1));
+        ui_notif_replace(list+held,2-held); assert(s.view==INBOX && inbox_shows(held ? "Site" : "Ask C",1,1) && s.notice_count==2);
+    }
+    // Its own news read as it asks: its question takes their place, and that has no page. The inbox closes.
+    needs_at(INBOX); ui_notif_replace(one_page_news,1); scene_take(); one_page_rows("a"); assert(inbox_shows("Build",1,1));
+    ui_question_show("a","Ask A","M2","q-1",NULL,false); assert(s.view==HOME && s.notice_count==1 && s.notice[0].question);
     // It is the agent's question alone: its face still asks with it, and the bell counts one.
     needs_at(HOME); ui_notif_replace(one_page_news+2,1); one_page_rows("a"); needs.row[1].text[0]=0;
     assert(!strcmp(question_prompt("a"),"Which theme?") && is_question("a") && needs_bell(face_id())==2);
