@@ -58,6 +58,8 @@ const RESET_SINCE_REPORT = 'Claude Code\'s allowance reset after its last report
 const CODEX_UNREACHABLE = {
   missing: 'Codex is not installed where this machine\'s daemon can start it.',
   failed: 'Codex did not answer when asked for its allowance on this machine.',
+  late: 'Codex has not answered yet on this machine. Its allowance shows when it does.',
+  busy: 'Codex is still running an earlier read on this machine. Try again in a minute.',
 }
 
 type Wanted = { engine?: UsageProviderId; home?: string }

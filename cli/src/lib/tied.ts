@@ -20,8 +20,8 @@
  *   command. It is written only while fd 3 is open, and an error on fd 3 (a watcher already gone) is heard and
  *   dropped: unheard, it would crash this process. A command that waits for all its children does not wait for the
  *   watcher, which it does not know as its own.
- * - A command that is not there, or a cwd that is not, is looked for first and left to the plain spawn: callers tell
- *   "not installed" from its `ENOENT` error (gridExec.ts, codexRateLimits.ts), and a person reads its message, which
+ * - A command that is not there, or a cwd that is not, is looked for first and left to the plain spawn: a caller tells
+ *   "not installed" from its `ENOENT` error (gridExec.ts), and a person reads its message, which
  *   names the command. Through the shell it would be exit 127 (126 from macOS's sh), or `spawn /bin/sh ENOENT`. The
  *   file is looked for as exec looks: on the PATH of the env given, or from the cwd given. So is the interpreter a
  *   script's `#!` names: exec fails with the same `ENOENT` when it is gone (a launcher whose venv Python an upgrade
