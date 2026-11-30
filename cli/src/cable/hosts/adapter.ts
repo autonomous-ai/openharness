@@ -143,6 +143,7 @@ export interface HostAdapter {
    *  2026-11-25). */
   readonly tap: 'before' | 'instead' | 'after'
   /** Its app's macOS bundle id: a tap brings that app forward for an agent at one of its panes whose app no hook named,
-   *  one its caller placed there or the scan found (observed.ts target()). */
+   *  one its caller placed there or the scan found (observed.ts target()), and names it to the app filter where the pane
+   *  brings its app itself and the target names none (open.ts). */
   readonly bundle?: string
 }
