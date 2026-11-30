@@ -2900,6 +2900,22 @@ static void needs_one_page_checks(void) {
     // Its own news read as it asks: its question takes their place, and that has no page. The inbox closes.
     needs_at(INBOX); ui_notif_replace(one_page_news,1); scene_take(); one_page_rows("a"); assert(inbox_shows("Build",1,1));
     ui_question_show("a","Ask A","M2","q-1",NULL,false); assert(s.view==HOME && s.notice_count==1 && s.notice[0].question);
+    // Its pages are others and not drawn yet: a press before the redraw opens no other agent, and none is turned to. Each way
+    // its pages can change: one fewer, one more, and as many with another left out.
+    static const char *const change[][2]={{"","a"},{"a",""},{"a","c"}};
+    for(unsigned k=0;k<sizeof change/sizeof change[0];k++) for(int at=0;at<3;at++) {
+        static const int x[3]={233,30,436};
+        needs_at(INBOX); ui_notif_replace(one_page_news,4); one_page_rows(change[k][0]); s.offset=2; scene_take();
+        int of=inbox_carousel.count, next=of-(k==0)+(k==1); assert(inbox_shows("Build",of-1,of));
+        one_page_rows(change[k][1]); needs_finger(true,x[at],233,11000); scene_take(); needs_finger(false,x[at],233,11075);
+        for(uint32_t t=11100;t<11500;t+=30) { needs_tick(t); scene_take(); }
+        assert(!desktop_opens && inbox_shows("Build",next-1,next));
+        // A page on its way to the middle: it is the one that comes there.
+        needs_at(INBOX); ui_notif_replace(one_page_news,4); one_page_rows(change[k][0]); s.offset=2; scene_take();
+        needs_finger(true,300,233,11000); needs_finger(true,240,233,11050); needs_finger(false,240,233,11100);
+        needs_tick(11250); assert(inbox_carousel.animating && s.offset==3);
+        one_page_rows(change[k][1]); needs_tick(11300); scene_take(); needs_tick(11900); assert(inbox_shows("Site",next,next));
+    }
     // It is the agent's question alone: its face still asks with it, and the bell counts one.
     needs_at(HOME); ui_notif_replace(one_page_news+2,1); one_page_rows("a"); needs.row[1].text[0]=0;
     assert(!strcmp(question_prompt("a"),"Which theme?") && is_question("a") && needs_bell(face_id())==2);
