@@ -2353,11 +2353,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'present', 'nudged'], log)
   /** Whether the agent that stopped gets a second look. A no lets the observed source tell its stop; a yes holds its
    *  turn's end while the agent goes on. */
-  const nudged = ({ engine, sessionId, ask, crons }: NudgeAsk): boolean => {
+  const nudged = ({ engine, sessionId, ask }: NudgeAsk): boolean => {
     const stopped = observedAgentId(engine, sessionId)
     if (!ask) {
       nudgeTally(engine, 'no ask')
-      observed?.stopReported(stopped, false, crons)
+      observed?.stopReported(stopped, false)
       return false
     }
     const agentId = callerOf(engine, sessionId)
@@ -2368,7 +2368,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       noteNudged(agentId, engine)
       count((usage) => usage.nudgeYes(engine))
     }
-    observed?.stopReported(stopped, answer === 'yes', crons)
+    observed?.stopReported(stopped, answer === 'yes')
     return answer === 'yes'
   }
   /** The outside sources' lists as they are now: a restored notice waiting for one of their agents finds it. */

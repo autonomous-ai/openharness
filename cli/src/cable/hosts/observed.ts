@@ -42,9 +42,6 @@ const ANSWER_GRACE_MS = 1_500
 /** How long a stop of a session whose Stop hook reports waits for its report: the plugin's hook times out at 5 s, and
  *  a report not here a second later is not coming (Part 5, decision 18). */
 export const REPORT_WAIT_MS = 6_000
-/** A stop's report may still come for this long, though past REPORT_WAIT_MS as no stop's own: the plugin's hook takes
- *  seconds on Windows, and a report heard until then may be it. */
-const REPORT_LATE_MS = 30_000
 /** A turn a yes keeps going is told done once it was quiet this long, or this long after the yes at most (Part 5,
  *  decision 12). */
 export const CONTINUE_QUIET_MS = 10_000
@@ -298,16 +295,8 @@ interface SecondLook {
   reported?: true
   /** A turn-stop heard at `at`, waiting for its report. */
   stopWait?: { at: number }
-  /** When a no came before its turn-stop: that stop's report, if the stop comes within REPORT_WAIT_MS, and what it said of
-   *  `crons`, unless it may be the stop before's (owedReport). */
-  earlyReport?: { at: number; crons?: boolean }
-  /** A stop heard at `at` whose report has not come. `unsure`: one that comes may be another stop's, as the turn went on
-   *  before this one's came, or the stop before it waited for one too. */
-  owed?: { at: number; unsure: boolean }
-  /** Whether a prompt is scheduled in the session, as its last stop's own report said; none when it did not say, or a word
-   *  of its turn or its session's start came since: what is made in a turn that was interrupted is never read as none
-   *  (Diego, 2026-11-30). */
-  crons?: boolean
+  /** When a no came before its turn-stop: that stop's report, if the stop comes within REPORT_WAIT_MS. */
+  earlyReport?: number
   continuing?: Continuing
 }
 
@@ -414,10 +403,6 @@ interface Entry {
   sentStop?: boolean
   /** The dial's words that reached it, oldest first, each until a turn starts for it. */
   dialPrompts: DialPrompt[]
-  /** Its last start was heard while it worked: a message queued, whose own turn comes after a stop, with no start of its own.
-   *  Or a stop was heard since in a turn with none, as another plugin's Stop hook that blocks and a Codex Stop's
-   *  continuation begin. What reads as rest from then may be one more (Diego, 2026-11-30: what is not known keeps the card). */
-  queued?: boolean
   /** A session-start was heard and no turn-start since: where cursor-agent's idle is read (idleKnown). Never the scan's. */
   startedAtPrompt?: true
   /** When its latest start was heard, a session's or a turn's, in the order of all of the source's (replaced). None heard
@@ -697,32 +682,6 @@ export class ObservedSource implements HostSource {
     const out = this.onTheirWay.get(agentId)
     if (!out) return false
     return (out.cardAt !== undefined && lately(out.cardAt)) || [...out.open].some(({ what }) => what !== 'plain')
-  }
-
-  /**
-   * Whether the agent's next start, should it read `person`, may be taken for one the person typed, which ends all its cards
-   * (Diego, 2026-11-30). Asked before ingest takes that start, which changes all that is read here. What is not known is
-   * no, and the cards stay:
-   * - an agent that is not listed, has ended, is no Claude Code or Codex, or that no hook told of yet (P4);
-   * - one in a turn, its stop held too, or at a prompt, or whose last start was heard in one (Entry.queued): a message is
-   *   heard as it is queued, and may be heard again at its delivery, behind a ring the person has not seen (P7);
-   * - one whose last stop was heard in no turn (Entry.queued too): more of its turns may have no start to hear;
-   * - one the dial's words are on their way to, whichever they are: their own start may read `person` (wordsOut);
-   * - a Claude Code whose last stop did not say it has no scheduled prompt: the round of a cron or a `/loop` reads as typed
-   *   (P10). Nothing Codex submits itself was seen to run its prompt hook (#4690).
-   *
-   * A program that types into its terminal (`orca terminal send`, `tmux send-keys`, another agent driving a pane) looks as
-   * the person does: the same prompt hook, the same line of the transcript. It is taken for the person, and ends the cards
-   * of the agent it drives unseen (P9). The line that would leave the agents in Orca out, beside the state's:
-   * `if (e.agent.app === 'orca') return false`.
-   */
-  typedByPerson(agentId: string): boolean {
-    this.dropRested(agentId)
-    const e = this.entries.get(agentId)
-    // A hook's caller, which the scan's word and an hc terminal's pairing have none of.
-    if (!e || !this.live(e) || e.caller === undefined || this.onTheirWay.has(agentId)) return false
-    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.queued) return false
-    return e.agent.engine === 'codex' || (e.agent.engine === 'claude' && e.secondLook.crons === false)
   }
 
   /** Forgets the agent's words once it rested after them. With no timer: asked before each read of them, and before its
@@ -1719,15 +1678,12 @@ export class ObservedSource implements HostSource {
         // Where cursor-agent's idle is read until a turn starts (idleKnown); a turn already under way stays busy by its
         // state.
         entry.startedAtPrompt = true
-        // Another process may have taken it up, its last one killed: what that one's stop said is over.
-        this.forgetCrons(entry.secondLook)
         // A start must not undo a state a faster event already set.
         break
       case 'turn-start':
         entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
         this.dropStop(entry)
-        entry.queued = a.state === 'working' || a.state === 'needs-you'
         this.setState(entry, 'working', now)
         a.unseenDone = false
         // The last turn's answer is not this one's: cleared, the same answer at this turn's end is a change the dial hears.
@@ -1759,8 +1715,6 @@ export class ObservedSource implements HostSource {
         this.stopHeard(entry, now)
         break
       case 'subagent-start':
-        // One that starts after a stop says the turn goes on (finish).
-        this.forgetCrons(entry.secondLook)
         if (entry.subagents < SUBAGENTS_MAX) entry.subagents++
         // Fixed words: never the session.
         else this.deps.log(`[observed] subagent not counted · ${SUBAGENTS_MAX} running`)
@@ -1785,27 +1739,16 @@ export class ObservedSource implements HostSource {
    * guards the transcript's lag behind the Stop. A session's first stop cannot wait, as nothing says yet that its hook
    * reports: it rests on the grace. Both holds keep heldStop set, since checkWorking and every turn event already read a
    * held stop as the turn going on.
-   *
-   * [crons] is what the report says of a scheduled prompt (typedByPerson), kept as its own stop's alone: the last one heard,
-   * within REPORT_WAIT_MS and with no word of its turn between, or the next one heard, when it came early. A report that may
-   * be either's, or that comes once more, never says there is none: a message typed during Claude Code's Stop hooks starts
-   * the next turn before the report of the last one's stop, and on Windows that hook takes seconds. It may say there is one,
-   * or leave it not known, of whichever stop it is.
    */
-  stopReported(agentId: string, goesOn: boolean, crons?: boolean): boolean {
+  stopReported(agentId: string, goesOn: boolean): boolean {
     const entry = this.entries.get(agentId)
     if (!entry || !this.live(entry) || (entry.agent.engine !== 'claude' && entry.agent.engine !== 'codex')) return false
     const look = entry.secondLook
     const now = this.deps.now()
     look.reported = true
-    const owed = this.owedReport(look, now)
-    const own = owed !== undefined && !owed.unsure && now - owed.at < REPORT_WAIT_MS
-    // It came.
-    if (!owed?.unsure) look.owed = undefined
     // A stop in its grace or waiting for its report.
     const held = entry.heldStop !== undefined && !look.continuing
     if (goesOn) {
-      look.crons = undefined
       // A second yes moves neither the hold's start nor its last activity.
       if (look.continuing) return true
       if (!held && (entry.agent.state !== 'working' || entry.subagents)) return false
@@ -1818,16 +1761,8 @@ export class ObservedSource implements HostSource {
       this.dropStop(entry)
       if (left > 0) this.holdStop(entry, left, () => { this.finish(entry) })
       else this.finish(entry)
-    } else if (!held && !entry.subagents) look.earlyReport = { at: now, crons: owed ? undefined : crons }
-    // Last: the release above drops what its stop said.
-    if (own) look.crons = crons
-    else if (crons !== false) look.crons = undefined
+    } else if (!held && !entry.subagents) look.earlyReport = now
     return true
-  }
-
-  /** The stop whose report may still come (SecondLook.owed). */
-  private owedReport(look: SecondLook, now: number): SecondLook['owed'] {
-    return look.owed && now - look.owed.at < REPORT_LATE_MS ? look.owed : undefined
   }
 
   /**
@@ -1848,24 +1783,18 @@ export class ObservedSource implements HostSource {
    *  report came too (stopReported). */
   private stopHeard(entry: Entry, now: number): void {
     const look = entry.secondLook
-    // In a turn whose start was not heard.
-    if (entry.agent.state !== 'working') entry.queued = true
     // The stop a yes came before: the hold waited for it, and goes on.
     if (look.continuing?.phase === 'awaited') {
       look.continuing.phase = 'heard'
       return
     }
     // A no that came before this stop is its report. A hold `heard` ends here: this is the continuation's own stop.
-    const early = look.earlyReport && now - look.earlyReport.at < REPORT_WAIT_MS ? look.earlyReport : undefined
-    const owed = this.owedReport(look, now)
+    const early = look.earlyReport
     this.dropStop(entry)
-    // A lead whose subagents run goes on: what its wrap-up makes, the stop that ends the turn alone says.
-    if (early?.crons !== undefined) look.crons = early.crons
-    else look.owed = { at: now, unsure: owed !== undefined || entry.subagents > 0 }
     // A lead whose subagents run has not finished, though they stop within the grace: its wrap-up after the last one
     // is still to come, and its own Stop ends the turn, as a pane's does (engines/kit/stopHook.ts).
     if (entry.subagents) return
-    if (look.reported && !early) {
+    if (look.reported && (early === undefined || now - early >= REPORT_WAIT_MS)) {
       look.stopWait = { at: now }
       this.holdStop(entry, REPORT_WAIT_MS, () => { this.reportMissed(entry) })
     } else this.holdStop(entry, ANSWER_GRACE_MS, () => { this.finish(entry) })
@@ -1956,7 +1885,7 @@ export class ObservedSource implements HostSource {
   }
 
   /** Its turn goes on, or is over without a Finished: the Stop it held is not told, and a report that came before its
-   *  Stop goes with it, as does what its last stop said of `crons`. The session stays marked. */
+   *  Stop goes with it. The session stays marked. */
   private dropStop(entry: Entry): void {
     clearTimeout(entry.heldStop)
     entry.heldStop = undefined
@@ -1964,15 +1893,6 @@ export class ObservedSource implements HostSource {
     look.stopWait = undefined
     look.earlyReport = undefined
     look.continuing = undefined
-    this.forgetCrons(look)
-  }
-
-  /** A word of its turn, or its session's start, came: what a report said of `crons` is over, and one still to come may be of
-   *  a stop before it. */
-  private forgetCrons(look: SecondLook): void {
-    look.crons = undefined
-    if (look.earlyReport) look.earlyReport.crons = undefined
-    if (look.owed) look.owed.unsure = true
   }
 
   /** No longer listed: a Stop it held is told of nothing. */
