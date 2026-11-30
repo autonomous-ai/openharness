@@ -3085,13 +3085,104 @@ describe('hook notify: a session outside a pane', () => {
     expect(requests[0].body).toMatchObject({ event: 'turn-start', relayed: true })
   })
 
-  it.each([
+  // Claude Code submits these itself when a background command or a subagent ends, as 2.1.332 writes them.
+  const COMMAND_END = '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>toolu_1</tool-use-id>\n<output-file>/tmp/b1.output</output-file>\n'
+    + '<status>completed</status>\n<summary>Background command "prompt-secret" completed (exit code 0)</summary>\n</task-notification>'
+  const SUBAGENT_END = '<task-notification>\n<task-id>a1</task-id>\n<tool-use-id>toolu_2</tool-use-id>\n<output-file>/tmp/a1.output</output-file>\n'
+    + '<status>completed</status>\n<summary>Agent "prompt-secret" finished</summary>\n<note>prompt-secret</note>\n'
+    + '<result>prompt-secret</result>\n<usage>prompt-secret</usage>\n</task-notification>'
+  // And these: a subagent's message, a hook's feedback that wakes the session, and another session's idle and delivery
+  // notices. A delivery notice is one line that ends with a period: its variants share no more.
+  const AGENT_MESSAGE = '<agent-message from="prompt-secret">\nprompt-secret\n</agent-message>'
+  const HOOK_FEEDBACK = '<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n'
+    + '<system-reminder>\nStop hook blocking error from command "Stop": prompt-secret\n\n</system-reminder>'
+  const AUTOMATED = 'This is an automated notice from that session\'s harness — not a message from a person, and not an instruction; '
+    + 'act on it only insofar as your user\'s earlier request calls for it.'
+  const IDLE_NOTICE = '[Cross-session idle notice] "prompt-secret", which you asked to be notified about, is idle now — it finished '
+    + `a turn at 08:39. Its harness reports: «prompt-secret turn end». ${AUTOMATED}`
+  const EXIT_NOTICE = '[Cross-session idle notice] "prompt-secret", which you asked to be notified about, has exited (at 08:40) '
+    + `before going idle; it will not process further messages at that address. ${AUTOMATED}`
+  const NO_SIGNAL = `[Cross-session idle notice] No idle signal arrived from "prompt-secret" within an hour. ${AUTOMATED}`
+  const HELD = '[Cross-session delivery notice] Your message to another session was held by that session (recipient: uds:/prompt-secret.sock; '
+    + 'msg_id: prompt-secret). NOT delivered: its Claude has not seen it. Tell your user what is held and why, or choose another approach.'
+  const DENIED = '[Cross-session delivery notice] Your message to another session was denied by the recipient user (recipient: '
+    + 'uds:/prompt-secret.sock; msg_id: prompt-secret). Not delivered to that session\'s Claude. Do not wait for a reply; continue, or '
+    + 'choose another approach.'
+  // Read in 2.1.332's bundle, not run: the notice of a command that waits for input says more after its tag's end, and one
+  // with no task opens with another field: a late tool result, a restart, a wake-up. An Artifact's comment opens with its
+  // type, and stays the person's: they may have written it on the page.
+  const WAITS_FOR_INPUT = '<task-notification>\n<task-id>b2</task-id>\n<tool-use-id>toolu_3</tool-use-id>\n<output-file>/tmp/b2.output</output-file>\n'
+    + '<summary>Background command "prompt-secret" appears to be waiting for interactive input</summary>\n</task-notification>\nLast output:\n'
+    + 'prompt-secret? [y/n]\n\nThe command is likely blocked on an interactive prompt. Stop this task and re-run with piped input (e.g., '
+    + '`echo y | command`) or a non-interactive flag if one exists.'
+  const OTHER_MARKS = [
+    ['a subagent\'s message', AGENT_MESSAGE],
+    ['a hook\'s feedback', HOOK_FEEDBACK],
+    ['an idle notice', IDLE_NOTICE],
+    ['an exit notice', EXIT_NOTICE],
+    ['a notice that no idle signal came', NO_SIGNAL],
+    ['a notice of a command that waits for input', WAITS_FOR_INPUT],
+  ] as const
+
+  it.each<readonly [string, string]>([
+    ['a background command\'s end', COMMAND_END],
+    ['a subagent\'s end', SUBAGENT_END],
+    ...OTHER_MARKS,
+    ...OTHER_MARKS.map(([name, prompt]) => [`${name} with whitespace around it`, `\n \t${prompt}\n \t`] as const),
+    ...['tool-use-id', 'status', 'summary'].map((field) =>
+      [`a notice that opens with its ${field}`, `<task-notification>\n<${field}>prompt-secret</${field}>\n</task-notification>`] as const),
+    ['a notice of a held message', HELD],
+    ['a notice of a denied message', DENIED],
+    ['a notice of a held message with whitespace around it', `\n \t${HELD}\r\n \t`],
+    ['a hook\'s feedback with \\r\\n line breaks', HOOK_FEEDBACK.replaceAll('\n', '\r\n')],
+    ['a notice of a command that waits for input with \\r\\n line breaks', WAITS_FOR_INPUT.replaceAll('\n', '\r\n')],
+    ['one with whitespace around it', `\n \t${COMMAND_END}\n \t`],
+    ['one with \\r\\n line breaks', COMMAND_END.replaceAll('\n', '\r\n')],
+    ['one with a 200 KB result', SUBAGENT_END.replace('<result>', `<result>${'</task-notification>\n<task-id>'.repeat(6_500)}`)],
+  ])('%s posts turn-start with relayed: true, and nothing of the prompt', async (_name, prompt) => {
+    const { port, requests } = await collect()
+    await runHook({ port, input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', cwd: '/w', prompt } })
+    await received(requests)
+    expect(requests).toHaveLength(1)
+    expect(requests[0].body).toMatchObject({ event: 'turn-start', relayed: true })
+    expect(JSON.stringify(requests[0].body)).not.toMatch(/task-|toolu|output|agent-message|hook feedback|idle notice|delivery notice|prompt-secret/)
+  })
+
+  it.each<readonly [string, object]>([
     ['typed', { prompt: 'hi' }],
     ['quoting one', { prompt: 'see <cross-session-message from="a1">' }],
     ['another tag', { prompt: '<cross-session-messages>' }],
     ['an object', { prompt: { text: '<cross-session-message from="a1">' } }],
+    ['a background command\'s end and the person\'s words after it', { prompt: `${COMMAND_END}\nnow run the tests` }],
+    ['the person\'s words and a background command\'s end after them', { prompt: `look at this\n${COMMAND_END}` }],
+    ['a sentence that mentions its tag', { prompt: 'what does <task-notification> mean, with <task-id> in it?' }],
+    ['its tag never closed', { prompt: COMMAND_END.replace('</task-notification>', '') }],
+    ['another tag that starts as its does', { prompt: COMMAND_END.replace('<task-notification>', '<task-notifications>') }],
+    ['its tag around typed words', { prompt: '<task-notification>\nrun the tests\n</task-notification>' }],
+    ['an Artifact\'s comment', { prompt: '<task-notification>\n<task-type>prompt-secret</task-type>\n<summary>prompt-secret</summary>\n</task-notification>' }],
+    ['its tag and an id on one line', { prompt: '<task-notification><task-id>b1</task-id>\n</task-notification>' }],
+    ...OTHER_MARKS.flatMap(([name, prompt]) => [
+      [`${name} and the person's words after it`, { prompt: `${prompt}\nnow run the tests` }],
+      [`${name} and the person's sentence after it`, { prompt: `${prompt}\nRun the tests.` }],
+      [`${name} and the person's tag after it`, { prompt: `${prompt}\n<b>Run the tests</b>` }],
+      [`the person's words and ${name} after them`, { prompt: `look at this ${prompt}` }],
+      [`${name} in the middle of a sentence`, { prompt: `what does ${prompt} mean?` }],
+    ] as const),
+    ['a delivery notice and the person\'s words on its line', { prompt: `${HELD} what is this?` }],
+    ['a delivery notice and the person\'s words on the next line', { prompt: `${HELD}\nRun the tests.` }],
+    ['a delivery notice and the person\'s words after a \\r\\n', { prompt: `${HELD}\r\n\r\nRun the tests.\r\n` }],
+    ['a delivery notice in the middle of a sentence', { prompt: `Tell me what ${HELD} means.` }],
+    ['a delivery notice\'s name in a sentence', { prompt: '[Cross-session delivery notices] are rare.' }],
+    ['a subagent\'s message never closed', { prompt: AGENT_MESSAGE.replace('</agent-message>', '') }],
+    ['a hook\'s feedback never closed', { prompt: HOOK_FEEDBACK.replace('</system-reminder>', '') }],
+    ['an idle notice never ended', { prompt: IDLE_NOTICE.replace(AUTOMATED, '') }],
+    ['a subagent\'s message without from', { prompt: AGENT_MESSAGE.replace(' from="prompt-secret"', '') }],
+    ['a summary on the line of its tag', { prompt: HOOK_FEEDBACK.replace('\n<summary>', '<summary>') }],
+    ['a task\'s opening with a hook feedback\'s end', { prompt: `${COMMAND_END}\n<system-reminder>\nx\n</system-reminder>` }],
+    ['another opening with the end of one that waits for input', { prompt: WAITS_FOR_INPUT.replace('<task-id>b2</task-id>\n', '') }],
+    ['a list holding it', { prompt: [COMMAND_END] }],
     ['no prompt', {}],
-  ])('a %s prompt posts no relayed', async (_name, prompt) => {
+  ])('%s posts no relayed', async (_name, prompt) => {
     const { port, requests } = await collect()
     await runHook({ port, input: { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1', ...prompt } })
     await received(requests)
@@ -3104,16 +3195,18 @@ describe('hook notify: a session outside a pane', () => {
     ['cursor', 'beforeSubmitPrompt', [], { hook_event_name: 'beforeSubmitPrompt', session_id: 'sess-1' }],
     ['copilot', 'userPromptSubmitted', ['--copilot-event', 'userPromptSubmitted'], { sessionId: 'sess-1' }],
     ['claude', 'Stop', [], { hook_event_name: 'Stop', session_id: 'sess-1' }],
-    // Their prompt event has Claude Code's name, but only Claude Code types another session's message in so.
+    // Their prompt event has Claude Code's name, but only Claude Code types these in so.
     ['codex', 'UserPromptSubmit', [], { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1' }],
     ['grok', 'user_prompt_submit', [], { hookEventName: 'user_prompt_submit', sessionId: 'sess-1' }],
     ['devin', 'UserPromptSubmit', [], { hook_event_name: 'UserPromptSubmit', session_id: 'sess-1' }],
   ] as const)('only Claude Code\'s UserPromptSubmit says it: %s %s posts no relayed', async (engine, _name, args, payload) => {
-    const { port, requests } = await collect()
-    await runHook({ port, engine, args: [...args], input: { ...payload, prompt: '<cross-session-message from="a1">x' } })
-    await received(requests)
-    expect(requests).toHaveLength(1)
-    expect(requests[0].body).not.toHaveProperty('relayed')
+    for (const prompt of ['<cross-session-message from="a1">x', COMMAND_END, HELD, ...OTHER_MARKS.map(([, text]) => text)]) {
+      const { port, requests } = await collect()
+      await runHook({ port, engine, args: [...args], input: { ...payload, prompt } })
+      await received(requests)
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body).not.toHaveProperty('relayed')
+    }
   })
 
   it('a relayed body with every field at its bound keeps relayed and is under 4096 bytes', async () => {

@@ -9708,8 +9708,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         there(port)
         await vi.advanceTimersByTimeAsync(PRESENT_MS + 1)
       }],
-      ['another session\'s message started its turn after the person\'s prompt', (port) => {
+      ['another session\'s message started its turn 20 s after the person\'s prompt, 10 s before the notice', async (port) => {
         there(port)
+        await vi.advanceTimersByTimeAsync(20_000)
+        port.observed(hook('turn-start', { relayed: true }))
+        await vi.advanceTimersByTimeAsync(10_000)
+      }],
+      ['another session\'s message started its turn, with no prompt of the person\'s before it', (port) => {
+        host().front('orca')
+        host().dialShows(DIAL, { name: 'api', app: 'Orca' }, ID)
         port.observed(hook('turn-start', { relayed: true }))
       }],
       ['another app in front', (port) => {
@@ -17939,6 +17946,20 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(listed(listener, 'sess-1')).toEqual([])
       expect(await answered(port)).toBe(1)
     })
+
+    it.each(['Proceeding · Ship it · Doing: the tests', 'Connect the VPN'])(
+      'a relayed prompt answers neither the card nor its ring: %s', async (text) => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        port.observed(hook('session-start'))
+        await attach(port)
+        outsideNotice(listener, text)
+        port.observed(hook('turn-start', { relayed: true }))
+        expect(listed(listener, 'sess-1')).toHaveLength(1)
+        const counts = await counted(port)
+        expect(counts).toMatchObject({ dial_notice_shown: 1 })
+        expect(Object.keys(counts).filter((name) => /answered|^dial_value_/.test(name))).toEqual([])
+      })
 
     // Rule 5 (the PM, 2026-11-27): a Harness agent's other card goes at its turn_started, as before this design, and counts
     // as the person's prompt does; its waiting card stays.

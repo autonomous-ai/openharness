@@ -78,7 +78,8 @@ export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 /** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
 
-/** What a turn's start was: a prompt a person typed, one another session sent, or the dial's own words. */
+/** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, or the
+ *  dial's own words. */
 export type PromptSource = 'person' | 'relayed' | 'dial'
 /** The mod holds the dial's words until a long turn is over: a turn that starts later than this is not theirs. */
 const DIAL_PROMPT_TTL_MS = 600_000
