@@ -14,7 +14,8 @@ import { basename, dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { parseVersion, versionAtLeast } from '../engines/kit/runtime.js'
 import { engineNearby, installedEngineBin } from '../lib/engineBin.js'
-import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, engineLookup, failureReason, foundEnv, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
+import { heldAs, notOver } from '../lib/engineCommand.js'
+import { type ClaudeAnswer, typeClaudePluginFiles, type ClaudeRun, claudeRunner, engineLookup, failureReason, foundEnv, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
 import { filesContentHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 
@@ -24,8 +25,10 @@ const MIN = parseVersion(MIN_CODEX)!
 
 /** Which step failed: a fixed word the devices count, where Codex's own line could name a path. */
 export type CodexStep = 'unsupported' | 'launcher' | 'config' | 'folder' | 'marketplace' | 'install' | 'trust' | 'remove'
-/** [added]: the step failed after `plugin add` succeeded, so the home holds the plugin all the same. */
-export type CodexFailure = { ok: false; step: CodexStep; error: string; reason?: string; added?: true }
+/** [added]: the step failed after `plugin add` succeeded, so the home holds the plugin all the same.
+ *  [whole]: a command is not over or could not be recorded (notOver), and [error] is the whole line to say of it.
+ *  [left]: it is the step's own, which was left; a kept `--version`'s is its first asker's. */
+export type CodexFailure = { ok: false; step: CodexStep; error: string; reason?: string; added?: true; whole?: true; left?: true }
 /** What a setup did: installed or updated the plugin, [trusted] when its records were written; found it absent, as the
  *  person left it; or found the home's marketplace the person's own, and did nothing. */
 export type CodexSetup = { ok: true; outcome: 'installed' | 'updated' | 'absent'; trusted: boolean } | { ok: true; outcome: 'own'; trusted: false } | CodexFailure
@@ -157,8 +160,9 @@ export const CODEX_RETRY_MS = 3_600_000
 /** How long [answer] is kept: a supported version until the binary changes; one too old for the setup's hour, as a
  *  version manager's shim keeps its path and time across an upgrade; a failure, hang or refusal one bound, long enough
  *  for the rest of its pass, whose homes ask at once, and not for the next, as a first launch or a loaded machine can
- *  hang once. */
+ *  hang once. One that was not started says nothing of the binary: the next home waits for its own turn. */
 function keptFor(answer: ClaudeAnswer): number {
+  if (answer.busy || answer.unrecorded !== undefined) return 0
   if (answer.code !== 0 || !parseVersion(answer.stdout)) return LOCAL_MS
   return versionAtLeast(answer.stdout, MIN) ? Infinity : CODEX_RETRY_MS
 }
@@ -201,15 +205,26 @@ async function supportedRun(run: CodexRun | null): Promise<ClaudeRun | CodexFail
   return versionAtLeast(answer.stdout, MIN) ? run : UNSUPPORTED
 }
 
-/** A call's failure: the first line Codex wrote about it, and why in a fixed word. */
+/** Codex held by another command, once its turn was waited for; null: free. Asked before a home's config.toml is read:
+ *  what it says while a command of Codex still writes is no answer. */
+async function held(run: CodexRun): Promise<CodexFailure | null> {
+  const hold = await run.hold?.()
+  return hold ? failure(heldAs(hold), 'launcher') : null
+}
+
+/** A call's failure: the first line Codex wrote about it, and why in a fixed word. One that is not over, or was not
+ *  recorded, has its whole line. */
 function failure(answer: ClaudeAnswer, step: CodexStep): CodexFailure {
+  const over = notOver('codex', answer)
+  if (over) return { ok: false, step, error: over.line, reason: over.reason, whole: true, ...(answer.timedOut && { left: true }) }
   return { ok: false, step, error: answer.stderr.split('\n').map((line) => line.trim()).find(Boolean) ?? NO_ANSWER, reason: failureReason(answer) }
 }
 
-/** A failure as the devices count it, as Claude Code's are (failureWords): `<step> · <reason>`, or the step alone when it
- *  has no reason. */
-export function codexFailureWords({ step, reason }: Pick<CodexFailure, 'step' | 'reason'>): string {
-  return reason ? `${step} · ${reason}` : step
+/** A failure as the devices count it, as Claude Code's are (failureWords): `<step> · <reason>`, the step alone when it has
+ *  no reason, or the reason alone when a command is not over or could not be recorded. */
+export function codexFailureWords({ step, reason, whole }: Pick<CodexFailure, 'step' | 'reason' | 'whole'>): string {
+  if (!reason) return step
+  return whole ? reason : `${step} · ${reason}`
 }
 
 async function change(run: ClaudeRun, args: string[], timeoutMs: number, step: CodexStep): Promise<CodexFailure | null> {
@@ -240,6 +255,8 @@ function installedAt(stdout: string, root: string): boolean | 'not json' {
  * which Codex allows.
  */
 async function bringCurrent(deps: CodexInstallDeps, update: boolean): Promise<CodexSetup> {
+  const noTurn = deps.run && await held(deps.run)
+  if (noTurn) return noTurn
   const run = await supportedRun(deps.run)
   if (typeof run !== 'function') return run
   const config = readConfig(deps.home)
@@ -280,6 +297,8 @@ export function codexUpdate(deps: CodexInstallDeps): Promise<CodexSetup> {
  *  config.toml runs nothing. */
 export async function codexRemove({ run, home }: CodexPluginDeps): Promise<CodexResult> {
   if (!run) return { ok: true }
+  const noTurn = await held(run)
+  if (noTurn) return noTurn
   const config = readConfig(home)
   if (config === 'unknown') return CONFIG
   if (stateIn(config) === 'absent') return { ok: true }
@@ -292,6 +311,8 @@ export async function codexRemove({ run, home }: CodexPluginDeps): Promise<Codex
  *  it, on or off. Nothing to remove runs nothing. */
 export async function codexMarketplaceRemove({ run, home }: CodexPluginDeps, folder: string): Promise<{ ok: true; removed: boolean } | CodexFailure> {
   if (!run) return { ok: true, removed: false }
+  const noTurn = await held(run)
+  if (noTurn) return noTurn
   const config = readConfig(home)
   if (config === 'unknown') return CONFIG
   if (sharedIn(config) || marketplaceIn(config, folder) !== 'harness') return { ok: true, removed: false }
