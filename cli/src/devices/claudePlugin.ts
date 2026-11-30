@@ -15,6 +15,7 @@ import { agentCommandOwnershipSnapshotAsync, engineNearby, installedEngineBin } 
 import { windowsProgram } from '../lib/windows/program.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 import { ensurePluginFolder } from './pluginFolder.js'
+import { runToEnd } from './runToEnd.js'
 
 declare const __CLAUDE_PLUGIN__: string | undefined
 
@@ -22,8 +23,9 @@ export const MARKETPLACE = 'openharness'
 export const MIN_CLAUDE = '2.1.287'
 
 /** A call's exit code (null: it did not exit, as at a kill) and what it wrote. [refused]: on Windows a batch file
- *  Harness does not run (claudeRunner), so nothing ran. [timedOut]: it ran out its time and was ended. */
-export interface ClaudeAnswer { code: number | null; stdout: string; stderr: string; refused?: true; timedOut?: true }
+ *  Harness does not run (claudeRunner), so nothing ran. [timedOut]: it ran out its time and was ended or, [stillRunning],
+ *  goes on by itself (runToEnd). */
+export interface ClaudeAnswer { code: number | null; stdout: string; stderr: string; refused?: true; timedOut?: true; stillRunning?: true }
 export type ClaudeRun = (args: string[], timeoutMs: number) => Promise<ClaudeAnswer>
 
 export interface ClaudeDeps {
@@ -79,14 +81,19 @@ const UNLISTED = 'Claude Code did not list its plugins.'
 /** [bin] run with no shell, its stdin closed; [env] the child's environment and [cwd] its folder, the process's own by
  *  default. Its time ends it with SIGKILL, as the engine lookup's shell: a `claude` that does not end on TERM would
  *  hold the pass. On Windows an npm install's `claude.cmd` is started as the program it runs, hidden; a batch file that
- *  is not such a shim only cmd.exe could run, and is refused. */
-export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string): ClaudeRun {
+ *  is not such a shim only cmd.exe could run, and is refused. With [toEnd] its time ends nothing: it goes on by itself
+ *  (runToEnd). */
+export function claudeRunner(bin: string, env?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, cwd?: string, toEnd = false): ClaudeRun {
   return (args, timeoutMs) => new Promise((resolve) => {
     let program
     try {
       program = windowsProgram(bin, args, { platform, environment: env ?? process.env })
     } catch {
       resolve({ code: null, stdout: '', stderr: '', refused: true })
+      return
+    }
+    if (toEnd) {
+      resolve(runToEnd({ ...program, env: program.env ?? env }, { cwd, timeoutMs, maxOutputBytes: MAX_OUTPUT_BYTES, platform }))
       return
     }
     let answered = false
