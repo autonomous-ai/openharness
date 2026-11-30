@@ -8769,54 +8769,127 @@ describe('ObservedSource and words on their way to a session', () => {
     expect(out()).toBe(false)
   })
 
-  // Codex may have queued them: not known, and nothing closes on a guess.
-  it('kept when Codex\'s queue timed out', async () => {
-    const { src, agent, out } = given(cx, { fakes: queue(async () => ({ outcome: 'timeout' })) })
-    expect(await src.send(agent, 'next', 'card')).toEqual({ ok: false, reason: 'proj did not answer.' })
-    expect(out()).toBe(true)
+  // Codex may have queued them. An adapter's `false` is said before its write and after it alike (Orca's of a send under way,
+  // and of a `terminal send` that failed or was stopped), and an answer outside the type says as little. A tab's write that
+  // nothing answered, whose stream ended under it, or whose script failed in Harness Device may have been typed
+  // (tabsType.ts). Not known, and nothing closes on a guess: no record of them is left to tell their start by, which may come
+  // long after the session rested.
+  const NO_ANSWER = { ok: false, reason: 'proj did not answer.' }
+  const lost: Array<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1], unknown]> = [
+    ['Codex\'s queue timed out', cx, { fakes: queue(async () => ({ outcome: 'timeout' })) }, NO_ANSWER],
+    ['its terminal took none', inOrca, typed(false), NO_ANSWER],
+    ['its mod asked for nothing, and its terminal took none', inOrca, { mod: true, fakes: { ...toMod('missed'), orcaSend: async () => false } }, NO_ANSWER],
+    ['its herdr pane took none', { hostHints: { HERDR_PANE_ID: 'w2:pE' } }, { fakes: { herdrPrompt: async () => ({ outcome: 'failed', fault: 'timeout' }) } }, NO_ANSWER],
+    ['its terminal said nothing', inOrca, typed(undefined as unknown as TypeResult), NO_ANSWER],
+    ['its terminal gave a reason outside the list', inOrca, typed({ notSent: 'oops' } as unknown as TypeResult), NO_ANSWER],
+    ['its terminal refused with no sentence', inOrca, typed({ refused: 5 } as unknown as TypeResult), NO_ANSWER],
+    ['its terminal says nothing answered', inOrca, typed({ notSent: 'no-answer' }), NO_ANSWER],
+    ['its terminal says its stream ended', inOrca, typed({ notSent: 'no-stream' }), NO_ANSWER],
+    ['its terminal says its script failed', inOrca, typed({ notSent: 'no-session' }), NO_ANSWER],
+    ['its mod threw', {}, { mod: true, fakes: { toMod: () => Promise.reject(new Error('gone')) } }, 'gone'],
+    ['its terminal threw', inOrca, { fakes: { orcaSend: () => Promise.reject(new Error('gone')) } }, 'gone'],
+    ['Codex\'s queue threw', cx, { fakes: queue(() => Promise.reject(new Error('gone'))) }, 'gone'],
+  ]
+  const sends = async ({ src, agent, out }: ReturnType<typeof given>, what: SendKind, answer: unknown) => {
+    const sent = src.send(agent, 'next', what)
+    expect(out()).toBe(what !== 'plain')
+    expect(await sent.catch((error: Error) => error.message)).toEqual(answer)
+  }
+
+  it.each(lost)('kept when %s: off 5 s after the next turn it was heard to start, however late', async (_why, session, over, answer) => {
+    const t = given(session, over)
+    await sends(t, 'card', answer)
+    t.clock.t += 500_000
+    expect(t.out()).toBe(true)
+    t.hook('turn-start')
+    t.hook('turn-aborted')
+    t.clock.t += 4_999
+    expect(t.out()).toBe(true)
+    t.clock.t += 1
+    expect(t.out()).toBe(false)
   })
 
-  // An adapter's `false` is said before its write and after it alike (Orca's of a send under way, and of a `terminal send` that
-  // failed or was stopped), and an answer outside the type says as little: not known either.
-  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
-    ['its terminal took none', inOrca, typed(false)],
-    ['its mod asked for nothing, and its terminal took none', inOrca, { mod: true, fakes: { ...toMod('missed'), orcaSend: async () => false } }],
-    ['its herdr pane took none', { hostHints: { HERDR_PANE_ID: 'w2:pE' } }, { fakes: { herdrPrompt: async () => ({ outcome: 'failed', fault: 'timeout' }) } }],
-    ['its terminal said nothing', inOrca, typed(undefined as unknown as TypeResult)],
-    ['its terminal gave a reason outside the list', inOrca, typed({ notSent: 'oops' } as unknown as TypeResult)],
-    ['its terminal refused with no sentence', inOrca, typed({ refused: 5 } as unknown as TypeResult)],
-  ])('kept when %s: off 5 s after its answer', async (_why, session, over) => {
-    const { src, clock, agent, out } = given(session, over)
-    const sent = src.send(agent, 'next', 'card')
-    expect(out()).toBe(true)
-    expect(await sent).toEqual({ ok: false, reason: 'proj did not answer.' })
-    clock.t += 4_999
+  it.each(lost)('kept when %s: 10 minutes at most, when none is heard', async (_why, session, over, answer) => {
+    const t = given(session, over)
+    await sends(t, 'card', answer)
+    t.clock.t += 599_999
+    expect(t.out()).toBe(true)
+    t.clock.t += 1
+    expect(t.out()).toBe(false)
+  })
+
+  // Any other reason is said before the write, or of words with no Enter after them, which start no turn by themselves.
+  it.each(TABS_REASONS.map((reason) => [reason, ['no-answer', 'no-stream', 'no-session'].includes(reason)] as const))(
+    'kept when its terminal says they may have been typed, and for no other reason: %s, %s', async (reason, kept) => {
+      const t = given(inOrca, typed({ notSent: reason }))
+      await sends(t, 'card', NO_ANSWER)
+      expect(t.out()).toBe(kept)
+      t.clock.t += 5_000
+      expect(t.out()).toBe(kept)
+    })
+
+  it('a plain voice\'s too: who typed is not known until then', async () => {
+    const t = given(cx, { fakes: queue(async () => ({ outcome: 'timeout' })) })
+    await sends(t, 'plain', NO_ANSWER)
+    t.clock.t += 500_000
+    expect(t.src.typedByPerson(t.agent.id)).toBe(false)
+    t.hook('turn-start')
+    t.hook('turn-aborted')
+    t.clock.t += 4_999
+    expect(t.src.typedByPerson(t.agent.id)).toBe(false)
+    t.clock.t += 1
+    expect(t.src.typedByPerson(t.agent.id)).toBe(true)
+    await sends(t, 'plain', NO_ANSWER)
+    t.clock.t += 599_999
+    expect(t.src.typedByPerson(t.agent.id)).toBe(false)
+    t.clock.t += 1
+    expect(t.src.typedByPerson(t.agent.id)).toBe(true)
+  })
+
+  it('another session\'s message is not their start', async () => {
+    const t = given(cx, { fakes: queue(async () => ({ outcome: 'timeout' })) })
+    await sends(t, 'card', NO_ANSWER)
+    expect(t.src.ingest(t.ev('turn-start', { ...cx, relayed: true }))).toBe('relayed')
+    t.hook('turn-aborted')
+    t.clock.t += 5_000
+    expect(t.out()).toBe(true)
+  })
+
+  // Orca returns once the prompt is submitted, and its turn's hook can be heard before.
+  it('a start heard while the send was open is one, though its answer was lost', async () => {
+    let submitted!: (sent: boolean) => void
+    const t = given(inOrca, { fakes: { orcaSend: () => new Promise<boolean>((resolve) => { submitted = resolve }) } })
+    const sent = t.src.send(t.agent, 'next', 'card')
+    expect(t.hook('turn-start')).toBe('dial')
+    t.hook('turn-aborted')
+    submitted(false)
+    expect(await sent).toEqual(NO_ANSWER)
+    t.clock.t += 4_999
+    expect(t.out()).toBe(true)
+    t.clock.t += 1
+    expect(t.out()).toBe(false)
+  })
+
+  it('of two that were lost, the later has its 10 minutes, whichever was answered last', () => {
+    const { src, clock, agent, out } = given({})
+    const first = src.wordsOut(agent.id, 'card')
+    clock.t += 300_000
+    src.wordsOut(agent.id, 'card')(false)
+    first(false)
+    clock.t += 599_999
     expect(out()).toBe(true)
     clock.t += 1
     expect(out()).toBe(false)
   })
 
-  // A tab's write that nothing answered, whose stream ended under it, or whose script failed in Harness Device may have been
-  // typed (tabsType.ts): not known either. Any other reason is said before the write, or of words with no Enter after them,
-  // which start no turn by themselves.
-  it.each(TABS_REASONS.map((reason) => [reason, ['no-answer', 'no-stream', 'no-session'].includes(reason)] as const))(
-    'kept when its terminal says they may have been typed, and for no other reason: %s, %s', async (reason, kept) => {
-      const { src, clock, agent, out } = given(inOrca, typed({ notSent: reason }))
-      expect(await src.send(agent, 'next', 'card')).toEqual({ ok: false, reason: 'proj did not answer.' })
-      clock.t += 4_999
-      expect(out()).toBe(kept)
-      clock.t += 1
-      expect(out()).toBe(false)
-    })
-
-  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
-    ['its mod', {}, { mod: true, fakes: { toMod: () => Promise.reject(new Error('gone')) } }],
-    ['its terminal', inOrca, { fakes: { orcaSend: () => Promise.reject(new Error('gone')) } }],
-    ['Codex\'s queue', cx, { fakes: queue(() => Promise.reject(new Error('gone'))) }],
-  ])('kept when %s threw: off 5 s after the turn that followed', async (_route, session, over) => {
-    const { src, clock, agent, hook, out } = given(session, over)
-    await expect(src.send(agent, 'next', 'card')).rejects.toThrow('gone')
-    hook('turn-start')
+  // A ChatGPT thread's wake keeps no record, its words queued or not known to be: the scan lists the thread at rest as the app
+  // loads it, before their turn.
+  it('a wake\'s words are on their way until their turn, once queued too', () => {
+    const { src, clock, agent, hook, out } = given(cx)
+    src.wordsOut(agent.id, 'card')(false)
+    clock.t += 60_000
+    expect(out()).toBe(true)
+    expect(hook('turn-start')).toBe('person')
     hook('turn-aborted')
     clock.t += 4_999
     expect(out()).toBe(true)
