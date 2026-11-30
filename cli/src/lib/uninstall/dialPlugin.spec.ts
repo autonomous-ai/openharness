@@ -226,7 +226,7 @@ const CLAUDE_OUT = 'removed the Harness Device plugin from Claude Code'
 const CLAUDE_MARKETPLACE_OUT = "removed Harness's plugin marketplace from Claude Code"
 const CLAUDE_MARKETPLACE_KEPT = "kept Harness's plugin marketplace in Claude Code: another plugin comes from it, but its folder goes with Harness"
 const CODEX_OUT = 'removed the Harness Device plugin from Codex'
-const CODEX_TRUST_OUT = "removed Codex's trust records of it from ~/.codex/config.toml"
+const CODEX_TRUST_OUT = "removed Codex's trust records of the Harness Device plugin from ~/.codex/config.toml"
 const CODEX_MARKETPLACE_OUT = "removed Harness's plugin marketplace from Codex"
 const ORCA_STAYS_OFF = 'Claude Code in Orca accounts stays off after a later install: `harness device claude enable` turns it back on'
 const CLAUDE_COMMAND = `claude plugin uninstall ${PLUGIN}`
@@ -269,7 +269,7 @@ describe('Claude Code', () => {
   })
 
   // `harness device claude disable` uninstalls the plugin and keeps the marketplace.
-  it.each([false, true])('absent, the settings naming Harness\'s folder: the marketplace goes, and a second run starts nothing (keepData %s)', async (keepData) => {
+  it.each([false, true])('absent, the settings naming Harness\'s folder: the trust records and the marketplace go, and a second run starts nothing (keepData %s)', async (keepData) => {
     const r = rig()
     const [work, linked] = [r.at('work'), r.at('linked-folder')]
     mkdirSync(work)
@@ -609,7 +609,7 @@ describe('Codex', () => {
     const other = r.codex(r.at('other'), table(PLUGIN) + TRUST)
     r.setup({ codexPlugin: { [named]: VERSION, [r.at('gone')]: VERSION }, homes: { claude: [], codex: [join(other, 'skills')] } })
     expect(await r.run()).toEqual({
-      done: [`${CODEX_OUT} in ~/named`, "removed Codex's trust records of it from ~/named/config.toml"],
+      done: [`${CODEX_OUT} in ~/named`, "removed Codex's trust records of the Harness Device plugin from ~/named/config.toml"],
       notes: ['kept the Harness Device plugin in Codex in ~/other: you added it yourself'],
       problems: [],
     })
@@ -719,18 +719,46 @@ describe('Codex', () => {
     expect(r.calls.filter((call) => call.startsWith('codex ~/kept'))).toEqual([])
   })
 
-  // `harness device codex disable` removes the plugin and keeps the marketplace.
-  it.each([false, true])('absent, config.toml naming Harness\'s folder: the marketplace goes, and a second run starts nothing (keepData %s)', async (keepData) => {
+  // `harness device codex disable` removes the plugin and keeps the marketplace and Codex's trust records.
+  it.each([false, true])('absent, config.toml naming Harness\'s folder: the trust records and the marketplace go, and a second run starts nothing (keepData %s)', async (keepData) => {
     const r = rig()
     const other = r.codex(r.at('other'), `model = "gpt-5"\n${r.harnessToml()}`)
-    r.codex(r.codexHome, r.harnessToml() + TRUST)
+    r.codex(r.codexHome, OTHER_TRUST + r.harnessToml() + TRUST)
     r.setup({ homes: { claude: [], codex: [join(other, 'skills')] } })
-    expect(await r.run(keepData)).toEqual({ ...NOTHING, done: [CODEX_MARKETPLACE_OUT, `${CODEX_MARKETPLACE_OUT} in ~/other`] })
+    expect(await r.run(keepData)).toEqual({ ...NOTHING, done: [CODEX_TRUST_OUT, CODEX_MARKETPLACE_OUT, `${CODEX_MARKETPLACE_OUT} in ~/other`] })
     expect(r.changes()).toEqual([`codex ~/.codex: ${MARKETPLACE_REMOVE}`, `codex ~/other: ${MARKETPLACE_REMOVE}`])
-    expect([r.config(r.codexHome), r.config(other)]).toEqual([TRUST, 'model = "gpt-5"\n'])
+    expect([r.config(r.codexHome), r.config(other)]).toEqual([OTHER_TRUST, 'model = "gpt-5"\n'])
     r.calls.length = r.looked.length = 0
     expect(await r.run(keepData)).toEqual(NOTHING)
     expect([r.calls, r.looked]).toEqual([[], []])
+  })
+
+  it('absent, the trust records not removed: a problem, and the marketplace goes all the same', async () => {
+    const r = rig()
+    r.codex(r.codexHome, TRUST + r.harnessToml())
+    vi.spyOn(trust, 'removePluginTrust').mockReturnValue({ ok: false, kind: 'changed' })
+    expect(await r.run()).toEqual({
+      ...NOTHING, done: [CODEX_MARKETPLACE_OUT],
+      problems: [`Codex's trust records of the Harness Device plugin are still in ~/.codex/config.toml (changed): remove its hooks.state tables that name ${PLUGIN}`],
+    })
+  })
+
+  it('absent, the marketplace not removed: a problem, and the trust records go all the same', async () => {
+    const r = rig()
+    r.codex(r.codexHome, TRUST + r.harnessToml())
+    r.answers.set(`codex ~/.codex: ${MARKETPLACE_REMOVE}`, { code: 1 })
+    expect(await r.run()).toEqual({
+      ...NOTHING, done: [CODEX_TRUST_OUT],
+      problems: ['Harness could not take its plugin marketplace out of Codex (exit 1): run `codex plugin marketplace remove openharness`'],
+    })
+    expect(r.config(r.codexHome)).toBe(r.harnessToml())
+  })
+
+  it.each([['the person\'s own', OWN_GIT], ['not there', '']])('absent, the marketplace %s: untouched', async (_, marketplace) => {
+    const r = rig()
+    r.codex(r.codexHome, TRUST + marketplace)
+    expect(await r.run()).toEqual(NOTHING)
+    expect([r.config(r.codexHome), r.looked]).toEqual([TRUST + marketplace, []])
   })
 
   it('absent with no codex: nothing to say', async () => {
