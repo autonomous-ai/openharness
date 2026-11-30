@@ -936,7 +936,7 @@ describe('a command still running past its time', () => {
 
     const removal = await r.run(true)
 
-    expect(removal.problems).toEqual([typeof problem === 'string' ? problem : problem(path)])
+    expect(removal).toMatchObject({ problems: [typeof problem === 'string' ? problem : problem(path)], running: true })
     delete out[name]
     expect(removal.done.sort()).toEqual([...done, ...Object.entries(out).flatMap(([home, lines]) => [...lines, `removed the dial skill from ${home}/skills`])].sort())
     expect(r.calls.filter((call) => call.startsWith(`${engine} ${name}: `)).at(-1)).toBe(`${engine} ${name}: ${command}`)
@@ -957,7 +957,7 @@ describe('a command still running past its time', () => {
     const r = rig()
     r.claude(r.claudeHome)
     r.answers.set(`claude ~/.claude: ${MARKETPLACES}`, STILL_RUNNING)
-    expect(await r.run()).toEqual({ ...NOTHING, problems: [still(`claude ${MARKETPLACES}`, CLAUDE_NEXT, PLUGIN_THERE)] })
+    expect(await r.run()).toEqual({ ...NOTHING, running: true, problems: [still(`claude ${MARKETPLACES}`, CLAUDE_NEXT, PLUGIN_THERE)] })
     expect(r.calls).toEqual([`claude ~/.claude: ${MARKETPLACES}`])
   })
 
@@ -969,7 +969,7 @@ describe('a command still running past its time', () => {
     r.setup({ plugin: VERSION, pluginHomes: [orca] })
     r.answers.set(`claude ~/orca: ${DISABLE}`, STILL_RUNNING)
     expect(await r.run()).toEqual({
-      ...NOTHING, done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT, 'removed the dial skill from ~/.claude/skills'],
+      ...NOTHING, running: true, done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT, 'removed the dial skill from ~/.claude/skills'],
       problems: [still(`claude ${DISABLE}`, `\`CLAUDE_CONFIG_DIR='${orca}' claude plugin disable ${PLUGIN}\` from ~/orca`, 'the Harness Device plugin is still on', ' in ~/orca')],
     })
     expect(readSetup(r.dataDir).pluginHomes).toEqual([orca])
@@ -994,7 +994,7 @@ describe('a command still running past its time', () => {
     r.setup({ plugin: VERSION })
     r.answers.set(`claude ~/.claude: ${LIST}`, { code: 0, stdout: '[]' })
     r.state.on = (call) => { if (call.endsWith(LIST)) r.answers.set('claude ~/.claude: --version', STILL_RUNNING) }
-    expect(await r.run()).toEqual({ ...NOTHING, problems: [still('claude --version', `\`claude plugin disable ${PLUGIN}\` from your home folder`, PLUGIN_THERE)] })
+    expect(await r.run()).toEqual({ ...NOTHING, running: true, problems: [still('claude --version', `\`claude plugin disable ${PLUGIN}\` from your home folder`, PLUGIN_THERE)] })
   })
 })
 

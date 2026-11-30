@@ -872,6 +872,62 @@ describe('harness uninstall on Windows, what it left', () => {
     expect(t.err).toEqual([except, '  · could not remove ~\\.harness\\pty (EBUSY): the last step tries again once this command has exited. If it is still there afterwards, restart this computer'])
   })
 
+  // It runs from runtime, or a node.exe of Harness's that holds it does, and it can read the plugin's folder.
+  describe('a command of the dial plugin\'s step still running', () => {
+    const running = '`codex plugin remove` is still running: let it end'
+    const marketplace = 'C:\\Users\\u\\.harness\\claude-marketplace'
+    const mayStay = (what: string) => `  · Windows may keep files in ${what} while a command is still running: once it has ended, restart this computer before you install Harness again`
+    const uninstall = async (over: Partial<UninstallDeps>, ...options: string[]) => {
+      const t = fake({
+        ...win, removeDialPlugin: async () => ({ done: [], notes: [], problems: [running], running: true }),
+        listEntries: (dir) => (dir === 'C:\\Users\\u\\.harness' ? ['bin', 'claude-marketplace', 'cli', 'runtime'].map((name) => ({ name, dir: true })) : []), ...over,
+      })
+      expect(await uninstallCommand(['--yes', ...options], t.deps)).toBe(1)
+      return t
+    }
+
+    it('says what may stay after the command, and no folder as sure to go', async () => {
+      const t = await uninstall({})
+      expect(t.out).toContain(rest)
+      expect(t.out.some((line) => line.startsWith('✓ ~\\.harness goes'))).toBe(false)
+      expect(t.err).toEqual([except, `  · ${running}`, mayStay('~\\.harness\\runtime')])
+    })
+
+    it('names the plugin\'s folder too once some of it is still there', async () => {
+      for (const path of [marketplace, `${marketplace}\\plugins\\harness-device\\hooks\\asked`]) {
+        const t = await uninstall({ removeInline: () => [{ path, code: 'EBUSY' }] })
+        expect(t.out).toContain(rest)
+        expect(t.err).toEqual([except, `  · ${running}`, expect.stringContaining('(EBUSY): the last step tries again'), mayStay('~\\.harness\\claude-marketplace and ~\\.harness\\runtime')])
+      }
+    })
+
+    it('--keep-data: the program\'s alone', async () => {
+      const t = await uninstall({}, '--keep-data')
+      expect(t.out).toContain('· the rest of the program in ~\\.harness goes once this command has exited (anything left is listed in C:\\T\\h.log)')
+      expect(t.err).toEqual([except, `  · ${running}`, mayStay('~\\.harness\\runtime')])
+    })
+
+    it('says it too where what is left could not be checked', async () => {
+      const t = await uninstall({ removeInline: () => { throw new Error('EIO') } })
+      expect(t.err).toEqual([except, `  · ${running}`, expect.stringContaining('Harness could not check what it left in ~\\.harness (EIO)'), mayStay('~\\.harness\\runtime')])
+    })
+
+    it('says nothing of it where the last step did not start, or takes no such folder', async () => {
+      const refused = await uninstall({ scheduleFinalRemoval: () => ({ ok: false, reason: 'Windows did not start it.', manual: 'Delete it.', detail: 'WMI' }) })
+      expect(refused.err).toEqual(['✗ Harness is only partly uninstalled:', `  · ${running}`, '  · Windows did not start it. (WMI) Delete it.'])
+      const other = await uninstall({ listEntries: win.listEntries })
+      expect(other.out).toContain('✓ ~\\.harness goes once this command has exited (anything left is listed in C:\\T\\h.log)')
+      expect(other.err).toEqual([except, `  · ${running}`])
+    })
+
+    it('macOS and Linux delete a running program\'s files: nothing of it', async () => {
+      const t = fake({ removeDialPlugin: async () => ({ done: [], notes: [], problems: [running], running: true }) })
+      expect(await uninstallCommand(['--yes'], t.deps)).toBe(1)
+      expect(t.out).toContain('✓ removed ~/.harness')
+      expect(t.err).toEqual([except, `  · ${running}`])
+    })
+  })
+
   describe('a folder the last step refuses, as it became a link: none of the rest goes', () => {
     const root = 'C:\\Users\\u\\.harness'
     const partly = '✗ Harness is only partly uninstalled:'
