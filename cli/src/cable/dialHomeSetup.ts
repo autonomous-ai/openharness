@@ -433,6 +433,10 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
           return true
         }
         if (state !== 'ok' || isRefused(skills)) return true
+        // A scan recorded this temporary home before they were skipped: it is left as it is, and stays recorded for a
+        // disable. A chosen home's skills can be a link into a temporary folder, which keeps it the person's.
+        if (engine === 'codex' && temporaryPlace(dirname(skills)) !== undefined
+          && !chosen.some((home) => skillsFolderOf(home, false, deps.uid) === skills)) return true
         const result = refreshSkill(skills)
         tally(counts, engine, result)
         if (result === 'gone') leftRemoved(engine, skills)
