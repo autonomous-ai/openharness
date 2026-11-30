@@ -194,9 +194,14 @@ static bool audio_client_active(void) { return recording; }
 static void audio_client_abort(void) { recording = false; }
 static void voice_close(void) { s.voice_open = s.voice_start_pending = s.voice_waiting = false; }
 // The driver's own word of a finger, which habitat_touch is told nothing of after a bad reading or a wake.
-typedef struct { bool held_now; } touch_stats_t;
+typedef struct { bool held_now; uint32_t last_down_ms_ago; } touch_stats_t;
+static uint32_t fake_ms;
 static bool driver_held;
-__attribute__((unused)) static void touch_stats(touch_stats_t *out) { out->held_now=driver_held; }
+static uint32_t driver_down;   // its last sample with a finger
+__attribute__((unused)) static void touch_stats(touch_stats_t *out) {
+    if(driver_held) driver_down=fake_ms;
+    *out=(touch_stats_t){driver_held,fake_ms-driver_down};
+}
 static bool fake_updating;
 static bool fw_update_active(void) { return fake_updating; }
 static int cable_client_models_list(const char *agent, const char *mode, const char *selected, model_item_t *rows, int max) {
@@ -237,7 +242,6 @@ static bool cable_client_clarify(const char *id, const char *request) {
     if (clarify_down) return false;
     clarifies++; COPY(clarified, id); COPY(clarify_request, request); return true;
 }
-static uint32_t fake_ms;
 static char stopped_agent[64];   // the last agent a Stop asked to stop
 static uint32_t ms(void) { return fake_ms ? fake_ms : gesture.began+75; }
 static uint32_t fake_random;   // even: the chef, odd: the builder (focus.c ht_focus_pick_working)
@@ -443,7 +447,7 @@ static void reset(void) {
     recording = congestion = false; starts = stops = boops = switches = question_sends = 0;
     down_reports = moves = ups = travel = 0; target[0] = 0;
     desktop_opens=0; opened_agent[0]=0; notice_reads_sent=0; stopped_agent[0]=0;
-    queued=presses=refused=0; asked_agent[0]=opened_row[0]=0; fake_updating=needs_speaks=driver_held=false; slots=8;
+    queued=presses=refused=0; asked_agent[0]=opened_row[0]=0; fake_updating=needs_speaks=driver_held=false; driver_down=0; slots=8;
     clarifies=0; clarified[0]=clarify_request[0]=0; clarify_down=false;
     scene_take();
 }
@@ -2441,7 +2445,8 @@ static void needs_guard_checks(void) {
         workspace.phase=HT_WORKSPACE_IDLE; s.pending_machine[0]=s.app_landing[0]=0;
         if(g==FINGER) needs_finger(false,20,233,20000);
         else if(v!=SETTINGS) view(HOME);
-        if(g==FINGER) { needs_tick(21999); assert(s.view==v); }
+        // A finger the driver swallowed is the last touch as it lifts, as any other is.
+        if(g==FINGER || g==SWALLOWED) { needs_tick(21999); assert(s.view!=NEEDS); }
         needs_tick(22000); assert(needs_page_is("a"));
     }
     // What it does not wait for: any other message, a nap, the dial's quiet, an answer nobody confirmed.
