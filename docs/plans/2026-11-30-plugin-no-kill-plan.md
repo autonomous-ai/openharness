@@ -25,11 +25,9 @@ files, its turn taken from the record. `engineLines.ts` holds the words. Every c
 
 ## Gates
 
-- **G1, before the final review:** the stdin shape waits for a measurement the orchestrator brings: whether `claude plugin
-  ...` and `claude mcp list` drop a login's renewal when their stdin ends early, as `claude -p` does (measured, 2.1.332:
-  it exits about 2 s after). `lib/engineStdin.ts` is the one place it is in; Task 16 changes that file alone. Nothing else
-  waits for it. Measured too: `claude` renews in up to 2 tries of 30 s, longer than the 15 s and 60 s waits. No code
-  counts on a wait being longer: past it a command is left, never ended.
+- None left. Stdin was one: measured since (Claude Code 2.1.332, once a case), how a `claude plugin` or `claude mcp list`
+  command's stdin is given changes nothing. It is `'ignore'`. No code counts on a wait being long enough for a renewal:
+  past it a command is left, never ended.
 
 ## Global Constraints
 
@@ -87,7 +85,6 @@ Each has its test in the task named.
 | `cli/src/lib/fileLock.ts` | one lock file told stale by its process; moved out of `agentClient/program.ts` |
 | `cli/src/lib/engineLines.ts` | a command's fixed words, durations, the five lines |
 | `cli/src/lib/engineRuns.ts` | the record: turns, what runs, what is left, its output files |
-| `cli/src/lib/engineStdin.ts` | what every command's stdin is |
 | `cli/src/lib/engineCommand.ts` | run: one command, its answer; the minute look |
 | `cli/src/testing/engineRunRecord.ts`, `fakeEngineProgram.ts` | a record entry of this test's; a fake engine that notes its signals and its end |
 
@@ -222,8 +219,8 @@ entry. A second write that fails leaves the entry with no pid: it counts while i
 
 ### Task 4: run
 
-**Files:** Create `cli/src/lib/engineCommand.ts`, `cli/src/lib/engineCommand.spec.ts`, `cli/src/lib/engineStdin.ts`,
-`cli/src/lib/engineStdin.spec.ts`, `cli/src/testing/fakeEngineProgram.ts`.
+**Files:** Create `cli/src/lib/engineCommand.ts`, `cli/src/lib/engineCommand.spec.ts`,
+`cli/src/testing/fakeEngineProgram.ts`.
 **Depends on:** 2, 3. **Effort:** xhigh. **Brief carries:** the Hard limits, whole.
 
 **Produces:**
@@ -246,8 +243,6 @@ export function notOver(engine: EngineName, answer: EngineAnswer): { reason: str
 export function heldAs(hold: EngineHold): Pick<EngineAnswer, 'code' | 'stdout' | 'stderr' | 'busy' | 'running' | 'unrecorded'>
 /** One look at the record now; while a command is left, one each minute (unref'd), in this process. */
 export function watchLeftCommands(dataDir: string, log: (line: string) => void): Promise<void>
-// engineStdin.ts: every command's stdin, here alone (gate G1): run starts each command through it
-export function startWithStdin(start: StartEngine, options: Omit<Parameters<StartEngine>[0], 'stdin'>): ReturnType<StartEngine>
 // testing/fakeEngineProgram.ts (the fake of 4685's runToEnd.spec.ts, its modes `wait`, `flood`, answer; only a mode `stdin` reads stdin)
 export function fakeEngineProgram(dir: string): { bin: string; go(): void; pid(): Promise<number>; signals(): string | null; ended(): Promise<string>; cleanup(): Promise<void> }
 ```
@@ -256,11 +251,11 @@ case on win32), so no caller can name another home than the command's. Output: f
 inside `start(id)`; the caller's fds are closed once it has its answer. The child is unref'd; the timer holds the process.
 At its time: answer `{ timedOut, running }`, one log line `[engine] codex plugin add left running after 60 s · pid 123`, a
 look, the minute look; its end is still heard while this process lives (`runs.ended`). Nothing in the file sends a signal.
-`startWithStdin` is `start({ ...options, stdin: 'ignore' })` for now.
+Stdin is `'ignore'`.
 
 - [ ] **Step 1: red.** `start` is a stand-in in the spec (a plain `spawn` in a session of its own); fake programs only:
   - `one that ends in time answers code, stdout and stderr; its entry and files are gone`;
-  - `engineStdin.spec.ts`: `its stdin is at its end from the start`;
+  - `its stdin is at its end from the start`;
   - `output past maxBytes is no code, its end is its own`; `env and cwd reach it`;
   - `past its time: timedOut and running, home busy at once to the next call, it gets no signal, ends by itself, its entry and files then go`;
   - `the process that left it exits while it runs` (a real Node process, `process.exitCode` only);
@@ -271,8 +266,8 @@ look, the minute look; its end is still heard while this process lives (`runs.en
   - `a left command past 16 MiB is emptied at the leaving, and at the minute look (fake timers), not once none is left`;
   - `the log line word for word; no log given, nothing is written to stdout or stderr`;
   - `notOver` for each of the three and for `{ code: null, timedOut: true }` alone (null).
-- [ ] **Step 2:** fails: no such module. **Step 3:** implement. **Step 4:** `npx vitest run src/lib/engineCommand.spec.ts
-  src/lib/engineStdin.spec.ts` passes, and leaves no process and no `harness-engine-*` folder. Commit.
+- [ ] **Step 2:** fails: no such module. **Step 3:** implement. **Step 4:** `npx vitest run src/lib/engineCommand.spec.ts`
+  passes, and leaves no process and no `harness-engine-*` folder. Commit.
 
 ### Task 5: run on startEngine, proven on real processes (B2)
 
@@ -495,21 +490,6 @@ through `engineRunner` (300 ms) on the daemon's data folder, so no 60 s wait is 
 - [ ] **Step 2:** `E2E_BUNDLE=1 npx vitest run --config vitest.e2e.config.ts e2e/engineLeft.e2e.ts` fails there.
 - [ ] **Step 3:** passes on the head. Commit (a test of what the other tasks built: one commit).
 
-### Task 16: the stdin shape (gate G1)
-
-**Files:** Modify `cli/src/lib/engineStdin.ts`, `cli/src/lib/engineStdin.spec.ts`.
-**Depends on:** 5, G1. **Effort:** high. **Brief carries:** the Hard limits, whole, and the measurement's answer.
-
-- [ ] **If an early end of stdin loses nothing:** the file's comment says what was measured (one commit, no behavior
-  changes). Stop here.
-- [ ] **Else, step 1: red.** A fake that notes when its stdin ends: `its stdin does not end while it runs`, also **after its
-  starter was SIGKILLed**, and as win32. A pipe the starter holds ends with the starter, so it is not that shape: the end
-  has to be held by the command's own side (open question 2).
-- [ ] **Step 2:** fails. **Step 3:** that shape in `startWithStdin` alone. **Step 4:** `npx vitest run
-  src/lib/engineStdin.spec.ts src/lib/engineCommand.real.spec.ts` passes. Commit.
-
----
-
 ### Task 17: the agent ledger's lock is the shared one
 
 **Files:** Modify `cli/src/agentClient/ledger.ts`, `cli/src/agentClient/ledger.spec.ts`.
@@ -523,7 +503,7 @@ change for agentClient, stop and report (orchestrator's word).
 ## Verification
 
 Fake engines only, everywhere. No real engine is run: the record, the session, the files and the lines are Harness's own,
-and what a real engine alone would show (whether a renewal survives) is the source's reading and gate G1's measurement.
+and what a real engine alone would show (whether a renewal survives) is the source's reading and the other pull request's measurement.
 "Needs the orchestrator's word" if that is wanted: none planned.
 
 1. **Required local checks**, once, on the final head, from a clean tree: `python3 scripts/local-checks.py --run`, output pasted
@@ -553,8 +533,7 @@ and what a real engine alone would show (whether a renewal survives) is the sour
 
 1. **The uninstall's exit for a command it did not touch:** named on screen before the data folder goes; a line, not a
    problem, on macOS and Linux; exit 1 on Windows, by the line of what may stay.
-2. **If G1 says stdin must stay open:** decided then. A FIFO the command's own side holds (the hidden Node on Windows), never a
-   pipe the starter holds. Not built until the measurement asks for it.
+2. **Stdin:** measured, no difference; nothing is held open (Task 16, dropped).
 3. **A one-off command logs nothing:** `harness device ...` and `harness uninstall` say their line. The devices and connectors
    log `left running`, and the devices log its end when they find it. The record is the state to look at.
 4. **Task 1 changes a helper `agentClient` uses:** a commit of its own with its red test, named in the pull request.

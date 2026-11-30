@@ -20,7 +20,8 @@ below. The VS Code and Orca commands: no engine login.
 
 ## What is known
 
-From Codex 0.172.0's public source (tag `rust-v0.172.0`, 3d86e43) and this repository. Nothing here was measured.
+From Codex 0.172.0's public source (tag `rust-v0.172.0`, 3d86e43), this repository, and the other pull request's
+measurements (containers, dummy logins, once a case unless said; nobody has seen a real login lost this way).
 
 | Claim | Shown how |
 |---|---|
@@ -30,7 +31,9 @@ From Codex 0.172.0's public source (tag `rust-v0.172.0`, 3d86e43) and this repos
 | `codex --version` loads no login | read |
 | Codex drops the cloud config's load by itself at 20 s, whatever Harness does | read; not ours to change |
 | Whether a kill of a plugin command has lost a login | not shown |
-| Whether any `claude` command loads or renews the login | not shown; closed source, so each is treated as one that may |
+| Claude Code 2.1.332 renews in `plugin list|install|enable|disable|uninstall`, `plugin marketplace list|add`, `mcp list` and `auth status`; not in `--version` | measured |
+| `claude mcp list` waits for the renewal and saves it, 25 s | measured |
+| A `claude plugin` command gives up a slow renewal by itself at about 8.5 s and exits 0, however its stdin is given | measured; Claude Code's own, not ours to change |
 
 Where Harness ends or cuts off such a command today: at its time (SIGKILL in `devices/claudePlugin.ts`, SIGTERM in
 `lib/connectors/elsewhere.ts`); when it writes too much (both); by Ctrl-C or a closed terminal (the process group); when
@@ -92,8 +95,8 @@ Windows, the `harness` command, the uninstall).
   or the computer restarts, and the person is told that way out (section 3). A second command is not started beside it,
   however long it has run, because nothing is known to keep the two apart. Read: Codex takes a file lock for the save
   and saves only over the tokens it renewed from, but holds no lock across processes from the request to the save, so a
-  second command can renew with a token the first has already spent. Not known: what the server does then. Not known at
-  all for Claude Code.
+  second command can renew with a token the first has already spent. Not known: what the server does then. Claude Code has
+  files that lock a renewal; what a second command does beside them is not known.
 - **Bound.** With 4 or more commands left for an engine, no command of that engine starts: `busy`. Those running at that
   moment can still be left too (at most one a home), so it is where starting stops, not an exact count.
 - **Not recordable** (the data folder cannot be read or written, the disk is full): nothing is started, and the answer is
@@ -141,6 +144,8 @@ command ends while it lives.
 ### Limits, not fixed here
 
 - Codex's own 20 s drop of a renewal on a marketplace command. Never put in words to the person.
+- Claude Code's own giving up of a renewal slower than about 8.5 s in its plugin commands. Harness adds no end to it and
+  cannot prevent it, but for running fewer of them. Never put in words to the person.
 - A power-off, the end of the person's session, and a kill from outside Harness.
 - A command typed in a Harness pane (`harness device ...`) whose pane the person stops: the core ends what runs in a
   pane it stops, and on Windows the pane's job does. The core is not changed for it. The same for a Windows SSH session.
