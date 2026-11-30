@@ -364,8 +364,11 @@ export function removeInline(plan: RemovalPlan, o: { platform?: NodeJS.Platform;
   }
 }
 
-/** How long the script waits for the CLI to exit (one try a second), and how often it tries a path that is busy. */
-export const WAIT_TRIES = 120
+/**
+ * How long the script waits for the CLI to exit (one try a second), and how often it tries a path that is busy. The wait
+ * is as long as the uninstall marker counts (../startIfDown.ts): the CLI is still removing files meanwhile (removeInline).
+ */
+export const WAIT_TRIES = 600
 export const REMOVE_PASSES = 10
 
 /** A path inside double quotes in a batch file: cmd expands % even there. checkPathText has kept quotes out. */
