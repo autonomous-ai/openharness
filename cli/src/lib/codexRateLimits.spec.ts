@@ -510,6 +510,16 @@ describe('how many readers there are', () => {
     expect(second.starts).toHaveLength(1)
   })
 
+  // Linux's performance.now() stands still meanwhile; the clock of the day does not.
+  it('an answer is as old as it is, the computer asleep since', async () => {
+    const first = fakeStart(answering()), second = fakeStart(answering())
+    await read(first)
+    await first.end()
+    vi.setSystemTime(Date.now() + HOUR)
+    await read(second)
+    expect(second.starts).toHaveLength(1)
+  })
+
   it('a home may start one more while one lingers, never a third', async () => {
     const [first, second, third, fourth] = [fakeStart(answering()), fakeStart(answering()), fakeStart(answering()), fakeStart(answering())]
     await read(first)
