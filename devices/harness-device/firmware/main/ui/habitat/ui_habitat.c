@@ -3483,10 +3483,18 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         }
         int dx = x - s.start_x, dy = y - s.start_y;
         s.pressed = -1;
+        bool button_press = now - s.touch_started < 1800 && s.pressed_rect.w &&
+            x >= s.pressed_rect.x && x < s.pressed_rect.x + s.pressed_rect.w &&
+            y >= s.pressed_rect.y && y < s.pressed_rect.y + s.pressed_rect.h;
         if (scrolled || s.touch_cancelled) {
             // Motion owns this entire contact, even if it returns to its start.
         } else if (dead) {
             // P2: it began before what is shown came by itself, or in the first 0.7 s of that.
+        } else if (pressed_action.kind == A_NEED_SEND && !gesture.guarded && (result == HT_TOUCH_TAP || button_press) &&
+                   !(gesture.axis == 2 && abs(dx) > 60) && !(gesture.axis == 1 && s.start_y >= 400 && dy < -55)) {
+            // Pressed and released, as a footer's control below. But a swipe that begins on it turns the page, or sets it
+            // aside, wherever it ends.
+            dispatch(pressed_action);
         } else if (tab_contact) {
             int index = pressed_action.value;
             if (tab_tap && result == HT_TOUCH_TAP && pressed_action.kind == A_TAB && index >= 0 &&
@@ -3557,11 +3565,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
              * rule belongs here and not on the surface above it, where 12 px is also what claims a
              * scroll.
              */
-            bool on_target = s.pressed_rect.w &&
-                x >= s.pressed_rect.x && x < s.pressed_rect.x + s.pressed_rect.w &&
-                y >= s.pressed_rect.y && y < s.pressed_rect.y + s.pressed_rect.h;
-            if (result == HT_TOUCH_TAP || (on_target && now - s.touch_started < 1800))
-                dispatch(pressed_action);
+            if (result == HT_TOUCH_TAP || button_press) dispatch(pressed_action);
             change();
         } else if (surface && pressed_action.kind == A_PET &&
                    !gesture.guarded && s.touch_far2 < 24 * 24 && now - s.touch_started < 650) {
