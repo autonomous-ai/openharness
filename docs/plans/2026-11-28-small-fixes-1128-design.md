@@ -130,6 +130,8 @@ ENOTEMPTY when not recursive) is not retried. A reset whose socket record cannot
 
 ## 7. A new pane logs "SessionStart held · IdentityReadUnavailable" until its first prompt
 
+Item 7 taken out 2026-11-30: turns could be missed when the transcript appears between the bind and the attach.
+
 **Cause.** Claude Code reports its transcript path at SessionStart before writing the file; it writes it at the first
 prompt (also after `/clear`). The registry (`cli/src/lib/registry.ts` ~2306-2320) allows a missing file only for a path
 the core derives itself (commandcode, grok, agy, copilot); a reported path must exist (#1137). So the bind is held and
