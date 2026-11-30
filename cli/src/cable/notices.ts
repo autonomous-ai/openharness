@@ -67,7 +67,7 @@ export const NOTICE_KEY_MAX_CHARS = 160
 export const NOTICE_MAX_AGE_MS = 24 * 3_600_000
 /** How long after Clarify its agent's next ring is excused from the limits: one that comes later is its own. */
 export const NOTICE_EXCUSE_MS = 600_000
-/** The agents excused at once, the one excused longest ago dropped first. */
+/** The excuses kept at once, the oldest dropped first. */
 const NOTICE_EXCUSED_MAX = 20
 
 /** A pending card as `dial-notices.json` keeps it; `at` is the wall-clock ms it was shown. */
@@ -219,8 +219,8 @@ export class Notices {
   /** The cards an answer is on its way for, there or gone: one send of a card at a time, from whichever dial. */
   private readonly claims = new Set<string>()
   private readonly limits: NoticeLimits
-  /** The agents whose next notice is excused, and when each was, the one excused longest ago first. */
-  private readonly excusedAt = new Map<string, number>()
+  /** The agents whose next notice is excused, one for each Clarify, and when each was, oldest first. */
+  private readonly excuses = new Set<{ agentId: string; at: number }>()
   /** The one timer, due at the oldest card's 24 hours by the wall clock; none with no card. */
   private timer?: { due: number; cancel: () => void }
   /** What went since the start, and since the person's local day began, by reason: in memory, for tests and the log. */
@@ -261,6 +261,7 @@ export class Notices {
     const present = this.deps.present(caller.agentId)
     const rang = this.deps.needs() ? !present : reaches && !present
     const excused = this.takeExcuse(caller.agentId)
+    if (excused) this.limits.excuse(caller.agentId)
     if (!this.limits.take(caller.agentId, ask.text, rang && !excused)) return answer('limited')
     // Drawn again while its first characters name a pending card: its agent closes it by them.
     let uuid = this.deps.uuid()
@@ -374,13 +375,14 @@ export class Notices {
     return this.dropOne(id, 'clarified')
   }
 
-  /** Clarify asked that agent to ring again, and no card holds the ask any more (Diego, 2026-11-30): its next notice is
-   *  refused by no limit and takes no part of the hour, within NOTICE_EXCUSE_MS. */
-  excuse(agentId: string): void {
-    this.limits.excuse(agentId)
-    this.excusedAt.delete(agentId)
-    this.excusedAt.set(agentId, this.deps.now())
-    if (this.excusedAt.size > NOTICE_EXCUSED_MAX) this.excusedAt.delete(this.excusedAt.keys().next().value!)
+  /** Clarify asks that agent to ring again (Diego, 2026-11-30): its next notice is refused by no limit and takes no part of
+   *  the hour, within NOTICE_EXCUSE_MS. What is returned takes that back, for a Clarify that did not reach: this one alone,
+   *  and not once its agent rang. */
+  excuse(agentId: string): () => void {
+    const excuse = { agentId, at: this.deps.now() }
+    this.excuses.add(excuse)
+    if (this.excuses.size > NOTICE_EXCUSED_MAX) this.excuses.delete(this.excuses.keys().next().value!)
+    return () => { this.excuses.delete(excuse) }
   }
 
   /** Its agent left: its cards go. Nothing for an agent with none. */
@@ -560,11 +562,11 @@ export class Notices {
     if (this.renews(card)) card.newAt = this.deps.now()
   }
 
-  /** Whether that agent's notice is excused: once, as it is its next. */
+  /** Whether that agent's notice is excused: once, as it is its next, however many excuses it has. */
   private takeExcuse(agentId: string): boolean {
-    const at = this.excusedAt.get(agentId)
-    this.excusedAt.delete(agentId)
-    return at !== undefined && this.deps.now() - at < NOTICE_EXCUSE_MS
+    const mine = [...this.excuses].filter((excuse) => excuse.agentId === agentId)
+    for (const excuse of mine) this.excuses.delete(excuse)
+    return mine.some(({ at }) => this.deps.now() - at < NOTICE_EXCUSE_MS)
   }
 
   /** Whether that card, whose ring is not counted yet, may ring now: one of the hour's twenty, which an excused one takes
