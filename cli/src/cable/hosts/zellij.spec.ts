@@ -177,6 +177,25 @@ describe('the Zellij adapter', () => {
     expect(calls).toEqual([ran(listPanes.args), ran(writeChars.args), ran(sendKeys.args)])
   })
 
+  // A card's words are for the session that rang: each thing sent of them is asked of right before it goes.
+  it('a card\'s words go, and are submitted, only while its session is at its prompt; a plain voice\'s are asked nothing', async () => {
+    const steps = async (left: number, session?: string) => {
+      const { calls, adapter } = recorder()
+      const atPrompt = vi.fn(() => left-- > 0)
+      const typed = await adapter.type!(pane('s1:1'), 'yes', 'claude', atPrompt, ...(session === undefined ? [] : [session]))
+      return { typed, words: calls.filter(({ args }) => args.includes('yes')).length, enter: calls.filter(({ args }) => args.includes('send-keys')).length,
+        asked: atPrompt.mock.calls.length }
+    }
+    expect(await steps(9, 'S1')).toEqual({ typed: true, words: 1, enter: 1, asked: 2 })
+    expect(await steps(1, 'S1')).toEqual({ typed: false, words: 1, enter: 0, asked: 2 })
+    expect(await steps(0, 'S1')).toEqual({ typed: false, words: 0, enter: 0, asked: 1 })
+    expect(await steps(0)).toEqual({ typed: true, words: 1, enter: 1, asked: 0 })
+    const { calls, adapter } = recorder()
+    expect(await adapter.type!(pane('s1:1'), 'yes', 'claude', undefined, 'S1')).toBe(false)
+    expect(calls.filter(({ args }) => args.includes('yes'))).toEqual([])
+    expect(adapter.pins).toBe(true)
+  })
+
   it('a pane that is gone, or a plugin\'s, is not typed into', async () => {
     const gone = recorder({}, withoutTerminal(1))
     expect(await gone.adapter.type(pane('s1:1'), 'hello', 'claude')).toBe(false)

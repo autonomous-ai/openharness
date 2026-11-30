@@ -2740,6 +2740,7 @@ describe('nudge', () => {
       { engine: 'claude', sessionId: 'a'.repeat(129), ask: true }, { engine: 'claude', sessionId: '', ask: true },
       { engine: 'claude', sessionId: 's-1' }, { engine: 'claude', sessionId: 's-1', ask: 'true' },
       { engine: 'claude', sessionId: 's-1', ask: 1 }, { engine: 'claude', sessionId: 's-1', ask: null },
+      ...['true', 1, null, [], [{ prompt: 'x' }]].map((crons) => ({ engine: 'claude', sessionId: 's-1', ask: true, crons })),
     ]
     for (const fields of bad) expect(handler.handle(nudge(fields), gone), JSON.stringify(fields)).toBe(REFUSED)
     expect(decide).not.toHaveBeenCalled()
@@ -2758,12 +2759,23 @@ describe('nudge', () => {
     ])
   })
 
+  it("nudge hands on a Claude Code stop's crons, and an older message's stop without any", () => {
+    const asks: NudgeAsk[] = []
+    const handler = nudgeHandler((ask) => { asks.push(ask); return false })
+    const stop = { engine: 'claude', sessionId: 's-1', ask: false } as const
+    for (const fields of [{ ...stop, crons: true }, { ...stop, crons: false }, stop]) {
+      expect(handler.handle(nudge(fields), gone)).toStrictEqual({ nudge: false })
+    }
+    // Absent stays absent: it is unknown, never "no scheduled prompt".
+    expect(asks).toStrictEqual([{ ...stop, crons: true }, { ...stop, crons: false }, stop])
+  })
+
   it('the nudge handler is its two limits and handle; the longest nudge fits', () => {
     const handler = nudgeHandler(() => false)
     expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
     expect(handler).toMatchObject({ maxBytes: NUDGE_MAX_BYTES, perSecond: NUDGE_PER_SECOND })
     expect([NUDGE_MAX_BYTES, NUDGE_PER_SECOND]).toEqual([256, 1])
-    const longest = nudge({ engine: 'claude', sessionId: 'a'.repeat(128), ask: false })
+    const longest = nudge({ engine: 'claude', sessionId: 'a'.repeat(128), ask: false, crons: false })
     expect(handler.handle(longest, gone)).toStrictEqual({ nudge: false })
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NUDGE_MAX_BYTES)
   })

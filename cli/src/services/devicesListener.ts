@@ -567,22 +567,24 @@ export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult
 
 /** One a second on a connection: each Stop hook opens its own and sends once. */
 export const NUDGE_PER_SECOND = 1
-/** The longest nudge, with a 128-character session id, is under 200 bytes. */
+/** The longest nudge, with a 128-character session id, is 203 bytes. */
 export const NUDGE_MAX_BYTES = 256
 
-export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean }
+/** `crons`: whether Claude Code's Stop said the session has a scheduled prompt. Absent is unknown: Codex, an older plugin. */
+export interface NudgeAsk { engine: 'claude' | 'codex'; sessionId: string; ask: boolean; crons?: boolean }
 
-/** A Stop hook's report, from `harness device claude stop` or `codex stop`: handed on as three typed fields, answered
+/** A Stop hook's report, from `harness device claude stop` or `codex stop`: handed on as its typed fields, answered
  *  `{ nudge }`, whether the agent gets a second look. It keeps nothing and logs nothing: the id names a person's session. */
 export function nudgeHandler(nudge: (ask: NudgeAsk) => boolean): ListenerHandler {
   return {
     maxBytes: NUDGE_MAX_BYTES,
     perSecond: NUDGE_PER_SECOND,
-    handle: ({ engine, sessionId, ask }) => {
+    handle: ({ engine, sessionId, ask, crons }) => {
       if (!NOTICE_ENGINES.has(engine)) return REFUSED
       if (typeof sessionId !== 'string' || !NOTICE_SESSION.test(sessionId)) return REFUSED
       if (typeof ask !== 'boolean') return REFUSED
-      return { nudge: nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask }) }
+      if (crons !== undefined && typeof crons !== 'boolean') return REFUSED
+      return { nudge: nudge({ engine: engine as NudgeAsk['engine'], sessionId, ask, ...(crons !== undefined && { crons }) }) }
     },
   }
 }

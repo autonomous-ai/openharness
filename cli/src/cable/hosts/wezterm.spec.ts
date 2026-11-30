@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Place } from './adapter.js'
 import { MAX_TEXT, type OrcaDeps } from './orca.js'
 import { RECORDED_WEZTERM } from '../../testing/recordedWezterm.js'
@@ -55,6 +55,25 @@ describe('the WezTerm adapter', () => {
     const { calls, adapter } = recorder()
     expect(await adapter.type!(pane('7'), 'hello there', 'claude')).toBe(true)
     expect(calls).toEqual([send('7', 'hello there'), send('7', '\r')])
+  })
+
+  // A card's words are for the session that rang: each thing sent of them is asked of right before it goes.
+  it('a card\'s words go, and are submitted, only while its session is at its prompt; a plain voice\'s are asked nothing', async () => {
+    const steps = async (left: number, session?: string) => {
+      const { calls, adapter } = recorder()
+      const atPrompt = vi.fn(() => left-- > 0)
+      const typed = await adapter.type!(pane('7'), 'yes', 'claude', atPrompt, ...(session === undefined ? [] : [session]))
+      return { typed, words: calls.filter(({ args }) => args.includes('yes')).length, enter: calls.filter(({ args }) => args.includes('\r')).length,
+        asked: atPrompt.mock.calls.length }
+    }
+    expect(await steps(9, 'S1')).toEqual({ typed: true, words: 1, enter: 1, asked: 2 })
+    expect(await steps(1, 'S1')).toEqual({ typed: false, words: 1, enter: 0, asked: 2 })
+    expect(await steps(0, 'S1')).toEqual({ typed: false, words: 0, enter: 0, asked: 1 })
+    expect(await steps(0)).toEqual({ typed: true, words: 1, enter: 1, asked: 0 })
+    const { calls, adapter } = recorder()
+    expect(await adapter.type!(pane('7'), 'yes', 'claude', undefined, 'S1')).toBe(false)
+    expect(calls.filter(({ args }) => args.includes('yes'))).toEqual([])
+    expect(adapter.pins).toBe(true)
   })
 
   // A multiplexer, a terminal or an editor started in a WezTerm pane keeps its variables: that pane shows whichever of

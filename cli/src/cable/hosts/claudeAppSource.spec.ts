@@ -247,6 +247,15 @@ describe("the Claude app's source (docs/plans/2026-11-19-dial-claude-app-session
       expect('markSeen' in s.source).toBe(false)
     })
 
+    // Its words go to the one poll of the row's own session (appWake.ts).
+    it('a card\'s words have a route exactly where voice has one', async () => {
+      const s = await started()
+      const [agent] = s.source.list()
+      expect(s.source.takesCard(agent!)).toBe(true)
+      s.canLink.mockReturnValue(false)
+      expect(s.source.takesCard(agent!)).toBe(false)
+    })
+
     it('its words go to the wake with the row\'s values as they arrive, and the wake\'s answer is its answer', async () => {
       const s = await started()
       const [agent] = s.source.list()
@@ -254,10 +263,17 @@ describe("the Claude app's source (docs/plans/2026-11-19-dial-claude-app-session
       await after(s, () => s.fire(ORG, fileOf(session())))
       expect(await s.source.send(agent!, 'run the tests')).toEqual({ ok: true })
       expect(s.wake.send.mock.calls).toEqual([
-        [{ app: 'claude', localId: LOCAL, sessionId: SESSION, agentId: ID, name: 'Ship it' }, 'run the tests'],
+        [{ app: 'claude', localId: LOCAL, sessionId: SESSION, agentId: ID, name: 'Ship it' }, 'run the tests', undefined],
       ])
       s.wake.send.mockResolvedValueOnce({ ok: false, reason: 'x' })
       expect(await s.source.send(agent!, 'and lint')).toEqual({ ok: false, reason: 'x' })
+    })
+
+    it('what its words are goes to the wake with them', async () => {
+      const s = await started()
+      const [agent] = s.source.list()
+      expect(await s.source.send(agent!, 'run the tests', 'card')).toEqual({ ok: true })
+      expect(s.wake.send).toHaveBeenCalledWith(expect.objectContaining({ app: 'claude', agentId: ID }), 'run the tests', 'card')
     })
 
     it('words for a row no longer listed: did not answer, nothing opened', async () => {

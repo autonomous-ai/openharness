@@ -23,8 +23,8 @@ import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type
 import type { SessionRecord } from './record.js'
 import { parentChain, type ProcessName, scanLearnsApps } from './scannedApp.js'
 import { isTabApp, type TabTty } from './tabs.js'
-import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendResult,
-  type TabsReason } from './types.js'
+import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendKind,
+  type SendResult, type TabsReason } from './types.js'
 
 export { detectHost, hostDisplayName } from './hostDetect.js'
 
@@ -42,6 +42,9 @@ const ANSWER_GRACE_MS = 1_500
 /** How long a stop of a session whose Stop hook reports waits for its report: the plugin's hook times out at 5 s, and
  *  a report not here a second later is not coming (Part 5, decision 18). */
 export const REPORT_WAIT_MS = 6_000
+/** A stop's report may still come for this long, though past REPORT_WAIT_MS as no stop's own: the plugin's hook takes
+ *  seconds on Windows, and a report heard until then may be it. */
+const REPORT_LATE_MS = 30_000
 /** A turn a yes keeps going is told done once it was quiet this long, or this long after the yes at most (Part 5,
  *  decision 12). */
 export const CONTINUE_QUIET_MS = 10_000
@@ -78,13 +81,21 @@ export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 /** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
 
-/** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, or the
- *  dial's own words. */
-export type PromptSource = 'person' | 'relayed' | 'dial'
+/** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, the dial's
+ *  own words, or its Clarify, which is not the person there and answers nothing (Diego, 2026-11-30). */
+export type PromptSource = 'person' | 'relayed' | 'dial' | 'clarify'
 /** The mod holds the dial's words until a long turn is over: a turn that starts later than this is not theirs. */
 const DIAL_PROMPT_TTL_MS = 600_000
 /** The dial's words a session holds before a turn starts for them: one that never starts a turn holds no more. */
 const MAX_DIAL_PROMPTS = 8
+/** The dial's words are on their way to a session until it rested this long after them (wordsOut). */
+export const WORDS_SETTLE_MS = 5_000
+/** The agents whose words on their way are kept: past it, the one sent to longest ago is forgotten. */
+const WORDS_KEPT = 64
+/** Why a tab's words were not sent, where they may have been typed (tabsType.ts): a write that was not answered, whose
+ *  stream ended under it, or whose script failed in Harness Device, its event sent. The same reasons are said of what
+ *  stopped before the write: not told apart here, and nothing closes a card on a guess. */
+const MAYBE_TYPED: readonly TabsReason[] = ['no-answer', 'no-stream', 'no-session']
 
 /**
  * The dial's line for a prompt that waits: what it asks, and the app to answer it in. What the round dial cannot draw is a
@@ -287,8 +298,16 @@ interface SecondLook {
   reported?: true
   /** A turn-stop heard at `at`, waiting for its report. */
   stopWait?: { at: number }
-  /** When a no came before its turn-stop: that stop's report, if the stop comes within REPORT_WAIT_MS. */
-  earlyReport?: number
+  /** When a no came before its turn-stop: that stop's report, if the stop comes within REPORT_WAIT_MS, and what it said of
+   *  `crons`, unless it may be the stop before's (owedReport). */
+  earlyReport?: { at: number; crons?: boolean }
+  /** A stop heard at `at` whose report has not come. `unsure`: one that comes may be another stop's, as the turn went on
+   *  before this one's came, or the stop before it waited for one too. */
+  owed?: { at: number; unsure: boolean }
+  /** Whether a prompt is scheduled in the session, as its last stop's own report said; none when it did not say, or a word
+   *  of its turn or its session's start came since: what is made in a turn that was interrupted is never read as none
+   *  (Diego, 2026-11-30). */
+  crons?: boolean
   continuing?: Continuing
 }
 
@@ -393,10 +412,44 @@ interface Entry {
   subagents: number
   /** It sent a Stop in this run: its Finished comes from that, so its owner reading idle with none is a turn stopped. */
   sentStop?: boolean
-  /** When the dial's words reached it, oldest first, each until a turn starts for it. */
-  dialPrompts: { at: number }[]
+  /** The dial's words that reached it, oldest first, each until a turn starts for it. */
+  dialPrompts: DialPrompt[]
+  /** Its last start was heard while it worked: a message queued, whose own turn comes after a stop, with no start of its own.
+   *  Or a stop was heard since in a turn with none, as another plugin's Stop hook that blocks and a Codex Stop's
+   *  continuation begin. What reads as rest from then may be one more (Diego, 2026-11-30: what is not known keeps the card). */
+  queued?: boolean
   /** A session-start was heard and no turn-start since: where cursor-agent's idle is read (idleKnown). Never the scan's. */
   startedAtPrompt?: true
+  /** When its latest start was heard, a session's or a turn's, in the order of all of the source's (replaced). None heard
+   *  yet is before every one. */
+  begun: number
+}
+
+/** When the dial's words reached a session, and what they are. */
+interface DialPrompt {
+  readonly at: number
+  readonly what: SendKind
+}
+
+/** One send of the dial's words (wordsOut). */
+interface Sending {
+  readonly what: SendKind
+  readonly at: number
+  /** A start that may be its turn's was heard. */
+  started?: true
+}
+
+/** The dial's words on their way to one agent (wordsOut). */
+interface WordsOut {
+  /** The sends not answered yet. */
+  readonly open: Set<Sending>
+  /** When the latest answered one was answered, the refused left out; none before the first. */
+  answeredAt?: number
+  /** When the latest of those that is a card's was sent. */
+  cardAt?: number
+  /** When the latest of those with no record in line (Entry.dialPrompts) was sent, until a start that may be theirs is
+   *  heard. */
+  unstartedAt?: number
 }
 
 /** A pane's name as its app shows it, and whether the person set it. */
@@ -429,6 +482,10 @@ export class ObservedSource implements HostSource {
    *  rest came, so it shows nothing the person left meanwhile (PM, 2026-11-24: last action wins). A tap asks the dial's
    *  own count (focus), as a later tap on another source's agent is none of these. */
   private acted = 0
+  /** The dial's words on their way, by agent id, listed or not; the agent sent to longest ago first. */
+  private readonly onTheirWay = new Map<string, WordsOut>()
+  /** The starts heard, every session's and every turn's. */
+  private begins = 0
 
   constructor(private readonly deps: ObservedDeps) {}
 
@@ -475,6 +532,14 @@ export class ObservedSource implements HostSource {
       // Its prompts are answered in its own app: the dial only shows them.
       answer: false,
     }
+  }
+
+  takesCard(agent: HostAgent): boolean {
+    const e = this.entries.get(agent.id)
+    const actions = this.deps.actions
+    if (!e || !actions || !this.live(e)) return false
+    if (e.agent.engine === 'codex') return this.queueHome(e, actions) !== undefined
+    return this.modReady(e, actions) || this.cardTyper(e) !== undefined
   }
 
   /**
@@ -530,6 +595,28 @@ export class ObservedSource implements HostSource {
     return e.panes.find(({ adapter, pane }) => can(adapter, pane))
   }
 
+  /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and the
+   *  session is Claude Code's with a hook heard. No terminal says which conversation it holds: the hooks do, and for one the
+   *  scan found nothing tells that it has any. */
+  private cardTyper(e: Entry): Located | undefined {
+    const typer = this.first(e, words)
+    if (!typer || e.agent.engine !== 'claude' || e.caller === undefined) return undefined
+    const { pins } = typer.adapter
+    return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
+  }
+
+  /** Whether another session started or took a prompt in its process, or in [pane], since it last did: its own conversation
+   *  is over there (`/clear`, `/resume`), though its session-end was lost or is still to come. An ended one counts until it is
+   *  dropped. Any other hook of its own is no word of where it is: one of the turn before can come late. */
+  private replaced(e: Entry, pane?: Pane): boolean {
+    for (const other of this.entries.values()) {
+      if (other === e || other.begun <= e.begun) continue
+      if (other.caller === (e.caller ?? e.pid)) return true
+      if (pane && other.panes.some(({ pane: { adapter, id } }) => adapter === pane.adapter && id === pane.id)) return true
+    }
+    return false
+  }
+
   /**
    * The Codex home a live session's words are queued under, when Codex's queue takes them: a Codex session whose rollout
    * is in a home Harness trusts, its session id the thread id. The home comes only from Harness's lists, and the hook's
@@ -552,6 +639,112 @@ export class ObservedSource implements HostSource {
     return e.agent.app === 'codex' && e.agent.engine === 'codex'
   }
 
+  /** The dial's words for the agent (deliver), on their way to it from here (wordsOut). */
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
+    const answered = this.wordsOut(agent.id, what)
+    // Only an answer that says so is a refusal: after a throw, as after a timeout, they may have reached it.
+    let refused = false
+    let recorded = false
+    try {
+      let lost = false
+      const result = await this.deliver(agent, text, what, () => { lost = true })
+      refused = !result.ok && !lost
+      recorded = result.ok
+      return result
+    } finally {
+      answered(refused, recorded)
+    }
+  }
+
+  /**
+   * The dial's words go to that agent, on this source's list or not: they are on their way from now until every send to
+   * it is answered and it rested WORDS_SETTLE_MS after the latest. In that time a turn's start may be theirs or the
+   * person's, as theirs are known only by being next in line (promptSource): what closes a card asks first (Diego,
+   * 2026-11-30). In memory only. The result takes the send's answer, once: [refused] when they definitely did not reach
+   * it, which takes back this send's mark alone; [recorded] when a record in line tells their start. With none, as when
+   * the answer was lost or a wake sent them, that rest is one after a start heard since, or DIAL_PROMPT_TTL_MS passed
+   * from the send.
+   */
+  wordsOut(agentId: string, what: SendKind): (refused: boolean, recorded?: boolean) => void {
+    this.dropRested(agentId)
+    const out: WordsOut = this.onTheirWay.get(agentId) ?? { open: new Set() }
+    const mark: Sending = { what, at: this.deps.now() }
+    out.open.add(mark)
+    // Set again, so the first stays the one sent to longest ago.
+    this.onTheirWay.delete(agentId)
+    this.onTheirWay.set(agentId, out)
+    if (this.onTheirWay.size > WORDS_KEPT) this.onTheirWay.delete(this.onTheirWay.keys().next().value!)
+    return (refused, recorded) => {
+      out.open.delete(mark)
+      if (!refused) {
+        out.answeredAt = this.deps.now()
+        if (what !== 'plain') out.cardAt = Math.max(out.cardAt ?? 0, mark.at)
+        if (!recorded && !mark.started) out.unstartedAt = Math.max(out.unstartedAt ?? 0, mark.at)
+      } else if (!out.open.size && out.answeredAt === undefined && this.onTheirWay.get(agentId) === out) {
+        this.onTheirWay.delete(agentId)
+      }
+    }
+  }
+
+  /** Whether words of a card, Voice's or Clarify's, are on their way to that agent, or next in line there: a turn can start
+   *  for them long after it rested (`/compact`, a cold wake, a long Stop hook). Once answered, for DIAL_PROMPT_TTL_MS from
+   *  the send at most: an agent that keeps working never rests, and the person's next words answer its other card again. */
+  cardWordsOut(agentId: string): boolean {
+    this.dropRested(agentId)
+    const lately = (at: number): boolean => this.deps.now() - at < DIAL_PROMPT_TTL_MS
+    const next = this.entries.get(agentId)?.dialPrompts.find(({ at }) => lately(at))
+    if (next && next.what !== 'plain') return true
+    const out = this.onTheirWay.get(agentId)
+    if (!out) return false
+    return (out.cardAt !== undefined && lately(out.cardAt)) || [...out.open].some(({ what }) => what !== 'plain')
+  }
+
+  /**
+   * Whether the agent's next start, should it read `person`, may be taken for one the person typed, which ends all its cards
+   * (Diego, 2026-11-30). Asked before ingest takes that start, which changes all that is read here. What is not known is
+   * no, and the cards stay:
+   * - an agent that is not listed, has ended, is no Claude Code or Codex, or that no hook told of yet (P4);
+   * - one in a turn, its stop held too, or at a prompt, or whose last start was heard in one (Entry.queued): a message is
+   *   heard as it is queued, and may be heard again at its delivery, behind a ring the person has not seen (P7);
+   * - one whose last stop was heard in no turn (Entry.queued too): more of its turns may have no start to hear;
+   * - one the dial's words are on their way to, whichever they are: their own start may read `person` (wordsOut);
+   * - a Claude Code whose last stop did not say it has no scheduled prompt: the round of a cron or a `/loop` reads as typed
+   *   (P10). Nothing Codex submits itself was seen to run its prompt hook (#4690).
+   *
+   * A program that types into its terminal (`orca terminal send`, `tmux send-keys`, another agent driving a pane) looks as
+   * the person does: the same prompt hook, the same line of the transcript. It is taken for the person, and ends the cards
+   * of the agent it drives unseen (P9). The line that would leave the agents in Orca out, beside the state's:
+   * `if (e.agent.app === 'orca') return false`.
+   */
+  typedByPerson(agentId: string): boolean {
+    this.dropRested(agentId)
+    const e = this.entries.get(agentId)
+    // A hook's caller, which the scan's word and an hc terminal's pairing have none of.
+    if (!e || !this.live(e) || e.caller === undefined || this.onTheirWay.has(agentId)) return false
+    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.queued) return false
+    return e.agent.engine === 'codex' || (e.agent.engine === 'claude' && e.secondLook.crons === false)
+  }
+
+  /** Forgets the agent's words once it rested after them. With no timer: asked before each read of them, and before its
+   *  state changes or it leaves the list, or words that were over would be on their way again. One not listed says
+   *  nothing of its rest. */
+  private dropRested(agentId: string): void {
+    const out = this.onTheirWay.get(agentId)
+    const e = this.entries.get(agentId)
+    if (!out || out.open.size || !e || e.agent.state === 'working' || e.agent.state === 'needs-you') return
+    const now = this.deps.now()
+    if (out.unstartedAt !== undefined && now - out.unstartedAt < DIAL_PROMPT_TTL_MS) return
+    if (now - Math.max(e.since, out.answeredAt ?? 0) >= WORDS_SETTLE_MS) this.onTheirWay.delete(agentId)
+  }
+
+  /** A start that may be the turn of the words on their way to it. */
+  private wordsStarted(agentId: string): void {
+    const out = this.onTheirWay.get(agentId)
+    if (!out) return
+    out.unstartedAt = undefined
+    for (const mark of out.open) mark.started = true
+  }
+
   /**
    * The dial's words for the agent, and nothing is held here. A Codex session's in a Codex home Harness trusts go to Codex's
    * own queue first, in every state: a queued message types nothing and answers no approval, and runs once the turn is over
@@ -563,8 +756,12 @@ export class ObservedSource implements HostSource {
    * `Codex could not take it. Try again.`; "did not answer" names nothing a person can do
    * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
+   *
+   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue alone, which
+   * names the thread, and to Claude Code by its mod, or typed where cardTyper says.
+   * [lost] is told of a refusal whose words may have reached it.
    */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void): Promise<SendResult> {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     const refuse = (what: 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer', reason: string): SendResult => {
@@ -578,11 +775,13 @@ export class ObservedSource implements HostSource {
     if (!e || !actions || !this.live(e)) return noAnswer()
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
     const busy = (): SendResult => refuse('busy', `${name} is busy. Say it when it is done.`)
-    const typer = this.first(e, words)
+    const notQueued = (): SendResult =>
+      refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
+    const typer = what === 'plain' ? this.first(e, words) : this.cardTyper(e)
     const home = this.queueHome(e, actions)
     if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
-      const record = this.dialPrompt(e)
+      const record = this.dialPrompt(e, what)
       const queued = await actions.codexQueue.send(e.agent.sessionId!, text, this.inCodexApp(e), home)
       if (queued.outcome === 'queued') {
         actions.count('codex')
@@ -593,19 +792,25 @@ export class ObservedSource implements HostSource {
       if (queued.outcome === 'busy') return refuse('pending', `${name} has not taken your last words yet.`)
       // A timeout: they may be queued, and typed too they would run twice. Only a definite failure goes on.
       if (queued.outcome !== 'failed') {
+        lost()
         actions.count('codex-timeout')
         return { ok: false, reason: `${name} did not answer.` }
       }
       if (queued.reason === 'refused') actions.count('codex-failed (refused)')
       else {
         actions.count(`codex-failed (${queued.reason} · ${queued.ran})`)
-        if (!typer) return refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
+        if (!typer) return notQueued()
       }
     }
+    // Only its queue names the thread a card's words are for: Codex sends no word of `/new` until the new thread's first
+    // turn (its SessionStart), so a terminal may hold another conversation than the one that rang.
+    if (what !== 'plain' && e.agent.engine === 'codex') return notQueued()
     if (this.modReady(e, actions)) {
+      // A poll is held up to 25 s, and what it is given is submitted in the conversation its process is in by then.
+      if (what !== 'plain' && this.replaced(e)) return noAnswer()
       const delivery = await actions.toMod(e.agent.sessionId!, text)
       if (delivery === 'taken') {
-        this.dialPrompt(e)
+        this.dialPrompt(e, what)
         actions.count('mod')
         return { ok: true }
       }
@@ -622,6 +827,9 @@ export class ObservedSource implements HostSource {
       const still = this.first(e, words)
       return this.live(e) && still?.pane.adapter === typer.pane.adapter && still.pane.id === typer.pane.id
         && still.pane.proof?.pid === typer.pane.proof?.pid && still.pane.proof?.start === typer.pane.proof?.start
+        // A card's words are for the session that rang: its entry is that one's for good, so only another that began there
+        // since says it left.
+        && (what === 'plain' || !this.replaced(e, typer.pane))
     }
     if (!there()) return noAnswer()
     // A prompt open in the terminal takes what is typed as its answer: Enter there would allow what the dial only shows,
@@ -634,22 +842,29 @@ export class ObservedSource implements HostSource {
     // prompt that opened or a pane that moved meanwhile gets nothing more.
     const atPrompt = (): boolean => there() && e.agent.state !== 'needs-you' && e.agent.state !== 'working' && this.idleKnown(e)
     // Recorded first: `orca terminal send` returns once the prompt is submitted, and its turn's hook can be heard before.
-    const record = this.dialPrompt(e)
-    const typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt)
+    const record = this.dialPrompt(e, what)
+    const typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt, ...(what === 'plain' ? [] : [e.agent.sessionId]))
     // Only `true` was sent: a refusal is an object, and truthy.
     if (typed !== true) {
       this.forgetDialPrompt(e, record)
-      if (typed === 'busy') return busy()
+      // Orca's and cmux's answer too for a card's session that is no longer there, which will not be done there.
+      if (typed === 'busy') return what !== 'plain' && !there() ? noAnswer() : busy()
       if (typed === 'waiting') return waiting()
       // `false`, or an answer outside the type, says nothing: a refusal, or a reason not to send, is read only off an
       // object that holds one, and a reason only when it is a word of the list, so fixed words alone reach the log.
-      if (!typed || typeof typed !== 'object') return noAnswer()
+      const saysNothing = (): SendResult => {
+        // Nor whether it was before the write: an adapter says `false` after a write that failed, too.
+        lost()
+        return noAnswer()
+      }
+      if (!typed || typeof typed !== 'object') return saysNothing()
       if ('notSent' in typed) {
-        if (!isTabsReason(typed.notSent)) return noAnswer()
+        if (!isTabsReason(typed.notSent)) return saysNothing()
+        if (MAYBE_TYPED.includes(typed.notSent)) lost()
         actions.count({ notSent: typer.adapter, reason: typed.notSent })
         return { ok: false, reason: `${name} did not answer.` }
       }
-      if (typeof typed.refused !== 'string') return noAnswer()
+      if (typeof typed.refused !== 'string') return saysNothing()
       actions.count({ refused: typer.adapter })
       return { ok: false, reason: typed.refused }
     }
@@ -658,15 +873,15 @@ export class ObservedSource implements HostSource {
   }
 
   /** The dial's words reached the session: its next turn is theirs, not a person's. */
-  private dialPrompt(e: Entry): { at: number } {
-    const record = { at: this.deps.now() }
+  private dialPrompt(e: Entry, what: SendKind): DialPrompt {
+    const record = { at: this.deps.now(), what }
     if (e.dialPrompts.push(record) > MAX_DIAL_PROMPTS) e.dialPrompts.shift()
     return record
   }
 
   /** Words that did not reach it: their own record only, if no turn took it meanwhile. An earlier one is the mod's, or
    *  the queue's, for words still to come. */
-  private forgetDialPrompt(e: Entry, record: { at: number }): void {
+  private forgetDialPrompt(e: Entry, record: DialPrompt): void {
     const i = e.dialPrompts.indexOf(record)
     if (i >= 0) e.dialPrompts.splice(i, 1)
   }
@@ -1500,14 +1715,19 @@ export class ObservedSource implements HostSource {
     let source: PromptSource | undefined
     switch (e.event) {
       case 'session-start':
+        entry.begun = ++this.begins
         // Where cursor-agent's idle is read until a turn starts (idleKnown); a turn already under way stays busy by its
         // state.
         entry.startedAtPrompt = true
+        // Another process may have taken it up, its last one killed: what that one's stop said is over.
+        this.forgetCrons(entry.secondLook)
         // A start must not undo a state a faster event already set.
         break
       case 'turn-start':
+        entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
         this.dropStop(entry)
+        entry.queued = a.state === 'working' || a.state === 'needs-you'
         this.setState(entry, 'working', now)
         a.unseenDone = false
         // The last turn's answer is not this one's: cleared, the same answer at this turn's end is a change the dial hears.
@@ -1515,6 +1735,7 @@ export class ObservedSource implements HostSource {
         // A SubagentStop that was lost keeps the count no longer, as the core's pane turns (core/turns/turnHooks.ts).
         entry.subagents = 0
         source = this.promptSource(entry, e, now)
+        if (source !== 'relayed') this.wordsStarted(a.id)
         break
       case 'needs-input':
         // In every state: the hook hears a prompt only (hook/notify.mjs, never the idle notice), and one can open in any.
@@ -1538,6 +1759,8 @@ export class ObservedSource implements HostSource {
         this.stopHeard(entry, now)
         break
       case 'subagent-start':
+        // One that starts after a stop says the turn goes on (finish).
+        this.forgetCrons(entry.secondLook)
         if (entry.subagents < SUBAGENTS_MAX) entry.subagents++
         // Fixed words: never the session.
         else this.deps.log(`[observed] subagent not counted · ${SUBAGENTS_MAX} running`)
@@ -1562,16 +1785,27 @@ export class ObservedSource implements HostSource {
    * guards the transcript's lag behind the Stop. A session's first stop cannot wait, as nothing says yet that its hook
    * reports: it rests on the grace. Both holds keep heldStop set, since checkWorking and every turn event already read a
    * held stop as the turn going on.
+   *
+   * [crons] is what the report says of a scheduled prompt (typedByPerson), kept as its own stop's alone: the last one heard,
+   * within REPORT_WAIT_MS and with no word of its turn between, or the next one heard, when it came early. A report that may
+   * be either's, or that comes once more, never says there is none: a message typed during Claude Code's Stop hooks starts
+   * the next turn before the report of the last one's stop, and on Windows that hook takes seconds. It may say there is one,
+   * or leave it not known, of whichever stop it is.
    */
-  stopReported(agentId: string, goesOn: boolean): boolean {
+  stopReported(agentId: string, goesOn: boolean, crons?: boolean): boolean {
     const entry = this.entries.get(agentId)
     if (!entry || !this.live(entry) || (entry.agent.engine !== 'claude' && entry.agent.engine !== 'codex')) return false
     const look = entry.secondLook
     const now = this.deps.now()
     look.reported = true
+    const owed = this.owedReport(look, now)
+    const own = owed !== undefined && !owed.unsure && now - owed.at < REPORT_WAIT_MS
+    // It came.
+    if (!owed?.unsure) look.owed = undefined
     // A stop in its grace or waiting for its report.
     const held = entry.heldStop !== undefined && !look.continuing
     if (goesOn) {
+      look.crons = undefined
       // A second yes moves neither the hold's start nor its last activity.
       if (look.continuing) return true
       if (!held && (entry.agent.state !== 'working' || entry.subagents)) return false
@@ -1584,8 +1818,16 @@ export class ObservedSource implements HostSource {
       this.dropStop(entry)
       if (left > 0) this.holdStop(entry, left, () => { this.finish(entry) })
       else this.finish(entry)
-    } else if (!held && !entry.subagents) look.earlyReport = now
+    } else if (!held && !entry.subagents) look.earlyReport = { at: now, crons: owed ? undefined : crons }
+    // Last: the release above drops what its stop said.
+    if (own) look.crons = crons
+    else if (crons !== false) look.crons = undefined
     return true
+  }
+
+  /** The stop whose report may still come (SecondLook.owed). */
+  private owedReport(look: SecondLook, now: number): SecondLook['owed'] {
+    return look.owed && now - look.owed.at < REPORT_LATE_MS ? look.owed : undefined
   }
 
   /**
@@ -1606,18 +1848,24 @@ export class ObservedSource implements HostSource {
    *  report came too (stopReported). */
   private stopHeard(entry: Entry, now: number): void {
     const look = entry.secondLook
+    // In a turn whose start was not heard.
+    if (entry.agent.state !== 'working') entry.queued = true
     // The stop a yes came before: the hold waited for it, and goes on.
     if (look.continuing?.phase === 'awaited') {
       look.continuing.phase = 'heard'
       return
     }
     // A no that came before this stop is its report. A hold `heard` ends here: this is the continuation's own stop.
-    const early = look.earlyReport
+    const early = look.earlyReport && now - look.earlyReport.at < REPORT_WAIT_MS ? look.earlyReport : undefined
+    const owed = this.owedReport(look, now)
     this.dropStop(entry)
+    // A lead whose subagents run goes on: what its wrap-up makes, the stop that ends the turn alone says.
+    if (early?.crons !== undefined) look.crons = early.crons
+    else look.owed = { at: now, unsure: owed !== undefined || entry.subagents > 0 }
     // A lead whose subagents run has not finished, though they stop within the grace: its wrap-up after the last one
     // is still to come, and its own Stop ends the turn, as a pane's does (engines/kit/stopHook.ts).
     if (entry.subagents) return
-    if (look.reported && (early === undefined || now - early >= REPORT_WAIT_MS)) {
+    if (look.reported && !early) {
       look.stopWait = { at: now }
       this.holdStop(entry, REPORT_WAIT_MS, () => { this.reportMissed(entry) })
     } else this.holdStop(entry, ANSWER_GRACE_MS, () => { this.finish(entry) })
@@ -1708,7 +1956,7 @@ export class ObservedSource implements HostSource {
   }
 
   /** Its turn goes on, or is over without a Finished: the Stop it held is not told, and a report that came before its
-   *  Stop goes with it. The session stays marked. */
+   *  Stop goes with it, as does what its last stop said of `crons`. The session stays marked. */
   private dropStop(entry: Entry): void {
     clearTimeout(entry.heldStop)
     entry.heldStop = undefined
@@ -1716,11 +1964,21 @@ export class ObservedSource implements HostSource {
     look.stopWait = undefined
     look.earlyReport = undefined
     look.continuing = undefined
+    this.forgetCrons(look)
+  }
+
+  /** A word of its turn, or its session's start, came: what a report said of `crons` is over, and one still to come may be of
+   *  a stop before it. */
+  private forgetCrons(look: SecondLook): void {
+    look.crons = undefined
+    if (look.earlyReport) look.earlyReport.crons = undefined
+    if (look.owed) look.owed.unsure = true
   }
 
   /** No longer listed: a Stop it held is told of nothing. */
   private remove(entry: Entry): void {
     this.dropStop(entry)
+    this.dropRested(entry.agent.id)
     this.entries.delete(entry.agent.id)
   }
 
@@ -1730,7 +1988,9 @@ export class ObservedSource implements HostSource {
     // Another session's message is not the dial's words: their turn is still to come.
     if (e.relayed === true) return 'relayed'
     entry.dialPrompts = entry.dialPrompts.filter((p) => now - p.at < DIAL_PROMPT_TTL_MS)
-    return entry.dialPrompts.shift() ? 'dial' : 'person'
+    const next = entry.dialPrompts.shift()
+    if (!next) return 'person'
+    return next.what === 'clarify' ? 'clarify' : 'dial'
   }
 
   /**
@@ -1774,6 +2034,7 @@ export class ObservedSource implements HostSource {
   }
 
   private setState(entry: Entry, state: HostAgentState, now: number): void {
+    this.dropRested(entry.agent.id)
     if (entry.agent.state !== state || state === 'working') entry.since = now
     entry.agent.state = state
     if (state !== 'needs-you') this.clearAsked(entry)
@@ -1813,6 +2074,7 @@ export class ObservedSource implements HostSource {
       pid: init.pid,
       hints: {},
       panes: [],
+      begun: 0,
       dialPrompts: [],
       subagents: 0,
       secondLook: {},

@@ -1,0 +1,711 @@
+import { describe, expect, it } from 'vitest'
+import type { SendOutcome } from './cableSession.js'
+import type { SendKind } from './hosts/types.js'
+import type { NoticeRules } from './noticeRules.js'
+import { NOTICE_EXCUSE_MS, Notices, type ReplyPin, type StoredNotice } from './notices.js'
+import { ReplySends } from './replySends.js'
+
+const NOW = 1_800_000_000_000
+const MIN = 60_000
+const ASK = 'Waiting · Merge it? · Suggest: merge'
+const ASK_2 = 'Waiting · Deploy it?'
+const CHANGED = { ok: false, message: 'Not sent. Its session changed.' }
+const SENDING = { ok: false, message: 'Still sending.' }
+const ELSEWHERE = { ok: false, message: 'Answered elsewhere.' }
+/** The rules as they ship, and with Clarify on. */
+const OFF: NoticeRules = { clarify: false, typed: false }
+const ON: NoticeRules = { clarify: true, typed: false }
+
+/** The desk as it really is, with the agents that ring it, and a route whose every answer the test gives: outside Harness
+ *  `a` is Claude Code's, `b` Codex's and `n` a caller with no session; `h` is Claude Code's in a Harness pane. */
+function rig(rules = OFF, restored: StoredNotice[] = []) {
+  const state = { clock: NOW, uuids: 0, listThrows: false, endThrows: false }
+  /** What was asked of the desk, the list and the route, in order. */
+  const steps: string[] = []
+  /** Each card that went, and why. */
+  const ends: string[][] = []
+  const sent: Array<[agentId: string, text: string, what: SendKind]> = []
+  /** The sends it has yet to answer, oldest first, unless [route] answers by itself. */
+  const owed: Array<(outcome: SendOutcome) => void> = []
+  let route: (() => SendOutcome | Promise<SendOutcome>) | undefined
+  const listed = new Map<string, { session?: string; live: boolean }>([
+    ['a', { session: 'claude:S1', live: true }], ['b', { session: 'codex:T1', live: true }],
+    ['h', { session: 'claude:H1', live: true }],
+  ])
+  const keys: Record<string, string[]> = { a: ['claude:S1'], b: ['codex:T1'], h: ['claude:H1'], n: [] }
+  const notices = new Notices({
+    connected: () => true,
+    needs: () => true,
+    resolve: ({ sessionId }) => ({ agentId: sessionId!, keys: keys[sessionId!], host: sessionId === 'h' ? 'harness' : 'ghostty' }),
+    held: () => false,
+    present: () => false,
+    ask: () => {},
+    close: () => {},
+    uuid: () => `${String(++state.uuids).padStart(8, '0')}-1111-4111-8111-111111111111`,
+    now: () => state.clock,
+    clock: () => state.clock,
+    changed: () => {},
+    count: () => {},
+    restored,
+    log: () => {},
+    redraw: () => {},
+    hold: () => {},
+    after: () => () => {},
+    closed: (agentId, { id }, end) => {
+      ends.push([agentId, id, end])
+      if (state.endThrows) throw new Error('the end')
+    },
+  })
+  const sends = new ReplySends({
+    notices: {
+      claim: (id) => {
+        steps.push('claim')
+        const release = notices.claim(id)
+        return release && (() => {
+          steps.push('release')
+          release()
+        })
+      },
+      replied: (id) => {
+        steps.push('replied')
+        return notices.replied(id)
+      },
+      card: (id) => notices.card(id),
+      pin: (id, agentId) => notices.pin(id, agentId),
+      excuse: (agentId) => {
+        steps.push('excuse')
+        const takeBack = notices.excuse(agentId)
+        return () => {
+          steps.push('take back')
+          takeBack()
+        }
+      },
+      clarified: (id) => {
+        steps.push('clarified')
+        return notices.clarified(id)
+      },
+    },
+    rules,
+    used: () => { steps.push('used') },
+    listed: (agentId) => {
+      steps.push('listed')
+      if (state.listThrows) throw new Error('the list')
+      return listed.get(agentId)
+    },
+    send: (agentId, text, what) => {
+      steps.push('send')
+      sent.push([agentId, text, what])
+      return route ? route() : new Promise((answer) => { owed.push(answer) })
+    },
+    clock: () => state.clock,
+  })
+  /** A notice of [agentId] now, and what the desk says of it. */
+  const again = (agentId = 'a', line = ASK) =>
+    notices.notify({ text: line, engine: agentId === 'b' ? 'codex' : 'claude', sessionId: agentId })
+  /** A card of [agentId], a minute after the last one: its id. */
+  const ring = (agentId = 'a', line = ASK): string => {
+    state.clock += MIN
+    return again(agentId, line).card!.id
+  }
+  return {
+    notices, sends, state, steps, ends, sent, listed, ring, again,
+    /** What a press on that card answers, as its recording begins. */
+    pin: (id: string, agentId = 'a'): ReplyPin => {
+      const pinned = notices.pin(id, agentId)
+      if (!pinned.ok) throw new Error(`no pin: ${pinned.why}`)
+      return pinned.pin
+    },
+    cards: (agentId = 'a') => notices.list({ agentId, keys: [] }).map(({ id }) => id),
+    /** The route answers the oldest send it still owes one. */
+    answer: (outcome: SendOutcome) => owed.shift()!(outcome),
+    /** From here the route answers by itself. */
+    routed: (run: NonNullable<typeof route>) => { route = run },
+  }
+}
+
+/** Whether [voice] has answered by now, with every answer the route gave already told. */
+const settled = async (voice: Promise<unknown>): Promise<boolean> => {
+  let done = false
+  voice.then(() => { done = true }, () => { done = true })
+  await new Promise((next) => setImmediate(next))
+  return done
+}
+
+// Diego, 2026-11-30 (docs/plans/2026-11-30-notice-reply-design.md, "The pin" and "Two cards, two dials, two presses"): a
+// Voice that answers a card goes to the session that rang it and to no other, once, and its card goes when the words
+// reached it and not on a guess.
+describe('a Voice that answers a card', () => {
+  it('is the words, then the pinned notice quoted, for its agent alone', async () => {
+    const { sends, ring, pin, sent, routed, state } = rig()
+    routed(() => ({ ok: true }))
+    const pinned = pin(ring())
+    state.clock += 5 * MIN
+    expect(await sends.voice(pinned, 'Yes, merge it')).toEqual({ ok: true })
+    expect(sent).toEqual([['a',
+      'Yes, merge it\n\nMy reply to your dial notice 00000001, asked 5 min ago:\n> "Waiting · Merge it? · Suggest: merge"',
+      'card']])
+  })
+
+  it('goes to Codex the same way', async () => {
+    const { sends, ring, pin, sent, routed } = rig()
+    routed(() => ({ ok: true }))
+    expect(await sends.voice(pin(ring('b', 'The tests pass'), 'b'), 'Good')).toEqual({ ok: true })
+    expect(sent).toEqual([['b', 'Good\n\nMy reply to your dial notice 00000001, asked just now:\n> "The tests pass"', 'card']])
+  })
+
+  // Anything between the list's answer and the route could put another session behind the agent.
+  it('claims its card, asks the list once and calls the route, all in the call\'s own tick', async () => {
+    const { sends, ring, pin, steps, answer } = rig()
+    const voice = sends.voice(pin(ring()), 'Yes')
+    expect(steps).toEqual(['claim', 'listed', 'send'])
+    answer({ ok: true })
+    await voice
+    // The card goes before its claim does, so no press comes between the two.
+    expect(steps).toEqual(['claim', 'listed', 'send', 'replied', 'release'])
+  })
+
+  it('that reached its agent takes that card alone, answered by voice', async () => {
+    const { sends, ring, pin, notices, ends, cards, answer } = rig()
+    const first = ring()
+    const second = ring('a', ASK_2)
+    const voice = sends.voice(pin(second), 'Yes')
+    expect(cards()).toEqual([first, second])
+    answer({ ok: true })
+    expect(await voice).toEqual({ ok: true })
+    expect(cards()).toEqual([first])
+    expect(ends).toEqual([['a', second, 'replied']])
+    expect(notices.closes().voice).toBe(1)
+  })
+
+  describe('goes to the session that rang, or to none', () => {
+    it.each<[string, { session?: string; live: boolean } | undefined]>([
+      ['another session of its engine', { session: 'claude:S2', live: true }],
+      ['one whose id only starts the same', { session: 'claude:S10', live: true }],
+      ['one that differs in case alone', { session: 'claude:s1', live: true }],
+      ['the same id of another engine', { session: 'codex:S1', live: true }],
+      ['an id with no engine', { session: 'S1', live: true }],
+      ['no session known', { live: true }],
+      ['that session, ended', { session: 'claude:S1', live: false }],
+      ['another session, ended', { session: 'claude:S2', live: false }],
+      ['no agent', undefined],
+    ])('%s is behind the agent id by then: nothing is sent, and the card stays', async (_, now) => {
+      const { sends, ring, pin, notices, listed, steps, sent, ends, cards } = rig()
+      const id = ring()
+      const pinned = pin(id)
+      if (now) listed.set('a', now)
+      else listed.delete('a')
+      expect(await sends.voice(pinned, 'Yes')).toEqual(CHANGED)
+      expect(sent).toEqual([])
+      expect(steps).toEqual(['claim', 'listed', 'release'])
+      expect(ends).toEqual([])
+      expect(cards()).toEqual([id])
+      expect(notices.pin(id, 'a')).toEqual({ ok: true, pin: pinned })
+    })
+
+    it('a press after it went back to its session goes', async () => {
+      const { sends, ring, pin, listed, sent, routed } = rig()
+      routed(() => ({ ok: true }))
+      const pinned = pin(ring())
+      listed.set('a', { session: 'claude:S2', live: true })
+      expect(await sends.voice(pinned, 'Yes')).toEqual(CHANGED)
+      listed.set('a', { session: 'claude:S1', live: true })
+      expect(await sends.voice(pinned, 'Yes')).toEqual({ ok: true })
+      expect(sent.map(([agentId]) => agentId)).toEqual(['a'])
+    })
+
+    // The list is asked for the agent the card rang from: one that is on it, for another session, is nobody's answer.
+    it('a session listed under another agent id is not its', async () => {
+      const { sends, ring, pin, listed, sent } = rig()
+      const pinned = pin(ring())
+      listed.set('a', { session: 'claude:S2', live: true })
+      listed.set('b', { session: 'claude:S1', live: true })
+      expect(await sends.voice(pinned, 'Yes')).toEqual(CHANGED)
+      expect(sent).toEqual([])
+    })
+
+    // What comes later cannot take the words back: they went to the session that rang.
+    it('another session once the words are on their way changes nothing, and nothing asks again', async () => {
+      const { sends, ring, pin, listed, steps, ends, answer } = rig()
+      const id = ring()
+      const voice = sends.voice(pin(id), 'Yes')
+      listed.set('a', { session: 'claude:S2', live: true })
+      answer({ ok: true })
+      expect(await voice).toEqual({ ok: true })
+      expect(steps.filter((step) => step === 'listed')).toHaveLength(1)
+      expect(ends).toEqual([['a', id, 'replied']])
+    })
+  })
+
+  describe('is one send a card', () => {
+    it('a second press while the first is on its way is told so, and sends nothing', async () => {
+      const { sends, ring, pin, steps, sent, cards, answer } = rig()
+      const id = ring()
+      const [one, other] = [pin(id), pin(id)]
+      const first = sends.voice(one, 'Yes')
+      steps.length = 0
+      expect(await sends.voice(other, 'No')).toEqual(SENDING)
+      // It had no claim, so it lets go of none: a third is told the same.
+      expect(await sends.voice(other, 'Wait')).toEqual(SENDING)
+      expect(steps).toEqual(['claim', 'claim'])
+      answer({ ok: true })
+      expect(await first).toEqual({ ok: true })
+      expect(sent.map(([, text]) => text.split('\n')[0])).toEqual(['Yes'])
+      expect(cards()).toEqual([])
+    })
+
+    // Two dials that recorded at once: the later one's words are the person's too, and go as pinned.
+    it('a press whose card the first one closed goes once the first has answered', async () => {
+      const { sends, ring, pin, sent, ends, answer } = rig()
+      const id = ring()
+      const [one, other] = [pin(id), pin(id)]
+      const first = sends.voice(one, 'Yes')
+      answer({ ok: true })
+      await first
+      const second = sends.voice(other, 'And tag it')
+      answer({ ok: true })
+      expect(await second).toEqual({ ok: true })
+      expect(sent.map(([, text]) => text.split('\n')[0])).toEqual(['Yes', 'And tag it'])
+      expect(ends).toEqual([['a', id, 'replied']])
+    })
+
+    it('two presses of a card gone are not on their way at once', async () => {
+      const { sends, ring, pin, notices, sent, answer } = rig()
+      const id = ring()
+      const [one, other] = [pin(id), pin(id)]
+      notices.done({ agentId: 'a', keys: [] }, id)
+      const first = sends.voice(one, 'Yes')
+      expect(await sends.voice(other, 'No')).toEqual(SENDING)
+      answer({ ok: true })
+      expect(await first).toEqual({ ok: true })
+      expect(sent).toHaveLength(1)
+    })
+
+    it('a press on that agent\'s other card, or on another agent\'s, goes meanwhile', async () => {
+      const { sends, ring, pin, sent, ends, answer } = rig()
+      const [first, second, third] = [ring(), ring('a', ASK_2), ring('b')]
+      const voices = [sends.voice(pin(first), 'One'), sends.voice(pin(second), 'Two'), sends.voice(pin(third, 'b'), 'Three')]
+      expect(sent.map(([agentId, text]) => [agentId, text.split('\n')[0]])).toEqual([['a', 'One'], ['a', 'Two'], ['b', 'Three']])
+      for (let n = 0; n < 3; n += 1) answer({ ok: true })
+      expect(await Promise.all(voices)).toEqual([{ ok: true }, { ok: true }, { ok: true }])
+      expect(ends).toEqual([['a', first, 'replied'], ['a', second, 'replied'], ['b', third, 'replied']])
+    })
+
+    it('a route that never answers holds its card, however long', async () => {
+      const { sends, ring, pin, notices, state, sent, cards } = rig()
+      const id = ring()
+      const pinned = pin(id)
+      const voice = sends.voice(pinned, 'Yes')
+      state.clock += 60 * MIN
+      expect(await settled(voice)).toBe(false)
+      expect(notices.pin(id, 'a')).toEqual({ ok: false, why: 'sending' })
+      expect(await sends.voice(pinned, 'Again')).toEqual(SENDING)
+      expect(sent).toHaveLength(1)
+      expect(cards()).toEqual([id])
+    })
+  })
+
+  describe('that did not reach its agent keeps its card', () => {
+    // The route's whole answer is the dial's. Codex's queue that timed out is one of them: the words may be queued, and
+    // nothing is closed on a guess (P16).
+    const REFUSALS: ReadonlyArray<[string, SendOutcome]> = [
+      ['busy', { ok: false, machine: '', reason: 'api is busy. Say it when it is done.', message: 'api is busy. Say it when it is done.' }],
+      ['a queue that timed out', { ok: false, machine: '', reason: 'api did not answer.', message: 'api did not answer.' }],
+      ['no sentence of its own', { ok: false, machine: 'Mac', reason: 'it runs outside Harness' }],
+    ]
+
+    it.each(REFUSALS)('%s', async (_, refusal) => {
+      const { sends, ring, pin, notices, steps, ends, cards, answer } = rig()
+      const id = ring()
+      const pinned = pin(id)
+      const voice = sends.voice(pinned, 'Yes')
+      answer(refusal)
+      expect(await voice).toStrictEqual(refusal)
+      expect(steps).toEqual(['claim', 'listed', 'send', 'release'])
+      expect(ends).toEqual([])
+      expect(cards()).toEqual([id])
+      expect(notices.pin(id, 'a')).toEqual({ ok: true, pin: pinned })
+    })
+
+    it.each(REFUSALS)('%s, answered at once', async (_, refusal) => {
+      const { sends, ring, pin, ends, cards, routed } = rig()
+      routed(() => refusal)
+      const id = ring()
+      expect(await sends.voice(pin(id), 'Yes')).toStrictEqual(refusal)
+      expect(ends).toEqual([])
+      expect(cards()).toEqual([id])
+    })
+
+    it('a press after a refusal goes', async () => {
+      const { sends, ring, pin, sent, cards, answer } = rig()
+      const pinned = pin(ring())
+      const first = sends.voice(pinned, 'Yes')
+      answer({ ok: false, message: 'api is busy. Say it when it is done.' })
+      await first
+      const second = sends.voice(pinned, 'Yes')
+      answer({ ok: true })
+      expect(await second).toEqual({ ok: true })
+      expect(sent).toHaveLength(2)
+      expect(cards()).toEqual([])
+    })
+
+    // The cable says what a throw means (cableSession.ts): the words may have gone.
+    it.each<[string, () => SendOutcome | Promise<SendOutcome>]>([
+      ['the route throws at once', () => { throw new Error('broken') }],
+      ['the route fails later', () => Promise.reject(new Error('broken'))],
+    ])('%s', async (_, broken) => {
+      const { sends, ring, pin, ends, cards, routed } = rig()
+      const id = ring()
+      const pinned = pin(id)
+      routed(broken)
+      await expect(sends.voice(pinned, 'Yes')).rejects.toThrow('broken')
+      expect(ends).toEqual([])
+      expect(cards()).toEqual([id])
+      routed(() => ({ ok: true }))
+      expect(await sends.voice(pinned, 'Yes')).toEqual({ ok: true })
+      expect(cards()).toEqual([])
+    })
+
+    it('a list that throws sends nothing and lets go', async () => {
+      const { sends, ring, pin, state, sent, cards, notices } = rig()
+      const id = ring()
+      const pinned = pin(id)
+      state.listThrows = true
+      await expect(sends.voice(pinned, 'Yes')).rejects.toThrow('the list')
+      expect(sent).toEqual([])
+      expect(cards()).toEqual([id])
+      expect(notices.pin(id, 'a')).toEqual({ ok: true, pin: pinned })
+    })
+  })
+
+  describe('whose card went meanwhile is still sent, as pinned', () => {
+    it('before the words went: the agent\'s next card stays', async () => {
+      const { sends, ring, pin, notices, sent, ends, cards, answer } = rig()
+      const first = ring()
+      const pinned = pin(first)
+      notices.done({ agentId: 'a', keys: [] }, first)
+      const next = ring('a', ASK_2)
+      const voice = sends.voice(pinned, 'Yes')
+      answer({ ok: true })
+      expect(await voice).toEqual({ ok: true })
+      expect(sent).toEqual([['a',
+        'Yes\n\nMy reply to your dial notice 00000001, asked 1 min ago:\n> "Waiting · Merge it? · Suggest: merge"', 'card']])
+      expect(ends).toEqual([['a', first, 'done']])
+      expect(cards()).toEqual([next])
+    })
+
+    it('while they were on their way: it has its own end, and no second one', async () => {
+      const { sends, ring, pin, notices, ends, answer } = rig()
+      const id = ring()
+      const voice = sends.voice(pin(id), 'Yes')
+      notices.ended('a')
+      answer({ ok: true })
+      expect(await voice).toEqual({ ok: true })
+      expect(ends).toEqual([['a', id, 'gone']])
+      expect(notices.closes().voice).toBe(0)
+      // And its claim is let go of, as a card's that was there.
+      expect(notices.claim(id)).toBeTypeOf('function')
+    })
+  })
+
+  it('lets go of its card also when the card\'s end throws', async () => {
+    const { sends, ring, pin, notices, state, answer } = rig()
+    const id = ring()
+    const voice = sends.voice(pin(id), 'Yes')
+    state.endThrows = true
+    answer({ ok: true })
+    await voice.catch(() => {})
+    expect(notices.claim(id)).toBeTypeOf('function')
+  })
+
+  // The quote alone would start a turn the person said nothing in. What was not heard is told as any voice's is.
+  it.each([['', 'nothing'], [' ', 'a space'], ['\n\t', 'blank lines'], ['  ', 'blanks of another kind']])(
+    'of %j (%s) is not sent, and claims nothing', async (words) => {
+      const { sends, ring, pin, steps, cards } = rig()
+      const id = ring()
+      expect(await sends.voice(pin(id), words)).toEqual({ ok: false, message: "Didn't catch that" })
+      expect(steps).toEqual([])
+      expect(cards()).toEqual([id])
+    })
+})
+
+// Diego, 2026-11-30: Clarify asks the agent that rang to say its notice again, and answers nothing. It is written and off,
+// and these are the two sides of the one line that says so.
+describe('a Clarify on a card', () => {
+  const CLARIFY = 'Clarify your dial notice before I answer. This is not an answer: for this ask, do not choose, start, '
+    + 'continue or change anything. In 3 short lines, tell me what you need from me, my options, and what you suggest. '
+    + 'Then ring my dial again with one clearer line and your suggestion, --waiting, even though you rang for this before, '
+    + 'and end your turn. The card below is closed; leave your other cards open.'
+  const PROCEEDING = 'Proceeding · Ship it · Doing: the tests'
+  const NOT_SENT = { ok: false, message: 'Not sent. Try again.' }
+  const BUSY: SendOutcome = { ok: false, machine: '', reason: 'api is busy. Say it when it is done.', message: 'api is busy. Say it when it is done.' }
+
+  describe('off, as it ships', () => {
+    it.each<[string, string, string]>([
+      ['a waiting', 'a', ASK], ['a plain', 'a', 'The tests pass'], ['a proceeding', 'a', PROCEEDING], ['a Codex', 'b', ASK],
+      ['a Harness pane\'s', 'h', ASK], ['a sessionless', 'n', ASK],
+    ])('%s card: it is refused, and nothing is claimed, sent, excused, closed or counted', async (_, agentId, line) => {
+      const { notices, sends, ring, again, steps, sent, ends, cards, routed, state } = rig()
+      routed(() => ({ ok: true }))
+      const id = ring(agentId, line)
+      const before = notices.pin(id, agentId)
+      const closes = notices.closes()
+      expect(await sends.clarify(id)).toEqual(NOT_SENT)
+      expect([steps, sent, ends]).toEqual([[], [], []])
+      expect(cards(agentId)).toEqual([id])
+      expect(notices.pin(id, agentId)).toEqual(before)
+      expect(notices.closes()).toEqual(closes)
+      // Nor is its agent's next ring let past the limits.
+      state.clock += MIN - 1
+      expect(again(agentId, line).result).toBe('limited')
+    })
+
+    it('a card that is none, or whose answer is on its way: it is refused the same', async () => {
+      const { sends, ring, pin, steps, answer } = rig()
+      const id = ring()
+      const voice = sends.voice(pin(id), 'Yes')
+      steps.length = 0
+      for (const each of [id, 'ffffffff', '', 'w0000001']) expect(await sends.clarify(each)).toEqual(NOT_SENT)
+      expect(steps).toEqual([])
+      answer({ ok: true })
+      expect(await voice).toEqual({ ok: true })
+    })
+  })
+
+  describe('on', () => {
+    it('is the fixed text, then the notice quoted as the desk holds it, for its agent alone', async () => {
+      const { sends, ring, sent, routed, state } = rig(ON)
+      routed(() => ({ ok: true }))
+      ring('b')
+      const id = ring()
+      state.clock += 5 * MIN
+      expect(await sends.clarify(id)).toEqual({ ok: true })
+      expect(sent).toEqual([['a',
+        `${CLARIFY}\n\nYour dial notice 00000002, asked 5 min ago:\n> "Waiting · Merge it? · Suggest: merge"`, 'clarify']])
+    })
+
+    // Anything between the list's answer and the route could put another session behind the agent.
+    it('counts the press, claims its card, asks the list once and calls the route, all in the call\'s own tick', async () => {
+      const { sends, ring, steps, answer } = rig(ON)
+      const clarify = sends.clarify(ring())
+      // Excused before the route, whose agent may ring before it answers.
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send'])
+      answer({ ok: true })
+      await clarify
+      // The card goes before its claim does.
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'clarified', 'release'])
+    })
+
+    // A route that types answers seconds after its agent started, which may ring by then: that ring is the one asked for.
+    it('lets its agent ring while the route has yet to answer, and that ring is the one excused', async () => {
+      const { sends, ring, again, cards, ends, answer } = rig(ON)
+      const id = ring()
+      const clarify = sends.clarify(id)
+      const rang = again()
+      expect(rang).toMatchObject({ result: 'shown', card: { rang: true } })
+      answer({ ok: true })
+      expect(await clarify).toEqual({ ok: true })
+      expect(ends).toEqual([['a', id, 'clarified']])
+      expect(cards()).toEqual([rang.card!.id])
+      expect(again().result).toBe('limited')
+    })
+
+    it('refused, takes back no other Clarify\'s excuse of that agent', async () => {
+      const { sends, ring, again, answer } = rig(ON)
+      const cards = [ring(), ring('a', ASK_2)]
+      const presses = cards.map((id) => sends.clarify(id))
+      answer({ ok: true })
+      answer(BUSY)
+      await Promise.all(presses)
+      expect(again().result).toBe('shown')
+      expect(again().result).toBe('limited')
+    })
+
+    it('that reached its agent takes that card alone, and answers nothing', async () => {
+      const { sends, ring, notices, ends, cards, answer } = rig(ON)
+      const [first, second] = [ring(), ring('a', ASK_2)]
+      const clarify = sends.clarify(first)
+      expect(cards()).toEqual([first, second])
+      answer({ ok: true })
+      expect(await clarify).toEqual({ ok: true })
+      expect(cards()).toEqual([second])
+      expect(ends).toEqual([['a', first, 'clarified']])
+      expect(notices.closes()).toMatchObject({ clarify: 1, voice: 0, done: 0, typed: 0 })
+    })
+
+    it('lets its agent ring again at once, with the same line, once, and nobody else', async () => {
+      const { sends, ring, again, answer } = rig(ON)
+      const [id] = [ring(), ring('b')]
+      const clarify = sends.clarify(id)
+      answer({ ok: true })
+      await clarify
+      expect(again('b').result).toBe('limited')
+      expect(again().result).toBe('shown')
+      expect(again().result).toBe('limited')
+    })
+
+    it.each<[string, string, string]>([
+      ['a proceeding', 'a', PROCEEDING], ['a Codex', 'b', ASK], ['a Harness pane\'s', 'h', ASK], ['a sessionless', 'n', ASK],
+    ])('%s card has none: nothing is sent, and the card stays', async (_, agentId, line) => {
+      const { sends, ring, steps, sent, ends, cards } = rig(ON)
+      const id = ring(agentId, line)
+      expect(await sends.clarify(id)).toEqual(ELSEWHERE)
+      expect(steps).toEqual(['used', 'claim', 'release'])
+      expect([sent, ends]).toEqual([[], []])
+      expect(cards(agentId)).toEqual([id])
+    })
+
+    it('a card that went, or never was, has none', async () => {
+      const { sends, ring, notices, steps, sent } = rig(ON)
+      const id = ring()
+      notices.done({ agentId: 'a', keys: [] }, id)
+      ring('a', ASK_2)
+      for (const each of [id, 'ffffffff', '']) expect(await sends.clarify(each)).toEqual(ELSEWHERE)
+      expect(steps.filter((step) => step === 'listed')).toEqual([])
+      expect(sent).toEqual([])
+    })
+
+    it('a restored card whose agent is not listed yet has none, and has one from then', async () => {
+      const { sends, notices, sent, routed } = rig(ON, [
+        { agentId: 'a', keys: ['claude:S1'], id: 'shown:0a1b2c3d-1111-4111-8111-111111111111', line: ASK, host: 'ghostty', at: NOW - MIN }])
+      routed(() => ({ ok: true }))
+      expect(await sends.clarify('0a1b2c3d')).toEqual(ELSEWHERE)
+      expect(sent).toEqual([])
+      notices.look(false, () => [{ agentId: 'a', session: 'claude:S1', panes: [] }])
+      expect(await sends.clarify('0a1b2c3d')).toEqual({ ok: true })
+      expect(sent.map(([agentId]) => agentId)).toEqual(['a'])
+    })
+
+    it.each<[string, { session?: string; live: boolean } | undefined]>([
+      ['another session of its engine', { session: 'claude:S2', live: true }], ['no session known', { live: true }],
+      ['that session, ended', { session: 'claude:S1', live: false }], ['no agent', undefined],
+    ])('%s is behind the agent id by then: nothing is sent, nobody is excused, and the card stays', async (_, now) => {
+      const { sends, ring, again, listed, steps, sent, ends, cards, state } = rig(ON)
+      const id = ring()
+      if (now) listed.set('a', now)
+      else listed.delete('a')
+      expect(await sends.clarify(id)).toEqual(CHANGED)
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'take back', 'release'])
+      expect([sent, ends]).toEqual([[], []])
+      expect(cards()).toEqual([id])
+      state.clock += MIN - 1
+      expect(again().result).toBe('limited')
+    })
+
+    it.each<[string, SendOutcome]>([
+      ['busy', BUSY], ['with no sentence', { ok: false, machine: 'Mac', reason: 'it runs outside Harness' }],
+    ])('refused by its route, %s: the dial gets its whole answer, nobody is excused, and the card stays', async (_, refusal) => {
+      const { sends, ring, again, steps, ends, cards, answer, state, notices } = rig(ON)
+      const id = ring()
+      const pinned = notices.pin(id, 'a')
+      const clarify = sends.clarify(id)
+      answer(refusal)
+      expect(await clarify).toStrictEqual(refusal)
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'take back', 'release'])
+      expect(ends).toEqual([])
+      expect(cards()).toEqual([id])
+      expect(notices.pin(id, 'a')).toEqual(pinned)
+      state.clock += MIN - 1
+      expect(again().result).toBe('limited')
+    })
+
+    // The cable says what a throw means (cableSession.ts): it may have gone.
+    it.each<[string, () => SendOutcome | Promise<SendOutcome>]>([
+      ['throws at once', () => { throw new Error('broken') }], ['fails later', () => Promise.reject(new Error('broken'))],
+    ])('its route %s: the card stays, nobody is excused, and a press after it goes', async (_, broken) => {
+      const { sends, ring, again, steps, ends, cards, routed, state } = rig(ON)
+      const id = ring()
+      routed(broken)
+      await expect(sends.clarify(id)).rejects.toThrow('broken')
+      expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'take back', 'release'])
+      expect(ends).toEqual([])
+      expect(cards()).toEqual([id])
+      state.clock += MIN - 1
+      expect(again().result).toBe('limited')
+      routed(() => ({ ok: true }))
+      expect(await sends.clarify(id)).toEqual({ ok: true })
+      expect(cards()).toEqual([])
+    })
+
+    it('lets go of its card also when the card\'s end throws', async () => {
+      const { sends, ring, notices, state, steps, answer } = rig(ON)
+      const id = ring()
+      const clarify = sends.clarify(id)
+      state.endThrows = true
+      answer({ ok: true })
+      await expect(clarify).rejects.toThrow('the end')
+      // It reached, so its agent stays excused.
+      expect(steps).not.toContain('take back')
+      expect(notices.claim(id)).toBeTypeOf('function')
+    })
+
+    describe('is one send a card', () => {
+      it('pressed twice at once: one goes and the other is told; after it, that the card was answered', async () => {
+        const { sends, ring, steps, sent, ends, answer } = rig(ON)
+        const id = ring()
+        const first = sends.clarify(id)
+        expect(await sends.clarify(id)).toEqual(SENDING)
+        // It had no claim, so it lets go of none: a third is told the same.
+        expect(await sends.clarify(id)).toEqual(SENDING)
+        expect(steps).toEqual(['used', 'claim', 'excuse', 'listed', 'send', 'used', 'claim', 'used', 'claim'])
+        answer({ ok: true })
+        expect(await first).toEqual({ ok: true })
+        expect(await sends.clarify(id)).toEqual(ELSEWHERE)
+        expect(sent).toHaveLength(1)
+        expect(ends).toEqual([['a', id, 'clarified']])
+      })
+
+      it('pressed while a Voice on it is on its way is told so, its card there or gone', async () => {
+        const { sends, ring, pin, notices, sent, ends, answer } = rig(ON)
+        const id = ring()
+        const voice = sends.voice(pin(id), 'Yes')
+        expect(await sends.clarify(id)).toEqual(SENDING)
+        notices.done({ agentId: 'a', keys: [] }, id)
+        expect(await sends.clarify(id)).toEqual(SENDING)
+        answer({ ok: true })
+        expect(await voice).toEqual({ ok: true })
+        expect(await sends.clarify(id)).toEqual(ELSEWHERE)
+        expect(sent.map(([, , what]) => what)).toEqual(['card'])
+        expect(ends).toEqual([['a', id, 'done']])
+      })
+
+      // Those words are the person's answer, and go as pinned.
+      it('holds back a Voice on it while it is on its way, and that Voice goes after', async () => {
+        const { sends, ring, pin, sent, answer } = rig(ON)
+        const id = ring()
+        const pinned = pin(id)
+        const clarify = sends.clarify(id)
+        expect(await sends.voice(pinned, 'Yes')).toEqual(SENDING)
+        answer({ ok: true })
+        await clarify
+        const voice = sends.voice(pinned, 'Yes')
+        answer({ ok: true })
+        expect(await voice).toEqual({ ok: true })
+        expect(sent.map(([, , what]) => what)).toEqual(['clarify', 'card'])
+      })
+
+      it('on one card leaves that agent\'s other card to its own press', async () => {
+        const { sends, ring, ends, answer } = rig(ON)
+        const [first, second] = [ring(), ring('a', ASK_2)]
+        const presses = [sends.clarify(first), sends.clarify(second)]
+        answer({ ok: true })
+        answer(BUSY)
+        expect(await Promise.all(presses)).toEqual([{ ok: true }, BUSY])
+        expect(ends).toEqual([['a', first, 'clarified']])
+      })
+    })
+
+    // It reached the agent, so its agent may ring again all the same.
+    it('whose card went while it was on its way: it has its own end, and its agent is excused', async () => {
+      const { sends, ring, again, notices, ends, answer, state } = rig(ON)
+      const id = ring()
+      const clarify = sends.clarify(id)
+      notices.done({ agentId: 'a', keys: [] }, id)
+      answer({ ok: true })
+      expect(await clarify).toEqual({ ok: true })
+      expect(ends).toEqual([['a', id, 'done']])
+      expect(notices.closes().clarify).toBe(0)
+      state.clock += NOTICE_EXCUSE_MS - 1
+      expect(again().result).toBe('shown')
+    })
+  })
+})

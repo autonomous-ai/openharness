@@ -32,9 +32,16 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
 3. **The dial shows one card an agent**, as today: the oldest waiting card, else the other card. Its line ends with
    its place when there are more, for example `(1/3)`. The protocol and the firmware do not change: one question an
    agent (`cable/notices.ts` `held`).
+   - **A dial that says `needs: "v1"`** (Diego, 2026-11-30; [design](2026-11-30-notice-reply-design.md); none on sale
+     does yet) is given every card, each a row of its own with its own line and no place, but those of an agent that
+     has a wait or a pane question open. Every other dial shows one an agent, as above.
 4. **Rings.** A card rings when it reaches the dial, under today's rules: Part 2's present rule holds it quiet, Part
    2b rouses a quiet one once, the hour's 20 apply. A waiting card that comes up because the one before it closed does
    not ring: the person was already rung for that agent. It shows on the dial and in the drawer.
+   - **On a dial that says `needs`** each card rings as it is sent, behind another of its agent too, and none for coming
+     up. The present rule holds it quiet there too; at the turn's end with the person gone each quiet card of the agent
+     rings once, for one of the hour's 20 each, while the hour has one. A card held back by a wait or a pane question rings
+     as that closes. A card rung on both kinds of dial takes one of the hour's 20; a restored one does not ring.
 5. **Who closes a card.**
    - The agent: `harness device notify --done <id>` or `--done all` (below).
    - Harness, only where the agent cannot: the agent is gone (its session ended or no list holds it: `notices.look`,
@@ -63,6 +70,25 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
      start ends the person's being with the agent, so a ring soon after can be loud though they are there. A scheduled
      prompt (cron) and a `/loop`'s carry no mark: they are read as the person's, so one closes the other card and reads
      as the person there. Waiting cards do not depend on this.
+   - **Two more ends, waiting cards too** (Diego, 2026-11-30;
+     [design](2026-11-30-notice-reply-design.md)). Neither is a guess from a turn's start:
+     - **Plain voice.** The person's words from the dial (the round dial's or a Harness Pro's: a press on the agent's
+       face, a carry, a selection, a draft sent, words the window routed) reached an agent outside a Harness pane, by its
+       route's own answer: all its cards close, as answered. A send refused, timed out or unknown closes nothing by this
+       end, nor do a question's answer, a form, a search or a draft's edit. A Harness pane's send does not say whether
+       the words arrived, so there they close no waiting card.
+     - **A new conversation in a Harness pane.** The agent's list entry names another session of the same engine than
+       the card does (`notices.look`), as after `/clear` or `/new`: the card closes, as gone. A fork, or a resume under
+       a new session id, reads the same (P12). No session named, or another engine, ends nothing.
+   - **`/clear` and `/new` in Codex outside a Harness pane end nothing** (P13): nothing names the thread they replaced,
+     so its cards stay until another end.
+   - **Voice on a card**, on a dial that says `needs` (the same design): the person's words, once their route says they
+     reached the session that rang, close that card alone, as answered. A prompt heard while they are on their way does
+     not close the agent's other card.
+   - **Clarify on a card is off and closes nothing** (the same design): no dial is given its button, and the daemon refuses
+     the frame and leaves the card. Written, and unreachable until a commit of its own turns it on: for Claude Code alone,
+     a Clarify whose route says it reached the session that rang closes that card alone, not as answered, and its turn's
+     start, which is not the person's, closes none.
    - Nothing else closes a card.
 6. **Across agents:** the pending total stays at 20 (`NOTICES_PENDING_MAX`), the oldest dropped first.
 7. **The place** is `(1/m)`: the card shown is always the agent's first open card, `m` all its open cards, waiting and
@@ -132,9 +158,14 @@ answer: unit tests hold it. What the eval measures is the agent's judgment, whic
 
 - `dial-notices.json` keeps several cards an agent (each with its id, kind, line and time); the 24-hour rule applies
   to live and restored cards alike. At most 20 cards, as today.
-- Counts: no new name. `dial_notice_answered_10m`, and its quiet share `dial_notice_present_answered_10m`, count a card the agent closed within 10 minutes of showing it (an other card: also the person's own prompt within 10 minutes, as before), not a
-  turn start. A card dropped by rule 1, by 24 hours or by its agent leaving counts as gone.
-- Logs: fixed words only (`[device] notice · done`, `· dropped · sixth`, `· expired`), never a line, id or session.
+- Counts: no new name. `dial_notice_answered_10m`, and its quiet share `dial_notice_present_answered_10m`, count a card the agent or the person's words from the dial (rule 5) closed within 10 minutes of showing it (an other card: also the person's own prompt within 10 minutes, as before), not a
+  turn start. A card dropped by rule 1, by 24 hours, by its agent leaving or by a new conversation counts as
+  gone.
+- Logs: every close, in fixed words only (`[device] notice · <reason>`), never a line, id or session. Seven reasons:
+  `done`; `typed` (the other card, at a prompt or a Harness agent's turn start); `voice`; `clarify` (no close has it
+  while Clarify is off); `gone` (its agent left, the last dial unplugged, a tap on an unlisted agent's card, a new conversation);
+  `expired`; `dropped` (a cap, or a newer other card). The day's count of each follows each close
+  (`[device] notices · day <date> · …`).
 
 ## Tests (red first)
 

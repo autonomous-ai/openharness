@@ -47,7 +47,7 @@ import { FOCUS_FAILS_MAX, startFocusPoll, type FocusPoll } from '../cable/hosts/
 import { createCodexAppAdapter } from '../cable/hosts/codexApp.js'
 import { CodexAppSource, type CodexAppSourceDeps } from '../cable/hosts/codexAppSource.js'
 import { CodexAppThreads } from '../cable/hosts/codexAppThreads.js'
-import { APP_BUNDLES, APP_IDS, UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
+import { agentPlaceName, APP_BUNDLES, APP_IDS, UNKNOWN_APP } from '../cable/hosts/hostDetect.js'
 import { APP_PACKAGE, codexQueueDeps, createCodexQueue, type CodexQueueDeps } from '../cable/hosts/codexQueue.js'
 import { servedLookup } from '../cable/hosts/codexServed.js'
 import { createHcClient, hcClientDeps, hcSocketPath, type HcClient } from '../cable/hosts/hcClient.js'
@@ -89,8 +89,12 @@ import { createRexAdapter, createRexReads, rexBlocksRunning, rexFinder, rexPaneI
 import { createZellijAdapter, createZellijOuter, zellijFinder } from '../cable/hosts/zellij.js'
 import { createEngineTally } from '../cable/engineTally.js'
 import { createVscodeExtensionSetup } from '../cable/vscodeExtensionSetup.js'
+import { noticeSummary } from '../cable/dialText.js'
+import { Needs, type NeedRow } from '../cable/needs.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
-import { listedAgent, noticeKeys, Notices, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
+import { NOTICE_RULES } from '../cable/noticeRules.js'
+import { listedAgent, noticeAnswered, noticeKeys, Notices, type NoticeCaller, type NoticeOutcome } from '../cable/notices.js'
+import { ReplySends } from '../cable/replySends.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
 import { PetStore } from '../cable/pets/store.js'
 import { DialLog } from '../cable/dialLog.js'
@@ -588,7 +592,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Where herdr's socket is, from the daemon's own environment: the client reads it, and the herdr source watches for it. */
   const herdrAt = herdrClientDeps()
   const herdrClient = deps.herdr ?? createHerdrClient(herdrAt)
-  const herdrAdapter = createHerdrAdapter({ ...apps, client: herdrClient, front: () => cableHost.latestFront(), log })
+  const herdrAdapter = createHerdrAdapter({ ...apps, client: herdrClient, front: () => cableHost.latestFront(),
+    names: (paneId) => herdr?.names(paneId) === true, log })
   /** `HARNESS_OPEN_BIN`: the end-to-end tests' fake `open`, run for each `open -b` (cable/hosts/open.ts). */
   const openBin = process.env.HARNESS_OPEN_BIN
   /** Where the ChatGPT app is looked for. `HARNESS_APPLICATIONS_DIR`, an absolute path alone, stands in for
@@ -1180,8 +1185,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // through the part guard, which says what failed.
     observed: {
       list: () => observed.list(),
-      send: (agent, text) => observed.send(agent, text),
+      send: (agent, text, what) => observed.send(agent, text, what),
       onChange: (listener) => observed.onChange(() => part.call('claude-app', listener)),
+      wordsOut: (agentId, what) => observed.wordsOut(agentId, what),
     },
     onPoll: (listener) => inbox.onPoll((sessionId) => part.call('claude-app', () => listener(sessionId))),
     // Its own part: the timer bounds a ChatGPT thread's wake as well as a Claude app session's.
@@ -1530,9 +1536,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       core.clients.sendLocal({ type: 'dial_open', payload: { machineId, agentId, ...(reason ? { reason } : {}) } }),
     // A person's tap on an agent, a notice's "In <app>" among them, is use of the dial, and the person answering on the dial
     // what that agent waits on: the card the dial shows of it. That card stays on the dial's face of that agent until the
-    // agent closes it.
-    tapped: (agentId) => count((usage) => {
+    // agent closes it. On a dial that says `needs` it names its row, and answers what that one waits on alone.
+    tapped: (agentId, rowId) => count((usage) => {
       usage.used()
+      if (rowId !== undefined) return rowTapped(usage, agentId, rowId)
       usage.tapped(agentId)
       const card = notices.shown(agentId)
       if (card) usage.waitEnded(noticeWait(agentId, card), 'answered')
@@ -1543,7 +1550,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // its card would stay pinned until the devices restart. The tap is that card's end, as its leaving would be. Only a
     // card its notice found no list for (`who`): a router that has read no list yet, as while the fleet is unavailable,
     // finds no machine for a Harness agent either, whose card waits for its agent to close it.
-    tappedUnlisted: (agentId) => part.call('notices', () => notices.tapped(agentId)),
+    tappedUnlisted: (agentId, rowId) => part.call('notices', () => notices.tapped(agentId, rowId)),
     // The notices and the waits are questions only the devices ask: what is unread replaces the dial's whole drawer,
     // which holds them too.
     noticeRows: () => {
@@ -1551,6 +1558,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return [...notices.rows(machineId),
         ...[...shown].map(([agentId, { line }]) => ({ agentId, machineId, question: true, text: line }))]
     },
+    needRows: () => needRows(),
+    // A source that lists agents runs only beside the observed one.
+    wordsOut: (agentId, what) => observed!.wordsOut(agentId, what),
     notificationRead: (machineId, agentId, readToken) =>
       core.clients.sendLocal({ type: 'dial_notification_read', payload: { machineId, agentId, readToken } }),
     forked: (machineId, agentId, sourceAgentId) => core.clients.sendLocal({ type: 'dial_forked', payload: { machineId, agentId, sourceAgentId } }),
@@ -1657,6 +1667,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A measure: the app's name only.
     desktopTimedOut: () => log('[device] open · harness · no window'),
     voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
+    spoke: (agentId) => part.call('notices', () => notices.spoken(agentId)),
+    replyPin: (id, agentId) => notices.pin(id, agentId),
+    sendReply: (pin, words) => replySends.voice(pin, words),
+    clarify: (id) => replySends.clarify(id),
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
     // With a window open, the tab or the shown app's ring: a measure as `switched` is, a view and a cause, never an app.
     // After the list read that can turn it, as a switch: every dial gets its tabs and list at once, the outside agents'
@@ -1744,12 +1758,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  given (presentAtStop). */
   const harnessPresent = (agentId: string, at = began.get(agentId)): boolean =>
     !nudgeHolds(agentId) && recent(at, Date.now()) && alreadyOnScreen(agentId)
-  /** Whether the person is with that agent now. An id no outside row holds takes the Harness rule, so a caller no list
-   *  holds, with no turn and no tile, never is. */
-  const present = (agentId: string): boolean => {
-    const entry = outside(agentId)
-    return entry ? outsidePresent(entry) : harnessPresent(agentId)
-  }
+  /** Whether the person is with that agent now, whose outside row is [entry]. An id no outside row holds takes the Harness
+   *  rule, so a caller no list holds, with no turn and no tile, never is. */
+  const presentIn = (entry: HostEntry | undefined, agentId: string): boolean =>
+    entry ? outsidePresent(entry) : harnessPresent(agentId)
+  const present = (agentId: string): boolean => presentIn(outside(agentId), agentId)
 
   // ── whether an agent rang the dial in this turn (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ─────────────
   //
@@ -1790,7 +1803,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const NUDGE_ONCE_MS = 600_000
   /** The agents said yes to: when (monotonic), how far a Harness agent's continuation has come, when it was last heard of
    *  while asked (its yes, or a done since), the engine said yes to, and whether that yes may still count a notice rung as
-   *  its ring (rangInContinuation). */
+   *  its ring (rangInContinuation). An agent whose Clarify started is among them with no yes: `over`, and not counting. */
   const nudgedAgents = new Map<string, { at: number; phase: 'asked' | 'continuing' | 'over'; heard: number; engine: NudgeAsk['engine']; counts: boolean }>()
   /** Its yes while the once rule holds, its phase as far as its bounds let it come. */
   const nudgeOf = (agentId: string) => {
@@ -1800,10 +1813,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (now - entry.at >= CONTINUE_MAX_MS || (entry.phase === 'asked' && now - entry.heard >= CONTINUE_QUIET_MS)) entry.phase = 'over'
     return entry
   }
-  const noteNudged = (agentId: string, engine: NudgeAsk['engine']): void => {
+  const noteNudged = (agentId: string, engine: NudgeAsk['engine'], phase: 'asked' | 'over' = 'asked'): void => {
     nudgedAgents.delete(agentId)
     const at = monotonic()
-    nudgedAgents.set(agentId, { at, phase: 'asked', heard: at, engine, counts: true })
+    nudgedAgents.set(agentId, { at, phase, heard: at, engine, counts: phase === 'asked' })
     if (nudgedAgents.size > NUDGED_MAX) nudgedAgents.delete(nudgedAgents.keys().next().value as string)
   }
   /** The person's next prompt to it, or it left: its next ask may get a yes. */
@@ -2077,7 +2090,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const showWaits = (entries: HostEntry[] = outsideEntries()): void => {
     const waits = entries.filter((entry) => entry.source === observed && observed.waitingOn(entry.agent.id) !== undefined)
     countOutsideWaits(entries, new Set(waits.map(({ agent }) => agent.id)))
-    const want = new Map(heldOnTab() ? [] : waits.map((entry) => [entry.agent.id, entry]))
+    const covered = heldOnTab()
+    // By the hook, as they are counted: a row keeps its id while a tab covers it. A prompt that names nothing says so.
+    needs.waits(new Map(waits.map(({ agent }) => [agent.id, observed!.waitingOn(agent.id) || 'Waiting for you'])), !covered, !cable.wantsNeeds())
+    needsChanged()
+    const want = new Map(covered ? [] : waits.map((entry) => [entry.agent.id, entry]))
     const closed: string[] = []
     for (const [agentId, question] of shown) {
       const entry = want.get(agentId)
@@ -2099,12 +2116,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── an agent's notice ──────────────────────────────────────────────────────────────────────────────
   //
   // `harness device notify`: the agent's own one line for the person, a card every dial pins until that agent closes it,
-  // leaves, or the card is 24 hours old; a proceeding or plain one also goes at the person's next prompt to it, or a
-  // Harness agent's next turn (cable/notices.ts `prompted`). A tap that opens it in its app keeps it, so the dial's face of that agent
-  // still asks; a tap on a caller no list holds opens nothing and ends it. It takes its own path to the dials, never
-  // `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window open on its tab too, which
-  // holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does not hold
-  // (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
+  // leaves or starts a new conversation in its pane, a newer card takes its place, or the card is 24 hours old. A Voice on
+  // it that reached takes it, and any other words of the dial that reached an agent outside a pane take that agent's every
+  // card (`spoken`). A proceeding or plain one also goes at the person's next prompt to it, or a Harness agent's next turn
+  // (`prompted`), and a Harness agent's each go with the last dial (cable/notices.ts). A tap that opens it in its app keeps
+  // it, so the dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends it. It takes its
+  // own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings with a window
+  // open on its tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any question `shown` does
+  // not hold (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
   /** Whose notice it is, read from what the devices hold, with no wait: the listener gives a connection 2 s. */
   const noticeCaller = ({ engine, sessionId, folder }: NoticeAsk): NoticeCaller => {
     const who = { name: folder ?? 'An agent', machine: core.machine.name() }
@@ -2130,14 +2149,47 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Those agents' notice rows changed with no question frame to carry them: the dial's drawer is replaced. Behind every
    *  send those agents' order holds, their holds among them: a close that came after would drop the row. */
   const redrawNotices = (agentIds: readonly string[]): void => {
-    const replace = (): void => { void cable.replaceNotifications(cableHost.listUnread()) }
+    const replace = (): void => { void cable.replaceNotifications() }
     const behind = agentIds.flatMap((agentId) => queued.get(agentId) ?? [])
     if (behind.length === 0) replace()
     else void Promise.all(behind).then(() => part.call('notices', replace))
   }
+  /** The agents outside a pane as the Needs you rows are read: merged once for all of them, as a dial reads them each
+   *  second, and each row asks whether the person is with its agent, where it is and its engine. */
+  let rowEntries: ReadonlyMap<string, HostEntry> = new Map()
+  // The rows of the dials that say `needs` (cable/needs.ts), read for one alone. Typed, as the notices are.
+  const needs: Needs = new Needs({
+    cards: () => notices.needCards(),
+    present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
+    voice: (agentId) => cableHost.takesVoice(rowEntries.get(agentId)),
+    place: (agentId, host) => {
+      const entry = rowEntries.get(agentId)
+      return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
+    },
+    engineOf: (agentId) => (rowEntries.get(agentId)?.agent ?? cableHost.describe(agentId))?.engine ?? '',
+    now: monotonic,
+    clock: Date.now,
+    uuid: randomUUID,
+    rules: NOTICE_RULES,
+  })
+  const needRows = (): NeedRow[] => {
+    rowEntries = new Map(outsideEntries().map((entry) => [entry.agent.id, entry]))
+    return needs.rows()
+  }
+  let needsSaying = false
+  /** The rows changed: every dial that holds them is told at once, and once for all that one turn of the loop changes. */
+  const needsChanged = (): void => {
+    if (needsSaying) return
+    needsSaying = true
+    queueMicrotask(() => {
+      needsSaying = false
+      void cable.syncNeeds()
+    })
+  }
   // Typed, or its type would be read from itself: the cable host's wiring reads it, and it reads the cable built on that host.
   const notices: Notices = new Notices({
     connected: () => cable.isConnected,
+    needs: () => cable.wantsNeeds(),
     resolve: noticeCaller,
     held: (agentId) => questionsOpen.has(agentId) || shown.has(agentId),
     // In its agent's order, as every card is: a card must not overtake a done still being sent.
@@ -2146,7 +2198,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     uuid: randomUUID,
     now: monotonic,
     clock: Date.now,
-    changed: () => noticeFile.changed(),
+    changed: () => {
+      noticeFile.changed()
+      needsChanged()
+    },
     present,
     // The log's tally stays beside the usage counts: the end-to-end checks read its line, whose last word says a card was
     // held quiet.
@@ -2156,53 +2211,106 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     },
     restored: noticeFile.load(),
     log,
-    redraw: redrawNotices,
+    // A restored card is a row once its agent is listed, which `changed` does not say: its file keeps it as it was.
+    redraw: (agentIds) => {
+      redrawNotices(agentIds)
+      needsChanged()
+    },
     // In its agent's order, as an ask is.
     hold: (agentId, id, questions) => inOrder(agentId, () => { void cable.hold(agentId, id, questions) }),
     after: timerIn('notices'),
-    // Its wait ends as it goes: answered only when its agent closed it, the one sure sign the person answered, or when the
-    // person's own prompt, or a Harness agent's next turn, closed an other card. A card replaced leaves its wait to the
-    // card that took its key (noticeShown).
+    // Its wait ends as it goes, answered by an end that says the person answered it (noticeAnswered): its agent closed it,
+    // the dial's words reached that agent, the person's own prompt closed it, or a Harness agent's next turn closed an other
+    // card. A card replaced leaves its wait to the card that took its key (noticeShown).
     closed: (agentId, card, end) => {
       if (end === 'replaced') return
       const key = noticeWait(agentId, card)
-      const answered = end === 'done' || end === 'prompted'
+      const answered = noticeAnswered(end)
       count((usage) => {
+        // A Voice on the card is the dial's answer. Its send ends the wait before the voice's end is counted, and a working
+        // agent starts no turn in time to tell.
+        if (end === 'replied') usage.answeredOnDial(key)
         usage.waitEnded(key, answered ? 'answered' : 'gone')
         usage.noticeEnded(key, answered)
       })
     },
   })
-  /** That agent left: its cards go, and with them their waits on the person, with no answer (closed). Only its leaving:
-   *  Harness cannot tell from a turn's start whether the person answered (2026-11-27: another agent's message started the
-   *  turn, and the card went unseen), so the agent closes its own. */
-  const endNotice = (agentId: string): void => part.call('notices', () => notices.ended(agentId))
+  /** What is sent for a card, from any dial (cable/replySends.ts; Diego, 2026-11-30). */
+  const replySends: ReplySends = new ReplySends({
+    notices: {
+      claim: (id) => notices.claim(id),
+      card: (id) => notices.card(id),
+      pin: (id, agentId) => notices.pin(id, agentId),
+      // It reached: a desk that fails at what follows must not have the person told otherwise.
+      replied: (id) => part.call('notices', () => notices.replied(id)),
+      excuse: (agentId) => {
+        let takeBack: (() => void) | undefined
+        part.call('notices', () => { takeBack = notices.excuse(agentId) })
+        return takeBack
+      },
+      clarified: (id) => part.call('notices', () => notices.clarified(id)),
+    },
+    rules: NOTICE_RULES,
+    used: () => count((usage) => usage.used()),
+    // The entry `sendTurn` routes by, read in its tick. A row of an app's store runs nothing, yet words wake its session.
+    listed: (agentId) => {
+      if (!cableHost.isOutside(agentId)) return undefined
+      const { agent } = outside(agentId)!
+      return { session: listedAgent(agentId, agent).session, live: !agent.ended }
+    },
+    send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
+    clock: Date.now,
+  })
+  /** That agent left: its cards go, and with them their waits on the person, with no answer (closed). Only its leaving,
+   *  never a turn's start, which cannot tell whether the person answered (2026-11-27: another agent's message started the
+   *  turn, and the card went unseen). The devices stopping empties the lists, and is no agent's leaving. */
+  const endNotice = (agentId: string): void => {
+    if (!stopped) part.call('notices', () => notices.ended(agentId))
+  }
   /** A card shown is a wait on the person when it rang, unless its agent says it proceeds (Decision 8): the waits count
-   *  the dial's rings, so a card held quiet or queued behind another opens none. A proceeding card that takes the place of
-   *  the agent's other card answers that one's wait: the person most likely acted. */
+   *  the dial's rings, so a card held quiet, or queued behind another with no dial that says `needs`, opens none till it
+   *  rings (rouseNotice, reaskNotice). A proceeding card that takes the place of the agent's other card answers that one's
+   *  wait: the person most likely acted. */
   const noticeShown = (ask: NoticeAsk, card: NonNullable<NoticeOutcome['card']>): void => count((usage) => {
     const { agentId, host } = noticeCaller(ask)
     const key = noticeWait(agentId, card)
     usage.noticeShown(key, card.quiet)
     // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts; a Harness
     // agent's while its continuation runs, till that one's done, as the devices hold no stop of its: its reader continues
-    // the turn (rangInContinuation). A card that rang no dial, held quiet or queued behind its agent's waiting card, is
-    // none.
+    // the turn (rangInContinuation). A card that rang no dial, held quiet or queued as above, is none.
     const rang = !card.rang ? undefined : host === 'harness' ? rangInContinuation(agentId) : observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
     if (card.kind === 'proceeding') usage.waitEnded(key, 'answered')
     else if (card.rang) usage.waitOpened(key, agentId)
   })
-  /** Its turn ended with the person gone: its quiet card is asked (cable/notices.ts `rouse`), counted, and from then a
-   *  wait on the person as a rung notice is, unless it proceeds (docs/plans/2026-11-26-needs-you-right-design.md, Part 2b). */
+  /** Its turn ended with the person gone: its quiet card is asked (cable/notices.ts `rouse`), and on a dial that says
+   *  `needs` each other one is new (rouseNeeds). Each is counted, and from then a wait on the person as a rung notice is,
+   *  unless it proceeds (docs/plans/2026-11-26-needs-you-right-design.md, Part 2b). */
   const rouseNotice = (agentId: string): void => part.call('notices', () => {
     const card = notices.rouse(agentId)
-    if (!card) return
-    count((usage) => {
-      usage.noticeRoused()
-      if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId)
+    const cards = [...card ? [card] : [], ...notices.rouseNeeds(agentId)]
+    needsChanged()
+    for (const roused of cards) count((usage) => {
+      if (roused.present) usage.noticeRoused()
+      if (roused.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, roused), agentId)
     })
   })
+  /** A tap that names its row answers what that one waits on, from the dial: a card's wait ends by it, as the shown one's
+   *  does by a tap that names none; a prompt's and a pane question's end as they are answered where they are asked. A card
+   *  of another agent, or one that went, is no answer. */
+  const rowTapped = (usage: DialUsage, agentId: string, rowId: string): void => {
+    const card = notices.card(rowId)
+    if (card) {
+      if (card.agentId !== agentId) return
+      const key = noticeWait(agentId, card)
+      usage.answeredOnDial(key)
+      usage.waitEnded(key, 'answered')
+      return
+    }
+    const row = needRows().find(({ id }) => id === rowId)
+    if (row?.agentId !== agentId) return
+    usage.answeredOnDial(row.kind === 'wait' ? `outside:${agentId}` : questionWait(agentId, questionsOpen.get(agentId)!))
+  }
   /** The caller's cards, oldest first, for `harness device notify --list`: found as its notice finds it, so it names its
    *  own alone. */
   const noticeList = (who: NoticeWho): NoticeCard[] => {
@@ -2222,8 +2330,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     part.call('notices', () => { closed = notices.done(noticeCaller({ text: '', ...who }), id) })
     return closed
   }
-  /** Another question of that agent closed: its notice, covered or held back by it, is asked again. */
-  const reaskNotice = (agentId: string): void => part.call('notices', () => notices.reask(agentId))
+  /** Another question of that agent closed: its notice, covered or held back by it, is asked again, and its rows are back.
+   *  Each card that first rings by it is a wait on the person from now, as a roused one is. */
+  const reaskNotice = (agentId: string): void => {
+    part.call('notices', () => {
+      const rung = notices.reask(agentId)
+      count((usage) => {
+        for (const card of rung) if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId)
+      })
+    })
+    needsChanged()
+  }
 
   // ── a second look when a turn stops (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ───────────────────────
   //
@@ -2236,11 +2353,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'present', 'nudged'], log)
   /** Whether the agent that stopped gets a second look. A no lets the observed source tell its stop; a yes holds its
    *  turn's end while the agent goes on. */
-  const nudged = ({ engine, sessionId, ask }: NudgeAsk): boolean => {
+  const nudged = ({ engine, sessionId, ask, crons }: NudgeAsk): boolean => {
     const stopped = observedAgentId(engine, sessionId)
     if (!ask) {
       nudgeTally(engine, 'no ask')
-      observed?.stopReported(stopped, false)
+      observed?.stopReported(stopped, false, crons)
       return false
     }
     const agentId = callerOf(engine, sessionId)
@@ -2251,7 +2368,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       noteNudged(agentId, engine)
       count((usage) => usage.nudgeYes(engine))
     }
-    observed?.stopReported(stopped, answer === 'yes')
+    observed?.stopReported(stopped, answer === 'yes', crons)
     return answer === 'yes'
   }
   /** The outside sources' lists as they are now: a restored notice waiting for one of their agents finds it. */
@@ -3268,6 +3385,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  may take ORCA_CHAT_TIMEOUT_MS, and its rows come to the dials with the change it tells. */
   const dialAttached = (on: boolean): Promise<void> => {
     dialOn = on
+    needs.attached(on)
     for (const timer of attached) clearInterval(timer)
     attached = []
     // The first dial coming, or the last going, can turn the gate (heldOnTab) when it says appFilter: what waits is asked,
@@ -3276,8 +3394,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!on) part.call('dial', showWaits)
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.
-    // With the last gone, a Harness agent's next turn goes unheard, so its card ends now.
-    part.call('notices', () => on ? notices.attached() : notices.detached())
+    // With the last gone, a Harness agent's next turn goes unheard, so its card ends now. Not by the devices' stop.
+    if (!stopped) part.call('notices', () => on ? notices.attached() : notices.detached())
     // With no dial, WezTerm's and kitty's focus is read no more: the devices' stop detaches too.
     part.call('pane', on ? checkPaneFocus : dropPaneFocus)
     if (!observed || !herdr || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
@@ -3379,7 +3497,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     sayStatus(cableHost.currentDialStatus())
     // Needs you's list holds fewer finished turns than All's: the drawer the dial holds is drawn again for a new mode.
     // The menu's checked item clicked again sends the mode in force, which changes no row.
-    if (changed) void cable.replaceNotifications(cableHost.listUnread())
+    if (changed) void cable.replaceNotifications()
     log(`[device] notifications · ${mode}`)
     return { mode }
   }
@@ -3461,6 +3579,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const requestId of questionWaits.get(agentId) ?? []) count((usage) => usage.waitEnded(questionWait(agentId, requestId), end))
     questionWaits.delete(agentId)
   }
+  /** Its row, by its first question's words, or by those its frame has when it has none (cable/questionInbox.ts). None for a
+   *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
+   *  `cloudHarnessIn`): the list that names its engine may come after its question, as the dial attaches. */
+  const paneAsked = (agentId: string, requestId: string, questions: unknown): void => {
+    if (agentId.startsWith('cloud_')) return
+    const q = (questions as Array<{ q?: unknown } | null>)[0]?.q
+    needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? q : '') || 'Needs your answer')
+    needsChanged()
+  }
   /** A card bound for the devices, translated once for the cable. */
   const toCable = (frame: Record<string, unknown>): void => {
     // A question, its close and a turn's card each also move the agent on the dial's list with no window (hosts/harness.ts).
@@ -3475,12 +3602,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // a question never held open, asks nothing.
       if (questionsOpen.get(close.agentId) === close.requestId) {
         questionsOpen.delete(close.agentId)
+        needs.paneClosed(close.agentId, close.requestId)
         reaskNotice(close.agentId)
       }
       return
     }
     const question = cableQuestionFor(frame as Parameters<typeof cableQuestionFor>[0])
-    if (question) { questionsOpen.set(question.agentId, question.requestId); questionAsked(question.agentId, question.requestId); cableHost.harness.noteCard(question.agentId, 'question'); tally('alert', 'rule:question', 'question', 0); inOrder(question.agentId, () => { void cable.question(question.agentId, question.requestId, question.questions) }); return }
+    if (question) { questionsOpen.set(question.agentId, question.requestId); paneAsked(question.agentId, question.requestId, question.questions); questionAsked(question.agentId, question.requestId); cableHost.harness.noteCard(question.agentId, 'question'); tally('alert', 'rule:question', 'question', 0); inOrder(question.agentId, () => { void cable.question(question.agentId, question.requestId, question.questions) }); return }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
     const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string } }
     if (ran.payload?.kind === 'reply_text' && ran.agentId) {
@@ -3498,7 +3626,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
       // is sent now, as at its close.
       questionsEnded(agentId, 'answered')
-      if (questionsOpen.delete(agentId)) reaskNotice(agentId)
+      if (questionsOpen.delete(agentId)) {
+        needs.paneClosed(agentId)
+        reaskNotice(agentId)
+      }
       endReplies(ran.agentId, false)
       stats.take(ran.agentId)
       if (cable.wantsStats()) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
@@ -3510,7 +3641,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId) }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); lastBegan.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
@@ -3537,7 +3668,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // No dial linked: nothing to turn or count. The turn still used up a dial's prompt, in `ingest`.
     if (!cable.isConnected) return
     if (source === 'relayed') { log('[device] prompt · skipped · relayed'); return }
-    if (source === 'dial') { log('[device] prompt · skipped · dial prompt'); return }
+    if (source === 'dial' || source === 'clarify') { log('[device] prompt · skipped · dial prompt'); return }
     const front = cableHost.settledApp()
     if (front === undefined || outside(agentId)?.agent.app !== front) { log('[device] prompt · skipped · not in front'); return }
     // Focus reaches an agent with an Orca pane; one in a multiplexer inside Orca has none, and its prompt still moves the
@@ -3799,63 +3930,73 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // switched off.
     observed: (event) => {
       part.call('observed', () => {
+        const hooked = observedAgentId(event.engine, event.sessionId)
         if (!observed) {
           // Its agent is gone (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5). With the source off
           // no list holds this session: its card is kept under the session's id, and nothing else would end it.
-          if (event.event === 'session-end') endNotice(observedAgentId(event.engine, event.sessionId))
+          if (event.event === 'session-end') endNotice(hooked)
           return
         }
         // The id the agent's notices and nudges were kept under (callerOf), read before the source takes the event: an
         // ended session hands its row to another source's live copy of it. Only Claude Code and Codex ring or are nudged.
         const caller = (event.event === 'turn-start' || event.event === 'session-end') && (event.engine === 'claude' || event.engine === 'codex')
           ? callerOf(event.engine, event.sessionId) : undefined
+        // Both asked before the source takes the event: a start ends the rest by which the words are over, and by which it is
+        // told who typed.
+        const cardOut = observed.cardWordsOut(hooked)
+        const typed = NOTICE_RULES.typed && observed.typedByPerson(hooked)
         const source = observed.ingest(event)
         // The person's prompt to it, by the dial too but never another session's message, or its end: what it rang and the
         // yes it had were before this turn.
-        if (caller && (source === 'person' || source === 'dial' || event.event === 'session-end')) {
+        if (caller && (source === 'person' || source === 'dial' || source === 'clarify' || event.event === 'session-end')) {
           clearRang(caller)
           clearNudged(caller)
+          // Clarify's own turn gets no second look (Diego, 2026-11-30): an agent that only explains is not pushed to ring.
+          // Only Claude Code and Codex have a caller here.
+          if (source === 'clarify') noteNudged(caller, event.engine as NudgeAsk['engine'], 'over')
         }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
-        // card goes, as before; its waiting cards stay until it closes them (rule 5). Found as its notice found it; only
-        // Claude Code and Codex ring.
-        if ((source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
+        // card goes, as before; its waiting cards stay until it closes them (rule 5), or go too where it is told that the
+        // person typed it (Diego, 2026-11-30). Not while a card's words are on their way to it: those close that card alone,
+        // and this start may be theirs. Found as its notice found it; only Claude Code and Codex ring.
+        if (!cardOut && (source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
-          part.call('notices', () => notices.prompted(found))
+          part.call('notices', () => {
+            if (typed && source === 'person') notices.typed(found)
+            notices.prompted(found)
+          })
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
-        if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(observedAgentId(event.engine, event.sessionId)))
+        if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))
         if (event.event === 'turn-start') {
-          const agentId = observedAgentId(event.engine, event.sessionId)
           // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no prompt
           // event (agy, commandcode).
           const byPerson = source === 'person' || source === 'dial'
-          // Any other start drops its time: the turn under way is not the person's. Set after the delete, so the map stays
-          // oldest first.
-          prompted.delete(agentId)
-          if (byPerson) prompted.set(agentId, monotonic())
+          // Any other start drops its time: the turn under way is not the person's. Not Clarify's, which says nothing of where
+          // they are (Diego, 2026-11-30). Set after the delete, so the map stays oldest first.
+          if (source !== 'clarify') prompted.delete(hooked)
+          if (byPerson) prompted.set(hooked, monotonic())
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
           // a dial on counts where, so with none the registry is not merged for it.
           count((usage) => {
-            usage.turnStarted(agentId, byPerson)
+            usage.turnStarted(hooked, byPerson)
             if (!dialOn) return
             const entries = registry.entries()
             // Its own row, or the row of the agent that holds its session: a Harness agent's, which the dial shows for it.
             const listed = entries.some(({ agent }) => running(agent)
-              && (agent.id === agentId || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
+              && (agent.id === hooked || (agent.engine === event.engine && agent.sessionId === event.sessionId)))
             const unknown = { engine: event.engine, host: UNKNOWN_APP, page: UNKNOWN_APP, held: false }
-            usage.hooked(agentId, { ...unknown, ...usageAgent(agentId, entries), listed, otherApp: observed.otherApp(agentId) })
+            usage.hooked(hooked, { ...unknown, ...usageAgent(hooked, entries), listed, otherApp: observed.otherApp(hooked) })
           })
         }
         if (event.event === 'session-end') {
-          const agentId = observedAgentId(event.engine, event.sessionId)
-          dropEnded(observed, agentId)
-          lookLater(leavings, GONE_MS, observed, agentId)
+          dropEnded(observed, hooked)
+          lookLater(leavings, GONE_MS, observed, hooked)
           // Listed for a while once ended, but on no app's screen: a settle must not turn the dial to it.
-          if (agentId === claudeAgent) claudeAgent = undefined
+          if (hooked === claudeAgent) claudeAgent = undefined
         }
-        if (source) part.call('dial', () => followPrompt(observedAgentId(event.engine, event.sessionId), source))
+        if (source) part.call('dial', () => followPrompt(hooked, source))
       })
       return true
     },
@@ -3890,7 +4031,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // to be empty.
     unread: (items) => part.call('dial', () => {
       cableHost.setUnread(items)
-      void cable.replaceNotifications(cableHost.listUnread())
+      void cable.replaceNotifications()
     }),
     appFocus: (machineId, agentId) => part.call('dial', () => cable.followApp(machineId, agentId)),
     // The window looked at a harness: the dial's drawer row for it is stale.
@@ -3936,8 +4077,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
       stopped = true
-      // A stop is not an ending: the detach below and a listing source's emptied list end cards in memory, and the next
-      // start must still find them, so the file takes what was waiting and nothing after.
+      // A stop is not an ending: from here neither the detach below nor a listing source's emptied list ends a card (its
+      // end would be logged now and again in the next start), and the file takes what was waiting and nothing after.
       part.call('notices', () => noticeFile.close())
       // So too the counts: the stop's own detach and endings are not the person's.
       count((usage) => usage.stop())

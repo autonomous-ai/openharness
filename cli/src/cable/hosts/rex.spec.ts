@@ -200,6 +200,24 @@ describe('the Rex adapter', () => {
       expect(gone.calls.map((c) => c.args[0])).toEqual(['block', 'send', 'block'])
     })
 
+    // A card's words are for the session that rang: the block's process is read before each, and `/clear` keeps it.
+    it('a card\'s go, and are submitted, only while its session is at its prompt after each read of the block', async () => {
+      const steps = async (left: number, session?: string) => {
+        const { adapter, calls } = recorder()
+        const atPrompt = vi.fn(() => left-- > 0)
+        const typed = await adapter.type(OWN, 'yes', 'claude', atPrompt, ...(session === undefined ? [] : [session]))
+        return [typed, calls.map((c) => c.args[0]), atPrompt.mock.calls.length]
+      }
+      expect(await steps(9, 'S1')).toEqual([true, ['block', 'send', 'block', 'send-key'], 3])
+      expect(await steps(2, 'S1')).toEqual([false, ['block', 'send', 'block'], 3])
+      expect(await steps(0, 'S1')).toEqual([false, ['block'], 1])
+      expect(await steps(9)).toEqual([true, ['block', 'send', 'block', 'send-key'], 1])
+      const { adapter, calls } = recorder()
+      expect(await adapter.type(OWN, 'yes', 'claude', undefined, 'S1')).toBe(false)
+      expect(calls.map((c) => c.args[0])).toEqual(['block'])
+      expect(adapter.pins).toBe(true)
+    })
+
     it('control characters become spaces, so the words are one line and nothing steers the screen', async () => {
       const { adapter, calls } = recorder()
       expect(await adapter.type(OWN, 'a\nb\u001b[2Jc', 'claude', () => true)).toBe(true)

@@ -6,7 +6,8 @@ and the round dial are two clients of that one daemon. They differ only in what 
 **The hello capabilities are the contract.** A capability key in the hello turns on extra daemon output for that
 session. A device that names none of them (an older Pro) gets exactly the traffic it gets today: no new field, no
 new message, byte-identical frames. The round dial names `appFilter` and `questionTier` alone, and the others change
-none of its frames. A daemon that predates a capability simply ignores
+none of its frames; its next firmware also names `needs` (section 2), which no dial on sale does yet. A daemon that
+predates a capability simply ignores
 the key, and the Pro must still work with empty bodies (plan, Review Focus 1).
 
 Sources: branch `dev/firmware-pro` at 0c73edf72 (read-only), merge base with main `59ce00535`; main at
@@ -55,6 +56,69 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `appFilter: "v1"` | the `apps` frame; `app.pick`; feature `apps.switch` in `welcome.features` (when the host can pick an app); the shown app's ring | `apps` (daemon to device): `{t:"apps", shown, apps:[{id, name, count, waiting, working?}]}`. At most **16** rows; on an app's ring the shown app is always among them, and on the window's tab `shown` is `"harness"` and the rows are the other apps. Sent before the ring it names. `waiting` is the Pro's "asking". `app.pick` (device to daemon): `{t:"app.pick", app}`; an `app` of 1-16 characters, anything else is ignored. With no window, or with a window while the view is an app's ring, the list is the shown app's ring and its `agents.end` says `tab: ""` and `view: "machine"`; otherwise the list is the window's tab. One app filter per computer, shared by every dial on it: a pick on one dial turns the ring on all of them. |
 | `questionTier: "v1"` | `tier` on a question told again; feature `question.tier` in `welcome.features` | A question the daemon tells again is sent with `tier: "list"`: a silent Notices row, no beep, wake or toast. A first `question` carries no `tier` (read it as `alert`). |
 | `appCards: "v1"` | `working` on each `apps` row | `working`: integer **0..count**, the app's agents mid-turn. A change of `working` alone pushes `apps`: at most once a second while the list is an app's ring (the machine list's gap), at once on the window's tab. No welcome feature: an older daemon sends no `working`, which reads as 0. A device that does not say `appCards` gets today's `apps` frame byte for byte. |
+| `needs: "v1"` (round dial alone) | the `needs` frame, `agent.open.id`; feature `needs` in `welcome.features` | Below. |
+
+**`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; no dial on sale says it yet, and the Pro does not). Every
+notice card, wait and pane question of this computer, a cloud agent's excepted, is a row of its own in one frame, `needs`,
+daemon to dial. It is the whole list, replaced on arrival: sent at attach after the drawer, as the answer to an
+`agents.list` ends, and when a row changes or rings (what no event tells is read each second); a change of `ageS` alone
+sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
+voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
+the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
+only once its welcome lists `needs`, beside at most 9 other names.
+
+| Field | Type | Limit | Meaning |
+|---|---|---|---|
+| `t` | `"needs"` | | |
+| `total` | int | 0..999 | all rows, for `n/m` past eight |
+| `items` | array | 8 | those that ring, then the newest, sent oldest first; the limits below keep the frame within 7,936 B |
+| `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex |
+| `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
+| `.name`, `.machine` | string | 39 B | |
+| `.engine` | string | 11 B | |
+| `.text` | string | 1..239 B | a card's own line, never with `(1/m)` |
+| `.ageS` | int | 0..86400 | at the send |
+| `.kind` | `"card"`, `"wait"`, `"pane"` | | |
+| `.act` | `""`, `"v"` | | `v`: Voice answers it; the dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
+| `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
+| `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new |
+| `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, its agent not going on without the person, who is not with it now. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
+
+Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
+question keeps its frame. A dial that does not say `needs` gets what it got before.
+
+**`agent.open.id`** (dial to daemon, optional, at most 15 B; a longer one is none): the row tapped, as an agent may have
+several.
+
+**`voice.begin.replyId`** (dial to daemon): the card this voice answers, 8 hex digits, with `agentId` and no other purpose
+of a voice. The daemon pins the card then: the words go, with its line quoted, to the session that rang alone, and the
+card goes once their route said they reached it, no other of that agent's with it. With no card to pin, no audio is kept
+and `voice.end` is answered with `voice.error`: `Answered elsewhere.` (none open to answer), `Still sending.` (an answer
+to it is on its way) or `Not sent. Try again.` (malformed). At the send, another session there is `Not sent. Its session
+changed.`; the card stays, as at every refused send.
+
+**`clarify` and `clarify.result`: off.** Clarify asks a card's agent to say its ask again. The shipped daemon refuses every
+one: a well-formed `clarify` gets `ok: false`, `Not sent. Try again.`, and nothing is sent, claimed, closed or counted. No
+row's `act` holds `c`, the letter that would draw its button. One constant in the daemon's code holds it off
+(`cli/src/cable/noticeRules.ts`); no setting, message or file turns it on.
+
+| Message | Field | Type | Limit | Meaning |
+|---|---|---|---|---|
+| `clarify` (dial to daemon) | `id` | string | 8 hex digits | the card |
+| | `requestId` | string | 1..23 B | the dial's own, one a press; a frame without one, or with a longer one, gets no answer |
+| `clarify.result` (daemon to dial) | `id` | string | 0..15 B | as asked, cut to what the dial can keep |
+| | `requestId` | string | 1..23 B | as asked |
+| | `ok` | bool | | `true` would mean it reached the agent: never, while off |
+| | `message` | string | 1..119 B | beside `ok: false`; absent beside `true` |
+
+A request id sent again gets the first one's result and presses nothing, among the last 16. A malformed `id`, or a press
+within 1 s of the last, is `Not sent. Try again.`.
+
+What the daemon's code would do once on, which nothing reaches now: the fixed text goes to the session that rang, outside
+a Harness pane and for Claude Code alone. Once its route says it reached, that card goes, no other, and the `needs` without
+it comes before the result. A refused one keeps the card: `Still sending.` (an answer to it is on its way), `Answered
+elsewhere.` (no card that takes it), `Not sent. Its session changed.`, or the route's own words. A send that failed
+part-way is `Could not send. Check the terminal before trying again.`
 
 **`swarms` on an app's ring.** A device that says `swarms: "members-v1"` keeps getting the window's `swarms`
 (`selected`, `items`, `tiles`) while the view is an app's ring. A flip of the view sends no `swarms`; a real tab change
@@ -130,7 +194,7 @@ The Pro counts these as unknown and does nothing (debug log only): `wifi.configu
 separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `notif.replace`, `notif.seen`,
 `question.state`, `answer.receipt`, `draft.state`, `voice.draft`, `voice.question`, `voice.search`, `voice.form`,
 `selection.state`, `carry.state`, `form.state`, `visit.state`, `metrics.state` (and `metrics.get`),
-`player.overview`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
+`player.overview`, `needs`, `clarify.result`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
 `machine.error`, `toast`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,

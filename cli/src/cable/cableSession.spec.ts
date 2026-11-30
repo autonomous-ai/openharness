@@ -15,9 +15,11 @@ import { heardClip } from './__fixtures__/heardClip.js'
 import { CABLE_MAX_FRAME, CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost } from './cableHost.js'
 import type { MachineFleet } from './machineFleet.js'
-import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type SendOutcome } from './cableSession.js'
+import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type SendOutcome, type WindowRoute } from './cableSession.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
+import type { NeedRow } from './needs.js'
+import type { ReplyPin } from './notices.js'
 import { NO_ACCESS, NO_ACCESS_YET, PortAccessError } from './portAccess.js'
 import type { PetStore } from './pets/store.js'
 import { DIAL_BRINGS_MS, FRONT_SETTLE_MS } from './hosts/appFilter.js'
@@ -30,6 +32,7 @@ import { HostRegistry } from './hosts/registry.js'
 import type { PtyProcess } from './hosts/scannedApp.js'
 import { createTmuxAdapter, createTmuxOuter, OUTER_EVERY_MS } from './hosts/tmux.js'
 import type { AppEntry, AppList, AppPick, HostAgent, HostSource, Nest } from './hosts/types.js'
+import type { UnreadNotification } from '../lib/notificationRead.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ringOn } from '../testing/dialRing.js'
 
@@ -3683,6 +3686,1341 @@ describe('task voice draft over the cable', () => {
 })
 
 
+// Words from the dial that reached an agent close its cards (cable/notices.ts `spoken`), any dial's.
+describe('plain voice that reached an agent', () => {
+  const READ = { ok: true as const, selectionId: 'sel', revision: 2, text: 'const answer = 42;', excerpt: 'const answer = 42;', rows: 1, extending: false }
+  async function talk(over: Partial<CableHost> = {}) {
+    const spoke = vi.fn()
+    const c = await connect(makeHost({ spoke, ...over }))
+    onTestFinished(() => c.session.stop())
+    let asked = 0
+    /** One recording, from the press to the release. */
+    const speak = (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
+      const uploadId = `spoke-${++asked}`
+      c.port.say({ t: 'voice.begin', uploadId, ...begin })
+      for (const frame of heardClip()) c.port.pcm(frame)
+      c.port.say({ t: 'voice.end', uploadId, ...end })
+      return uploadId
+    }
+    /** A recording, and what the dial was told of it. */
+    const said = async (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
+      const uploadId = speak(begin, end)
+      const answer = () => c.port.sent.find(m => m.uploadId === uploadId && m.t !== 'voice.quota')
+      await vi.waitFor(() => expect(answer()).toBeDefined())
+      return answer()!
+    }
+    const draft = async (page: Record<string, unknown>, op: string) => {
+      const requestId = `spoke-cmd-${++asked}`
+      c.port.say({ t: 'draft.command', draftId: page.id, revision: page.revision, requestId, op })
+      await vi.waitFor(() => expect(c.port.sent.some(m => m.requestId === requestId)).toBe(true))
+      return c.port.sent.find(m => m.requestId === requestId)!
+    }
+    const carry = async () => {
+      c.port.say({ t: 'carry.prepare', carryId: 'quote', requestId: 'prepare', agentId: 'a2', selectionId: 'sel', revision: 2 })
+      await vi.waitFor(() => expect(c.port.types()).toContain('carry.state'))
+    }
+    return { ...c, spoke, speak, said, draft, carry }
+  }
+
+  // The count first: a card's wait ends by the close, and words told later, queued behind a turn, could not claim it.
+  it('told once, after the send answered and the count, before the dial is told', async () => {
+    const order: string[] = []
+    const told = () => port.types().includes('voice.transcript') ? ' late' : ''
+    const { port, said } = await talk({
+      sendTurn: async () => { await settle(); order.push('answered'); return { ok: true } },
+      voiceEnded: ({ outcome }) => { order.push(`${outcome}${told()}`) },
+      spoke: (agentId) => { order.push(`spoke ${agentId}${told()}`) },
+    })
+    expect((await said({ agentId: 'a1' })).t).toBe('voice.transcript')
+    expect(order).toEqual(['answered', 'sent', 'spoke a1'])
+  })
+
+  it('told of the router\'s pick, and of a send that returns nothing', async () => {
+    const { spoke, said } = await talk()
+    await said()
+    expect(spoke.mock.calls).toEqual([['a1']])
+  })
+
+  // Every dial's words close cards, the Pro's too (Diego, 2026-11-30).
+  it('told of a Harness Pro\'s voice too', async () => {
+    const { port, spoke, said } = await talk()
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', proto: 3, ...PRO }); await settle()
+    expect((await said({ agentId: 'a1' })).t).toBe('voice.transcript')
+    expect(spoke.mock.calls).toEqual([['a1']])
+  })
+
+  it.each<[string, CableHost['sendTurn']]>([
+    ['refused', async () => ({ ok: false, message: 'Busy' })],
+    ['thrown', async () => { throw new Error('gone') }],
+  ])('a %s send closes nothing, a voice\'s or a draft\'s', async (_, sendTurn) => {
+    const { spoke, said, draft } = await talk({ sendTurn })
+    expect((await said({ agentId: 'a1' })).t).toBe('voice.error')
+    expect((await draft(await said({ agentId: 'a1' }, { review: true }), 'send')).sent).not.toBe(true)
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('a send not answered yet closes nothing', async () => {
+    let answer!: (sent: { ok: true }) => void
+    const sendTurn = vi.fn(() => new Promise<{ ok: true }>((resolve) => { answer = resolve }))
+    const { spoke, speak } = await talk({ sendTurn })
+    speak({ agentId: 'a1' })
+    await vi.waitFor(() => expect(sendTurn).toHaveBeenCalled())
+    await settle()
+    expect(spoke).not.toHaveBeenCalled()
+    answer({ ok: true })
+    await vi.waitFor(() => expect(spoke.mock.calls).toEqual([['a1']]))
+  })
+
+  it('a draft is told once, at its Send, never at its recording', async () => {
+    const { spoke, said, draft } = await talk()
+    const page = await said({ agentId: 'a2' }, { review: true })
+    expect(page.t).toBe('voice.draft')
+    expect(spoke).not.toHaveBeenCalled()
+    await draft(page, 'send')
+    await draft(page, 'send')
+    expect(spoke.mock.calls).toEqual([['a2']])
+  })
+
+  it('a draft discarded closes nothing', async () => {
+    const { spoke, said, draft } = await talk()
+    await draft(await said({ agentId: 'a2' }, { review: true }), 'discard')
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('the window\'s pick is told, before the dial is', async () => {
+    const told: string[][] = []
+    const { port, said } = await talk({
+      routeInWindow: async () => ({ t: 'sent', agentId: 'a2' }),
+      spoke: (agentId) => { told.push([agentId, ...port.types().filter(t => t === 'voice.transcript')]) },
+    })
+    await said()
+    expect(told).toEqual([['a2']])
+  })
+
+  // The window delivers what it picks: an abort while it picks does not take the words back.
+  it('the window\'s pick is told though its recording was aborted meanwhile', async () => {
+    let picked!: (route: { t: 'sent'; agentId: string }) => void
+    const routeInWindow = vi.fn(() => new Promise<{ t: 'sent'; agentId: string }>((resolve) => { picked = resolve }))
+    const { port, spoke, speak } = await talk({ routeInWindow })
+    const uploadId = speak()
+    await vi.waitFor(() => expect(routeInWindow).toHaveBeenCalled())
+    port.say({ t: 'voice.abort', uploadId }); await settle()
+    picked({ t: 'sent', agentId: 'a2' })
+    await vi.waitFor(() => expect(spoke.mock.calls).toEqual([['a2']]))
+  })
+
+  it('words with a selection are told', async () => {
+    const { spoke, said, host } = await talk({ selectPassage: async () => READ })
+    await said({ agentId: 'a2', selectionId: 'sel', selectionRevision: 2 })
+    expect(vi.mocked(host.sendTurn).mock.calls[0][1]).toContain(READ.text)
+    expect(spoke.mock.calls).toEqual([['a2']])
+  })
+
+  it('words with a carried passage are told, of the agent they went to', async () => {
+    const { spoke, said, carry } = await talk({ selectPassage: async () => READ })
+    await carry()
+    expect(await said({ agentId: 'a1', carryId: 'quote' })).toMatchObject({ t: 'voice.transcript', carryId: 'quote' })
+    expect(spoke.mock.calls).toEqual([['a1']])
+  })
+
+  it('a question\'s answer closes nothing', async () => {
+    const { session, port, spoke, said } = await talk({ answerReviewed: async () => ({ ok: true }), canSpeakQuestion: () => true })
+    port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' }); await settle()
+    await session.question('a1', 'q-speak', [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }])
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read' })
+    await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+    const token = port.sent.find(m => m.t === 'question.state')!.token
+    const draft = await said({ agentId: 'a1', questionToken: token, questionIndex: 0 })
+    expect(draft.t).toBe('voice.question')
+    port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send', token, choices: [0], drafts: [draft.draftId] })
+    await vi.waitFor(() => expect(port.sent.some(m => m.requestId === 'send')).toBe(true))
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('a draft\'s edit closes nothing', async () => {
+    const { spoke, said } = await talk()
+    const page = await said({ agentId: 'a2' }, { review: true })
+    expect((await said({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })).t).toBe('voice.draft')
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, string, Partial<CableHost>, Record<string, unknown>]>([
+    ['a form', 'voice.form', { form: async (c) => ({ ok: true, active: true, canQuery: true, queryId: c.queryId, revision: 2 }) },
+      { formId: 'form-one', formRevision: 2 }],
+    ['a search', 'voice.search', { selectPassage: async (c) => c.op === 'read' ? READ : { ...READ, query: c.query, match: 0, matches: 0 } },
+      { agentId: 'a2', searchId: 'sel', searchRevision: 2 }],
+    ['Cancelled in the window', 'voice.error', { routeInWindow: async () => ({ t: 'cancelled' }) }, {}],
+    ['a window still picking', 'voice.error', { routeInWindow: async () => ({ t: 'abandoned' }) }, {}],
+    ['nothing heard', 'voice.error', { transcribe: async () => '' }, { agentId: 'a1' }],
+  ])('%s closes nothing', async (_, answer, over, begin) => {
+    const { spoke, said } = await talk(over)
+    expect((await said(begin)).t).toBe(answer)
+    expect(spoke).not.toHaveBeenCalled()
+  })
+
+  it('a host that throws costs the dial nothing', async () => {
+    const lines: string[] = []
+    const spoke = vi.fn(() => { throw new Error('canary') })
+    const { said, draft, carry } = await talk({ spoke, selectPassage: async () => READ, log: (line) => lines.push(line) })
+    await carry()
+    expect(await said({ agentId: 'a1', carryId: 'quote' })).toMatchObject({ t: 'voice.transcript', carryId: 'quote' })
+    expect((await draft(await said({ agentId: 'a2' }, { review: true }), 'send')).sent).toBe(true)
+    expect(spoke).toHaveBeenCalledTimes(2)
+    expect(lines.filter(line => line.startsWith('cable: cards not closed'))).toHaveLength(2)
+    expect(lines.filter(line => line.includes('canary'))).toEqual([])
+  })
+})
+
+// A press of Voice on a Needs you row names its card, and the desk says whom its words answer.
+describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design.md, "Voice, pressed")', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const WORDS = 'fix the login screen'
+  // Its agent is on no ring here: with a window on its tab, an agent outside Harness is on none.
+  const PIN: ReplyPin = { id: '0a1b2c3d', agentId: 'o9', engine: 'claude', session: 'claude:s-9', line: 'Merge it?', at: 1_700_000_000_000 }
+  const OTHER: ReplyPin = { ...PIN, id: '1b2c3d4e', agentId: 'a2', engine: 'codex', session: 'codex:t-2' }
+  const PRESS = { agentId: 'o9', replyId: '0a1b2c3d' }
+  const NAME = 'Ghostty agent'
+  const NOT_SENT = 'Not sent. Try again.'
+  const READ = { ok: true as const, selectionId: 'sel', revision: 2, text: 'const answer = 42;', excerpt: 'const answer = 42;', rows: 1, extending: false }
+  const row = ({ id, agentId, engine, at }: ReplyPin): NeedRow => ({
+    id, agentId, engine, text: 'Waiting · Merge it?', at, kind: 'card', act: 'v', where: 'Ghostty', newAt: performance.now(), takes: true,
+  })
+  const settled = async () => { for (let i = 0; i < 12; i++) await settle() }
+  const held = <T>() => {
+    let give!: (value: T) => void
+    const value = new Promise<T>((resolve) => { give = resolve })
+    return { value, give }
+  }
+
+  /** The desk: one card's row, a pin for it, and a send that takes the row away, as one that reached does. The session's
+   *  clock stands still, so no tick of its own says a row. */
+  function desk(over: Partial<CableHost> = {}) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_060_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const state = { rows: [row(PIN)] }
+    const lines: string[] = []
+    const told = {
+      replyPin: vi.fn<NonNullable<CableHost['replyPin']>>(() => ({ ok: true, pin: PIN, name: NAME })),
+      sendReply: vi.fn<NonNullable<CableHost['sendReply']>>(async ({ id }) => {
+        state.rows = state.rows.filter((held) => held.id !== id)
+        return { ok: true }
+      }),
+      clarify: vi.fn<NonNullable<CableHost['clarify']>>(async (id) => {
+        state.rows = state.rows.filter((held) => held.id !== id)
+        return { ok: true }
+      }),
+      transcribe: vi.fn(async () => WORDS), voiceEnded: vi.fn(), spoke: vi.fn(), onFault: vi.fn(),
+      appFocus: vi.fn((): { machineId: string; agentId: string } | undefined => ({ machineId: 'mac-local', agentId: 'a2' })),
+    }
+    const host = makeHost({ needRows: () => state.rows, log: (line) => { lines.push(line) }, ...told, ...over })
+    return { host, state, lines, ...told }
+  }
+
+  /** A dial on that host, greeted, and what it was sent and what the greeting asked forgotten. `order`: the kind of each
+   *  frame since, and whatever a test puts between them. */
+  async function dial(host: CableHost, says: Record<string, unknown> = NEEDS) {
+    const c = await connect(host)
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    c.port.sent.length = 0
+    vi.mocked(host.appFocus!).mockClear()
+    const order: string[] = []
+    const write = c.port.write.bind(c.port)
+    c.port.write = async (bytes) => {
+      await write(bytes)
+      order.push(String(c.port.sent.at(-1)?.t))
+    }
+    let uploads = 0
+    const press = (begin: Record<string, unknown> = PRESS) => {
+      const uploadId = `reply-${++uploads}`
+      c.port.say({ t: 'voice.begin', uploadId, ...begin })
+      for (const frame of heardClip()) c.port.pcm(frame)
+      return uploadId
+    }
+    /** A whole recording, and what the dial was told of it. */
+    const said = async (begin: Record<string, unknown> = PRESS, end: Record<string, unknown> = {}) => {
+      const uploadId = press(begin)
+      c.port.say({ t: 'voice.end', uploadId, ...end })
+      await settled()
+      return c.port.sent.filter((m) => m.uploadId === uploadId)
+    }
+    let commands = 0
+    const draft = async (page: Record<string, unknown>, op: string) => {
+      const requestId = `reply-cmd-${++commands}`
+      c.port.say({ t: 'draft.command', draftId: page.id, revision: page.revision, requestId, op })
+      await settled()
+      return c.port.sent.find((m) => m.requestId === requestId)!
+    }
+    /** Each needs frame's rows, by their ids. */
+    const rows = () => c.port.sent.filter((m) => m.t === 'needs').map((m) => (m.items as Array<{ id: string }>).map(({ id }) => id))
+    return { ...c, order, press, said, draft, rows }
+  }
+  /** A machine list under way in the push chain until it is ended: what is queued after it waits. */
+  function heldPush(session: CableSession, host: CableHost) {
+    const list = held<void>()
+    host.listMachines = async () => {
+      await list.value
+      return { machines: [LOCAL_ROW], source: 'backend' }
+    }
+    const pushed = session.syncMachines(true)
+    return { end: async () => { list.give(); await pushed; await settled() } }
+  }
+  const error = (uploadId: string, message: string) => [{ t: 'voice.error', message, uploadId }]
+  const transcript = (uploadId: string, over: Record<string, unknown> = {}) =>
+    [{ t: 'voice.transcript', routeId: '', text: WORDS, agentId: 'o9', agentName: NAME, needsConfirm: false, uploadId, ...over }]
+
+  describe('its words', () => {
+    it.each([['with the window on another agent', { machineId: 'mac-local', agentId: 'a2' }], ['with no window\'s selection', undefined]])(
+      'go with the pin, and to nobody else, %s', async (_, focused) => {
+        const { host, replyPin, sendReply, appFocus, voiceEnded, spoke } = desk({ route: vi.fn(), routeInWindow: vi.fn() })
+        appFocus.mockReturnValue(focused)
+        const { said } = await dial(host)
+        const now = Date.now()
+        expect(await said()).toEqual(transcript('reply-1'))
+        expect(replyPin.mock.calls).toEqual([['0a1b2c3d', 'o9']])
+        expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+        expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now, card: true }]])
+        // The send closed its card: spoke would close every card of that agent.
+        for (const other of [spoke, appFocus, host.sendTurn, host.route, host.routeInWindow, host.focus, host.openAgent]) {
+          expect(other).not.toHaveBeenCalled()
+        }
+      })
+
+    it('are told as the pin\'s agent and name, cut as the dial keeps it, for one of the ring too', async () => {
+      const { host, voiceEnded } = desk({ replyPin: () => ({ ok: true, pin: { ...PIN, agentId: 'a1' }, name: `${'Ghostty '.repeat(8)}agent` }) })
+      const { said } = await dial(host)
+      expect(await said()).toEqual(
+        transcript('reply-1', { agentId: 'a1', agentName: 'Ghostty Ghostty Ghostty Ghostty Ghostty' }))
+      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'a1' })]])
+    })
+
+    // A list read over a lane, or one that throws, costs the words nothing: whom they answer is the pin's to say.
+    it('wait for no list', async () => {
+      const { host, sendReply } = desk()
+      const { said } = await dial(host)
+      host.listAgents = async () => { throw new Error('no list') }
+      expect(await said()).toEqual(transcript('reply-1'))
+      expect(sendReply).toHaveBeenCalledTimes(1)
+    })
+
+    it('answer the card pinned at the press, though it went while they were recorded', async () => {
+      const { host, replyPin, sendReply, state } = desk()
+      const { port, press } = await dial(host)
+      const uploadId = press()
+      await settled()
+      expect(replyPin).toHaveBeenCalledTimes(1)
+      replyPin.mockReturnValue({ ok: false, message: 'Answered elsewhere.' })
+      state.rows = []
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
+      expect(replyPin).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([['empty', ''], ['blank', ' \n ']])('that are %s are not sent', async (_, words) => {
+      const { host, sendReply, spoke, voiceEnded, transcribe } = desk()
+      transcribe.mockResolvedValue(words)
+      const { said, rows } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', "Didn't catch that"))
+      for (const call of [sendReply, spoke, host.sendTurn]) expect(call).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_words', agentId: 'o9' }]])
+      expect(rows()).toEqual([])
+    })
+
+    it('that were not transcribed are not sent', async () => {
+      const { host, sendReply, voiceEnded, transcribe } = desk()
+      transcribe.mockRejectedValue(new Error('Voice is not available now.'))
+      const { said } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', 'Voice is not available now.'))
+      expect(sendReply).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'transcribe_failed', agentId: 'o9' }]])
+    })
+
+    // An agent no route reaches is refused before anything is recorded, as a plain voice's is, and the card stays.
+    it.each<[string, Partial<CableHost>, string]>([
+      ['whose app refuses them', { voiceRefusal: (id) => (id === 'o9' ? 'Restart Claude Code for voice.' : undefined) }, 'Restart Claude Code for voice.'],
+      ['that takes none', { capsOf: () => 's', hostOf: () => 'ghostty' }, 'This agent is in Ghostty. Type your reply in Ghostty.'],
+    ])('for an agent %s are not recorded', async (_, over, message) => {
+      const { host, sendReply, transcribe } = desk(over)
+      const { said } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', message))
+      for (const call of [transcribe, sendReply]) expect(call).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('refused at Done, with nothing uploaded', () => {
+    const FORM = { formId: 'form-one', formRevision: 2 }
+    const SEARCH = { searchId: 'sel', searchRevision: 2 }
+    const DRAFT = { draftId: 'draft-one', draftRevision: 1, draftOp: 'append' }
+    const QUESTION = { questionToken: 'token', questionIndex: 0 }
+    it.each<[string, Record<string, unknown>]>([
+      ['of 7 digits', { ...PRESS, replyId: '0a1b2c3' }], ['of 9 digits', { ...PRESS, replyId: '0a1b2c3d4' }],
+      ['in upper case', { ...PRESS, replyId: '0A1B2C3D' }], ['of letters that are no digit', { ...PRESS, replyId: 'w0000001' }],
+      ['with a line end after it', { ...PRESS, replyId: '0a1b2c3d\n' }], ['that is a number', { ...PRESS, replyId: 12345678 }],
+      ['that is a list', { ...PRESS, replyId: ['0a1b2c3d'] }], ['that is null', { ...PRESS, replyId: null }],
+      ['that is false', { ...PRESS, replyId: false }], ['that is empty', { ...PRESS, replyId: '' }],
+      ['with no agent', { replyId: '0a1b2c3d' }], ['with an empty agent', { ...PRESS, agentId: '' }],
+      ['with an agent that is a number', { ...PRESS, agentId: 9 }],
+      ['beside a command', { ...PRESS, cmd: 'research' }], ['beside an empty command', { ...PRESS, cmd: '' }],
+      ['beside a selection', { ...PRESS, selectionId: 'sel', selectionRevision: 2 }], ['beside an empty selection', { ...PRESS, selectionId: '' }],
+      ['beside a carried passage', { ...PRESS, carryId: 'quote' }], ['beside a malformed carried passage', { ...PRESS, carryId: 7 }],
+      ['beside a form', { ...PRESS, ...FORM }], ['beside a form\'s id', { ...PRESS, formId: 'form-one' }],
+      ['beside a form\'s revision', { ...PRESS, formRevision: 2 }],
+      ['beside a search', { ...PRESS, ...SEARCH }], ['beside a search\'s id', { ...PRESS, searchId: 'sel' }],
+      ['beside a search\'s revision', { ...PRESS, searchRevision: 2 }],
+      ['beside a draft', { ...PRESS, ...DRAFT }], ['beside a draft\'s id', { ...PRESS, draftId: 'draft-one' }],
+      ['beside a draft\'s revision', { ...PRESS, draftRevision: 1 }], ['beside a draft\'s op', { ...PRESS, draftOp: 'append' }],
+      ['beside a question', { ...PRESS, ...QUESTION }], ['beside a question\'s token', { ...PRESS, questionToken: 'token' }],
+      ['beside a question\'s index', { ...PRESS, questionIndex: 0 }],
+      ['malformed beside a form', { ...PRESS, replyId: 7, ...FORM }],
+    ])('a replyId %s', async (_, begin) => {
+      const purposes = { form: vi.fn(), selectPassage: vi.fn(async () => READ), canSpeakQuestion: vi.fn(() => true), route: vi.fn(), routeInWindow: vi.fn() }
+      const { host, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus, lines } = desk(purposes)
+      const { port, press } = await dial(host)
+      const uploadId = press(begin)
+      await settled()
+      // The firmware drops a voice error that comes before the person lets go.
+      expect(port.sent).toEqual([])
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(port.sent).toEqual(error(uploadId, NOT_SENT))
+      const agentId = typeof begin.agentId === 'string' ? begin.agentId : undefined
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId }]])
+      for (const call of [replyPin, sendReply, transcribe, spoke, appFocus, host.sendTurn, ...Object.values(purposes)]) {
+        expect(call).not.toHaveBeenCalled()
+      }
+      expect(lines).toContain(`cable: voice → error "${NOT_SENT}"`)
+    })
+
+    it.each(['Answered elsewhere.', 'Still sending.'])('a card the desk does not pin, in its words: %s', async (message) => {
+      const { host, sendReply, transcribe, voiceEnded, spoke, appFocus } = desk({ replyPin: () => ({ ok: false, message }) })
+      const { port, press } = await dial(host)
+      const uploadId = press()
+      await settled()
+      expect(port.sent).toEqual([])
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(port.sent.filter((m) => m.uploadId)).toEqual(error(uploadId, message))
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'unlisted', agentId: 'o9' }]])
+      for (const call of [sendReply, transcribe, spoke, appFocus, host.sendTurn]) expect(call).not.toHaveBeenCalled()
+    })
+
+    // The frame that took its row may be lost, and the dial would hold a card that is gone, its buttons on, for good.
+    it('a card the desk does not pin: the dial is told its rows first', async () => {
+      const { host, state } = desk({ replyPin: () => ({ ok: false, message: 'Answered elsewhere.' }) })
+      const { press, port, order, rows } = await dial(host)
+      state.rows = []
+      const uploadId = press()
+      await settled()
+      expect(order).toEqual([])
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(order).toEqual(['needs', 'voice.error'])
+      expect(rows()).toEqual([[]])
+    })
+
+    it('a card the desk does not pin: also when they are as it was last told, and rows that cannot be read cost it no answer', async () => {
+      const { host, onFault } = desk({ replyPin: () => ({ ok: false, message: 'Still sending.' }) })
+      const { said, order } = await dial(host)
+      await said()
+      expect(order).toEqual(['needs', 'voice.error'])
+      host.needRows = () => { throw new Error('canary') }
+      expect(await said()).toEqual(error('reply-2', 'Still sending.'))
+      expect(onFault).not.toHaveBeenCalled()
+    })
+
+    it('a card, on a host that pins none', async () => {
+      const { host, transcribe } = desk({ replyPin: undefined })
+      const { said } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', NOT_SENT))
+      for (const call of [transcribe, host.sendTurn]) expect(call).not.toHaveBeenCalled()
+    })
+
+    it('an abort before Done is a cancelled voice, and the next recording is a plain one', async () => {
+      const { host, voiceEnded } = desk({ replyPin: () => ({ ok: false, message: 'Answered elsewhere.' }) })
+      const { port, press, said } = await dial(host)
+      port.say({ t: 'voice.abort', uploadId: press() })
+      await settled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'o9' }]])
+      expect(await said({ agentId: 'a1' })).toMatchObject([{ t: 'voice.transcript', agentId: 'a2' }])
+      expect(host.sendTurn).toHaveBeenCalledExactlyOnceWith('a2', WORDS)
+    })
+  })
+
+  describe('a send', () => {
+    it.each<[string, Partial<CableHost>, string]>([
+      ['in an app the machine list names', { capsOf: () => 'svf', hostOf: () => 'ghostty' }, '(refused in Ghostty)'],
+      ['with the window on its tab, which names none', {}, '(refused)'],
+    ])('refused keeps the card, and no log line holds its words, %s', async (_, over, logged) => {
+      const { host, sendReply, voiceEnded, spoke, lines } = desk(over)
+      const { said, rows } = await dial(host)
+      sendReply.mockResolvedValueOnce({ ok: false, message: 'secret-session is busy. Say it when it is done.' })
+      expect(await said()).toEqual(error('reply-1', 'secret-session is busy. Say it when it is done.'))
+      sendReply.mockResolvedValueOnce({ ok: false })
+      expect(await said()).toEqual(error('reply-2', 'Could not reach that harness. Check its connection and try again.'))
+      const refused = [{ outcome: 'failed', code: 'refused', agentId: 'o9' }]
+      expect(voiceEnded.mock.calls).toEqual([refused, refused])
+      expect(spoke).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      expect(lines.filter((line) => line.startsWith('cable: voice → '))).toEqual([`cable: voice → error ${logged}`, `cable: voice → error ${logged}`])
+      expect(lines.filter((line) => /secret-session|Merge it|s-9|0a1b2c3d/.test(line))).toEqual([])
+    })
+
+    it.each<[string, NonNullable<CableHost['sendReply']>]>([
+      ['rejects', async () => { throw new Error('canary') }], ['throws', () => { throw new Error('canary') }],
+    ])('that %s keeps the card', async (_, sendReply) => {
+      const { host, voiceEnded, spoke, onFault, lines } = desk({ sendReply })
+      const { said, rows } = await dial(host)
+      expect(await said()).toEqual(error('reply-1', 'Could not send. Check the terminal before trying again.'))
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'send_failed', agentId: 'o9' }]])
+      for (const call of [spoke, onFault]) expect(call).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+
+    it('not answered yet says nothing, and ends nothing', async () => {
+      const answer = held<SendOutcome>()
+      const { host, sendReply, voiceEnded, spoke } = desk()
+      sendReply.mockReturnValueOnce(answer.value)
+      const { said, rows } = await dial(host)
+      expect(await said()).toEqual([])
+      expect(sendReply).toHaveBeenCalledTimes(1)
+      expect(voiceEnded).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      answer.give({ ok: true })
+      await settled()
+      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'o9' })]])
+      expect(spoke).not.toHaveBeenCalled()
+      expect(rows()).toEqual([['0a1b2c3d']])
+    })
+
+    // The words are with the agent by then: a newer recording, or an abort, takes back only the answer.
+    it.each([['a newer recording', { t: 'voice.begin', uploadId: 'newer', agentId: 'a1' }], ['an abort', { t: 'voice.abort', uploadId: 'reply-1' }]])(
+      'that reached after %s takes its row, and is not answered', async (_, message) => {
+        const answer = held<SendOutcome>()
+        const { host, state, sendReply, voiceEnded } = desk()
+        sendReply.mockReturnValueOnce(answer.value)
+        const { port, said, rows } = await dial(host)
+        await said()
+        port.say(message)
+        await settled()
+        state.rows = []
+        answer.give({ ok: true })
+        await settled()
+        expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'o9' })]])
+        expect(rows()).toEqual([[]])
+        expect(port.sent.filter((m) => m.uploadId)).toEqual([])
+      })
+
+    it('that reached once the dial was unplugged costs nothing', async () => {
+      const answer = held<SendOutcome>()
+      const { host, sendReply, voiceEnded, onFault } = desk()
+      sendReply.mockReturnValueOnce(answer.value)
+      const { port, said } = await dial(host)
+      await said()
+      await port.close()
+      answer.give({ ok: true })
+      await settled()
+      expect(voiceEnded.mock.calls).toEqual([[expect.objectContaining({ outcome: 'sent', agentId: 'o9' })]])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(port.sent).toEqual([])
+    })
+
+    it.each<[string, (port: LoopbackPort) => unknown]>([
+      ['aborted', (port) => port.say({ t: 'voice.abort', uploadId: 'reply-1' })],
+      ['replaced by a newer recording', (port) => port.say({ t: 'voice.begin', uploadId: 'newer', agentId: 'a1' })],
+      ['unplugged', (port) => port.close()],
+    ])('is not made of a recording %s while it was transcribed', async (_, end) => {
+      const words = held<string>()
+      const { host, transcribe, sendReply, voiceEnded, spoke } = desk()
+      transcribe.mockReturnValueOnce(words.value)
+      const { port, said, rows } = await dial(host)
+      await said()
+      expect(transcribe).toHaveBeenCalledTimes(1)
+      end(port)
+      words.give(WORDS)
+      await settled()
+      for (const call of [sendReply, host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'cancelled', agentId: 'o9' }]])
+      expect(port.sent.filter((m) => m.uploadId)).toEqual([])
+      expect(rows()).toEqual([])
+    })
+  })
+
+  describe('reviewed first', () => {
+    it('is a draft to the pin\'s agent by its name, and its Send goes by the pin, once', async () => {
+      const { host, replyPin, sendReply, voiceEnded, spoke } = desk()
+      const { said, draft, rows } = await dial(host)
+      const now = Date.now()
+      const [page] = await said(PRESS, { review: true })
+      expect(page).toEqual({ t: 'voice.draft', ok: true, active: true, id: expect.any(String), revision: 1, agentId: 'o9', name: NAME,
+        context: '', text: WORDS, position: 1, total: 1, canUndo: false, canSend: true, locked: false, uploadId: 'reply-1' })
+      expect(sendReply).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+      replyPin.mockReturnValue({ ok: false, message: 'Answered elsewhere.' })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(replyPin).toHaveBeenCalledTimes(1)
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }], [{ outcome: 'draft_sent', agentId: 'o9', since: now, card: true }]])
+      for (const call of [host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
+    })
+
+    it('tells the dial its rows before its answer, which waits for a push under way', async () => {
+      const { host } = desk()
+      const { session, said, draft, order, rows } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      order.length = 0
+      const pushed = heldPush(session, host)
+      await draft(page, 'send')
+      expect(order).toEqual([])
+      await pushed.end()
+      expect(order.slice(-3)).toEqual(['machines.end', 'needs', 'draft.state'])
+      expect(rows()).toEqual([[]])
+    })
+
+    it('sends its words as they were edited', async () => {
+      const { host, sendReply, transcribe } = desk()
+      const { said, draft } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      transcribe.mockResolvedValue('Keep the tests.')
+      const [edited] = await said({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })
+      await draft(edited, 'send')
+      expect(sendReply.mock.calls).toEqual([[PIN, `${WORDS}\n\nKeep the tests.`]])
+    })
+
+    it('keeps the card at Discard', async () => {
+      const { host, sendReply, voiceEnded, spoke } = desk()
+      const { said, draft, rows } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      expect(page).toMatchObject({ t: 'voice.draft', agentId: 'o9' })
+      expect(await draft(page, 'discard')).toMatchObject({ t: 'draft.state', ok: true, active: false })
+      for (const call of [sendReply, host.sendTurn, spoke]) expect(call).not.toHaveBeenCalled()
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }]])
+      expect(rows()).toEqual([])
+    })
+
+    it.each<[string, NonNullable<CableHost['sendReply']>, string]>([
+      ['refused', async () => ({ ok: false, message: 'Still sending.' }), 'Still sending.'],
+      ['refused with no sentence', async () => ({ ok: false }), 'Could not reach that harness. Check its connection.'],
+      ['thrown', async () => { throw new Error('canary') }, 'Could not confirm sending. Check the terminal before retrying.'],
+    ])('keeps the card at a Send %s', async (_, sendReply, message) => {
+      const { host, voiceEnded, spoke } = desk({ sendReply })
+      const { said, draft, rows } = await dial(host)
+      const [page] = await said(PRESS, { review: true })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: false, error: message })
+      expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'other' }]])
+      expect(spoke).not.toHaveBeenCalled()
+      expect(rows()).toEqual([])
+    })
+
+    it('opens no draft of a card the desk does not pin', async () => {
+      const { host, transcribe } = desk({ replyPin: () => ({ ok: false, message: 'Still sending.' }) })
+      const { said } = await dial(host)
+      expect(await said(PRESS, { review: true })).toEqual(error('reply-1', 'Still sending.'))
+      expect(transcribe).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the dial is told its rows first', () => {
+    it('after the count and before its transcript', async () => {
+      const { host, voiceEnded } = desk()
+      const { said, order, rows } = await dial(host)
+      voiceEnded.mockImplementation(({ outcome }: { outcome: string }) => { order.push(outcome) })
+      await said()
+      expect(order).toEqual(['sent', 'needs', 'voice.transcript'])
+      expect(rows()).toEqual([[]])
+    })
+
+    it('also when they are as it was last told', async () => {
+      const { host } = desk({ sendReply: async () => ({ ok: true }) })
+      const { said, order } = await dial(host)
+      await said()
+      expect(order).toEqual(['needs', 'voice.transcript'])
+    })
+
+    it('in the push chain\'s turn: behind a push under way, which the transcript waits for', async () => {
+      const { host } = desk()
+      const { session, said, order } = await dial(host)
+      const pushed = heldPush(session, host)
+      await said()
+      expect(order).toEqual([])
+      await pushed.end()
+      expect(order.slice(-3)).toEqual(['machines.end', 'needs', 'voice.transcript'])
+    })
+
+    it.each([['first', 0], ['second', 1]])('on both dials, pressed on the %s', async (_, pressed) => {
+      const { host, state, sendReply } = desk()
+      state.rows = [row(PIN), row(OTHER)]
+      const dials = [await dial(host), await dial(host, { ...NEEDS, mac: 'cc:dd' })]
+      // The desk says its change to every dial that holds the rows, a microtask later.
+      const reached = sendReply.getMockImplementation()!
+      sendReply.mockImplementation(async (pin, words) => {
+        const sent = await reached(pin, words)
+        queueMicrotask(() => { for (const { session } of dials) void session.syncNeeds() })
+        return sent
+      })
+      const here = dials[pressed], other = dials[1 - pressed]
+      expect(await here.said()).toEqual(transcript('reply-1'))
+      expect(here.order[0]).toBe('needs')
+      expect(here.order.filter((t) => t !== 'needs')).toEqual(['voice.transcript'])
+      expect(here.order.at(-1)).toBe('voice.transcript')
+      expect(new Set(here.rows().map(String))).toEqual(new Set(['1b2c3d4e']))
+      expect(other.order).toEqual(['needs'])
+      expect(other.rows()).toEqual([['1b2c3d4e']])
+    })
+
+    it('on each of two dials that answer a card of their own', async () => {
+      const { host, state, replyPin, sendReply } = desk()
+      state.rows = [row(PIN), row(OTHER)]
+      replyPin.mockImplementation((id) => ({ ok: true, pin: id === PIN.id ? PIN : OTHER, name: NAME }))
+      const one = await dial(host), two = await dial(host, { ...NEEDS, mac: 'cc:dd' })
+      const uploads = [one.press(), two.press({ agentId: 'a2', replyId: '1b2c3d4e' })]
+      one.port.say({ t: 'voice.end', uploadId: uploads[0] })
+      two.port.say({ t: 'voice.end', uploadId: uploads[1] })
+      await settled()
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS], [OTHER, WORDS]])
+      for (const { order } of [one, two]) expect(order).toEqual(['needs', 'voice.transcript'])
+      expect(one.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'o9' })
+      expect(two.port.sent.at(-1)).toMatchObject({ t: 'voice.transcript', agentId: 'a2' })
+    })
+
+    // Its words reached the agent: a person told that they did not would say them again.
+    it('rows that cannot be read cost it no answer, a voice\'s or a draft\'s', async () => {
+      const { host, lines, onFault } = desk()
+      const { said, draft, rows } = await dial(host)
+      host.needRows = () => { throw new Error('canary') }
+      expect(await said()).toEqual(transcript('reply-1'))
+      const [page] = await said(PRESS, { review: true })
+      expect(await draft(page, 'send')).toMatchObject({ t: 'draft.state', ok: true, sent: true })
+      expect(rows()).toEqual([])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(lines.filter((line) => line.startsWith('cable: needs not sent'))).toHaveLength(2)
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+  })
+
+  // Words from the agent's face take all its cards with them (cable/notices.ts `spoken`), and its rows and the answer agree.
+  describe('plain words that reached an agent: the dial is told its rows before its answer', () => {
+    /** A dial whose words, to the agent the window has selected, take its one card's row as the host is told of them. */
+    async function talking(over: Partial<CableHost> = {}, says?: Record<string, unknown>) {
+      const d = desk(over)
+      d.state.rows = [row(OTHER)]
+      const c = await dial(d.host, says)
+      d.voiceEnded.mockImplementation(({ outcome }: { outcome: string }) => { c.order.push(outcome) })
+      d.spoke.mockImplementation((agentId: string) => {
+        d.state.rows = d.state.rows.filter((held) => held.agentId !== agentId)
+        c.order.push('spoke')
+      })
+      return { ...d, ...c }
+    }
+    type Talk = Awaited<ReturnType<typeof talking>>
+    const draftSent = async ({ said, draft, order }: Talk) => {
+      const [page] = await said({ agentId: 'a2' }, { review: true })
+      order.length = 0
+      await draft(page, 'send')
+    }
+    const PLACES: Array<[string, Partial<CableHost>, (talk: Talk) => Promise<unknown>, string, string]> = [
+      ['a voice', {}, ({ said }) => said({ agentId: 'a2' }), 'sent', 'voice.transcript'],
+      ['a draft\'s Send', {}, draftSent, 'draft_sent', 'draft.state'],
+      ['the window\'s route', { routeInWindow: async () => ({ t: 'sent', agentId: 'a2' }) }, ({ said }) => said({}), 'sent', 'voice.transcript'],
+    ]
+
+    it.each(PLACES)('%s', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      await speak(talk)
+      expect(talk.spoke.mock.calls).toEqual([['a2']])
+      expect(talk.order).toEqual([counted, 'spoke', 'needs', answer])
+      expect(talk.rows()).toEqual([[]])
+    })
+
+    it.each(PLACES)('%s: behind a push under way, which its answer waits for', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      const pushed = heldPush(talk.session, talk.host)
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke'])
+      await pushed.end()
+      expect(talk.order.slice(-3)).toEqual(['machines.end', 'needs', answer])
+    })
+
+    it.each(PLACES)('%s that takes no row says none', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      talk.spoke.mockImplementation(() => { talk.order.push('spoke') })
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke', answer])
+    })
+
+    it.each(PLACES)('%s: rows that cannot be read cost it no answer', async (_, over, speak, counted, answer) => {
+      const talk = await talking(over)
+      talk.host.needRows = () => { throw new Error('canary') }
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke', answer])
+      expect(talk.onFault).not.toHaveBeenCalled()
+      expect(talk.lines.filter((line) => line.startsWith('cable: needs not sent'))).toHaveLength(1)
+    })
+
+    // Its answer waits for nothing it did not wait for before.
+    it.each(PLACES)('%s of a dial that does not say needs reads no row and waits for no push', async (_, over, speak, counted, answer) => {
+      const needRows = vi.fn(() => [])
+      const talk = await talking({ ...over, needRows }, ROUND)
+      const pushed = heldPush(talk.session, talk.host)
+      await speak(talk)
+      expect(talk.order).toEqual([counted, 'spoke', answer])
+      expect(needRows).not.toHaveBeenCalled()
+      await pushed.end()
+    })
+  })
+
+  // Its other button asks the agent back, and the host says whether one was sent: these are the frame and its one answer,
+  // whatever the host says, which is no to every one while Clarify is off.
+  describe('Clarify on a card', () => {
+    const CARD = '0a1b2c3d'
+    const NOT_OK = { ok: false, message: NOT_SENT }
+    const COULD_NOT = { ok: false, message: 'Could not send. Check the terminal before trying again.' }
+    const result = (requestId: unknown, over: Record<string, unknown> = { ok: true }) => ({ t: 'clarify.result', id: CARD, requestId, ...over })
+    /** A greeted dial, its presses of Clarify and what it was answered. */
+    async function pressing(host: CableHost, says?: Record<string, unknown>) {
+      const c = await dial(host, says)
+      const press = async (requestId: unknown, id: unknown = CARD) => {
+        c.port.say({ t: 'clarify', id, requestId })
+        await settled()
+      }
+      const answers = () => c.port.sent.filter((m) => m.t === 'clarify.result')
+      return { ...c, press, answers }
+    }
+    /** The monotonic clock and the session's ticks, [ms] on. */
+    const later = async (ms: number) => {
+      vi.advanceTimersByTime(ms)
+      await settled()
+    }
+
+    it('names the card to the host and nothing else, and its answer follows the rows without it', async () => {
+      const { host, clarify, replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus } = desk({ route: vi.fn() })
+      const { press, answers, order, rows } = await pressing(host)
+      await press('press-1')
+      expect(clarify.mock.calls).toEqual([[CARD]])
+      expect(answers()).toEqual([result('press-1')])
+      expect(order).toEqual(['needs', 'clarify.result'])
+      expect(rows()).toEqual([[]])
+      // It is no voice, no tap and no turn of the dial, and it goes by no door of those.
+      for (const other of [replyPin, sendReply, transcribe, voiceEnded, spoke, appFocus, host.sendTurn, host.openAgent, host.focus, host.route]) {
+        expect(other).not.toHaveBeenCalled()
+      }
+    })
+
+    it('is answered in the push chain\'s turn: behind a push under way', async () => {
+      const { host } = desk()
+      const { session, press, order } = await pressing(host)
+      const pushed = heldPush(session, host)
+      await press('press-1')
+      expect(order).toEqual([])
+      await pushed.end()
+      expect(order.slice(-3)).toEqual(['machines.end', 'needs', 'clarify.result'])
+    })
+
+    it('takes its row from both dials, and the other\'s press is told as the host says', async () => {
+      const { host, state, clarify } = desk()
+      state.rows = [row(PIN), row(OTHER)]
+      const [here, other] = [await pressing(host), await pressing(host, { ...NEEDS, mac: 'cc:dd' })]
+      const reached = clarify.getMockImplementation()!
+      clarify.mockImplementationOnce(async (id) => {
+        const sent = await reached(id)
+        // The desk says its change to every dial that holds the rows, a microtask later.
+        queueMicrotask(() => { for (const { session } of [here, other]) void session.syncNeeds() })
+        return sent
+      }).mockImplementation(async () => ({ ok: false, message: 'Answered elsewhere.' }))
+      await here.press('press-1')
+      expect(other.order).toEqual(['needs'])
+      expect(other.rows()).toEqual([[OTHER.id]])
+      // Two dials may draw the same request id, and each dial has a second of its own.
+      await other.press('press-1')
+      expect(here.answers()).toEqual([result('press-1')])
+      expect(other.answers()).toEqual([result('press-1', { ok: false, message: 'Answered elsewhere.' })])
+      expect(clarify).toHaveBeenCalledTimes(2)
+    })
+
+    it.each<[string, SendOutcome, string]>([
+      ['in its words', { ok: false, message: 'Still sending.' }, 'Still sending.'],
+      ['in no words', { ok: false, machine: 'Mac', reason: 'it runs outside Harness' }, NOT_SENT],
+      ['in empty words', { ok: false, message: '' }, NOT_SENT],
+      ['in more than a page\'s line holds', { ok: false, message: 'é'.repeat(100) }, 'é'.repeat(59)],
+    ])('that the host refuses keeps the row, and is told %s', async (_, refusal, message) => {
+      const { host, clarify } = desk()
+      clarify.mockResolvedValueOnce(refusal)
+      const { press, answers, order, rows } = await pressing(host)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', { ok: false, message })])
+      expect(Buffer.byteLength(message)).toBeLessThanOrEqual(119)
+      // Its rows first, also unchanged: the frame that took a card may be lost, and the dial would hold one that is gone.
+      expect(order).toEqual(['needs', 'clarify.result'])
+      expect(rows()).toEqual([[CARD]])
+    })
+
+    it('that the host refuses, of a card whose last frame was lost, takes its row before its answer', async () => {
+      const { host, state, clarify } = desk()
+      clarify.mockResolvedValueOnce({ ok: false, message: 'Answered elsewhere.' })
+      const { press, order, rows } = await pressing(host)
+      state.rows = []
+      await press('press-1')
+      expect(order).toEqual(['needs', 'clarify.result'])
+      expect(rows()).toEqual([[]])
+    })
+
+    it.each<[string, NonNullable<CableHost['clarify']>]>([
+      ['rejects', async () => { throw new Error('canary') }], ['throws', () => { throw new Error('canary') }],
+    ])('whose host %s is told it may have gone, and is no fault', async (_, clarify) => {
+      const { host, onFault, lines } = desk({ clarify })
+      const { press, answers, rows } = await pressing(host)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', COULD_NOT)])
+      expect(rows()).toEqual([])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+
+    it('is not sent on a host that has none', async () => {
+      const { host } = desk({ clarify: undefined })
+      const { press, answers } = await pressing(host)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', NOT_OK)])
+    })
+
+    it.each<[string, unknown, string]>([
+      ['of 7 digits', '0a1b2c3', '0a1b2c3'], ['of 9 digits', '0a1b2c3d4', '0a1b2c3d4'], ['in upper case', '0A1B2C3D', '0A1B2C3D'],
+      ['of a wait\'s row', 'w0000001', 'w0000001'], ['with a line end after it', '0a1b2c3d\n', '0a1b2c3d'],
+      ['longer than a row\'s', 'x'.repeat(200), 'x'.repeat(15)], ['that is empty', '', ''],
+      ['that is a number', 12345678, ''], ['that is a list', [CARD], ''], ['that is null', null, ''], ['that is none', undefined, ''],
+    ])('with an id %s is refused unasked, and named as it can be', async (_, id, named) => {
+      const { host, clarify } = desk()
+      const { port, answers, rows } = await pressing(host)
+      port.say({ t: 'clarify', requestId: 'press-1', ...(id !== undefined && { id }) })
+      await settled()
+      expect(answers()).toEqual([result('press-1', { ...NOT_OK, id: named })])
+      expect(rows()).toEqual([])
+      expect(clarify).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, unknown]>([
+      ['none', undefined], ['empty', ''], ['of 24 bytes', 'r'.repeat(24)], ['of 24 bytes in fewer letters', 'é'.repeat(12)],
+      ['a number', 7], ['a list', ['press-1']], ['null', null],
+    ])('whose request id cannot be read, %s, is neither answered nor asked', async (_, requestId) => {
+      const { host, clarify } = desk()
+      const { port, press } = await pressing(host)
+      await press(requestId)
+      expect(port.sent).toEqual([])
+      expect(clarify).not.toHaveBeenCalled()
+    })
+
+    it.each([['1 byte', 'r'], ['23 bytes', 'r'.repeat(23)], ['23 bytes of fewer letters', `${'é'.repeat(11)}r`]])(
+      'whose request id is %s is answered by it', async (_, requestId) => {
+        const { host } = desk()
+        const { press, answers } = await pressing(host)
+        await press(requestId)
+        expect(answers()).toEqual([result(requestId)])
+      })
+
+    describe('is asked of the host at most once a second a dial', () => {
+      it('a second within 1 s of the last is refused unasked, whichever card it names', async () => {
+        const { host, clarify } = desk()
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await later(999)
+        await press('press-2', OTHER.id)
+        await later(1)
+        await press('press-3', OTHER.id)
+        expect(answers()).toEqual([result('press-1'), result('press-2', { ...NOT_OK, id: OTHER.id }), result('press-3', { ok: true, id: OTHER.id })])
+        expect(clarify.mock.calls).toEqual([[CARD], [OTHER.id]])
+      })
+
+      // One pressed fast would otherwise be refused for as long as it is pressed.
+      it('one refused for that, or malformed, holds no second back', async () => {
+        const { host, clarify } = desk()
+        const { press } = await pressing(host)
+        await press('press-0', 'w0000001')
+        await press('press-1')
+        await later(600)
+        await press('press-2')
+        await later(400)
+        await press('press-3')
+        expect(clarify).toHaveBeenCalledTimes(2)
+      })
+
+      it('is by the monotonic clock: a wall clock set back holds none', async () => {
+        const { host, clarify } = desk()
+        const { press } = await pressing(host)
+        await press('press-1')
+        vi.setSystemTime(Date.now() - 3_600_000)
+        await later(1_000)
+        await press('press-2')
+        expect(clarify).toHaveBeenCalledTimes(2)
+      })
+    })
+
+    describe('sent again under its request id gets the first one\'s answer, and asks nothing', () => {
+      it('while the first is on its way: both are answered once it is', async () => {
+        const answer = held<SendOutcome>()
+        const { host, state, clarify } = desk()
+        clarify.mockReturnValueOnce(answer.value)
+        const { press, answers, order, rows } = await pressing(host)
+        await press('press-1')
+        await press('press-1')
+        await later(5_000)
+        await press('press-1')
+        expect(answers()).toEqual([])
+        state.rows = []
+        order.length = 0
+        answer.give({ ok: true })
+        await settled()
+        expect(clarify).toHaveBeenCalledTimes(1)
+        expect(answers()).toEqual([result('press-1'), result('press-1'), result('press-1')])
+        expect(order).toEqual(['needs', 'clarify.result', 'clarify.result', 'clarify.result'])
+        expect(rows().at(-1)).toEqual([])
+      })
+
+      it.each<[string, SendOutcome, Record<string, unknown>]>([
+        ['reached', { ok: true }, { ok: true }], ['refused', { ok: false, message: 'Still sending.' }, { ok: false, message: 'Still sending.' }],
+      ])('once the first %s, also naming another card', async (_, outcome, told) => {
+        const { host, clarify } = desk()
+        clarify.mockResolvedValueOnce(outcome)
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await press('press-1')
+        await later(5_000)
+        await press('press-1', OTHER.id)
+        expect(clarify).toHaveBeenCalledTimes(1)
+        expect(answers()).toEqual([result('press-1', told), result('press-1', told), result('press-1', told)])
+      })
+
+      it('also of one refused unasked: the person was told it was not sent', async () => {
+        const { host, clarify } = desk()
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await press('press-2', OTHER.id)
+        await later(2_000)
+        await press('press-2', OTHER.id)
+        expect(clarify.mock.calls).toEqual([[CARD]])
+        const refused = result('press-2', { ...NOT_OK, id: OTHER.id })
+        expect(answers().slice(1)).toEqual([refused, refused])
+      })
+
+      it('of the 16 newest', async () => {
+        const { host, clarify } = desk()
+        clarify.mockImplementation(async () => ({ ok: false, message: 'Answered elsewhere.' }))
+        const { press } = await pressing(host)
+        for (let n = 0; n < 17; n += 1) {
+          await press(`press-${n}`)
+          await later(1_000)
+        }
+        await press('press-1')
+        expect(clarify).toHaveBeenCalledTimes(17)
+        await press('press-0')
+        expect(clarify).toHaveBeenCalledTimes(18)
+      })
+    })
+
+    it('on its way as the dial is unplugged costs nothing, and no later port is answered', async () => {
+      const answer = held<SendOutcome>()
+      const { host, clarify, onFault } = desk()
+      clarify.mockReturnValueOnce(answer.value)
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
+        ports.push(new LoopbackPort(onData, onClosed))
+        return ports.at(-1)!
+      })
+      onTestFinished(() => session.stop())
+      session.start()
+      await settled()
+      ports[0].say(NEEDS)
+      await settled()
+      ports[0].say({ t: 'clarify', id: CARD, requestId: 'press-1' })
+      await settled()
+      expect(clarify).toHaveBeenCalledTimes(1)
+      await ports[0].close()
+      for (let n = 0; n < 5; n += 1) await later(1_000)
+      ports[1].say(NEEDS)
+      await settled()
+      answer.give({ ok: true })
+      await settled()
+      for (const { sent } of ports) expect(sent.filter((m) => m.t === 'clarify.result')).toEqual([])
+      expect(onFault).not.toHaveBeenCalled()
+      // Asked for there under its request id, it is told what became of it.
+      ports[1].say({ t: 'clarify', id: CARD, requestId: 'press-1' })
+      await settled()
+      expect(ports[1].sent.filter((m) => m.t === 'clarify.result')).toEqual([result('press-1')])
+      expect(clarify).toHaveBeenCalledTimes(1)
+    })
+
+    it('rows that cannot be read cost it no answer', async () => {
+      const { host, lines, onFault } = desk()
+      const { press, answers } = await pressing(host)
+      host.needRows = () => { throw new Error('canary') }
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1')])
+      expect(onFault).not.toHaveBeenCalled()
+      expect(lines.filter((line) => line.startsWith('cable: needs not sent'))).toHaveLength(1)
+      expect(lines.filter((line) => line.includes('canary'))).toEqual([])
+    })
+
+    it('is logged in fixed words: no id, no request and no words of its agent\'s', async () => {
+      const { host, clarify, lines } = desk()
+      const { press } = await pressing(host)
+      lines.length = 0
+      await press('press-1')
+      await later(1_000)
+      clarify.mockResolvedValueOnce({ ok: false, message: 'secret-session is busy. Say it when it is done.' })
+      await press('press-2')
+      await later(1_000)
+      clarify.mockRejectedValueOnce(new Error('secret-session'))
+      await press('press-3')
+      // One the host is not asked about says nothing: a dial that floods would fill the log.
+      await press('press-4')
+      await press('press-5', 'w0000001')
+      expect(lines.filter((line) => line.includes('clarify'))).toEqual(
+        ['cable: clarify → sent', 'cable: clarify → refused', 'cable: clarify → failed · Error'])
+      expect(lines.filter((line) => /secret-session|Merge it|s-9|0a1b2c3d|press-/.test(line))).toEqual([])
+    })
+
+    it('leaves a recording under way as it is', async () => {
+      const { host, sendReply, voiceEnded } = desk({ clarify: async () => ({ ok: false, message: 'Still sending.' }) })
+      const { port, press, answers } = await pressing(host)
+      const uploadId = 'take-1'
+      port.say({ t: 'voice.begin', uploadId, ...PRESS })
+      for (const frame of heardClip()) port.pcm(frame)
+      await press('press-1')
+      expect(answers()).toEqual([result('press-1', { ok: false, message: 'Still sending.' })])
+      expect(voiceEnded).not.toHaveBeenCalled()
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      expect(sendReply.mock.calls).toEqual([[PIN, WORDS]])
+      expect(port.sent.filter((m) => m.uploadId)).toEqual(transcript(uploadId))
+    })
+  })
+
+  // Recorded from the commit before the purpose (d77d8d7006): every frame a dial was sent, what its host was asked and every
+  // answer logged, in their order, over one script of each kind of voice, the window's selection on a2 throughout.
+  describe('a voice with no replyId is what it was', () => {
+    async function script(says: Record<string, unknown>): Promise<string[]> {
+      vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_060_000 })
+      onTestFinished(() => { vi.useRealTimers() })
+      const told: string[] = []
+      const heard = (name: string, ...args: unknown[]) => { told.push(`${name} ${args.map((arg) => JSON.stringify(arg)).join(' ')}`) }
+      let words = WORDS
+      let routed: WindowRoute = { t: 'unavailable' }
+      let sent: () => Promise<void | SendOutcome> = async () => {}
+      const { session, port } = await connect(makeHost({
+        appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }),
+        capsOf: (id) => (id === 'o1' ? 's' : undefined), hostOf: (id) => (id.startsWith('o') ? 'orca' : undefined),
+        voiceRefusal: (id) => (id === 'o2' ? 'Restart Claude Code for voice.' : undefined),
+        canSpeakQuestion: () => true, needRows: () => [],
+        listAgents: async () => [...AGENTS, { id: 'o3', name: 'Orca agent', engine: 'claude' }],
+        transcribe: async () => { told.push('transcribe'); return words },
+        route: async (text) => { heard('route', text); return { agentId: 'a1', confidence: 0.9, reason: 'name matched' } },
+        routeInWindow: async (text) => { heard('routeInWindow', text); return routed },
+        form: async (c) => { heard('form', c.op); return { ok: true, active: true, canQuery: true, queryId: c.queryId, revision: 2 } },
+        selectPassage: async (c) => { heard('selectPassage', c.op); return c.op === 'search' ? { ...READ, query: c.query, match: 0, matches: 0 } : READ },
+        sendTurn: (agentId, text) => { heard('sendTurn', agentId, text); return sent() },
+        replyPin: () => { told.push('replyPin'); return { ok: false, message: 'never' } },
+        sendReply: async () => { told.push('sendReply'); return { ok: false } },
+        voiceEnded: (end) => heard('voiceEnded', end), spoke: (agentId) => heard('spoke', agentId),
+        log: (line) => { if (line.startsWith('cable: voice → ')) told.push(line) },
+      }))
+      onTestFinished(() => session.stop())
+      port.say(says)
+      await settled()
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        await write(bytes)
+        told.push(JSON.stringify(port.sent.at(-1)))
+      }
+      const now = Date.now()
+      let turns = 0
+      const say = async (begin: Record<string, unknown> = {}, end: Record<string, unknown> = {}) => {
+        const uploadId = `u${++turns}`
+        told.push(`-- ${uploadId}`)
+        port.say({ t: 'voice.begin', uploadId, ...begin })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end', uploadId, ...end })
+        await settled()
+        return port.sent.at(-1)!
+      }
+      const command = async (page: Record<string, unknown>, op: string) => {
+        port.say({ t: 'draft.command', draftId: page.id, revision: page.revision, requestId: op, op })
+        await settled()
+      }
+      await say({ agentId: 'a1' })
+      await say({ agentId: 'a1', cmd: 'research' })
+      await say()
+      routed = { t: 'sent', agentId: 'a2' }
+      await say()
+      await say({ agentId: 'a1', selectionId: 'sel', selectionRevision: 2 })
+      port.say({ t: 'carry.prepare', carryId: 'quote', requestId: 'prepare', agentId: 'a2', selectionId: 'sel', revision: 2 })
+      await settled()
+      await say({ agentId: 'a1', carryId: 'quote' })
+      await say({ agentId: 'a1', carryId: 'gone' })
+      await say({ formId: 'form-one', formRevision: 2 })
+      await say({ agentId: 'a2', searchId: 'sel', searchRevision: 2 })
+      await session.question('a1', 'q-speak', [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }])
+      port.say({ t: 'question.read', agentId: 'a1', requestId: 'read' })
+      await settled()
+      await say({ agentId: 'a1', questionToken: port.sent.at(-1)!.token, questionIndex: 0 })
+      await say({ agentId: 'a1', questionToken: 'stale', questionIndex: 0 })
+      const page = await say({ agentId: 'a1' }, { review: true })
+      const edited = await say({ draftId: page.id, draftRevision: page.revision, draftOp: 'append' })
+      await command(edited, 'send')
+      await say({ draftId: page.id, draftRevision: 9, draftOp: 'append' })
+      await command(await say({ agentId: 'a1' }, { review: true }), 'discard')
+      // The tab's selection takes plain words, so an agent the dial may not talk to is named beside a passage.
+      for (const agentId of ['o1', 'o2']) await say({ agentId, carryId: 'quote' })
+      sent = async () => ({ ok: false, message: 'Busy.' })
+      await say({ agentId: 'a1' })
+      await say({ agentId: 'o3', selectionId: 'sel', selectionRevision: 2 })
+      sent = async () => { throw new Error('gone') }
+      await say({ agentId: 'a1' })
+      words = ''
+      await say({ agentId: 'a1' })
+      port.say({ t: 'voice.begin', uploadId: 'dropped', agentId: 'a1' })
+      port.say({ t: 'voice.abort', uploadId: 'dropped' })
+      await settled()
+      return told.map((line) => line.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<uuid>').replaceAll(String(now), '<now>'))
+    }
+
+    it.each([['a round dial', ROUND], ['a round dial that says needs', NEEDS], ['a Harness Pro', { ...ROUND, ...PRO, fw: '0.1.16' }]])('%s', async (_, says) => {
+      expect(await script(says)).toEqual(AS_IT_WAS)
+    })
+
+    const AS_IT_WAS: string[] = [
+      '-- u1',
+      'transcribe',
+      'sendTurn "a2" "fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'spoke "a2"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u1"}',
+      '-- u2',
+      'transcribe',
+      'sendTurn "a2" "/research fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'spoke "a2"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u2"}',
+      '-- u3',
+      'transcribe',
+      'routeInWindow "fix the login screen"',
+      'route "fix the login screen"',
+      'sendTurn "a1" "fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'spoke "a1"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"uploadId":"u3"}',
+      '-- u4',
+      'transcribe',
+      'routeInWindow "fix the login screen"',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'spoke "a2"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u4"}',
+      '-- u5',
+      'selectPassage "pin"',
+      'selectPassage "cancel"',
+      'transcribe',
+      'sendTurn "a1" "fix the login screen\\n\\nContext I selected from this agent\'s terminal:\\n> const answer = 42;"',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'spoke "a1"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"uploadId":"u5"}',
+      'selectPassage "pin"',
+      'selectPassage "cancel"',
+      '{"t":"carry.state","requestId":"prepare","carryId":"quote","ok":true,"active":true,"sourceName":"Device firmware voice","excerpt":"const answer = 42;","rows":1,"ttlMs":300000}',
+      '-- u6',
+      'transcribe',
+      'sendTurn "a1" "fix the login screen\\n\\nContext I selected from harness \\"Device firmware voice\\":\\n> const answer = 42;"',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'spoke "a1"',
+      '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"carryId":"quote","uploadId":"u6"}',
+      '-- u7',
+      'voiceEnded {"outcome":"failed","code":"unlisted","agentId":"a1"}',
+      'cable: voice → error "The carried text expired. Choose it again."',
+      '{"t":"voice.error","message":"The carried text expired. Choose it again.","uploadId":"u7"}',
+      '-- u8',
+      'form "query.begin"',
+      'transcribe',
+      'form "query"',
+      'form "query.cancel"',
+      '{"t":"voice.form","formId":"form-one","ok":true,"active":true,"canQuery":true,"queryId":"u8","revision":2,"uploadId":"u8"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u9',
+      'selectPassage "read"',
+      'transcribe',
+      'selectPassage "search"',
+      '{"t":"voice.search","agentId":"a2","ok":true,"selectionId":"sel","revision":2,"text":"const answer = 42;","excerpt":"const answer = 42;","rows":1,"extending":false,"query":"fix the login screen","match":0,"matches":0,"uploadId":"u9"}',
+      'voiceEnded {"outcome":"other"}',
+      '{"t":"question","agentId":"a1","name":"Fix login screen","machine":"","id":"q-speak","questions":[{"key":"","q":"Which scope?","options":[]}]}',
+      '{"t":"question.state","agentId":"a1","requestId":"read","name":"Fix login screen","engine":"claude","machine":"","ok":true,"id":"q-speak","token":"<uuid>","questions":[{"key":"scope","q":"Which scope?","options":["File","Project"],"multi":false,"canText":true}],"submitted":false}',
+      '-- u10',
+      'transcribe',
+      '{"t":"voice.question","agentId":"a1","token":"<uuid>","questionIndex":0,"draftId":"<uuid>","text":"fix the login screen","uploadId":"u10"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u11',
+      'cable: voice → error "This question changed. Open it again."',
+      '{"t":"voice.error","message":"This question changed. Open it again.","uploadId":"u11"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u12',
+      'transcribe',
+      '{"t":"voice.draft","ok":true,"active":true,"id":"<uuid>","revision":1,"agentId":"a2","name":"Device firmware voice","context":"","text":"fix the login screen","position":1,"total":1,"canUndo":false,"canSend":true,"locked":false,"uploadId":"u12"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u13',
+      'transcribe',
+      '{"t":"voice.draft","ok":true,"active":true,"id":"<uuid>","revision":2,"agentId":"a2","name":"Device firmware voice","context":"","text":"fix the login screen\\n\\nfix the login screen","position":1,"total":1,"canUndo":true,"canSend":true,"locked":false,"uploadId":"u13"}',
+      'voiceEnded {"outcome":"other"}',
+      'sendTurn "a2" "fix the login screen\\n\\nfix the login screen"',
+      'voiceEnded {"outcome":"draft_sent","agentId":"a2","since":<now>}',
+      'spoke "a2"',
+      '{"t":"draft.state","requestId":"send","ok":true,"active":false,"id":"<uuid>","revision":2,"sent":true}',
+      '-- u14',
+      'cable: voice → error "That draft changed. Review it again."',
+      '{"t":"voice.error","message":"That draft changed. Review it again.","uploadId":"u14"}',
+      'voiceEnded {"outcome":"other"}',
+      '-- u15',
+      'transcribe',
+      '{"t":"voice.draft","ok":true,"active":true,"id":"<uuid>","revision":1,"agentId":"a2","name":"Device firmware voice","context":"","text":"fix the login screen","position":1,"total":1,"canUndo":false,"canSend":true,"locked":false,"uploadId":"u15"}',
+      'voiceEnded {"outcome":"other"}',
+      '{"t":"draft.state","requestId":"discard","ok":true,"active":false,"id":"<uuid>","revision":1}',
+      '-- u16',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"o1"}',
+      'cable: voice → error "This agent is in Orca. Type your reply in Orca."',
+      '{"t":"voice.error","message":"This agent is in Orca. Type your reply in Orca.","uploadId":"u16"}',
+      '-- u17',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"o2"}',
+      'cable: voice → error "Restart Claude Code for voice."',
+      '{"t":"voice.error","message":"Restart Claude Code for voice.","uploadId":"u17"}',
+      '-- u18',
+      'transcribe',
+      'sendTurn "a2" "fix the login screen"',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"a2"}',
+      'cable: voice → error "Busy."',
+      '{"t":"voice.error","message":"Busy.","uploadId":"u18"}',
+      '-- u19',
+      'selectPassage "pin"',
+      'selectPassage "cancel"',
+      'transcribe',
+      'sendTurn "o3" "fix the login screen\\n\\nContext I selected from this agent\'s terminal:\\n> const answer = 42;"',
+      'voiceEnded {"outcome":"failed","code":"refused","agentId":"o3"}',
+      'cable: voice → error (refused in Orca)',
+      '{"t":"voice.error","message":"Busy.","uploadId":"u19"}',
+      '-- u20',
+      'transcribe',
+      'sendTurn "a2" "fix the login screen"',
+      'voiceEnded {"outcome":"failed","code":"send_failed","agentId":"a2"}',
+      'cable: voice → error "Could not send. Check the terminal before trying again."',
+      '{"t":"voice.error","message":"Could not send. Check the terminal before trying again.","uploadId":"u20"}',
+      '-- u21',
+      'transcribe',
+      'voiceEnded {"outcome":"failed","code":"no_words","agentId":"a2"}',
+      'cable: voice → error "Didn\'t catch that"',
+      '{"t":"voice.error","message":"Didn\'t catch that","uploadId":"u21"}',
+      'voiceEnded {"outcome":"cancelled","agentId":"a2"}',
+    ]
+  })
+})
+
 describe('spoken output search purpose', () => {
   const metadata = { agentId: 'a2', searchId: 'search-one', searchRevision: 3 }
   const read = { ok: true as const, selectionId: 'search-one', revision: 3, rows: 1, excerpt: 'line', extending: false }
@@ -5664,6 +7002,772 @@ describe("a notice card after its agent's turn start", () => {
       expect(ofType(port, 'notif.replace')).toEqual([])
       expect(ofType(port, 'question')).toEqual([])
     } finally { await session.stop() }
+  })
+})
+
+describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The cable")', () => {
+  // As each firmware greets. The round dial's next one says needs too.
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const POD = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO }
+  const THREE: CableAgent[] = [...AGENTS, { id: 'h3', name: 'Pane agent', engine: 'claude' }]
+  const CARD = `${SHOWN_ONLY_PREFIX}0a1b2c3d`
+  const WAIT = `${SHOWN_ONLY_PREFIX}w2`
+  const notice = [{ key: 'notice', q: 'Waiting · Merge it?', options: ['In Orca'] }]
+  const prompt = [{ key: 'prompt', q: 'Run the tests? · answer in Ghostty', options: ['In Ghostty'] }]
+  const pane = [{ key: 'scope', q: 'Which scope?', options: ['All', 'This file'] }]
+  const unread = (agentId: string, text: string, question = true): UnreadNotification =>
+    ({ agentId, machineId: 'mac-local', question, text })
+  const needRow = (over: Partial<NeedRow> = {}): NeedRow => ({
+    id: '0a1b2c3d', agentId: 'a1', engine: 'claude', text: 'Waiting · Merge it?', at: Date.now(), kind: 'card', act: '', where: 'Orca',
+    newAt: performance.now(), takes: true, ...over,
+  })
+  const waitRow = () => needRow({ id: 'w0000001', agentId: 'a2', engine: 'codex', text: 'Run the tests?', kind: 'wait', where: 'Ghostty' })
+  const paneRow = () => needRow({ id: 'q0000001', agentId: 'h3', text: 'Which scope?', kind: 'pane', where: 'Harness' })
+  const ofType = (port: LoopbackPort, t: string) => port.sent.filter((m) => m.t === t)
+  const only = (port: LoopbackPort, ...types: string[]) => port.types().filter((t) => types.includes(t))
+  /** Each needs frame's rows by their ids, with `r` and `t` for a ring and a take. */
+  const marks = (port: LoopbackPort) => ofType(port, 'needs').map((m) =>
+    (m.items as Array<{ id: string; ring?: true; take?: true }>).map(({ id, ring, take }) => `${id}${ring ? ' r' : ''}${take ? ' t' : ''}`))
+  const clear = (port: LoopbackPort) => { port.sent.length = 0 }
+  // The session's clock stands still but for a tick, so everything a message sets off has gone after a few turns.
+  const settled = async () => { for (let i = 0; i < 5; i++) await settle() }
+  const tick = async () => {
+    vi.advanceTimersByTime(1_000)
+    await settled()
+  }
+
+  /** What the devices hold: the rows, the drawer rows of the cards and the waits, and the window's news. */
+  function desk(over: Partial<CableHost> = {}) {
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'], now: 1_700_000_000_000 })
+    onTestFinished(() => { vi.useRealTimers() })
+    const state = { rows: [] as NeedRow[], asked: [] as UnreadNotification[], news: [] as UnreadNotification[] }
+    const listUnread = vi.fn((opts?: { needs?: boolean }) => {
+      const asked = opts?.needs ? [] : state.asked
+      return [...asked, ...state.news.filter((row) => !asked.some(({ agentId }) => agentId === row.agentId))]
+    })
+    const needRows = vi.fn(() => state.rows)
+    const host = makeHost({
+      listAgents: async () => THREE, agentTotal: () => THREE.length, listUnread, needRows,
+      describe: (id) => {
+        const agent = THREE.find((a) => a.id === id)
+        return agent && { name: agent.name, engine: agent.engine ?? '', machine: 'Mac' }
+      },
+      ...over,
+    })
+    return { host, state, listUnread, needRows }
+  }
+
+  async function greeted(host: CableHost, says: Record<string, unknown> = NEEDS, log?: DialLog) {
+    const c = await connect(host, log)
+    onTestFinished(() => c.session.stop())
+    c.port.say(says)
+    await settled()
+    return c
+  }
+
+  /** A machine list under way in the push chain until it is released: what is queued after it waits. */
+  function heldPush(session: CableSession, host: CableHost) {
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    host.listMachines = async () => {
+      await held
+      return { machines: [LOCAL_ROW], source: 'backend' }
+    }
+    const pushed = session.syncMachines(true)
+    return { pushed, release }
+  }
+
+  describe('the capability', () => {
+    const features = (port: LoopbackPort) => ofType(port, 'welcome')[0].features as string[]
+
+    it.each<[string, Record<string, unknown>]>([
+      ['absent', {}], ['true', { needs: true }], ['1', { needs: 1 }], ['v2', { needs: 'v2' }], ['empty', { needs: '' }],
+    ])('%s is off: no rows go, and none are read', async (_, says) => {
+      const { host, state, needRows, listUnread } = desk()
+      state.rows = [needRow()]
+      const { session, port } = await greeted(host, { ...ROUND, ...says })
+      expect(features(port)).not.toContain('needs')
+      expect(session.wantsNeeds).toBe(false)
+      await session.syncNeeds(true)
+      await tick()
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(ofType(port, 'needs')).toEqual([])
+      expect(needRows).not.toHaveBeenCalled()
+      expect(listUnread.mock.calls).toEqual([[{ needs: false }], [{ needs: false }]])
+    })
+
+    const FULL: Partial<CableHost> = {
+      form: async () => ({ ok: false, active: false, error: 'test' }),
+      visit: async () => ({ ok: false, active: false, error: 'test' }),
+      selectPassage: async () => ({ ok: false, error: 'test' }),
+      answerReviewed: async () => ({ ok: false, error: 'test' }),
+      needRows: () => [],
+    }
+    const NINE = ['voice.draft', 'agents.refresh', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings']
+
+    it('is a tenth name in the fullest round-dial welcome, which had nine', async () => {
+      const ten = features((await greeted(appHost(FULL).host)).port)
+      expect(ten).toEqual([...NINE.slice(0, 8), 'needs', 'settings'])
+      // The dial drops every feature of a welcome that lists more than 16 names.
+      expect(ten.length).toBeLessThanOrEqual(16)
+      expect(features((await greeted(appHost(FULL).host, ROUND)).port)).toEqual(NINE)
+    })
+
+    it('is not named, nor on, with a host that has no rows', async () => {
+      const { session, port } = await greeted(appHost({ ...FULL, needRows: undefined }).host)
+      expect(features(port)).toEqual(NINE)
+      expect(session.wantsNeeds).toBe(false)
+    })
+
+    it("is named in the greeting's log line", async () => {
+      const log = vi.fn()
+      await greeted(desk({ log }).host)
+      expect(log.mock.calls.map(([line]) => line)).toContainEqual(expect.stringMatching(/caps appFilter,questionTier,needs$/))
+    })
+
+    it('is wanted while the dial that says it is connected', async () => {
+      const { session, port } = await greeted(desk().host)
+      expect(session.wantsNeeds).toBe(true)
+      await port.close()
+      expect(session.wantsNeeds).toBe(false)
+    })
+
+    it('ends with its port', async () => {
+      const ports: LoopbackPort[] = []
+      const session = new CableSession(desk().host, tmpLog(), async (onData, onClosed) => {
+        const port = new LoopbackPort(onData, onClosed)
+        ports.push(port)
+        return port
+      })
+      onTestFinished(() => session.stop())
+      session.start()
+      await settled()
+      ports[0].say(NEEDS)
+      await settled()
+      await ports[0].close()
+      for (let i = 0; i < 3; i++) await tick()
+      // Nothing has greeted on the new port: what it is, is not known.
+      await session.question('a1', CARD, notice)
+      expect(ofType(ports[1], 'question')).toMatchObject([{ agentId: 'a1', id: CARD }])
+    })
+
+    it('is off for a dial without it that greets on the same port', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      clear(port)
+      port.say({ ...ROUND, mac: 'cc:dd' })
+      await settled()
+      await tick()
+      expect(session.wantsNeeds).toBe(false)
+      expect(ofType(port, 'needs')).toEqual([])
+    })
+
+    it('is neither wanted nor served before its greeting is answered', async () => {
+      const { host, state, needRows } = desk()
+      state.rows = [needRow()]
+      const { session, port } = await connect(host)
+      onTestFinished(() => session.stop())
+      let answer!: () => void
+      const answered = new Promise<void>((resolve) => { answer = resolve })
+      const write = port.write.bind(port)
+      port.write = async (bytes) => {
+        await answered
+        return write(bytes)
+      }
+      port.say(NEEDS)
+      await settled()
+      expect(session.wantsNeeds).toBe(false)
+      await session.syncNeeds(true)
+      expect(needRows).not.toHaveBeenCalled()
+      answer()
+      await settled()
+      expect(session.wantsNeeds).toBe(true)
+      expect(ofType(port, 'needs')).toHaveLength(1)
+    })
+  })
+
+  describe('the list', () => {
+    it('comes at the attach after the lists and the drawer, and before the questions asked meanwhile', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow({ newAt: undefined })]
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      host.onDialAttached = () => { void c.session.question('h3', 'req-1', pane) }
+      c.port.say(NEEDS)
+      await settled()
+      expect(only(c.port, 'welcome', 'machines.end', 'swarms', 'agents.end', 'notif.replace', 'needs', 'question'))
+        .toEqual(['welcome', 'machines.end', 'swarms', 'agents.end', 'notif.replace', 'needs', 'question'])
+      expect(ofType(c.port, 'needs')).toEqual([{ t: 'needs', total: 1, items: [{
+        id: '0a1b2c3d', agentId: 'a1', name: 'Fix login screen', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 0,
+        kind: 'card', act: '', where: 'Orca',
+      }] }])
+    })
+
+    it('is said at the attach when it is empty', async () => {
+      const { port } = await greeted(desk().host)
+      expect(ofType(port, 'needs')).toEqual([{ t: 'needs', total: 0, items: [] }])
+    })
+
+    it('is not said while the dial greets: not by the tick, by the host, nor by the dial asking for its lists', async () => {
+      let land!: () => void
+      const { host, state } = desk({ onDialAttached: () => new Promise<void>((resolve) => { land = resolve }) })
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      port.say({ t: 'agents.list' })
+      await settled()
+      await tick()
+      await session.syncNeeds(true)
+      expect(ofType(port, 'needs')).toEqual([])
+      state.rows = [needRow()]
+      land()
+      await settled()
+      // It rang while the dial greeted: the greeting's push says it, after its drawer, and only it.
+      expect(only(port, 'agents.end', 'notif.replace', 'needs').slice(-3)).toEqual(['agents.end', 'notif.replace', 'needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
+    it('one on its way as the dial greets anew waits for the push too', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      clear(port)
+      const { pushed, release } = heldPush(session, host)
+      const said = session.syncNeeds(true)
+      let land!: () => void
+      host.onDialAttached = () => new Promise<void>((resolve) => { land = resolve })
+      port.say({ ...NEEDS, fw: '0.1.7' })
+      await settled()
+      state.rows = [needRow()]
+      release()
+      await Promise.all([pushed, said])
+      expect(ofType(port, 'needs')).toEqual([])
+      land()
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
+    it('goes on the push chain, with the rows as they are at its turn', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      clear(port)
+      const { pushed, release } = heldPush(session, host)
+      const said = session.syncNeeds()
+      await settled()
+      expect(port.types()).toEqual([])
+      state.rows = [needRow()]
+      release()
+      await Promise.all([pushed, said])
+      expect(port.types()).toEqual(['machines.begin', 'machine', 'machines.end', 'needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
+    it('is said at once when the host says it changed, and once', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      clear(port)
+      state.rows = [needRow()]
+      await session.syncNeeds()
+      expect(port.types()).toEqual(['needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+      await session.syncNeeds()
+      expect(ofType(port, 'needs')).toHaveLength(1)
+      await session.syncNeeds(true)
+      expect(marks(port)).toEqual([['0a1b2c3d r t'], ['0a1b2c3d t']])
+    })
+
+    it('is said by the tick when a row changed, and not for its ages alone', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow()]
+      const { port } = await greeted(host)
+      clear(port)
+      for (let i = 0; i < 4; i++) await tick()
+      expect(ofType(port, 'needs')).toEqual([])
+      state.rows = [{ ...state.rows[0], text: 'Waiting · Merge it now?' }]
+      await tick()
+      expect(ofType(port, 'needs')).toMatchObject([{ total: 1, items: [{ text: 'Waiting · Merge it now?', ageS: 5 }] }])
+      state.rows = []
+      await tick()
+      expect(ofType(port, 'needs').slice(1)).toEqual([{ t: 'needs', total: 0, items: [] }])
+    })
+
+    it('a keepalive says nothing again', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow()]
+      const { port } = await greeted(host)
+      clear(port)
+      port.say(NEEDS)
+      await settled()
+      expect(port.types()).toContain('welcome')
+      await tick()
+      expect(ofType(port, 'needs')).toEqual([])
+    })
+
+    it('one on its way as a keepalive no longer says needs is not sent', async () => {
+      const { host, needRows } = desk()
+      const { session, port } = await greeted(host)
+      const { pushed, release } = heldPush(session, host)
+      const said = session.syncNeeds(true)
+      clear(port)
+      needRows.mockClear()
+      port.say(ROUND)
+      await settled()
+      release()
+      await Promise.all([pushed, said])
+      expect(ofType(port, 'needs')).toEqual([])
+      expect(needRows).not.toHaveBeenCalled()
+    })
+
+    it('name each agent and its machine as the dial keeps them, half an emoji as ?', async () => {
+      const { host, state } = desk({ describe: () => ({ name: `\ud83d${'n'.repeat(60)}`, engine: '', machine: `m ${'m'.repeat(60)}` }) })
+      state.rows = [needRow()]
+      const { port } = await greeted(host)
+      expect(ofType(port, 'needs')[0].items).toMatchObject([{ name: `?${'n'.repeat(38)}`, machine: `m ${'m'.repeat(37)}` }])
+    })
+
+    // A dial that rebooted with its port open greets as a keepalive and asks for its lists.
+    it("the dial's own agents.list says every row again, with no ring and no take; one that comes later has both", async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      await session.syncNeeds()
+      expect(marks(port)).toEqual([[], ['0a1b2c3d r t']])
+      await tick()
+      clear(port)
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(only(port, 'agents.end', 'notif.replace', 'needs')).toEqual(['agents.end', 'notif.replace', 'needs'])
+      expect(marks(port)).toEqual([['0a1b2c3d']])
+      state.rows = [...state.rows, waitRow()]
+      await tick()
+      expect(marks(port)).toEqual([['0a1b2c3d'], ['0a1b2c3d', 'w0000001 r t']])
+    })
+
+    // A dial asks for its lists as it greets, while the greeting's own push still waits for the reads its attach started:
+    // it holds no row to lose, and that push is yet to say them.
+    it('a row that comes between its greeting and its own agents.list rings and takes the screen', async () => {
+      let landed!: () => void
+      const reads = new Promise<void>((resolve) => { landed = resolve })
+      const { host, state } = desk({ onDialAttached: () => reads })
+      const { port } = await greeted(host)
+      vi.advanceTimersByTime(10)
+      state.rows = [needRow()]
+      vi.advanceTimersByTime(10)
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(marks(port)).toEqual([])
+      landed()
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+    })
+
+    it('nor does its agents.list ring a row that came before any frame said it (P8)', async () => {
+      const { host, state } = desk()
+      const { port } = await greeted(host)
+      clear(port)
+      state.rows = [needRow()]
+      vi.advanceTimersByTime(10)
+      port.say({ t: 'agents.list' })
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d']])
+    })
+
+    it('its agents.list says them after its drawer, though a frame went meanwhile', async () => {
+      const { host, state } = desk()
+      state.rows = [needRow()]
+      const { session, port } = await greeted(host)
+      clear(port)
+      port.say({ t: 'agents.list' })
+      await session.syncNeeds()
+      await settled()
+      expect(only(port, 'machines.end', 'agents.end', 'notif.replace', 'needs'))
+        .toEqual(['machines.end', 'needs', 'agents.end', 'notif.replace', 'needs'])
+    })
+
+    it('a dial that greets anew has every row, with no ring and no take', async () => {
+      const { host, state } = desk()
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      await session.syncNeeds()
+      await tick()
+      clear(port)
+      port.say({ ...NEEDS, fw: '0.1.7' })
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d']])
+    })
+  })
+
+  describe('what it takes the place of', () => {
+    /** A dial that greeted, with a card, a wait and a pane question asked of it. */
+    async function asked(says: Record<string, unknown> = NEEDS) {
+      const d = desk()
+      const c = await greeted(d.host, says)
+      d.state.asked = [unread('a1', notice[0].q), unread('a2', prompt[0].q)]
+      d.state.rows = [needRow(), waitRow(), paneRow()]
+      await c.session.question('a1', CARD, notice)
+      await c.session.question('a2', WAIT, prompt)
+      await c.session.question('h3', 'req-1', pane)
+      return { ...d, ...c }
+    }
+    const rows = (port: LoopbackPort) => ofType(port, 'notif.replace').map((m) =>
+      (m.items as Array<{ agentId: string; question: boolean }>).map(({ agentId, question }) => `${agentId}${question ? ' ?' : ''}`))
+
+    it('a card and a wait are not asked of it: a pane question is, once', async () => {
+      const { session, port } = await asked()
+      expect(ofType(port, 'question').map((m) => m.id)).toEqual(['req-1'])
+      await session.question('a1', CARD, notice)
+      await session.question('a2', WAIT, prompt)
+      await session.question('h3', 'req-1', pane)
+      await tick()
+      expect(ofType(port, 'question').map((m) => m.id)).toEqual(['req-1'])
+      expect(marks(port)).toEqual([[], ['0a1b2c3d r t', 'w0000001 r t', 'q0000001 r t']])
+    })
+
+    it.each<[string, (session: CableSession, port: LoopbackPort) => Promise<void> | void]>([
+      ['a drawer that names nothing', (session) => session.replaceNotifications([])],
+      ['a drawer of its own', (session) => session.replaceNotifications()],
+      ['a drawer of news', (session) => session.replaceNotifications([unread('a1', 'Merged.', false), unread('a2', 'Built.', false)])],
+      ["the dial's agents.list", (_, port) => port.say({ t: 'agents.list' })],
+      ['a resync', (_, port) => port.say({ t: 'resync' })],
+      ['a turn that starts and ends', async (session) => {
+        await session.turnStarted('a1', 'Working')
+        await session.turnDone('a1')
+        await session.summary('a2', 'Built.', 'Built.')
+      }],
+      ['another greeting', (_, port) => port.say({ ...NEEDS, fw: '0.1.7' })],
+    ])('%s rings none of them later, nor files one as a row', async (_, change) => {
+      const { session, port } = await asked()
+      clear(port)
+      await change(session, port)
+      await settled()
+      await session.question('a1', CARD, notice)
+      await session.question('a2', WAIT, prompt)
+      await session.replaceNotifications()
+      await tick()
+      expect(ofType(port, 'question').map((m) => m.agentId)).not.toContain('a1')
+      expect(ofType(port, 'question').map((m) => m.agentId)).not.toContain('a2')
+      expect(rows(port).flat()).not.toContain('a1 ?')
+      expect(rows(port).flat()).not.toContain('a2 ?')
+      expect(rows(port).at(-1)).toEqual(['h3 ?'])
+    })
+
+    it('a card restored after the devices restarted is no row of its drawer', async () => {
+      const { host, state } = desk()
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      state.asked = [unread('a1', notice[0].q)]
+      state.rows = [needRow({ newAt: undefined })]
+      host.onDialAttached = () => { void c.session.hold('a1', CARD, notice) }
+      c.port.say(NEEDS)
+      await settled()
+      await c.session.replaceNotifications()
+      expect(rows(c.port)).toEqual([[], []])
+      expect(ofType(c.port, 'question')).toEqual([])
+      expect(marks(c.port)).toEqual([['0a1b2c3d']])
+    })
+
+    it("its drawer keeps the news of an agent that asks, which the others' does not", async () => {
+      const old = await asked(ROUND)
+      old.state.news = [unread('a1', 'Merged the branch.', false)]
+      clear(old.port)
+      await old.session.replaceNotifications()
+      expect(rows(old.port)).toEqual([['h3 ?', 'a1 ?', 'a2 ?']])
+      vi.useRealTimers()
+      const { session, port, state } = await asked()
+      state.news = [unread('a1', 'Merged the branch.', false)]
+      clear(port)
+      await session.replaceNotifications()
+      expect(rows(port)).toEqual([['h3 ?', 'a1']])
+    })
+
+    it('asks the host for the drawer as itself: at the attach, at its agents.list, at a resync, and when it is told with no list', async () => {
+      const { listUnread, session, port } = await asked()
+      port.say({ t: 'agents.list' })
+      await settled()
+      port.say({ t: 'resync' })
+      await settled()
+      await session.replaceNotifications()
+      expect(listUnread.mock.calls).toEqual([[{ needs: true }], [{ needs: true }], [{ needs: true }], [{ needs: true }]])
+    })
+
+    it('a Pro given its card back after a turn asks the host as itself', async () => {
+      const { listUnread, session, port } = await asked(POD)
+      listUnread.mockClear()
+      await session.turnStarted('a1', 'Working')
+      expect(listUnread.mock.calls).toEqual([[{ needs: false }]])
+      expect(rows(port).at(-1)).toEqual(['h3 ?', 'a1 ?', 'a2 ?'])
+    })
+
+    it('still holds them for a dial plugged in beside it, reads them, and closes them', async () => {
+      const { session, port } = await asked()
+      expect(session.owedQuestions().map(({ id }) => id)).toEqual([CARD, WAIT, 'req-1'])
+      port.say({ t: 'question.read', agentId: 'a1', requestId: 'r1' })
+      await settled()
+      expect(ofType(port, 'question.state')).toMatchObject([{ ok: true, id: CARD }])
+      await session.questionClose('a1', CARD)
+      expect(ofType(port, 'question.close')).toEqual([{ t: 'question.close', agentId: 'a1', id: CARD }])
+      expect(session.owedQuestions().map(({ id }) => id)).toEqual([WAIT, 'req-1'])
+    })
+  })
+
+  describe("a tap's row", () => {
+    const opened = (host: CableHost) => vi.mocked(host.openAgent).mock.calls
+
+    it.each(['0a1b2c3d', 'q0011aabb', 'x', 'x'.repeat(15), 'é'.repeat(7)])('%s is handed on', async (id) => {
+      const { host } = desk()
+      const { port } = await greeted(host)
+      port.say({ t: 'agent.open', agentId: 'a2', id })
+      port.say({ t: 'agent.open', agentId: 'a2', id, reason: 'question' })
+      await settled()
+      expect(opened(host)).toEqual([['a2', undefined, id], ['a2', 'question', id]])
+    })
+
+    it.each<[string, unknown]>([
+      ['absent', undefined], ['empty', ''], ['16 bytes', 'x'.repeat(16)], ['16 bytes of 8 letters', 'é'.repeat(8)], ['a number', 7], ['null', null],
+    ])('%s is a tap with none', async (_, id) => {
+      const { host } = desk()
+      const { port } = await greeted(host)
+      port.say({ t: 'agent.open', agentId: 'a2', ...(id !== undefined && { id }) })
+      await settled()
+      expect(opened(host)).toEqual([['a2', undefined]])
+    })
+
+    // #4686: the Pro's agent.open is its swipe.
+    it("leaves a Pro's swipe its move, before its open acts", async () => {
+      const recorded: string[] = []
+      const { host } = desk({ turned: () => { recorded.push(session.focusRecorded()) } })
+      const { session, port } = await greeted(host, POD)
+      port.say({ t: 'agent.open', agentId: 'a2' })
+      port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
+      await settled()
+      expect(recorded).toEqual(['a2', 'h3'])
+      expect(opened(host)).toEqual([['a2', undefined], ['h3', undefined, '0a1b2c3d']])
+    })
+  })
+
+  describe('a list that throws', () => {
+    it("is this dial's fault at a tick, after its lists, and the next one is said", async () => {
+      const onFault = vi.fn()
+      const { host, state } = desk({ onFault })
+      const { session, port } = await greeted(host)
+      state.rows = [needRow()]
+      const read = host.needRows!
+      host.needRows = () => { throw new Error('no rows') }
+      clear(port)
+      host.listAgents = async () => THREE.slice(0, 2)
+      await tick()
+      expect(port.types()).toContain('agents.end')
+      expect(onFault.mock.calls).toEqual([[expect.objectContaining({ message: 'no rows' }), false]])
+      await expect(session.syncNeeds()).rejects.toThrow('no rows')
+      host.needRows = read
+      await tick()
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+      expect(port.isOpen).toBe(true)
+    })
+
+    it('at the attach costs the dial no question', async () => {
+      const { host } = desk({ needRows: () => { throw new Error('no rows') }, onFault: vi.fn() })
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      host.onDialAttached = () => { void c.session.question('h3', 'req-1', pane) }
+      c.port.say(NEEDS)
+      await settled()
+      expect(ofType(c.port, 'question')).toMatchObject([{ agentId: 'h3', id: 'req-1' }])
+      expect(ofType(c.port, 'notif.replace')).toHaveLength(1)
+      expect(host.onFault).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // Recorded from the commit before the capability (3ba7cbcd82): what each dial was sent then, byte for byte.
+  describe('old and new', () => {
+    const welcome = (...features: string[]) => '{"t":"welcome","proto":3,"app":"harness","machine":{"id":"mac-local","name":"MacBook Pro"},' +
+      `"selected":"mac-local","voiceLang":"en","features":${JSON.stringify(features)}}`
+    const LISTS = [
+      '{"t":"machines.begin"}',
+      '{"t":"machine","id":"mac-local","name":"MacBook Pro","state":"ready","local":true}',
+      '{"t":"machines.end","selected":"mac-local","source":"backend"}',
+      '{"t":"swarms","selected":"","items":[],"tiles":[]}',
+      '{"t":"agents.begin"}',
+      '{"t":"agent","id":"a1","name":"Fix login screen","engine":"claude","model":"","effort":"","machineId":"","machine":""}',
+      '{"t":"agent","id":"a2","name":"Device firmware voice","engine":"codex","model":"","effort":"","machineId":"","machine":""}',
+      '{"t":"agent","id":"h3","name":"Pane agent","engine":"claude","model":"","effort":"","machineId":"","machine":""}',
+      '{"t":"agents.end","total":3,"tab":"t1"}',
+    ]
+    const drawer = (...rows: string[]) => `{"t":"notif.replace","items":[${rows.join(',')}]}`
+    const ROW = {
+      card: '{"agentId":"a1","name":"Fix login screen","machine":"Mac","summary":"Waiting · Merge it?","question":true}',
+      wait: '{"agentId":"a2","name":"Device firmware voice","machine":"Mac","summary":"Run the tests? · answer in Ghostty","question":true}',
+      pane: '{"agentId":"h3","name":"Pane agent","machine":"Mac","summary":"Which scope?","question":true}',
+      a1News: '{"agentId":"a1","name":"Fix login screen","machine":"Mac","summary":"Merged the branch.","question":false}',
+      h3News: '{"agentId":"h3","name":"Pane agent","machine":"Mac","summary":"Read the whole of the repo.","question":false}',
+    }
+    const ASK = {
+      card: '{"t":"question","agentId":"a1","name":"Fix login screen","machine":"Mac","id":"shown:0a1b2c3d","questions":[{"key":"","q":"Waiting · Merge it?","options":[]}]}',
+      wait: '{"t":"question","agentId":"a2","name":"Device firmware voice","machine":"Mac","id":"shown:w2","questions":[{"key":"","q":"Run the tests? · answer in Ghostty","options":[]}]}',
+      pane: '{"t":"question","agentId":"h3","name":"Pane agent","machine":"Mac","id":"req-1","questions":[{"key":"","q":"Which scope?","options":[]}]}',
+    }
+    const CLOSE = {
+      card: '{"t":"question.close","agentId":"a1","id":"shown:0a1b2c3d"}',
+      wait: '{"t":"question.close","agentId":"a2","id":"shown:w2"}',
+      pane: '{"t":"question.close","agentId":"h3","id":"req-1"}',
+    }
+    const PING = '{"t":"ping"}'
+    const STARTED = '{"t":"turn.started","agentId":"a1","text":"Working"}'
+    const SUMMARY = '{"t":"summary","agentId":"a1","name":"Fix login screen","engine":"claude","machine":"Mac","recap":"Merged the branch.","text":"Merged the branch.","tier":"silent","silent":true}'
+
+    /** A round dial that does not say needs, before the devices restart and after. */
+    const OLD_ROUND = [
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'settings'), ...LISTS, drawer(),
+        drawer(ROW.card), ASK.card, PING,
+        drawer(ROW.wait, ROW.card), ASK.wait, ASK.pane,
+        STARTED, SUMMARY, drawer(ROW.pane, ROW.wait, ROW.card),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.card, ROW.h3News),
+      ],
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'settings'), ...LISTS, drawer(ROW.card, ROW.h3News),
+        ...LISTS, drawer(ROW.card, ROW.h3News),
+        CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING,
+      ],
+    ]
+    /** A Pro: the round dial's, with its card given back after the turn starts, and a resync. */
+    const OLD_PRO = [
+      [
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'settings'), ...LISTS, drawer(),
+        drawer(ROW.card), ASK.card, PING,
+        drawer(ROW.wait, ROW.card), ASK.wait, ASK.pane,
+        STARTED, drawer(ROW.pane, ROW.wait, ROW.card), SUMMARY, drawer(ROW.pane, ROW.wait, ROW.card),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.card, ROW.h3News),
+      ],
+      [
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'settings'), ...LISTS, drawer(ROW.card, ROW.h3News),
+        ...LISTS, drawer(ROW.card, ROW.h3News),
+        ...LISTS, drawer(ROW.card, ROW.h3News),
+        CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING,
+      ],
+    ].map((port) => port.map((frame, seq) => `${frame.slice(0, -1)},"seq":${seq}}`))
+
+    const needs = (...items: string[]) => `{"t":"needs","total":${items.length},"items":[${items.join(',')}]}`
+    const ITEM = {
+      card: (ageS: number, marks = '') => `{"id":"0a1b2c3d","agentId":"a1","name":"Fix login screen","machine":"Mac","engine":"claude","text":"Waiting · Merge it?","ageS":${ageS},"kind":"card","act":"","where":"Orca"${marks}}`,
+      wait: (ageS: number, marks = '') => `{"id":"w0000001","agentId":"a2","name":"Device firmware voice","machine":"Mac","engine":"codex","text":"Run the tests?","ageS":${ageS},"kind":"wait","act":"","where":"Ghostty"${marks}}`,
+      pane: (ageS: number, marks = '') => `{"id":"q0000001","agentId":"h3","name":"Pane agent","machine":"Mac","engine":"claude","text":"Which scope?","ageS":${ageS},"kind":"pane","act":"","where":"Harness"${marks}}`,
+    }
+    const NEW = ',"ring":true,"take":true'
+    const TAKE = ',"take":true'
+    /** A round dial that says needs: no question and no drawer row of a card or a wait, the pane question once, the rows. */
+    const NEW_ROUND = [
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'settings'), ...LISTS, drawer(), needs(),
+        drawer(), PING, needs(ITEM.card(1, NEW)),
+        drawer(), ASK.pane, needs(ITEM.card(2, TAKE), ITEM.wait(1, NEW), ITEM.pane(1, NEW)),
+        STARTED, SUMMARY, drawer(ROW.pane, ROW.a1News),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
+      ],
+      [
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
+      ],
+    ]
+
+    /** Every frame, its JSON as it was written: the seq a Pro's carry among it. */
+    function wire({ frames }: LoopbackPort): string[] {
+      const out: string[] = []
+      const decoder = new CableDecoder()
+      for (const bytes of frames) decoder.feed(Buffer.from(bytes), ({ payload }) => { out.push(Buffer.from(payload).toString('utf8')) })
+      return out
+    }
+
+    /** A dial's day, told as the devices tell every dial: a card, a wait and a pane question come, a turn starts and ends,
+     *  the window's list changes, the wait and the pane question close, the devices restart with the card restored, the
+     *  dial asks for its lists, a Pro for a resync, and the card closes. Each frame of its port before the restart, and of
+     *  the one after. */
+    async function day(says: Record<string, unknown>, over: Partial<CableHost> = {}): Promise<string[][]> {
+      const { host, state } = desk(over)
+      const drawn = (session: CableSession) => session.replaceNotifications(host.listUnread({ needs: 'needs' in says && !!host.needRows }))
+      const { session, port } = await greeted(host, says)
+      state.asked = [unread('a1', notice[0].q)]
+      state.rows = [needRow()]
+      await drawn(session)
+      await session.question('a1', CARD, notice)
+      await tick()
+      state.asked = [unread('a2', prompt[0].q), ...state.asked]
+      state.rows = [...state.rows, waitRow(), paneRow()]
+      await drawn(session)
+      await session.question('a2', WAIT, prompt)
+      await session.question('h3', 'req-1', pane)
+      await tick()
+      await session.turnStarted('a1', 'Working')
+      await session.summary('a1', 'Merged the branch.', 'Merged the branch.', 'silent')
+      state.news = [unread('a1', 'Merged the branch.', false), unread('h3', 'Read the whole of the repo.', false)]
+      await drawn(session)
+      await tick()
+      await session.questionClose('a2', WAIT)
+      await session.questionClose('h3', 'req-1')
+      state.asked = state.asked.slice(1)
+      state.rows = state.rows.slice(0, 1)
+      await drawn(session)
+      await tick()
+      await session.stop()
+      const back = await connect(host)
+      onTestFinished(() => back.session.stop())
+      state.rows = [needRow({ newAt: undefined })]
+      host.onDialAttached = () => { void back.session.hold('a1', CARD, notice) }
+      back.port.say(says)
+      await settled()
+      back.port.say({ t: 'agents.list' })
+      await settled()
+      if (says.board === 'pro') back.port.say({ t: 'resync' })
+      await settled()
+      state.asked = state.rows = []
+      await back.session.questionClose('a1', CARD)
+      await drawn(back.session)
+      await tick()
+      return [wire(port), wire(back.port)]
+    }
+
+    it.each<[string, Record<string, unknown>, Partial<CableHost>, string[][]]>([
+      ['an old round dial on an old host', ROUND, { needRows: undefined }, OLD_ROUND],
+      ['an old round dial on a new host', ROUND, {}, OLD_ROUND],
+      ['a Pro on an old host', POD, { needRows: undefined }, OLD_PRO],
+      ['a Pro on a new host', POD, {}, OLD_PRO],
+      ['a new round dial on an old host', NEEDS, { needRows: undefined }, OLD_ROUND],
+    ])('%s is sent what it was sent before', async (_, says, over, frames) => {
+      expect(await day(says, over)).toEqual(frames)
+    })
+
+    it('a new round dial on a new host is sent the rows, and the questions and drawer without them', async () => {
+      expect(await day(NEEDS)).toEqual(NEW_ROUND)
+    })
+
+    // The rows go in the push chain's turn. A dial that has none must not wait there for the questions of its greeting.
+    it("an old dial's greeting waits for no push between its drawer and its questions", async () => {
+      let land!: () => void
+      const saved = new Promise<void>((resolve) => { land = resolve })
+      let reads = 0
+      const { host, state } = desk({
+        // The three agents' restores, then the drawer's own read of what its news row says.
+        recentSummaries: async () => {
+          if (++reads > THREE.length) await saved
+          return []
+        },
+      })
+      state.news = [unread('a1', 'Done.', false)]
+      const c = await connect(host)
+      onTestFinished(() => c.session.stop())
+      host.onDialAttached = () => { void c.session.question('h3', 'req-1', pane) }
+      c.port.say(ROUND)
+      await settled()
+      expect(reads).toBe(4)
+      const { pushed, release } = heldPush(c.session, host)
+      land()
+      await settled()
+      expect(only(c.port, 'notif.replace', 'question')).toEqual(['notif.replace', 'question'])
+      release()
+      await pushed
+    })
   })
 })
 
@@ -9438,7 +11542,7 @@ describe("a resting Claude app row's words (docs/plans/2026-11-21-dial-claude-ap
     const opens: string[] = []
     const wake = new AppWake({
       open: async (localId) => { opens.push(localId); return true },
-      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }) },
+      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }), wordsOut: () => () => {} },
       onPoll: () => () => {},
       after: (ms, run) => { timers.push({ ms, run }); return () => {} },
       // The ChatGPT app's: no ChatGPT row here.
@@ -9551,7 +11655,7 @@ describe("a resting ChatGPT row's words (docs/plans/2026-11-23-dial-chatgpt-voic
     const wake = new AppWake({
       // The Claude app's: no Claude row here.
       open: vi.fn(),
-      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }) },
+      observed: { list: () => [], onChange: () => () => {}, send: async () => ({ ok: true }), wordsOut: () => () => {} },
       onPoll: () => () => {},
       after: (ms, run) => { timers.push({ ms, run }); return () => {} },
       openThread: (threadId) => { opens.push(threadId); return new Promise<never>(() => {}) },

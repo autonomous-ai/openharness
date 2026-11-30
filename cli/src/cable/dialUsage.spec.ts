@@ -514,6 +514,96 @@ describe('createDialUsage', () => {
     expect(count('dial_voice_redirected_30s')).toBe(1)
   })
 
+  // A card's words have one recipient, the agent that rang it, and answer that card alone: answering two pages one after the
+  // other says nothing of the first's words, nor of what else either agent waits on.
+  describe('a Voice on a card', () => {
+    const at = (agentId: string, card = true) =>
+      ({ outcome: 'sent', agentId, since: Date.now(), spoken: Date.now(), ...(card && { card: true as const }) }) as const
+    const draftOf = (agentId: string) => ({ outcome: 'draft_sent', agentId, since: Date.now(), card: true }) as const
+
+    it.each<[string, (agentId: string) => Parameters<DialUsage['voiceEnded']>[0], boolean, (usage: DialUsage) => void]>([
+      ['starts its turn', (id) => at(id), false, (usage) => usage.turnStarted('a', true)],
+      ['waits behind the turn under way', (id) => at(id), true, () => {}],
+      ['is a draft\'s Send, which starts its turn', draftOf, false, (usage) => usage.turnStarted('a', true)],
+      ['is a draft\'s Send behind the turn under way', draftOf, true, () => {}],
+    ])('that %s leaves its agent\'s other waits to be counted where they are answered', (_, end, busy, then) => {
+      const { usage, prefixed, working } = rig()
+      usage.attached(true)
+      if (busy) working.add('a')
+      for (const key of ['W1', 'W2']) {
+        usage.noticeShown(key, false)
+        usage.waitOpened(key, 'a')
+      }
+      usage.waitOpened('prompt', 'a')
+      vi.advanceTimersByTime(1_000)
+      usage.answeredOnDial('W2')
+      usage.waitEnded('W2', 'answered')
+      usage.voiceEnded(end('a'))
+      then(usage)
+      vi.advanceTimersByTime(11_000)
+      expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_under_30s'])
+      // Answered at the keyboard, later.
+      vi.advanceTimersByTime(60_000)
+      for (const key of ['W1', 'prompt']) usage.waitEnded(key, 'answered')
+      vi.advanceTimersByTime(11_000)
+      expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_under_30s', 'dial_wait_elsewhere_30s_to_2m', 'dial_wait_elsewhere_30s_to_2m'])
+    })
+
+    it('takes no wait of its agent that was answered elsewhere while its words were on their way', () => {
+      const { usage, prefixed } = rig()
+      usage.attached(true)
+      usage.waitOpened('W1', 'a')
+      const end = at('a')
+      vi.advanceTimersByTime(100)
+      usage.waitEnded('W1', 'answered')
+      usage.voiceEnded(end)
+      usage.turnStarted('a', true)
+      vi.advanceTimersByTime(11_000)
+      expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
+    })
+
+    it('is no redirect of another\'s words, nor are the next words one of its', () => {
+      for (const [first, second] of [[true, true], [true, false], [false, true]]) {
+        const { usage, prefixed } = rig()
+        usage.attached(true)
+        usage.voiceEnded(at('a', first))
+        vi.advanceTimersByTime(10_000)
+        usage.voiceEnded(at('b', second))
+        expect(prefixed('dial_voice_redirected'), `${first} ${second}`).toEqual([])
+        expect(prefixed('dial_voice_host_').filter((name) => name.includes('redirected'))).toEqual([])
+      }
+    })
+
+    it('between two plain ones changes nothing of theirs', () => {
+      const { usage, count } = rig()
+      usage.attached(true)
+      usage.voiceEnded(at('a', false))
+      vi.advanceTimersByTime(10_000)
+      usage.voiceEnded(at('a'))
+      vi.advanceTimersByTime(10_000)
+      usage.voiceEnded(at('b', false))
+      expect(count('dial_voice_redirected_30s')).toBe(1)
+      expect(count('dial_voice_host_tmux_redirected_30s')).toBe(1)
+    })
+
+    it('counts its own outcome, as a plain one does', () => {
+      const run = (card: boolean) => {
+        const { usage, prefixed, working } = rig()
+        usage.attached(true)
+        usage.voiceEnded(at('a', card))
+        usage.turnStarted('a', true)
+        usage.turnAborted('a')
+        usage.voiceEnded(at('a', card))
+        working.add('a')
+        usage.voiceEnded(at('a', card))
+        vi.advanceTimersByTime(11_000)
+        return [...prefixed('dial_voice_'), ...prefixed('dial_used_')]
+      }
+      expect(run(true)).toEqual(run(false))
+      expect(run(true)).toContain('dial_voice_queued')
+    })
+  })
+
   it('interrupted within 10 s of a delivered turn', () => {
     const { usage, count } = rig()
     usage.attached(true)
