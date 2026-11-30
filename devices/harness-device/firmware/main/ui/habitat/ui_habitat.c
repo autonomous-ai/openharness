@@ -310,7 +310,9 @@ static void copy(char *dst, size_t cap, const char *src)
         return;
     if (!src)
         src = "";
-    size_t n = strnlen(src, cap - 1);
+    // Not strnlen: the bound is dst's, and gcc refuses one larger than the array src is.
+    size_t n = 0;
+    while (n < cap - 1 && src[n]) n++;
     memmove(dst, src, n);
     dst[n] = 0;
 }
