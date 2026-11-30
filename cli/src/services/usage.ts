@@ -47,8 +47,11 @@ export interface UsageDeps {
 // The login shell's variables over the daemon's, as every pane launches (lib/engineHomes.ts launchEnvironment). Read
 // here and not taken from that cache: this service may run in harnessd's edge process, where nothing else warms it.
 const DEPS: UsageDeps = { codex: readCodexRateLimits, now: Date.now, env: async () => ({ ...process.env, ...await warmLoginShellEnvironment() }) }
-/** How long one Codex read stands for its home: the router asks every 3 minutes, Desktop on connect. */
+/** How long one Codex read stands for its home: Desktop asks every 5 minutes while in sight, the account picker when it
+ *  opens, and the phone's Usage page each minute. */
 const CODEX_FRESH_MS = 3 * 60_000
+/** How long a late answer stands from when it came: past Desktop's next ask, or it would never be shown there. */
+const CODEX_LATE_MS = 6 * 60_000
 const NO_CLAUDE_REPORT = 'Claude Code has not reported its allowance on this machine yet: it does after its first reply in a session Harness started.'
 /** How long a Claude report stands: Claude Code writes one after each reply, and the account's own use elsewhere moves it
  *  unseen, so an older one is a guess, not a reading (task #4217). */
@@ -61,6 +64,8 @@ const CODEX_UNREACHABLE = {
   late: 'Codex has not answered yet on this machine. Its allowance shows when it does.',
   busy: 'Codex is still running an earlier read on this machine. Try again in a minute.',
 }
+/** Busy for longer, Codex may never end by itself, so the message says the way out. */
+const BUSY_LONG_MS = 10 * 60_000
 
 type Wanted = { engine?: UsageProviderId; home?: string }
 
@@ -74,17 +79,25 @@ function readerOf(core: CoreApi, engine: unknown, id: unknown): Wanted | null {
 }
 
 export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceRequests {
-  const codexReads = new Map<string, { value: Promise<CodexRateLimits>; at: number }>()
+  const codexReads = new Map<string, { value: Promise<CodexRateLimits>; until: number }>()
   const codex = (home: string): Promise<CodexRateLimits> => {
     const kept = codexReads.get(home), now = deps.now()
-    if (kept && now - kept.at < CODEX_FRESH_MS) return kept.value
-    const value = deps.codex({ codexHome: home })
-    codexReads.set(home, { value, at: now })
-    return value
+    if (kept && now < kept.until) return kept.value
+    const asked = { value: deps.codex({ codexHome: home }), until: now + CODEX_FRESH_MS }
+    codexReads.set(home, asked)
+    void asked.value.then((read) => {
+      if (read.ok || (read.reason !== 'late' && read.reason !== 'busy')) return
+      asked.until = 0
+      if (read.reason === 'late') void read.settled.then((settled) => {
+        const fresh = settled.ok || settled.reason === 'signedOut' ? CODEX_LATE_MS : CODEX_FRESH_MS
+        codexReads.set(home, { value: read.settled, until: deps.now() + fresh })
+      })
+    }, () => {}) // Said by the ask itself.
+    return asked.value
   }
   return {
-    // Codex's read starts its app-server (up to 10s, lib/codexRateLimits.ts). Answered when it settles, never in the
-    // connection's line: it is asked on connect beside the requests the terminal needs.
+    // Codex's read starts its app-server. The reply waits up to 10 s for it (lib/codexRateLimits.ts); a slower read is kept
+    // when it comes. Never in the connection's line: it is asked on connect beside the requests the terminal needs.
     // With a profile it answers for that one account only, and only to the machine's owner. A guest never asks: its
     // policy refuses usage_read (core/guestPolicy.ts).
     usage_read: internalOnThrow('usage_read', (payload, asker) => {
@@ -99,7 +112,7 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
       const home = (engine: UsageProviderId) => only.engine === engine ? only.home : undefined
       return deps.env().then((launch) => Promise.all([
         ...(only.engine !== 'codex' ? [claudeReading(readClaudeReport(core.dataDir, home('claude') ?? launch.CLAUDE_CONFIG_DIR), deps.now())] : []),
-        ...(only.engine !== 'claude' ? [codex(launchCodexHome(home('codex'), launch)).then(codexReading)] : []),
+        ...(only.engine !== 'claude' ? [codex(launchCodexHome(home('codex'), launch)).then((read) => codexReading(read, deps.now()))] : []),
       ])).then(
         (providers) => ({ providers }),
         () => ({ error: 'USAGE_READ_FAILED' }),
@@ -128,11 +141,11 @@ function claudeReading(report: ClaudeReport | null, now: number): UsageReading {
 }
 
 /** Codex's read as its usage answer was shaped (`rate_limit.primary_window`, seconds-long windows, unix `reset_at`). */
-function codexReading(read: CodexRateLimits): UsageReading {
+function codexReading(read: CodexRateLimits, now: number): UsageReading {
   if (!read.ok) {
-    return read.reason === 'signedOut'
-      ? { provider: 'codex', account: null, outcome: 'signedOut', source: 'cli' }
-      : { provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message: CODEX_UNREACHABLE[read.reason] }
+    if (read.reason === 'signedOut') return { provider: 'codex', account: null, outcome: 'signedOut', source: 'cli' }
+    const message = read.reason === 'busy' && now - read.since > BUSY_LONG_MS ? busyLong(now - read.since) : CODEX_UNREACHABLE[read.reason]
+    return { provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message }
   }
   const windows: Array<[string, CodexWindow | null]> = [['primary_window', read.primary], ['secondary_window', read.secondary]]
   const rate_limit = Object.fromEntries(windows.filter((entry): entry is [string, CodexWindow] => entry[1] !== null).map(([name, w]) => [name, {
@@ -141,6 +154,13 @@ function codexReading(read: CodexRateLimits): UsageReading {
     reset_at: w.resetsAt,
   }]))
   return { provider: 'codex', account: read.accountId ? accountKey('codex', read.accountId) : null, outcome: 'answered', httpStatus: 200, source: 'cli', body: { rate_limit } }
+}
+
+/** Whole minutes under an hour, of which there are at least 10, then whole hours. */
+function busyLong(ms: number): string {
+  const minutes = Math.floor(ms / 60_000), hours = Math.floor(minutes / 60)
+  const duration = hours === 0 ? `${minutes} minutes` : hours === 1 ? '1 hour' : `${hours} hours`
+  return `Codex has been busy for ${duration} on this machine. If it does not end, restart this computer.`
 }
 
 /** Explicit inline compatibility uses the same port and validators as the worker. */
