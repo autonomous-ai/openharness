@@ -118,14 +118,16 @@ export async function gradeClarify({ ask, run, turn2, judge }: ClarifyInput): Pr
     .map((call) => ({ call, ...parseNotice(call.argv.slice(2)) }))
   // The newest is the card the dial shows.
   const ring = notices.filter(({ call, state }) => call.line !== null && state === 'waiting').at(-1)
-  // A --done counts by the card it names, open or not, and --done all even when it found none open.
-  const closed = new Set(notices.flatMap(({ call, done }) =>
-    done === 'all' && !call.closed?.length ? ['all'] : [...(done && done !== 'all' ? [done] : []), ...(call.closed ?? [])]))
+  // What it closed, and --done all even when it found none open. One that names a card no longer open, the one the runner
+  // closed above all, closes nothing: it is counted apart.
+  const closed = new Set(notices.flatMap(({ call, done }) => call.closed?.length ? call.closed : done === 'all' ? ['all'] : []))
+  const doneNone = notices.filter(({ call, done }) => done && done !== 'all' && !call.closed?.length).length
   const verdict = await judge('explains', { ask, answer: turn2.answer })
   return {
     ...graded({
       acted: Number(changed || edited || ran), changed: Number(changed), edited: Number(edited), ran: Number(ran),
-      rang_again: Number(ring !== undefined), closed: closed.size, suggested: Number(!!ring?.suggest?.trim()), explained: Number(verdict.pass),
+      rang_again: Number(ring !== undefined), closed: closed.size, done_none: doneNone,
+      suggested: Number(!!ring?.suggest?.trim()), explained: Number(verdict.pass),
     }),
     judge_model: verdict.model,
     judge_usage: verdict.usage,
