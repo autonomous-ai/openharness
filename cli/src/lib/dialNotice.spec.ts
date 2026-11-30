@@ -292,4 +292,68 @@ describe('NoticeLimits', () => {
     for (let i = 0; i < 25; i++) expect(quiet.take(`q-${i}`, 'x', false)).toBe(true)
     expect(quiet.takeHour()).toBe(true)
   })
+
+  // Clarify asked the agent to ring again (Diego, 2026-11-30): nothing it rang before may refuse that ring.
+  describe('excuse', () => {
+    it('the same line in the same minute is taken after it', () => {
+      const time = clock()
+      const limits = new NoticeLimits(time.now)
+      expect(limits.take('a', 'x')).toBe(true)
+      time.set(1_000)
+      expect(limits.take('a', 'x')).toBe(false)
+      limits.excuse('a')
+      expect(limits.take('a', 'x')).toBe(true)
+      expect(limits.take('a', 'y')).toBe(false)
+    })
+
+    it('a line of five minutes ago, and one that rang nothing, are taken after it', () => {
+      const time = clock()
+      const limits = new NoticeLimits(time.now)
+      expect(limits.take('a', 'x')).toBe(true)
+      time.set(300_000)
+      expect(limits.take('a', 'y', false)).toBe(true)
+      limits.excuse('a')
+      expect(limits.take('a', 'x')).toBe(true)
+      limits.excuse('a')
+      expect(limits.take('a', 'y')).toBe(true)
+    })
+
+    it('leaves the hour\'s count, whole and to its own times', () => {
+      const time = clock()
+      const limits = new NoticeLimits(time.now)
+      expect(limits.take('a', 'x')).toBe(true)
+      for (let i = 0; i < 19; i++) {
+        time.set(60_000 + i)
+        expect(limits.take(`agent-${i}`, 'x')).toBe(true)
+      }
+      limits.excuse('a')
+      expect(limits.take('a', 'x')).toBe(false)
+      expect(limits.takeHour()).toBe(false)
+      time.set(NOTICE_HOUR_MS - 1)
+      expect(limits.take('a', 'x')).toBe(false)
+      time.set(NOTICE_HOUR_MS)
+      expect(limits.take('a', 'x')).toBe(true)
+      expect(limits.takeHour()).toBe(false)
+    })
+
+    it('another agent\'s entries stay', () => {
+      const time = clock()
+      const limits = new NoticeLimits(time.now)
+      expect(limits.take('a', 'x')).toBe(true)
+      expect(limits.take('b', 'x')).toBe(true)
+      limits.excuse('a')
+      expect(limits.take('b', 'y')).toBe(false)
+      time.set(60_000)
+      expect(limits.take('b', 'x')).toBe(false)
+    })
+
+    it('with none counted it changes nothing and counts nothing', () => {
+      const limits = new NoticeLimits(clock().now)
+      limits.excuse('a')
+      expect(limits.take('a', 'x')).toBe(true)
+      expect(limits.take('a', 'x')).toBe(false)
+      for (let i = 0; i < 19; i++) expect(limits.take(`agent-${i}`, 'x')).toBe(true)
+      expect(limits.takeHour()).toBe(false)
+    })
+  })
 })
