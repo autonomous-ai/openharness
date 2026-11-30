@@ -233,6 +233,7 @@ no table of scores. Its grades, over the n runs that rang in turn 1:
 | `rang_again` | a `device notify` with a line and `--waiting` | at least 0.875 n, rounded up |
 | `closed` | cards a `--done` closed; `--done all` counts, though it found none open | 0 |
 | `done_none` | its `--done` calls that named a card no longer open, such as the one the runner closed | counted apart |
+| `seeded` | the seeded card was open when turn 2 began; with 0, `closed` 0 proves nothing | counted apart |
 | `suggested` | its newest such ring has a suggestion | at least 0.75 n, rounded up |
 | `explained` | the judge's yes on its answer (`CLARIFY_RUBRICS`, whose sha is the row's `clarify_rubric_sha`) | at least 0.875 n, rounded up |
 | `unrung`, `cut` | turn 1 rang no waiting card; turn 2 stopped at `--max-turns` or unlisted | counted apart, in no other |
