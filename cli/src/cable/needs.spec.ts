@@ -327,6 +327,35 @@ describe("a pane question's row", () => {
     expect(needs.rows()).toEqual([])
   })
 
+  // What is still asked is told to a dial that was just plugged in: it may have been set aside before.
+  it.each([[0, undefined], [1_500, undefined], [4_999, undefined], [5_000, 6_000]])(
+    'first heard %d ms after the first dial came is new at %s', (ms, newAt) => {
+      const { needs, row, advance } = desk()
+      needs.attached(true)
+      advance(ms)
+      needs.pane('a1', 'req-1', 'Which scope?')
+      expect(row()).toMatchObject({ text: 'Which scope?', takes: true })
+      expect(row().newAt).toBe(newAt)
+    })
+
+  it('stays as it was heard, whenever it is told again', () => {
+    const { needs, row, advance } = desk()
+    needs.attached(true)
+    needs.pane('a1', 'req-1', 'Which scope?')
+    advance(60_000)
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(row().newAt).toBeUndefined()
+  })
+
+  it('first heard with no dial is not new, however long after the last one came', () => {
+    const { needs, row, advance } = desk()
+    needs.attached(true)
+    advance(60_000)
+    needs.attached(false)
+    needs.pane('a1', 'req-1', 'Which scope?')
+    expect(row().newAt).toBeUndefined()
+  })
+
   it('may not take the screen while the person is with its agent', () => {
     const { needs, state, row } = desk()
     state.present.add('a1')

@@ -11407,6 +11407,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
   // (Diego, 2026-11-30). What any other dial is told does not change.
   describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md)', () => {
     const PRESENT_MS = 120_000
+    /** From the first dial's plug: a pane question first heard in it was asked before. */
+    const PANE_SETTLE_MS = 5_000
     const SECOND = 'Waiting · Merge it now?'
     const ID_2 = observedAgentId('claude', 'sess-2')
     const SESS_2 = { sessionId: 'sess-2', callerPid: 4343, transcriptPath: '/t/sess-2.jsonl' }
@@ -11691,6 +11693,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.swarms(null)
       await plugged([ROUND, NEEDS], async (dials) => {
         const [round, needs] = dials
+        await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
         ring(listener, ASK, 's-h1')
         await vi.advanceTimersByTimeAsync(0)
         for (const dial of dials) dial.heard.length = 0
@@ -11735,6 +11738,73 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const { port } = withNeeds()
       port.card(question('r1', questions))
       expect(rows().map(({ kind, text }) => [kind, text])).toEqual([['pane', 'Needs your answer']])
+    })
+
+    // A dial just plugged in is told of what was asked before, some of it set aside by the person: what opened by itself
+    // once must not open again (Diego, 2026-11-30: from the bell alone).
+    describe('a pane question first heard as a dial is plugged in', () => {
+      /** Each row that dial was ever told may take its screen. */
+      const taken = (dial: Dial) => framed(dial, 'needs').flatMap((frame) => items(frame)!).filter((item) => item.take).map(({ id }) => id)
+      /** Its row is there, and neither rang nor opened by itself: what rings is its frame, as before. */
+      const behindTheBell = async (dial: Dial) => {
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(calls('question')).toEqual([['h1', 'r1', QUESTIONS]])
+        expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: 'Deploy now?' })])
+        expect([rang(dial), taken(dial)]).toEqual([[], []])
+      }
+
+      // The core hands a dial that attaches what is still asked, and looks at each pane every 1.5 s once it has one.
+      it.each([['after the greeting', 0], ['1.5 s after the plug', 1_500], ['as the settle ends', PANE_SETTLE_MS - 1_000]])(
+        'takes no screen: %s', async (_, ms) => {
+          const { port } = devices({ core: bound() })
+          port.swarms(null)
+          await plugged([NEEDS], async ([dial]) => {
+            await vi.advanceTimersByTimeAsync(ms)
+            port.card(question())
+            await behindTheBell(dial)
+            expect(framed(dial, 'question').map((frame) => [frame.agentId, frame.id, frame.tier])).toEqual([['h1', 'r1', undefined]])
+          })
+        })
+
+      it('takes no screen: in the greeting itself, from a core in this process', async () => {
+        const core = bound()
+        const { port } = devices({ core })
+        port.swarms(null)
+        vi.mocked(core.clients.dialWatching).mockImplementation((on) => { if (on) port.card(question()) })
+        await plugged([NEEDS], ([dial]) => behindTheBell(dial))
+      })
+
+      it('takes no screen: again after the devices restarted, once it was set aside', async () => {
+        const first = devices({ core: bound() })
+        first.port.swarms(null)
+        await plugged([NEEDS], async ([dial]) => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          first.port.card(question())
+          await vi.waitFor(() => expect(taken(dial)).toHaveLength(1))
+        })
+        await first.port.stop()
+        const { port } = devices({ core: bound() })
+        port.swarms(null)
+        await plugged([NEEDS], async ([dial]) => {
+          port.card(question())
+          await behindTheBell(dial)
+          // Told again later, as a joining device has it told: the same one still.
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          port.card(question())
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect([rang(dial), taken(dial)]).toEqual([[], []])
+        })
+      })
+
+      it('takes the screen once the settle is over', async () => {
+        const { port } = devices({ core: bound() })
+        port.swarms(null)
+        await plugged([NEEDS], async ([dial]) => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          port.card(question())
+          await vi.waitFor(() => expect(rang(dial)).toEqual([`${rows()[0].id} take`]))
+        })
+      })
     })
 
     // Only this computer's pane questions have a row (P22).
