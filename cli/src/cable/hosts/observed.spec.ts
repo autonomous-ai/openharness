@@ -9337,6 +9337,8 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       ['a permission prompt in one, stopped with Esc', async (r) => { r.asks(); await r.answered(); await r.escaped() }, 'idle'],
       ['a stop with no start before it and no report', async (r) => { r.hook('turn-stop'); await r.advance(6_000) }, 'done'],
       ['a yes that came too late to hold its turn', (r) => r.report(false, true), 'done'],
+      // Killed, so no end was heard, and resumed before the 30 s look that would have dropped it.
+      ['a new process of its session', (r) => r.hook('session-start', { callerPid: 200 }), 'done'],
       ['its entry', async (r) => { await r.dropped(); expect(r.src.list()).toEqual([]); r.hook('session-start') }, 'idle'],
     ])('with %s, until a stop says it again', async (_what, then, state) => {
       const r = rig()
@@ -9405,6 +9407,18 @@ describe('ObservedSource and whether a start was typed by the person', () => {
       r.hook('turn-start')
       r.report(crons)
       r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.agent().state).toBe('done')
+      expect(r.typed()).toBe(false)
+    })
+
+    it.each<[string, (r: Rig) => unknown]>([
+      ['after its stop', (r) => { r.hook('turn-stop'); r.hook('session-start', { callerPid: 200 }); r.report(false) }],
+      ['before it', (r) => { r.report(false); r.hook('session-start', { callerPid: 200 }); r.hook('turn-stop') }],
+    ])('one that comes %s is not its once its session started again', async (_when, then) => {
+      const r = rig()
+      r.hook('turn-start')
+      then(r)
       await r.advance(6_000)
       expect(r.agent().state).toBe('done')
       expect(r.typed()).toBe(false)
