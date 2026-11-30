@@ -652,9 +652,9 @@ describe('Codex held by another command', () => {
     const folder = marketplaceFolder()
     const home = codexHome(config(folder))
     const codex = fakeCodex(home, folder)
-    const waits: unknown[][] = []
-    const run: CodexRun = Object.assign(codex.run, { hold: async (...wait: unknown[]) => {
-      waits.push(wait)
+    const waits: Array<number | undefined> = []
+    const run: CodexRun = Object.assign(codex.run, { hold: async (waitMs?: number) => {
+      waits.push(waitMs)
       return hold(home, folder)
     } })
     return { home, folder, calls: codex.calls, waits, deps: deps(run, home, folder) }
@@ -677,7 +677,7 @@ describe('Codex held by another command', () => {
       expect(await act(held.deps)).toStrictEqual({ ...failed, step: 'launcher' })
       expect(held.calls).toEqual([])
       // It waits for its turn as long as the runner's own wait.
-      expect(held.waits).toEqual([[]])
+      expect(held.waits).toEqual([undefined])
       expect(written).not.toHaveBeenCalled()
       expect(configOf(held.home)).toBe(config(held.folder))
       expect(existsSync(join(held.home, 'plugins'))).toBe(false)
@@ -699,6 +699,23 @@ describe('Codex held by another command', () => {
     const marketplace = ending(recorded)
     expect(await marketplaceRemove(marketplace.deps)).toEqual({ ok: true, removed: true })
     expect(marketplace.calls).toEqual(['--version', MARKETPLACE_REMOVE])
+  })
+
+  // Another process's command can take the turn as the add ends: a trust write then would race what it writes.
+  it.each<[string, (d: CodexInstallDeps) => Promise<{ ok: boolean }>, (folder: string) => string]>([
+    ['codexSetUp', codexSetUp, () => ''],
+    ['codexUpdate', codexUpdate, (folder) => recorded(folder) + ON],
+  ])('%s asks once more before the trust, with no wait: held then, it fails step trust, said to have added it, and no record is written', async (_, act, config) => {
+    for (const [hold, failed] of HOLDS) {
+      const held = heldHome(config, (home) => existsSync(installedRoot(home)) ? hold() : null)
+      expect(await act(held.deps)).toStrictEqual({ ...failed, step: 'trust', added: true })
+      expect(held.waits).toEqual([undefined, 0])
+      expect(held.calls.at(-1)).toBe(ADD)
+      expect(trusted(held.home)).toEqual({})
+    }
+    const free = heldHome(config, () => null)
+    expect(await act(free.deps)).toMatchObject({ ok: true, trusted: true })
+    expect(free.waits).toEqual([undefined, 0])
   })
 })
 
@@ -782,6 +799,19 @@ describe('the codex binary', () => {
     expect(await run!(['--version'], 15_000)).toMatchObject({ code: 0, stdout: expect.stringContaining(`home: ${home}\n`) })
     expect(run!.bin && realpathSync(run!.bin)).toBe(realpathSync(join(dir, 'bin', 'codex')))
     expect(process.env.CODEX_HOME).toBe(join(dir, 'other-home'))
+  })
+
+  // One that is left keeps the folder it runs in open, which on Windows cannot be renamed or deleted then: never the
+  // project its caller is in.
+  it.skipIf(onWindows)('each runs in the home folder, unless it is given one', async () => {
+    const { dir, bin } = codexOnPath()
+    const script = join(bin, 'codex')
+    writeExecutable(script, '#!/bin/sh\npwd -P\n')
+    const home = join(dir, 'profile-a')
+    mkdirSync(home)
+    const at = async (run: CodexRun | null): Promise<string> => (await run!(['--version'], 15_000)).stdout.trim()
+    for (const run of [codexRunIn(home), await codexFound(home, false), codexPointed(script, home)]) expect(await at(run)).toBe(realpathSync(dir))
+    expect(await at(codexPointed(script, home, home))).toBe(realpathSync(home))
   })
 
   it('both are null when no codex is found', async () => {

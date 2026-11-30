@@ -23,10 +23,11 @@ import { createDevicesProof, DEVICES_TOKEN_FILE, devicesPipe, devicesRecordPath,
 import { writeDaemonRecord } from '../lib/daemonRecord.js'
 import { engineRunner, type EngineAnswer, type StartEngine } from '../lib/engineCommand.js'
 import type { EngineName } from '../lib/engineLines.js'
-import type { EngineRunsDeps } from '../lib/engineRuns.js'
+import type { EngineRuns, EngineRunsDeps } from '../lib/engineRuns.js'
 import { listenLocalSocket, unixSocketPath } from '../lib/localSocket.js'
 import { socketIsPrivate } from '../lib/localTransport.js'
 import type { HostLiveness } from '../lib/processProof.js'
+import { StateFileUnreadable } from '../lib/secureState.js'
 import { daemonPipe } from '../lib/windows/daemonPipe.js'
 import { ensureDaemonToken } from '../lib/windows/pipeAuth.js'
 import { harnessPath } from '../config/harnessHome.js'
@@ -47,11 +48,12 @@ vi.mock(import('../devices/listenerClient.js'), async (importOriginal) => {
   return { ...actual, askDevices: vi.fn(actual.askDevices) }
 })
 
-/** The clock a wait for an engine's turn reads and sleeps on: the real one, unless a test hands its own. */
-const waits = vi.hoisted((): { clock: Partial<EngineRunsDeps> } => ({ clock: {} }))
+/** The clock a wait for an engine's turn reads and sleeps on, and what reads what runs: the real ones, unless a test hands
+ *  its own. */
+const waits = vi.hoisted((): { clock: Partial<EngineRunsDeps>; reads: Partial<Pick<EngineRuns, 'running'>> } => ({ clock: {}, reads: {} }))
 vi.mock(import('../lib/engineRuns.js'), async (importOriginal) => {
   const actual = await importOriginal()
-  return { ...actual, engineRuns: (dataDir, log, deps) => actual.engineRuns(dataDir, log, { ...waits.clock, ...deps }) }
+  return { ...actual, engineRuns: (dataDir, log, deps) => ({ ...actual.engineRuns(dataDir, log, { ...waits.clock, ...deps }), ...waits.reads }) }
 })
 
 // The real codexMarketplace and codexPluginState, watched: what they read of a home's file, nothing else shows.
@@ -272,8 +274,25 @@ describe('harness device claude', () => {
     const status = await device(['claude', 'status', '--json'])
     expect(status).toEqual({
       code: 0, err: [],
-      out: ['{"supported":true,"installed":false,"enabled":false,"claudeVersion":"2.1.287"}'],
+      out: ['{"supported":true,"installed":true,"enabled":true,"claudeVersion":"2.1.287"}'],
     })
+  })
+
+  // A `claude plugin list` can renew the login, and the Harness Device app may end what `harness logs export` started.
+  it('status asks Claude Code its version alone: its settings say the rest', async () => {
+    const status = async (settingsText: string | null) => {
+      if (settingsText === null) rmSync(settings)
+      else writeFileSync(settings, settingsText)
+      const { calls, run } = watched(fakeClaude(INSTALLED))
+      const { code, out } = await device(['claude', 'status', '--json'], { claude: () => run })
+      expect({ code, calls }).toEqual({ code: 0, calls: ['--version'] })
+      return JSON.parse(out[0]) as unknown
+    }
+    const is = (state: object) => ({ supported: true, ...state, claudeVersion: '2.1.287' })
+    expect(await status('{"enabledPlugins":{"harness-device@openharness":false}}')).toEqual(is({ installed: true, enabled: false }))
+    expect(await status('{"enabledPlugins":{}}')).toEqual(is({ installed: false, enabled: false }))
+    expect(await status('{')).toEqual(is({ installed: null, enabled: null }))
+    expect(await status(null)).toEqual(is({ installed: false, enabled: false }))
   })
 
   it('enable prints its error on stderr and exits 1', async () => {
@@ -985,9 +1004,9 @@ describe('the dial skill', () => {
     const enabled = async (plugin: boolean, file: string | null) => {
       const dataDir = folder()
       if (file !== null) writeFileSync(join(dataDir, 'dial-skill.json'), file)
-      const list = JSON.stringify([{ id: 'harness-device@openharness', scope: 'user', enabled: plugin }])
-      const { out } = await device(['claude', 'status', '--json'], { dataDir, claude: () => fakeClaude({ 'plugin list --json': { code: 0, stdout: list } }) })
-      return (JSON.parse(out[0]) as { enabled: boolean }).enabled
+      pluginOn(plugin)
+      const { out } = await device(['claude', 'status', '--json'], { dataDir })
+      return (JSON.parse(out[0]) as { enabled: boolean | null }).enabled
     }
     expect(await enabled(true, null)).toBe(true)
     // The old menu's Off is not read.
@@ -995,6 +1014,11 @@ describe('the dial skill', () => {
     expect(await enabled(true, '{"removed":{"codex":true}}')).toBe(true)
     expect(await enabled(true, '{"removed":{"claude":true}}')).toBe(false)
     expect(await enabled(false, null)).toBe(false)
+    // Removed, it is off whatever its settings say: those that cannot be read too.
+    writeFileSync(settings, '{')
+    const dataDir = folder()
+    expect(writeRemoved(dataDir, 'claude', true)).toBeUndefined()
+    expect(JSON.parse((await device(['claude', 'status', '--json'], { dataDir })).out[0])).toMatchObject({ installed: null, enabled: false })
   })
 
   it('codex status: on once a dial attached or enable wrote; the old menu\'s false is not read', async () => {
@@ -1596,7 +1620,10 @@ describe('a command of the engine that is not over, or could not be recorded', (
   const NAMES = { claude: 'Claude Code', codex: 'Codex' }
   const NONE: EngineAnswer = { code: null, stdout: '', stderr: '' }
 
-  afterEach(() => { waits.clock = {} })
+  afterEach(() => {
+    waits.clock = {}
+    waits.reads = {}
+  })
 
   /** A command in [dataDir]'s record, which runs. */
   function running(dataDir: string, of: Parameters<typeof recordRunning>[1]): void {
@@ -1664,8 +1691,47 @@ describe('a command of the engine that is not over, or could not be recorded', (
     let atFirst: unknown
     const run = firstly(runOf('claude', dataDir), () => { atFirst = answers(dataDir) })
     expect(await device(['claude', 'disable'], { dataDir, claude: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
-    expect(atFirst).toEqual({ removed: { claude: true } })
+    // Beside a command that has its turn no call is made.
+    expect(atFirst ?? answers(dataDir)).toEqual({ removed: { claude: true } })
     expect(existsSync(skillAt(claudeHome))).toBe(false)
+  })
+
+  // Its install still runs, and would put the plugin back: nothing is done while it does, with or without a `claude`.
+  it.each<[string, (dataDir: string) => void, string]>([
+    ['held', (dataDir) => running(dataDir, { engine: 'claude', words: 'plugin install', minutes: 3 }), 'Claude Code has been working (plugin install) for 3 minutes. Try again in a minute.'],
+    ['its record unreadable', (dataDir) => mkdirSync(join(dataDir, 'engine-runs.json')), 'Harness could not write its data folder (EISDIR), so it did not run Claude Code.'],
+  ])('claude disable with no claude found and Claude Code %s: the line, exit 1, the removal saved, no home looked at', async (_, hold, line) => {
+    for (const on of [true, false]) {
+      const dataDir = folder()
+      hold(dataDir)
+      pluginOn(on)
+      const orcaHomes = async () => { throw new Error('no home is looked for beside a command that runs') }
+      expect(await device(['claude', 'disable'], { dataDir, claude: () => null, orcaHomes })).toEqual({ code: 1, out: [], err: [line] })
+      expect(readRemoved(dataDir).claude).toBe(true)
+    }
+  })
+
+  it('claude disable waits 15 s for an install that is in time, and goes on once it has ended', async () => {
+    const held = folder()
+    running(held, { engine: 'claude', words: 'plugin install', inTime: true })
+    const sleeps = slept()
+    expect(await device(['claude', 'disable'], { dataDir: held, claude: () => null }))
+      .toEqual({ code: 1, out: [], err: ['Claude Code has been working (plugin install) for 1 minute. Try again in a minute.'] })
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(15_000)
+
+    const ending = folder()
+    const end = recordRunning(ending, { engine: 'claude', words: 'plugin install', inTime: true })
+    cleanup.push(end)
+    waits.clock = { sleep: async () => end() }
+    const { calls, run } = watched(fakeClaude(INSTALLED))
+    expect(await device(['claude', 'disable'], { dataDir: ending, claude: () => run })).toEqual({ code: 0, out: [], err: [] })
+    expect(writes(calls)).toEqual([UNINSTALL])
+  })
+
+  it('claude disable is not held by a command of Codex', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'codex', words: 'plugin add' })
+    expect(await device(['claude', 'disable'], { dataDir, claude: () => fakeClaude(INSTALLED) })).toEqual({ code: 0, out: [], err: [] })
   })
 
   it.each(ANSWERS)('codex enable, %s: the line alone, exit 1, the skill written', async (_, runOf, line) => {
@@ -1687,28 +1753,42 @@ describe('a command of the engine that is not over, or could not be recorded', (
     expect(existsSync(skillAt(codexHome))).toBe(false)
   })
 
-  it.each(ANSWERS)('an Orca account\'s home, %s, keeps its own line', async (_, runOf) => {
-    const dataDir = folder()
-    const home = folder()
-    const run = runOf('claude', dataDir)
-    const orca = { dataDir, claudeIn: () => run, orcaHomes: async () => [home] }
-    expect(await device(['claude', 'enable'], { ...orca, claude: () => fakeClaude(INSTALLED) }))
-      .toEqual({ code: 0, out: [], err: ['Could not turn on Claude Code in one Orca account.'] })
-    expect(await device(['claude', 'disable'], { ...orca, claude: () => fakeClaude(INSTALLED) }))
-      .toEqual({ code: 1, out: [], err: ['Could not turn off Claude Code in one Orca account.'] })
+  // It is every account's, and each would wait its turn again.
+  it.each(ANSWERS)('in one of the Orca accounts, %s: the line once, exit 1, no account asked after it and nothing uninstalled', async (_, runOf, line) => {
+    for (const verb of ['enable', 'disable']) {
+      const dataDir = folder()
+      const homes = [folder(), folder(), folder()].map((home) => realpathSync(home))
+      const run = runOf('claude', dataDir)
+      const asked: string[] = []
+      const claudeIn = (home: string): ClaudeRun => {
+        asked.push(home)
+        return home === homes[1] ? run : fakeClaude(INSTALLED)
+      }
+      const { calls, run: own } = watched(fakeClaude(INSTALLED))
+      expect(await device(['claude', verb], { dataDir, claude: () => own, claudeIn, orcaHomes: async () => homes }), verb)
+        .toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+      // With its turn another's, a disable asks none.
+      expect(homes.slice(0, 2).slice(0, asked.length), verb).toEqual(asked)
+      expect(writes(calls), verb).toEqual([])
+      // The accounts it was turned on in before it are recorded.
+      if (verb === 'enable') expect({ asked, recorded: readPluginHomes(dataDir) }).toEqual({ asked: homes.slice(0, 2), recorded: { homes: [homes[0]] } })
+    }
   })
 
-  it.each(ANSWERS)('the default home from an Orca terminal, %s, keeps its own line', async (_, runOf) => {
-    const dataDir = folder()
+  it.each(ANSWERS)('in the default home from an Orca terminal, %s: the line once, exit 1, no account asked after it', async (_, runOf, line) => {
     const defaultClaudeHome = folder()
     mkdirSync(join(defaultClaudeHome, 'plugins'))
     symlinkSync(join(defaultClaudeHome, 'plugins'), join(claudeHome, 'plugins'))
-    const run = runOf('claude', dataDir)
-    const terminal = { dataDir, defaultClaudeHome, claudeIn: () => run }
-    expect(await device(['claude', 'enable'], { ...terminal, claude: () => fakeClaude(INSTALLED) }))
-      .toEqual({ code: 1, out: [], err: ['Could not turn on Claude Code outside Orca.'] })
-    expect(await device(['claude', 'disable'], { ...terminal, claude: () => fakeClaude(INSTALLED) }))
-      .toEqual({ code: 1, out: [], err: ['Could not turn off Claude Code outside Orca.'] })
+    for (const verb of ['enable', 'disable']) {
+      const dataDir = folder()
+      const run = runOf('claude', dataDir)
+      const claudeIn = (home: string): ClaudeRun => {
+        if (home !== defaultClaudeHome) throw new Error('no account is asked after it')
+        return run
+      }
+      const terminal = { dataDir, defaultClaudeHome, claudeIn, orcaHomes: async () => [folder()], claude: () => fakeClaude(INSTALLED) }
+      expect(await device(['claude', verb], terminal), verb).toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    }
   })
 
   it('codex enable with several homes says the line once, and asks no other home after it', async () => {
@@ -1780,14 +1860,17 @@ describe('a command of the engine that is not over, or could not be recorded', (
     const sleeps = slept()
     const claude = () => async () => { throw new Error('Claude Code is not asked beside one of its own') }
     const status = async () => await device(['claude', 'status', '--json'], { dataDir, claude })
-    const is = (installed: boolean, enabled: boolean) => ({
-      code: 0, err: [], out: [JSON.stringify({ supported: false, installed, enabled, claudeVersion: null, running: [runs('plugin list', 3)] })],
+    const is = (installed: boolean | null, enabled: boolean | null) => ({
+      code: 0, err: [], out: [JSON.stringify({ supported: null, installed, enabled, claudeVersion: null, running: [runs('plugin list', 3)] })],
     })
     expect(await status()).toEqual(is(true, true))
     expect(writeRemoved(dataDir, 'claude', true)).toBeUndefined()
     expect(await status()).toEqual(is(true, false))
     pluginOn(false)
     expect(await status()).toEqual(is(false, false))
+    expect(writeRemoved(dataDir, 'claude', false)).toBeUndefined()
+    writeFileSync(settings, '{')
+    expect(await status()).toEqual(is(null, null))
     expect(sleeps).toEqual([])
   })
 
@@ -1799,15 +1882,35 @@ describe('a command of the engine that is not over, or could not be recorded', (
     const claude = () => (async (args, timeMs, waitMs) => { turns.push(waitMs); return run(args, timeMs, waitMs) }) as ClaudeRun
     expect(await device(['claude', 'status', '--json'], { dataDir, claude }))
       .toEqual({ code: 0, err: [], out: ['{"supported":true,"installed":true,"enabled":true,"claudeVersion":"2.1.287"}'] })
-    expect(turns).toEqual([0, 0])
+    expect(turns).toEqual([0])
   })
 
   it('claude status whose own call is left reads its settings and lists it', async () => {
     const { code, out } = await device(['claude', 'status', '--json'], { claude: () => left('claude') })
     expect(code).toBe(0)
     expect(JSON.parse(out[0])).toEqual({
-      supported: false, installed: true, enabled: true, claudeVersion: null, running: [{ command: 'plugin list', pid: 4242, minutes: 1 }],
+      supported: null, installed: true, enabled: true, claudeVersion: null, running: [{ command: 'plugin list', pid: 4242, minutes: 1 }],
     })
+  })
+
+  it('claude status whose own call could not be recorded says so, and the rest', async () => {
+    expect(await device(['claude', 'status', '--json'], { claude: () => async () => ({ ...NONE, unrecorded: 'ENOSPC' }) })).toEqual({
+      code: 0, err: ['Harness could not write its data folder (ENOSPC), so it did not run Claude Code.'],
+      out: ['{"supported":null,"installed":true,"enabled":true,"claudeVersion":null}'],
+    })
+  })
+
+  it.each<[string, unknown, string]>([
+    ['cannot be read', new StateFileUnreadable('engine-runs.json', 'EACCES', true), 'EACCES'],
+    ['is in a folder that cannot be read', Object.assign(new Error('EIO: i/o error'), { code: 'EIO' }), 'EIO'],
+  ])('either status, where the record %s, says so once, and the rest; Claude Code is not asked beside what it may hold', async (_, error, code) => {
+    waits.reads = { running: async () => { throw error } }
+    const line = (name: string) => `Harness could not write its data folder (${code}), so it did not run ${name}.`
+    const claude = () => async () => { throw new Error('Claude Code is not asked') }
+    expect(await device(['claude', 'status', '--json'], { claude }))
+      .toEqual({ code: 0, err: [line('Claude Code')], out: ['{"supported":null,"installed":true,"enabled":true,"claudeVersion":null}'] })
+    expect(await device(['codex', 'status', '--json']))
+      .toEqual({ code: 0, err: [line('Codex')], out: ['{"supported":true,"installed":true,"enabled":false}'] })
   })
 
   it('codex status lists what runs of Codex and waits for nothing; none running is left out', async () => {

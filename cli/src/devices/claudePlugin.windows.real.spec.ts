@@ -41,9 +41,10 @@ describe.runIf(process.platform === 'win32')('Claude Code on Windows', () => {
 
     for (const run of runs) {
       expect(run).not.toBeNull()
-      const { stdout, ...answer } = await run!(['-e', 'process.stdout.write(process.execPath)'], 15_000)
+      const { stdout, ...answer } = await run!(['-e', 'process.stdout.write(JSON.stringify([process.execPath, process.cwd()]))'], 15_000)
       expect(answer).toEqual({ code: 0, stderr: '' })
-      expect(realpathSync(stdout)).toBe(realpathSync(exe))
+      // In the home folder: the folder a command runs in cannot be renamed or deleted until it ends.
+      expect((JSON.parse(stdout) as string[]).map((path) => realpathSync(path))).toEqual([realpathSync(exe), profile])
       expect(JSON.parse(readFileSync(join(env.ADAPTER_DATA_DIR, 'engine-runs.json'), 'utf8'))).toEqual([])
     }
   })

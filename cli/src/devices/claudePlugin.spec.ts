@@ -3,7 +3,7 @@
  * one real script on a throwaway PATH and HOME stands in for the binary `claudeRun`, `claudeRunIn` and `claudeFound` find. The real
  * `claude` and ~/.claude are never touched.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,7 +13,7 @@ import type { RunningCommand } from '../lib/engineRuns.js'
 import {
   carriedClaudePlugin, claudeDisable, claudeEnable, claudeFound, claudeHomeDisable, claudeHomeEnable, claudeMarketplace,
   claudeMarketplaceRemove, claudePointed, claudeRun, claudeRunIn, claudeSetUp, claudeStatus, claudeRunner, claudeUpdate, failureReason,
-  failureWords, type ClaudeAnswer, type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun,
+  failureWords, type ClaudeAnswer, type ClaudeInstallDeps, type ClaudePluginFiles, type ClaudeRun, type ClaudeSeen,
 } from './claudePlugin.js'
 import { codexRunIn } from './codexPlugin.js'
 import { writeExecutable } from '../testing/executableFixture.js'
@@ -117,10 +117,34 @@ function readOnlyParent(folder: string): void {
   cleanup.push(() => chmodSync(dirname(folder), 0o700))
 }
 
+/** Claude Code's settings in a throwaway folder: [text], or none. */
+function settingsFile(text?: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'harness-claude-'))
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'settings.json')
+  if (text !== undefined) writeFileSync(file, text)
+  return file
+}
+/** The plugin's entry [value] in them. */
+const settingsWith = (value: unknown): string => settingsFile(JSON.stringify({ enabledPlugins: { 'harness-device@openharness': value } }))
+
+/** What a status reads besides Claude Code: no command of it runs, and its settings have the plugin on. */
+function seeing(of: Partial<ClaudeSeen> = {}): ClaudeSeen {
+  return { running: [], settings: settingsWith(true), err: (line) => { throw new Error(`nothing is said: ${line}`) }, ...of }
+}
+
 describe('claudeStatus', () => {
   it('status with no claude', async () => {
-    expect(await claudeStatus({ run: null, platform: 'darwin' }))
+    expect(await claudeStatus({ run: null, platform: 'darwin' }, seeing({ settings: settingsFile() })))
       .toEqual({ supported: false, installed: false, enabled: false, claudeVersion: null })
+  })
+
+  // Its version is all that is asked, and all there is to tell.
+  it('with nothing seen it tells the version alone', async () => {
+    const claude = fakeClaude({})
+    expect(await claudeStatus({ run: claude.run, platform: 'darwin' }))
+      .toStrictEqual({ supported: true, installed: null, enabled: null, claudeVersion: '2.1.287' })
+    expect(claude.calls).toEqual([{ args: '--version', timeoutMs: 15_000, waitMs: 0 }])
   })
 
   it('2.1.286 is not supported, 2.1.287 and 2.10.0 are', async () => {
@@ -145,68 +169,57 @@ describe('claudeStatus', () => {
     expect(await supported('2.1.287 (Claude Code)')).toBe(true)
   })
 
-  it('status reads installed and enabled from the user-scope entry and ignores a project-scope one', async () => {
-    const project = { ...USER_ON, scope: 'project' }
-    const status = (answer: Answer) => claudeStatus({ run: fakeClaude({ 'plugin list --json': answer }).run, platform: 'darwin' })
-    expect(await status(list(project))).toMatchObject({ installed: false, enabled: false })
-    expect(await status(list(project, USER_OFF))).toMatchObject({ installed: true, enabled: false })
-    expect(await status(list({ ...USER_OFF, scope: 'project', enabled: true }, USER_ON)))
-      .toEqual({ supported: true, installed: true, enabled: true, claudeVersion: '2.1.287' })
-    expect(await status(list({ ...USER_ON, id: 'harness@openharness' }))).toMatchObject({ installed: false })
-    expect(await status({ code: 0, stdout: 'not json' })).toMatchObject({ installed: false, enabled: false })
+  // Installed: the settings have the plugin's entry. What cannot be read says neither.
+  const ENTRIES: Array<[settings: () => string, state: object]> = [
+    [() => settingsWith(true), { installed: true, enabled: true }],
+    [() => settingsWith(false), { installed: true, enabled: false }],
+    [() => settingsFile('{"enabledPlugins":{"harness@openharness":true}}'), { installed: false, enabled: false }],
+    [() => settingsFile(), { installed: false, enabled: false }],
+    [() => settingsFile('{'), { installed: null, enabled: null }],
+  ]
+
+  // A list can renew the login, and the Harness Device app may end what `harness logs export` started.
+  it('installed and on are the settings\' word: Claude Code is asked its version alone, its turn not waited for', async () => {
+    for (const [settings, state] of ENTRIES) {
+      const claude = fakeClaude({})
+      expect(await claudeStatus({ run: claude.run, platform: 'darwin' }, seeing({ settings: settings() })))
+        .toStrictEqual({ supported: true, ...state, claudeVersion: '2.1.287' })
+      expect(claude.calls).toEqual([{ args: '--version', timeoutMs: 15_000, waitMs: 0 }])
+    }
   })
-})
 
-// The record says what runs (lib/engineRuns.ts): beside a command of Claude Code, a status asks it nothing.
-describe('claudeStatus beside what runs', () => {
-  /** Claude Code's settings in a throwaway folder, the plugin's entry [value] in them; undefined: no file. */
-  function settingsWith(value?: boolean): string {
-    const dir = mkdtempSync(join(tmpdir(), 'harness-claude-'))
-    cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
-    const file = join(dir, 'settings.json')
-    if (value !== undefined) writeFileSync(file, JSON.stringify({ enabledPlugins: { 'harness-device@openharness': value } }))
-    return file
-  }
-  const ENTRIES = [
-    [true, { installed: true, enabled: true }], [false, { installed: true, enabled: false }], [undefined, { installed: false, enabled: false }],
-  ] as const
-
-  it('with a command running Claude Code is not asked: installed and on are its settings\', its version is not known', async () => {
-    for (const [value, state] of ENTRIES) {
-      const claude = fakeClaude({ 'plugin list --json': list(USER_ON) })
-      const seen = { running: [working('plugin install'), { ...working('plugin list'), pid: null }], settings: settingsWith(value) }
-      expect(await claudeStatus({ run: claude.run, platform: 'darwin' }, seen)).toEqual({
-        supported: false, ...state, claudeVersion: null,
+  // The record says what runs (lib/engineRuns.ts).
+  it('beside a command of it that runs Claude Code is not asked: its version, and whether it is supported, are not known', async () => {
+    for (const [settings, state] of ENTRIES) {
+      const claude = fakeClaude({})
+      const running = [working('plugin install'), { ...working('plugin list'), pid: null }]
+      expect(await claudeStatus({ run: claude.run, platform: 'darwin' }, seeing({ running, settings: settings() }))).toStrictEqual({
+        supported: null, ...state, claudeVersion: null,
         running: [{ command: 'plugin install', pid: 4242, minutes: 3 }, { command: 'plugin list', pid: null, minutes: 3 }],
       })
       expect(claude.calls).toEqual([])
     }
   })
 
-  it('with none running Claude Code is asked, its turn not waited for, and running is left out', async () => {
-    const claude = fakeClaude({ 'plugin list --json': list(USER_ON) })
-    const status = await claudeStatus({ run: claude.run, platform: 'darwin' }, { running: [], settings: settingsWith(false) })
-    expect(status).toStrictEqual({ supported: true, installed: true, enabled: true, claudeVersion: '2.1.287' })
-    expect(claude.calls).toEqual([
-      { args: '--version', timeoutMs: 15_000, waitMs: 0 }, { args: 'plugin list --json', timeoutMs: 15_000, waitMs: 0 },
-    ])
+  it('with a record that cannot be read it is not asked either, and no command is listed', async () => {
+    const claude = fakeClaude({})
+    expect(await claudeStatus({ run: claude.run, platform: 'darwin' }, seeing({ running: null })))
+      .toStrictEqual({ supported: null, installed: true, enabled: true, claudeVersion: null })
+    expect(claude.calls).toEqual([])
   })
 
-  // A version it did answer is known, so it is said: only what the list would have told comes from the settings.
-  it('a call left, busy or unrecorded ends it, and the command left or busy is in running', async () => {
-    for (const { answer } of NOT_OVER) {
+  it('a version left, busy or unrecorded is not known: the command left or busy is in running, and what was not recorded is said', async () => {
+    for (const { answer, failed } of NOT_OVER) {
       const words = answer().running?.words
-      const running = words ? { running: [{ command: words, pid: 4242, minutes: 3 }] } : {}
-      for (const [value, state] of ENTRIES) {
-        for (const [last, known, calls] of [
-          ['--version', { supported: false, claudeVersion: null }, ['--version']],
-          ['plugin list --json', { supported: true, claudeVersion: '2.1.287' }, ['--version', 'plugin list --json']],
-        ] as const) {
-          const claude = fakeClaude({ [last]: answer() })
-          expect(await claudeStatus({ run: claude.run, platform: 'darwin' }, { running: [], settings: settingsWith(value) }))
-            .toStrictEqual({ ...known, ...state, ...running })
-          expect(claude.calls.map((call) => call.args)).toEqual(calls)
-        }
+      for (const [settings, state] of ENTRIES) {
+        const claude = fakeClaude({ '--version': answer() })
+        const said: string[] = []
+        const status = await claudeStatus({ run: claude.run, platform: 'darwin' }, seeing({ settings: settings(), err: (line) => { said.push(line) } }))
+        expect(status).toStrictEqual({
+          supported: null, ...state, claudeVersion: null, ...(words && { running: [{ command: words, pid: 4242, minutes: 3 }] }),
+        })
+        expect(said).toEqual(words ? [] : [failed.error])
+        expect(claude.calls.map((call) => call.args)).toEqual(['--version'])
       }
     }
   })
@@ -799,8 +812,8 @@ describe('the Claude desktop app on Windows', () => {
 
   it('is not supported, and enable answers unsupported after its one --version', async () => {
     const status = app()
-    expect(await claudeStatus({ run: status.run, platform: 'win32' }))
-      .toEqual({ supported: false, installed: false, enabled: false, claudeVersion: null })
+    expect(await claudeStatus({ run: status.run, platform: 'win32' }, seeing()))
+      .toEqual({ supported: false, installed: true, enabled: true, claudeVersion: null })
     expect(status.calls.map((call) => call.args)).toEqual(['--version'])
     for (const step of [claudeEnable, claudeSetUp, claudeUpdate, claudeHomeEnable]) {
       const claude = app()
@@ -819,8 +832,8 @@ describe('the Claude desktop app on Windows', () => {
   })
 
   // A kill, a failed start or an exit not 0 is no answer, which says nothing of what runs: a disable is a failure, so
-  // an undo the devices owe stays owed, and the status reads the list as on a Mac.
-  it('a --version with no answer is no answer, not the app', async () => {
+  // an undo the devices owe stays owed. It is asked nothing more, whoever asks: it may be the app.
+  it('a --version with no answer is no answer, not the app, and the last call', async () => {
     const unanswered: Array<[Answer, string, string]> = [
       [{ code: null }, 'Claude Code did not answer.', 'no answer'], [{ code: 1, stderr: 'Error: busy\n' }, 'Error: busy', 'exit 1'],
     ]
@@ -830,9 +843,15 @@ describe('the Claude desktop app on Windows', () => {
         expect(await step({ run: claude.run, platform: 'win32' })).toEqual({ ok: false, error, step: 'list', reason })
         expect(claude.calls.map((call) => call.args)).toEqual(['--version'])
       }
+      for (const step of [claudeEnable, claudeSetUp, claudeUpdate, claudeHomeEnable]) {
+        const claude = fakeClaude({ '--version': answer, 'plugin list --json': list(USER_ON) })
+        expect(await step(installing(claude.run, 'win32'))).toMatchObject({ ok: false, step: 'unsupported' })
+        expect(claude.calls.map((call) => call.args)).toEqual(['--version'])
+      }
       const status = fakeClaude({ '--version': answer, 'plugin list --json': list(USER_ON) })
-      expect(await claudeStatus({ run: status.run, platform: 'win32' }))
+      expect(await claudeStatus({ run: status.run, platform: 'win32' }, seeing()))
         .toEqual({ supported: false, installed: true, enabled: true, claudeVersion: null })
+      expect(status.calls.map((call) => call.args)).toEqual(['--version'])
     }
   })
 
@@ -1274,6 +1293,32 @@ describe('claudeRunIn', () => {
   it('is null when no claude is found', () => {
     const dir = throwawayPath()
     expect(claudeRunIn(join(dir, 'profile-a'))).toBeNull()
+  })
+})
+
+// One that is left keeps the folder it runs in open, which on Windows cannot be renamed or deleted then: never the
+// project its caller is in. From the home folder one pointed at another home takes the settings of ~/.claude as a
+// project's (lib/uninstall/dialPlugin.ts), so that one alone runs where its caller is.
+describe('the folder claude runs in', () => {
+  it('is the home folder when none is given, for ~/.claude alone', async () => {
+    const dir = throwawayPath()
+    const script = join(dir, 'claude')
+    writeExecutable(script, '#!/bin/sh\npwd -P\n')
+    const [own, other] = [join(dir, '.claude'), join(dir, 'profile-a')]
+    const at = async (run: ClaudeRun | null): Promise<string> => (await run!(['--version'], 15_000)).stdout.trim()
+
+    for (const run of [claudeRun(), claudeRunIn(own), await claudeFound(own, false), claudePointed(script, own)]) {
+      expect(await at(run)).toBe(realpathSync(dir))
+    }
+    for (const run of [claudeRunIn(other), await claudeFound(other, false), claudePointed(script, other)]) {
+      expect(await at(run)).toBe(realpathSync(process.cwd()))
+    }
+    mkdirSync(other)
+    expect(await at(claudePointed(script, other, other))).toBe(realpathSync(other))
+    expect(await at(claudePointed(script, own, other))).toBe(realpathSync(other))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', other)
+    expect(await at(claudeRun())).toBe(realpathSync(process.cwd()))
+    expect(await at(claudeRunIn(own))).toBe(realpathSync(dir))
   })
 })
 
