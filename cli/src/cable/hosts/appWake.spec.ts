@@ -4,7 +4,7 @@ import { claudePaneKey } from './claudeApp.js'
 import type { CodexQueueResult } from './codexQueue.js'
 import { observedAgentId } from './observed.js'
 import { MAX_TEXT } from './orca.js'
-import type { HostAgent, PaneSwitch, SendResult } from './types.js'
+import type { HostAgent, PaneSwitch, SendKind, SendResult } from './types.js'
 
 /** The row spoken to: the app's LOCAL, Claude Code's SESSION. */
 const LOCAL = 'local_8d1f2c3a-4b5e-4f60-9a7b-1c2d3e4f5a6b'
@@ -49,6 +49,8 @@ interface Timer { ms: number; at: number; run: () => void; cancelled: boolean; f
 interface Open { args: [string, string]; resolve(ok: boolean): void; reject(error: Error): void }
 /** What the fake mod was handed: the session it went to, and whether a poll was opening as it was. */
 interface Delivered { sessionId: string | undefined; text: string; inPoll: boolean }
+/** Words the wake marked on their way: whose, what they are, how many links had begun, and each answer it gave them. */
+interface Marked { agentId: string; what: SendKind; links: number; refused: boolean[] }
 /** A ChatGPT thread's link, answered by hand. */
 interface Link { args: [string, string]; resolve(answer: PaneSwitch): void; reject(error: Error): void }
 /** What the fake `codex queue` was handed, answered by hand. */
@@ -68,6 +70,8 @@ function setup() {
   const delivered: Delivered[] = []
   const links: Link[] = []
   const queued: Queued[] = []
+  const kinds: Array<SendKind | undefined> = []
+  const marked: Marked[] = []
   const changes = new Set<() => void>()
   const polls = new Set<(sessionId: string) => void>()
   const t = {
@@ -78,6 +82,9 @@ function setup() {
     delivered,
     links,
     queued,
+    /** What each delivery to the observed source was said to be. */
+    kinds,
+    marked,
   }
   const wake = new AppWake({
     open: (localId, agentId) => new Promise<boolean>((resolve, reject) => opens.push({ args: [localId, agentId], resolve, reject })),
@@ -88,9 +95,15 @@ function setup() {
         changes.add(listener)
         return () => changes.delete(listener)
       },
-      send: (agent, text) => {
+      send: (agent, text, what) => {
         delivered.push({ sessionId: agent.sessionId, text, inPoll })
+        kinds.push(what)
         return t.answer()
+      },
+      wordsOut: (agentId, what) => {
+        const one: Marked = { agentId, what, links: links.length, refused: [] }
+        marked.push(one)
+        return (refused) => { one.refused.push(refused) }
       },
     },
     onPoll: (listener) => {
@@ -543,6 +556,20 @@ describe("the Claude app's wake (docs/plans/2026-11-21-dial-claude-app-wake-send
     expect(t.wake.waitsFor(SESSION)).toBe(false)
   })
 
+  // They are on their way once its copy's own send takes them: that send marks them, and the wake marks none.
+  it.each(['card', 'plain', undefined] as const)('what the words are (%s) goes to its copy\'s own send, and the wake marks none', async (what) => {
+    const t = setup()
+    const sent = track(t.wake.send(TARGET, WORDS, what))
+    t.opens[0].resolve(true)
+    await turn()
+    t.list(copy(SESSION))
+    t.poll(SESSION)
+    await turn()
+    expect(sent.value).toEqual({ ok: true })
+    expect(t.kinds).toEqual([what ?? 'plain'])
+    expect(t.marked).toEqual([])
+  })
+
   it('a prompt while the words are being delivered is still refused busy; a stop then keeps the send\'s answer', async () => {
     const t = setup()
     let answer!: (result: SendResult) => void
@@ -768,6 +795,77 @@ describe("the ChatGPT app's wake (docs/plans/2026-11-23-dial-chatgpt-voice-resti
     t.queued[1].resolve({ outcome: 'queued' })
     await turn()
     expect(again.value).toEqual({ ok: true })
+  })
+
+  // A thread with no process is on no list, and its link can start it: no send of the observed source marks its words, so
+  // the wake does (docs/plans/2026-11-30-notice-reply-design.md, "Typing", 3).
+  describe('its words are marked on their way from before its link', () => {
+    it.each(['card', 'plain', undefined] as const)('what they are (%s), answered once they are queued', async (what) => {
+      const t = setup()
+      const sent = track(t.wake.send(CODEX, WORDS, what))
+      const mark = { agentId: CODEX.agentId, what: what ?? 'plain', links: 0 }
+      expect(t.links).toHaveLength(1)
+      expect(t.marked).toEqual([{ ...mark, refused: [] }])
+      t.links[0].resolve('ok')
+      await turn()
+      expect(t.marked).toEqual([{ ...mark, refused: [] }])
+      t.queued[0].resolve({ outcome: 'queued' })
+      await turn()
+      expect(sent.value).toEqual({ ok: true })
+      expect(t.marked).toEqual([{ ...mark, refused: [false] }])
+    })
+
+    it.each<[string, (t: ReturnType<typeof setup>) => void]>([
+      ['its link fails', (t) => t.links[0].resolve('failed')],
+      ['its link rejects', (t) => t.links[0].reject(new Error('spawn open ENOENT'))],
+      ['its rest still opens the link', (t) => t.links[0].resolve('busy')],
+      ['it is stopped while the link runs', (t) => t.wake.stop('codex')],
+    ])('taken back when %s: nothing was queued', async (_why, end) => {
+      const t = setup()
+      const sent = track(t.wake.send(CODEX, WORDS, 'card'))
+      end(t)
+      await turn()
+      expect(sent.value).toMatchObject({ ok: false })
+      expect(t.marked.map(({ refused }) => refused)).toEqual([[true]])
+    })
+
+    it('kept when the bound ran out, and the link\'s late answer says nothing of them', async () => {
+      const t = setup()
+      const sent = track(t.wake.send(CODEX, WORDS, 'card'))
+      t.advance(30_000)
+      await turn()
+      expect(sent.value).toMatchObject({ ok: false })
+      t.links[0].resolve('ok')
+      await turn()
+      expect(t.marked.map(({ refused }) => refused)).toEqual([[false]])
+    })
+
+    it.each<[string, boolean, (queued: Queued) => void]>([
+      ['holds the last words', true, (queued) => queued.resolve({ outcome: 'busy' })],
+      ['refuses', true, (queued) => queued.resolve({ outcome: 'failed', reason: 'refused' })],
+      ['fails', true, (queued) => queued.resolve({ outcome: 'failed', reason: 'exit 1', ran: 'app' })],
+      // They may be queued.
+      ['times out', false, (queued) => queued.resolve({ outcome: 'timeout' })],
+      ['rejects', false, (queued) => queued.reject(new Error('spawn codex EACCES'))],
+    ])('when the queue %s, taken back: %s', async (_how, refused, end) => {
+      const t = setup()
+      const sent = track(t.wake.send(CODEX, WORDS, 'card'))
+      t.links[0].resolve('ok')
+      await turn()
+      end(t.queued[0])
+      await turn()
+      expect(sent.value).toMatchObject({ ok: false })
+      expect(t.marked.map((one) => one.refused)).toEqual([[refused]])
+    })
+
+    it('words refused before anything opens are never marked: too long, and while another wake runs', async () => {
+      const t = setup()
+      await t.wake.send(CODEX, 'x'.repeat(MAX_TEXT + 1), 'card')
+      expect(t.marked).toEqual([])
+      void t.wake.send(CODEX, 'first', 'card')
+      await t.wake.send(CODEX_SECOND, 'second', 'card')
+      expect(t.marked.map(({ agentId }) => agentId)).toEqual([CODEX.agentId])
+    })
   })
 
   // A live copy listed while the link runs takes the dial's next words through its own `codex queue`: asked first, they

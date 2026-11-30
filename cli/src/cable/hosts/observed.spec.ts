@@ -8633,6 +8633,268 @@ describe('ObservedSource and what a turn\'s start was', () => {
   })
 })
 
+// The dial's words are told from typed ones only by being next in line: until the session rested after them, a turn's
+// start may be theirs or the person's (docs/plans/2026-11-30-notice-reply-design.md, "Typing", 3).
+describe('ObservedSource and words on their way to a session', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const HOUR = 3_600_000
+  const inOrca = { hostHints: { ORCA_AGENT_SESSION_ID: 'x', ORCA_TERMINAL_HANDLE: HANDLE } }
+  const cx = {
+    engine: 'codex' as const, sessionId: THREAD, hostHints: { TERM_PROGRAM: 'ghostty' },
+    transcriptPath: `/home/u/.codex/sessions/2026/11/30/rollout-2026-11-30T10-00-00-${THREAD}.jsonl`,
+  }
+  /** Codex's queue, answering that. */
+  const queue = (answer: () => Promise<CodexQueueResult>): Partial<Fakes> => ({ codexQueue: { can: () => true, send: answer } })
+  /** The session as its hooks told it, its routes answering as given; `mod`: its mod polls. */
+  const given = (
+    session: Partial<ObservedHookEvent>, over: { fakes?: Partial<Fakes>; mod?: boolean; hooks?: ObservedHookEvent['event'][] } = {},
+  ) => {
+    const { actions, ready } = fakeActions(over.fakes)
+    if (over.mod) ready.add('s1')
+    const t = setup({ actions })
+    for (const event of over.hooks ?? ['session-start']) t.src.ingest(t.ev(event, session))
+    const agent = t.src.list()[0]
+    return {
+      ...t, actions, agent,
+      hook: (event: ObservedHookEvent['event']) => t.src.ingest(t.ev(event, session)),
+      out: () => t.src.cardWordsOut(agent.id),
+    }
+  }
+  const typed = (answer: TypeResult) => ({ fakes: { orcaSend: async () => answer } })
+  const toMod = (answer: Delivery) => ({ toMod: async () => answer })
+
+  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
+    ['its mod', {}, { mod: true }],
+    ['its terminal', inOrca, {}],
+    ['its terminal, its mod missing them', inOrca, { mod: true, fakes: toMod('missed') }],
+    ['Codex\'s queue', cx, {}],
+    ['its terminal, Codex\'s queue failing', { ...cx, ...inOrca }, { fakes: queue(async () => FAILED) }],
+  ])('a card\'s words are on their way from the send, and once %s took them', async (_route, session, over) => {
+    const { src, agent, out } = given(session, over)
+    expect(out()).toBe(false)
+    const sent = src.send(agent, 'next', 'card')
+    expect(out()).toBe(true)
+    expect(await sent).toEqual({ ok: true })
+    expect(out()).toBe(true)
+  })
+
+  it('a plain voice\'s are no card\'s, nor another session\'s', async () => {
+    const { src, ev, agent, out } = given({}, { mod: true })
+    src.ingest(ev('session-start', { sessionId: 's2' }))
+    const other = src.list().find((a) => a.sessionId === 's2')!
+    for (const sent of [src.send(agent, 'next'), src.send(agent, 'next', 'plain')]) {
+      expect(out()).toBe(false)
+      await sent
+      expect(out()).toBe(false)
+    }
+    await src.send(agent, 'next', 'card')
+    expect([out(), src.cardWordsOut(other.id)]).toEqual([true, false])
+  })
+
+  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1], string?]>([
+    ['too long', inOrca, {}, 'x'.repeat(MAX_TEXT + 1)],
+    ['its session ended', inOrca, { hooks: ['session-start', 'session-end'] }],
+    ['no route', {}, {}],
+    ['its mod holds the last words', {}, { mod: true, fakes: toMod('busy') }],
+    ['its mod asked for nothing, and no terminal takes them', {}, { mod: true, fakes: toMod('missed') }],
+    ['its mod asked for nothing, and its terminal took none', inOrca, { mod: true, fakes: { ...toMod('missed'), orcaSend: async () => false } }],
+    ['it works, for a terminal', inOrca, { hooks: ['turn-start'] }],
+    ['it waits on a prompt, for a terminal', inOrca, { hooks: ['turn-start', 'needs-input'] }],
+    ['its terminal took none', inOrca, typed(false)],
+    ['its terminal says busy', inOrca, typed('busy')],
+    ['its terminal says it waits', inOrca, typed('waiting')],
+    ['its terminal refuses', inOrca, typed({ refused: 'Not now.' })],
+    ['its terminal says why not', inOrca, typed({ notSent: 'shared' })],
+    ['Codex\'s queue holds the last words', cx, { fakes: queue(async () => ({ outcome: 'busy' })) }],
+    ['Codex\'s queue refuses', cx, { fakes: queue(async () => ({ outcome: 'failed', reason: 'refused' })) }],
+    ['Codex\'s queue fails, and no terminal takes them', cx, { fakes: queue(async () => FAILED) }],
+  ])('refused, they are off at once: %s', async (_why, session, over, text = 'next') => {
+    const { src, agent, out } = given(session, over)
+    const sent = src.send(agent, text, 'card')
+    expect(out()).toBe(true)
+    expect(await sent).toMatchObject({ ok: false })
+    expect(out()).toBe(false)
+  })
+
+  // Codex may have queued them: not known, and nothing closes on a guess.
+  it('kept when Codex\'s queue timed out', async () => {
+    const { src, agent, out } = given(cx, { fakes: queue(async () => ({ outcome: 'timeout' })) })
+    expect(await src.send(agent, 'next', 'card')).toEqual({ ok: false, reason: 'proj did not answer.' })
+    expect(out()).toBe(true)
+  })
+
+  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
+    ['its mod', {}, { mod: true, fakes: { toMod: () => Promise.reject(new Error('gone')) } }],
+    ['its terminal', inOrca, { fakes: { orcaSend: () => Promise.reject(new Error('gone')) } }],
+    ['Codex\'s queue', cx, { fakes: queue(() => Promise.reject(new Error('gone'))) }],
+  ])('kept when %s threw, and that is their answer: off 5 s after it', async (_route, session, over) => {
+    const { src, clock, agent, out } = given(session, over)
+    await expect(src.send(agent, 'next', 'card')).rejects.toThrow('gone')
+    clock.t += 4_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  it('a second send refused keeps the first\'s, and moves nothing of it', async () => {
+    const { src, clock, agent, out } = given({}, {
+      mod: true, fakes: { toMod: vi.fn(async (): Promise<Delivery> => 'busy').mockResolvedValueOnce('taken') },
+    })
+    expect(await src.send(agent, 'next', 'card')).toEqual({ ok: true })
+    clock.t += 4_000
+    expect(await src.send(agent, 'and then this', 'card')).toMatchObject({ ok: false })
+    expect(out()).toBe(true)
+    clock.t += 999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  it('a refusal takes back its own mark alone: one still open stays open, and a plain send\'s stays a plain send\'s', () => {
+    const { src, clock, agent, out } = given({})
+    const first = src.wordsOut(agent.id, 'card')
+    src.wordsOut(agent.id, 'card')(true)
+    clock.t += HOUR
+    expect(out()).toBe(true)
+    first(true)
+    expect(out()).toBe(false)
+    src.wordsOut(agent.id, 'plain')(false)
+    const refused = src.wordsOut(agent.id, 'card')
+    expect(out()).toBe(true)
+    refused(true)
+    expect(out()).toBe(false)
+  })
+
+  it('off 5 s after their turn ended, not 4.9 s', async () => {
+    const { src, clock, agent, hook, out } = given({}, { mod: true })
+    await src.send(agent, 'next', 'card')
+    clock.t += 1_000
+    expect(hook('turn-start')).toBe('dial')
+    clock.t += 60_000
+    hook('turn-stop')
+    await graced()
+    expect(src.list()[0].state).toBe('done')
+    clock.t += 4_900
+    expect(out()).toBe(true)
+    clock.t += 99
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  it.each(['turn-error', 'turn-aborted'] as const)('off 5 s after their turn ended by %s', async (end) => {
+    const { src, clock, agent, hook, out } = given({}, { mod: true })
+    await src.send(agent, 'next', 'card')
+    hook('turn-start')
+    clock.t += 60_000
+    hook(end)
+    clock.t += 4_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  it('on while it works and while it waits on a prompt, however long', async () => {
+    const { src, clock, agent, hook, out } = given({}, { mod: true })
+    await src.send(agent, 'next', 'card')
+    hook('turn-start')
+    clock.t += HOUR
+    expect(out()).toBe(true)
+    hook('needs-input')
+    clock.t += HOUR
+    expect(out()).toBe(true)
+  })
+
+  // Its last state change is then the older of the two.
+  it('an hour idle before the send is not the five seconds', async () => {
+    const { src, clock, agent, out } = given({}, { mod: true })
+    clock.t += HOUR
+    await src.send(agent, 'next', 'card')
+    clock.t += 4_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  it('on while a send is open, though it rests, and the five seconds are its answer\'s', async () => {
+    let submitted!: (sent: boolean) => void
+    const { src, clock, agent, out } = given(inOrca, { fakes: { orcaSend: () => new Promise<boolean>((resolve) => { submitted = resolve }) } })
+    const sent = src.send(agent, 'next', 'card')
+    clock.t += HOUR
+    expect(out()).toBe(true)
+    submitted(true)
+    expect(await sent).toEqual({ ok: true })
+    clock.t += 4_999
+    expect(out()).toBe(true)
+    clock.t += 1
+    expect(out()).toBe(false)
+  })
+
+  // Nobody asked while it rested: what it does next is not theirs.
+  it.each<[string, (t: ReturnType<typeof given>) => unknown]>([
+    ['it works again', (t) => t.hook('turn-start')],
+    ['it is dropped', async (t) => {
+      await t.src.tick()
+      t.gens.set(100, null)
+      await t.src.tick()
+      expect(t.src.list()).toEqual([])
+    }],
+    ['a plain voice goes to it', (t) => t.src.send(t.agent, 'next', 'plain')],
+  ])('once over they stay over, asked or not, when %s', async (_what, then) => {
+    const t = given({}, { mod: true })
+    await t.src.send(t.agent, 'next', 'card')
+    t.clock.t += 5_000
+    await then(t)
+    expect(t.out()).toBe(false)
+  })
+
+  describe('an agent the source does not list', () => {
+    // A ChatGPT thread's wake marks it from before its link, and Codex runs no hook before the thread's next turn.
+    it('kept, however long, until it is listed and rests', async () => {
+      const { src, clock, ev } = setup()
+      const id = observedAgentId('codex', THREAD)
+      const codex = { engine: 'codex' as const, sessionId: THREAD }
+      src.wordsOut(id, 'card')(false)
+      clock.t += 24 * HOUR
+      expect(src.cardWordsOut(id)).toBe(true)
+      src.ingest(ev('turn-start', codex))
+      clock.t += HOUR
+      expect(src.cardWordsOut(id)).toBe(true)
+      src.ingest(ev('turn-stop', codex))
+      await graced()
+      clock.t += 4_999
+      expect(src.cardWordsOut(id)).toBe(true)
+      clock.t += 1
+      expect(src.cardWordsOut(id)).toBe(false)
+    })
+
+    it('kept until the 64th other pushes it out, the one sent to longest ago first', () => {
+      const { src, clock } = setup()
+      src.wordsOut('a', 'card')(false)
+      src.wordsOut('b', 'card')(false)
+      src.wordsOut('a', 'card')(false)
+      for (let i = 0; i < 62; i++) src.wordsOut(`other ${i}`, 'card')(false)
+      clock.t += 24 * HOUR
+      expect([src.cardWordsOut('a'), src.cardWordsOut('b')]).toEqual([true, true])
+      src.wordsOut('other 62', 'card')(false)
+      expect([src.cardWordsOut('a'), src.cardWordsOut('b')]).toEqual([true, false])
+      src.wordsOut('other 63', 'card')(false)
+      expect(src.cardWordsOut('a')).toBe(false)
+    })
+
+    it('one pushed out with its send open: its answer says nothing of the words sent since', () => {
+      const { src } = setup()
+      const open = src.wordsOut('a', 'card')
+      for (let i = 0; i < 64; i++) src.wordsOut(`other ${i}`, 'card')(false)
+      expect(src.cardWordsOut('a')).toBe(false)
+      src.wordsOut('a', 'card')(false)
+      open(true)
+      expect(src.cardWordsOut('a')).toBe(true)
+    })
+  })
+})
+
 // A permission prompt that waits (deviceClaude/asked.ts): the dial shows the agent waiting and for what, and the prompt is
 // answered in its own app.
 describe('ObservedSource and a waiting prompt', () => {

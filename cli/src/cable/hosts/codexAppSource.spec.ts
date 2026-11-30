@@ -4,7 +4,7 @@ import { CodexAppSource, type CodexAppSourceDeps } from './codexAppSource.js'
 import type { CodexAppRead, CodexAppThread } from './codexAppThreads.js'
 import { observedAgentId } from './observed.js'
 import type { RingRank } from './select.js'
-import { capsLetters, type HostAgent, type PaneSwitch, type SendResult } from './types.js'
+import { capsLetters, type HostAgent, type PaneSwitch, type SendKind, type SendResult } from './types.js'
 
 const T = 1_763_000_000_000
 const LOG =
@@ -71,7 +71,7 @@ describe("the ChatGPT app's source (docs/plans/2026-11-19-dial-chatgpt-ring-and-
     const show = vi.fn(async (_threadId: string, _agentId: string): Promise<PaneSwitch> => 'ok')
     const canLink = vi.fn((_threadId: string) => true)
     const canQueue = vi.fn(() => true)
-    const wake = { send: vi.fn(async (_target: WakeTarget, _text: string): Promise<SendResult> => ({ ok: true })), stop: vi.fn() }
+    const wake = { send: vi.fn(async (_target: WakeTarget, _text: string, _what?: SendKind): Promise<SendResult> => ({ ok: true })), stop: vi.fn() }
     /** What a read answers when the test does not say. */
     const answers = { read: ok([thread(1)]) }
     /** Codex's names the reader answers, by thread id, and the ids each names() call was asked for. */
@@ -246,13 +246,21 @@ describe("the ChatGPT app's source (docs/plans/2026-11-19-dial-chatgpt-ring-and-
       const s = await started(ok([one, thread(2)]))
       const [agent] = s.source.list()
       expect(await s.source.send(agent!, 'run the tests')).toEqual({ ok: true })
-      expect(s.wake.send.mock.calls).toEqual([[{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 1' }, 'run the tests']])
+      expect(s.wake.send.mock.calls).toEqual([[{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 1' }, 'run the tests', undefined]])
       // Renamed since: the next words name the row as it is then.
       await after(s, ok([{ ...one, name: 'Task 9' }, thread(2)]))
       const refusal = { ok: false, reason: 'Still opening Task 2. Try again in a moment.' }
       s.wake.send.mockResolvedValueOnce(refusal)
       expect(await s.source.send(agent!, 'and lint')).toBe(refusal)
-      expect(s.wake.send.mock.calls[1]).toEqual([{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 9' }, 'and lint'])
+      expect(s.wake.send.mock.calls[1]).toEqual([{ app: 'codex', threadId: one.id, agentId: agentOf(one), name: 'Task 9' }, 'and lint', undefined])
+    })
+
+    it('what its words are goes to the wake with them', async () => {
+      const one = thread(1)
+      const s = await started(ok([one]))
+      const [agent] = s.source.list()
+      expect(await s.source.send(agent!, 'run the tests', 'card')).toEqual({ ok: true })
+      expect(s.wake.send).toHaveBeenCalledWith(expect.objectContaining({ app: 'codex', agentId: agentOf(one) }), 'run the tests', 'card')
     })
 
     it('a row no longer listed answers did not answer and opens nothing', async () => {

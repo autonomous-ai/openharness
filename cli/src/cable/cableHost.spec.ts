@@ -12,7 +12,7 @@ import { DeviceLink } from '../device/deviceLink.js'
 import { HostRegistry } from './hosts/registry.js'
 import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
-import type { HostAgent, HostSource, PaneSwitch, SendResult } from './hosts/types.js'
+import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
 import type { CableAgent } from './cableSession.js'
 import type { NeedRow } from './needs.js'
 
@@ -3578,7 +3578,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const fleet = port()
       const w = wiring({ fleet: () => fleet, focused: vi.fn(), opened: vi.fn(), answerReviewed: vi.fn(async () => true), swiped: vi.fn() })
       const host = new DaemonCableHost(w)
-      const observed = { send: vi.fn(async (_agent: HostAgent, _text: string): Promise<SendResult> => ({ ok: true })),
+      const observed = { send: vi.fn(async (_agent: HostAgent, _text: string, _what?: SendKind): Promise<SendResult> => ({ ok: true })),
         focus: vi.fn(async (_agent: HostAgent) => true), markSeen: vi.fn() }
       host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => [scratch],
         capabilities: () => ({ status: true, voice: true, focus: true, answer: true }), ...observed, ...source }]))
@@ -3591,11 +3591,20 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     it('sendTurn reaches source.send for an agent outside Harness and answers its result', async () => {
       const { host, observed, heard } = setup()
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: true })
-      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it')
+      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it', undefined)
       observed.send.mockResolvedValueOnce({ ok: false, reason: 'scratch did not answer.' })
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: false, machine: '',
         reason: 'scratch did not answer.', message: 'scratch did not answer.' })
       expect(JSON.stringify(heard())).not.toContain('o1')
+    })
+
+    // Its source keeps that a card's words are on their way (ObservedSource.cardWordsOut); the fleet's path takes none.
+    it('what the words are reaches source.send, and never the fleet', async () => {
+      const { host, fleet, observed } = setup()
+      expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(observed.send.mock.calls).toEqual([[scratch, 'ship it', 'card']])
+      expect(host.sendTurn('r1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(fleet.sendTurn).toHaveBeenCalledWith('r1', 'ship it')
     })
 
     it('a harness agent keeps the fleet\'s path', () => {
@@ -3609,7 +3618,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const { host, observed, heard } = setup()
       onTab(host, ['r1'])
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: true })
-      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it')
+      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it', undefined)
       expect(JSON.stringify(heard())).not.toContain('o1')
     })
 
@@ -3626,7 +3635,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
         vi.advanceTimersByTime(FRONT_SETTLE_MS)
         expect(host.holdsTab()).toBe(true)
         expect(await host.sendTurn('o1', 'and test it')).toEqual({ ok: true })
-        expect(observed.send).toHaveBeenLastCalledWith(scratch, 'and test it')
+        expect(observed.send).toHaveBeenLastCalledWith(scratch, 'and test it', undefined)
         expect(JSON.stringify(heard())).not.toContain('o1')
       } finally { vi.useRealTimers() }
     })
