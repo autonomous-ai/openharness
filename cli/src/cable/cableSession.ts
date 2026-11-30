@@ -939,6 +939,9 @@ export class CableSession {
   private appFocusGeneration = 0
   /** The latest local follow, of any cause: one whose list read ends after a later follow came does nothing. */
   private followGeneration = 0
+  /** A Pro's latest swipe. It ends an older follow's record and focus, never its machine: the wheel follows the window,
+   *  and a swipe that moves no window brings no later follow. */
+  private swipeGeneration = 0
   /** When the app-driven switch began — see APP_SWITCH_REPAINT_MS. */
   private drivingSince = 0
   /** While the app is rebuilding the dial's machine/list state, focus reports describe that rebuild. */
@@ -1805,8 +1808,7 @@ export class CableSession {
         // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same.
         const moved = !reason && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
         if (moved) {
-          this.followGeneration++
-          this.appFocusGeneration++
+          this.swipeGeneration++
           this.desiredFocus = agentId
           this.appFocusUnsent = false
           this.host.turned?.()
@@ -3944,9 +3946,10 @@ export class CableSession {
     // and a dial's own turn comes back as an echo: neither is anyone choosing anything (review of #2504).
     const moved = agentId !== this.desiredFocus || this.appFocusUnsent
     const generation = ++this.appFocusGeneration
+    const swipe = this.swipeGeneration
     const task = this.appFocusTail.then(async () => {
-      // A newer desktop selection made this queued one obsolete before it started.
-      if (generation !== this.appFocusGeneration) return
+      // A newer desktop selection, or a Pro's swipe, made this queued one obsolete before it started.
+      if (generation !== this.appFocusGeneration || swipe !== this.swipeGeneration) return
       this.drivingSince = Date.now()
       this.drivingAppFocus = true
       try {
@@ -3973,7 +3976,7 @@ export class CableSession {
         this.desiredFocus = agentId
         this.appFocusUnsent = true
         await this.syncAgents()
-        if (generation !== this.appFocusGeneration) return
+        if (generation !== this.appFocusGeneration || swipe !== this.swipeGeneration) return
         await this.focusAgent(agentId)   // writes the record
       } finally {
         this.drivingAppFocus = false
@@ -4019,11 +4022,12 @@ export class CableSession {
     // Taken before the read: reads can end out of order, and an earlier follow's must not land after a later one's, of
     // any cause, even a later one for the agent already shown.
     const generation = ++this.followGeneration
+    const swipe = this.swipeGeneration
     // Already there: a stuck engine repeating its event costs no list read.
     if (agentId === this.desiredFocus && !this.appFocusUnsent) return
     const { agents } = await this.agentSnapshot()
     // Unplugged during the read: the move would send nothing, and a move that never happened is not counted.
-    if (!this.isConnected || generation !== this.followGeneration) return
+    if (!this.isConnected || generation !== this.followGeneration || swipe !== this.swipeGeneration) return
     if (!agents.some((a) => a.id === agentId)) return this.host.localFollowed?.(cause, 'no-tile')
     this.host.localFollowed?.(cause, 'moved')
     await this.follow(this.host.localMachine().id, agentId)

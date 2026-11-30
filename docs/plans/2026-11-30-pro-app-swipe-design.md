@@ -70,8 +70,8 @@ For a dial that says `swarms: members-v1` (the Pro alone), an `agent.open` with 
 it holds writes the session's record (`desiredFocus`, `appFocusUnsent = false`), as the round dial's `focus` does. The
 open itself is unchanged. So it is told as the dial's move at once (`host.turned()`, as for the round dial's `focus`), and
 an open so recorded takes the dial to its agent at its end only while the record still names that agent: one that ends
-after the next swipe takes nothing back. (PM, 2026-11-30.) A follow under way as the Pro swipes is older than the swipe,
-and ends there.
+after the next swipe takes nothing back. (PM, 2026-11-30.) A follow under way as the Pro swipes is older than the swipe:
+its record and its focus end there. The machine of a window's follow still comes, as the wheel follows the window.
 
 ### 3. A row's `host` is the page it is shown on (F)
 
