@@ -251,7 +251,9 @@ describe.skipIf(onWindows)('a command', () => {
     expect(starts).toHaveLength(2)
     fake.go()
     expect(await fake.ended()).toBe('wrote it all')
-    await soon(() => record().length === 0 && !existsSync(outputFolders))
+    // Said last, and not in a later case.
+    await soon(() => lines.at(-1) === `[engine] codex plugin add ended after 1 minute · pid ${pid}`)
+    nothingLeft()
     expect(fake.signals()).toBeNull()
   })
 
@@ -477,8 +479,9 @@ describe('its time', () => {
     expect(sizes(id)).toEqual([0, 0])
     expect(look).toHaveBeenCalledTimes(2)
     cmd.end(0)
-    await soon(() => record().length === 0 && !existsSync(outputFolders))
-    expect(lines.at(-1)).toBe('[engine] codex plugin add ended after 2 minutes · pid 123')
+    // Said last, once its files and its entry have gone.
+    await soon(() => lines.at(-1) === '[engine] codex plugin add ended after 2 minutes · pid 123')
+    nothingLeft()
     pass(MINUTE)
     await looked(look)
     expect(look).toHaveBeenCalledTimes(3)
