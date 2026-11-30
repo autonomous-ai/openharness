@@ -305,7 +305,8 @@ interface SecondLook {
    *  before this one's came, or the stop before it waited for one too. */
   owed?: { at: number; unsure: boolean }
   /** Whether a prompt is scheduled in the session, as its last stop's own report said; none when it did not say, or a word
-   *  of its turn came since: what is made in a turn that was interrupted is never read as none (Diego, 2026-11-30). */
+   *  of its turn or its session's start came since: what is made in a turn that was interrupted is never read as none
+   *  (Diego, 2026-11-30). */
   crons?: boolean
   continuing?: Continuing
 }
@@ -1660,6 +1661,8 @@ export class ObservedSource implements HostSource {
         // Where cursor-agent's idle is read until a turn starts (idleKnown); a turn already under way stays busy by its
         // state.
         entry.startedAtPrompt = true
+        // Another process may have taken it up, its last one killed: what that one's stop said is over.
+        this.forgetCrons(entry.secondLook)
         // A start must not undo a state a faster event already set.
         break
       case 'turn-start':
@@ -1903,7 +1906,8 @@ export class ObservedSource implements HostSource {
     this.forgetCrons(look)
   }
 
-  /** A word of its turn came: what a report said of `crons` is over, and one still to come may be of a stop before it. */
+  /** A word of its turn, or its session's start, came: what a report said of `crons` is over, and one still to come may be of
+   *  a stop before it. */
   private forgetCrons(look: SecondLook): void {
     look.crons = undefined
     if (look.earlyReport) look.earlyReport.crons = undefined
