@@ -59,6 +59,9 @@ const isProbe = (node: ts.Node): boolean => {
 const kills = (code: string, file: string): string[] => findings(code, file, (node) =>
   (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'kill' && !isProbe(node))
 
+/** Each file of Harness's that [code] names and that is not in [own]. */
+const strangers = (code: string, file: string, own: readonly string[]): string[] => findings(code, file, () => own.length === 0)
+
 it.each([
   ['lib/engine.ts', "import { spawn } from 'node:child_process'"],
   ['lib/engine.ts', "import { spawn } from 'child_process'"],
@@ -101,13 +104,55 @@ it.each([
   'const end = process.kill',
   'const { kill } = process',
   "import { kill as end } from 'node:process'",
+  'spawn(file, args, { signal })',
+  'spawn(file, args, { signal: over })',
+  'options.signal = over',
+  'const over = AbortSignal.any(all)',
+  'const over = new AbortController()',
+  'spawn(file, args, { timeout: 1000 })',
+  "spawn(file, args, { 'timeout': timeMs })",
+  "options['timeout'] = timeMs",
+  "spawn(file, args, { killSignal: 'SIGKILL' })",
+  'spawn(file, args, { maxBuffer: 1024 })',
+  'class Over extends AbortController {}',
+  "import { exec } from 'node:child_process'",
+  "import { execFile as start } from 'node:child_process'",
+  'cp.execSync(line)',
+  'cp.execFileSync(file)',
+  'cp.spawnSync(file)',
+  "import { execFileTied } from './tied.js'",
+  "import { spawnTied } from './tied.js'",
 ])('finds %s', (code) => expect(kills(code, 'file.ts')).toHaveLength(1))
+
+it('finds each part of a signal that ends a start at its time', () =>
+  expect(kills('spawn(file, args, { signal: AbortSignal.timeout(1000) })', 'file.ts')).toHaveLength(3))
 
 it.each([
   'process.kill(pid, 0)',
   '// child.kill()',
   'if (child.killed) return',
+  'const timer = setTimeout(up, timeMs)',
+  'const looks = new Map<string, NodeJS.Timeout>()',
+  'interface Start { signal?: AbortSignal; timeout: number }',
+  'let start: { killSignal: string; maxBuffer: number }',
+  "import type { AbortSignal } from './types.js'",
 ])('passes %s', (code) => expect(kills(code, 'file.ts')).toEqual([]))
+
+it.each([
+  "import { end } from './end.js'",
+  "import { end } from '../end.js'",
+  "import './end.js'",
+  "export * from './end.js'",
+  "const { end } = await import('./end.js')",
+  'const { end } = await import(`./end.js`)',
+  "const { end } = require('./end')",
+])('finds %s, no import of its own', (code) => expect(strangers(code, 'file.ts', ['./own.js'])).toHaveLength(1))
+
+it.each([
+  "import { spawn } from 'node:child_process'",
+  "import { own } from './own.js'",
+  "const name = '.tmp'",
+])('passes %s, whose imports are its own', (code) => expect(strangers(code, 'file.ts', ['./own.js'])).toEqual([]))
 
 const codeOf = (file: string): string => readFileSync(join(SRC, file), 'utf8')
 
