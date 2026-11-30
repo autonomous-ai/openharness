@@ -140,9 +140,13 @@ bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 }
 const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
 {
-    for (int i = 0; agent && i < n->count; i++)
-        if (!strcmp(n->row[i].agent, agent)) return &n->row[i];
-    return NULL;
+    const ht_need_t *first = NULL;
+    for (int i = 0; agent && i < n->count; i++) {
+        if (strcmp(n->row[i].agent, agent)) continue;
+        if (!ht_need_proceeds(&n->row[i])) return &n->row[i];
+        if (!first) first = &n->row[i];
+    }
+    return first;
 }
 int ht_needs_agents(const ht_needs_t *n)
 {

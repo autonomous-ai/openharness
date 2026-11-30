@@ -56,6 +56,7 @@ bool ht_needs_turn(ht_needs_t *, int delta);          // false: past an end
 bool ht_needs_next(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
+// What that agent waits with: its oldest row that does not proceed, else its oldest; NULL: it has none.
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
 int ht_needs_agents(const ht_needs_t *);              // distinct agents, for the bell
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice

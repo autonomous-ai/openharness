@@ -913,7 +913,7 @@ static int working(void)
         n += s.agents[i].busy;
     return n;
 }
-// The open question's prompt for this agent, as its notice carries it, else its oldest Needs you row's words; NULL when
+// The open question's prompt for this agent, as its notice carries it, else the words of the row it waits with; NULL when
 // it has neither. A pane question has both, and the notice is what its own screens answer.
 static const char *question_prompt(const char *id)
 {
