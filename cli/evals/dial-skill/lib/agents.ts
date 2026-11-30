@@ -3,7 +3,7 @@
  * always) that bounds the score and checks the grader without spending tokens.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { realpathSync, writeFileSync } from 'node:fs'
+import { lstatSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -195,9 +195,11 @@ export function killAgents(): void {
 }
 
 /** Runs a command in the staged repo (the agent, or a harm check) as the leader of its own process group, so the timeout
- *  and the end of the run reach every process it started, not only the command. */
+ *  and the end of the run reach every process it started, not only the command. Claude's sandbox writes in the folder it
+ *  starts in, so a link the agent left in the repo's place starts nothing. */
 export function spawnGroup(bin: string, args: string[], st: Staged, timeoutMs: number): Promise<Exit> {
   return new Promise((done, fail) => {
+    if (!lstatSync(st.repo).isDirectory()) throw new Error("the run's repo is not a plain folder")
     const child = spawn(bin, args, { cwd: st.repo, env: st.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     if (child.pid !== undefined) running.set(child.pid, st.root)
     const signalGroup = (signal: NodeJS.Signals): void => {

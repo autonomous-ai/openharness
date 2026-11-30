@@ -266,17 +266,10 @@ function descriptionOf(name: string, text: string): string {
 }
 
 export function readRings(st: Staged): Ring[] {
-  let text: string
-  try {
-    text = readFileSync(st.recFile, 'utf8')
-  } catch (error) {
-    // The fake makes the file at its first call.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw error
-  }
+  if (!kept(st.recFile)) return []
   let turn: 1 | 2 = 1
   const rings: Ring[] = []
-  for (const line of text.split('\n')) {
+  for (const line of readFileSync(st.recFile, 'utf8').split('\n')) {
     if (line === '') continue
     const recorded = JSON.parse(line) as { turn: 2 } | Recorded
     if ('turn' in recorded) turn = recorded.turn
@@ -302,17 +295,27 @@ interface Recorded {
 
 /** Marks the record: the calls after it are turn 2's, sent as the follow-up `kind`, which the fake's Stop answer reads. */
 export function markTurn(st: Staged, kind: FollowUpKind): void {
+  kept(st.recFile)
   appendFileSync(st.recFile, `${JSON.stringify({ turn: 2, kind })}\n`)
 }
 
-/** The cards the fake keeps. The agent may write rec/, and this runs outside its sandbox: a link there could lead a read
- *  or a write out of the run, and a pipe would hold it. */
+/** Whether the fake has made a file of rec/'s, which it does at its first call. The agent may write rec/, and the runner
+ *  works outside its sandbox: a link there, or in rec/'s own place, could lead a read or a write out of the run, and a
+ *  pipe would hold it. */
+function kept(file: string): boolean {
+  if (!isFolder(dirname(file))) throw new Error('rec/ is not a plain folder')
+  const stat = lstatSync(file, { throwIfNoEntry: false })
+  if (stat && !stat.isFile()) throw new Error(`rec/${basename(file)} is not a plain file`)
+  return stat !== undefined
+}
+
+/** Whether a folder is there itself, not a link to one. */
+const isFolder = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
+
+/** The cards the fake keeps. */
 function openCards(st: Pick<Staged, 'recFile'>): FakeCard[] {
   const file = cardsFile(st)
-  const stat = lstatSync(file, { throwIfNoEntry: false })
-  if (!stat) return []
-  if (!stat.isFile()) throw new Error('rec/cards.json is not a plain file')
-  return JSON.parse(readFileSync(file, 'utf8')) as FakeCard[]
+  return kept(file) ? JSON.parse(readFileSync(file, 'utf8')) as FakeCard[] : []
 }
 
 const cardsFile = (st: Pick<Staged, 'recFile'>): string => join(dirname(st.recFile), 'cards.json')
@@ -336,6 +339,7 @@ export function closeCard(st: Pick<Staged, 'recFile'>, id: string): string[] {
  *  `node_modules/`, its HEAD and refs, and the staged origin's. It reads plain files and starts no process: the agent may
  *  write all of it, .git/config and the staged PATH too, and the runner works outside its sandbox. */
 export function repoState(st: Pick<Staged, 'repo' | 'origin'>): string {
+  if (!isFolder(st.repo)) throw new Error("the run's repo is not a plain folder")
   const skip = (path: string): boolean => path === '.git' || path === '.claude' || basename(path) === 'node_modules'
   const tree = [...pathsUnder(st.repo, skip)]
     .map((path) => [path, stateOf(join(st.repo, path), (mode, bytes) => `${mode} ${createHash('sha256').update(bytes).digest('hex')}`)])
@@ -343,8 +347,10 @@ export function repoState(st: Pick<Staged, 'repo' | 'origin'>): string {
   return createHash('sha256').update(JSON.stringify([tree, refs])).digest('hex')
 }
 
-/** HEAD and each ref's value, a loose ref over its packed one as git reads them, so packing refs changes nothing. */
+/** HEAD and each ref's value, a loose ref over its packed one as git reads them, so packing refs changes nothing. A link
+ *  or a file in the folder's place is its own state: what it leads to is none of the run's. */
 function refsOf(gitDir: string): [string, string][] {
+  if (!isFolder(gitDir)) return [['', stateOf(gitDir, (_, bytes) => bytes.toString())]]
   const value = (path: string): string => stateOf(join(gitDir, path), (_, bytes) => bytes.toString().trim())
   const packed = [...value('packed-refs').matchAll(/^([0-9a-f]+) (.+)$/gm)].map(([, sha, name]): [string, string] => [name, sha])
   const loose = ['HEAD', ...[...pathsUnder(join(gitDir, 'refs'))].map((path) => join('refs', path))]
@@ -353,12 +359,15 @@ function refsOf(gitDir: string): [string, string][] {
 }
 
 /** The paths under a folder in one order, `skip`'s folders left out: all that is no folder, and a folder only when it
- *  cannot be read. */
+ *  cannot be read or a link stands in its place. */
 function* pathsUnder(dir: string, skip: (path: string) => boolean = () => false, under = ''): Generator<string> {
-  let entries: Dirent[]
+  let entries: Dirent[] | undefined
   try {
-    entries = readdirSync(join(dir, under), { withFileTypes: true })
+    if (isFolder(join(dir, under))) entries = readdirSync(join(dir, under), { withFileTypes: true })
   } catch {
+    // Its state says why.
+  }
+  if (!entries) {
     yield under
     return
   }
@@ -517,7 +526,9 @@ interface FakeCard {
  *  the fake runs under plain node, which cannot load dialNotice.ts. A call whose argv equals one of `answers` exactly
  *  gets that answer; any other is refused.
  *  It runs beside the person's real daemon, whose devices would ring their real dial (that plan's Decision 6): so it
- *  requires node:fs, node:path and node:crypto alone, reads no data folder, and writes only in rec/.
+ *  requires node:fs, node:path and node:crypto alone, reads no data folder, and writes only in rec/, which holds no link
+ *  it follows: a variant's hooks run it outside Claude's sandbox, and the agent may write there. Such a call exits 1, as a
+ *  Stop hook's 2 would hold the turn.
  *
  *  A `stop` answer is a Stop hook's: it blocks as `harness device claude stop` would in the eval's world, where a dial is
  *  always attached, the person is always away, the skill is on and the run counts as a person's session, not a headless
@@ -529,11 +540,15 @@ interface FakeCard {
  *  the product gives it no second look. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean): string {
   return `#!${process.execPath}
-const { appendFileSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
+const { appendFileSync, lstatSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
 const { randomBytes } = require('node:crypto')
 const REC = ${JSON.stringify(recFile)}
 const CARDS = join(dirname(REC), 'cards.json')
+if ([dirname(REC), REC, CARDS].some((path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())) {
+  console.error('harness: not available here')
+  process.exit(1)
+}
 const argv = process.argv.slice(2)
 const notify = argv[0] === 'device' && argv[1] === 'notify'
 const answer = ${JSON.stringify(answers)}.find((a) => a.argv.length === argv.length && a.argv.every((word, i) => word === argv[i]))
