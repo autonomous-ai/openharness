@@ -1847,6 +1847,23 @@ describe('a temporary Codex home the scan finds', () => {
     expect(resolved()).toBe(1)
   })
 
+  it('a link of the person\'s own moved between two scans is judged where it leads at each', () => {
+    const { home, temporary } = temporaryHome()
+    const link = join(folder(), 'codex')
+    symlinkSync(folder(), link)
+    const r = rig({ temporary, adopted: () => ({ claude: [], codex: [link] }) })
+    r.writer.started()
+    r.writer.scanned([ownerIn(home)])
+    expect(readdirSync(home)).toEqual([])
+
+    fs.unlinkSync(link)
+    symlinkSync(home, link)
+    r.writer.scanned([ownerIn(home)])
+
+    expect(hasSkill(home)).toBe(true)
+    expect(r.writer.codexHomes()).toContain(home)
+  })
+
   it('a home adopted since waits for the next start pass', () => {
     const { home, temporary } = temporaryHome()
     let codex: string[] = []
