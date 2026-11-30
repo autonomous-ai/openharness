@@ -1100,6 +1100,185 @@ static void seq_gaps(void)
     end_session();
 }
 
+// ---- a torn agent list: one not heard whole is not installed, and is asked for until a whole one lands ----
+#define SEQ_WELCOME "{\"t\":\"welcome\",\"seq\":0,\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"resync\"]}"
+#define PLAIN_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"resync\"]}"
+static int next_seq;   // the number the daemon gives its next frame, one that is lost on the way too
+static void lost(void) { next_seq++; }
+static void heard(const char *t) { feedf("{\"t\":\"%s\",\"seq\":%d}", t, next_seq++); }
+static void heard_row(const char *id) { feedf("{\"t\":\"agent\",\"seq\":%d,\"id\":\"%s\"}", next_seq++, id); }
+static void whole_list(void) { heard("agents.begin"); heard_row("a1"); heard_row("a2"); heard("agents.end"); }
+static void torn_list(void) { heard("agents.begin"); heard_row("a1"); lost(); heard("agents.end"); }
+// How many frames the tick `ms` from now sends.
+static int asked_after(int ms)
+{
+    reset();
+    now_us += (int64_t)ms * 1000;
+    pro_cable_tick(NULL);
+    return nsent;
+}
+static bool resync_after(int ms) { return asked_after(ms) == 1 && !strcmp(sent[0], "{\"t\":\"resync\"}"); }
+static bool old_ask_after(int ms)
+{
+    return asked_after(ms) == 2 && !strcmp(sent[0], "{\"t\":\"swarms.list\"}") && !strcmp(sent[1], "{\"t\":\"agents.list\"}");
+}
+// A new session holding a whole list of two, with nothing to ask for and link_resync's window clear.
+static void listed_session(const char *welcome_json)
+{
+    if (pro_cable_connected()) end_session();
+    now_us += 10000 * 1000;
+    feed(welcome_json);
+    next_seq = 1;
+    reset();
+    whole_list();
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 2);
+    CHECK(asked_after(0) == 0);
+}
+static void asks_every_2s(void)   // at the next tick, then each 2 s while no whole list comes
+{
+    CHECK(resync_after(0));
+    for (int i = 0; i < 2; i++) { CHECK(asked_after(1999) == 0); CHECK(resync_after(1)); }
+}
+
+static void torn_list_is_kept_back(void)
+{
+    listed_session(SEQ_WELCOME);
+    torn_list();
+    CHECK(nev == 0);
+    asks_every_2s();
+}
+
+static void a_lost_begin(void)
+{
+    listed_session(SEQ_WELCOME);
+    lost(); heard_row("a1"); heard_row("a2");   // a row alone shows it
+    CHECK(nev == 0);
+    asks_every_2s();
+    listed_session(SEQ_WELCOME);   // the rows lost with it: the end shows it
+    lost(); lost(); heard("agents.end");
+    CHECK(nev == 0);
+    asks_every_2s();
+}
+
+static void a_lost_end(void)
+{
+    listed_session(SEQ_WELCOME);
+    heard("agents.begin"); heard_row("a1"); heard_row("a2"); lost();
+    heard("ping");   // the next frame shows it
+    CHECK(nev == 0);
+    asks_every_2s();
+}
+
+static void a_whole_list_stops_the_asking(void)
+{
+    listed_session(SEQ_WELCOME);
+    torn_list();
+    CHECK(resync_after(0));
+    CHECK(resync_after(2000));
+    reset();
+    heard("agents.begin"); heard_row("b1"); heard_row("b2"); heard_row("b3"); heard("agents.end");
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 3);
+    CHECK(!strcmp(rec_agent_ids[0], "b1") && !strcmp(rec_agent_ids[1], "b2") && !strcmp(rec_agent_ids[2], "b3"));
+    CHECK(asked_after(10000) == 0);
+}
+
+static void a_gap_before_the_begin_tears_nothing(void)
+{
+    listed_session(SEQ_WELCOME);
+    lost(); heard("ping");          // a gap with no list open is asked for once, as before
+    CHECK(resync_after(0));
+    CHECK(asked_after(2000) == 0);
+    lost(); whole_list();
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 2);
+    CHECK(resync_after(0));
+    CHECK(asked_after(2000) == 0);
+    listed_session(SEQ_WELCOME);    // the list before it was left open by its lost end
+    heard("agents.begin"); heard_row("a1"); lost();
+    whole_list();
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 2);
+    CHECK(resync_after(0));
+    CHECK(asked_after(2000) == 0);
+}
+
+// The Pro cannot know which frame a hole was: any hole inside a list keeps it back.
+static void a_lost_ping_inside_a_list_tears_it(void)
+{
+    listed_session(SEQ_WELCOME);
+    heard("agents.begin"); heard_row("a1"); lost(); heard_row("a2"); heard("agents.end");
+    CHECK(nev == 0);
+    asks_every_2s();
+}
+
+static void torn_without_resync_asks_the_old_way(void)
+{
+    listed_session("{\"t\":\"welcome\",\"seq\":0,\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}");
+    torn_list();
+    CHECK(nev == 0);
+    CHECK(old_ask_after(0));
+    for (int i = 0; i < 2; i++) { CHECK(asked_after(1999) == 0); CHECK(old_ask_after(1)); }
+    reset();
+    whole_list();
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 2);
+    CHECK(asked_after(10000) == 0);
+}
+
+static void torn_during_a_transfer(void)
+{
+    listed_session(SEQ_WELCOME);
+    offer_active = true;
+    torn_list();
+    CHECK(nev == 0);
+    CHECK(asked_after(0) == 0);
+    CHECK(asked_after(6000) == 0);
+    offer_active = false;
+    asks_every_2s();
+}
+
+static void the_session_ends_the_asking(void)
+{
+    listed_session(SEQ_WELCOME);
+    torn_list();
+    CHECK(nev == 0);
+    end_session();
+    feed(SEQ_WELCOME);
+    CHECK(asked_after(0) == 0);
+    CHECK(asked_after(2000) == 0);
+    listed_session(SEQ_WELCOME);   // another host on the live link: its welcome asks for its own lists, nothing else does
+    torn_list();
+    CHECK(resync_after(0));
+    reset();
+    feed("{\"t\":\"welcome\",\"seq\":0,\"machine\":{\"id\":\"m2\",\"name\":\"Box\"},\"features\":[\"resync\"]}");
+    CHECK(nsent == 2 && strstr(sent[0], "machines.list") && strstr(sent[1], "agents.list"));
+    CHECK(asked_after(2000) == 0);
+}
+
+static void no_seq_is_as_today(void)
+{
+    listed_session(PLAIN_WELCOME);
+    torn_list();
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 1);
+    heard_row("a1");   // no list open
+    CHECK(nev == 1);
+    CHECK(asked_after(0) == 0);
+    heard("agents.end");
+    CHECK(nev == 0);
+    CHECK(asked_after(2000) == 0);
+    // A daemon that restarted as an older one inside the silence window: its welcome ends the check and the asking.
+    listed_session(SEQ_WELCOME);
+    torn_list();
+    CHECK(resync_after(0));
+    feed(PLAIN_WELCOME);
+    CHECK(asked_after(2000) == 0);
+    listed_session(SEQ_WELCOME);
+    heard("agents.begin"); heard_row("a1"); lost(); heard_row("a3");
+    CHECK(resync_after(0));
+    feed(PLAIN_WELCOME);
+    heard("agents.end");
+    CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == 2);
+    CHECK(asked_after(2000) == 0);
+    end_session();
+}
+
 
 // Ticks every 5 s for `s` seconds, answering each with a ping when `pings` (a Pro that hears the daemon but cannot greet it).
 static void alone_for(int s, bool pings)
@@ -1387,6 +1566,16 @@ int main(void)
     app_pick_shapes();
     link_resync();
     seq_gaps();
+    torn_list_is_kept_back();
+    a_lost_begin();
+    a_lost_end();
+    a_whole_list_stops_the_asking();
+    a_gap_before_the_begin_tears_nothing();
+    a_lost_ping_inside_a_list_tears_it();
+    torn_without_resync_asks_the_old_way();
+    torn_during_a_transfer();
+    the_session_ends_the_asking();
+    no_seq_is_as_today();
     self_replug();
     replug_spares_a_frame_in_flight();
     features_apps_switch_and_question_tier();
