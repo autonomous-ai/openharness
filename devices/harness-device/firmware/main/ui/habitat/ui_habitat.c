@@ -4518,7 +4518,8 @@ static cable_notif_t *notice_add(const char *id, const char *name, const char *m
     n->display_revision = s.notice_revision;
     n->received_ms = ms();
     notice_restore_selection(selected, selected_question);
-    notice_sync_view();
+    // A row with no page of its own can be the first of a whole list: that the inbox is empty is its caller's to see.
+    if (notice_pages()) notice_sync_view();
     return n;
 }
 // Rows are news, and news goes stale: a drawer row left alone for 6 h goes away. A question stays until
@@ -4761,6 +4762,7 @@ bool ui_question_show(const char *id, const char *name, const char *machine, con
     if (!list) notice_forget_read(id, true);
     cable_notif_t *n = notice_add(id,name,machine,cJSON_IsString(prompt) ? prompt->valuestring : "Needs your answer",true,false);
     if (list && n && notice_question_read(n)) n->read_on_dial = true;
+    if (n && !notice_pages()) notice_sync_view();
     // A different agent's alert cannot replace the question being read.
     if (s.q.valid && !strcmp(s.q.agent,id) && strcmp(s.q.request,request)) {
         s.q.valid=false; s.q.pending=false; s.q.revision++;
