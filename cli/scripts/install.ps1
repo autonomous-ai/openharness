@@ -82,6 +82,16 @@ function Invoke-HarnessRetry {
   }
 }
 
+function Invoke-HarnessNative {
+  # Runs a program; its exit code is in $LASTEXITCODE. With the error stream redirected (`2>&1`, or a host that is no
+  # console), Windows PowerShell 5.1 makes each line a program writes to stderr an error record, and under Stop the
+  # first one ends the script: a warning failed the install, and service install's exit 6 was never read. Continue
+  # lets the line through to the person, and the exit code alone says how it went.
+  param([scriptblock]$Run)
+  $ErrorActionPreference = 'Continue'
+  & $Run
+}
+
 function Get-HarnessJson {
   param([string]$Source)
   if (Test-HarnessUrl $Source) {
@@ -194,7 +204,7 @@ function Expand-HarnessZip {
   Move-Item -LiteralPath $Archive -Destination $local
   Push-Location -LiteralPath $Destination
   try {
-    & $Tar -xf $name
+    Invoke-HarnessNative { & $Tar -xf $name }
     $code = $LASTEXITCODE
   } finally {
     Pop-Location
@@ -376,7 +386,7 @@ function Install-HarnessNode {
       Move-Item -LiteralPath $unpacked -Destination $target
     } finally { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
   }
-  $said = & $node --version
+  $said = Invoke-HarnessNative { & $node --version }
   if ($LASTEXITCODE -ne 0) { throw "The Node runtime at $node does not run on this computer." }
   Write-HarnessPointer -Path (Join-Path $runtime 'current-node') -Value $node
   Write-Host "  OK Node $said -> $target"
@@ -518,12 +528,11 @@ function Register-HarnessService {
   # not a failed install. It answers 'up' when the daemon works, 'did-not-start' when the task could not bring it up,
   # and nothing when it cannot tell.
   param([string]$Command)
-  $exit = 1
   $why = ''
   try {
-    & $Command service install | ForEach-Object { Write-Host "  $_" }
-    $exit = $LASTEXITCODE
+    Invoke-HarnessNative { & $Command service install } | ForEach-Object { Write-Host "  $_" }
   } catch { $why = $_.Exception.Message }
+  $exit = if ($why) { 1 } else { $LASTEXITCODE }
   # 5: the task is registered, and Task Scheduler did not start harnessd now, as over SSH
   # (serviceCommand.ts SERVICE_REGISTERED_NOT_RUNNING). It said "could not set itself to start" of a task it had just
   # registered (the Windows install job, B5.12). harness service install has said what happened and what to run; this
@@ -537,23 +546,21 @@ function Register-HarnessService {
     Write-Host "  It still works: run 'harness start' to connect this computer."
     return
   }
-  try { & $Command status | ForEach-Object { Write-Host "  $_" } } catch { }
+  try { Invoke-HarnessNative { & $Command status } | ForEach-Object { Write-Host "  $_" } } catch { }
   return 'up'
 }
 
 function Test-HarnessReady {
   # Signed in, and the daemon running: then the closing guide has no setup steps to give (G8, a reinstall over a live
   # install said "1. sign in"). Anything it cannot read counts as not ready, and the steps are given.
-  # The CLI's stderr (a sign-in refresh warning, say) is dropped, never part of the closing text. Continue here: with
-  # Stop, Windows PowerShell 5.1 turns a native command's redirected stderr line into a terminating error.
+  # The CLI's stderr (a sign-in refresh warning, say) is dropped, never part of the closing text.
   # The status row's glyph is optional: Windows PowerShell may read it in the console code page as other characters.
   param([string]$Command)
   if (-not $Command) { return $false }
-  $ErrorActionPreference = 'Continue'
   try {
-    $auth = (@(& $Command auth status --json 2>$null) -join "`n") | ConvertFrom-Json
+    $auth = (@(Invoke-HarnessNative { & $Command auth status --json 2>$null }) -join "`n") | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or $auth.loggedIn -ne $true) { return $false }
-    $line = @(& $Command status 2>$null) | Where-Object { $_ -match '^\s*status\s' } | Select-Object -First 1
+    $line = @(Invoke-HarnessNative { & $Command status 2>$null }) | Where-Object { $_ -match '^\s*status\s' } | Select-Object -First 1
     return [bool]($LASTEXITCODE -eq 0 -and $line -match '^\s*status\s+(\S+\s+)?(running|started)\b')
   } catch { return $false }
 }
@@ -664,14 +671,14 @@ function Restart-HarnessDaemon {
   $cliMoved = $Before -and $Before -ne $After
   $ptyMoved = $PtyBefore -and $PtyBefore -ne $PtyAfter
   if (-not $cliMoved -and -not $ptyMoved) { return $false }
-  $statusLine = @(& $Command status) | Where-Object { $_ -match '^\s*status\s' } | Select-Object -First 1
+  $statusLine = @(Invoke-HarnessNative { & $Command status }) | Where-Object { $_ -match '^\s*status\s' } | Select-Object -First 1
   if ($LASTEXITCODE -ne 0 -or -not $statusLine -or $statusLine -match 'stopped|out of reach') { return $false }
   if ($cliMoved) {
     Write-Host "  Moving the running Harness from $Before to $After (your agents keep running)..."
   } else {
     Write-Host "  Moving the running Harness to terminal host $PtyAfter (your agents keep running)..."
   }
-  & $Command stop | ForEach-Object { Write-Host "  $_" }
+  Invoke-HarnessNative { & $Command stop } | ForEach-Object { Write-Host "  $_" }
   # A daemon that did not stop is still on the old build: nothing is started beside it, and no move is reported.
   if ($LASTEXITCODE -ne 0) {
     if ($cliMoved) {
@@ -787,7 +794,7 @@ function Install-Harness {
     $step = 'Adding Harness to your PATH'
     Add-HarnessPath -Root $root
     $step = 'Checking the installed CLI'
-    $said = [string](@(& $command version) | Select-Object -First 1)
+    $said = [string](@(Invoke-HarnessNative { & $command version }) | Select-Object -First 1)
     if ($LASTEXITCODE -ne 0 -or $said.Trim() -ne $version) { throw "harness version answered '$said' (exit code $LASTEXITCODE), not $version." }
     $step = 'Moving the running Harness to the new build'
     # Both answers are kept, not written: Install-Harness returns a single integer (the guard takes the last value).
