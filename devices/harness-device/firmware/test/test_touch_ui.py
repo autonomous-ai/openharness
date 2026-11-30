@@ -2889,7 +2889,7 @@ static void needs_talk_checks(void) {
     // A pill within 0.7 s of a page that came by itself starts nothing; nor does a finger that moves off it.
     needs_up("A",true); needs_speaks=true; needs_touch(10000+HT_NEEDS_DEAD_MS-1,160,386); assert(!starts && needs_page_is("a"));
     needs_touch(10000+HT_NEEDS_DEAD_MS,160,386); assert(starts==1 && s.view==VOICE);
-    needs_up("a",false); needs_speaks=true; needs_drag(11000,160,386,160,366); assert(!starts && needs_page_is("a"));
+    needs_up("a",false); needs_speaks=true; needs_drag(11000,160,386,160,340); assert(!starts && needs_page_is("a"));
     reset();
     puts("needs: Voice by hand PASS");
 }
@@ -3117,7 +3117,7 @@ static void needs_clarify_checks(void) {
     // over a page that came in its place: nothing.
     needs_up("A",true); needs_speaks=true; needs_touch(10000+HT_NEEDS_DEAD_MS-1,300,386); assert(!queued);
     needs_touch(10000+HT_NEEDS_DEAD_MS,300,386); assert(queued==1 && clarifying("a"));
-    needs_up("a",false); needs_speaks=true; needs_drag(11000,300,386,300,366); assert(!queued && !presses);
+    needs_up("a",false); needs_speaks=true; needs_drag(11000,300,386,300,340); assert(!queued && !presses);
     needs_up("a",false); needs_speaks=true; needs_finger(true,300,386,11000); ht_need_t lost=needs.row[0]; lost.act=HT_NEED_VOICE;
     ui_needs_replace(&lost,1,1); scene_take(); needs_finger(false,300,386,11075); assert(!queued && !needs.sending[0]);
     needs_up("aB",false); needs_speaks=true; needs_finger(true,300,386,11000); needs_rows("B",11030); scene_take();
@@ -3279,6 +3279,65 @@ static void needs_clarify_checks(void) {
     assert(clarify_back() && needs_state("a")==HT_NEED_BEHIND && !needs.line_id[0]);
     reset();
     puts("needs: Clarify's press, each end of it PASS");
+}
+// A finger from there to there in `held` ms, its drift felt on the way.
+static void needs_thumb(uint32_t t, int x0, int y0, int x1, int y1, uint32_t held) {
+    needs_finger(true,x0,y0,t); needs_finger(true,(x0+x1)/2,(y0+y1)/2,t+held/2); needs_finger(false,x1,y1,t+held);
+    scene_take();
+    for(uint32_t i=1;i<=8;i++) { needs_tick(t+held+i*30); scene_take(); }
+}
+// The buttons answer a thumb's press, as the face's footer does: let go inside the target, within 1.8 s, whatever it drifted.
+static void needs_thumb_checks(void) {
+    static const struct { int x, y, w, button; } pill[2]={{60,352,165,HT_NEED_VOICE},{241,352,165,HT_NEED_CLARIFY}};
+    static const uint32_t held[]={25,200,351,500,649,700,1200,1799,1800,2500};
+    static const int drift[][2]={{0,0},{11,0},{14,9},{-25,10},{30,-20},{0,-30},{-40,0},{50,12}};
+    for(int p=0;p<2;p++) for(unsigned h=0;h<sizeof held/sizeof held[0];h++) for(unsigned d=0;d<sizeof drift/sizeof drift[0];d++) {
+        int x=pill[p].x+82, y=386;
+        needs_up("ab",false); needs_speaks=true; needs_thumb(11000,x,y,x+drift[d][0],y+drift[d][1],held[h]);
+        bool counts=held[h]<1800;
+        assert(presses==counts && (!counts || (press.value==pill[p].button && !strcmp(press.text,"a"))));
+        assert(p ? queued==counts && clarifying("a")==counts : starts==counts && s.view==(counts ? VOICE : NEEDS));
+        if(p) assert(needs_page_is("a") && !starts);
+        // The four corners of its target, from the middle: a slow one drifts as far as it likes, short of a swipe.
+        static const int corner[4][2]={{30,10},{30,60},{-30,10},{-30,60}};
+        if(h!=3 || d>=4) continue;
+        int cx=corner[d][0]<0 ? pill[p].x : pill[p].x+pill[p].w-1, cy=pill[p].y+corner[d][1];
+        needs_up("ab",false); needs_thumb(11000,cx+(corner[d][0]<0 ? 30 : -30),cy,cx,cy,500); assert(presses==1);
+        // One pixel off it nothing starts, on no side.
+        cx+=corner[d][0]<0 ? -1 : 1;
+        needs_up("ab",false); needs_thumb(11000,cx+(corner[d][0]<0 ? 30 : -30),cy,cx,cy,500); assert(!presses && needs_page_is("a"));
+    }
+    for(int p=0;p<2;p++) {
+        int x=pill[p].x+82, other=pill[!p].x+82;
+        // A drag off it starts nothing, up, down and onto the other one.
+        needs_up("ab",false); needs_thumb(11000,x,386,x,351,500); assert(!presses && needs_page_is("a"));
+        needs_up("ab",false); needs_thumb(11000,x,386,x,430,500); assert(!presses && needs_page_is("a"));
+        needs_up("a",false); needs_thumb(11000,x,386,other,386,500); assert(!presses && needs_page_is("a"));
+        // A swipe that begins on it is a swipe, also one that ends on it: it turns the page, or sets it aside.
+        needs_up("abc",false); needs_turn_to("b"); scene_take(); needs_thumb(11000,x+35,386,x-35,386,200);
+        assert(!presses && needs_page_is("c"));
+        needs_up("abc",false); needs_turn_to("b"); scene_take(); needs_thumb(11000,x-35,386,x+35,386,200);
+        assert(!presses && needs_page_is("a"));
+        needs_up("ab",false); needs_thumb(11000,x,424,x,366,200); assert(!presses && s.view==HOME && needs_state("a")==HT_NEED_ASIDE);
+        // Begun within 0.7 s of a page that came by itself, or in the place of which one did; lost by the sensor; or on a
+        // button that is off: nothing.
+        needs_up("A",true); needs_thumb(10000+HT_NEEDS_DEAD_MS-1,x,386,x+20,390,500); assert(!presses);
+        needs_thumb(12000,x,386,x+20,390,500); assert(presses==1);
+        needs_up("aB",false); needs_finger(true,x,386,11000); needs_rows("B",11100); scene_take(); needs_finger(false,x+20,390,11500);
+        assert(!presses && needs_page_is("b"));
+        needs_up("a",false); needs_finger(true,x,386,11000); fake_ms=11100; habitat_touch_cancel(); needs_finger(false,x,386,11500); assert(!presses);
+        needs_up("a",false); s.connected=false; scene_take(); needs_thumb(11000,x,386,x+20,390,500); assert(!presses);
+        needs_up("ab",false); assert(ht_needs_send(&needs,"b",HT_NEED_CLARIFY,"c-1",10000)); scene_take();
+        needs_thumb(11000,x,386,x+20,390,500); assert(!presses);
+    }
+    // Voice alone, in the middle.
+    ht_need_t row=needs_card(); row.act=HT_NEED_VOICE; needs_at(HOME); ui_needs_replace(&row,1,1); ui_notif_open(); scene_take();
+    needs_thumb(11000,233,386,255,400,900); assert(presses==1 && press.value==HT_NEED_VOICE);
+    // The text and the cross keep a tap's own rule.
+    needs_up("a",false); needs_thumb(11000,233,230,253,235,500); assert(!desktop_opens && needs_page_is("a"));
+    needs_up("a",false); needs_thumb(11000,233,32,253,35,500); assert(needs_page_is("a"));
+    reset();
+    puts("needs: a thumb's press on its buttons PASS");
 }
 /*
  * THE BUTTON on a needs page, and on a message over it (Diego, 2026-11-30): the press that wakes the glass does nothing, and
@@ -5084,6 +5143,7 @@ int main(int argc, char **argv) {
     needs_talk_checks();
     needs_message_checks();
     needs_clarify_checks();
+    needs_thumb_checks();
     needs_button_checks();
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
