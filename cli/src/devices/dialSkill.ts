@@ -198,7 +198,18 @@ function put(folder: string): boolean {
 
 export function removeSkill(skills: string): 'removed' | 'none' | 'theirs' | 'failed' {
   const now = held(skills)
-  if (now === 'none' || now === 'theirs') return now
+  return now === 'none' || now === 'theirs' ? now : takeSkill(skills)
+}
+
+/** As removeSkill, but only the exact text this release writes: Harness's file with other text, such as one the person
+ *  edited, is 'edited' and stays. */
+export function removeWrittenSkill(skills: string): 'removed' | 'none' | 'edited' | 'theirs' | 'failed' {
+  const now = held(skills)
+  if (now === 'ours') return 'edited'
+  return now === 'same' ? takeSkill(skills) : now
+}
+
+function takeSkill(skills: string): 'removed' | 'none' | 'failed' {
   const folder = join(skills, 'dial')
   try {
     unlinkSync(join(folder, 'SKILL.md'))
@@ -245,22 +256,36 @@ export function claudePluginTurnedOff(settingsPath: string): boolean {
 
 const UNKNOWN = Symbol('unknown')
 
-/**
- * The plugin's entry as Claude Code's user settings hold it, undefined when they have none; UNKNOWN when the file says
- * nothing: missing, not a regular file, past 1 MiB, not UTF-8, not JSON or not an object. One read, sized by the file:
- * the plugin's hook and mod read it on every call. The devices read it at a hook-given path too (cable/hosts/observed.ts),
- * so only a regular file is opened.
- */
+/** Whether the user settings name the openharness marketplace themselves; a file that says nothing does not. */
+export function claudeMarketplaceNamed(settingsPath: string): boolean {
+  const marketplaces = readSettings(settingsPath)?.extraKnownMarketplaces
+  return !!marketplaces && typeof marketplaces === 'object' && Object.hasOwn(marketplaces, 'openharness')
+}
+
+/** The plugin's entry as Claude Code's user settings hold it, undefined when they have none; UNKNOWN when the file says
+ *  nothing. */
 function pluginEntry(settingsPath: string): unknown {
+  const settings = readSettings(settingsPath)
+  if (!settings) return UNKNOWN
+  const plugins = settings.enabledPlugins
+  return !!plugins && typeof plugins === 'object' ? (plugins as Record<string, unknown>)[DIAL_PLUGIN_ID] : undefined
+}
+
+/**
+ * Claude Code's user settings, null when the file says nothing: missing, not a regular file, past 1 MiB, not UTF-8, not
+ * JSON or not an object. One read, sized by the file: the plugin's hook and mod read it on every call. The devices read
+ * it at a hook-given path too (cable/hosts/observed.ts), so only a regular file is opened.
+ */
+function readSettings(settingsPath: string): Record<string, unknown> | null {
   let settings: unknown
   try {
     // Before it is opened: opening a device has effects of its own, such as a serial port's DTR.
-    if (!statSync(settingsPath).isFile()) return UNKNOWN
+    if (!statSync(settingsPath).isFile()) return null
     // No wait on a FIFO swapped in after the stat, and no tty becomes this process's controlling terminal.
     const fd = openSync(settingsPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOCTTY)
     try {
       const info = fstatSync(fd)
-      if (!info.isFile() || info.size > MAX_SETTINGS_BYTES) return UNKNOWN
+      if (!info.isFile() || info.size > MAX_SETTINGS_BYTES) return null
       const buffer = Buffer.allocUnsafe(info.size)
       const length = readSync(fd, buffer, 0, info.size, 0)
       settings = JSON.parse(settingsText(buffer.subarray(0, length)))
@@ -268,11 +293,10 @@ function pluginEntry(settingsPath: string): unknown {
       closeSync(fd)
     }
   } catch {
-    return UNKNOWN
+    return null
   }
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return UNKNOWN
-  const plugins = (settings as { enabledPlugins?: unknown }).enabledPlugins
-  return !!plugins && typeof plugins === 'object' ? (plugins as Record<string, unknown>)[DIAL_PLUGIN_ID] : undefined
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return null
+  return settings as Record<string, unknown>
 }
 
 /** The engines whose skill Harness's own file is in now: per engine, dial-setup.json's folders, dial-skill.json's,
