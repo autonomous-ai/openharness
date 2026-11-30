@@ -11,6 +11,7 @@
 #include "config_store.h"
 #include "../cable_machines.h"   // cable_machine_t — the wheel's row, already parsed and diffed
 #include "../cable_client.h"     // cable_swarm_t — one of the window's tabs, as the wire carries it
+#include "habitat/needs.h"       // ht_need_t — one Needs you row, parsed
 
 struct cJSON;
 
@@ -278,6 +279,13 @@ void ui_notif_read(const char *project_id, const char *read_token);
 // it the two screens read different numbers from that moment on, with nothing to bring them back.
 // Safe from the reader task.
 void ui_notif_replace(const cable_notif_t *rows, int count);
+// The Needs you rows, oldest first, replaced whole; copied, so the caller may reuse `rows`. True when the caller should
+// beep: some row rings. Safe from the reader task, as the two below are.
+bool ui_needs_replace(const ht_need_t *rows, int count, int total);
+// The rows belonged to a daemon that is gone, or to one that no longer says it takes an answer to them.
+void ui_needs_forget(void);
+// The answer to cable_client_clarify. `message`, when there is one, is shown verbatim under the buttons.
+void ui_clarify_result(const char *id, const char *request, bool ok, const char *message);
 // Append a commander event to a project's tile as a readable text card (keeps the last 2).
 // kind: "say" | "act" | "ask" | "done" | "error". session_id is the dbSessionId for voice resume.
 // `recap` (optional, may be NULL): a short headline shown on the tile at a glance; `text` is the
