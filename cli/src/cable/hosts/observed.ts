@@ -410,6 +410,9 @@ interface Entry {
   sentStop?: boolean
   /** The dial's words that reached it, oldest first, each until a turn starts for it. */
   dialPrompts: DialPrompt[]
+  /** Its last start was heard while it worked: a message queued, whose own turn comes after a stop, with no start of its own.
+   *  What reads as rest from then may be that turn (Diego, 2026-11-30: what is not known keeps the card). */
+  queued?: boolean
   /** A session-start was heard and no turn-start since: where cursor-agent's idle is read (idleKnown). Never the scan's. */
   startedAtPrompt?: true
 }
@@ -637,8 +640,8 @@ export class ObservedSource implements HostSource {
    * (Diego, 2026-11-30). Asked before ingest takes that start, which changes all that is read here. What is not known is
    * no, and the cards stay:
    * - an agent that is not listed, has ended, is no Claude Code or Codex, or that no hook told of yet (P4);
-   * - one in a turn or at a prompt: a message is heard as it is queued, and may be heard again at its delivery, behind a ring
-   *   the person has not seen (P7);
+   * - one in a turn or at a prompt, or whose last start was heard in one (Entry.queued): a message is heard as it is queued,
+   *   and may be heard again at its delivery, behind a ring the person has not seen (P7);
    * - one the dial's words are on their way to, whichever they are: their own start may read `person` (wordsOut);
    * - a Claude Code whose last stop did not say it has no scheduled prompt: the round of a cron or a `/loop` reads as typed
    *   (P10). Nothing Codex submits itself was seen to run its prompt hook (#4690).
@@ -653,7 +656,7 @@ export class ObservedSource implements HostSource {
     const e = this.entries.get(agentId)
     // A hook's caller, which the scan's word and an hc terminal's pairing have none of.
     if (!e || !this.live(e) || e.caller === undefined || this.onTheirWay.has(agentId)) return false
-    if (e.agent.state === 'working' || e.agent.state === 'needs-you') return false
+    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.queued) return false
     return e.agent.engine === 'codex' || (e.agent.engine === 'claude' && e.secondLook.crons === false)
   }
 
@@ -1631,6 +1634,7 @@ export class ObservedSource implements HostSource {
       case 'turn-start':
         entry.startedAtPrompt = undefined
         this.dropStop(entry)
+        entry.queued = a.state === 'working' || a.state === 'needs-you'
         this.setState(entry, 'working', now)
         a.unseenDone = false
         // The last turn's answer is not this one's: cleared, the same answer at this turn's end is a change the dial hears.
