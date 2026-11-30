@@ -21,6 +21,9 @@ import { askDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { createDevicesProof, DEVICES_TOKEN_FILE, devicesPipe, devicesRecordPath, writeDevicesRecord } from '../devices/listenerPipe.js'
 import { writeDaemonRecord } from '../lib/daemonRecord.js'
+import { engineRunner, type EngineAnswer, type StartEngine } from '../lib/engineCommand.js'
+import type { EngineName } from '../lib/engineLines.js'
+import type { EngineRunsDeps } from '../lib/engineRuns.js'
 import { listenLocalSocket, unixSocketPath } from '../lib/localSocket.js'
 import { socketIsPrivate } from '../lib/localTransport.js'
 import type { HostLiveness } from '../lib/processProof.js'
@@ -31,9 +34,10 @@ import { DEVICE_USAGE, runDeviceCommand, takesConnect, type DeviceDeps } from '.
 import { startOutput } from './start.js'
 import { NUDGE_ANSWER_MS, stopOutput } from './stop.js'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
-import { carriedCodexHash, installedRoot } from '../devices/codexPlugin.js'
+import { carriedCodexHash, codexMarketplace, codexPluginState, installedRoot } from '../devices/codexPlugin.js'
 import { VSCODE_EXTENSION_ID, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { orcaPluginRun, type OrcaPluginFiles, type OrcaPluginRun } from '../devices/orcaPlugin.js'
+import { recordRunning } from '../testing/engineRunRecord.js'
 import { fakeOrcaCli, type FakeOrcaCli } from '../testing/fakeOrcaCli.js'
 
 // The real askDevices, watched: a stop's ask is bounded by what it hands askDevices, which a test with no listener
@@ -41,6 +45,19 @@ import { fakeOrcaCli, type FakeOrcaCli } from '../testing/fakeOrcaCli.js'
 vi.mock(import('../devices/listenerClient.js'), async (importOriginal) => {
   const actual = await importOriginal()
   return { ...actual, askDevices: vi.fn(actual.askDevices) }
+})
+
+/** The clock a wait for an engine's turn reads and sleeps on: the real one, unless a test hands its own. */
+const waits = vi.hoisted((): { clock: Partial<EngineRunsDeps> } => ({ clock: {} }))
+vi.mock(import('../lib/engineRuns.js'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, engineRuns: (dataDir, log, deps) => actual.engineRuns(dataDir, log, { ...waits.clock, ...deps }) }
+})
+
+// The real codexMarketplace and codexPluginState, watched: what they read of a home's file, nothing else shows.
+vi.mock(import('../devices/codexPlugin.js'), async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, codexMarketplace: vi.fn(actual.codexMarketplace), codexPluginState: vi.fn(actual.codexPluginState) }
 })
 
 // @ts-expect-error — plain ESM with no declaration file
@@ -1572,6 +1589,237 @@ describe('harness device codex', () => {
     for (const argv of [['codex'], ['codex', 'install'], ['codex', 'status', 'extra']]) {
       expect(await device(argv), argv.join(' ')).toEqual({ code: 1, out: [], err: [DEVICE_USAGE] })
     }
+  })
+})
+
+describe('a command of the engine that is not over, or could not be recorded', () => {
+  const NAMES = { claude: 'Claude Code', codex: 'Codex' }
+  const NONE: EngineAnswer = { code: null, stdout: '', stderr: '' }
+
+  afterEach(() => { waits.clock = {} })
+
+  /** A command in [dataDir]'s record, which runs. */
+  function running(dataDir: string, of: Parameters<typeof recordRunning>[1]): void {
+    cleanup.push(recordRunning(dataDir, of))
+  }
+
+  /** The engine's real run beside [dataDir]'s record, which is to start nothing. */
+  function beside(engine: EngineName, dataDir: string): ClaudeRun {
+    const start: StartEngine = () => { throw new Error('nothing is started beside a command that runs') }
+    return engineRunner({ engine, bin: join(dataDir, 'none'), maxBytes: 1024, dataDir }, { start })
+  }
+
+  /** A run each of whose calls is left at its time. */
+  const left = (engine: EngineName): ClaudeRun => async () =>
+    ({ ...NONE, timedOut: true, running: { engine, words: 'plugin list', pid: 4242, began: Date.now(), left: true } })
+
+  /** [run], with [first] run before its first call. */
+  function firstly(run: ClaudeRun, first: () => void): ClaudeRun {
+    let ran = false
+    return (args, timeMs, waitMs) => {
+      if (!ran) first()
+      ran = true
+      return run(args, timeMs, waitMs)
+    }
+  }
+
+  /** The clock a wait sleeps on, which moves only as it does: every sleep, in ms. */
+  function slept(): number[] {
+    const sleeps: number[] = []
+    let now = Date.now()
+    waits.clock = { now: () => now, sleep: async (ms) => { sleeps.push(ms); now += ms } }
+    return sleeps
+  }
+
+  /** dial-setup.json as the devices service leaves it once it set Codex's plugin up in [homes]. */
+  function codexRecorded(dataDir: string, homes: string[]): void {
+    expect(writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [], codexPlugin: Object.fromEntries(homes.map((home) => [home, '0.6.90'])) })).toBeUndefined()
+  }
+
+  /** Each answer the engine's calls can have, what it takes of the record, and the line it is said in. */
+  const ANSWERS: Array<[string, (engine: EngineName, dataDir: string) => ClaudeRun, (name: string) => string]> = [
+    ['left', left, (name) => `${name} has been working (plugin list) for 1 minute. Try again in a minute.`],
+    ['busy', (engine, dataDir) => {
+      running(dataDir, { engine, words: 'plugin install', minutes: 3 })
+      return beside(engine, dataDir)
+    }, (name) => `${name} has been working (plugin install) for 3 minutes. Try again in a minute.`],
+    ['busy over 10 minutes', (engine, dataDir) => {
+      running(dataDir, { engine, words: 'plugin install', minutes: 185 })
+      return beside(engine, dataDir)
+    }, (name) => `${name} has been working (plugin install) for 3 hours. If it does not end, restart this computer.`],
+    ['unrecorded', () => async () => ({ ...NONE, unrecorded: 'ENOSPC' }),
+      (name) => `Harness could not write its data folder (ENOSPC), so it did not run ${name}.`],
+  ]
+
+  it.each(ANSWERS)('claude enable, %s: the line alone, exit 1, no skill written', async (_, runOf, line) => {
+    const dataDir = folder()
+    const run = runOf('claude', dataDir)
+    expect(await device(['claude', 'enable'], { dataDir, claude: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    expect(existsSync(skillAt(claudeHome))).toBe(false)
+  })
+
+  it.each(ANSWERS)('claude disable, %s: the removal saved first, the line alone, exit 1, the skill removed', async (_, runOf, line) => {
+    const dataDir = folder()
+    skillIn(claudeHome)
+    let atFirst: unknown
+    const run = firstly(runOf('claude', dataDir), () => { atFirst = answers(dataDir) })
+    expect(await device(['claude', 'disable'], { dataDir, claude: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.claude)] })
+    expect(atFirst).toEqual({ removed: { claude: true } })
+    expect(existsSync(skillAt(claudeHome))).toBe(false)
+  })
+
+  it.each(ANSWERS)('codex enable, %s: the line alone, exit 1, the skill written', async (_, runOf, line) => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const run = runOf('codex', dataDir)
+    expect(await device(['codex', 'enable'], { dataDir, codexHome, codexIn: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.codex)] })
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+  })
+
+  it.each(ANSWERS)('codex disable, %s: the removal saved, the line alone, exit 1, the skill removed', async (_, runOf, line) => {
+    const dataDir = folder()
+    const home = folder()
+    const codexHome = folder()
+    expect((await device(['codex', 'enable'], { dataDir, home, codexHome })).code).toBe(0)
+    const run = runOf('codex', dataDir)
+    expect(await device(['codex', 'disable'], { dataDir, home, codexHome, codexIn: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.codex)] })
+    expect(readRemoved(dataDir).codex).toBe(true)
+    expect(existsSync(skillAt(codexHome))).toBe(false)
+  })
+
+  it.each(ANSWERS)('an Orca account\'s home, %s, keeps its own line', async (_, runOf) => {
+    const dataDir = folder()
+    const home = folder()
+    const run = runOf('claude', dataDir)
+    const orca = { dataDir, claudeIn: () => run, orcaHomes: async () => [home] }
+    expect(await device(['claude', 'enable'], { ...orca, claude: () => fakeClaude(INSTALLED) }))
+      .toEqual({ code: 0, out: [], err: ['Could not turn on Claude Code in one Orca account.'] })
+    expect(await device(['claude', 'disable'], { ...orca, claude: () => fakeClaude(INSTALLED) }))
+      .toEqual({ code: 1, out: [], err: ['Could not turn off Claude Code in one Orca account.'] })
+  })
+
+  it.each(ANSWERS)('the default home from an Orca terminal, %s, keeps its own line', async (_, runOf) => {
+    const dataDir = folder()
+    const defaultClaudeHome = folder()
+    mkdirSync(join(defaultClaudeHome, 'plugins'))
+    symlinkSync(join(defaultClaudeHome, 'plugins'), join(claudeHome, 'plugins'))
+    const run = runOf('claude', dataDir)
+    const terminal = { dataDir, defaultClaudeHome, claudeIn: () => run }
+    expect(await device(['claude', 'enable'], { ...terminal, claude: () => fakeClaude(INSTALLED) }))
+      .toEqual({ code: 1, out: [], err: ['Could not turn on Claude Code outside Orca.'] })
+    expect(await device(['claude', 'disable'], { ...terminal, claude: () => fakeClaude(INSTALLED) }))
+      .toEqual({ code: 1, out: [], err: ['Could not turn off Claude Code outside Orca.'] })
+  })
+
+  it('codex enable with several homes says the line once, and asks no other home after it', async () => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const others = [folder(), folder()].map((home) => realpathSync(home))
+    codexRecorded(dataDir, others)
+    const codex = codexes()
+    const codexIn = (home: string) => home === others[0] ? left('codex') : codex.codexIn(home)
+    expect(await device(['codex', 'enable'], { dataDir, codexHome, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Codex has been working (plugin list) for 1 minute. Try again in a minute.'] })
+    expect(Object.keys(codex.calls)).toEqual([realpathSync(codexHome)])
+  })
+
+  it('codex disable with several homes says the line once, over another home\'s failure, and asks no other home after it', async () => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const others = [folder(), folder()].map((home) => realpathSync(home))
+    for (const home of [codexHome, ...others]) writeFileSync(join(home, 'config.toml'), CODEX_PLUGIN_ON)
+    codexRecorded(dataDir, [realpathSync(codexHome), ...others])
+    const codex = codexes(undefined, { [CODEX_REMOVE]: { code: 1 } })
+    const codexIn = (home: string) => home === others[0] ? left('codex') : codex.codexIn(home)
+    expect(await device(['codex', 'disable'], { dataDir, codexHome, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Codex has been working (plugin list) for 1 minute. Try again in a minute.'] })
+    expect(Object.keys(codex.calls)).toEqual([realpathSync(codexHome)])
+  })
+
+  // What a home's file says while a command of Codex still writes is no answer.
+  it.each<[string, (dataDir: string) => void, string]>([
+    ['held', (dataDir) => running(dataDir, { engine: 'codex', words: 'plugin add', minutes: 3 }), 'Codex has been working (plugin add) for 3 minutes. Try again in a minute.'],
+    ['its record unreadable', (dataDir) => mkdirSync(join(dataDir, 'engine-runs.json')), 'Harness could not write its data folder (EISDIR), so it did not run Codex.'],
+  ])('codex disable with Codex %s and nothing of Harness\'s in any home: the line, exit 1, no home\'s file read', async (_, hold, line) => {
+    const dataDir = folder()
+    const codexHome = folder()
+    const other = realpathSync(folder())
+    codexRecorded(dataDir, [other])
+    hold(dataDir)
+    vi.mocked(codexMarketplace).mockClear()
+    vi.mocked(codexPluginState).mockClear()
+    const codexIn = () => { throw new Error('no codex is run beside one that is not over') }
+    expect(await device(['codex', 'disable'], { dataDir, codexHome, codexIn })).toEqual({ code: 1, out: [], err: [line] })
+    expect(codexMarketplace).not.toHaveBeenCalled()
+    expect(codexPluginState).not.toHaveBeenCalled()
+    expect(readRemoved(dataDir).codex).toBe(true)
+  })
+
+  it.each(['enable', 'disable'])('codex %s waits 15 s for a list that is in time, then says the line, and starts nothing', async (verb) => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'codex', words: 'plugin list', inTime: true })
+    const sleeps = slept()
+    const codexIn = () => beside('codex', dataDir)
+    expect(await device(['codex', verb], { dataDir, codexIn }))
+      .toEqual({ code: 1, out: [], err: ['Codex has been working (plugin list) for 1 minute. Try again in a minute.'] })
+    expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(15_000)
+  })
+
+  it('codex disable is not held by a command of Claude Code', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'claude', words: 'plugin list' })
+    expect(await device(['codex', 'disable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
+  })
+
+  const runs = (words: string, minutes: number) => ({ command: words, pid: process.pid, minutes })
+
+  it('claude status lists what runs of Claude Code, which is not asked nor waited for', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'claude', words: 'plugin list', minutes: 3, inTime: true })
+    running(dataDir, { engine: 'codex', words: 'plugin add', minutes: 4 })
+    const sleeps = slept()
+    const claude = () => async () => { throw new Error('Claude Code is not asked beside one of its own') }
+    const status = async () => await device(['claude', 'status', '--json'], { dataDir, claude })
+    const is = (installed: boolean, enabled: boolean) => ({
+      code: 0, err: [], out: [JSON.stringify({ supported: false, installed, enabled, claudeVersion: null, running: [runs('plugin list', 3)] })],
+    })
+    expect(await status()).toEqual(is(true, true))
+    expect(writeRemoved(dataDir, 'claude', true)).toBeUndefined()
+    expect(await status()).toEqual(is(true, false))
+    pluginOn(false)
+    expect(await status()).toEqual(is(false, false))
+    expect(sleeps).toEqual([])
+  })
+
+  it('claude status with none of Claude Code\'s running asks it, waits for no turn and lists nothing', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'codex', words: 'plugin add' })
+    const turns: Array<number | undefined> = []
+    const run = fakeClaude(INSTALLED)
+    const claude = () => (async (args, timeMs, waitMs) => { turns.push(waitMs); return run(args, timeMs, waitMs) }) as ClaudeRun
+    expect(await device(['claude', 'status', '--json'], { dataDir, claude }))
+      .toEqual({ code: 0, err: [], out: ['{"supported":true,"installed":true,"enabled":true,"claudeVersion":"2.1.287"}'] })
+    expect(turns).toEqual([0, 0])
+  })
+
+  it('claude status whose own call is left reads its settings and lists it', async () => {
+    const { code, out } = await device(['claude', 'status', '--json'], { claude: () => left('claude') })
+    expect(code).toBe(0)
+    expect(JSON.parse(out[0])).toEqual({
+      supported: false, installed: true, enabled: true, claudeVersion: null, running: [{ command: 'plugin list', pid: 4242, minutes: 1 }],
+    })
+  })
+
+  it('codex status lists what runs of Codex and waits for nothing; none running is left out', async () => {
+    const dataDir = folder()
+    running(dataDir, { engine: 'claude', words: 'plugin list' })
+    const status = { supported: true, installed: true, enabled: false }
+    expect(await device(['codex', 'status', '--json'], { dataDir })).toEqual({ code: 0, err: [], out: [JSON.stringify(status)] })
+    running(dataDir, { engine: 'codex', words: 'plugin add', minutes: 4, inTime: true })
+    const sleeps = slept()
+    expect(await device(['codex', 'status', '--json'], { dataDir }))
+      .toEqual({ code: 0, err: [], out: [JSON.stringify({ ...status, running: [runs('plugin add', 4)] })] })
+    expect(sleeps).toEqual([])
   })
 })
 
