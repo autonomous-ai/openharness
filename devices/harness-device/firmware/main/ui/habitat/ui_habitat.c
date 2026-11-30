@@ -803,6 +803,29 @@ static bool needs_reached(const char *agent)
     else needs_back();
     return true;
 }
+// Clarify pressed on the page of that row: one tap sends, with no undo (Diego, 2026-11-30). The dial names the card and
+// the press, and the daemon has the words.
+static void needs_clarify(const char *id)
+{
+    const ht_need_t *row = ht_needs_page(&needs);
+    if (s.view != NEEDS || !s.connected || !row || strcmp(row->id, id) || !(row->act & HT_NEED_CLARIFY) ||
+        needs.sending[0]) return;
+    action_t send = {.kind = A_NEED_SEND};
+    snprintf(send.id, sizeof needs.request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    COPY(send.text, row->id);
+    if (!needs_emit(send)) return;
+    ht_needs_send(&needs, row->id, HT_NEED_CLARIFY, send.id, ms());
+}
+// It reached, and the list without its row was lost: its page does not stay as if nothing had been sent. Under a message
+// that page closes; a page the person turned to stays.
+static void needs_clarified(const char *id)
+{
+    const ht_need_t *page = ht_needs_page(&needs);
+    if (!page || strcmp(page->id, id)) return;
+    if (s.view != NEEDS) ht_needs_aside(&needs);
+    else if (ht_needs_turn(&needs, 1) || ht_needs_turn(&needs, -1)) needs_return();
+    else needs_back();
+}
 // The message's end, its own or the person's. False: it came over no page.
 static bool message_over(void)
 {
@@ -1233,6 +1256,7 @@ static void surface_tick(uint32_t now)
         change();
     }
     needs_closed();
+    if (ht_needs_tick(&needs, now)) change();
     ht_needs_guard_t guard = needs_guard();
     const ht_need_t *due = needs_due(&guard, now);
     if (due) needs_enter(due->id, true, now);
@@ -2797,6 +2821,7 @@ static void dispatch(action_t a)
         break;
     case A_NEED_SEND: {
         const ht_need_t *row = ht_needs_page(&needs);
+        if (a.value == HT_NEED_CLARIFY) needs_clarify(a.text);
         if (a.value != HT_NEED_VOICE || !row) break;
         a.kind = A_VOICE; a.value = 8; COPY(a.id, row->agent);
         ht_gesture_guard(&gesture, ms());
@@ -3199,6 +3224,14 @@ static void worker(void *unused)
         case A_NOTICE_READ:
             cable_client_notification_read(a.id, a.text);
             break;
+        case A_NEED_SEND: {
+            // Not one that is over by now: its row went, the 80 s passed, or the session it was pressed in ended.
+            display_lock();
+            bool current = !strcmp(needs.sending, a.text) && !strcmp(needs.request, a.id);
+            display_unlock();
+            if (current && !cable_client_clarify(a.text, a.id)) ui_clarify_result(a.text, a.id, false, NULL);
+            break;
+        }
         case A_TAB: {
             display_lock();
             bool valid=s.connected && workspace.phase==HT_WORKSPACE_WAIT_TAB &&
@@ -4618,7 +4651,10 @@ void ui_clarify_result(const char *id, const char *request, bool ok, const char 
 {
     display_lock();
     needs_closed();   // what it says is for the page as it is, open or not
-    if (ht_needs_result(&needs, id, request, ok, message)) change();
+    if (ht_needs_result(&needs, id, request, ok, message)) {
+        if (ok) needs_clarified(id);
+        change();
+    }
     display_unlock();
 }
 static void question_load(const cJSON *questions)
