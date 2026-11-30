@@ -47,6 +47,8 @@ const UNANSWERED_MS = 3 * 60_000
 const ANSWER_FRESH_MS = 60_000
 /** Still running so long after its input was closed, a reader is left. */
 const LEFT_MS = 60_000
+/** Past this much output with no answer it is read no more: one line without end would grow until the read has failed. */
+const MAX_UNANSWERED_BYTES = 1024 * 1024
 const MAX_LEFT = 8
 const MAX_IN_HOME = 2
 
@@ -107,6 +109,19 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   }
   home.readers.add(reader)
   const lines = createInterface({ input: stdout })
+  // Whatever it still writes is read and dropped: a full pipe would hold its end.
+  const drop = () => {
+    stdout.off('data', count)
+    lines.close()
+    stdout.resume()
+  }
+  let received = 0
+  // After the lines, so an answer in the chunk that passes the bound still counts.
+  const count = (chunk: Buffer) => {
+    received += chunk.length
+    if (received > MAX_UNANSWERED_BYTES) drop()
+  }
+  stdout.on('data', count)
   let running = true
   let leaving: NodeJS.Timeout | undefined
   const finish = (state: 'answered' | 'unanswered', result: CodexRateLimits) => {
@@ -115,9 +130,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
     if (state === 'answered') home.answer = { result, at: performance.now() }
     clearTimeout(unanswered)
     stdin.end()
-    // Whatever it still writes is read and dropped: a full pipe would hold its end.
-    lines.close()
-    stdout.resume()
+    drop()
     if (running) leaving = setTimeout(leave, LEFT_MS).unref()
     else home.readers.delete(reader)
     settle(result)
