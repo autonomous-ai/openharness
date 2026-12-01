@@ -4287,6 +4287,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       // A herdr that starts again numbers its panes afresh (herdrSource.spec.ts): the rows its source lists then are new
       // ones, each asked again, as a shell kept by the pane's id would be the old herdr's.
       it('herdr\'s rows listed afresh, as after a herdr that started again while no dial was attached, are asked again', async () => {
+        vi.useFakeTimers()
         const shells = new Map([['w1:p2', 5000]])
         const { asked, subs, port } = await scanned([['w1:p2']], herdrRun, true, shells)
         expect(asked).toEqual(['w1:p2'])
@@ -4295,7 +4296,9 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         shells.set('w1:p2', 4000)
         attach(port)
         // The agents' subscription of the second attach: the first attach's focus one (herdrSource.ts watchFocus) is subs[1].
-        await vi.waitFor(() => expect(subs).toHaveLength(3))
+        // It opens once a second has passed since the first attach's (herdrSource.ts SUBSCRIBE_EVERY_MS).
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(subs).toHaveLength(3)
         subs[2].started()
         await vi.waitFor(async () => expect((await listed()).map(({ id }) => id)).toEqual([ID]))
         expect(asked).toEqual(['w1:p2', 'w1:p2'])
