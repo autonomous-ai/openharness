@@ -2243,11 +2243,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       pin: (id, agentId) => notices.pin(id, agentId),
       // It reached: a desk that fails at what follows must not have the person told otherwise.
       replied: (id) => part.call('notices', () => notices.replied(id)),
-      excuse: (agentId) => {
-        let takeBack: (() => void) | undefined
-        part.call('notices', () => { takeBack = notices.excuse(agentId) })
-        return takeBack
-      },
       clarified: (id) => part.call('notices', () => notices.clarified(id)),
     },
     rules: NOTICE_RULES,
