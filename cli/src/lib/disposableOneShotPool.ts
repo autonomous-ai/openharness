@@ -45,9 +45,10 @@ const RETRY_CAP_MS = 60_000
 /** The attempt whose delay first reaches the cap — the last one that logs. */
 const CAP_ANNOUNCE_AT = 7
 /**
- * A warm worker that exits younger than this failed, as one that could not be spawned: a CLI that does not know a flag
+ * A warm worker that exits younger than this failed, like one that could not be spawned: a CLI that does not know a flag
  * starts, and exits each time, so a start proves nothing. Far above the second or two a CLI takes to load and refuse, and
- * far below the minutes that a worker waits. MEASURED before this existed: 60 starts and 60 log lines a minute, forever.
+ * far below the minutes that a worker waits. Before this existed each exit was followed by a start 1 s later and a log
+ * line, forever: up to 60 of each a minute.
  */
 const MIN_LIFE_MS = 10_000
 
@@ -251,7 +252,8 @@ export class DisposableOneShotPool<Options, Result> {
     // Going idle ends the streak. The next session of this engine deserves a
     // fast first attempt — the thing that was broken may well have been fixed
     // in between, and it is the only moment we get to find out cheaply.
-    if (state.target === 0) state.failures = 0
+    // Cleared on the way back: a start under way as it went idle can fail after.
+    if (previousTarget === 0) state.failures = 0
 
     while (state.ready.size > state.target) {
       const worker = state.ready.keys().next().value as DisposableWorker<Options, Result> | undefined
@@ -310,8 +312,8 @@ export class DisposableOneShotPool<Options, Result> {
     this.scheduleRetry(engine)
   }
 
-  /** A warm worker is gone that nobody dropped or was handed. One that was handed out counts for nothing here: it can have
-   *  been ended by its ask, and its refill, started as it was handed out, tells of the CLI. */
+  /** For a worker that was warm, or about to be, and that the pool did not drop. The exit of one that was handed out does
+   *  not come here: its ask can have ended it, and the worker that takes its place tells of the CLI. */
   private exited(engine: OneShotEngine, worker: DisposableWorker<Options, Result>): void {
     if (Date.now() - worker.createdAt < MIN_LIFE_MS) return this.failed(engine, 'exited at once')
     this.states[engine].failures = 0
