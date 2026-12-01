@@ -3615,7 +3615,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const agentId = ran.agentId
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
-      part.call('notices', () => notices.prompted({ agentId, keys: [] }))
+      part.call('notices', () => notices.prompted({ agentId, keys: [] }, 'turn'))
       rousing.delete(agentId)
       count((usage) => usage.turnStarted(agentId))
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
@@ -3954,7 +3954,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // it; only Claude Code and Codex ring.
         if (!cardOut && (source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
-          part.call('notices', () => notices.prompted(found))
+          part.call('notices', () => notices.prompted(found, source))
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))
