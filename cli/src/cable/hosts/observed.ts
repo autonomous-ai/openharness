@@ -1925,8 +1925,9 @@ export class ObservedSource implements HostSource {
         this.setState(entry, 'needs-you', now)
         break
       case 'turn-error':
-        // Claude Code sends it in its Stop's place: one after that Stop is of what came since.
+        // Claude Code sends it in a Stop's place, which nothing reports: one after Clarify's Stop is of what came since.
         this.clarifyTurns.wentOn(a.id)
+        this.clarifyTurns.reported(a.id)
         this.dropStop(entry)
         this.setState(entry, 'error', now)
         break

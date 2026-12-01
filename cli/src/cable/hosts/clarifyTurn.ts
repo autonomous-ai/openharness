@@ -39,7 +39,7 @@ interface ClarifyTurn {
   readonly begunAt: number
   /** Quiet, until its Stop is heard, or its end told with none. */
   phase: 'quiet' | 'stopped' | 'ended'
-  /** A Stop of its was reported. */
+  /** No report of its own is to come. */
   reported?: true
 }
 
@@ -73,7 +73,7 @@ export class ClarifyTurns {
     if (this.standing(agentId)?.phase !== 'quiet') this.over(agentId)
   }
 
-  /** A Stop of it was reported, and not blocked: its turn's own, and the next one is of a further Stop, which it may beat. */
+  /** Its turn's own report came, a no, or none will come: the next one is of a further Stop, which it may beat. */
   reported(agentId: string): void {
     const turn = this.standing(agentId)
     if (turn) turn.reported = true
