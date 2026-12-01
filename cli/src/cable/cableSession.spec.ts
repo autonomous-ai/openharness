@@ -7139,6 +7139,214 @@ describe("a notice card after its agent's turn start", () => {
   })
 })
 
+// A quiet prompt of Clarify's turn takes the one place its agent has on a dial (Diego, 2026-12-01): an older round dial may
+// have the card behind it open, and that card's own close is dropped from then on.
+describe("a held question that takes another's place", () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '1.0.0', questionTier: 'v1' }
+  const BEFORE_TIER = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.0' }
+  const POD = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', ...PRO, questionTier: 'v1' }
+  const NEEDS = { ...ROUND, needs: 'v1' }
+  const CARD = `${SHOWN_ONLY_PREFIX}b`
+  const WAIT = `${SHOWN_ONLY_PREFIX}w`
+  const notice = (q: string) => [{ key: 'notice', q, options: ['In Orca'] }]
+  const prompt = [{ key: 'prompt', q: 'Run the tests?', options: ['In Orca'] }]
+  const pane = [{ key: 'scope', q: 'Which scope?', options: ['All', 'This file'] }]
+  const closing = (id: string) => ({ t: 'question.close', agentId: 'a1', id })
+  const row = (text: string): UnreadNotification[] => [{ agentId: 'a1', machineId: 'mac-local', question: true, text }]
+  const drawn = (text: string) => ({ t: 'notif.replace', items: [expect.objectContaining({ agentId: 'a1', summary: text, question: true })] })
+  const ofType = (port: LoopbackPort, t: string) => port.sent.filter((m) => m.t === t)
+  /** The frames, without a Pro's count of them. */
+  const frames = (port: LoopbackPort) => port.sent.map(({ seq: _seq, ...frame }) => frame)
+  const questions = (port: LoopbackPort) => frames(port).filter(({ t }) => t === 'question' || t === 'question.close')
+  const clear = (port: LoopbackPort) => { port.sent.length = 0 }
+
+  async function greeted(hello: Record<string, unknown>, over: Partial<CableHost> = {}) {
+    const { session, port } = await connect(makeHost({ needRows: () => [], ...over }))
+    onTestFinished(() => session.stop())
+    port.say(hello)
+    await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+    await settle()
+    clear(port)
+    return { session, port }
+  }
+
+  /** Its row opens to that question; what the dial heard is forgotten. */
+  async function opens(port: LoopbackPort, id: string) {
+    clear(port)
+    port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(ofType(port, 'question.state')).toMatchObject([{ ok: true, id }]))
+    clear(port)
+  }
+
+  /** The card held and drawn, as one that came up behind another is, and its screen open. */
+  async function reading(hello: Record<string, unknown>) {
+    const dial = await greeted(hello)
+    await dial.session.hold('a1', CARD, notice('Merge it?'))
+    await dial.session.replaceNotifications(row('Merge it?'))
+    await opens(dial.port, CARD)
+    return dial
+  }
+
+  const OLD: Array<[string, Record<string, unknown>]> = [
+    ['a round dial', ROUND], ['a round dial from before questionTier', BEFORE_TIER], ['a Pro', POD],
+  ]
+
+  it.each(OLD)('closes the one %s shows, once, before its own row', async (_, hello) => {
+    const { session, port } = await reading(hello)
+    await session.hold('a1', WAIT, prompt)
+    await session.replaceNotifications(row('Run the tests?'))
+    expect(frames(port)).toEqual([closing(CARD), drawn('Run the tests?')])
+    await opens(port, WAIT)
+  })
+
+  it.each(OLD)('closes the one that rang on %s', async (_, hello) => {
+    const { session, port } = await greeted(hello)
+    await session.question('a1', CARD, notice('Merge it?'))
+    expect(ofType(port, 'question')).toMatchObject([{ id: CARD }])
+    clear(port)
+    await session.hold('a1', WAIT, prompt)
+    expect(frames(port)).toEqual([closing(CARD)])
+  })
+
+  // The close of the one behind comes while the prompt is the open one, and is dropped.
+  it.each(OLD)('%s is left on no screen of one that went behind it', async (_, hello) => {
+    const { session, port } = await reading(hello)
+    await session.hold('a1', WAIT, prompt)
+    await session.replaceNotifications(row('Run the tests?'))
+    await session.questionClose('a1', CARD)
+    await session.questionClose('a1', WAIT)
+    await session.replaceNotifications([])
+    expect(frames(port)).toEqual([closing(CARD), drawn('Run the tests?'), closing(WAIT), { t: 'notif.replace', items: [] }])
+  })
+
+  it.each(OLD)('one that is still open comes back by itself on %s, and opens', async (_, hello) => {
+    const { session, port } = await reading(hello)
+    await session.hold('a1', WAIT, prompt)
+    await session.replaceNotifications(row('Run the tests?'))
+    await session.questionClose('a1', WAIT)
+    await session.hold('a1', CARD, notice('Merge it?'))
+    await session.replaceNotifications(row('Merge it?'))
+    expect(frames(port)).toEqual([closing(CARD), drawn('Run the tests?'), closing(WAIT), drawn('Merge it?')])
+    await opens(port, CARD)
+  })
+
+  // Covered, the prompt closes and the card is back; uncovered, the prompt is held again under a new id.
+  it.each(OLD)("closes it again on %s as a window's tab that covered the prompt goes", async (_, hello) => {
+    const { session, port } = await reading(hello)
+    await session.hold('a1', WAIT, prompt)
+    await session.replaceNotifications(row('Run the tests?'))
+    await session.questionClose('a1', WAIT)
+    await session.hold('a1', CARD, notice('Merge it?'))
+    await session.replaceNotifications(row('Merge it?'))
+    clear(port)
+    await session.hold('a1', `${SHOWN_ONLY_PREFIX}w2`, prompt)
+    await session.replaceNotifications(row('Run the tests?'))
+    expect(frames(port)).toEqual([closing(CARD), drawn('Run the tests?')])
+  })
+
+  describe('closes nothing', () => {
+    it.each([...OLD, ['a dial that says needs', NEEDS] as [string, Record<string, unknown>]])('of the same id, on %s', async (_, hello) => {
+      const { session, port } = await reading(hello)
+      await session.hold('a1', CARD, notice('Merge it?'))
+      await session.hold('a1', CARD, notice('Merge it? · 1 of 2'))
+      expect(frames(port)).toEqual([])
+    })
+
+    it.each<[string, (session: CableSession) => Promise<void>]>([
+      ['rang in it', (session) => session.question('a1', CARD, notice('Merge it?'))],
+      ['is held', (session) => session.hold('a1', CARD, notice('Merge it?'))],
+    ])('on a dial that says needs, whose list takes over, of one that %s', async (_, comes) => {
+      const { session, port } = await greeted(NEEDS)
+      await comes(session)
+      await session.replaceNotifications([])
+      clear(port)
+      await session.hold('a1', WAIT, prompt)
+      await session.replaceNotifications([])
+      expect(frames(port)).toEqual([{ t: 'notif.replace', items: [] }])
+    })
+
+    it.each(OLD)('of one %s was never shown', async (_, hello) => {
+      const { session, port } = await greeted(hello)
+      await session.hold('a1', CARD, notice('Merge it?'))
+      await session.hold('a1', WAIT, prompt)
+      expect(frames(port)).toEqual([])
+    })
+
+    it('of one whose id a Pro cannot keep', async () => {
+      const { session, port } = await greeted(POD)
+      await session.hold('a1', `${SHOWN_ONLY_PREFIX}${'x'.repeat(64)}`, notice('Merge it?'))
+      await session.replaceNotifications(row('Merge it?'))
+      clear(port)
+      await session.hold('a1', WAIT, prompt)
+      expect(frames(port)).toEqual([])
+    })
+
+    it.each(OLD)('as %s comes back with neither in its RAM: the prompt is a row again', async (_, hello) => {
+      const { session, port } = await reading(hello)
+      await session.hold('a1', WAIT, prompt)
+      await session.replaceNotifications(row('Run the tests?'))
+      clear(port)
+      port.say({ ...hello, fw: '1.0.1' })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await settle()
+      await session.hold('a1', WAIT, prompt)
+      await session.replaceNotifications(row('Run the tests?'))
+      expect(questions(port)).toEqual([])
+      expect(frames(port).at(-1)).toEqual(drawn('Run the tests?'))
+    })
+
+    it.each(OLD)('of one %s was shown before it came back, not since', async (_, hello) => {
+      const attach: { reads?: Promise<void> } = {}
+      const { session, port } = await greeted(hello, { onDialAttached: () => attach.reads })
+      await session.question('a1', CARD, notice('Merge it?'))
+      clear(port)
+      let land!: () => void
+      attach.reads = new Promise<void>((resolve) => { land = resolve })
+      port.say({ ...hello, fw: '1.0.1' })
+      await settle()
+      await session.hold('a1', WAIT, prompt)
+      land()
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await settle()
+      expect(ofType(port, 'question.close')).toEqual([])
+    })
+  })
+
+  // What is held with Clarify off: each frame is the one that was sent before a held question closed another.
+  describe('with no Clarify', () => {
+    it.each(OLD)('%s is told of a card, its new place and the next one up as before', async (_, hello) => {
+      const { session, port } = await greeted(hello)
+      await session.hold('a1', CARD, notice('Merge it?'))
+      await session.replaceNotifications(row('Merge it?'))
+      await session.hold('a1', CARD, notice('Merge it? · 1 of 2'))
+      await session.replaceNotifications(row('Merge it? · 1 of 2'))
+      await session.questionClose('a1', CARD)
+      await session.hold('a1', `${SHOWN_ONLY_PREFIX}c`, notice('Release it?'))
+      await session.replaceNotifications(row('Release it?'))
+      expect(frames(port)).toEqual([drawn('Merge it?'), drawn('Merge it? · 1 of 2'), closing(CARD), drawn('Release it?')])
+    })
+
+    it.each(OLD)('%s is told of a prompt that rings over a card, and of the card after it, as before', async (_, hello) => {
+      const { session, port } = await reading(hello)
+      await session.question('a1', WAIT, prompt)
+      await session.questionClose('a1', WAIT)
+      await session.hold('a1', CARD, notice('Merge it?'))
+      await session.replaceNotifications(row('Merge it?'))
+      expect(frames(port)).toMatchObject([{ t: 'question', id: WAIT }, closing(WAIT), { t: 'notif.replace' }])
+    })
+
+    // A Harness agent's next turn lets its card out over a question of its last one, which nobody closes.
+    it.each(OLD)('%s hears no close of a question its agent left open, as before', async (_, hello) => {
+      const { session, port } = await greeted(hello)
+      await session.question('a1', 'req-1', pane)
+      clear(port)
+      await session.hold('a1', CARD, notice('Merge it?'))
+      await session.replaceNotifications(row('Merge it?'))
+      expect(frames(port)).toEqual([drawn('Merge it?')])
+    })
+  })
+})
+
 describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The cable")', () => {
   // As each firmware greets. The round dial's next one says needs too.
   const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
