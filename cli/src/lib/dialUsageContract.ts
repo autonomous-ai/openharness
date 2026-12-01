@@ -45,7 +45,7 @@ export const DIAL_WAITING_UNHEARD = ['claude_pane', 'codex_pane', 'other'] as co
 export const DIAL_WAITING_AGENTS = [...DIAL_WAITING_HEARD, ...DIAL_WAITING_UNHEARD] as const
 /** From a waiting card's showing to its agent's close. */
 export const DIAL_WAITING_TIMES = ['under_30s', '30s_to_2m', '2m_to_10m', '10m_to_1h', 'over_1h'] as const
-/** Counted by older CLIs alone: the backend's report route takes them; no CLI writes or sends them, no review reads them. */
+/** Counted by older CLIs alone: the backend's report route takes them; this CLI sends none, no review reads one. */
 export const DIAL_RETIRED_METRICS = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m'] as const
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
