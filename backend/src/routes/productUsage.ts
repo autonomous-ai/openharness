@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { ingestProductUsage, ingestSetupUsage, productUsageChoice, setProductUsageChoice } from '../lib/productUsage.js'
 import { PRODUCT_FEEDBACK, PRODUCT_USAGE_MAX_COUNT, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_SETUP_METRICS } from '../types/productUsage.js'
-import { DIAL_USAGE_METRICS } from '../types/dialUsage.js'
+import { DIAL_RETIRED_METRICS, DIAL_USAGE_METRICS } from '../types/dialUsage.js'
 import { HUB_METRICS, HUB_REPORT_MAX_COUNTERS, HUB_REPORT_MAX_VALUE } from '../lib/hubMetricsContract.js'
 import { releaseBucket } from '../types/productHealthContract.js'
 import { sendError, sendSuccess } from '../utils/response.js'
@@ -15,8 +15,8 @@ const contextSchema = z.strictObject({
 })
 const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 // The dial's names live in a vocabulary of their own (types/dialUsage.ts), so the product one, whose bytes the CLI's
-// core shares, does not grow with them; a signed-in report may carry either.
-const REPORT_NAMES = [...PRODUCT_USAGE_METRICS, ...DIAL_USAGE_METRICS] as const
+// core shares, does not grow with them; a signed-in report may carry either. A retired name is still an older CLI's.
+const REPORT_NAMES = [...PRODUCT_USAGE_METRICS, ...DIAL_USAGE_METRICS, ...DIAL_RETIRED_METRICS] as const
 
 export const productUsageReportSchema = z.strictObject({
   context: contextSchema.optional(),

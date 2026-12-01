@@ -16,7 +16,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PTY_PAYLOAD_FILES } from './ptyPayload.js'
 import { defaultPtyInstallFs, installPreparedPty, sweepAsideFiles, type PtyInstallFs } from './ptyInstall.js'
 
-const BIN_FILES = ['harness.exe', 'harness-launch.exe']
+const BIN_FILES = ['harness.exe', 'harness-launch.exe', 'hn.exe']
+/** The payload's name for a bin file: the payload holds no hn.exe, which is its harness.exe under a second name. */
+const sourceOf = (name: string) => (name === 'hn.exe' ? 'harness.exe' : name)
 
 /** Polls each path every millisecond until told to stop. Shared counters: [stop, polls, missing]. */
 const POLLER = `
@@ -74,11 +76,11 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     payload(join(ptyRoot, '0.10.0'), 'old')
     writeFileSync(join(ptyRoot, 'current-pty'), '0.10.0\r\n')
     mkdirSync(bin)
-    for (const name of BIN_FILES) copyFileSync(join(ptyRoot, '0.10.0', name), join(bin, name))
+    for (const name of BIN_FILES) copyFileSync(join(ptyRoot, '0.10.0', sourceOf(name)), join(bin, name))
     const staging = join(ptyRoot, `.staging-${process.pid}-${Date.now()}`)
     payload(staging, 'new')
 
-    // 1. Copies of both bin files run, so neither can be overwritten or deleted.
+    // 1. Copies of the bin files run, so none can be overwritten or deleted.
     const running = await Promise.all(BIN_FILES.map((name) => started(join(bin, name))))
 
     // 2. The real calls, recorded: every call in order, whether a rename over a bin file was refused, and whether
@@ -140,10 +142,10 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
     for (const name of BIN_FILES) expect(existsSync(join(bin, name))).toBe(true)
 
     // 4. The new bytes are in place, and the running copies were kept aside rather than lost.
-    for (const name of BIN_FILES) expect(readFileSync(join(bin, name)).equals(readFileSync(join(ptyRoot, '0.11.0', name)))).toBe(true)
+    for (const name of BIN_FILES) expect(readFileSync(join(bin, name)).equals(readFileSync(join(ptyRoot, '0.11.0', sourceOf(name))))).toBe(true)
     const aside = () => readdirSync(bin).filter((n) => n.includes('.old-'))
     for (const name of BIN_FILES) {
-      const old = readFileSync(join(ptyRoot, '0.10.0', name))
+      const old = readFileSync(join(ptyRoot, '0.10.0', sourceOf(name)))
       expect(aside().some((n) => n.startsWith(`${name}.old-`) && readFileSync(join(bin, n)).equals(old))).toBe(true)
     }
 

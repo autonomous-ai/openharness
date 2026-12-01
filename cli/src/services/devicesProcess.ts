@@ -107,12 +107,16 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
         environment: text(answer.environment),
         hasWindow: answer.hasWindow === true,
       }
+      firstView?.()
+      firstView = undefined
     }).catch(() => { /* the core went away; its next connection is asked again */ }).finally(() => { viewing = null })
     viewing = asking
     return asking
   }
   /** What the devices end for a core that goes (services/devices.ts `onCoreGone`). */
   let coreGone: (() => void) | undefined
+  /** What the devices run as their first view lands (services/devices.ts `onFirstView`), and never again. */
+  let firstView: (() => void) | undefined
   const ask = async (query: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
     if (!core) throw new Error('the devices are not connected to the core')
     return core.query(query, payload)
@@ -223,6 +227,7 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     refresh,
     agentsRead: () => viewed,
     onCoreGone: (run) => { coreGone = run },
+    onFirstView: (run) => { firstView = run },
     // Their own listener: the devices started inside the core's process are given none but on Windows (services/inline.ts).
     listen: listenForDevices(options.dataDir, options.platform ?? process.platform, options.openListener ?? openDevicesListener),
   }

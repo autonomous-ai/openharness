@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
+import { notAFile } from '../testing/notAFile.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { TRANSCRIPT_BACK } from './transcriptControls.js'
 
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
 vi.mock('./bootId.js', async original => ({ ...await original<object>(), currentBootId: () => 'fixture-boot', bootChanged: () => false }))
@@ -55,6 +58,45 @@ it.each(['', '{', 'wrong-id'])('holds a saved unreadable identity (%s), preserve
   expect((await registry.revalidateBinding('fixture-0'))).toMatchObject({ sessionId: '', transcriptPath: null })
   expect(registry.bySession(ids[0]!)).toBeUndefined()
   expect(registry.bySession(ids[1]!)).toBeDefined()
+})
+
+it.skipIf(process.platform === 'win32')('a row whose transcript is not a regular file says the same words at load, at each pass and at a hook, until it is one', async () => {
+  const before = readFileSync(file, 'utf8')
+  notAFile(transcript(0)); registry.load()
+  expect(registry.byAgent('fixture-0')).toMatchObject({ sessionId: ids[0], transcriptPath: transcript(0), identityHold: TRANSCRIPT_REPLACED })
+  expect(registry.byAgent('fixture-1')).not.toHaveProperty('identityHold')
+  await expect(registry.revalidateBinding('fixture-0')).rejects.toMatchObject({ message: TRANSCRIPT_REPLACED })
+  await expect(registry.register({ engine: 'codex', sessionId: ids[0]!, transcriptPath: transcript(0), tmuxPane: '%1', cwd: root }))
+    .rejects.toMatchObject({ message: TRANSCRIPT_REPLACED })
+  expect(registry.byAgent('fixture-0')?.identityHold).toBe(TRANSCRIPT_REPLACED)
+  expect(readFileSync(file, 'utf8')).toBe(before)
+  rmSync(transcript(0)); writeFileSync(transcript(0), header(ids[0]!))
+  expect(await registry.revalidateBinding('fixture-0')).not.toHaveProperty('identityHold')
+})
+
+it.skipIf(process.platform === 'win32')('a row held so keeps its conversation while nothing is at its path, in the same words, and goes on once its transcript is back', async () => {
+  const before = readFileSync(file, 'utf8')
+  notAFile(transcript(0)); registry.load()
+  rmSync(transcript(0))
+  for (let pass = 0; pass < 2; pass++) {
+    await expect(registry.revalidateBinding('fixture-0')).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE', message: TRANSCRIPT_REPLACED })
+    expect(registry.byAgent('fixture-0')).toMatchObject({ sessionId: ids[0], transcriptPath: transcript(0), identityHold: TRANSCRIPT_REPLACED })
+  }
+  expect(readFileSync(file, 'utf8')).toBe(before)
+  writeFileSync(transcript(0), header(ids[0]!))
+  const back = await registry.revalidateBinding('fixture-0')
+  expect(back).toMatchObject({ sessionId: ids[0], transcriptPath: transcript(0), interpretationHold: TRANSCRIPT_BACK })
+  expect(back).not.toHaveProperty('identityHold')
+  registry.setIdentityHold('fixture-0', 'the binding file could not be read')
+  expect(await registry.revalidateBinding('fixture-0')).toMatchObject({ interpretationHold: 'Waiting for transcript interpretation to recover.' })
+})
+
+it.each(['held for another cause, nothing at its path', 'held so, another conversation\'s sub-agent at its path'] as const)('a row is released as before: %s', async kind => {
+  registry.setIdentityHold('fixture-0', kind.startsWith('held so') ? TRANSCRIPT_REPLACED : 'the binding file could not be read')
+  if (!kind.startsWith('held so')) rmSync(transcript(0))
+  else writeFileSync(transcript(0), JSON.stringify({ type: 'session_meta', payload: { id: ids[0], cwd: root,
+    source: { subagent: { thread_spawn: { parent_thread_id: ids[1] } } } } }) + '\n')
+  expect(await registry.revalidateBinding('fixture-0')).toMatchObject({ sessionId: '', transcriptPath: null })
 })
 
 it('restores every affected staged row when the shared root changes after file verification', async () => {

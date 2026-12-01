@@ -6,16 +6,20 @@
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDialCodexPluginSetup } from '../../cable/dialCodexPluginSetup.js'
 import { createDialPluginSetup } from '../../cable/dialPluginSetup.js'
+import { harnessPath } from '../../config/harnessHome.js'
+import { runDeviceCommand } from '../../deviceClaude/command.js'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../../devices/claudePlugin.js'
 import { installedRoot, type CodexRun } from '../../devices/codexPlugin.js'
 import * as trust from '../../devices/codexPluginTrust.js'
 import { DIAL_SKILL } from '../../devices/dialSkill.js'
 import * as records from '../../devices/dialSkillFiles.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
+import { recordRunning } from '../../testing/engineRunRecord.js'
+import { engineRuns, type EngineHold } from '../engineRuns.js'
 import { DIAL_PLUGIN_STEP_MS, removeDialPlugin, type DialPluginDeps, type DialPluginRemoval } from './dialPlugin.js'
 
 // Copies of the modules, so a test can fail the trust records' removal, and one read of the records.
@@ -76,6 +80,11 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   /** Each call, as `<engine> <home>: <arguments>`. */
   const calls: string[] = []
   const timeouts: number[] = []
+  /** How long each call waits for its engine's turn. */
+  const waits: Array<number | undefined> = []
+  /** What each engine's turn was found to be, free where it says nothing, and each ask of it. */
+  const turns: Partial<Record<DialEngine, EngineHold>> = {}
+  const holds: Array<[DialEngine, number]> = []
   /** Each home an engine was looked for in, as `<engine> <home>`. */
   const looked: string[] = []
   /** How many calls there were each time the step said that it starts. */
@@ -86,10 +95,11 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   const state = { now: 0, /** Sees each call before it is answered. */ on: (_call: string): void => {} }
   const tildify = (path: string): string => path.startsWith(root) ? `~${path.slice(root.length).split(sep).join('/')}` : path
 
-  const asked = (engine: DialEngine, home: string, args: string[], timeoutMs: number): Answer | null => {
+  const asked = (engine: DialEngine, home: string, args: string[], timeoutMs: number, waitMs?: number): Answer | null => {
     const call = `${engine} ${tildify(home)}: ${args.join(' ')}`
     calls.push(call)
     timeouts.push(timeoutMs)
+    waits.push(waitMs)
     state.on(call)
     const answer = answers.get(call)
     if (answer instanceof Error) throw answer
@@ -111,8 +121,8 @@ function rig(over: Partial<DialPluginDeps> = {}) {
     mkdirSync(join(home, 'plugins'), { recursive: true })
     writeFileSync(installedFile(home), JSON.stringify(ids))
   }
-  const claudeIn = (home: string): ClaudeRun => async (args, timeoutMs) => {
-    const answer = asked('claude', home, args, timeoutMs)
+  const claudeIn = (home: string): ClaudeRun => async (args, timeoutMs, waitMs) => {
+    const answer = asked('claude', home, args, timeoutMs, waitMs)
     if (answer) return failed(answer)
     const call = args.join(' ')
     if (call === '--version') return reply('2.1.332 (Claude Code)\n')
@@ -136,8 +146,8 @@ function rig(over: Partial<DialPluginDeps> = {}) {
 
   const configFile = (home: string): string => join(home, 'config.toml')
   const config = (home: string): string => textOf(configFile(home)) ?? ''
-  const codexIn = (home: string): CodexRun => async (args, timeoutMs) => {
-    const answer = asked('codex', home, args, timeoutMs)
+  const codexIn = (home: string): CodexRun => async (args, timeoutMs, waitMs) => {
+    const answer = asked('codex', home, args, timeoutMs, waitMs)
     if (answer) return failed(answer)
     const call = args.join(' ')
     const write = (text: string): void => writeFileSync(configFile(home), text)
@@ -161,6 +171,16 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   const deps: DialPluginDeps = {
     platform: 'darwin', dataDir, folder, claudeHome, codexHome, tildify,
     claudeIn: async (home) => find('claude', home, claudeIn), codexIn: async (home) => find('codex', home, codexIn),
+    hold: async (engine, waitMs) => {
+      holds.push([engine, waitMs])
+      return turns[engine] ?? null
+    },
+    // The record as [turns] has it.
+    running: async (engine) => {
+      const turn = turns[engine]
+      if (turn && 'unrecorded' in turn) throw new Error(turn.unrecorded)
+      return turn ? [turn.busy] : []
+    },
     starting: () => { started.push(calls.length) }, now: () => state.now, ...over,
   }
 
@@ -217,7 +237,7 @@ function rig(over: Partial<DialPluginDeps> = {}) {
   }
   /** The calls that change something. */
   const changes = (): string[] => calls.filter((call) => !/: (--version|plugin (marketplace )?list --json)$/.test(call))
-  return { at, dataDir, folder, claudeHome, codexHome, calls, changes, timeouts, looked, started, answers, missing, state, deps, settings, change, config, configFile, harnessToml, claude, orca, codex, skill, setup, run }
+  return { at, dataDir, folder, claudeHome, codexHome, calls, changes, timeouts, waits, turns, holds, looked, started, answers, missing, state, deps, settings, change, config, configFile, harnessToml, claude, orca, codex, skill, setup, run }
 }
 type Rig = ReturnType<typeof rig>
 
@@ -824,6 +844,27 @@ describe('its start', () => {
     expect(r.started).toEqual([0])
   })
 
+  // The wait for an engine's turn shows nothing by itself.
+  it.each<[string, DialEngine[], string[]]>([
+    ['of Claude Code', ['claude'], ['starting', 'hold claude', 'hold codex']],
+    ['of Codex', ['codex'], ['hold claude', 'starting', 'hold codex']],
+    ['of both', ['claude', 'codex'], ['starting', 'hold claude', 'hold codex']],
+    ['of neither', [], ['hold claude', 'hold codex']],
+  ])('is said once before an engine\'s turn is waited for, where the record shows a command of that engine: %s', async (_, engines, said) => {
+    const r = rig()
+    const seen: string[] = []
+    Object.assign(r.deps, {
+      starting: () => { seen.push('starting') },
+      hold: async (engine: DialEngine) => {
+        seen.push(`hold ${engine}`)
+        return null
+      },
+      running: async (engine: DialEngine) => engines.includes(engine) ? [{ engine, words: 'plugin list', pid: 4242, began: 0, left: false }] : [],
+    })
+    await r.run()
+    expect(seen).toEqual(said)
+  })
+
   it.each<[string, (r: Rig) => void]>([
     ['nothing is there but the skill', (r) => { r.skill(r.claudeHome) }],
     ['no engine is found', (r) => {
@@ -893,11 +934,12 @@ describe('bounds', () => {
   })
 })
 
-// Codex's commands can refresh the login's token as they run, so none is ended (devices/runToEnd.ts): one past its time
-// goes on by itself, and may still be writing its home's files. Two at once on one login could both refresh it, so its
-// engine is asked nothing more in any home.
+// The engines' commands can refresh the login's token as they run, so none is ended (lib/engineCommand.ts): one past its
+// time goes on by itself, and may still be writing its home's files. Two at once on one login could both refresh it, so
+// its engine is asked nothing more in any home.
 describe('a command still running past its time', () => {
-  const STILL_RUNNING: Answer = { code: null, timedOut: true, stillRunning: true }
+  // Said as it was typed, never by the record's words.
+  const STILL_RUNNING: Answer = { code: null, timedOut: true, running: { engine: 'codex', words: 'command', pid: 4242, began: 0, left: true } }
   const still = (command: string, next: string, what: string, where = ''): string => `\`${command}\` is still running${where}: let it end, then run ${next} if ${what}`
   const PLUGIN_THERE = 'the Harness Device plugin is still there'
   const MARKETPLACE_THERE = "Harness's plugin marketplace is still there"
@@ -1058,6 +1100,285 @@ describe('a command still running past its time', () => {
   })
 })
 
+// The record holds its fixed words and no home: whose home it is in is not known, so none is done.
+describe('another\'s command of an engine', () => {
+  const PLUGIN_THERE = 'the Harness Device plugin is still there'
+  const MARKETPLACE_THERE = "Harness's plugin marketplace is still there"
+  const CLAUDE_NEXT = `\`${CLAUDE_COMMAND}\` from your home folder`
+  const busy = (engine: DialEngine, words: string) => ({ busy: { engine, words, pid: 4242, began: 0, left: false } })
+  const BUSY = (engine: DialEngine, words: string): Answer => ({ code: null, busy: true, running: busy(engine, words).busy })
+  const still = (command: string, next: string, what: string): string => `\`${command}\` is still running: let it end, then run ${next} if ${what}`
+  const note = (name: string, command: string): string => `left ${name}/skills/dial/SKILL.md, as \`${command}\` is still running: delete it if you do not want it`
+  const codexIn = (path: string, words = REMOVE): string => `\`CODEX_HOME='${path}' codex ${words}\``
+  const claudeIn = (path: string, name: string, words = `plugin uninstall ${PLUGIN}`): string => `\`CLAUDE_CONFIG_DIR='${path}' claude ${words}\` from ${name}`
+  const records = (r: Rig): Array<string | null> => [DIAL_SETUP_FILE, DIAL_SKILL_FILE].map((file) => textOf(join(r.dataDir, file)))
+
+  it.each([false, true])('of Codex, found first: each home a record names is left and named, whatever its file says, and Claude Code\'s are done (keepData %s)', async (keepData) => {
+    const r = rig()
+    r.turns.codex = busy('codex', 'plugin add')
+    r.claude(r.claudeHome)
+    const texts: Record<string, string> = {
+      '.codex': table(PLUGIN) + TRUST + r.harnessToml(), named: '', own: table(PLUGIN) + OWN_GIT, skilled: '', broken: '= broken', off: table(PLUGIN, false) + r.harnessToml(),
+    }
+    const homes = Object.entries(texts).map(([name, text]) => r.codex(r.at(name), text))
+    const skills = homes.map((home) => r.skill(home))
+    r.setup({ plugin: VERSION, codexPlugin: { [r.codexHome]: VERSION, [r.at('named')]: VERSION }, homes: { claude: [], codex: skills } })
+    writeRemoved(r.dataDir, 'codex', false, skills)
+    const written = readWritten(r.dataDir)
+    const names = ['.codex', 'named', 'own', 'skilled', 'broken', 'off']
+    expect(await r.run(keepData)).toEqual({
+      running: true,
+      done: [CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT],
+      problems: names.map((name) => still('codex plugin add', name === '.codex' ? `\`${CODEX_COMMAND}\`` : codexIn(r.at(name)), `${PLUGIN_THERE} in ~/${name}`)),
+      notes: names.map((name) => note(`~/${name}`, 'codex plugin add')),
+    })
+    expect(r.calls.filter((call) => call.startsWith('codex '))).toEqual([])
+    expect(r.looked.filter((home) => home.startsWith('codex '))).toEqual([])
+    expect(homes.map((home) => r.config(home))).toEqual(Object.values(texts))
+    expect(readSetup(r.dataDir)).toMatchObject({ codexPlugin: { [r.codexHome]: VERSION, [r.at('named')]: VERSION }, homes: { codex: skills } })
+    expect(readWritten(r.dataDir)).toEqual(written)
+  })
+
+  it.each([false, true])('of Claude Code, found first: each home a record names is left and named, Orca accounts too, and Codex\'s are done (keepData %s)', async (keepData) => {
+    const r = rig()
+    r.turns.claude = busy('claude', 'plugin marketplace add')
+    const command = 'claude plugin marketplace add'
+    const orca = r.orca('orca', false)
+    const byCommand = r.orca('orca-command')
+    const work = r.at('work')
+    const [inWork, inDefault] = [r.skill(work), r.skill(r.claudeHome)]
+    r.codex(r.codexHome, table(PLUGIN) + TRUST + r.harnessToml())
+    r.setup({ plugin: VERSION, pluginHomes: [orca], codexPlugin: { [r.codexHome]: VERSION }, homes: { claude: [inWork, inDefault], codex: [] } })
+    writePluginHomes(r.dataDir, [byCommand])
+    expect(await r.run(keepData)).toEqual({
+      running: true,
+      done: [CODEX_OUT, CODEX_TRUST_OUT, CODEX_MARKETPLACE_OUT],
+      problems: [
+        still(command, claudeIn(orca, '~/orca', `plugin disable ${PLUGIN}`), 'the Harness Device plugin is still on in ~/orca'),
+        still(command, claudeIn(byCommand, '~/orca-command', `plugin disable ${PLUGIN}`), 'the Harness Device plugin is still on in ~/orca-command'),
+        still(command, CLAUDE_NEXT, `${PLUGIN_THERE} in ~/.claude`),
+        still(command, claudeIn(work, '~/work'), `${PLUGIN_THERE} in ~/work`),
+      ],
+      notes: [note('~/work', command), note('~/.claude', command)],
+    })
+    expect(r.calls.filter((call) => call.startsWith('claude '))).toEqual([])
+    expect([r.settings(orca), r.settings(byCommand)].map(({ enabledPlugins }) => enabledPlugins)).toEqual([{ [PLUGIN]: false }, { [PLUGIN]: true }])
+    expect(readSetup(r.dataDir)).toMatchObject({ plugin: VERSION, pluginHomes: [orca], homes: { claude: [inWork, inDefault] } })
+    expect(readPluginHomes(r.dataDir)).toEqual({ homes: [byCommand] })
+  })
+
+  // The devices record a home with its skill, before the plugin is added to it.
+  it('found first: the default home is named by its skill alone, through a link too, and the folder the link leads to is no home', async () => {
+    const r = rig()
+    r.turns.claude = busy('claude', 'plugin install')
+    r.turns.codex = busy('codex', 'plugin add')
+    const shared = r.skill(r.claudeHome)
+    symlinkSync(shared, join(r.codexHome, 'skills'), 'junction')
+    r.setup({ homes: { claude: [shared], codex: [shared] } })
+    expect((await r.run()).problems).toEqual([
+      still('claude plugin install', CLAUDE_NEXT, `${PLUGIN_THERE} in ~/.claude`),
+      still('codex plugin add', `\`${CODEX_COMMAND}\``, `${PLUGIN_THERE} in ~/.codex`),
+    ])
+  })
+
+  it('a home left for it keeps its skill, and its record, in a folder that a home of the other engine shares', async () => {
+    const r = rig()
+    r.turns.codex = busy('codex', 'plugin add')
+    const shared = r.skill(r.claudeHome)
+    symlinkSync(shared, join(r.codexHome, 'skills'), 'junction')
+    r.setup({ homes: { claude: [shared], codex: [shared] } })
+    expect((await r.run()).notes).toEqual([note('~/.claude', 'codex plugin add')])
+    expect(textOf(join(shared, 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
+    expect(readSetup(r.dataDir).homes).toEqual({ claude: [shared], codex: [shared] })
+  })
+
+  it('found first: the default home of a person whose dial is in another home alone is not named', async () => {
+    const r = rig()
+    r.turns.claude = busy('claude', 'plugin install')
+    r.setup({ homes: { claude: [r.skill(r.at('work'))], codex: [] } })
+    expect((await r.run()).problems).toEqual([still('claude plugin install', claudeIn(r.at('work'), '~/work'), `${PLUGIN_THERE} in ~/work`)])
+  })
+
+  it.each<[string, (r: Rig) => void, (r: Rig) => string[]]>([
+    ['the plugin on in Claude Code', (r) => { r.claude(r.claudeHome) }, () => [still('claude plugin list', CLAUDE_NEXT, `${PLUGIN_THERE} in ~/.claude`)]],
+    ['the plugin off in Claude Code', (r) => { r.claude(r.claudeHome, { on: false }) }, () => [still('claude plugin list', CLAUDE_NEXT, `${PLUGIN_THERE} in ~/.claude`)]],
+    ['the marketplace in Claude Code', (r) => { r.change(r.claudeHome, (now) => { now.extraKnownMarketplaces.openharness = { source: { source: 'directory', path: r.folder } } }) },
+      () => [still('claude plugin list', '`claude plugin marketplace remove openharness` from your home folder', `${MARKETPLACE_THERE} in ~/.claude`)]],
+    ['the plugin on in Codex', (r) => { r.codex(r.codexHome, table(PLUGIN) + TRUST + r.harnessToml()) }, () => [still('codex plugin list', `\`${CODEX_COMMAND}\``, `${PLUGIN_THERE} in ~/.codex`)]],
+    ['the marketplace and trust records in Codex', (r) => { r.codex(r.codexHome, TRUST + r.harnessToml()) }, () => [
+      `\`codex plugin list\` is still running: let it end, then remove Codex's trust records of the Harness Device plugin from ~/.codex/config.toml: its hooks.state tables that name ${PLUGIN}`,
+      still('codex plugin list', '`codex plugin marketplace remove openharness`', `${MARKETPLACE_THERE} in ~/.codex`),
+    ]],
+  ])('found first, no record: %s is left and named, its engine not looked for', async (_, there, problems) => {
+    const r = rig()
+    there(r)
+    const files = (): Array<string | null> => [textOf(join(r.claudeHome, 'settings.json')), r.config(r.codexHome)]
+    const before = files()
+    r.turns.claude = busy('claude', 'plugin list')
+    r.turns.codex = busy('codex', 'plugin list')
+    expect(await r.run()).toEqual({ ...NOTHING, running: true, problems: problems(r) })
+    expect([r.calls, r.looked, r.started]).toEqual([[], [], [0]])
+    expect(files()).toEqual(before)
+  })
+
+  it('found first, by a person who never had a dial: no line', async () => {
+    const r = rig()
+    r.change(r.claudeHome, (now) => { now.enabledPlugins['other@mine'] = true })
+    r.codex(r.codexHome, table('other@mine') + OTHER_TRUST)
+    const before = records(r)
+    r.turns.claude = busy('claude', 'mcp list')
+    r.turns.codex = busy('codex', 'plugin list')
+    expect(await r.run()).toMatchObject(NOTHING)
+    expect([r.calls, r.looked, records(r)]).toEqual([[], [], before])
+  })
+
+  it.each<[string, string, string]>([
+    ['as the plugin is taken out', UNINSTALL, 'claude'],
+    ['as it is asked what is there', LIST, 'claude'],
+    ['as Codex is asked its version', '--version', 'codex'],
+    ['as the plugin is taken out of Codex', REMOVE, 'codex'],
+  ])('met later, %s: named by its fixed words, with no home, and the homes left from there on are named', async (_, command, name) => {
+    const r = rig()
+    const engine = name as DialEngine
+    r.claude(r.claudeHome)
+    const work = r.claude(r.at('work'))
+    for (const home of [r.codexHome, r.at('named')]) r.codex(home, table(PLUGIN) + TRUST + r.harnessToml())
+    const skills = r.skill(engine === 'claude' ? work : r.at('named'))
+    r.setup({ plugin: VERSION, pluginHomes: [work], codexPlugin: { [r.codexHome]: VERSION, [r.at('named')]: VERSION }, homes: { claude: [], codex: [], [engine]: [skills] } })
+    r.answers.set(`${engine} ~/.${engine}: ${command}`, BUSY(engine, 'plugin update'))
+    const removal = await r.run()
+    const line = `${engine} plugin update`
+    expect(removal).toMatchObject({
+      running: true,
+      problems: engine === 'claude'
+        ? [still(line, CLAUDE_NEXT, `${PLUGIN_THERE} in ~/.claude`), still(line, claudeIn(work, '~/work'), `${PLUGIN_THERE} in ~/work`)]
+        : [still(line, `\`${CODEX_COMMAND}\``, `${PLUGIN_THERE} in ~/.codex`), still(line, codexIn(r.at('named')), `${PLUGIN_THERE} in ~/named`)],
+      notes: [note(engine === 'claude' ? '~/work' : '~/named', line)],
+    })
+    expect(r.calls.filter((call) => call.startsWith(`${engine} `)).at(-1)).toBe(`${engine} ~/.${engine}: ${command}`)
+    expect(removal.done).toContain(engine === 'claude' ? CODEX_OUT : CLAUDE_OUT)
+    expect(textOf(join(skills, 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
+  })
+
+  // claudeStatus answers no version for one that was not asked, as it does for the desktop app's.
+  it('met on Windows, as it is asked whether it is the desktop app: named, and Claude Code not said to be missing', async () => {
+    const r = rig({ platform: 'win32' })
+    r.claude(r.claudeHome)
+    r.setup({ plugin: VERSION })
+    r.answers.set(`claude ~/.claude: ${LIST}`, { code: 0, stdout: '[]' })
+    r.state.on = (call) => { if (call.endsWith(LIST)) r.answers.set('claude ~/.claude: --version', BUSY('claude', 'mcp list')) }
+    expect(await r.run()).toEqual({ ...NOTHING, running: true, problems: [still('claude mcp list', `\`claude plugin disable ${PLUGIN}\` from your home folder`, `${PLUGIN_THERE} in ~/.claude`)] })
+  })
+
+  it('in time as the uninstall starts, ended within the wait: the plugin goes, and nothing is said of it', async () => {
+    const r = rig()
+    r.codex(r.codexHome, table(PLUGIN) + TRUST + r.harnessToml())
+    r.setup({ codexPlugin: { [r.codexHome]: VERSION } })
+    const undo = recordRunning(r.dataDir, { engine: 'codex', words: 'plugin add', inTime: true })
+    cleanup.push(undo)
+    let slept = 0
+    const runs = engineRuns(r.dataDir, undefined, { sleep: async () => { if (++slept === 3) undo() } })
+    r.deps.hold = (engine, waitMs) => runs.hold(engine, waitMs)
+    expect(await r.run()).toEqual({ ...NOTHING, done: [CODEX_OUT, CODEX_TRUST_OUT, CODEX_MARKETPLACE_OUT] })
+    expect(slept).toBe(3)
+  })
+
+  it('is waited for 15 s at most, and no longer than the step has left: before each engine\'s first home, and by each call', async () => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    r.codex(r.codexHome, table(PLUGIN) + r.harnessToml())
+    r.setup({ plugin: VERSION })
+    r.state.on = (call) => {
+      if (call.endsWith(UNINSTALL)) r.state.now = DIAL_PLUGIN_STEP_MS - 4_000
+      if (call === 'codex ~/.codex: --version') r.state.now = DIAL_PLUGIN_STEP_MS
+    }
+    await r.run()
+    expect(r.holds).toEqual([['claude', 15_000], ['codex', 4_000]])
+    expect(r.waits).toEqual([15_000, 15_000, 4_000, 4_000, 4_000, 4_000])
+    const late = rig()
+    let asked = 0
+    late.deps.now = () => asked++ === 0 ? 0 : DIAL_PLUGIN_STEP_MS + 1
+    await late.run()
+    expect(late.holds).toEqual([['claude', 0], ['codex', 0]])
+  })
+
+  it('is asked of before its engine\'s first file is read', async () => {
+    const r = rig()
+    r.deps.hold = async (engine) => {
+      // What the command under way wrote before it ended.
+      if (engine === 'claude') r.claude(r.claudeHome)
+      else r.codex(r.codexHome, table(PLUGIN) + r.harnessToml())
+      return null
+    }
+    expect((await r.run()).done).toEqual([CLAUDE_OUT, CLAUDE_MARKETPLACE_OUT, CODEX_OUT, CODEX_MARKETPLACE_OUT])
+  })
+})
+
+describe('a command that cannot be recorded', () => {
+  const UNRECORDED: Answer = { code: null, unrecorded: 'ENOSPC' }
+
+  it.each([false, true])('found first: each home with something to take out says so and is untouched, and nothing is said to run (keepData %s)', async (keepData) => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    const orca = r.orca('orca')
+    const [gone, empty, named] = [r.codex(r.at('gone'), TRUST + r.harnessToml()), r.codex(r.at('empty'), ''), r.codex(r.at('named'), table(PLUGIN) + TRUST)]
+    r.codex(r.codexHome, table(PLUGIN) + TRUST + r.harnessToml())
+    const skills = [gone, empty].map((home) => r.skill(home))
+    r.setup({ plugin: VERSION, pluginHomes: [orca], codexPlugin: { [r.codexHome]: VERSION, [named]: VERSION }, homes: { claude: [], codex: skills } })
+    const texts = [r.codexHome, gone, empty, named].map((home) => r.config(home))
+    for (const engine of ['claude', 'codex'] as const) r.turns[engine] = { unrecorded: 'ENOSPC' }
+    expect(await r.run(keepData)).toEqual({
+      done: ['removed the dial skill from ~/gone/skills', 'removed the dial skill from ~/empty/skills'],
+      notes: [],
+      problems: [
+        `Harness could not turn the Harness Device plugin off in ~/orca (record ENOSPC): run \`CLAUDE_CONFIG_DIR='${orca}' claude plugin disable ${PLUGIN}\` from ~/orca`,
+        claudeLeft('record ENOSPC'),
+        codexLeft('record ENOSPC'),
+        `Harness could not take the Harness Device plugin out of Codex in ~/named (record ENOSPC): run \`CODEX_HOME='${named}' ${CODEX_COMMAND}\``,
+        `Codex's trust records of the Harness Device plugin are still in ~/gone/config.toml (record ENOSPC): remove its hooks.state tables that name ${PLUGIN}`,
+        `Harness could not take its plugin marketplace out of Codex in ~/gone (record ENOSPC): run \`CODEX_HOME='${gone}' codex ${MARKETPLACE_REMOVE}\``,
+      ],
+    })
+    expect([r.calls, r.started]).toEqual([[], []])
+    expect([r.codexHome, gone, empty, named].map((home) => r.config(home))).toEqual(texts)
+    expect(readSetup(r.dataDir)).toMatchObject({ plugin: VERSION, pluginHomes: [orca], codexPlugin: { [r.codexHome]: VERSION, [named]: VERSION } })
+  })
+
+  it.each([false, true])('met by a call: that home and its engine\'s next ones say so, the other engine\'s are done (keepData %s)', async (keepData) => {
+    const r = rig()
+    r.claude(r.claudeHome)
+    const work = r.claude(r.at('work'))
+    r.codex(r.codexHome, table(PLUGIN) + r.harnessToml())
+    r.setup({ plugin: VERSION, pluginHomes: [work] })
+    r.answers.set(`claude ~/.claude: ${UNINSTALL}`, UNRECORDED)
+    expect(await r.run(keepData)).toEqual({
+      ...NOTHING, done: [CODEX_OUT, CODEX_MARKETPLACE_OUT],
+      problems: [
+        claudeLeft('record ENOSPC'),
+        `Harness could not take the Harness Device plugin out of Claude Code in ~/work (record ENOSPC): run \`CLAUDE_CONFIG_DIR='${work}' ${CLAUDE_COMMAND}\` from ~/work`,
+      ],
+    })
+    expect(r.calls.filter((call) => call.startsWith('claude '))).toEqual([`claude ~/.claude: ${LIST}`, `claude ~/.claude: ${UNINSTALL}`])
+  })
+
+  it('met on Windows, as it is asked whether it is the desktop app: said, and Claude Code not said to be missing', async () => {
+    const r = rig({ platform: 'win32' })
+    r.claude(r.claudeHome)
+    r.setup({ plugin: VERSION })
+    r.answers.set(`claude ~/.claude: ${LIST}`, { code: 0, stdout: '[]' })
+    r.state.on = (call) => { if (call.endsWith(LIST)) r.answers.set('claude ~/.claude: --version', UNRECORDED) }
+    expect(await r.run()).toEqual({
+      ...NOTHING, problems: [`Harness could not take the Harness Device plugin out of Claude Code (record ENOSPC): run \`claude plugin disable ${PLUGIN}\` from your home folder`],
+    })
+  })
+
+  it('with nothing to take out: nothing to say', async () => {
+    const r = rig()
+    for (const engine of ['claude', 'codex'] as const) r.turns[engine] = { unrecorded: 'EACCES' }
+    expect(await r.run()).toEqual(NOTHING)
+  })
+})
+
 describe('the records', () => {
   /** Everything set up and on: the default homes, an Orca account, a moved Claude Code home and another Codex home, with
    *  the skill in each record. */
@@ -1161,18 +1482,66 @@ describe('the records', () => {
       pluginHomes: () => readSetup(r.dataDir).pluginHomes, recordPluginHomes: (pluginHomes) => record({ pluginHomes }),
       wanted: () => readRemoved(r.dataDir).claude !== true, recorded: () => readSetup(r.dataDir).plugin, record: (version) => record({ plugin: version }),
     }).pass()
-    await createDialCodexPluginSetup({
-      platform: process.platform, version: LATER, plugin, count, now: () => 0, trust: trust.writePluginTrust,
-      codex: async (home) => r.deps.codexIn(home), homes: () => [r.codexHome],
-      wanted: () => readRemoved(r.dataDir).codex !== true, recorded: () => readSetup(r.dataDir).codexPlugin ?? {},
-      record: (home, version) => {
-        const codexPlugin = { ...readSetup(r.dataDir).codexPlugin }
-        if (version === null) delete codexPlugin[home]
-        else codexPlugin[home] = version
-        return record({ codexPlugin })
-      },
-    }).pass()
+    await codexSetup(r, LATER, r.codexHome).pass()
   }
+
+  /** The devices' setup of Codex's plugin in [served], by a CLI at [version] that starts at [now]. */
+  function codexSetup(r: Rig, version: string, served: string, now = 0) {
+    return createDialCodexPluginSetup({
+      platform: process.platform, version, plugin: { folder: r.folder, files: () => FILES }, count: () => {}, now: () => now, trust: trust.writePluginTrust,
+      codex: async (home) => r.deps.codexIn(home), homes: () => [served],
+      held: async () => false,
+      wanted: () => readRemoved(r.dataDir).codex !== true, recorded: () => readSetup(r.dataDir).codexPlugin ?? {},
+      record: (home, next) => {
+        const codexPlugin = { ...readSetup(r.dataDir).codexPlugin }
+        if (next === null) delete codexPlugin[home]
+        else codexPlugin[home] = next
+        return writeSetup(r.dataDir, { ...readSetup(r.dataDir), codexPlugin }) === undefined
+      },
+    })
+  }
+
+  // What the devices owe goes with their process: from there the record alone says where the plugin is.
+  it.each(['a later disable', 'the uninstall'])('a plugin add left in a home that is not the default, a disable while it runs, the devices gone: %s takes it out once it ended', async (by) => {
+    const r = rig()
+    const work = r.codex(r.at('work'), '')
+    const marketplace = harnessPath('claude-marketplace', r.at('account'))
+    mkdirSync(dirname(marketplace), { recursive: true })
+    symlinkSync(r.folder, marketplace, 'junction')
+    const disable = async () => {
+      const said: string[] = []
+      const no = () => { throw new Error('codex disable asks for none of it') }
+      const code = await runDeviceCommand(['codex', 'disable'], {
+        dataDir: r.dataDir, home: r.at('account'), defaultClaudeHome: r.claudeHome, codexHome: r.codexHome, platform: 'darwin', port: 0, env: {}, cwd: '/',
+        codexIn: (home) => async (...call) => (await r.deps.codexIn(home))!(...call),
+        stdin: (async function* () {})(), codex: no, claude: no, claudeIn: no, claudeFiles: no, orcaHomes: no, vscode: no, orca: no, write: no,
+        out: (line) => { said.push(line) }, err: (line) => { said.push(line) },
+      })
+      return { code, said }
+    }
+    r.setup({})
+    const add = `plugin add ${PLUGIN} --json`
+    r.answers.set(`codex ~/work: ${add}`, { code: null, timedOut: true, running: { engine: 'codex', words: 'plugin add', pid: 4242, began: 0, left: true } })
+    await codexSetup(r, VERSION, work).pass()
+    const ended = recordRunning(r.dataDir, { engine: 'codex', words: 'plugin add', minutes: 0 })
+    try {
+      expect(await disable()).toEqual({ code: 1, said: ['Codex has been working (plugin add) for 1 minute. Try again in a minute.'] })
+      r.answers.clear()
+      await (await r.deps.codexIn(work))!(add.split(' '), 0)
+    } finally {
+      ended()
+    }
+    // Another devices process, its hour up.
+    await codexSetup(r, VERSION, work, 4_000_000).pass()
+    expect(r.config(work)).toContain(table(PLUGIN))
+
+    if (by === 'a later disable') expect(await disable()).toEqual({ code: 0, said: [] })
+    else {
+      expect(await r.run(true)).toEqual({ ...NOTHING, done: [`${CODEX_OUT} in ~/work`, `${CODEX_MARKETPLACE_OUT} in ~/work`] })
+      expect(readSetup(r.dataDir).codexPlugin).toBeUndefined()
+    }
+    expect(r.config(work)).not.toContain(PLUGIN)
+  })
 
   it.each([false, true])('a later install over records that stayed sets the plugin up again in both engines (keepData %s)', async (keepData) => {
     const r = rig()
@@ -1212,6 +1581,27 @@ describe('the records', () => {
     await laterInstall(r)
     expect(r.settings(r.claudeHome)).toEqual(before[0])
     expect(r.config(r.codexHome)).toBe(own)
+  })
+
+  // A later install sets such a home up as a first one, and would turn it on there.
+  it('keepData: a plugin off in a home whose plugin add was left stays as the person left it, in this step and a later install', async () => {
+    const r = rig()
+    const own = table(PLUGIN, false) + TRUST + r.harnessToml()
+    r.codex(r.codexHome, own)
+    r.setup({ codexPlugin: { [r.codexHome]: '0.0.0' } })
+    expect(await r.run(true)).toEqual(NOTHING)
+    expect([r.calls, r.looked]).toEqual([[], []])
+    await laterInstall(r)
+    expect(r.config(r.codexHome)).toBe(own)
+  })
+
+  it.each([false, true])('a home whose plugin add was left: the plugin goes, with no marketplace left too, and its record (keepData %s)', async (keepData) => {
+    const r = rig()
+    const work = r.codex(r.at('work'), table(PLUGIN) + r.harnessToml())
+    const bare = r.codex(r.at('bare'), table(PLUGIN))
+    r.setup({ codexPlugin: { [work]: '0.0.0', [bare]: '0.0.0' } })
+    expect((await r.run(keepData)).done).toEqual([`${CODEX_OUT} in ~/work`, `${CODEX_MARKETPLACE_OUT} in ~/work`, `${CODEX_OUT} in ~/bare`])
+    expect(readSetup(r.dataDir).codexPlugin).toBeUndefined()
   })
 
   it('keepData: a plugin off whose record cannot be read stays as the person left it', async () => {

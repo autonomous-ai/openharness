@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_USAGE_AGENTS_MAX, type DialFileMetric, type DialSkillEngine,
-  type DialUsageSink,
+  DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_RETIRED_METRICS, DIAL_USAGE_AGENTS_MAX,
+  type DialFileMetric, type DialSkillEngine, type DialUsageSink, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
-import { createDialUsage, dialEngine, dialHost, type DialAgent, type DialUsage, type HookedAgent } from './dialUsage.js'
+import {
+  createDialUsage, dialEngine, dialHost, waitingAgent, waitingOutcome,
+  type DialAgent, type DialUsage, type HookedAgent, type WaitingOutcome,
+} from './dialUsage.js'
+import type { NoticeCaller, NoticeEnd } from './notices.js'
 
 const T0 = Date.parse('2026-11-23T10:00:00Z')
 const DAY_MS = 86_400_000
@@ -734,12 +738,11 @@ describe('createDialUsage', () => {
 describe('a wait answered by the dial\'s words', () => {
   const DIAL = ['dial_wait_dial_under_30s']
   const ELSEWHERE = ['dial_wait_elsewhere_under_30s']
-  /** The dial attached, a wait of agent a open: a notice's, or a prompt's. */
-  const waiting = (notice = false) => {
+  /** The dial attached, a wait of agent a open: a notice's, or a prompt's, whose opening says nothing of it. */
+  const waiting = (notice?: boolean) => {
     const r = rig()
     r.usage.attached(true)
-    if (notice) r.usage.noticeShown('k', false)
-    r.usage.waitOpened('k', 'a')
+    r.usage.waitOpened('k', 'a', notice)
     return { ...r, waits: () => r.prefixed('dial_wait_') }
   }
   type Waiting = ReturnType<typeof waiting>
@@ -808,8 +811,6 @@ describe('a wait answered by the dial\'s words', () => {
     usage.voiceEnded(sent())
     vi.advanceTimersByTime(5_000)
     usage.waitEnded('k', 'answered')
-    // The card's end forgets its notice: the wait was a notice's as it opened.
-    usage.noticeEnded('k', true)
     expect(waits()).toEqual([])
     vi.advanceTimersByTime(5_000)
     expect(waits()).toEqual(DIAL)
@@ -960,7 +961,7 @@ describe('a wait answered by the dial\'s words', () => {
     ['1 ms after the person finished speaking is elsewhere', 1, ELSEWHERE],
   ] as const)('a wait opened %s', (_, opened, expected) => {
     /** The wait open, its voice transcribed: the send begins now, 2 000 ms after the person finished speaking. */
-    const transcribed = (notice = false) => {
+    const transcribed = (notice?: boolean) => {
       const spoken = Date.now()
       vi.advanceTimersByTime(opened)
       const r = waiting(notice)
@@ -1373,10 +1374,10 @@ describe('the value from the dial', () => {
 })
 
 describe('the dial skill\'s use', () => {
-  const ANSWERED = 'dial_notice_answered_10m'
+  const RING_ANSWERED = 'dial_value_ring_answered_10m'
 
   it('counts each notice by the engine it names, its answer and its kind, with the day\'s flags, dial or no dial', () => {
-    const { usage, count } = rig()
+    const { usage, added, count } = rig()
     usage.noticed('claude', 'shown', 'waiting')
     usage.noticed('claude', 'limited', 'waiting')
     usage.attached(true)
@@ -1397,140 +1398,168 @@ describe('the dial skill\'s use', () => {
     expect(count('dial_notice_claude_installation_days')).toBe(2)
     expect(count('dial_notice_codex_installation_days')).toBe(1)
     expect(count('dial_notice_other_installation_days')).toBe(1)
-    expect(count(ANSWERED)).toBe(0)
+    for (const name of DIAL_RETIRED_METRICS) expect(added).not.toContain(name)
   })
 
-  // Each notice under its wait's key (services/devices.ts noticeWait): here its agent's id, so a turn start of that agent
-  // would find it.
-  it('a notice its agent closed within 10 minutes is answered, once', () => {
-    const { usage, count } = rig()
-    usage.noticeShown('a', false)
+  // Each notice's wait is its own (services/devices.ts noticeWait). An answer not from the dial is held 10 s for its words.
+  it('a notice its agent closed within 10 minutes is a ring answered, once', () => {
+    const { usage, count, prefixed } = rig()
+    usage.attached(true)
+    usage.waitOpened('k', 'a', true)
     vi.advanceTimersByTime(599_999)
-    usage.noticeEnded('a', true)
-    expect(count(ANSWERED)).toBe(1)
-    usage.noticeEnded('a', true)
-    expect(count(ANSWERED)).toBe(1)
+    usage.waitEnded('k', 'answered')
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(count(RING_ANSWERED)).toBe(1)
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_2m_to_10m'])
   })
 
   it('a notice its agent closed at 10 minutes is not', () => {
-    const { usage, count } = rig()
-    usage.noticeShown('a', false)
+    const { usage, count, prefixed } = rig()
+    usage.attached(true)
+    usage.waitOpened('k', 'a', true)
     vi.advanceTimersByTime(600_000)
-    usage.noticeEnded('a', true)
-    expect(count(ANSWERED)).toBe(0)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(count(RING_ANSWERED)).toBe(0)
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_over_10m'])
   })
 
-  it('a notice that went otherwise counts nothing, and is forgotten', () => {
-    const { usage, count } = rig()
-    usage.noticeShown('a', false)
-    usage.noticeEnded('a', false)
-    usage.noticeEnded('a', true)
-    expect(count(ANSWERED)).toBe(0)
+  it('a notice that went otherwise is no answer, and is forgotten', () => {
+    const { usage, prefixed } = rig()
+    usage.attached(true)
+    usage.waitOpened('k', 'a', true)
+    usage.waitEnded('k', 'gone')
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_none'])
+    expect(prefixed('dial_value_')).toEqual([])
   })
 
   // 2026-11-27: another agent's message started the turn, and the card counted as answered went unseen. Only its agent
-  // can tell an answer: no turn start, the person's prompt or the dial's voice, answers or spends a notice.
+  // can tell an answer: no turn start, the person's prompt or the dial's voice, answers or spends a notice. Each wait's
+  // key is its agent's id here, so a turn start of that agent would find it.
   it('the person\'s prompt answers no notice, nor does the dial\'s voice', () => {
-    const { usage, count } = rig()
+    const { usage, count, prefixed } = rig()
     usage.attached(true)
-    usage.noticeShown('a', false)
+    usage.waitOpened('a', 'a', true)
+    usage.waitOpened('b', 'b', true)
     usage.turnStarted('a', true)
     // The voice waiting as the turn starts, and the turn started before the send returns.
-    usage.noticeShown('b', true)
     usage.voiceEnded({ outcome: 'sent', agentId: 'b', since: Date.now(), spoken: Date.now() })
     usage.turnStarted('b')
     vi.advanceTimersByTime(61_000)
-    usage.noticeShown('b', true)
     const since = Date.now()
     usage.turnStarted('b')
     usage.voiceEnded({ outcome: 'sent', agentId: 'b', since, spoken: since })
     expect(count('dial_voice_delivered')).toBe(2)
-    expect(count(ANSWERED)).toBe(0)
-    usage.noticeEnded('a', true)
-    usage.noticeEnded('b', true)
-    expect(count(ANSWERED)).toBe(2)
+    vi.advanceTimersByTime(10_000)
+    expect(prefixed('dial_wait_')).toEqual([])
+    expect(count(RING_ANSWERED)).toBe(0)
+    usage.waitEnded('a', 'answered')
+    usage.waitEnded('b', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_dial_30s_to_2m', 'dial_wait_elsewhere_30s_to_2m'])
+    expect(count(RING_ANSWERED)).toBe(2)
   })
 
-  it('a notice shown again under its key replaces the older, which ends uncounted', () => {
-    const { usage, count } = rig()
-    usage.noticeShown('a', false)
+  it('a notice shown again under its key is the same wait, timed from the first', () => {
+    const { usage, count, prefixed } = rig()
+    usage.attached(true)
+    usage.waitOpened('k', 'a', true)
     vi.advanceTimersByTime(540_000)
-    usage.noticeShown('a', false)
+    usage.waitOpened('k', 'a', true)
     vi.advanceTimersByTime(540_000)
-    usage.noticeEnded('a', true)
-    expect(count(ANSWERED)).toBe(1)
+    usage.waitEnded('k', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_over_10m'])
+    expect(count(RING_ANSWERED)).toBe(0)
   })
 
   describe('held quiet', () => {
     const PRESENT = 'dial_notice_present'
-    const PRESENT_ANSWERED = 'dial_notice_present_answered_10m'
+    const ROUSED = 'dial_notice_present_roused'
+    /** A dial attached: what is added from here on. */
+    const attached = () => {
+      const r = rig()
+      r.usage.attached(true)
+      const from = r.added.length
+      return { ...r, since: () => r.added.slice(from) }
+    }
 
-    it('a quiet one counts both', () => {
-      const { usage, count } = rig()
-      usage.noticeShown('a', true)
-      expect(count(PRESENT)).toBe(1)
+    it('a quiet one counts as such alone, and opens no wait', () => {
+      const { usage, since } = attached()
+      usage.noticeShown(true)
+      expect(since()).toEqual([PRESENT])
       vi.advanceTimersByTime(599_999)
-      usage.noticeEnded('a', true)
-      expect(count(ANSWERED)).toBe(1)
-      expect(count(PRESENT_ANSWERED)).toBe(1)
+      usage.waitEnded('a', 'answered')
+      vi.advanceTimersByTime(10_000)
+      expect(since()).toEqual([PRESENT])
     })
 
-    it('a quiet notice asked at its turn\'s end is counted as roused', () => {
-      const { usage, count } = rig()
-      usage.noticeShown('a', true)
+    it('a quiet notice asked at its turn\'s end is counted as roused, and its wait answered from then', () => {
+      const { usage, since, count, prefixed } = attached()
+      usage.noticeShown(true)
       usage.noticeRoused()
-      expect(count('dial_notice_present_roused')).toBe(1)
-      expect(count(PRESENT)).toBe(1)
+      expect(since()).toEqual([PRESENT, ROUSED])
+      usage.waitOpened('a', 'a', true)
       vi.advanceTimersByTime(599_999)
-      usage.noticeEnded('a', true)
-      expect(count(ANSWERED)).toBe(1)
-      expect(count(PRESENT_ANSWERED)).toBe(1)
+      usage.waitEnded('a', 'answered')
+      vi.advanceTimersByTime(10_000)
+      expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_2m_to_10m'])
+      expect(count(RING_ANSWERED)).toBe(1)
+      expect([count(PRESENT), count(ROUSED)]).toEqual([1, 1])
     })
 
     it('a rung notice counts neither', () => {
-      const { usage, count } = rig()
-      usage.noticeShown('b', false)
-      usage.noticeEnded('b', true)
-      expect(count(ANSWERED)).toBe(1)
-      expect(count(PRESENT)).toBe(0)
-      expect(count(PRESENT_ANSWERED)).toBe(0)
+      const { usage, since } = attached()
+      usage.noticeShown(false)
+      expect(since()).toEqual([])
     })
 
-    it('a newer rung notice replaces a quiet one', () => {
-      const { usage, count } = rig()
-      usage.noticeShown('a', true)
-      usage.noticeShown('a', false)
-      usage.noticeEnded('a', true)
-      expect(count(PRESENT)).toBe(1)
-      expect(count(PRESENT_ANSWERED)).toBe(0)
-      expect(count(ANSWERED)).toBe(1)
+    it('a newer rung notice replaces a quiet one: one wait, its own', () => {
+      const { usage, count, prefixed } = attached()
+      usage.noticeShown(true)
+      usage.noticeShown(false)
+      usage.waitOpened('a', 'a', true)
+      usage.waitEnded('a', 'answered')
+      vi.advanceTimersByTime(10_000)
+      expect(prefixed('dial_notice_')).toEqual([PRESENT])
+      expect(prefixed('dial_wait_')).toEqual(['dial_wait_elsewhere_under_30s'])
+      expect(count(RING_ANSWERED)).toBe(1)
     })
 
     it('past 10 minutes a quiet notice is not answered', () => {
-      const { usage, count } = rig()
-      usage.noticeShown('a', true)
+      const { usage, since } = attached()
+      usage.noticeShown(true)
       vi.advanceTimersByTime(600_000)
-      usage.noticeEnded('a', true)
-      expect(count(ANSWERED)).toBe(0)
-      expect(count(PRESENT_ANSWERED)).toBe(0)
+      usage.waitEnded('a', 'answered')
+      vi.advanceTimersByTime(10_000)
+      expect(since()).toEqual([PRESENT])
     })
   })
 
-  it('at most 20 open, the oldest dropped first; an unplug keeps them; a stop drops them', () => {
-    const ids = Array.from({ length: 21 }, (_, i) => `d${i}`)
-    const { usage, count } = rig(Object.fromEntries(ids.map(id => [id, tmuxClaude])))
-    for (const id of ids) usage.noticeShown(id, false)
-    usage.noticeEnded('d0', true)
-    expect(count(ANSWERED)).toBe(0)
-    usage.noticeEnded('d1', true)
-    expect(count(ANSWERED)).toBe(1)
+  it('a notice shown keeps nothing: each counts, however many are open and with no dial', () => {
+    const { usage, added } = rig()
+    for (let i = 0; i < 25; i++) usage.noticeShown(true)
+    expect(added).toEqual(Array.from({ length: 25 }, () => 'dial_notice_present'))
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('an unplug ends a notice\'s wait uncounted, and so does a stop', () => {
+    const { usage, prefixed } = rig()
     usage.attached(true)
+    usage.waitOpened('k', 'a', true)
     usage.attached(false)
-    usage.noticeEnded('d2', true)
-    expect(count(ANSWERED)).toBe(2)
+    usage.waitEnded('k', 'answered')
+    usage.attached(true)
+    usage.waitEnded('k', 'answered')
+    usage.waitOpened('k2', 'a', true)
     usage.stop()
-    usage.noticeEnded('d3', true)
-    expect(count(ANSWERED)).toBe(2)
+    usage.waitEnded('k2', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(prefixed('dial_wait_')).toEqual([])
+    expect(prefixed('dial_value_')).toEqual([])
   })
 
   it('the skill counts after each setup pass and at each UTC midnight from the first, by one timer', () => {
@@ -1574,5 +1603,100 @@ describe('the dial skill\'s use', () => {
     vi.advanceTimersByTime(2 * DAY_MS)
     expect(prefixed('dial_skill_')).toEqual(['dial_skill_claude_installation_days'])
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+// docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": each waiting card shown becomes one of these, by its
+// kind of agent.
+describe('a waiting card: what it became', () => {
+  type WaitingEnd = Exclude<NoticeEnd, 'replaced' | 'prompted'> // the two no waiting card has
+  type Outcomes = Record<WaitingEnd, readonly [prompted: WaitingOutcome, notPrompted: WaitingOutcome]>
+  /** What each end is, prompted and not, for an agent whose prompts the devices hear. */
+  const HEARD = {
+    done: ['answered_under_30s', 'unprompted'],
+    tapped: ['maybe', 'maybe'],
+    sixth: ['maybe', 'none'],
+    full: ['maybe', 'none'],
+    gone: ['maybe', 'none'],
+    detached: ['maybe', 'none'],
+    expired: ['maybe', 'none'],
+  } as const satisfies Outcomes
+  /** The same for one whose prompts they do not: its agent's word alone. */
+  const UNHEARD = {
+    done: ['answered_under_30s', 'answered_under_30s'],
+    tapped: ['unknown', 'unknown'],
+    sixth: ['unknown', 'unknown'],
+    full: ['unknown', 'unknown'],
+    gone: ['unknown', 'unknown'],
+    detached: ['unknown', 'unknown'],
+    expired: ['unknown', 'unknown'],
+  } as const satisfies Outcomes
+  const KINDS = { claude: HEARD, codex: HEARD, claude_pane: UNHEARD, codex_pane: UNHEARD, other: UNHEARD } as const satisfies
+    Record<DialWaitingAgent, Outcomes>
+  const ROWS = (Object.entries(KINDS) as Array<[DialWaitingAgent, Outcomes]>).flatMap(([agent, ends]) =>
+    (Object.entries(ends) as Array<[WaitingEnd, Outcomes[WaitingEnd]]>).flatMap(([end, [prompted, notPrompted]]) =>
+      [[agent, end, true, prompted], [agent, end, false, notPrompted]] as const))
+  /** From its showing to its agent's close; a clock set back in between is the first. */
+  const TIMES: Array<[number, DialWaitingTime]> = [
+    [-3_600_000, 'under_30s'], [-1, 'under_30s'], [0, 'under_30s'], [29_999, 'under_30s'],
+    [30_000, '30s_to_2m'], [119_999, '30s_to_2m'],
+    [120_000, '2m_to_10m'], [599_999, '2m_to_10m'],
+    [600_000, '10m_to_1h'], [3_599_999, '10m_to_1h'],
+    [3_600_000, 'over_1h'], [86_399_999, 'over_1h'],
+  ]
+
+  describe('the outcome table', () => {
+    it.each(ROWS)('%s, %s, prompted %s: %s', (agent, end, prompted, outcome) => {
+      expect(waitingOutcome(agent, end, prompted, 0)).toBe(outcome)
+    })
+
+    it.each(['claude', 'codex'] as const)('claude and codex: nothing without a prompt can be answered: %s', (agent) => {
+      const outcomes = (['done', 'prompted', 'sixth', 'full', 'replaced', 'tapped', 'gone', 'detached', 'expired'] as const)
+        .flatMap((end) => TIMES.map(([ms]) => waitingOutcome(agent, end, false, ms)))
+      expect(outcomes).toHaveLength(9 * TIMES.length)
+      expect(outcomes.filter((outcome) => outcome.startsWith('answered_'))).toEqual([])
+    })
+
+    it.each(TIMES)('answered %s ms after it was shown: %s', (ms, time) => {
+      expect(waitingOutcome('claude', 'done', true, ms)).toBe(`answered_${time}`)
+    })
+  })
+
+  it.each<[string, Pick<NoticeCaller, 'host' | 'keys' | 'who'>, DialWaitingAgent]>([
+    ['claude outside a pane', { host: 'orca', keys: ['claude:s'] }, 'claude'],
+    ['codex outside a pane', { host: 'ghostty', keys: ['codex:s', 'herdr:w1:p1'] }, 'codex'],
+    ['claude in a Harness pane', { host: 'harness', keys: ['claude:s'] }, 'claude_pane'],
+    ['codex in a Harness pane', { host: 'harness', keys: ['codex:s'] }, 'codex_pane'],
+    ['a caller no list holds, by the engine it named', { host: '', keys: [], who: { name: 'api', engine: 'codex', machine: 'm' } }, 'codex'],
+    ['a caller no list holds that named no engine', { host: '', keys: [], who: { name: 'An agent', engine: '', machine: 'm' } }, 'other'],
+    ['no key and no caller', { host: 'orca', keys: [] }, 'other'],
+    ['a pane alone', { host: 'herdr', keys: ['herdr:w1:p1'] }, 'other'],
+    ['a Harness pane with no key', { host: 'harness', keys: [] }, 'other'],
+    ['another engine', { host: 'cursor', keys: ['cursor:s'] }, 'other'],
+  ])('its kind of agent: %s', (_, card, agent) => {
+    expect(waitingAgent(card)).toBe(agent)
+  })
+
+  it('shown adds its kind\'s flag and one, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitingShown('claude')
+    expect(added).toEqual(['dial_notice_waiting_claude_installation_days', 'dial_notice_waiting_claude_shown'])
+  })
+
+  it('ended adds its kind\'s flag and its outcome, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitingEnded('claude_pane', 'unknown')
+    expect(added).toEqual(['dial_notice_waiting_claude_pane_installation_days', 'dial_notice_waiting_claude_pane_unknown'])
+  })
+
+  it('what the table gives, each shown and each flag are exactly the contract\'s forty-four names', () => {
+    const { usage, added } = rig()
+    for (const agent of Object.keys(KINDS) as DialWaitingAgent[]) usage.waitingShown(agent)
+    for (const [agent, end, prompted] of ROWS) {
+      for (const [ms] of TIMES) usage.waitingEnded(agent, waitingOutcome(agent, end, prompted, ms))
+    }
+    const names = DIAL_DEVICE_METRICS.filter((metric) => metric.startsWith('dial_notice_waiting_')).sort()
+    expect(names).toHaveLength(44)
+    expect([...new Set(added)].sort()).toEqual(names)
   })
 })

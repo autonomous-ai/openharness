@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
+import { transcriptStat } from '../engines/kit/transcriptOpen.js'
 import { readMacProcessGpu, type MacProcessGpu } from './macosProcessGpu.js'
 
 import type { RegisteredSession } from './registry.js'
@@ -102,7 +103,7 @@ export function createHarnessStorageReader(deps: StorageDeps = {
     const kb = count(/^(\d+)\s/.exec(stdout)?.[1])
     return kb == null ? null : kb * 1024
   },
-  transcript: async (path: string) => { const info = await stat(path); return info.isFile() ? info.size : null },
+  transcript: async (path: string) => (await transcriptStat(path)).size,
   canonical: async (path: string): Promise<string> => realpath(path),
 }) {
   const cache = new Map<string, { at: number; bytes: number | null; pending: boolean }>()

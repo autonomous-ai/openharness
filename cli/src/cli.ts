@@ -71,7 +71,7 @@ import { ensureHarnessGrid, type EnsureStatus } from './lib/gridEnsure.js'
 import { passThroughToGridLogout } from './lib/gridLogout.js'
 import { warnIfGridSignInRemains } from './lib/gridCredentials.js'
 import { gridExec } from './lib/gridExec.js'
-import { ENGINE_CLI_COMMANDS, PROCESS_ENGINES, installedEngineBin } from './lib/engineBin.js'
+import { ENGINE_CLI_COMMANDS, PROCESS_ENGINES } from './lib/engineBin.js'
 import { SESSION_SEARCH_FILE, searchCommand } from './lib/sessionSearch/command.js'
 import { dshCommand, dshUsage } from './dsh/command.js'
 import { ApiConnections } from './lib/apiConnections.js'
@@ -82,7 +82,7 @@ import { DEVICE_USAGE, runDeviceCommand } from './deviceClaude/command.js'
 import { writeStdoutLine } from './deviceClaude/inboxCommand.js'
 import { vscodeExtensionDeps } from './devices/vscodeExtension.js'
 import { carriedClaudePlugin, claudeRun, claudeRunIn } from './devices/claudePlugin.js'
-import { codexRunIn } from './devices/codexPlugin.js'
+import { codexInstalled, codexRunIn } from './devices/codexPlugin.js'
 import { orcaHomesDeps, readOrcaHomes } from './devices/orcaHomes.js'
 import { orcaPluginRun } from './devices/orcaPlugin.js'
 import { remoteCommand } from './remoteCommand.js'
@@ -3207,7 +3207,7 @@ switch (cmd) {
       claudeFiles: carriedClaudePlugin,
       defaultClaudeHome: dirname(env.CLAUDE_PROJECTS_DIR),
       codexHome: env.CODEX_HOME,
-      codex: () => installedEngineBin('codex') !== null,
+      codex: () => codexInstalled() !== null,
       codexIn: codexRunIn,
       vscode: vscodeExtensionDeps,
       orca: orcaPluginRun,

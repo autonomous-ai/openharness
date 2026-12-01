@@ -4,7 +4,7 @@ import { open as openFile, stat as statFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFullscreen, readSettings, settingsFiles, SETTINGS_MAX_BYTES, type SettingsFs } from './claudeRenderer.js'
+import { homeOf, readFullscreen, readSettings, settingsFiles, SETTINGS_MAX_BYTES, type SettingsFs } from './claudeRenderer.js'
 
 // No test here reads a real settings file: readFullscreen's read is a fake keyed by path, or its files are under dir.
 const MANAGED = '/Library/Application Support/ClaudeCode/managed-settings.json'
@@ -41,6 +41,12 @@ describe('settingsFiles', () => {
   ])('the user file, %s', (_, transcript, user) => {
     expect(settingsFiles('/work/api', transcript, opts).at(-1)).toBe(user)
   })
+})
+
+it.skipIf(process.platform === 'win32')('on Windows a transcript that is a stream by its name names no home, and one on a drive does', () => {
+  const homes = (platform: NodeJS.Platform) => [ORCA_TRANSCRIPT, '/o/of:stream/projects/-work-api/s1.jsonl'].map((path) => homeOf(path, platform))
+  expect(homes('linux')).toEqual(['/o/claude-profiles/acct/home', '/o/of:stream'])
+  expect(homes('win32')).toEqual(['/o/claude-profiles/acct/home', undefined])
 })
 
 describe('readFullscreen', () => {

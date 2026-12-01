@@ -8,11 +8,12 @@
  * - Codex: `codex plugin list --json` says whether the plugin is installed; the Google grant lives in ChatGPT and
  *   is asked for the first time Codex uses it, so "installed" is all this computer can know.
  */
+import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolveBinaryOnPath } from '../binaryOnPath.js'
+import { engineRunner, notOver } from '../engineCommand.js'
 import { loginShellEnvironment } from '../loginShellEnv.js'
 import { errorKind } from '../log.js'
-import { execFileTied } from '../tied.js'
 import { ConnectorError } from './store.js'
 
 export type Via = 'claude' | 'codex'
@@ -127,19 +128,24 @@ export interface Elsewhere {
   pages: Record<string, Partial<Record<Via, string>>>
 }
 
-export type Run = (command: string, args: string[], timeoutMs: number) => Promise<string>
+export type Run = (command: string, args: string[], timeoutMs: number, engine: Via) => Promise<string>
 
 /** The engine's program, on the login shell's PATH (where a launch finds it), then the daemon's own. */
 export function engineBinary(name: Via, env: NodeJS.ProcessEnv = process.env): string | null {
   return resolveBinaryOnPath(name, { PATH: loginShellEnvironment().PATH }) ?? resolveBinaryOnPath(name, env)
 }
 
-// Tied: a read runs up to 5 minutes, and each crash of the connections' service left one running.
+// Never ended, as each can be saving the person's login (engineCommand.ts). One that is not over, or could not be recorded,
+// is refused in the words the person is shown.
 // From the home folder: `claude mcp list` also checks the servers of the folder it runs in.
-// Its stdin is ended: neither `claude mcp list` nor `codex plugin list/add/remove` reads it (codex-rs/cli/src/plugin_cmd.rs).
-const run: Run = async (command, args, timeoutMs) => {
+const run: Run = async (bin, args, timeoutMs, engine) => {
   const env = { ...process.env, ...loginShellEnvironment(), NO_COLOR: '1' }
-  return (await execFileTied(command, args, { cwd: homedir(), env, timeout: timeoutMs, maxBuffer: 4 << 20 })).stdout
+  const answer = await engineRunner({ engine, bin, env, cwd: homedir(), maxBytes: 4 << 20, log: console.warn })(args, timeoutMs)
+  const held = notOver(engine, answer)
+  // The code is the reason as errorKind logs it.
+  if (held) throw Object.assign(new ConnectorError(held.line), { code: held.reason.toUpperCase().replaceAll(' ', '_') })
+  if (answer.code !== 0) throw new Error(`${engine} gave no answer`)
+  return answer.stdout
 }
 
 /** The claude.ai connectors `claude mcp list` printed, by name. */
@@ -171,61 +177,91 @@ export interface ElsewhereDeps {
   run?: Run
   /** How long an answer waits on an engine; its read goes on after that. */
   answerMs?: number
+  platform?: NodeJS.Platform
 }
 
 /** Within what the apps wait for an answer (the phone, 60 s). */
 const ANSWER_MS = 45_000
 
 /**
- * How long an engine's read may run. Codex just signed in fetches ChatGPT's plugin catalog in about a minute, once,
- * and saves it; every read after takes a second (the MSI, 2026-11-12). Killed at the answer's 45 s, it never saved
- * it, and Codex's plugins stayed missing until a read from a terminal ran to the end.
+ * How long an engine's read is waited for once it runs. It is never ended: past this it is left, and its engine is busy
+ * at once for every other command. Codex just signed in fetches ChatGPT's plugin catalog in about a minute, once, and
+ * every read after takes a second (the MSI, 2026-11-12).
  */
 const READ_MS = 5 * 60_000
+
+const VERSION_MS = 15_000
 
 /** The reads still running, by command line: pages asking at once share one, as do pages asking again while it runs. */
 const reads = new Map<string, Promise<string>>()
 
-function read(exec: Run, command: string, args: string[]): Promise<string> {
+/** Each engine's last whole listing, shown while there is no new one to be had: a Remove that was refused as its engine
+ *  is busy finds the engine busy for the list too, and what is not shown cannot be removed again. */
+const lastListing = new Map<Via, string>()
+
+function read(exec: Run, command: string, args: string[], engine: Via): Promise<string> {
   const key = [command, ...args].join('\0')
   let reading = reads.get(key)
   if (!reading) {
-    reading = exec(command, args, READ_MS).finally(() => reads.delete(key))
+    reading = exec(command, args, READ_MS, engine).then((listing) => {
+      lastListing.set(engine, listing)
+      return listing
+    }).finally(() => reads.delete(key))
     reads.set(key, reading)
   }
   return reading
 }
 
-/** [engine]'s read, parsed, or null when it failed or is still running at [answerMs]: said once in the log, either way. */
-async function answer<T>(engine: Via, reading: Promise<string>, parse: (listing: string) => T, answerMs: number): Promise<T | null> {
+/** Windows: what the `claude` asked last said it is, and its file as it was then. */
+let lastClaude: { file: string, claudeCode: boolean } | null = null
+
+/** [exec] with `claude` asked its version before its list, as on Windows it can be the Claude desktop app's Claude.exe,
+ *  which answers that and never ends any other command (docs/windows-rules.md): it would hold Claude Code's turn for good. */
+const claudeCodeOnly = (exec: Run): Run => async (command, args, timeoutMs, engine) => {
+  const stats = statSync(command, { throwIfNoEntry: false })
+  const file = [command, stats?.ino, stats?.size, stats?.mtimeMs].join('\0')
+  if (lastClaude?.file !== file) {
+    const claudeCode = (await exec(command, ['--version'], VERSION_MS, engine)).includes('Claude Code')
+    if (!claudeCode) console.warn('[connections] this claude is not Claude Code: it is not asked what it holds')
+    lastClaude = { file, claudeCode }
+  }
+  return lastClaude.claudeCode ? await exec(command, args, timeoutMs, engine) : ''
+}
+
+/** [engine]'s listing: what it last held when its turn is not had or its read still runs at [answerMs], nothing when it
+ *  failed: said once in the log, each of them. */
+async function answer(engine: Via, reading: Promise<string>, answerMs: number): Promise<string> {
   const LATE = Symbol('late')
   let timer: NodeJS.Timeout | undefined
   const late = new Promise<typeof LATE>((resolve) => { timer = setTimeout(() => resolve(LATE), answerMs) })
   try {
     const said = await Promise.race([reading, late])
-    if (said !== LATE) return parse(said)
+    if (said !== LATE) return said
     console.warn(`[connections] ${engine} has not answered in ${Math.round(answerMs / 1000)}s; its read goes on, and the next look has it`)
   } catch (error) {
     console.warn(`[connections] ${engine} could not say what it holds: ${errorKind(error)}`)
+    if (!(error instanceof ConnectorError)) return ''
   } finally {
     clearTimeout(timer)
   }
-  return null
+  return lastListing.get(engine) ?? ''
 }
 
-/** What this computer's Claude Code and Codex hold of the three services. An engine that cannot answer reads as not connected. */
+/** What this computer's Claude Code and Codex hold of the three services. An engine that cannot answer reads as not
+ *  connected, or as it last did while its turn is not had. */
 export async function elsewhere(deps: ElsewhereDeps = {}): Promise<Elsewhere> {
   const binary = deps.binary ?? engineBinary
   const exec = deps.run ?? run
+  const claudeExec = (deps.platform ?? process.platform) === 'win32' ? claudeCodeOnly(exec) : exec
   const answerMs = deps.answerMs ?? ANSWER_MS
   const claude = binary('claude')
   const codex = binary('codex')
   // Codex's listing as it printed it: what is installed, and each plugin's page.
-  const [claudeSaid, codexListing] = await Promise.all([
-    claude ? answer('claude', read(exec, claude, ['mcp', 'list']), claudeConnectors, answerMs).then((said) => said ?? {}) : null,
-    codex ? answer('codex', read(exec, codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE]), (listing) => listing, answerMs)
-      .then((said) => said ?? '') : null,
+  const [claudeListing, codexListing] = await Promise.all([
+    claude ? answer('claude', read(claudeExec, claude, ['mcp', 'list'], 'claude'), answerMs) : null,
+    codex ? answer('codex', read(exec, codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE], 'codex'), answerMs) : null,
   ])
+  const claudeSaid = claudeListing === null ? null : claudeConnectors(claudeListing)
   const codexSaid = codexListing === null ? null : codexPlugins(codexListing)
   const codexPages = codexPluginPages(codexListing ?? '')
   const codexPage = (plugin: string) => codexPages.get(plugin) ?? CHATGPT_CONNECTORS
@@ -273,9 +309,11 @@ export async function connectVia(code: unknown, viaName: unknown, deps: Elsewher
     const codex = (deps.binary ?? engineBinary)('codex')
     if (!codex) throw new ConnectorError('Codex is not installed on this computer.')
     const plugins = pluginsOf(route, part)
-    try { for (const plugin of plugins) await (deps.run ?? run)(codex, ['plugin', 'add', plugin], 120_000) } catch {
+    try { for (const plugin of plugins) await (deps.run ?? run)(codex, ['plugin', 'add', plugin], 120_000, 'codex') } catch (error) {
+      if (error instanceof ConnectorError) throw error
       throw new ConnectorError('Codex could not install its plugin. Sign in to Codex with ChatGPT, then try again.')
     }
+    lastListing.delete('codex')
     return { url: await pluginPage(codex, plugins[0], deps) }
   }
   if (!(deps.binary ?? engineBinary)('claude')) throw new ConnectorError('Claude Code is not installed on this computer.')
@@ -290,9 +328,11 @@ export async function disconnectVia(code: unknown, viaName: unknown, deps: Elsew
   // Codex's plugin is removed here, and that is all Remove is: no page to open. Codex gone since: nothing to remove.
   const codex = (deps.binary ?? engineBinary)('codex')
   if (!codex) return {}
-  try { for (const plugin of pluginsOf(route, part)) await (deps.run ?? run)(codex, ['plugin', 'remove', plugin], 60_000) } catch {
+  try { for (const plugin of pluginsOf(route, part)) await (deps.run ?? run)(codex, ['plugin', 'remove', plugin], 60_000, 'codex') } catch (error) {
+    if (error instanceof ConnectorError) throw error
     throw new ConnectorError('Codex could not remove its plugin. Try again.')
   }
+  lastListing.delete('codex')
   return {}
 }
 
@@ -306,7 +346,7 @@ function pluginsOf(route: Route, part: unknown): string[] {
 /** [plugin]'s own page on ChatGPT, or ChatGPT's list when Codex does not say which it is. */
 async function pluginPage(codex: string, plugin: string, deps: ElsewhereDeps): Promise<string> {
   try {
-    const listing = await (deps.run ?? run)(codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE], 45_000)
+    const listing = await (deps.run ?? run)(codex, ['plugin', 'list', '--json', '--marketplace', CODEX_MARKETPLACE], 45_000, 'codex')
     return codexPluginPages(listing).get(plugin) ?? CHATGPT_CONNECTORS
   } catch {
     return CHATGPT_CONNECTORS

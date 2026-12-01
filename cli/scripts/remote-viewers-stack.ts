@@ -157,10 +157,14 @@ try {
   const engine = join(root, 'claude')
   await writeFile(engine, `#!${process.execPath}
 if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0) }
+// Its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts).
+if (process.argv.includes('status')) process.exit(0)
 process.title = 'claude'; process.stdin.setRawMode?.(true);
 console.log('VIEWER_STACK_READY');
 process.stdin.on('data', chunk => process.stdout.write('ECHO:' + chunk.toString() + '\\r\\n'));
 setInterval(() => {}, 1000);
+// Asked for its lists, which nothing of Harness's ends (engines/claude/lists.ts).
+process.stdin.on('end', () => process.exit(0));
 `, { mode: 0o700 })
   const harnesses = ['blender', 'marp', 'manim', 'godogen']
   const packages = [...harnesses.map(name => `agents/${name}`), ...['game', 'model', 'video'].map(name => `viewers/${name}-viewer`)]

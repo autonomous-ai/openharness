@@ -8,8 +8,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, sy
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
+import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import { MAX_HOMES, readPluginHomes, readRemoved, writePluginHomes, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
+import type { RunningCommand } from '../lib/engineRuns.js'
 import { createDialPluginSetup, type DialPluginSetupDeps } from './dialPluginSetup.js'
 
 // A copy of the module, so a test can watch the file calls a pass makes.
@@ -51,12 +52,22 @@ const real = (path: string): string => realpathSync(path)
 type Entry = { id: string; scope: string; enabled: boolean; version: string }
 const entry = (version: string): Entry => ({ id: 'harness-device@openharness', scope: 'user', enabled: true, version })
 
+const working: RunningCommand = { engine: 'claude', words: 'plugin install', pid: 4242, began: 0, left: true }
+/** This call's own command, left at its time; one not started beside another that runs; one that could not be recorded. */
+const LEFT: ClaudeAnswer = { code: null, stdout: '', stderr: '', timedOut: true, running: working }
+const BUSY: ClaudeAnswer = { code: null, stdout: '', stderr: '', busy: true, running: working }
+const UNRECORDED: ClaudeAnswer = { code: null, stdout: '', stderr: '', unrecorded: 'ENOSPC' }
+/** Each with what the setup counts of it. */
+const NOT_OVER: Array<[reason: string, answer: ClaudeAnswer]> = [['busy', BUSY], ['still running', LEFT], ['record ENOSPC', UNRECORDED]]
+
 /**
  * A `claude` whose user-scope entry is [installed] at first and changes as the calls it is given would change it: an
- * update brings [pulled]. A call in [fail] exits 1 and writes [stderr]; [on] sees each call before it is answered.
+ * update brings [pulled]. A call in [fail] exits 1 and writes [stderr], and one in [instead] is answered so and changes
+ * nothing; [on] sees each call before it is answered.
  */
-function fakeClaude({ version = '2.1.287', installed, pulled = '9f2c1d0e7a4b', fail = [], stderr = 'Error: no network\n', on }: {
-  version?: string; installed?: Entry; pulled?: string; fail?: string[]; stderr?: string; on?: (call: string) => void
+function fakeClaude({ version = '2.1.287', installed, pulled = '9f2c1d0e7a4b', fail = [], stderr = 'Error: no network\n', instead = {}, on }: {
+  version?: string; installed?: Entry; pulled?: string; fail?: string[]; stderr?: string; instead?: Record<string, ClaudeAnswer>
+  on?: (call: string) => void
 } = {}) {
   const calls: string[] = []
   let plugin = installed
@@ -65,6 +76,7 @@ function fakeClaude({ version = '2.1.287', installed, pulled = '9f2c1d0e7a4b', f
     const call = args.join(' ')
     calls.push(call)
     on?.(call)
+    if (instead[call]) return instead[call]
     if (fail.includes(call)) return { code: 1, stdout: '', stderr }
     if (call === '--version') return answer(`${version} (Claude Code)\n`)
     if (call === 'plugin list --json') return answer(JSON.stringify(plugin ? [plugin] : []))
@@ -76,7 +88,9 @@ function fakeClaude({ version = '2.1.287', installed, pulled = '9f2c1d0e7a4b', f
   }
   /** The calls that change something. */
   const writes = () => calls.filter((call) => !/^(--version|plugin (marketplace )?list --json)$/.test(call))
-  return { run, calls, writes }
+  /** The entry as something else leaves it: a left install that ended, or the person by hand. */
+  const put = (found: Entry): void => { plugin = found }
+  return { run, calls, writes, put }
 }
 
 /** Every synchronous file call from here on, by name and first argument, until the test ends. */
@@ -144,10 +158,12 @@ function rig(claude: ReturnType<typeof fakeClaude> | null = fakeClaude(), over: 
 /**
  * Claude Code pointed at each Orca home: the plugin listed in every home, as its files are the default home's, and on
  * where that home's entry is; `enable` and `disable` change that entry alone. Each call is kept with its home, as
- * `<home> <call>`. A call in [fail] fails with a line naming the home, as Claude Code's own does; [on] sees each call
- * before it is answered.
+ * `<home> <call>`. A call in [fail] fails with a line naming the home, as Claude Code's own does, and one in [instead] is
+ * answered so; [on] sees each call before it is answered.
  */
-function fakeHomes({ fail = [], on }: { fail?: string[]; on?: (home: string, call: string) => void } = {}) {
+function fakeHomes({ fail = [], instead = {}, on }: {
+  fail?: string[]; instead?: Record<string, ClaudeAnswer>; on?: (home: string, call: string) => void
+} = {}) {
   const entries = new Map<string, boolean>()
   const calls: string[] = []
   const answer = (stdout = '') => ({ code: 0, stdout, stderr: '' })
@@ -155,6 +171,8 @@ function fakeHomes({ fail = [], on }: { fail?: string[]; on?: (home: string, cal
     const call = args.join(' ')
     calls.push(`${home} ${call}`)
     on?.(home, call)
+    const other = instead[`${home} ${call}`]
+    if (other) return other
     if (fail.includes(`${home} ${call}`)) return { code: 1, stdout: '', stderr: `Error: ${home}/settings.json is read-only\n` }
     if (call === '--version') return answer('2.1.287 (Claude Code)\n')
     if (call === 'plugin list --json') return answer(JSON.stringify([{ ...entry('16a92abfab3f'), enabled: entries.get(home) === true }]))
@@ -523,6 +541,98 @@ describe('createDialPluginSetup', () => {
     expect(state.lookups).toBe(2)
   })
 
+  // The install goes on by itself after its time, so a `disable` in the meantime cannot take out what it puts in.
+  it('an install left, then disable: nothing within its hour, owed while it runs, and uninstalled once it ended', async () => {
+    const instead: Record<string, ClaudeAnswer> = { [INSTALL]: LEFT }
+    const claude = fakeClaude({ instead })
+    const { setup, state, counted, marketplace } = rig(claude)
+    expect(await setup.pass()).toBe(false)
+    expect(counted).toEqual([['failed', 'still running']])
+    expect(state.recorded).toBeUndefined()
+
+    state.wanted = false
+    instead['plugin list --json'] = BUSY
+    state.now = HOUR - 1
+    await setup.pass()
+    expect(state.lookups).toBe(1)
+    state.now = HOUR
+    expect(await setup.pass()).toBe(false)
+    expect(counted).toEqual([['failed', 'still running'], ['failed', 'busy']])
+    expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL])
+
+    delete instead['plugin list --json']
+    claude.put(entry('16a92abfab3f'))
+    state.now = 2 * HOUR - 1
+    await setup.pass()
+    expect(state.lookups).toBe(2)
+    state.now = 2 * HOUR
+    expect(await setup.pass()).toBe(false)
+    expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL, UNINSTALL])
+    expect(counted).toEqual([['failed', 'still running'], ['failed', 'busy']])
+
+    state.now = 4 * HOUR
+    await setup.pass()
+    expect(state.lookups).toBe(3)
+  })
+
+  it('an install left and still running at the next setup is still owed at a later disable', async () => {
+    const instead: Record<string, ClaudeAnswer> = { [INSTALL]: LEFT }
+    const claude = fakeClaude({ instead })
+    const { setup, state, counted, marketplace } = rig(claude)
+    await setup.pass()
+    instead['--version'] = BUSY
+    state.now = HOUR
+    await setup.pass()
+    expect(counted).toEqual([['failed', 'still running'], ['failed', 'busy']])
+
+    state.wanted = false
+    delete instead['--version']
+    claude.put(entry('16a92abfab3f'))
+    state.now = 2 * HOUR
+    await setup.pass()
+    expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL, UNINSTALL])
+  })
+
+  // Not saved, its record leaves the later passes to look again: what was owed must not wait there either.
+  it.each([['recorded', true], ['not saved', false]])('an install left that ended and is found set up while wanted, %s, owes nothing', async (_name, saves) => {
+    const claude = fakeClaude({ instead: { [INSTALL]: LEFT } })
+    const { setup, state, marketplace } = rig(claude)
+    await setup.pass()
+    claude.put(entry('16a92abfab3f'))
+    state.saves = saves
+    state.now = HOUR
+    await setup.pass()
+    expect(state.recorded).toBe(saves ? '0.6.59' : undefined)
+
+    // `disable` took it out, then the person installed it by hand.
+    state.wanted = false
+    claude.put(entry('9f2c1d0e7a4b'))
+    state.now = 2 * HOUR
+    await setup.pass()
+    expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL])
+    expect(state.lookups).toBe(2)
+  })
+
+  it('a call left before the install put nothing in, and owes nothing', async () => {
+    for (const before of [() => '--version', () => 'plugin list --json', addFrom]) {
+      const instead: Record<string, ClaudeAnswer> = {}
+      const claude = fakeClaude({ instead })
+      const { setup, state, counted, marketplace } = rig(claude)
+      instead[before(marketplace)] = LEFT
+      await setup.pass()
+      expect(counted).toEqual([['failed', 'still running']])
+
+      // The person's own, installed by hand after the `disable`.
+      state.wanted = false
+      delete instead[before(marketplace)]
+      claude.put(entry('16a92abfab3f'))
+      state.now = HOUR
+      await setup.pass()
+      expect(claude.writes()).not.toContain(UNINSTALL)
+      expect(state.lookups).toBe(1)
+    }
+  })
+
   it('two passes at once run one install', async () => {
     const claude = fakeClaude()
     const { setup, marketplace } = rig(claude)
@@ -793,6 +903,45 @@ describe('the plugin in each Orca account\'s home', () => {
     await r.setup.pass()
     expect(fake.writes(real(c))).toEqual([ENABLE, ENABLE])
     expect(r.state.pluginHomes).toEqual([real(b), real(a), real(c)])
+  })
+
+  it.each(NOT_OVER)('a default home that is %s is counted so and waits its hour, and the Orca homes of the pass are still asked', async (reason, answer) => {
+    const [a, b] = [folder(), folder()]
+    const instead: Record<string, ClaudeAnswer> = { [UPDATE]: answer }
+    const claude = fakeClaude({ installed: entry('16a92abfab3f'), instead })
+    const r = orcaRig([a, b])
+    r.state.found = claude
+    r.state.recorded = '0.6.58'
+    expect(await r.setup.pass()).toBe(false)
+    expect(r.counted).toEqual([['failed', reason]])
+    expect(r.state.recorded).toBe('0.6.58')
+    expect(r.state.pluginHomes).toEqual([real(a), real(b)])
+
+    delete instead[UPDATE]
+    r.state.now = HOUR - 1
+    await r.setup.pass()
+    expect(claude.writes()).toEqual([PULL, UPDATE])
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.state.recorded).toBe('0.6.59')
+  })
+
+  it.each(NOT_OVER)('an Orca home that is %s is counted so and waits its own hour, and the next one is asked', async (reason, answer) => {
+    const [a, b] = [folder(), folder()]
+    const instead: Record<string, ClaudeAnswer> = { [`${real(a)} ${ENABLE}`]: answer }
+    const fake = fakeHomes({ instead })
+    const r = orcaRig([a, b], fake)
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', reason]])
+    expect(r.state.pluginHomes).toEqual([real(b)])
+
+    delete instead[`${real(a)} ${ENABLE}`]
+    r.state.now = HOUR - 1
+    await r.setup.pass()
+    expect(fake.writes(real(a))).toEqual([ENABLE])
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.state.pluginHomes).toEqual([real(b), real(a)])
   })
 
   // `disable` found the home still off and left it, then this pass turned it on.

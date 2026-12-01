@@ -4,6 +4,7 @@
  * as well (core/engines/otherStreams.ts); these check what the core sends, and answer only the core's own call.
  */
 import type { ServiceRequests } from '../../core/api.js'
+import { TranscriptRefused } from '../kit/transcriptOpen.js'
 import { isOtherEngine } from '../otherEngines.js'
 import { liveStamp } from '../worker/liveProtocol.js'
 import { record } from '../worker/protocol.js'
@@ -19,6 +20,8 @@ import { hermesDbPath } from '../hermes/contract.js'
 import { openclawSessionDb } from '../../lib/openclawStore.js'
 
 const OPS: readonly StreamOp[] = ['close', 'abort', 'cancel', 'open', 'drain', 'tail', 'task', 'pane', 'release', 'forget']
+/** What is wrong with the transcript itself: the core answers each its own way. Anything else is this worker's failure. */
+const OPEN_ERRORS = ['ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_TRANSCRIPT_REFUSED']
 const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200
 /** What a Task hook's input may hold: Cursor's own, as its hook sent it, bounded. */
 const TASK_INPUT_BYTES = 256 * 1024
@@ -117,9 +120,10 @@ export function otherStreamRequests(deps: OtherStreamRequestDeps): ServiceReques
       let opened
       try { opened = await streams.open(ask) } catch (error) {
         const code = error instanceof Error && error.message === 'ENGINE_TRANSCRIPT_TOO_LARGE' ? 'LIVE_TRANSCRIPT_TOO_LARGE' : 'LIVE_OPEN_FAILED'
-        console.warn(`[engine ${ask.session.engine}] ${code}`)
+        // A refused one is said once, by the core, with the hold it ends in.
+        if (!(error instanceof TranscriptRefused)) console.warn(`[engine ${ask.session.engine}] ${code}`)
         streams.forget(ask.token)
-        return failure(error instanceof Error && error.message === 'ENGINE_TRANSCRIPT_CHANGED' ? 'ENGINE_TRANSCRIPT_CHANGED' : 'ENGINE_UNAVAILABLE')
+        return failure(error instanceof Error && OPEN_ERRORS.includes(error.message) ? error.message : 'ENGINE_UNAVAILABLE')
       } finally { closed?.removeEventListener('abort', aborted) }
       // A core that went while this opened has nobody to follow it for.
       if (closed?.aborted) { streams.forget(ask.token); return failure('ENGINE_UNAVAILABLE') }

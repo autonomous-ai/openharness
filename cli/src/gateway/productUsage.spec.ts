@@ -1310,6 +1310,30 @@ describe('the dial\'s day', () => {
     expect(accepted.some(counters => counters.health_cli_report_rejected || counters.health_cli_report_failure_invalid)).toBe(false)
   })
 
+  // A gateway upgraded over an older CLI's queue: the two names go from its days, its `sent` record and its pending
+  // report, and from the devices' file, still an older build's. The pending report keeps its id, which counts once, so a
+  // first copy of it already taken is not counted again.
+  it.each([
+    ['retired names alone, so it goes empty', { dial_notice_answered_10m: 2, dial_notice_present_answered_10m: 1 }, {}],
+    ['a retired name and a kept one', { dial_notice_answered_10m: 2, dial_notice_shown: 4 }, { dial_notice_shown: 4 }],
+  ])('a retired name an older CLI left is never sent: pending, %s', async (_, left, kept) => {
+    const pending = { schemaVersion: 1, revision: 0, id: 'cf1c5a03-388c-4265-b5fb-a4c3d47e407f', day: TODAY }
+    const counted = { dial_notice_answered_10m: 3, dial_notice_present_answered_10m: 1 }
+    writeFileSync(file, JSON.stringify({ revision: 0,
+      days: { [day(-1)]: { dial_notice_answered_10m: 1 }, [TODAY]: { dial_notice_answered_10m: 3, dial_open_ok: 1 } },
+      dial: { series: 1, sent: { [TODAY]: { ...counted, dial_open_ok: 1 } }, earlierWaits: {}, closedThrough: day(-1),
+        baseline: false, usedDays: [], usedOutsideDays: [], valueDays: [] },
+      pending: { ...pending, counters: left } }))
+    devices({ [TODAY]: { dial_open_ok: 1, dial_notice_answered_10m: 5, dial_notice_present_answered_10m: 2 } })
+    start(); await flush()
+    expect(sent).toEqual([{ ...pending, counters: kept },
+      { schemaVersion: 1, revision: 0, id: expect.any(String), day: TODAY, counters: { dial_open_ok: 1 } }])
+    expect((sent as { id: string }[])[1].id).not.toBe(pending.id)
+    const saved = readFileSync(file, 'utf8')
+    for (const name of Object.keys(counted)) expect(saved).not.toContain(name)
+    expect(JSON.parse(saved)).toMatchObject({ pending: null, dial: { sent: { [TODAY]: { dial_open_ok: 1 } } } })
+  })
+
   it('a return goes on its own day, which the backend still takes', async () => {
     const expired: unknown[] = []
     request.mockImplementation(backendDays(expired))

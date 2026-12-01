@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MISSING_HELPER, REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
+import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { OTHER_ENGINE_STATES } from '../engines/otherEngines.js'
 import { Ledger, ledgerPath } from './ledger.js'
@@ -47,7 +47,7 @@ describe('a harness as the agent verbs show it', () => {
   })
 
   it('knows a held named state by the list, and any other sentence as recovering', () => {
-    for (const sentence of [MISSING_HELPER, REPLACED_PROGRAM, OPENCLAW_STATES.noGateway, "OpenClaw's local run stopped: boom"]) {
+    for (const sentence of [MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED, OPENCLAW_STATES.noGateway, "OpenClaw's local run stopped: boom"]) {
       expect(namedStateOf(frame('a', { namedState: sentence }))).toEqual({ sentence, held: true })
     }
     // A sentence this client does not know, as from a newer daemon, is never one only the person can fix.

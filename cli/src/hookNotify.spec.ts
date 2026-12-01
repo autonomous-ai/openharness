@@ -18,6 +18,7 @@ import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
 import { hookTokenPath } from './lib/hookAuth.js'
 import { isTrustedLocal, listenLocalSocket, localSocketName, socketPathIn } from './lib/localSocket.js'
 import { writeExecutable } from './testing/executableFixture.js'
+import { notAFile } from './testing/notAFile.js'
 
 // Every case here spawns the real hook as a child process, and several spawn shell shims for tmux, ps
 // and sqlite3 on top of that: its hooks get the room the suite gives each case (vitest.config.ts).
@@ -717,6 +718,46 @@ describe('hook notify terminal scope', () => {
 
     expect(requests).toEqual([])
     expect(() => readFileSync(join(dataDir, 'registry.json'), 'utf8')).toThrow()
+  })
+
+  it.skipIf(process.platform === 'win32')('a transcript that is not a regular file is no delegated session', () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'adapter-hook-codex-file-')))
+    tmpDirs.push(dir)
+    const dataDir = join(dir, 'data')
+    const codexHome = join(dir, 'codex')
+    const sessionId = '019f8dae-e5f4-7c11-90d1-600854063b2c'
+    const transcriptPath = join(codexHome, 'sessions', '2026', '07', `rollout-${sessionId}.jsonl`)
+    const other = join(dir, 'other')
+    mkdirSync(dataDir, { mode: 0o700 })
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, JSON.stringify({ type: 'session_meta', payload: { id: sessionId } }) + '\n')
+    notAFile(other)
+    // Reading what is not a regular file exits 3: what the hook opens is checked, whatever it found there.
+    const preload = join(dir, 'replaced.mjs')
+    writeFileSync(preload, `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
+const { statSync, readSync } = fs, path = ${JSON.stringify(transcriptPath)}, other = ${JSON.stringify(other)};
+fs.statSync = (asked, ...args) => {
+  const stat = statSync(asked, ...args);
+  if (asked === path && fs.existsSync(other)) fs.renameSync(other, path);
+  return stat;
+};
+fs.readSync = (fd, ...args) => {
+  if (!fs.fstatSync(fd).isFile()) process.exit(3);
+  return readSync(fd, ...args);
+}; syncBuiltinESMExports();\n`)
+
+    const result = spawnSync(process.execPath, [HOOK, '--port', '9', '--engine', 'codex', '--data-dir', dataDir, '--codex-home', codexHome], {
+      input: JSON.stringify({ hook_event_name: 'SessionStart', session_id: sessionId, transcript_path: transcriptPath, cwd: dir }),
+      env: {
+        PATH: process.env.PATH, HOME: dir, CODEX_HOME: codexHome, TMUX_PANE: '%8', TMUX_TMPDIR: dir,
+        NODE_OPTIONS: `--import ${pathToFileURL(preload).href}`,
+      },
+      encoding: 'utf8', timeout: 8_000, killSignal: 'SIGKILL',
+    })
+
+    expect(result.error).toBeUndefined()
+    expect({ status: result.status, signal: result.signal, stderr: result.stderr }).toEqual({ status: 0, signal: null, stderr: '' })
+    expect(statSync(transcriptPath).isFile()).toBe(false)
   })
 
   it('forwards tmux events regardless of legacy MACHINE_ID', async () => {

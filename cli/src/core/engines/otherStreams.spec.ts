@@ -12,6 +12,8 @@ const opened = (over: Partial<StreamOpened> = {}): StreamOpened => ({ turn: turn
   initial: [], lines: 0, evidence: [], abandoned: false, frames: [], ...over })
 const ok = (answer: unknown) => ({ version: STREAM_VERSION, answer })
 const OPEN = { live: false, abandon: false, held: false, store: null }
+const REFUSED = { version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' }
+const refusedFrame = (serial = 1) => frame(serial, { events: [], refused: true })
 function stopReservation() {
   let resolve!: () => void, reject!: (error: Error) => void
   const promise = new Promise<void>((done, failed) => { resolve = done; reject = failed })
@@ -902,6 +904,167 @@ describe('the other engines\' streams, as the core holds them', () => {
     // A resume answered with an error the reader does not retry is given up too.
     await vi.waitFor(() => expect(run.answers.open.mock.calls.at(-1)![0]).toHaveProperty('resume'))
     await vi.waitFor(() => expect(run.streams.follows('s1')).toBe(false))
+    run.streams.stop()
+  })
+
+  it('a refused stream and a refused open hold the row, end the stream, and leave it to a discovery pass', async () => {
+    vi.useFakeTimers()
+    const refused = vi.fn(), run = setup({ refused, held: vi.fn() })
+    await run.streams.open(row(), OPEN)
+    const token = run.answers.open.mock.calls[0][0].token as string
+    run.waits[0](ok({ pages: [{ token, frames: [frame(1), { ...refusedFrame(2), turn: turn('t:2') }, frame(3)] }, { token, frames: [frame(3)] }], lost: [token] }))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(refused).toHaveBeenCalledExactlyOnceWith(row())
+    expect(run.answers.op.mock.calls.map(([payload]) => [payload.op, payload.token])).toEqual([['forget', token]])
+    // What was read before it is taken, nothing after it, and no further wait is held for it.
+    expect(vi.mocked(run.deps.frame).mock.calls.map(([, f]) => f.serial)).toEqual([1])
+    expect(run.waits).toHaveLength(1)
+    expect(run.deps.reattach).not.toHaveBeenCalled()
+    expect([run.streams.has('s1'), run.streams.follows('s1')]).toEqual([true, false])
+    // Its turn can still be closed, by the core itself.
+    expect(run.streams.get('s1')!.turn).toEqual(turn('t:2'))
+    expect(await run.streams.close('s1', {})).toEqual([{ type: 'turn_ended', payload: {} }])
+    expect(ops(run)).toEqual(['forget'])
+    run.answers.open.mockResolvedValueOnce(REFUSED)
+    expect(await run.streams.open(row(), OPEN)).toBeNull()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(refused).toHaveBeenCalledTimes(2)
+    expect(run.deps.reattach).not.toHaveBeenCalled()
+    expect(run.answers.open).toHaveBeenCalledTimes(2)
+    // The reader says no hold of its own.
+    expect(vi.mocked(run.deps.held!).mock.calls.filter(([, held]) => held)).toEqual([])
+    // A later attach opens it anew.
+    expect(await run.streams.open(row(), OPEN)).not.toBeNull()
+    expect(run.streams.follows('s1')).toBe(true)
+    expect(run.waits).toHaveLength(2)
+    run.streams.stop()
+  })
+
+  it.each(['a first open', 'the frames of an open', 'an operation', 'a resume'])('a refusal holds the row wherever it comes, with no retry: %s', async (kind) => {
+    vi.useFakeTimers()
+    const refused = vi.fn(), run = setup({ refused, held: vi.fn() })
+    if (kind === 'a first open') run.answers.open.mockResolvedValueOnce(REFUSED)
+    if (kind === 'the frames of an open') run.answers.open.mockResolvedValueOnce(ok(opened({ frames: [refusedFrame()] })))
+    const answer = await run.streams.open(row(), OPEN)
+    expect(answer === null).toBe(kind === 'a first open' || kind === 'the frames of an open')
+    vi.mocked(run.deps.held!).mockClear()
+    if (kind === 'an operation') {
+      run.answers.op.mockResolvedValueOnce(ok({ frames: [refusedFrame()], turn: turn() }))
+      await run.streams.drain('s1')
+    }
+    if (kind === 'a resume') {
+      run.streams.disconnected()
+      run.answers.open.mockResolvedValueOnce(REFUSED)
+      run.streams.connected()
+    }
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(refused).toHaveBeenCalledExactlyOnceWith(row())
+    expect(run.deps.reattach).not.toHaveBeenCalled()
+    expect(run.answers.open).toHaveBeenCalledTimes(kind === 'a resume' ? 2 : 1)
+    expect(run.deps.frame).not.toHaveBeenCalled()
+    expect(vi.mocked(run.deps.held!).mock.calls).toEqual(kind === 'a resume' ? [[row(), true]] : [])
+    expect([run.streams.has('s1'), run.streams.follows('s1')]).toEqual([kind !== 'a first open', false])
+    run.streams.stop()
+  })
+
+  it.each(['a page', 'an operation', 'an open'])('while a Stop owns the row nothing is held, and it is attached again once the Stop settles: %s', async (kind) => {
+    vi.useFakeTimers()
+    const job = stopReservation(), refused = vi.fn()
+    let stopping: Promise<void> | undefined
+    const run = setup({ refused, held: vi.fn(), stopping: () => stopping })
+    let answer!: (value: Record<string, unknown>) => void
+    if (kind === 'an open') run.answers.open.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    const opening = run.streams.open(row(), OPEN)
+    if (kind !== 'an open') await opening
+    vi.mocked(run.deps.held!).mockClear()
+    stopping = job.promise
+    if (kind === 'a page') run.waits[0](ok({ pages: [{ token: run.answers.open.mock.calls[0][0].token, frames: [refusedFrame()] }], lost: [] }))
+    if (kind === 'an operation') {
+      run.answers.op.mockResolvedValueOnce(ok({ frames: [refusedFrame()], turn: turn() }))
+      await run.streams.drain('s1')
+    }
+    if (kind === 'an open') { answer(REFUSED); expect(await opening).toBeNull() }
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(ops(run)).toContain('forget')
+    expect(run.deps.held).not.toHaveBeenCalled()
+    expect(run.deps.reattach).not.toHaveBeenCalled()
+    stopping = undefined
+    job.resolve()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(refused).not.toHaveBeenCalled()
+    expect(run.deps.reattach).toHaveBeenCalledExactlyOnceWith(row())
+    run.streams.stop()
+  })
+
+  it.each(['gone', 'another engine', 'no one to tell'])('a refusal ends its stream and holds nothing: %s', async (kind) => {
+    vi.useFakeTimers()
+    const refused = vi.fn(), run = setup(kind === 'no one to tell' ? {} : { refused })
+    await run.streams.open(row(), OPEN)
+    const token = run.answers.open.mock.calls[0][0].token
+    if (kind === 'gone') run.sessions.delete('s1')
+    if (kind === 'another engine') run.sessions.set('s1', row('s1', 'grok'))
+    run.waits[0](ok({ pages: [{ token, frames: [refusedFrame()] }], lost: [] }))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(run.answers.op.mock.calls.map(([payload]) => [payload.op, payload.token])).toEqual([['forget', token]])
+    expect(run.streams.follows('s1')).toBe(false)
+    expect(refused).not.toHaveBeenCalled()
+    expect(run.deps.reattach).not.toHaveBeenCalled()
+    run.streams.stop()
+  })
+
+  it.each([
+    ['a page', 'the path its row had', false], ['the answer to its row\'s new path', 'the path its row had', false],
+    ['a page', 'the path its stream was given since', true], ['a page', 'the path it was resumed on', true],
+  ] as const)('a refusal in %s holds only a row still on that path, and a row that moved on is attached again: %s', async (kind, path, holds) => {
+    vi.useFakeTimers()
+    const refused = vi.fn(), run = setup({ refused, held: vi.fn() }), moved = { ...row(), transcriptPath: '/t/moved.jsonl' }
+    await run.streams.open(row(), OPEN)
+    run.sessions.set('s1', moved)
+    const refusal = ok({ frames: [refusedFrame()], turn: turn() })
+    if (kind !== 'a page') run.answers.op.mockResolvedValueOnce(refusal)
+    if (kind !== 'a page' || path === 'the path its stream was given since') await run.streams.tail('s1', '/t/moved.jsonl', false)
+    if (path === 'the path it was resumed on') {
+      run.streams.disconnected(); run.streams.connected()
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    const token = run.answers.open.mock.calls.at(-1)![0].token
+    if (kind === 'a page') run.waits.at(-1)!(ok({ pages: [{ token, frames: [refusedFrame()] }], lost: [] }))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(refused.mock.calls).toEqual(holds ? [[moved]] : [])
+    expect(vi.mocked(run.deps.reattach).mock.calls).toEqual(holds ? [] : [[moved]])
+    // Its stream is over either way.
+    expect(run.answers.op.mock.calls.filter(([payload]) => payload.op === 'forget' && payload.token === token)).toHaveLength(1)
+    run.streams.stop()
+  })
+
+  it('a refusal of a path its row has moved on from, while a Stop owns the row, has it attached again once the Stop settles', async () => {
+    vi.useFakeTimers()
+    const job = stopReservation(), refused = vi.fn()
+    let stopping: Promise<void> | undefined
+    const run = setup({ refused, stopping: () => stopping })
+    await run.streams.open(row(), OPEN)
+    run.sessions.set('s1', { ...row(), transcriptPath: '/t/moved.jsonl' })
+    stopping = job.promise
+    run.waits[0](ok({ pages: [{ token: run.answers.open.mock.calls[0][0].token, frames: [refusedFrame()] }], lost: [] }))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(run.deps.reattach).not.toHaveBeenCalled()
+    stopping = undefined; job.resolve()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(run.deps.reattach).toHaveBeenCalledOnce()
+    expect(refused).not.toHaveBeenCalled()
+    run.streams.stop()
+  })
+
+  it.each(['forgotten', 'rebound', 'answered another error'])('an open holds nothing for a session %s while it was asked', async (kind) => {
+    const refused = vi.fn(), run = setup({ refused })
+    let answer!: (value: Record<string, unknown>) => void
+    run.answers.open.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    const opening = run.streams.open(row(), OPEN)
+    if (kind === 'forgotten') run.streams.forget('s1')
+    if (kind === 'rebound') run.sessions.set('s1', { ...row(), transcriptPath: '/new/file' })
+    answer(kind === 'answered another error' ? { ...REFUSED, error: 'ENGINE_INVALID_REQUEST' } : REFUSED)
+    expect(await opening).toBeNull()
+    expect(refused).not.toHaveBeenCalled()
     run.streams.stop()
   })
 })

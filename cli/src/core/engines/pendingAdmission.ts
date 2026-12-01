@@ -1,4 +1,5 @@
 /** Core owns pending hook admission. A late lookup cannot replace a newer hook or binding. */
+import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { errorKind } from '../../lib/log.js'
 import { compareAdmissionOrder, createAdmissionOrder, type AdmissionOrder } from './admissionOrder.js'
 
@@ -125,8 +126,10 @@ export function createPendingAdmissions({ retryMs = 1_000, capacity = 64, isProc
         && !leaders(key, job).some(other => other !== job && conversation(other) !== conversation(job))
       try { decision = await job.request.commit(decision.value, mayCommit) }
       catch (error) {
+        const said = error instanceof Error ? error.message : 'commit unavailable'
+        // A named state is the person's to read as it is (lib/agentFrame.ts); any other failure is the daemon's wait.
         decision = { kind: 'hold', code: 'DURABLE_ADMISSION_WAIT', failure: errorKind(error),
-          reason: `Waiting for durable hook admission: ${error instanceof Error ? error.message : 'commit unavailable'}`.slice(0, 1024) }
+          reason: said === TRANSCRIPT_REPLACED ? said : `Waiting for durable hook admission: ${said}`.slice(0, 1024) }
       }
     }
     if (!current(key, job)) { discard(key, job); notified(job.request.reject('stale_hook')); return }

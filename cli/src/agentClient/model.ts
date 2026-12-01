@@ -6,7 +6,7 @@ import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
 import type { AgentLaunch } from '../lib/registry.js'
 import type { EngineLiveness } from '../lib/paneEngineProcess.js'
 import { HACHI_ID } from '../dsh/builtinIds.js'
-import { MISSING_HELPER, REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
+import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { engineName } from '../messages/model.js'
 import type { Ledger, LedgerMember } from './ledger.js'
@@ -143,7 +143,7 @@ export function stateOf(frame: Frame): State {
 
 /** The sentences only the person can clear. Any other is a state Harness recovers from by itself: a sentence from a
  *  newer daemon is one too, so a client never tells the person to fix what it does not know. */
-const HELD: ReadonlySet<string> = new Set<string>([...Object.values(OPENCLAW_STATES), MISSING_HELPER, REPLACED_PROGRAM])
+const HELD: ReadonlySet<string> = new Set<string>([...Object.values(OPENCLAW_STATES), MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED])
 
 /** [frame]'s named state and whether it is held, or nothing: a stopped, offline or cloud harness is never held, and a
  *  sentence that is not a non-empty string (an older or malformed frame) is no sentence. */

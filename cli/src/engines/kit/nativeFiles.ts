@@ -1,7 +1,7 @@
 /** Fresh synchronous file evidence for eager binding; each instance belongs to one operation. */
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, type BigIntStats } from 'node:fs'
 import { dirname } from 'node:path'
-import { IdentityReadUnavailable } from './identityScan.js'
+import { IdentityReadUnavailable, TRANSCRIPT_REPLACED } from './identityScan.js'
 import { NativeEvidenceBudget, nativeUnavailable } from './nativeEvidence.js'
 import { nativeFileKey, NativePaths } from './nativePaths.js'
 import { firstLine, nativeSessionMeta, type NativeFirstRecord } from './nativeHeader.js'
@@ -61,9 +61,12 @@ export class NativeFiles {
     this.budget.step()
     let fd: number | undefined
     try {
+      // Every file read here is a transcript, and these are the words its agent shows, of one open() rejects too.
+      if (!location.info.isFile()) throw new IdentityReadUnavailable('', TRANSCRIPT_REPLACED)
       fd = openSync(location.path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
       const before = fstatSync(fd, { bigint: true })
-      if (!before.isFile() || nativeFileKey(before) !== nativeFileKey(location.info)
+      if (!before.isFile()) throw new IdentityReadUnavailable('', TRANSCRIPT_REPLACED)
+      if (nativeFileKey(before) !== nativeFileKey(location.info)
         || (typeof process.getuid === 'function' && before.uid !== BigInt(process.getuid()))) {
         return nativeUnavailable('the binding file has an unconfirmed identity, owner or type')
       }

@@ -50,8 +50,9 @@ export interface FactsDeps {
 
 export interface BundleFacts { status: string; versions: string[]; deviceAppLogsDir: string | undefined }
 
-/** The real runner. Its time ends it with SIGKILL, as `claudeRunner` (devices/claudePlugin.ts): a status command that
- *  does not end on TERM would hold the export past the desktop app's wait. */
+/** The real runner. Its time ends it with SIGKILL: a status command that does not end on TERM would hold the export past
+ *  the desktop app's wait. The Harness Device app may end the export and all it started, on Windows an engine too, so a
+ *  status asks one nothing that can hold a login: Claude Code its `--version` alone, Codex nothing. */
 export const runCommand: Run = (file, args, timeoutMs) => new Promise((resolve) => {
   const child = execFile(file, [...args],
     { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: FACT_OUTPUT_MAX_BYTES, windowsHide: true },

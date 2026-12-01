@@ -7,7 +7,8 @@
  * - a CLI update writes the folder at its own version, and Claude Code's update is counted;
  * - a Codex in another home gets the skill once the open scan sees the rollout it holds, and a file 0.6.58 wrote in the
  *   default home is brought current; a skill the person deletes stays deleted, `disable` removes every copy Harness
- *   wrote and leaves a person's own, and `enable` brings it back with no restart;
+ *   wrote and leaves a person's own, and `enable` brings it back with no restart; a Codex in a home under the daemon's
+ *   temporary folder gets nothing in the same scans;
  * - Claude Code's `disable` stays through an attach, and its `enable` brings the plugin and the skill back;
  * - the plugin uninstalled with Claude Code's own `claude plugin` is never installed again, and its skill goes;
  * - with the plugin not on, a Claude agent Harness runs brings Claude Code's skill
@@ -19,7 +20,7 @@
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
@@ -205,6 +206,7 @@ describe('the dial set up from its first attach', () => {
     const { d, desk } = await fresh()
     const codexHome = d.env.CODEX_HOME!
     const other = join(d.env.HOME!, 'codex-other'), mine = join(d.env.HOME!, 'codex-mine'), old = join(d.env.HOME!, 'codex-old')
+    const temporary = join(d.env.TMPDIR!, 'codex-temporary')
     const theirs = '---\nname: dial\ndescription: my own\n---\n\nMine.\n'
     mkdirSync(dirname(skillOf(mine)), { recursive: true })
     writeFileSync(skillOf(mine), theirs)
@@ -214,20 +216,29 @@ describe('the dial set up from its first attach', () => {
     await hold(d, rollout(join(other, ...day)))
     await hold(d, rollout(join(mine, ...day)))
     await hold(d, rollout(join(old, 'archived_sessions')))
-    // What the scan will read: the three rollouts, each held.
-    await until('the three rollouts held', () => daemonLsof(d, '-c', 'codex').filter((name) => name.includes('/rollout-')).length === 3, 30_000, 100)
+    await hold(d, rollout(join(temporary, ...day)))
+    // What the scan will read: the four rollouts, each held.
+    await until('the four rollouts held', () => daemonLsof(d, '-c', 'codex').filter((name) => name.includes('/rollout-')).length === 4, 30_000, 100)
     const recorded = (): string[] => [...setupRecord(d)?.homes?.codex ?? []].sort()
     const leftRemoved = (): number => logLines(d, '[device] dial setup · codex · left removed').length
+    /** The passes that wrote a Codex skill, each over once it reports. */
+    const wrote = (): number => logLines(d, 'dial skill: ').filter((line) => /codex wrote [1-9]/.test(line)).length
+    /** A scan read the temporary home, said so once a process, and left it as its Codex made it. */
+    const temporaryLeft = (): void => {
+      expect(readdirSync(temporary)).toEqual(['sessions'])
+      expect(logLines(d, '[device] dial setup · codex · skipped · temporary')).toHaveLength(1)
+    }
 
     await plugged(desk)
     await until('0.6.58\'s file brought current', () => read(skillOf(codexHome)) === DIAL_SKILL, 45_000, 100)
     await until('the skill in the other home', () => read(skillOf(other)) === DIAL_SKILL, 45_000, 100)
-    await until('both homes recorded', () => recorded().join() === [join(codexHome, 'skills'), join(other, 'skills')].sort().join(), 30_000, 50)
     // The attach's pass wrote the default home, the scan's the other: each pass reports once it is over, so every
     // owner the scan read was handled by then.
-    await until('the scan\'s report', () => logLines(d, 'dial skill: ').filter((line) => /codex wrote [1-9]/.test(line)).length >= 2, 30_000, 50)
+    await until('the scan\'s report', () => wrote() >= 2, 30_000, 50)
     expect(read(skillOf(mine))).toBe(theirs)
     expect(existsSync(join(old, 'skills'))).toBe(false)
+    temporaryLeft()
+    await until('both homes recorded', () => recorded().join() === [join(codexHome, 'skills'), join(other, 'skills')].sort().join(), 30_000, 50)
 
     // The person deletes the other home's skill: the next attach finds it gone and leaves it so.
     rmSync(join(other, 'skills', 'dial'), { recursive: true })
@@ -253,11 +264,16 @@ describe('the dial set up from its first attach', () => {
 
     // Enabled, and an attach runs a scan: the same daemon, never restarted. The daemon's fake Codex is 0.160.0
     // (harness/fakeEngine.mjs), older than the plugin `enable` also sets up: the skill comes back, and the person is told.
+    const wroteBefore = wrote()
     expect(await device(d, ['codex', 'enable'])).toMatchObject({ code: 1, err: `Codex ${MIN_CODEX} or later is needed.\n` })
     expect(read(skillOf(codexHome))).toBe(DIAL_SKILL)
     await desk.unplug('E2E-A')
     await plugged(desk)
     await until('the skill in the other home again', () => read(skillOf(other)) === DIAL_SKILL, 45_000, 100)
+    // That scan's pass is over, so it read the temporary home too. The default home's skill is the one `enable` wrote:
+    // the attach's pass writes nothing, and only the scan's reports.
+    await until('that scan\'s report', () => wrote() > wroteBefore, 30_000, 50)
+    temporaryLeft()
     expect(read(skillOf(mine))).toBe(theirs)
     noPathLogged(d)
   })

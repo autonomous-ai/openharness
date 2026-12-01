@@ -30,7 +30,9 @@ import {
 import { randomUUID } from 'crypto'
 import { join, basename, dirname, relative, isAbsolute } from 'path'
 import { machineNames } from './machineNames.js'
-import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
+import { IdentityReadUnavailable, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
+import { windowsShape } from '../engines/kit/transcriptOpen.js'
+import { TRANSCRIPT_BACK } from './transcriptControls.js'
 import { env } from '../config/env.js'
 import { engineHomeSnapshot, sessionRoots, type EngineHomeSnapshot } from './engineHomes.js'
 import { transcriptRoot as TRANSCRIPT_ROOT, needsHomeCatalog, savedTranscriptEvidence, transcriptEvidence, transcriptRootEvidence } from '../engines/transcriptBindings.js'
@@ -1183,8 +1185,10 @@ function transcriptRoots(engine: AgentEngine, root: (() => string) | 'store', co
   return root === 'store' ? sessionRoots(engine, codexHome, snapshot) : [root()]
 }
 
-export function validTranscriptPath(engine: AgentEngine, filePath: string, codexHome?: string, allowMissing = false): boolean {
-  return checkTranscriptPath(engine, filePath, codexHome, allowMissing, false)
+/** On Windows a path that is not on a drive is none, and is not looked up. */
+export function validTranscriptPath(engine: AgentEngine, filePath: string, codexHome?: string, allowMissing = false,
+  platform: NodeJS.Platform = process.platform): boolean {
+  return !windowsShape(filePath, platform) && checkTranscriptPath(engine, filePath, codexHome, allowMissing, false)
 }
 
 /** Existing control candidates: an unreadable path cannot be excluded from a complete identity pool. */
@@ -2153,9 +2157,12 @@ class Registry {
       if (!entry) return null
       if (!entry.sessionId || !entry.transcriptPath) return structuredClone(entry)
       const proof = savedTranscriptEvidence(entry.engine, entry.sessionId, entry.transcriptPath, entry.codexHome ?? undefined)
+      // What was there was not its transcript: with that gone, its transcript may still come back, so the row stays held.
+      if (!proof.path && entry.identityHold === TRANSCRIPT_REPLACED && !existsSync(entry.transcriptPath)) throw new IdentityReadUnavailable('', TRANSCRIPT_REPLACED)
       // Stage the change without releasing the live index. A daemon-down hook may have bound another
       // conversation since load; a three-way save of this repair must never overwrite that newer bind.
       const candidate = { ...entry }
+      const recovering = entry.identityHold === TRANSCRIPT_REPLACED ? TRANSCRIPT_BACK : 'Waiting for transcript interpretation to recover.'
       if (!proof.path) Object.assign(candidate, { sessionId: '', boundAt: null, transcriptPath: null, source: null, lastTranscriptAt: Date.now() })
       else if (proof.path !== entry.transcriptPath) {
         candidate.transcriptPath = proof.path
@@ -2169,7 +2176,7 @@ class Registry {
       if (!saved) return null
       delete saved.identityHold
       saved.evidenceRevision = ++this.evidenceRevision
-      if (saved.sessionId) saved.interpretationHold = 'Waiting for transcript interpretation to recover.'
+      if (saved.sessionId) saved.interpretationHold = recovering
       else delete saved.interpretationHold
       return structuredClone(saved)
     })

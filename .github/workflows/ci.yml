@@ -1387,7 +1387,8 @@ jobs:
           unittest.main(module="test_ci_plan", argv=["cross-read-scan", "-v", *test_ci_plan.FullCheckoutTests.NAMES])'
 
   required:
-    name: ci/required
+    # A run by hand covers one scope: its gate is never the pull request's own check on the same head.
+    name: ${{ github.event_name == 'workflow_dispatch' && 'ci/by-hand' || 'ci/required' }}
     needs: [plan, process-checks, desktop-tests, companion-subsystems, cli-typecheck, cli-tests, tui-test,
             backend-desk, backend-integration, website-checks, os-checks, provider-checks, firmware-checks, pro-firmware-build, pro-golden,
             mobile-checks, daemons-checks, store-checks, pty-checks, device-app-checks, windows-e2e, linux-e2e, linux-e2e-summary,

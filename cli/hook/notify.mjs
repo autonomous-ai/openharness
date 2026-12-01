@@ -1895,7 +1895,9 @@ function isCodexSubagent(input, p) {
   if (!file || !validTranscriptPath('codex', file, p)) return false
   let fd = null
   try {
-    fd = openSync(file, 'r')
+    // What is not a regular file is not read. Windows has no O_NONBLOCK: an absent flag is 0.
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK)
+    if (!fstatSync(fd).isFile()) return false
     const buffer = Buffer.alloc(CODEX_META_MAX_BYTES)
     const bytes = readSync(fd, buffer, 0, buffer.length, 0)
     const firstLine = buffer.subarray(0, bytes).toString('utf8').split('\n').find((line) => line.trim())

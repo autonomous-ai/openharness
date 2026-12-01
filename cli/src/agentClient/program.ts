@@ -13,9 +13,9 @@
  * also need `programs-reply`?) is one line to change.
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { lockOwnerAlive, lockStartMarker, processLockIdentity, type LockGeneration } from '../lib/processLiveness.js'
+import { FileLockBusy, withFileLock, withFileLockSync } from '../lib/fileLock.js'
 import { atomicWriteFile, jsonObject, readState, requireState } from '../lib/secureState.js'
 import { AgentClientError } from './daemon.js'
 
@@ -145,14 +145,16 @@ export class ProgramRecords {
 
   /** Changes the file under its lock: [change] gets the rows by id and returns nothing; they are written back whole. */
   update(change: (rows: Map<string, ProgramHarness>) => void): void {
-    withFileLockSync(`${this.path}.lock`, () => {
-      // A file that cannot be read now throws (StateFileUnreadable): read as none, the write would forget every harness.
-      const rows = new Map(harnessesIn(requireState(this.path, jsonObject, 'cache')).map((h) => [h.agentId, h]))
-      change(rows)
-      const file: ProgramFile = { v: 1, harnesses: Object.fromEntries(rows) }
-      mkdirSync(this.dataDir, { recursive: true })
-      atomicWriteFile(this.path, JSON.stringify(file), 'cache')
-    })
+    try {
+      withFileLockSync(`${this.path}.lock`, () => {
+        // A file that cannot be read now throws (StateFileUnreadable): read as none, the write would forget every harness.
+        const rows = new Map(harnessesIn(requireState(this.path, jsonObject, 'cache')).map((h) => [h.agentId, h]))
+        change(rows)
+        const file: ProgramFile = { v: 1, harnesses: Object.fromEntries(rows) }
+        mkdirSync(this.dataDir, { recursive: true })
+        atomicWriteFile(this.path, JSON.stringify(file), 'cache')
+      }, { waitMs: 2_000 })
+    } catch (error) { throw busy(error, 'The program harness record is busy. Try again.') }
   }
 
   put(harness: ProgramHarness): void { this.update((rows) => { rows.set(harness.agentId, harness) }) }
@@ -189,51 +191,8 @@ export function ownedBy(dataDir: string, agentId: string, tokenHash: string): bo
 
 // ── Locks ─────────────────────────────────────────────────────────────────────────────────────────
 
-const LOCK_STEP_MS = 10
-const OWNERLESS_STALE_MS = 1_000
-const pause = new Int32Array(new SharedArrayBuffer(4))
-
-function lockText(lock: string): string | null {
-  try { return readFileSync(lock, 'utf8') } catch { return null }
-}
-
-/** Removes [lock] when the process it names is gone (or it named no one for too long): whether to try again now. */
-function takeOver(lock: string): boolean {
-  const seen = lockText(lock)
-  if (seen === null) return true
-  let owner: (LockGeneration & { pid?: unknown }) | null = null
-  try { owner = JSON.parse(seen) } catch { /* names no one */ }
-  const pid = Number(owner?.pid)
-  const stale = (() => { try { return Date.now() - statSync(lock).mtimeMs > OWNERLESS_STALE_MS } catch { return true } })()
-  if (pid > 0 ? lockOwnerAlive(pid, lockStartMarker(owner)) : !stale) return false
-  if (lockText(lock) === seen) rmSync(lock, { force: true })
-  return true
-}
-
-function tryLock(lock: string, mine: string): boolean {
-  let fd: number
-  try { fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600) } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    return false
-  }
-  // not a state file: the lock's owner; a lock that names no one is taken over once stale
-  try { writeFileSync(fd, mine) } finally { closeSync(fd) }
-  return true
-}
-
-const lockOwner = (): string => JSON.stringify({ pid: process.pid, ...processLockIdentity(process.pid) })
-
-function withFileLockSync<T>(lock: string, body: () => T, waitMs = 2_000): T {
-  const mine = lockOwner()
-  const deadline = Date.now() + waitMs
-  for (;;) {
-    if (tryLock(lock, mine)) break
-    if (takeOver(lock)) continue
-    if (Date.now() >= deadline) throw new AgentClientError('BUSY', 'The program harness record is busy. Try again.')
-    Atomics.wait(pause, 0, 0, LOCK_STEP_MS)
-  }
-  try { return body() } finally { rmSync(lock, { force: true }) }
-}
+/** [error], or BUSY in [words] when it is a lock not had in time. */
+const busy = (error: unknown, words: string): unknown => error instanceof FileLockBusy ? new AgentClientError('BUSY', words) : error
 
 /**
  * Runs [body] holding the lock for program harness [name] in [dataDir]: two `ensure`s for one name at once, from two
@@ -244,13 +203,7 @@ export async function withProgramLock<T>(dataDir: string, name: string, body: ()
   mkdirSync(dataDir, { recursive: true })
   const key = createHash('sha256').update(name.trim().toLowerCase()).digest('hex').slice(0, 16)
   const lock = join(dataDir, `program-ensure-${key}.lock`)
-  const mine = lockOwner()
-  const deadline = Date.now() + waitMs
-  for (;;) {
-    if (tryLock(lock, mine)) break
-    if (takeOver(lock)) continue
-    if (Date.now() >= deadline) throw new AgentClientError('BUSY', `Another ensure of "${name}" is still running. Try again.`)
-    await new Promise((done) => setTimeout(done, 25))
+  try { return await withFileLock(lock, body, { waitMs, stepMs: 25 }) } catch (error) {
+    throw busy(error, `Another ensure of "${name}" is still running. Try again.`)
   }
-  try { return await body() } finally { rmSync(lock, { force: true }) }
 }

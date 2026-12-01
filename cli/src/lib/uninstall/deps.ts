@@ -11,6 +11,7 @@ import { AUTH_DIR } from '../authSession.js'
 import { daemonPort, isAlive, readPid } from '../daemonState.js'
 import { SpawnLockBusyError, withSpawnLock } from '../daemonSpawnLock.js'
 import { stopDaemonProcess } from '../daemonStop.js'
+import { engineRuns } from '../engineRuns.js'
 import { gridCredentialsPath, gridCredentialsExist } from '../gridCredentials.js'
 import { ownedBinEntries } from '../launchers.js'
 import { runtimeShortRoot } from '../localSocket.js'
@@ -48,6 +49,7 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
   const service = platform.service
   const out = (text: string) => line(1, text)
   const marker = harnessPath(UNINSTALL_MARKER, home)
+  const runs = engineRuns(env.ADAPTER_DATA_DIR)
   return {
     platform: process.platform, cwd: process.cwd(), home, roots, binDir,
     cliDir: env.ADAPTER_CLI_DIR, dataDir: env.ADAPTER_DATA_DIR, authDir: AUTH_DIR,
@@ -125,15 +127,17 @@ export async function uninstallDeps(options: { tildify: (path: string) => string
         claudeHome: dirname(env.CLAUDE_PROJECTS_DIR), codexHome: env.CODEX_HOME,
         claudeIn: async (engineHome) => {
           const bin = await (claude ??= engineLookup('claude', true))
-          return bin === null ? null : claudePointed(bin, engineHome, engineHome, true)
+          return bin === null ? null : claudePointed(bin, engineHome, engineHome)
         },
         codexIn: async (engineHome) => {
           const bin = await (codex ??= engineLookup('codex', true))
-          return bin === null ? null : codexPointed(bin, engineHome, engineHome, true)
+          return bin === null ? null : codexPointed(bin, engineHome, engineHome)
         },
+        hold: (engine, waitMs) => runs.hold(engine, waitMs), running: (engine) => runs.running(engine),
         starting, now: Date.now, tildify: options.tildify,
       }, { keepData })
     },
+    runningCommands: () => runs.running(),
     // The managed tmux link points into runtime, under the root the table gives it.
     removeLaunchers: () => ownedBinEntries(env.HARNESS_BIN_DIR, join(env.ADAPTER_CLI_DIR, 'cli.js'), harnessRoot(HARNESS_ENTRIES.runtime, home)).map((path) => {
       // Unlinked, never followed (ownedBinEntries): rmSync without recursive removes a link, not what it names.

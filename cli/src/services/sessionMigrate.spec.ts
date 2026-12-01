@@ -1,11 +1,16 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { env } from '../config/env.js'
+import { openTranscript, TranscriptRefused } from '../engines/kit/transcriptOpen.js'
 import { createSessionMigrate, productionMigrateDeps, type MigrateDeps } from './sessionMigrate.js'
 
+vi.mock('../engines/kit/transcriptOpen.js', async (original) => {
+  const actual = await original<typeof import('../engines/kit/transcriptOpen.js')>()
+  return { ...actual, openTranscript: vi.fn(actual.openTranscript) }
+})
 vi.mock('../lib/engineProbe.js', () => ({ probeEngines: vi.fn(async (engines: string[]) => engines.map(engine => ({ engine, installed: true, signedIn: true }))) }))
 vi.mock('../lib/loginShellEnv.js', async (original) => ({ ...await original<object>(), warmLoginShellEnvironment: vi.fn(async () => ({})) }))
 const versionRun = vi.hoisted(() => ({ result: { code: 0, output: 'codex-cli 0.130.0\n' } as { code: number; output: string } | null }))
@@ -125,6 +130,18 @@ describe('agent_session_migrate', () => {
     const subagent = deps({}, { resolve: vi.fn(async () => agent({ transcriptPath: null })), findTranscript: vi.fn(async () => '/p/s/subagents/agent-1.jsonl') })
     expect(await ask(subagent)).toStrictEqual({ error: 'NO_SESSION' })
     expect(subagent.conversations.transcriptOk).not.toHaveBeenCalled()
+  })
+
+  it('reads the agent\'s transcript through the one opener, and a refused one converts nothing', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await ask(deps())).not.toHaveProperty('error')
+    expect(openTranscript).toHaveBeenCalledWith(transcript)
+    rmSync(codexHome, { recursive: true })
+    vi.mocked(openTranscript).mockRejectedValueOnce(new TranscriptRefused('not-a-file'))
+    expect(await ask(deps())).toStrictEqual({ error: 'CONVERT_FAILED' })
+    expect(existsSync(codexHome)).toBe(false)
+    expect(failed.mock.calls.join()).not.toContain(transcript)
   })
 
   it('needs the other engine installed here and not signed out', async () => {

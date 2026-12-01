@@ -13,6 +13,7 @@ import * as codexPlugin from '../devices/codexPlugin.js'
 import { carriedCodexHash, type CodexRun, installedRoot, MIN_CODEX } from '../devices/codexPlugin.js'
 import { readConfigText, writePluginTrust } from '../devices/codexPluginTrust.js'
 import { MAX_HOMES } from '../devices/dialSkillFiles.js'
+import type { RunningCommand } from '../lib/engineRuns.js'
 import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup, type DialCodexPluginSetupDeps } from './dialCodexPluginSetup.js'
 
 // A copy of the module, so a test can watch what the pass asks of it.
@@ -24,6 +25,8 @@ const REMOVE = `plugin remove ${PLUGIN}`
 const OWN_GIT = '[marketplaces.openharness]\nsource_type = "git"\nsource = "https://github.com/autonomous-ai/openharness.git"\n'
 const HOUR = 3_600_000
 const VERSION = '0.6.59'
+/** What a home whose `plugin add` was left is recorded under. */
+const NOT_SET_UP = '0.0.0'
 
 /** The device plugin as Codex installs it (codexPluginTrust.spec.ts's tree), under the marketplace folder's path. */
 const DEVICE: Readonly<Record<string, string>> = {
@@ -84,11 +87,21 @@ const touch = (home: string): void => {
   utimesSync(installedRoot(home), at, at)
 }
 
+const working: RunningCommand = { engine: 'codex', words: 'plugin add', pid: 4242, began: 0, left: true }
+/** This call's own command, left at its time; one not started beside another that runs; one that could not be recorded. */
+const LEFT: ClaudeAnswer = { code: null, stdout: '', stderr: '', timedOut: true, running: working }
+const BUSY: ClaudeAnswer = { code: null, stdout: '', stderr: '', busy: true, running: working }
+const UNRECORDED: ClaudeAnswer = { code: null, stdout: '', stderr: '', unrecorded: 'ENOSPC' }
+/** Each with what the setup counts of it. */
+const NOT_OVER: Array<[reason: string, answer: ClaudeAnswer]> = [['busy', BUSY], ['still running', LEFT], ['record ENOSPC', UNRECORDED]]
+
 interface FakeOptions {
   /** Read at each `--version`, so a spec can change it. */
   version?: string
   /** Calls that exit 1, with a line naming the home as Codex's own does. */
   fail?: string[]
+  /** Calls answered so, which change nothing. */
+  instead?: Record<string, ClaudeAnswer>
   /** Sees each call before it is answered. */
   on?: (call: string) => void
   /** Changes the copy `plugin add` made, as a marketplace that is not the carried copy would. */
@@ -103,7 +116,7 @@ interface FakeOptions {
  * both out again.
  */
 function fakeCodex(home: string, folder: string, options: FakeOptions = {}) {
-  const { fail = [], on, installed, printed } = options
+  const { fail = [], instead = {}, on, installed, printed } = options
   const calls: string[] = []
   const append = (text: string): void => writeFileSync(configFile(home), `${existsSync(configFile(home)) ? configOf(home) : ''}${text}`)
   const answer = (stdout = ''): ClaudeAnswer => ({ code: 0, stdout, stderr: '' })
@@ -111,6 +124,7 @@ function fakeCodex(home: string, folder: string, options: FakeOptions = {}) {
     const call = args.join(' ')
     calls.push(call)
     on?.(call)
+    if (instead[call]) return instead[call]
     if (fail.includes(call)) return { code: 1, stdout: '', stderr: `Error: ${home}/config.toml is read-only\n` }
     if (call === '--version') return answer(`codex-cli ${options.version ?? MIN_CODEX}\n`)
     if (call === `plugin marketplace add ${folder}`) {
@@ -147,6 +161,8 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
     /** What cli.js carries: null in a run from the sources. */
     files: FILES as ClaudePluginFiles | null,
     found: true,
+    /** Whether a command of Codex's has its turn, as the record says. */
+    held: false,
   }
   const options = new Map<string, FakeOptions>()
   const fakes = new Map<string, ReturnType<typeof fakeCodex>>()
@@ -162,6 +178,7 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
   const records: Array<[string, string | null]> = []
   const trust = vi.fn<DialCodexPluginSetupDeps['trust']>((home, root, expected) => writePluginTrust(home, root, expected))
   const wanted = vi.fn(() => state.wanted)
+  const held = vi.fn(async () => state.held)
   const deps: DialCodexPluginSetupDeps = {
     platform: process.platform,
     version: VERSION,
@@ -185,13 +202,14 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
       return true
     },
     trust,
+    held,
     now: () => state.now,
     count: (kind, reason) => { counted.push(reason === undefined ? [kind] : [kind, reason]) },
     ...over,
   }
   /** Another devices process over the same record, as after a CLI update. */
   const make = (more: Partial<DialCodexPluginSetupDeps> = {}) => createDialCodexPluginSetup({ ...deps, ...more })
-  return { setup: make(), make, state, options, fake, looked, shells, counted, records, trust, wanted, marketplace }
+  return { setup: make(), make, state, options, fake, looked, shells, counted, records, trust, wanted, held, marketplace }
 }
 
 describe('createDialCodexPluginSetup', () => {
@@ -665,6 +683,35 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.fake(r.home).calls).toEqual([...tried, '--version', REMOVE])
   })
 
+  // What is owed goes with this process: from there the record alone says where the plugin is.
+  it('a removal after a disable that fails records its home as not set up, until the plugin is out of it', async () => {
+    const r = await owing()
+    expect(r.state.recorded).toEqual({ [r.home]: NOT_SET_UP })
+
+    // Wanted again in another devices process: a first setup, as the home had none.
+    r.state.wanted = true
+    await r.make().pass()
+    expect(r.state.recorded).toEqual({ [r.home]: VERSION })
+    expect(r.counted).toEqual([['failed', 'remove · exit 1'], ['set up']])
+  })
+
+  it('a removal after a disable that fails, not recorded either, is failed · record too, and owed all the same', async () => {
+    const r = rig()
+    const home = codexHome()
+    const fail = [REMOVE]
+    r.state.homes = [home]
+    r.state.saves = false
+    r.options.set(home, { fail, on: (call) => { if (call === ADD) r.state.wanted = false } })
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', 'record'], ['failed', 'remove · exit 1']])
+    expect(r.state.recorded).toEqual({})
+
+    fail.pop()
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(existsSync(installedRoot(home))).toBe(false)
+  })
+
   it('an owed removal in a home whose marketplace became the person\'s own removes nothing there, and is owed no more', async () => {
     const r = await owing()
     const calls = [...r.fake(r.home).calls]
@@ -721,6 +768,331 @@ describe('createDialCodexPluginSetup', () => {
     await r.setup.pass()
     expect(r.fake(r.home).calls).toEqual([...calls, '--version', REMOVE])
     expect(r.counted).toEqual([['failed', 'remove · exit 1']])
+  })
+
+  /** A home whose `plugin add` was left at 0. [adds]: what the left command writes; [ends]: it did, and ended by itself,
+   *  so Codex answers again. */
+  async function leftAdd() {
+    const r = rig()
+    const home = codexHome()
+    const instead: Record<string, ClaudeAnswer> = { [ADD]: LEFT }
+    r.state.homes = [home]
+    r.options.set(home, { instead })
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', 'still running']])
+    const adds = () => fakeCodex(home, r.marketplace).run(ADD.split(' '), 0)
+    return {
+      ...r, home, instead, adds,
+      ends: async () => {
+        await adds()
+        for (const call of Object.keys(instead)) delete instead[call]
+        r.state.held = false
+      },
+      removals: () => r.fake(home).calls.filter((call) => call === REMOVE).length,
+    }
+  }
+
+  // The add goes on by itself after its time, so a `disable` in the meantime cannot take out what it puts in.
+  it('a plugin add left, then disable: nothing within its hour, owed while it runs, and removed once it ended', async () => {
+    const r = await leftAdd()
+    r.state.wanted = false
+    r.instead['--version'] = BUSY
+    r.state.now = HOUR - 1
+    await r.setup.pass()
+    expect(r.looked).toEqual([r.home])
+
+    // Its files are there, and it still runs: the removal has no turn.
+    await r.adds()
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', 'still running'], ['failed', 'busy']])
+    expect(r.removals()).toBe(0)
+
+    await r.ends()
+    r.state.now = 2 * HOUR
+    await r.setup.pass()
+    expect(r.removals()).toBe(1)
+    expect(existsSync(installedRoot(r.home))).toBe(false)
+    expect(r.state.recorded).toEqual({})
+
+    r.state.now = 4 * HOUR
+    await r.setup.pass()
+    expect(r.removals()).toBe(1)
+    expect(r.counted).toEqual([['failed', 'still running'], ['failed', 'busy']])
+  })
+
+  it('a plugin add left, wanted again after its hour and Codex still held: still owed, and a later disable takes it out once it ended', async () => {
+    const r = await leftAdd()
+    r.state.held = true
+    r.instead['--version'] = BUSY
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', 'still running'], ['failed', 'busy']])
+
+    r.state.wanted = false
+    await r.ends()
+    r.state.now = 2 * HOUR
+    await r.setup.pass()
+    expect(r.removals()).toBe(1)
+    expect(existsSync(installedRoot(r.home))).toBe(false)
+  })
+
+  // Until a setup of it is done, nobody else takes out what the add put in.
+  it.each<[string, (r: Awaited<ReturnType<typeof leftAdd>>) => void]>([
+    ['its setup then failing', (r) => { r.instead[ADD] = { code: 1, stdout: '', stderr: '' } }],
+    ['its home not served any more', (r) => { r.state.homes = [] }],
+  ])('a plugin add left, wanted again after it ended, %s: still owed, and a later disable takes it out', async (_name, then) => {
+    const r = await leftAdd()
+    await r.ends()
+    then(r)
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(existsSync(installedRoot(r.home))).toBe(true)
+
+    r.state.wanted = false
+    r.state.now = 2 * HOUR
+    await r.setup.pass()
+    expect(r.removals()).toBe(1)
+    expect(existsSync(installedRoot(r.home))).toBe(false)
+  })
+
+  it('a plugin add left records its home as not set up: nothing is re-checked there, and its next setup is a first one', async () => {
+    const r = await leftAdd()
+    expect(r.state.recorded).toEqual({ [r.home]: NOT_SET_UP })
+    await r.setup.pass()
+    expect(r.held).not.toHaveBeenCalled()
+
+    // It ended with nothing added, which an update takes for the person's removal.
+    delete r.instead[ADD]
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(existsSync(installedRoot(r.home))).toBe(true)
+    expect(r.state.recorded).toEqual({ [r.home]: VERSION })
+    expect(r.counted).toEqual([['failed', 'still running'], ['set up']])
+  })
+
+  it('a plugin add left at an update keeps the version that set its home up, its undo too', async () => {
+    const r = rig()
+    const home = codexHome()
+    const instead: Record<string, ClaudeAnswer> = {}
+    r.state.homes = [home]
+    r.options.set(home, { instead })
+    await r.setup.pass()
+    instead[ADD] = LEFT
+    const later = r.make({ version: '0.6.60' })
+    await later.pass()
+    expect(r.counted).toEqual([['set up'], ['failed', 'still running']])
+    expect(r.state.recorded).toEqual({ [home]: VERSION })
+
+    r.state.wanted = false
+    r.state.now = HOUR
+    await later.pass()
+    expect(r.fake(home).calls.at(-1)).toBe(REMOVE)
+    expect(r.state.recorded).toEqual({ [home]: VERSION })
+  })
+
+  it('a home whose left plugin add could not be recorded is failed · record too, and owed all the same', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    r.state.saves = false
+    r.options.set(home, { instead: { [ADD]: LEFT } })
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', 'record'], ['failed', 'still running']])
+
+    await fakeCodex(home, r.marketplace).run(ADD.split(' '), 0)
+    r.state.wanted = false
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(existsSync(installedRoot(home))).toBe(false)
+  })
+
+  it('an undo whose entry could not be dropped is failed · record', async () => {
+    const r = await leftAdd()
+    await r.ends()
+    r.state.wanted = false
+    r.state.saves = false
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.removals()).toBe(1)
+    expect(r.counted).toEqual([['failed', 'still running'], ['failed', 'record']])
+  })
+
+  // Not saved, its record leaves the later passes to look again.
+  it.each([['recorded', true], ['not saved', false]])('a plugin add left that ended and is set up since, %s, owes nothing', async (_name, saves) => {
+    const r = await leftAdd()
+    await r.ends()
+    r.state.saves = saves
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.state.recorded).toEqual({ [r.home]: saves ? VERSION : NOT_SET_UP })
+
+    // `disable` took it out, then the person installed it by hand.
+    r.state.wanted = false
+    r.state.now = 2 * HOUR
+    await r.setup.pass()
+    expect(r.removals()).toBe(0)
+    expect(existsSync(installedRoot(r.home))).toBe(true)
+  })
+
+  it('a home found the person\'s own, or with the plugin off, since its plugin add was left owes nothing', async () => {
+    for (const since of [OWN_GIT, `[plugins."${PLUGIN}"]\nenabled = false\n`]) {
+      const r = await leftAdd()
+      r.state.held = true
+      delete r.instead[ADD]
+      writeFileSync(configFile(r.home), since)
+      r.state.now = HOUR
+      await r.setup.pass()
+
+      r.state.wanted = false
+      writeFileSync(configFile(r.home), `[plugins."${PLUGIN}"]\nenabled = true\n`)
+      r.state.now = 3 * HOUR
+      await r.setup.pass()
+      expect(r.removals()).toBe(0)
+    }
+  })
+
+  it('a call left before the plugin add put nothing in, and owes nothing', async () => {
+    for (const before of [() => '--version', (folder: string) => `plugin marketplace add ${folder}`]) {
+      const r = rig()
+      const home = codexHome()
+      const instead: Record<string, ClaudeAnswer> = { [before(r.marketplace)]: LEFT }
+      r.state.homes = [home]
+      r.options.set(home, { instead })
+      await r.setup.pass()
+      expect(r.counted).toEqual([['failed', 'still running']])
+
+      // The person's own, installed by hand after the `disable`.
+      r.state.wanted = false
+      delete instead[before(r.marketplace)]
+      writeFileSync(configFile(home), `[plugins."${PLUGIN}"]\nenabled = true\n`)
+      r.state.now = HOUR
+      await r.setup.pass()
+      expect(r.fake(home).calls).not.toContain(REMOVE)
+      expect(r.looked).toEqual([home])
+    }
+  })
+
+  it.each(NOT_OVER)('a home that is %s is counted so, alone, and waits its own hour, and the next one is asked', async (reason, answer) => {
+    const r = rig()
+    const a = codexHome(), b = codexHome()
+    const instead: Record<string, ClaudeAnswer> = { [ADD]: answer }
+    r.state.homes = [a, b]
+    r.options.set(a, { instead })
+    await r.setup.pass()
+    expect(r.counted).toEqual([['failed', reason], ['set up']])
+    expect(r.state.recorded).toEqual({ ...(answer === LEFT && { [a]: NOT_SET_UP }), [b]: VERSION })
+
+    delete instead[ADD]
+    r.state.now = HOUR - 1
+    await r.setup.pass()
+    expect(r.looked).toEqual([a, b])
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.state.recorded).toEqual({ [a]: VERSION, [b]: VERSION })
+  })
+
+  it('with Codex held a home whose stat changed is not trusted, nor anything said of it, in any home; the next pass after it ends does', async () => {
+    const r = rig()
+    const plain = codexHome(), differing = codexHome(), gone = codexHome(), own = codexHome()
+    r.state.homes = [plain, differing, gone, own]
+    await r.setup.pass()
+    await r.setup.pass()
+    r.trust.mockClear()
+    r.held.mockClear()
+    withoutTrust(plain)
+    writeFileSync(join(installedRoot(differing), 'README.md'), 'fixture, edited\n')
+    touch(differing)
+    rmSync(gone, { recursive: true, force: true })
+    writeFileSync(configFile(own), configOf(own).replace(/\[marketplaces\.openharness\][^[]*/, OWN_GIT))
+    const setUp = r.counted.length
+
+    r.state.held = true
+    await r.setup.pass()
+    expect(r.held).toHaveBeenCalledTimes(1)
+    expect(r.trust).not.toHaveBeenCalled()
+    expect(contentHashes(plain)).toEqual([])
+    expect(r.counted).toHaveLength(setUp)
+    expect(Object.keys(r.state.recorded).sort()).toEqual([plain, differing, gone, own].sort())
+
+    r.state.held = false
+    await r.setup.pass()
+    expect(contentHashes(plain)).toEqual([EXPECTED, EXPECTED])
+    expect(r.counted.slice(setUp)).toEqual([['untrusted', 'differs'], ['skipped', 'own marketplace']])
+    expect(Object.keys(r.state.recorded).sort()).toEqual([plain, differing].sort())
+  })
+
+  it('a pass where no stat changed does not ask whether Codex is held', async () => {
+    const r = rig()
+    r.state.homes = [codexHome(), codexHome()]
+    await r.setup.pass()
+    await r.setup.pass()
+    r.held.mockClear()
+    await r.setup.pass()
+    expect(r.held).not.toHaveBeenCalled()
+  })
+
+  // A setup before it can take minutes: that Codex was free at the pass's start says nothing of now.
+  it('a command that another process starts during a pass: no re-check after it writes trust', async () => {
+    const r = await leftAdd()
+    const other = codexHome()
+    r.state.homes = [r.home, other]
+    await r.setup.pass()
+    await r.setup.pass()
+    await r.ends()
+    r.trust.mockClear()
+    withoutTrust(other)
+    let asked = 0
+    // From the setup of the left home on.
+    r.wanted.mockImplementation(() => {
+      if (++asked === 2) r.state.held = true
+      return true
+    })
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.state.recorded).toEqual({ [r.home]: VERSION, [other]: VERSION })
+    expect(r.trust).not.toHaveBeenCalled()
+
+    r.state.held = false
+    await r.setup.pass()
+    expect(contentHashes(other)).toEqual([EXPECTED, EXPECTED])
+  })
+
+  it('a command that another process starts as a home is trusted: the next home is not', async () => {
+    const r = rig()
+    const [a, b] = [codexHome(), codexHome()]
+    r.state.homes = [a, b]
+    await r.setup.pass()
+    await r.setup.pass()
+    withoutTrust(a)
+    withoutTrust(b)
+    r.held.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await r.setup.pass()
+    expect([a, b].map(contentHashes)).toEqual([[EXPECTED, EXPECTED], []])
+
+    await r.setup.pass()
+    expect(contentHashes(b)).toEqual([EXPECTED, EXPECTED])
+  })
+
+  it.each(NOT_OVER)('a home that is %s: no re-check of that pass writes trust, and the record is not asked', async (_reason, answer) => {
+    const r = await leftAdd()
+    const other = codexHome()
+    r.state.homes = [r.home, other]
+    await r.setup.pass()
+    await r.setup.pass()
+    expect(r.state.recorded).toEqual({ [r.home]: NOT_SET_UP, [other]: VERSION })
+    r.held.mockClear()
+    r.trust.mockClear()
+    withoutTrust(other)
+    r.instead[ADD] = answer
+    r.state.now = HOUR
+    await r.setup.pass()
+    expect(r.held).not.toHaveBeenCalled()
+    expect(r.trust).not.toHaveBeenCalled()
+    expect(contentHashes(other)).toEqual([])
+
+    await r.setup.pass()
+    expect(contentHashes(other)).toEqual([EXPECTED, EXPECTED])
   })
 
   it('not wanted: nothing installed or removed', async () => {

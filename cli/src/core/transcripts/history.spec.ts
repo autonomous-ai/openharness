@@ -1,4 +1,5 @@
 import { EngineReadError } from '../../engines/worker/protocol.js'
+import { TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import { engineTranscriptFor } from '../../engines/transcripts.js'
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -641,12 +642,18 @@ describe('history crossing a reader boundary', () => {
   })
 
   it('returns explicit retry guidance and never invokes the inline pager on a failed worker read', async () => {
-    for (const error of [new EngineReadError('ENGINE_REPLY_TOO_LARGE'), new Error('socket failed')]) {
+    const refused = { error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false }
+    for (const [error, reply] of [
+      [new EngineReadError('ENGINE_REPLY_TOO_LARGE'), { error: 'ENGINE_REPLY_TOO_LARGE', retryable: false }],
+      [new Error('socket failed'), { error: 'ENGINE_UNAVAILABLE', retryable: true }],
+      // Read in this process, a refused transcript is the opener's own error; from a worker it is the code.
+      [new TranscriptRefused('not-a-file'), refused],
+      [new EngineReadError('ENGINE_TRANSCRIPT_REFUSED'), refused],
+    ] as const) {
       const h = setup(session('codex', { transcriptPath: '/read.jsonl' }), [], () => ({
         historyPage: async () => { throw error }, lastTurnText: async () => null,
       }))
-      expect(await h.sessionGet({ sessionId: 'codex-session' })).toEqual(error instanceof EngineReadError
-        ? { error: 'ENGINE_REPLY_TOO_LARGE', retryable: false } : { error: 'ENGINE_UNAVAILABLE', retryable: true })
+      expect(await h.sessionGet({ sessionId: 'codex-session' })).toEqual(reply)
       expect(h.pages.codex).not.toHaveBeenCalled()
     }
   })

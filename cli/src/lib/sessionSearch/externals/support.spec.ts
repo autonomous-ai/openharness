@@ -4,6 +4,9 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { inChild } from '../../../testing/inChild.js'
+import { notAFile } from '../../../testing/notAFile.js'
+import { forEachLine } from '../../transcriptLines.js'
 import { externalEvidence } from '../evidence.js'
 import type { WindowsFilesRead } from '../../windows/openFiles.js'
 import { type RunningProcess, UNSETTLED } from './types.js'
@@ -35,6 +38,36 @@ describe('reading files', () => {
     expect(await readHead(join(dir, 'none'), 5)).toBe('')
     expect(await readTail(join(dir, 'none'), 5)).toBe('')
     expect(await firstLine(join(dir, 'none'), 5)).toBeNull()
+  })
+
+  it.skipIf(process.platform === 'win32')('a transcript that is not a regular file reads as nothing, is said as a failed read, and is refused to a line reader', () => {
+    const other = join(home(), 'other.jsonl')
+    notAFile(other)
+    const run = inChild(`const s = await src('lib/sessionSearch/externals/support.ts'), { forEachLine } = await src('lib/transcriptLines.ts'), { externalEvidence } = await src('lib/sessionSearch/evidence.ts')
+      const known = (read) => within(() => externalEvidence(read))
+      say({ head: await within(() => s.readHead(args[0], 5)), tail: await within(() => s.readTail(args[0], 5)), text: await within(() => s.readText(args[0])),
+        known: [await known(() => s.readHead(args[0], 5)), await known(() => s.readTail(args[0], 5)), await known(() => s.readText(args[0]))],
+        lines: await within(() => forEachLine(args[0], 0, () => {})) })`, [other], 20_000)
+    expect(run).toMatchObject({ ended: true, said: { head: { value: '' }, tail: { value: '' }, text: { value: '' },
+      known: Array(3).fill({ value: { ok: false } }), lines: { code: 'ENGINE_TRANSCRIPT_REFUSED' } } })
+  }, 30_000)
+
+  it.skipIf(process.platform === 'win32')('a record that is not a regular file is none, and is said as a failed read', () => {
+    const other = join(home(), 'other.json')
+    notAFile(other)
+    const run = inChild(`const s = await src('lib/sessionSearch/externals/support.ts'), { externalEvidence } = await src('lib/sessionSearch/evidence.ts')
+      const read = () => s.readJson(args[0])
+      say({ value: await within(read), known: await within(() => externalEvidence(read)) })`, [other])
+    expect(run).toMatchObject({ ended: true, said: { value: { value: null }, known: { value: { ok: false } } } })
+  })
+
+  it.skipIf(process.platform === 'win32')('a link to a regular file is read, as today', async () => {
+    const dir = home(), seen: string[] = []
+    writeFileSync(join(dir, 'a'), 'one\ntwo\n')
+    symlinkSync(join(dir, 'a'), join(dir, 'b'))
+    expect([await readHead(join(dir, 'b'), 3), await readTail(join(dir, 'b'), 4), await readText(join(dir, 'b'))]).toEqual(['one', 'two\n', 'one\ntwo\n'])
+    await forEachLine(join(dir, 'b'), 0, ({ text: line }) => { seen.push(line) })
+    expect(seen).toEqual(['one', 'two'])
   })
 
   it('lists a folder, and nothing for one that is missing', async () => {

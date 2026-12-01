@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { inChild } from '../../testing/inChild.js'
+import { notAFile } from '../../testing/notAFile.js'
 import { MAX_RECORD_BYTES, readRecord } from './record.js'
 
 let home: string
@@ -98,6 +100,14 @@ describe('readRecord', () => {
     }],
   ])('gives none for %s', async (_, path) => {
     expect((await read(path())).name).toBeUndefined()
+  })
+
+  it.skipIf(process.platform === 'win32')('a record that is not a regular file is none', () => {
+    const path = join(sessions, '11.json')
+    notAFile(path)
+    const run = inChild(`const { readRecord } = await src('cable/hosts/record.ts')
+      say(await within(() => readRecord({ pid: 11, record: args[1], sessionId: 's' }, { records: [args[0]] })))`, [sessions, path])
+    expect(run).toMatchObject({ ended: true, said: { value: {} } })
   })
 
   it('cleans and cuts the name as the hook\'s title', async () => {

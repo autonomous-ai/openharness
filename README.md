@@ -41,6 +41,9 @@ No SSH keys. No Tailscale. No port forwarding.
 
 Code, keys and keystrokes are sealed on your machine. The relay forwards bytes it can't read.
 
+Voice is not end-to-end encrypted: our server receives the audio and Deepgram transcribes it. A task with
+no agent named can also go, with your agents' names and recent prompts, to a routing model.
+
 <p align="center"><img src=".github/assets/readme/e2ee.gif" width="960" alt="On the left, an agent rotates a secret and redeploys. On the right, the same harness as the relay sees it: numbered frames of ciphertext."></p>
 
 ### Fast and light

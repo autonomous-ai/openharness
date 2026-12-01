@@ -1,7 +1,8 @@
 // The dial skill in every home an engine's sessions use, set up from the devices' own process once a dial has attached
 // on this computer: before that no home is looked at. It writes the daemon's own, adopted and Orca's account homes at
 // the service's start and at each attach, a default home made since at the next scan, and each Codex home the open
-// scan finds a session in. Each skills folder it writes is in dial-setup.json, its own record, so a `disable` finds it,
+// scan finds a session in, but a temporary one (codexTemporaryHome.ts).
+// Each skills folder it writes is in dial-setup.json, its own record, so a `disable` finds it,
 // and a moment that reads the engine removed takes them out again itself, which catches up on a `disable` a write
 // raced. A recorded folder is written once: after that only Harness's own file is brought current, and one the person
 // removed stays so. Claude Code's homes are written while its plugin reads on, or while Harness runs a Claude agent of
@@ -11,6 +12,7 @@ import { dirname, join } from 'node:path'
 import { ownDirectory, readClaudePlugin, refreshSkill, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
 import { DIAL_SKILL_FILE, MAX_HOMES, listable, readSetup, readWritten, writeSetup, type DialEngine, type DialRemoved, type DialSetupRecord, type Read, type SetupCount } from '../devices/dialSkillFiles.js'
 import { rolloutHome, takesOwner, type RolloutOwner } from './codexRolloutHome.js'
+import { samePath, underRoot, type TemporaryRoots } from './codexTemporaryHome.js'
 
 /** Whether the core lists a Claude Code agent of Harness's on this computer: one listed, none, or not known yet. */
 export type ClaudeAgents = 'listed' | 'none' | 'unknown'
@@ -24,6 +26,8 @@ export interface DialHomeSetupDeps {
   /** The adopted homes (lib/engineHomes.ts movedEngineHomes) and Orca's account homes (devices/orcaHomes.ts), read at
    *  each start pass. */
   adopted(): { claude: string[]; codex: string[] }
+  /** The folders a home the scan found is left alone in, worked out once a process start. */
+  temporary: TemporaryRoots
   /** dial-skill.json's removals, read anew at each call. */
   removed(): Read<DialRemoved>
   /** Whether the core lists a Claude Code agent of Harness's on this computer; 'unknown' before the devices' first view
@@ -74,7 +78,8 @@ export interface DialHomeSetup {
   /** The Codex homes the last pass handled while Codex was on: the default, the adopted and Orca's, and each a scan
    *  found; empty while Codex is removed. */
   codexHomes(): readonly string[]
-  /** A Codex home's real path to the CLI version that last set Harness Device's plugin up there. */
+  /** A Codex home's real path to the CLI version that last set Harness Device's plugin up there, or to
+   *  CODEX_NOT_SET_UP. */
   codexPlugin(): Readonly<Record<string, string>>
   /** [version] null removes [home]'s entry. false when the record could not be saved, or already holds MAX_HOMES homes
    *  and not [home], and the record is as before. */
@@ -90,7 +95,8 @@ type Outcome = 'done' | 'refused' | 'off'
 const ENGINES: readonly DialEngine[] = ['claude', 'codex']
 const OTHER: Record<DialEngine, DialEngine> = { claude: 'codex', codex: 'claude' }
 
-/** Lines a run says once: the refused shape, a full list per engine, and each refused home, so the log stays bounded. */
+/** Lines a run says once: the refused shape, a temporary home, a full list per engine, and each refused home, so the log
+ *  stays bounded. */
 const MAX_SAID = 2 * MAX_HOMES
 /** A home that could not be written waits this long before a scan tries it again. */
 const RETRY_MS = 3_600_000
@@ -139,6 +145,8 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
   const removalCounted = new Set<DialEngine>()
   const said = new Set<string>()
   let stamp = ''
+  /** The Codex homes the person or Orca chose: never temporary. As the last start pass read them. */
+  let chosen: string[] = [deps.codexHome]
 
   /** Claude Code's plugin as last read: settings that say nothing (half written, edited by hand) change nothing, so a
    *  moment's bad file does not take the skill out. Off until a read says on. */
@@ -273,6 +281,15 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
   const homeGone = (skills: string, state = ownDirectory(skills, deps.uid)): boolean =>
     state === 'missing' && ownDirectory(dirname(skills), deps.uid) === 'missing'
 
+  /** [path] where it really is, when that is under a temporary root; else undefined. Resolved only when it is not plainly
+   *  under one, and not at all with no root. */
+  const temporaryPlace = (path: string): string | undefined => {
+    if (deps.temporary.roots.length === 0) return undefined
+    if (underRoot(path, deps.temporary)) return path
+    const real = realOr(path)
+    return underRoot(real, deps.temporary) ? real : undefined
+  }
+
   /** The folders [engine]'s skill may be in: its record, the folders the command recorded and its default home's. */
   const foldersOf = (engine: DialEngine): Set<string | null> =>
     new Set([...record.homes[engine], ...readWritten(deps.dataDir)[engine], skillsFolderOf(defaultHome[engine], false, deps.uid)])
@@ -399,6 +416,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     for (const engine of ENGINES) handled[engine].clear()
     onAtPass.clear()
     const adopted = deps.adopted()
+    chosen = [deps.codexHome, ...adopted.codex]
     for (const engine of ENGINES) {
       if (engineOn[engine] === false) {
         turnOff(engine, counts)
@@ -417,6 +435,10 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
           return true
         }
         if (state !== 'ok' || isRefused(skills)) return true
+        // A scan recorded this temporary home before they were skipped: it is left as it is, and stays recorded for a
+        // disable. A chosen home's skills can be a link into a temporary folder, which keeps it the person's.
+        if (engine === 'codex' && temporaryPlace(dirname(skills)) !== undefined
+          && !chosen.some((home) => samePath(skillsFolderOf(home, false, deps.uid) ?? '', skills, deps.temporary))) return true
         const result = refreshSkill(skills)
         tally(counts, engine, result)
         if (result === 'gone') leftRemoved(engine, skills)
@@ -514,6 +536,9 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
           const outcome = writeHome(engine, home, counts)
           if (outcome !== 'off') settle(engine, home, outcome)
         }
+        // The chosen homes as lsof names one, so the person's own reached through a link is still theirs: resolved at the
+        // scan's first temporary home, once, as those are met again at every scan.
+        let own: string[] | undefined
         // Codex only: Claude Code's sessions are read only under the default and adopted homes. Codex read off is
         // passed until a stamp changes: off, a home only has ours taken out again, which that read did.
         for (const owner of onAtPass.has('codex') ? owners : []) {
@@ -524,6 +549,12 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
             continue
           }
           if (handled.codex.has(home) || isRefused(home) || handled.codex.size >= MAX_HOMES) continue
+          // Before anything in it is read, and neither settled nor refused, so it takes no place.
+          const place = temporaryPlace(home)
+          if (place !== undefined && !(own ??= chosen.map(realOr)).some((path) => samePath(path, place, deps.temporary))) {
+            sayOnce('temporary', '[device] dial setup · codex · skipped · temporary')
+            continue
+          }
           const state = ownDirectory(home, deps.uid)
           if (state !== 'ok') {
             sayOnce(home, `dial skill: path refused (${state})`)

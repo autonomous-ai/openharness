@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { checkedHistory, EngineReadError, historyEvent, lastTurnAnswer, readerEngine, record } from './protocol.js'
+import { streamFrame } from './otherStreamProtocol.js'
+import { checkedHistory, EngineReadError, historyEvent, lastTurnAnswer, READER_ERRORS, readerEngine, record } from './protocol.js'
 
 const events: Array<{ type: string; payload: Record<string, unknown> }> = [
   { type: 'user_message', payload: { content: 'hello', images: [{ media_type: 'image/png', data: 'data' }] } },
@@ -54,4 +55,12 @@ it('validates the envelope, cursor fields and last-turn text without accepting l
   expect(record([])).toBe(false)
   for (const code of ['ENGINE_INVALID_REQUEST', 'ENGINE_REPLY_TOO_LARGE'] as const) expect(new EngineReadError(code).retryable).toBe(false)
   expect(new EngineReadError('ENGINE_BUSY').retryable).toBe(true)
+})
+
+it('a refused transcript is an answer of its own, never retried, and ends a stream in one frame', () => {
+  expect(READER_ERRORS).toContain('ENGINE_TRANSCRIPT_REFUSED')
+  expect(new EngineReadError('ENGINE_TRANSCRIPT_REFUSED').retryable).toBe(false)
+  const frame = { serial: 1, events: [], turn: { identity: 't:1', turnOpen: false } }
+  expect(streamFrame({ ...frame, refused: true })).toBe(true)
+  for (const refused of [false, null, 'yes', 1]) expect(streamFrame({ ...frame, refused })).toBe(false)
 })
