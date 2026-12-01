@@ -116,30 +116,32 @@ within 1 s of the last, is `Not sent. Try again.`.
 
 What the code would do once on, which nothing reaches now:
 
-- **The button.** `act` is `vc` for Claude Code alone, outside a Harness pane, where its own hooks and Harness's plugin were
-  heard since the devices started and its route keeps the send among that agent's starts: elsewhere Clarify's turn could
-  not be told from another.
+- **The button.** `act` is `vc` for Claude Code alone, outside a Harness pane, where its own hooks and Harness's plugin
+  were heard since the devices started and its route keeps the send among that agent's starts: elsewhere Clarify's turn
+  could not be told from another.
 - **The send.** A fixed text goes to the session that rang: ask that question again here, in full; this is no answer, so
-  choose, start and change nothing; do not ring this turn. It goes to an agent at rest, 2 s after its last stop or change; a
-  press before that waits up to 20 s.
+  choose, start and change nothing; do not ring this turn. It goes to an agent at rest, 2 s after its last stop or change;
+  a press before that waits up to 20 s.
 - **The order.** Once its route says it reached, that card goes, no other; the `needs` without it comes first, then
   `clarify.result`, then the daemon opens the agent in its app, as a tap does, but counts no tap and moves no dial. A slow
   app holds no dial, and an open that fails changes nothing. A request sent again opens nothing again.
-- **The dial** writes `Continue in <app>` itself, from the row's `where` (`Continue in the app` when that is `""`), for 3 s
-  or until a tap, a swipe or the button. The list took the row before the answer, so it keeps that name beside the request.
-  Another page on the glass, a touch or a move since the list took the row, or an answer after 80 s: it is not drawn.
+- **The dial** writes `Continue in <app>` itself, from the row's `where` (`Continue in the app` when that is `""`), for 3
+  s or until a tap, a swipe or the button. The list took the row before the answer, so it keeps that name beside the
+  request. Another page on the glass, a touch or a move since the list took the row, or an answer after 80 s: it is not
+  drawn.
 - **Refused,** the card stays: `Still sending.` (an answer to it is on its way), `Answered elsewhere.` (no card that takes
-  it), `<name> is busy. Try again when it is done.` (it did not rest in 20 s), `Not sent. Its session changed.`, `Not sent. Try
-  again.` (its row has no button for it), or the route's own words. A send that failed part-way is `Could not send. Check the terminal before trying again.`
-- **The quiet turn.** The turn those words start rings no dial. A `harness device notify` in it, to its first Stop, is answered
-  `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed, `turn.done`
-  and a `list` one, no `turn.error`. A wait in it has its row, without `ring` or `take`, and a dial that does not say
-  `needs` is not asked. Its other cards do not ring by it, and it gets no second look.
-- **On doubt it rings.** Nothing is held for a start that is not surely Clarify's, and such a start is nobody being there. The
-  quiet ends at any next start, once a prompt in it is over, as the session ends, after 10 minutes and at a restart. From its
-  first Stop, or the report of it, notices and prompts ring; its end and that report stay silent unless a subagent's start, a
-  further Stop, a failure or a yes says that the turn went on. A notice sent while it waits on a prompt rings as that closes. Another agent, and a session a Harness pane holds,
-  ring as ever.
+  it), `<name> is busy. Try again when it is done.` (it did not rest in 20 s), `Not sent. Its session changed.`, `Not
+  sent. Try again.` (its row has no button for it), or the route's own words. A send that failed part-way is `Could not
+  send. Check the terminal before trying again.`
+- **The quiet turn.** The turn those words start rings no dial. A `harness device notify` in it, to its first Stop, is
+  answered `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed,
+  `turn.done` and a `list` one, no `turn.error`. A wait in it has its row, without `ring` or `take`, and a dial that does
+  not say `needs` is not asked. Its other cards do not ring by it, and it gets no second look.
+- **On doubt it rings.** Nothing is held for a start that is not surely Clarify's, and such a start is nobody being there.
+  The quiet ends at any next start, once a prompt in it is over, as the session ends, after 10 minutes and at a restart.
+  From its first Stop, or the report of it, notices and prompts ring; its end and that report stay silent unless a
+  subagent's start, a further Stop, a failure or a yes says that the turn went on. A notice sent while it waits on a
+  prompt rings as that closes. Another agent, and a session a Harness pane holds, ring as ever.
 
 **`swarms` on an app's ring.** A device that says `swarms: "members-v1"` keeps getting the window's `swarms`
 (`selected`, `items`, `tiles`) while the view is an app's ring. A flip of the view sends no `swarms`; a real tab change
