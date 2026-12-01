@@ -331,7 +331,8 @@ class ClaudeWorker extends RenewingWorker {
     const started = startOneShot('claude', claudeBin, args, { cwd, env: processEnv, stdout: 'pipe' })
     super(started, RENEW_MS)
     const { child } = started
-    child.stdout?.on('data', (chunk: Buffer) => this.onStdout(chunk.toString()))
+    // Decoded as one text: a character can be cut between two reads.
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => this.onStdout(chunk))
     child.stdin?.on('error', (err) => this.fail(err))
     child.on('error', (err) => this.fail(err))
     child.on('close', (code) => {

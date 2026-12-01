@@ -87,7 +87,7 @@ async function catalogInstructions(move: CodexMove, slug: string): Promise<strin
   watchEnd(engine)
   const output = await new Promise<string>((resolve) => {
     let text = ''
-    const collect = (chunk: Buffer) => { text += chunk }
+    const collect = (chunk: string) => { text += chunk }
     const done = () => {
       clearTimeout(timer)
       // Whatever it still prints is read and dropped: a full pipe would hold its end.
@@ -95,7 +95,8 @@ async function catalogInstructions(move: CodexMove, slug: string): Promise<strin
       resolve(text)
     }
     const timer = setTimeout(done, REQUEST_MS)
-    stdout.on('data', collect)
+    // Decoded as one text: a character can be cut between two reads.
+    stdout.setEncoding('utf8').on('data', collect)
     child.once('error', done)
     child.once('close', done)
   })
@@ -112,7 +113,13 @@ function appServer(move: CodexMove) {
   if (!stdin || !stdout) throw new Error('Codex could not be started')
   let next = 1
   const waiting = new Map<number, { resolve(result: any): void; reject(error: Error): void }>()
-  const fail = (error: Error) => { for (const entry of waiting.values()) entry.reject(error); waiting.clear() }
+  /** Why it answers no more: what is asked after that fails at once too. */
+  let gone: Error | undefined
+  const fail = (error: Error) => {
+    gone = error
+    for (const entry of waiting.values()) entry.reject(error)
+    waiting.clear()
+  }
   child.on('error', fail)
   child.on('exit', () => fail(new Error('Codex exited during the move')))
   const lines = createInterface({ input: stdout })
@@ -128,6 +135,7 @@ function appServer(move: CodexMove) {
     else entry.resolve(message.result)
   })
   const request = (method: string, params: Record<string, unknown>) => new Promise<any>((resolve, reject) => {
+    if (gone) return reject(gone)
     const id = next++
     const timer = setTimeout(() => { waiting.delete(id); reject(new Error(`Codex did not answer ${method}`)) }, REQUEST_MS)
     waiting.set(id, {
