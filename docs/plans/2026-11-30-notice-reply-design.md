@@ -317,11 +317,13 @@ it runs and up to 40 s after; a Codex from before `codex queue`, each time ("Cod
 resting Claude app session whose plugin is not on, after 30 s ("… did not open in Claude. Try again.").
 
 A Codex timeout may have queued the words, or may still: since #4702 nothing ends a `codex queue` that is past its 10 s. The
-card stays. Until that process has ended, the conversation answers `… has not taken your last words yet.`, and with four
-such processes left running every Codex conversation does. Pressed again once it has ended, the agent can get the words
-twice. A late one reads as the person's prompt: it closes that agent's plain or proceeding card, never a waiting one while
-typing is off, and it marks its waiting cards prompted. Read in `codexQueue.ts` at `bd659ca571`. That is the price of
-never closing on a guess (decision 4); the sentence says it did not answer, not that it failed.
+card stays. Until that process has ended, the conversation answers `… has not taken your last words yet.`, and while four
+of them are past 60 s every Codex conversation does. Pressed again once it has ended, or after a restart of the devices,
+which forgets it, the agent can get the words twice. A late one reads as the person's prompt, and marks that agent's waiting
+cards prompted. Plain words that come late close its plain or proceeding card, never a waiting one while typing is off. A
+card's close none, for 10 minutes from the send and until another turn of that agent and 5 s of rest; later they close the
+same. Read in `codexQueue.ts` at `bd659ca571`. That is the price of never closing on a guess (decision 4); the sentence says
+it did not answer, not that it failed.
 
 ### A Harness pane
 
@@ -499,6 +501,8 @@ Not checked here and not in the branches, as typing is not in them. Each is sett
 - T-cron also measures a one-shot and a `/loop`'s wake-up, which leave the list as they fire, close to a typed prompt;
 - `background_tasks` that holds an agent, an Artifact's comment, "Background agent … was stopped by the user." and
   "Continue from where you left off.": not known, so nothing closes;
+- a `codex queue` past its 10 s can queue its words after item 3's 10 minutes: their start then reads as typed, and a Voice on
+  one card would close them all;
 - Codex's goals, auto-compaction, the ChatGPT app's automations and a program's `codex queue` were not driven: Codex closes
   nothing by typing until they were;
 - P9: the maintainer's own PM wakes children with `orca terminal send`, and those may ring.
@@ -597,9 +601,9 @@ changes here.
   dial tells the daemon nothing of those.
 - **Nudges:** Clarify's turn gets no second look (above), so `dial_nudge_*` does not move by it. A notice answered `not needed`
   is in the log's tally and in no usage count.
-- **The plugin's Stop reports (#4704):** counted as `main` counts them, whatever is answered. With Clarify on, its turn's
-  report is an ask that did not ring (`dial_stop_claude_ask`, no `_ask_rang`), as its notice is no ring. Whether that is to
-  be told apart is settled when Clarify is turned on (4.6); off, nothing differs.
+- **The plugin's Stop reports (#4704):** counted as `main` counts them, whatever is answered. With Clarify on, a report
+  of its turn that asks is an ask that did not ring (`dial_stop_claude_ask`, no `_ask_rang`), as its notice is no ring.
+  Whether that is to be told apart is settled when Clarify is turned on (4.6); off, nothing differs.
 - **Cron and `/loop`:** with typing on, a round that were read as typing would close every card, waiting ones too, and no
   count could tell it from typing. The gate in "Typing" exists so that it does not; what it cannot see stays a limit.
 - **Not comparable:** from its release on, `dial_wait_*`,
