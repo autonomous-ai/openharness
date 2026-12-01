@@ -13885,6 +13885,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             ['its stop, a subagent running, reported', (all) => { opens(hook('subagent-start'))(all); opens(hook('turn-stop'))(all); reports(all) }],
             ['its stop, a subagent running, reported before it', (all) => { opens(hook('subagent-start'))(all); reports(all); opens(hook('turn-stop'))(all) }],
             ['a second stop in the grace of its first', (all) => { opens(hook('turn-stop'))(all); opens(hook('turn-stop'))(all) }],
+            // No Stop hook runs for a turn that failed, and Claude Code goes on with one its quota stopped.
+            ['its failure', opens(hook('turn-error'))],
             ['a failure after its stop', (all) => { opens(hook('turn-stop'))(all); opens(hook('turn-error'))(all) }],
             ['a Clarify\'s start that is not certain', async (all) => {
               await ends(all)
