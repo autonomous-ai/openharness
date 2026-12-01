@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { cardAct, Needs, NeedsDial, type NeedRow } from './needs.js'
 import type { NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
@@ -13,10 +13,13 @@ const card = (over: Partial<NeedCard> = {}): NeedCard => ({
 /** The rules as they ship, and with Clarify on. */
 const OFF: NoticeRules = { clarify: false }
 const ON: NoticeRules = { clarify: true }
+/** No agent whose prompt came in Clarify's turn. */
+const LOUD: ReadonlySet<string> = new Set()
 
 function desk(cards: NeedCard[] = [], rules = OFF) {
   const state = {
     now: 1_000, clock: CLOCK, uuids: 0, cards, present: new Set<string>(), voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
+    clarify: new Set<string>(['a1', 'a2']), askedClarify: [] as string[],
     places: { orca: 'Orca', harness: 'Harness' } as Record<string, string>,
   }
   const needs = new Needs({
@@ -25,6 +28,10 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     voice: (agentId) => {
       state.asked.push(agentId)
       return state.voice.has(agentId)
+    },
+    clarify: (agentId) => {
+      state.askedClarify.push(agentId)
+      return state.clarify.has(agentId)
     },
     // An agent on a list is named by where it is, whatever host is said.
     place: (agentId, host) => state.places[agentId] ?? state.places[host] ?? 'Terminal',
@@ -40,7 +47,9 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
   return {
     needs, state, row: () => needs.rows()[0],
     advance: (ms: number) => { state.now += ms; state.clock += ms },
-    wait: (text: string, shown = true) => { needs.waits(new Map([['a1', text]]), shown, false) },
+    wait: (text: string, shown = true) => { needs.waits(new Map([['a1', text]]), shown, false, LOUD) },
+    /** A wait that came in Clarify's turn. */
+    quiet: (text: string, shown = true, unheard = false) => { needs.waits(new Map([['a1', text]]), shown, unheard, new Set(['a1'])) },
   }
 }
 
@@ -100,7 +109,8 @@ describe("a card's row", () => {
 })
 
 describe("a card's button", () => {
-  const act = (over: Partial<NeedCard>, voice = true, rules = OFF) => cardAct(card(over), { voice: () => voice, rules })
+  const act = (over: Partial<NeedCard>, voice = true, rules = OFF, clarify = true) =>
+    cardAct(card(over), { voice: () => voice, clarify: () => clarify, rules })
 
   it.each<[string, Partial<NeedCard>]>([
     ['a waiting card', {}],
@@ -118,7 +128,8 @@ describe("a card's button", () => {
   ])('is none on %s, Clarify on too, and its route is not read', (_, over) => {
     const asked: string[] = []
     for (const rules of [OFF, ON]) {
-      expect(cardAct(card(over), { voice: (id) => { asked.push(id); return true }, rules })).toBe('')
+      const ask = (id: string) => { asked.push(id); return true }
+      expect(cardAct(card(over), { voice: ask, clarify: ask, rules })).toBe('')
     }
     expect(asked).toEqual([])
   })
@@ -143,6 +154,35 @@ describe("a card's button", () => {
   it.each(['waiting', 'plain'] as const)('is Voice and Clarify on a Claude Code %s card once it is on, Voice alone on a Codex one', (kind) => {
     expect(act({ ...CLAUDE, kind }, true, ON)).toBe('vc')
     expect(act({ ...CODEX, kind }, true, ON)).toBe('v')
+  })
+
+  // Its turn could not be held quiet there, so it might ring (C6).
+  it.each(['waiting', 'plain'] as const)('is Voice alone on a Claude Code %s card whose agent\'s Clarify turn could not be told', (kind) => {
+    expect(act({ ...CLAUDE, kind }, true, ON, false)).toBe('v')
+  })
+
+  it.each<[string, Partial<NeedCard>, boolean, NoticeRules]>([
+    ['with Clarify off', CLAUDE, true, OFF], ['of Codex', CODEX, true, ON], ['no route takes words for', CLAUDE, false, ON],
+  ])('asks nothing of the turn of an agent %s', (_, caller, voice, rules) => {
+    const clarify = vi.fn(() => true)
+    cardAct(card(caller), { voice: () => voice, clarify, rules })
+    expect(clarify).not.toHaveBeenCalled()
+  })
+
+  it('asks whether its turn could be told at most once a second an agent, over all its cards and all the dials', () => {
+    const { needs, state, advance } = desk([card(), card({ id: 'bbbbbbbb' }), card({ id: 'cccccccc', agentId: 'a2' })], ON)
+    const acts = () => needs.rows().map(({ act }) => act)
+    state.clarify.delete('a2')
+    expect([acts(), acts()]).toEqual([['vc', 'vc', 'v'], ['vc', 'vc', 'v']])
+    expect(state.askedClarify).toEqual(['a1', 'a2'])
+    state.clarify.delete('a1')
+    state.clarify.add('a2')
+    advance(999)
+    expect(acts()).toEqual(['vc', 'vc', 'v'])
+    expect(state.askedClarify).toEqual(['a1', 'a2'])
+    advance(1)
+    expect(acts()).toEqual(['v', 'v', 'vc'])
+    expect(state.askedClarify).toEqual(['a1', 'a2', 'a1', 'a2'])
   })
 
   it("is each row's by the rules it was built with", () => {
@@ -257,27 +297,27 @@ describe("a wait's row", () => {
   it('is never new to a dial that came after it was first heard, though it is first shown then', () => {
     const { needs, row, advance } = desk()
     const open = new Map([['a1', 'Run it?']])
-    needs.waits(open, false, true)
+    needs.waits(open, false, true, LOUD)
     advance(5_000)
-    needs.waits(open, true, false)
+    needs.waits(open, true, false, LOUD)
     expect(row()).toMatchObject({ at: CLOCK, newAt: 1_000 })
   })
 
   it('nor to one that comes after the last went with it covered', () => {
     const { needs, row, advance } = desk()
     const open = new Map([['a1', 'Run it?']])
-    needs.waits(open, false, false)
+    needs.waits(open, false, false, LOUD)
     advance(5_000)
-    needs.waits(open, false, true)
+    needs.waits(open, false, true, LOUD)
     advance(5_000)
-    needs.waits(open, true, false)
+    needs.waits(open, true, false, LOUD)
     expect(row()).toMatchObject({ at: CLOCK, newAt: 6_000 })
   })
 
   it('is another once it was over, with the same words', () => {
     const { wait, needs, row } = desk()
     wait('Run it?')
-    needs.waits(new Map(), true, false)
+    needs.waits(new Map(), true, false, LOUD)
     expect(needs.rows()).toEqual([])
     wait('Run it?')
     expect(row().id).toBe('weeeeeee2')
@@ -286,7 +326,7 @@ describe("a wait's row", () => {
   it('ends while covered', () => {
     const { wait, needs, row } = desk()
     wait('Run it?', false)
-    needs.waits(new Map(), false, false)
+    needs.waits(new Map(), false, false, LOUD)
     wait('Run it?')
     expect(row().id).toBe('weeeeeee2')
   })
@@ -296,6 +336,79 @@ describe("a wait's row", () => {
     state.present.add('a1')
     wait('Run it?')
     expect(row()).toMatchObject({ takes: false, newAt: 1_000 })
+  })
+})
+
+// Its agent was asked to ask again in its own app, so nothing rings (Diego, 2026-12-01).
+describe("a wait's row in Clarify's turn", () => {
+  it('holds what its prompt asks, and neither rings nor takes the screen', () => {
+    const { quiet, needs, row } = desk()
+    const { marks } = dial()
+    quiet('Run it?')
+    expect(row()).toEqual({
+      id: 'weeeeeee1', agentId: 'a1', engine: 'claude', text: 'Run it?', at: CLOCK, kind: 'wait', act: '', where: 'Terminal',
+      newAt: undefined, takes: true,
+    })
+    expect(marks(needs.rows())).toEqual(['weeeeeee1'])
+  })
+
+  it.each<[string, (d: ReturnType<typeof desk>, of: ReturnType<typeof dial>) => void]>([
+    ['a changed line', ({ quiet }) => quiet('Run something else?')],
+    ["a window's tab that covered it", ({ quiet, needs }, { marks }) => {
+      quiet('Run it?', false)
+      expect(marks(needs.rows())).toEqual([])
+      quiet('Run it?')
+    }],
+    ['a replug', ({ state }, { greeted }) => greeted(state.now)],
+    ['a time with no dial there', ({ quiet, state }, { greeted }) => {
+      quiet('Run it?', true, true)
+      greeted(state.now)
+      quiet('Run it?')
+    }],
+    // Its turn may be over while its prompt stands: the devices say it is quiet for as long (askedQuietly).
+    ["the quiet of its turn ended", ({ advance }) => advance(600_000)],
+  ])('keeps its id and is not new after %s', (_, between) => {
+    const d = desk()
+    const of = dial()
+    d.quiet('Run it?')
+    expect(of.marks(d.needs.rows())).toEqual(['weeeeeee1'])
+    d.advance(5_000)
+    between(d, of)
+    d.quiet('Run it?')
+    expect([d.row().id, d.row().at, d.row().newAt]).toEqual(['weeeeeee1', CLOCK, undefined])
+    const items = of.frame(d.needs.rows(), 60_000, true)?.items
+    expect(items).toEqual([expect.objectContaining({ id: 'weeeeeee1' })])
+    for (const mark of ['ring', 'take']) expect(items![0]).not.toHaveProperty(mark)
+  })
+
+  it('rings and takes the screen, the same row, once another prompt took its place, with the same words too', () => {
+    const { quiet, wait, needs, row, advance } = desk()
+    const { marks } = dial()
+    quiet('Run it?')
+    expect(marks(needs.rows())).toEqual(['weeeeeee1'])
+    advance(5_000)
+    wait('Run it?')
+    expect(row()).toMatchObject({ id: 'weeeeeee1', newAt: 6_000 })
+    expect(marks(needs.rows())).toEqual(['weeeeeee1 r t'])
+    advance(1_000)
+    wait('Run something else?')
+    expect(marks(needs.rows())).toEqual(['weeeeeee1 t'])
+  })
+
+  it('that another prompt took the place of under a tab is new as the tab uncovers it', () => {
+    const { quiet, wait, row, advance } = desk()
+    quiet('Run it?', false)
+    advance(5_000)
+    wait('Run it?', false)
+    advance(5_000)
+    wait('Run it?')
+    expect(row().newAt).toBe(11_000)
+  })
+
+  it("leaves another agent's wait new", () => {
+    const { needs } = desk()
+    needs.waits(new Map([['a1', 'Run it?'], ['a2', 'Push it?']]), true, false, new Set(['a1']))
+    expect(needs.rows().map(({ agentId, newAt }) => [agentId, newAt])).toEqual([['a1', undefined], ['a2', 1_000]])
   })
 })
 
@@ -580,16 +693,16 @@ describe('what rings and may take the screen on a dial', () => {
     const { needs, state, advance } = desk()
     const { marks } = dial()
     const open = new Map([['a1', 'Run it?']])
-    needs.waits(open, false, false)
+    needs.waits(open, false, false, LOUD)
     expect(marks(needs.rows())).toEqual([])
     state.present.add('a1')
-    needs.waits(open, true, false)
+    needs.waits(open, true, false, LOUD)
     expect(marks(needs.rows())).toEqual(['weeeeeee1 r'])
     advance(1_000)
-    needs.waits(open, false, false)
+    needs.waits(open, false, false, LOUD)
     expect(marks(needs.rows())).toEqual([])
     state.present.delete('a1')
-    needs.waits(open, true, false)
+    needs.waits(open, true, false, LOUD)
     expect(marks(needs.rows())).toEqual(['weeeeeee1'])
   })
 

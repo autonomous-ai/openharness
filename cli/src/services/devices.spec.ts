@@ -239,6 +239,8 @@ const readers = vi.hoisted(() => ({
   owners: new Map<string, { engine: string; pid: number; record?: string; tty?: string | null }>(),
   rows: new Map<string, { cwd: string; transcriptPath: string | null }>(),
   working: new Map<string, boolean>(),
+  /** When a transcript last grew, by its path. */
+  grew: new Map<string, number>(),
   scans: 0,
   answer: vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined),
   apps: vi.fn(async (_pids: readonly number[], _rows?: readonly unknown[]) => new Map<number, string>()),
@@ -283,7 +285,10 @@ vi.mock('../lib/sessionSearch/externals/support.js', async (real) => ({
   ...await real<typeof import('../lib/sessionSearch/externals/support.js')>(),
   listProcesses: readers.listProcesses,
   processAlive: (pid: number) => !readers.ended.has(pid),
-  fileStamp: async () => null,
+  fileStamp: async (path: string) => {
+    const mtime = readers.grew.get(path)
+    return mtime === undefined ? null : { mtime, size: 0 }
+  },
 }))
 // Which app each session found runs in, the process table a tap on a tmux pane checks and the bundle ids its client's
 // walk reads: made up, never this machine's processes or its `plutil`.
@@ -728,7 +733,7 @@ beforeEach(() => {
   seen.bridges = {}
   seen.fleet = null
   readers.open = readers.external = null
-  readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.ended.clear()
+  readers.known.clear(); readers.owners.clear(); readers.rows.clear(); readers.working.clear(); readers.grew.clear(); readers.ended.clear()
   readers.scans = 0
   vi.clearAllMocks()
   readers.answer.mockResolvedValue(undefined)
@@ -11222,6 +11227,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       + 'answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial this turn: I will answer here. '
       + `That card is closed; leave your other cards open. Then end your turn.\n\nYour dial notice ${id}, asked ${age}:\n> "${line}"`
     const NOT_SENT = { ok: false, message: 'Not sent. Try again.' }
+    /** sess-1 goes into the turn of Clarify's words, which its mod took at its prompt: its start can be told from any other,
+     *  as its record says that it rested and Harness's plugin was heard in it. */
+    const clarifying = async ({ port, listener }: { port: DevicesPort; listener: Listener }) => {
+      recorded('idle')
+      expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })).toEqual({ nudge: false })
+      const poll = polls(port)
+      const sent = host().sendTurn(ID, clarify('0a1b2c3d', ASK), 'clarify')
+      await vi.advanceTimersByTimeAsync(0)
+      expect([await sent, await poll]).toEqual([{ ok: true }, { text: clarify('0a1b2c3d', ASK) }])
+      port.observed(hook('turn-start'))
+      recorded('busy')
+    }
+    /** The person answers the prompt sess-1 waits on, in its app: its transcript grows, which the devices look at each 3 s. */
+    const answered = async () => {
+      await vi.advanceTimersByTimeAsync(2_000)
+      readers.grew.set('/t/sess-1.jsonl', Date.now())
+      await vi.advanceTimersByTimeAsync(3_000)
+    }
 
     /** `voice`: a whole recording, begun as given. */
     interface Dial {
@@ -12465,6 +12488,64 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      // Where its turn could not be told there is no button: it might ring (C6).
+      describe('on, has no button', () => {
+        beforeEach(clarifyOn)
+        const acts = () => Object.fromEntries(rows().map(({ id, act }) => [id, act]))
+
+        it("on a card of a session the scan found, until its first hook, and on Codex's", async () => {
+          readers.known.set('sess-9', 'terminal')
+          readers.owners.set('sess-9', { engine: 'claude', pid: 79 })
+          readers.rows.set('sess-9', { cwd: '/work/web', transcriptPath: null })
+          readers.working.set('sess-9', false)
+          const { port, listener } = listed()
+          seen.host.watching!(true)
+          await vi.waitFor(async () => expect((await host().listAgentSnapshot()).agents.map(({ id }) => id))
+            .toContain(observedAgentId('claude', 'sess-9')))
+          void port.inboxPoll({ pollId: 'p9', sessionId: 'sess-9' })
+          const id = ring(listener, ASK, 'sess-9')
+          const other = ring(listener, ASK, THREAD, 'codex')
+          expect(acts()).toEqual({ [id]: 'v', [other]: 'v' })
+          port.observed(hook('session-start', { sessionId: 'sess-9', callerPid: 79, transcriptPath: '/t/sess-9.jsonl' }))
+          // Asked at most once a second an agent.
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(acts()).toEqual({ [id]: 'vc', [other]: 'v' })
+        })
+
+        it('on a card of a row herdr alone lists', async () => {
+          const subs: HerdrSubscriber[] = []
+          let list: Promise<HerdrAnswer> | undefined
+          const agent = { pane_id: 'w1:p1', agent: 'claude', agent_status: 'idle', cwd: '/work/api',
+            agent_session: { kind: 'id', agent: 'claude', value: 'sess-h' } }
+          const { listener } = withNeeds({ orca: { ...orca, platform: 'darwin', onPath: (name) => `/opt/${name}/bin/${name}` }, tty: async () => undefined,
+            herdr: {
+              request: () => (list = Promise.resolve<HerdrAnswer>({ ok: true, result: { type: 'agent_list', agents: [agent] } })),
+              subscribe: (_entries, to) => { subs.push(to); return { close: () => {} } },
+              prompt: async () => ({ outcome: 'sent' }), socketStamp: () => '1:1', binary: () => undefined,
+            } })
+          seen.host.watching!(true)
+          subs[0].started()
+          await list
+          const id = ring(listener, ASK, 'sess-h')
+          expect(acts()).toEqual({ [id]: 'v' })
+        })
+
+        // Its hooks are not heard as the button is drawn, though its turn could be told once the app woke it (O19).
+        it('on a card of a resting row of the Claude app', async () => {
+          const sessionId = '0b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f'
+          const { port, listener } = withNeeds({ orca: { ...orca, platform: 'darwin' }, tty: async () => undefined, now: () => Date.now(),
+            claudeAppStore: { ...emptyClaudeStore,
+              folders: async () => ({ roots: ['/store'], accounts: ['/store/acc'], orgs: ['/store/acc/org'] }),
+              read: async () => ({ sessions: [{ localId: 'local_8d1f2c3a-4b5e-4f60-9a7b-1c2d3e4f5a6b', sessionId, cwd: '/work/api', title: 'Fix the build',
+                lastActivityAt: 1 }], parsed: 1, skipped: 0, over: 0, more: false }) } })
+          seen.host.watching!(true)
+          port.swarms(null)
+          await vi.advanceTimersByTimeAsync(0)
+          const id = ring(listener, ASK, sessionId)
+          expect(acts()).toEqual({ [id]: 'v' })
+        })
+      })
+
       it('off, pressed while its agent works is refused at once, and waits for nothing', async () => {
         const rests = vi.spyOn(ObservedSource.prototype, 'rests')
         const all = listed()
@@ -12510,6 +12591,200 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(logs.filter((line) => line.startsWith('[cable] cable: clarify'))).toEqual(
             ['[cable] cable: clarify → refused', '[cable] cable: clarify → sent', '[cable] cable: clarify open → not opened'])
           expect(logs.filter((line) => [LINE, 'Your dial notice', id, 'ffffffff', 'sess-1', 'press-'].some((word) => line.includes(word)))).toEqual([])
+        })
+      })
+    })
+
+    // Its agent was asked to ask again in its own app, so nothing rings (Diego, 2026-12-01): its row is there, as it really
+    // blocks the agent.
+    describe('a prompt in Clarify\'s turn', () => {
+      type Rig = ReturnType<typeof devices>
+      /** A round dial of before, a Pro and one that says `needs`, and sess-1 in the turn [goes] takes it into: what they heard
+       *  before it is forgotten. */
+      const asking = async (run: (all: Rig, dials: Dial[]) => Promise<void>, goes: (all: Rig) => Promise<void> = clarifying) => {
+        const all = devices({ core: bound() })
+        all.port.swarms(null)
+        all.port.observed(hook('session-start'))
+        all.port.observed(hook('session-start', SESS_2))
+        await plugged([ROUND, POD, NEEDS], async (dials) => {
+          await goes(all)
+          await vi.advanceTimersByTimeAsync(1_000)
+          for (const dial of dials) dial.heard.length = 0
+          seen.cable.calls.length = 0
+          await run(all, dials)
+        })
+      }
+      /** What rings, beeps or wakes a dial. */
+      const loud = () => seen.cable.calls.filter(([name]) => ['question', 'summary', 'turnError'].includes(name)).map(([name, [agentId]]) => [name, agentId])
+      const drawer = (dial: Dial) => items(framed(dial, 'notif.replace').at(-1))
+      const words = (dial: Dial) => framed(dial, 'question').map(({ agentId, questions }) => [agentId, (questions as Array<{ q: string }>)[0].q])
+      const IN_ORCA = 'npm test · answer in Orca'
+      /** It is one row on each dial, and no dial was told of it in any other way. */
+      const quietly = async ([round, pod, needs]: Dial[], id: string, line = IN_ORCA) => {
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(loud()).toEqual([])
+        for (const dial of [round, pod]) {
+          expect(framed(dial, 'question')).toEqual([])
+          expect(drawer(dial)).toEqual([expect.objectContaining({ agentId: ID, summary: line, question: true })])
+        }
+        expect(framed(needs, 'question')).toEqual([])
+        expect(rows()).toEqual([expect.objectContaining({ id, agentId: ID, kind: 'wait', act: '', newAt: undefined })])
+        const told = framed(needs, 'needs').flatMap((frame) => items(frame)!)
+        expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ id, agentId: ID })])
+        expect(told.filter(({ ring, take }) => ring || take)).toEqual([])
+      }
+
+      it('is a row on every dial that opens to its words, and rings on none, until it is answered', async () => {
+        await asking(async ({ port }, dials) => {
+          const [round, pod, needs] = dials
+          port.observed(asked())
+          const [{ id }] = rows()
+          await quietly(dials, id)
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ text: 'npm test', act: '', where: 'Orca' })])
+          for (const dial of [round, pod]) {
+            dial.say({ t: 'question.read', agentId: ID, requestId: 'read-1' })
+            await vi.advanceTimersByTimeAsync(0)
+            expect(framed(dial, 'question.state')).toEqual([expect.objectContaining(
+              { agentId: ID, ok: true, questions: [expect.objectContaining({ q: IN_ORCA, options: ['In Orca'] })] })])
+          }
+          await answered()
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows()).toEqual([])
+          expect(loud()).toEqual([])
+          expect(items(framed(needs, 'needs').at(-1))).toEqual([])
+          // A close takes no row it was not asked for off a Pro: its drawer is replaced.
+          expect(framed(round, 'question.close')).toHaveLength(1)
+          for (const dial of [round, pod]) expect(drawer(dial)).toEqual([])
+        })
+      })
+
+      it('that names nothing is a row all the same', async () => {
+        await asking(async ({ port }, dials) => {
+          port.observed(asked({ tool: undefined, summary: undefined }))
+          await quietly(dials, rows()[0].id, 'Waiting for you · Orca')
+        })
+      })
+
+      it.each<[string, (all: Rig, dials: Dial[]) => unknown, string?]>([
+        ['its line changed', ({ port }) => port.observed(hook('subagent-start', { hostHints: { TERM_PROGRAM: 'ghostty' } })), 'npm test · answer in Ghostty'],
+        ["a window's tab covered it", async ({ port }, [round, pod, needs]) => {
+          port.swarms(TAB)
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect([rows(), drawer(round), drawer(pod), items(framed(needs, 'needs').at(-1))]).toEqual([[], [], [], []])
+          port.swarms(null)
+        }],
+        ['the dial went and came', () => {
+          seen.host.watching!(false)
+          seen.host.watching!(true)
+        }],
+        ['the quiet of its turn ended', async () => { await vi.advanceTimersByTimeAsync(600_000) }],
+      ])('rings nothing when %s', async (_, happens, line) => {
+        await asking(async (all, dials) => {
+          all.port.observed(asked())
+          const [{ id }] = rows()
+          await quietly(dials, id)
+          await happens(all, dials)
+          await quietly(dials, id, line)
+        })
+      })
+
+      it('rings nothing on a dial plugged in while it waits', async () => {
+        await asking(async ({ port }, dials) => {
+          port.observed(asked())
+          const [{ id }] = rows()
+          await quietly(dials, id)
+          await plugged([ROUND, POD, NEEDS], async (late) => {
+            // As the fleet gives a dial what the one beside it holds.
+            seen.host.watching!(true)
+            await quietly(late, id)
+          })
+        })
+      })
+
+      /** One question on each dial of before, and one ring that takes the screen on the one that says `needs`. */
+      const rings = async ([round, pod, needs]: Dial[], agentId: string, line: string) => {
+        await vi.advanceTimersByTimeAsync(5_000)
+        for (const dial of [round, pod]) expect(words(dial)).toEqual([[agentId, line]])
+        expect(framed(needs, 'question')).toEqual([])
+        expect(rang(needs)).toEqual([`${rows().find((row) => row.agentId === agentId)!.id} take`])
+      }
+
+      it.each<[string, (all: Rig) => unknown, Partial<ObservedAsked>?, string?]>([
+        ['with the same words and nothing heard between', () => {}],
+        ['with other words and nothing heard between', () => {}, { summary: 'npm run build' }, 'npm run build · answer in Orca'],
+        ['a minute later, with nothing heard between', async () => { await vi.advanceTimersByTimeAsync(60_000) }],
+        ['once the first was answered, with the same words', answered],
+        ['once its turn ended and another started', async ({ port, listener }) => {
+          port.observed(hook('turn-stop'))
+          listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })
+          await vi.advanceTimersByTimeAsync(6_000)
+          expect(rows()).toEqual([])
+          port.observed(hook('turn-start'))
+        }],
+        ['past the 10 minutes', async () => { await vi.advanceTimersByTimeAsync(600_000) }],
+      ])('the next one of its agent rings on each: %s', async (_, between, over = {}, line = IN_ORCA) => {
+        await asking(async (all, dials) => {
+          all.port.observed(asked())
+          await quietly(dials, rows()[0].id)
+          await between(all)
+          expect(words(dials[0])).toEqual([])
+          all.port.observed(asked(over))
+          await rings(dials, ID, line)
+        })
+      })
+
+      // Covered by a tab, it is told of to nobody: it rings as the tab goes.
+      it('the next one rings as a window\'s tab uncovers it', async () => {
+        await asking(async ({ port }, dials) => {
+          port.observed(asked())
+          await quietly(dials, rows()[0].id)
+          port.swarms(TAB)
+          port.observed(asked())
+          await vi.advanceTimersByTimeAsync(1_000)
+          port.swarms(null)
+          await rings(dials, ID, IN_ORCA)
+        })
+      })
+
+      it.each<[string, (all: Rig) => unknown]>([
+        ['past the quiet\'s 10 minutes', async () => { await vi.advanceTimersByTimeAsync(600_000) }],
+        ['after another start', ({ port }) => port.observed(hook('turn-start'))],
+      ])('the first one rings on each %s', async (_, between) => {
+        await asking(async (all, dials) => {
+          await between(all)
+          all.port.observed(asked())
+          await rings(dials, ID, IN_ORCA)
+        })
+      })
+
+      it('another agent\'s rings on each meanwhile', async () => {
+        await asking(async ({ port }, dials) => {
+          port.observed(asked())
+          await quietly(dials, rows()[0].id)
+          port.observed(hook('turn-start', SESS_2))
+          port.observed(asked({ sessionId: 'sess-2' }))
+          await rings(dials, ID_2, IN_ORCA)
+        })
+      })
+
+      // As it ships: the press is refused, the turn that follows is the person's, and nothing of it is quiet.
+      it('off, rings on each, and no row\'s act holds Clarify', async () => {
+        await asking(async ({ port }, dials) => {
+          expect(rows().map(({ act }) => act)).toEqual(['v'])
+          port.observed(asked())
+          await vi.advanceTimersByTimeAsync(1_000)
+          for (const dial of dials.slice(0, 2)) expect(words(dial)).toEqual([[ID, IN_ORCA]])
+          const wait = rows().find(({ kind }) => kind === 'wait')!
+          expect(rang(dials[2])).toEqual([`${wait.id} take`])
+          expect(rows().filter(({ act }) => act.includes('c'))).toEqual([])
+        }, async ({ port, listener }) => {
+          recorded('idle')
+          listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })
+          void polls(port)
+          const id = ring(listener, ASK)
+          expect(await host().clarify(id)).toEqual({ ok: false, message: 'Not sent. Try again.' })
+          port.observed(hook('turn-start'))
+          recorded('busy')
         })
       })
     })
@@ -12602,6 +12877,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         done(listener, outside)
         done(listener, own, 's-h1')
         expect(waits(await counted(port))).toEqual({ dial_wait_dial_under_30s: 2, dial_wait_elsewhere_under_30s: 2 })
+      })
+
+      // The waits count the dial's rings (O18).
+      it('a prompt of Clarify\'s turn is no wait, tapped too, and the next one is', async () => {
+        const all = attached()
+        await clarifying(all)
+        all.port.observed(asked())
+        await vi.advanceTimersByTimeAsync(40_000)
+        seen.host.tapped!(ID, rows()[0].id)
+        all.port.observed(asked())
+        await answered()
+        expect(rows()).toEqual([])
+        expect(waits(await counted(all.port))).toEqual({ dial_wait_elsewhere_under_30s: 1 })
+      })
+
+      it('a prompt of Clarify\'s turn that is answered is no wait', async () => {
+        const all = attached()
+        await clarifying(all)
+        all.port.observed(asked())
+        await answered()
+        expect(rows()).toEqual([])
+        expect(waits(await counted(all.port))).toEqual({})
       })
 
       it('a tap that names another agent\'s wait answers none', async () => {
