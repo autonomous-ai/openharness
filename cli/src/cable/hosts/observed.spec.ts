@@ -12054,6 +12054,37 @@ describe('ObservedSource and Clarify\'s turn', () => {
         await r.advance(0)
         expect(wait).toEqual({ rests: true })
       })
+
+      // When that was is not known then: it may have been now. No clock is waited for, nor is a timer set past what one holds.
+      it.each([['3 s', 3_000], ['an hour', 60 * MINUTE], ['30 days', 30 * 24 * 60 * MINUTE]])(
+        'and from a press by a clock that went back %s', async (_, back) => {
+          const r = await atRest()
+          vi.setSystemTime(Date.now() - back)
+          const set = vi.spyOn(globalThis, 'setTimeout')
+          const wait = r.waits()
+          await r.advance(SETTLES - 1)
+          expect(wait).toEqual({})
+          expect(set).toHaveBeenCalledTimes(2)
+          set.mockRestore()
+          await r.advance(1)
+          expect(wait).toEqual({ rests: true })
+          await r.sent()
+          expect(r.hook('turn-start')).toBe('clarify')
+          expect(r.quiet()).toEqual(QUIET)
+        })
+
+      it('and from a clock that goes back while it is waited for', async () => {
+        const r = atWork()
+        r.hook('turn-error')
+        const wait = r.waits()
+        await r.advance(SETTLES - 1)
+        vi.setSystemTime(Date.now() - 60 * MINUTE)
+        await r.advance(SETTLES)
+        expect(wait).toEqual({})
+        r.record('idle')
+        await r.advance(3_000)
+        expect(wait).toEqual({ rests: true })
+      })
     })
 
     it('for each press by itself: one that came later waits its own 20 s', async () => {
