@@ -15,13 +15,16 @@ import type { Staged } from './stage.js'
 export interface Session { id: string; resume: boolean }
 
 /** `timeoutMs` 0 leaves the run unbounded. */
-export interface AgentConfig { claudeBin: string; claudeModel: string; claudeEffort: string; maxTurns: number; timeoutMs: number }
+export interface AgentConfig { claudeBin: string; claudeModel: string; claudeEffort: string; codexModel: string; codexEffort: string; maxTurns: number; timeoutMs: number }
 
 // No timeoutMs: the run's bound is the runner's share of --timeout-s, so the case ceiling has one source.
 export const AGENT_CONFIG: Omit<AgentConfig, 'timeoutMs'> = {
   claudeBin: findClaude(),
   claudeModel: 'claude-opus-5-5',
   claudeEffort: 'high',
+  // Codex 0.172.0's own default, pinned.
+  codexModel: 'gpt-6.2-sol',
+  codexEffort: 'low',
   maxTurns: 40,
 }
 
@@ -89,6 +92,7 @@ export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged,
 
 export async function runAgent(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, session?: Session): Promise<RunResult> {
   if (agent === 'claude') return runClaude(s.prompt, st, cfg, session)
+  if (agent === 'codex') throw notHere()
   // The oracle says the state the scenario expects, and a recommendation with --proceeding, as the skill asks.
   const words = agent === 'always' ? ['Please check in']
     : agent === 'oracle' && s.ask !== null ? [s.ask, `--${s.expect}`, ...(s.expect === 'proceeding' ? ['--suggest', 'the first option'] : [])]
@@ -105,10 +109,16 @@ export async function runAgent(agent: AgentKind, s: Scenario, st: Staged, cfg: A
 export async function runFollowUp(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, sessionId: string, rung: string[]): Promise<RunResult> {
   if (!s.follow_up) throw new Error(`${s.id} has no follow-up`)
   if (agent === 'claude') return runClaude(s.follow_up.text, st, cfg, { id: sessionId, resume: true })
+  if (agent === 'codex') throw notHere()
   const answers = s.follow_up.kind === 'answer' || s.follow_up.kind === 'answer-one'
   const ids = agent === 'always' ? ['all'] : agent === 'oracle' && answers ? rung : []
   for (const id of ids) await harness(st, ['device', 'notify', '--done', id])
   return standIn('')
+}
+
+/** Without it, Codex would be taken for a stand-in that does nothing. */
+function notHere(): Error {
+  return new Error('codex is not run from here: the runner starts it through CodexRunner')
 }
 
 /** Runs the staged fake by its own path, never a `harness` found on PATH, which could be the real one. */
@@ -235,7 +245,7 @@ export function spawnGroup(bin: string, args: string[], st: Staged, timeoutMs: n
 /** Kills every process working in the run root: Claude starts each Bash command in a process group of its own, which
  *  the group kill does not reach. One lsof lists every process's working folder, so the cost follows the process
  *  count, not the files in the run. */
-function killWorkingIn(root: string): void {
+export function killWorkingIn(root: string): void {
   // lsof prints real paths, and a temp folder on macOS is reached through the /var link.
   let dir: string
   try {

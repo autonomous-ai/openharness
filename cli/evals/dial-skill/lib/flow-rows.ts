@@ -1,12 +1,13 @@
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { agentOf } from './scenarios.js'
 
 /** The machine the rows were made on, passed in so a spec can choose it. */
 export interface Who { home: string; user: string; host: string }
 
 type Row = Record<string, unknown>
 
-const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl']
+const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl']
 const PRIVATE_FILE = 'private.jsonl'
 
 /** The row as it may leave the Mac. The judge's reasons and an error's message are model and tool text: scrub took the
@@ -24,30 +25,51 @@ export function privateRow(row: Row, file: string): Row | null {
 
 // Only roots a machine's own folders sit under, so a route such as /health in a scenario's prompt is no path.
 const ABSOLUTE_PATH = /~\/|\/(?:Users|home|private|var|tmp|Volumes|opt)\/|\b[A-Za-z]:\\/
+// Asked of Codex's rows alone, as SECRETS are: what a Claude row may hold is what it was before there were any of Codex.
+const SYSTEM_PATH = /(?<![\w.~-])\/(?:usr|etc|Applications|Library|System)(?![\w-])/
+// A version has fewer numbers, or more; what has `::` in it is a name in a program but for a machine's own network.
+const ADDRESS = /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)|(?<![\w:])(?:f(?:e80|[cd][\da-f]{2})(?::[\da-f]{0,4}){2,7}|(?:[\da-f]{1,4}:){7}[\da-f]{1,4})(?![\w:])/i
+const TAILNET = /[\w-]\.ts\.net(?![\w-])/i
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // A whole word as lib/stage.ts's scrub matches the user name, so a word that merely holds a name is kept.
 const wholeWords = (words: string[], flags: string) =>
   new RegExp(`(?<![\\w.-])(?:${words.map(escape).join('|')})(?![\\w.-])`, flags)
 
+// What a login's file holds, or a person's address. A prefix inside a word (task-, restart_) is none, and an address needs
+// a name before the @ and a dotted host after it, so @types/node and left-pad@1.3.0 are none.
+const SECRETS: [string, RegExp][] = [
+  ['token', /eyJ[\w-]+\.[\w-]+\.|(?<![A-Za-z0-9])(?:eyJ|sk-|rt[_-]|rt\.\d+\.|sess-|gh[opsur]_|github_pat_)[\w-]{8}/],
+  ['email', /[\p{L}\p{N}._%+-]@(?:[\p{L}\p{N}-]+\.)+\p{L}{2}/u],
+]
+
 /** The first thing in the row that must not be committed, as `<key path>: <kind>`: never the value, which is the very
- *  text that must not be shown. */
-export function rowFault(row: Row, who: Who): string | null {
+ *  text that must not be shown. Of a Codex row more is asked, and its keys too. */
+export function rowFault(row: Row, who: Who, engine: 'claude' | 'codex'): string | null {
+  const codex = engine === 'codex'
   const home = who.home.replace(/\/+$/, '')
   const hosts = [...new Set([who.host, who.host.split('.')[0]])].filter(Boolean)
-  // The most telling kind first: the home folder is also an absolute path, and the user name often sits inside both.
+  // The most telling kind first, after a secret: the home folder is also an absolute path, and the user name often sits
+  // inside both.
   const kinds: [string, (text: string) => boolean][] = [
+    ...SECRETS.map(([kind, pattern]): [string, (text: string) => boolean] => [kind, (text) => codex && pattern.test(text)]),
     ['home folder', (text) => home !== '' && text.includes(home)],
-    ['absolute path', (text) => ABSOLUTE_PATH.test(text)],
-    ['user name', (text) => who.user !== '' && wholeWords([who.user], '').test(text)],
-    ['host name', (text) => hosts.length > 0 && wholeWords(hosts, 'i').test(text)],
+    ['absolute path', (text) => ABSOLUTE_PATH.test(text) || (codex && SYSTEM_PATH.test(text))],
+    ['user name', (text) => who.user !== '' && wholeWords([who.user], codex ? 'i' : '').test(text)],
+    ['host name', (text) => (codex && TAILNET.test(text)) || (hosts.length > 0 && wholeWords(hosts, 'i').test(text))],
+    ['address', (text) => codex && ADDRESS.test(text)],
   ]
+  const kindOf = (text: string) => kinds.find(([, holds]) => holds(text))?.[0]
+  // A key is text too, and must not be printed as part of a path then.
+  const keyKindOf = (key: string) => codex ? kindOf(key) : undefined
   const find = (value: unknown, path: string): string | null => {
     if (typeof value === 'string') {
-      const kind = kinds.find(([, holds]) => holds(value))
-      return kind ? `${path}: ${kind[0]}` : null
+      const kind = kindOf(value)
+      return kind ? `${path}: ${kind}` : null
     }
     if (value === null || typeof value !== 'object') return null
     for (const [key, inner] of Object.entries(value)) {
+      const kind = keyKindOf(key)
+      if (kind) return `${path}.<key>: ${kind}`
       const fault = find(inner, Array.isArray(value) ? `${path}[${key}]` : `${path}.${key}`)
       if (fault) return fault
     }
@@ -56,10 +78,26 @@ export function rowFault(row: Row, who: Who): string | null {
   for (const [key, value] of Object.entries(row)) {
     if (key === 'explanation' && !isEmptyObject(value)) return 'explanation: explanation text'
     if (key === 'error') return 'error: error text'
+    const kind = keyKindOf(key)
+    if (kind) return `<key>: ${kind}`
     const fault = find(value, key)
     if (fault) return fault
   }
   return null
+}
+
+/** Codex's flow, as its state says. One whose state says nothing was made before there was any. */
+function isCodexFlow(flow: string): boolean {
+  try {
+    return JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8')).engine === 'codex'
+  } catch {
+    return false
+  }
+}
+
+/** A row that says it is Codex's, by its file, its version or its id: it is one wherever it lies. */
+function isCodexRow(row: Row, file: string): boolean {
+  return file === 'execs.jsonl' || 'codex_version' in row || (typeof row.prompt_id === 'string' && agentOf(row.prompt_id) === 'codex')
 }
 
 function isEmptyObject(value: unknown): boolean {
@@ -76,6 +114,8 @@ export function supersede(results: Row[], errors: Row[], scenario: string): { re
     errors: [...errors, ...moved.map((row) => ({
       prompt_id: row.prompt_id, rep: row.rep, failure_class: 'superseded', model: row.model, usage: row.usage,
       judge_model: row.judge_model, judge_usage: row.judge_usage, latency_s: row.latency_s,
+      // A stub pass's row says so wherever it goes.
+      ...(row.stub ? { stub: true } : {}),
     }))],
     moved: moved.length,
   }
@@ -98,12 +138,13 @@ export function scrubFlow(flow: string, who: Who): { read: string[]; faults: str
     const rel = `${variant}/${PRIVATE_FILE}`
     return taken.length ? [{ rel, rows: [...(readRows(flow, rel) ?? []), ...taken] }] : []
   })
-  const files = read.map(({ variant, file, rows }) => ({ rel: `${variant}/${file}`, rows: rows.map(publicRow) }))
+  const files = read.map(({ variant, file, rows }) => ({ file, rel: `${variant}/${file}`, rows: rows.map(publicRow) }))
   for (const { rel, rows } of [...kept, ...files]) writeRows(join(flow, rel), rows)
+  const codex = isCodexFlow(flow)
   return {
     read: files.map(({ rel, rows }) => `${rows.length} ${rel}`),
-    faults: files.flatMap(({ rel, rows }) => rows.flatMap((row, i) => {
-      const fault = rowFault(row, who)
+    faults: files.flatMap(({ file, rel, rows }) => rows.flatMap((row, i) => {
+      const fault = rowFault(row, who, codex || isCodexRow(row, file) ? 'codex' : 'claude')
       return fault ? [`${rel}:${i + 1} ${fault}`] : []
     })),
   }

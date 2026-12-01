@@ -224,12 +224,20 @@ function jsonl(variant: string, file: string): any[] {
 describe('run-eval.mjs arguments', () => {
   it.each([
     ['--model', 'claude-opus-5-5'],
-    ['--agents', 'codex'],
     ['--split', 'dev'],
   ])('refuses %s %s', (flag, value) => {
     const out = runEval(['--variant', 'baseline', flag, value, '--approve-harness'])
 
     expect(out.status).toBe(2)
+    expect(callsMade()).toEqual([])
+    expect(existsSync(join(flow, 'baseline'))).toBe(false)
+  })
+
+  it('refuses codex in a Claude flow', () => {
+    const out = runEval(['--variant', 'baseline', '--agents', 'codex', '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('--agents codex needs a flow whose _state.json says engine "codex"')
     expect(callsMade()).toEqual([])
     expect(existsSync(join(flow, 'baseline'))).toBe(false)
   })

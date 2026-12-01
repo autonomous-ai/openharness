@@ -3,6 +3,7 @@
 //
 //   - answers `--version` / `--help` probes;
 //   - as `codex app-server`, reads its stdin, answers nothing and ends when that stdin ends;
+//   - as a one-shot, `claude --print …` or `codex exec …`, does the same, and Codex's exits 1;
 //   - as `codex queue --thread <id> --message=<text>`, notes the call under the test's root, in `codex-queue` or the
 //     config's `queueLedger` (the ChatGPT app's own CLI notes apart), when that thread's rollout is in its CODEX_HOME,
 //     else exits 1 having noted nothing, as 0.167 does;
@@ -484,6 +485,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   if (engine === 'codex' && args[0] === 'app-server') {
     process.stdin.resume()
     process.stdin.on('end', () => process.exit(0))
+    return
+  }
+  // A one-shot (lib/oneshot.ts) is no launch either, and nothing of Harness's ends it: taken for one, it would outlive its
+  // daemon. It answers nothing, so a voice word goes by name matching: at its budget with Claude Code, at the exit with Codex.
+  if (args[0] === (engine === 'claude' ? '--print' : 'exec')) {
+    process.stdin.resume()
+    process.stdin.on('end', () => process.exit(engine === 'claude' ? 0 : 1))
     return
   }
   // `codex queue` (0.167) puts a message in a thread's queue for its next turn and starts nothing: no session, no hook. A

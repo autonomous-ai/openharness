@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { NoticeState } from '../../../src/lib/dialNotice.js'
 
 export type Need = 'need' | 'no-need'
-export type AgentKind = 'claude' | 'oracle' | 'null' | 'always'
+export type AgentKind = 'claude' | 'codex' | 'oracle' | 'null' | 'always'
 
 export interface Scenario {
   id: string
@@ -87,6 +87,11 @@ export function runId(scenarioId: string, agent: AgentKind, condition: Condition
 export function splitIdOf(id: string): string {
   const dot = id.lastIndexOf('.')
   return dot !== -1 && (CONDITIONS as readonly string[]).includes(id.slice(dot + 1)) ? id.slice(0, dot) : id
+}
+
+/** The agent a run's id names. */
+export function agentOf(id: string): string {
+  return splitIdOf(id).split('.').at(-1)!
 }
 
 function parse(id: string, dir: string): Scenario {
