@@ -298,11 +298,11 @@ negative. `<quote>`: `JSON.stringify(line)` of the desk's own line.
 | Agent | Buttons | Reached when | Busy | Refused, and what the dial says |
 |---|---|---|---|---|
 | Claude Code, plugin's mod polling | `vc` | the mod took the text (`toMod` `taken`) | taken now, run after the turn | `busy`: "… has not taken your last words yet."; no poll in 5 s: typed if it can, else "… is not listening yet. …" |
-| Codex, its own queue | `vc` | `codex queue` said queued | queued | timed out: **unknown**, so "… did not answer." and the card stays; failed, missing, or a home Harness does not trust: "Codex could not take it. Try again." (the app's: "Update ChatGPT, then try again."), and never typed: `/new` sends no hook before the new thread's first turn. No queue: no button |
+| Codex, its own queue | `v` | `codex queue` said queued | queued | timed out: **unknown**, so "… did not answer." and the card stays; failed, missing, or a home Harness does not trust: "Codex could not take it. Try again." (the app's: "Update ChatGPT, then try again."), and never typed: `/new` sends no hook before the new thread's first turn. No queue: no button |
 | Claude Code whose hooks are heard, typed into by Orca, tabs, kitty, WezTerm, Zellij, Rex, VS Code, Cursor or cmux | `vc` | the adapter's `type` said `true` | refused: "… is busy. Say it when it is done." | their own sentences; another session that started or took a prompt in its process or terminal since it last did: "… did not answer.", asked again after the adapter's last look and before its Enter |
-| Claude Code in herdr, hooked or not | `vc` | herdr took the prompt | refused, the same | herdr's read of the pane right before it (`agent.get`) does not name the session that rang, or names none: "… did not answer." A pane or a row herdr's list gives no session (its Claude Code integration is not in), or Codex's: no button |
+| Claude Code in herdr | `vc` where its hooks and Harness's plugin were heard, else `v` | herdr took the prompt | refused, the same | herdr's read of the pane right before it (`agent.get`) does not name the session that rang, or names none: "… did not answer." A pane or a row herdr's list gives no session (its Claude Code integration is not in), or Codex's: no button |
 | Herdr's and cmux's own rows; Claude Code in Herdr with no mod; Claude Code with no mod that only the scan found | none | | | `Answer in <app>`: nothing there says which conversation the words would reach |
-| The Claude app, the ChatGPT app at rest, each by its session's own id | `vc` | the source's `send` said ok | the source's own | the source's own |
+| The Claude app, the ChatGPT app at rest, each by its session's own id | `v` | the source's `send` said ok | the source's own | the source's own |
 | Harness pane | none until Q5 is answered (`PROPOSED P6`) | the core's delivery said `delivered` or `started` | taken back after 20 s: "… is busy. Say it when it is done." | `rejected`: `Not sent. Try again.`; `unknown`: "… did not answer.", the card stays |
 | Claude Code no route reaches (`voiceRefusal`), an app that only holds words (`held`), caps without `v` | none | | | `Answer in <app>` |
 | A caller with no session, a card no list holds (`who`) | none (`PROPOSED P5`) | | | `Answer in the app` |
@@ -360,8 +360,9 @@ turn another plugin's hook goes on with, and one of those would be swallowed.
 Else the record is used up and the start reads `dial`: nothing is held back. The 15 s is `CLARIFY_START_MS`; a start that
 comes later, when `/compact` or a long Stop hook stood between, is not held quiet.
 
-Left, and said plainly: someone who presses Enter in that very session between the send and its start (a moment for a typed
-route, up to 5 s for the mod's poll) has their prompt taken for Clarify's. They are at that session. Clarify's own start
+Left, and said plainly: a prompt of someone, a cron's or a `/loop`'s round, that comes in that very session between the send
+and its start (a moment for a typed route, up to 5 s for the mod's poll; also one whose hook was in flight as the words went)
+is taken for Clarify's, and by the mod it can last that whole turn. Clarify's own start
 then follows and ends it. Also left: a question of an MCP server answered within 6 s, whose prompt is not seen; on Windows
 under load, a prompt seen after its answer; a start whose hook is lost while a subagent runs and the record cannot be read;
 and, after Clarify's end, a turn with no start heard (a background task wakes the agent) whose report beats its stop: its
