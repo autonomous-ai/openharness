@@ -14,7 +14,9 @@ export interface ReplySendsDeps {
   }
   /** That agent as its list has it now: `session` is the whole key, as a pin's and a ListedAgent's. */
   listed(agentId: string): { session?: string; live: boolean; name: string } | undefined
-  /** Waits for that agent to rest, for a Clarify: false once the wait is over and it does not. */
+  /** Whether a Clarify's turn can be told for that agent now. */
+  takesClarify(agentId: string): boolean
+  /** Waits for that agent to rest, for a Clarify: false once the wait is over and it does not. Asked only of one that takes it. */
   rests(agentId: string): Promise<boolean>
   /** The agent's own route, never the window's selection. */
   send(agentId: string, text: string, what: SendKind): SendOutcome | Promise<SendOutcome>
@@ -25,6 +27,7 @@ export interface ReplySendsDeps {
 }
 
 const refused = (message: string): SendOutcome => ({ ok: false, message })
+const NOT_SENT = 'Not sent. Try again.'
 
 export class ReplySends {
   constructor(private readonly deps: ReplySendsDeps) {}
@@ -43,11 +46,12 @@ export class ReplySends {
 
   /** Asks the agent that rang card [id] to ask it again, in its own app (Diego, 2026-12-01). It goes to an agent at rest, so
    *  that its start is told from any other: one that works, as the agent that writes its last words after the ring, is waited
-   *  for with the card claimed, and what is to hold is asked after that. The card goes as a Voice's does, and no answer with
-   *  it. One that reached names its agent, whose app comes forward. Off, it is as if it had not been pressed. */
+   *  for with the card claimed, and what is to hold is asked after that. One whose turn could not be told has no button, and is
+   *  sent no words a press from an old list asks for. The card goes as a Voice's does, and no answer with it. One that reached
+   *  names its agent, whose app comes forward. Off, it is as if it had not been pressed. */
   async clarify(id: string): Promise<ClarifyOutcome> {
     const { notices, rules } = this.deps
-    if (!rules.clarify) return refused('Not sent. Try again.')
+    if (!rules.clarify) return refused(NOT_SENT)
     this.deps.used()
     // Pinned before the claim, as the desk pins no card that is claimed, and in its tick.
     const card = notices.card(id)
@@ -56,7 +60,7 @@ export class ReplySends {
       // Claude Code's alone: Diego said yes to no other.
       if (!pinned?.ok || pinned.pin.engine !== 'claude') return refused('Answered elsewhere.')
       const { pin } = pinned
-      const rests = await this.deps.rests(pin.agentId)
+      const rests = this.deps.takesClarify(pin.agentId) && await this.deps.rests(pin.agentId)
       if (!notices.card(id)) return refused('Answered elsewhere.')
       const outcome = await this.route(pin, clarifyText(pin, this.deps.clock()), 'clarify', rests)
       if (!outcome.ok) return outcome
@@ -81,6 +85,7 @@ export class ReplySends {
   private async route(pin: ReplyPin, text: string, what: SendKind, rests = true): Promise<SendOutcome> {
     const agent = this.deps.listed(pin.agentId)
     if (!agent?.live || agent.session !== pin.session) return refused('Not sent. Its session changed.')
+    if (what === 'clarify' && !this.deps.takesClarify(pin.agentId)) return refused(NOT_SENT)
     if (!rests) return refused(clarifyBusy(agent.name))
     return this.deps.send(pin.agentId, text, what)
   }
