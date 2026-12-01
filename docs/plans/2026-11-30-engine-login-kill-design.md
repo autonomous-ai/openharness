@@ -149,7 +149,7 @@ lines in each app and is proposed as its own pull request.
   and exits at 45 s, so a renewal longer than 30 s in the read itself, at the moment the daemon goes, could be cut. Codex
   asks for another renewal in the read only when the one at start-up did not succeed (read). Accepted, not fixed.
 - **Both:** a read whose renewal starts after the 3 minutes' close can be cut by Codex's own 45 s. Not ours to change. A
-  computer that sleeps during a read may count the sleep against the 3 minutes (not measured).
+  computer's sleep does not count against the 3 minutes (2026-11-30-claude-login-kill-plan.md).
 
 ## Constraints
 

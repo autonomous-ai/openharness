@@ -58,7 +58,9 @@ repository is misled by one left behind.
 - **Answer:** the first answer or refusal settles the read at once; its output is then read and dropped. 15 s with none: null, as
   today, and a late answer still fills the cache.
 - **End:** its input closes 10 s after its answer, or 25 s after its start when it has not answered. Counted from the answer, not
-  the start, because a slow computer answers late. Nothing signals it.
+  the start, because a slow computer answers late. Nothing signals it. All its timers but the 15 s count awake time, as Codex's
+  3 minutes now do: on macOS and Windows a sleep would spend plain ones, and the input would close at the wake.
+- **Output:** past 8 MiB with no answer it is read and dropped. That ends nothing: null at 15 s, the input closed at 25 s.
 - **Waiting:** at most 4 processes of one Harness process wait (have answered, their input open). A fifth closes its input at its
   answer, with no signal; a renewal it is making then has Claude Code's own 2 s. Nothing is queued: no list comes later than today.
 - **Bound:** one that still runs 10 s after its input was closed is *left*: one log line
@@ -70,15 +72,18 @@ repository is misled by one left behind.
 
 A renewal slower than about 12 s. The fifth waiting process of a burst: what it is renewing then can be cut (seen in 2 of 5 bursts of four where
 three closed early). A worker, or the daemon, that goes while one waits: its end
-closes the input and breaks the output pipe: Claude Code ends by itself about 2 s later, and cuts a renewal that is longer. What Claude Code itself starts (an `apiKeyHelper`)
+closes the input and breaks the output pipe: Claude Code ends by itself about 2 s later, and cuts a renewal that is longer.
+A sleep: what was left of a timer, less at most 2 s, is what is left at the wake, so on a computer asleep in the ninth second
+the input closes about 1 s after the wake. What Claude Code itself starts (an `apiKeyHelper`)
 outlives it; it used to be ended with the group. Windows: the folder stays in use until it ends, and a worktree deleted in that time
 can be refused, as that is tried once; one hidden Node more per list. Files an earlier version left in a Claude home are Claude
 Code's and are not touched.
 
 ## Constraints
 
-Core untouched (none of these files is in `architecture.coreFiles.txt`; on Windows they run in the core's process). macOS, Linux and
-Windows. No new setting. No string names a login file (`src/loginReads.spec.ts`). Fake engines only. The text is plain.
+Two product files change: `engines/claude/lists.ts`, and `lib/codexRateLimits.ts` for its 3 minutes alone. Core untouched (none of
+these files is in `architecture.coreFiles.txt`; on Windows they run in the core's process). macOS, Linux and Windows. No new
+setting. No string names a login file (`src/loginReads.spec.ts`). Fake engines only. The text is plain.
 
 ## Tests that must fail first
 
@@ -92,5 +97,6 @@ Before and after, with a fake `claude`: time to the answer, processes and memory
 
 ## Design (docs/feature-design-rules.md)
 
-Stores and syncs nothing. 1 growth: at most 4 waiting processes and 4 left a home, in memory. 2: one set and one map, in one process.
-3: unchanged. 4: above. 5 to 8: none, and the person's own account. 9: sections above. 10: above.
+Stores and syncs nothing. 1 growth: at most 4 waiting processes, and a home with 4 left starts none (those already
+running can still become left), in memory. 2: one set and one map, in one process. 3: unchanged. 4: above. 5 to 8: none, and
+the person's own account. 9: sections above. 10: above.
