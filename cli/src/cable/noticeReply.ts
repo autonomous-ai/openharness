@@ -29,11 +29,12 @@ const quoted = (said: string, whose: string, card: ReplyCard, now: number): stri
 export const replyText = (words: string, card: ReplyCard, now: number): string =>
   quoted(words, 'My reply to your', card, now)
 
-// Text A, as Diego edited it (2026-11-30). The trial measures these words, so a change to one is measured again.
-const CLARIFY = 'Clarify your dial notice before I answer. This is not an answer: for this ask, do not choose, start, '
-  + 'continue or change anything. In 3 short lines, tell me what you need from me, my options, and what you suggest. '
-  + 'Then ring my dial again with one clearer line and your suggestion, --waiting, even though you rang for this before, '
-  + 'and end your turn. The card below is closed; leave your other cards open.'
+// "The text" of docs/plans/2026-11-30-notice-reply-design.md. Diego, 2026-12-01: the agent asks the question again in its
+// own app, and rings nobody. The trial measures these words, so a change to one is measured again.
+const CLARIFY = 'Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is '
+  + 'going on, why you need me, each option and what it leads to, and what you suggest and why. You may read to get this '
+  + 'right. This is not an answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial '
+  + 'this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.'
 
-/** Clarify: asks the agent to say its notice again, and to act on nothing. */
+/** Clarify: asks the agent to ask its question again, and to act on nothing. */
 export const clarifyText = (card: ReplyCard, now: number): string => quoted(CLARIFY, 'Your', card, now)
