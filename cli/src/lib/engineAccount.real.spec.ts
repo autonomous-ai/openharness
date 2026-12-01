@@ -13,6 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { writeExecutable } from '../testing/executableFixture.js'
 import { alive, commandLines } from '../testing/spawnedRuns.js'
 
+// A person's own engine is named by neither. Empty, so no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
 type Engine = 'claude' | 'codex'
 
 const CLI = fileURLToPath(new URL('../..', import.meta.url))
@@ -83,11 +86,14 @@ describe.skipIf(process.platform === 'win32')('the status command on real proces
     return { pid: await started(), signedIn }
   }
   /** A process that asks of the `answers` fake and then does [then] with what it was told, `signedIn` (a promise). It leads a
-   *  group of its own, as a command in a terminal does. `ended` is its exit code, or the signal that ended it. */
+   *  group of its own, as a command in a terminal does. `ended` is its exit code, or the signal that ended it. Its clock is
+   *  real and four times as slow, so no slow machine reaches the 5 s, and each timer keeps it running or not as it would. */
   function starter(then: string): { pid: number; ended: Promise<unknown> } {
     install('claude', 'answers')
     const script = `
       const { writeFileSync } = await import('node:fs')
+      const real = setTimeout
+      globalThis.setTimeout = (run, ms) => real(run, ms * 4)
       const { engineAccount } = await import(${JSON.stringify(SOURCE)})
       const signedIn = engineAccount('claude', { home: ${JSON.stringify(dir)}, env: { PATH: ${JSON.stringify(dir)} }, lastUsed: false }).then((account) => account.signedIn)
       ${then}

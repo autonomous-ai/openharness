@@ -15,6 +15,9 @@ import { writeExecutable } from '../testing/executableFixture.js'
 import { alive } from '../testing/spawnedRuns.js'
 import { createSessionMigrate, productionMigrateDeps } from './sessionMigrate.js'
 
+// A person's own engine is named by neither. Empty, so no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
 vi.mock('../lib/engineProcess.js', async (load) => {
   const real = await load<typeof import('../lib/engineProcess.js')>()
   return { ...real, startEngine: (start: EngineStart) => real.startEngine({ ...start, platform: 'win32' }) }

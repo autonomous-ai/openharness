@@ -11,6 +11,9 @@ import { resetLoginShellEnvironmentCache } from './loginShellEnv.js'
 import { WindowsProgramRefused } from './windows/program.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
+// A person's own engine is named by neither. Empty, so no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>()
   return { ...actual, execFile: vi.fn(actual.execFile) }
@@ -349,7 +352,7 @@ describe('the status command', () => {
     expect(asked.value).toBe(true)
   })
 
-  it('what follows a whole answer does not matter', async () => {
+  it('what is read after a whole answer does not matter', async () => {
     const claude = fakeStart(), asked = await ask('claude', claude)
     await claude.say(`${YES}\n`)
     await claude.say('a notice')
