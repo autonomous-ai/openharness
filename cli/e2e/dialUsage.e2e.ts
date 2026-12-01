@@ -29,7 +29,8 @@
  * A fourth session gets a second look (Part 5), with the person gone to another app: its Stop hook's report, sent as
  * `harness device claude stop` sends it, marks it after its first turn; the devices say yes to its next turn's stop, and
  * its notice while that yes holds the turn is counted as the ring after the yes. The fake engine has no Stop hook of the
- * plugin's, so the test sends each report itself.
+ * plugin's, so the test sends each report itself. Each of its three reports is counted, one an ask, none rung before it
+ * (docs/plans/2026-12-01-dial-stop-counts-design.md).
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -293,7 +294,8 @@ describe('the dial\'s usage counts', () => {
       dial_notice_shown: 4, dial_notice_waiting: 4, dial_notice_present: 2, dial_notice_present_roused: 1,
       dial_notice_waiting_claude_installation_days: 1, dial_notice_waiting_claude_shown: 4,
       dial_notice_waiting_claude_unprompted: 2, dial_notice_waiting_claude_none: 1,
-      dial_nudge_claude: 1, dial_nudge_claude_rang: 1 }
+      dial_nudge_claude: 1, dial_nudge_claude_rang: 1,
+      dial_stop_claude_installation_days: 1, dial_stop_claude: 3, dial_stop_claude_ask: 1 }
     // The second session's: one of the five, which one depends on the runner.
     const answerNames = DIAL_WAITING_TIMES.map((time) => `dial_notice_waiting_claude_answered_${time}`)
     const expected = { dial_connected_installation_days: 1, dial_used_installation_days: 1,
@@ -327,11 +329,13 @@ describe('the dial\'s usage counts', () => {
 
     const wire = JSON.stringify(backend.productUsage!.reports)
     const file = readFileSync(usageFile(), 'utf8')
-    // No other waiting card's name, and neither retired one, in the reports or the file.
+    // No other waiting card's name, neither retired one, and no other stop's (no ask that rang, none of Codex), in the
+    // reports or the file.
     const named = [...backend.productUsage!.reports.map((report) => report.counters as Record<string, number>),
       ...Object.values((JSON.parse(file) as { days: Record<string, Record<string, number>> }).days)].flatMap((counts) => Object.keys(counts))
     expect(named.filter((metric) => metric.startsWith('dial_notice_waiting_') && !(metric in skill) && !answerNames.includes(metric))).toEqual([])
     expect(named.filter((metric) => (DIAL_RETIRED_METRICS as readonly string[]).includes(metric))).toEqual([])
+    expect(named.filter((metric) => metric.startsWith('dial_stop_') && !(metric in skill))).toEqual([])
     for (const secret of ['PRIVATE_', cwd, agentId, SERIAL, MAC, machine.name, machine.machineId, machine.computerId, machine.token,
       there.sessionId, away.sessionId, left.sessionId, look.sessionId]) {
       expect(wire).not.toContain(secret)

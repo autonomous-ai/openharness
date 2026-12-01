@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { removeRoot } from '../testing/removeRoot.js'
 import { CableFleet } from './cableFleet.js'
 import { CableSession, type CableHost } from './cableSession.js'
 import { DialLog } from './dialLog.js'
@@ -117,6 +118,6 @@ describe.runIf(process.platform === 'win32' && !!process.env.HARNESS_SERIAL_BIN)
       copyFileSync(process.env.HARNESS_SERIAL_BIN!, exe)
       const { stdout } = await promisify(execFile)(exe, ['version'], { windowsHide: true })
       expect(JSON.parse(stdout)).toMatchObject({ protocol: 1 })
-    } finally { rmSync(root, { recursive: true, force: true }) }
+    } finally { await removeRoot(root) }
   })
 })

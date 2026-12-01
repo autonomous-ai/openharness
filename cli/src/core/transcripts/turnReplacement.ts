@@ -1,4 +1,5 @@
 import type { LiveState } from '../../engines/facets/live.js'
+import { isOtherEngine } from '../../engines/otherEngines.js'
 import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { rethrowRefused, TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import type { RegisteredSession } from '../../lib/registry.js'
@@ -93,6 +94,12 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         normalizers.liveParsers.set(id, handle)
       },
       plan(): ReplacementPlan {
+        // Back, it is read as at a start: such an engine's reader replays no Cancel, and a Stop that closed its turn is
+        // not told from one that did not, so either would hold the row until the daemon starts again.
+        if (back && isOtherEngine(session.engine)) {
+          stopRevision = boundaries.length = 0
+          failure = undefined
+        }
         verify()
         return { revision, closes: boundaries.map(boundary => ({ offset: boundary.offset, reason: 'cancel', boundary: { ...boundary } })) }
       },

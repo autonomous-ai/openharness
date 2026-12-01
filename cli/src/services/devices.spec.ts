@@ -18887,6 +18887,185 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await nudges(port)).toEqual({ dial_nudge_claude: 1 })
       })
     })
+
+    // Each Stop report the devices take, whatever they answer (docs/plans/2026-12-01-dial-stop-counts-design.md).
+    describe('the stops heard', () => {
+      type Run = (port: DevicesPort, listener: Listener) => void | Promise<void>
+      const unplug = () => { (seen.cable as unknown as { connected: boolean }).connected = false }
+      /** What the stops counted, each name without `dial_stop_`, once the stop of the devices wrote it. */
+      const stops = async (port: DevicesPort): Promise<Record<string, number>> => {
+        const found = Object.fromEntries(Object.entries(await counted(port))
+          .flatMap(([name, n]) => name.startsWith('dial_stop_') ? [[name.slice('dial_stop_'.length), n]] : []))
+        for (const engine of ['claude', 'codex']) {
+          expect(found[`${engine}_ask_rang`] ?? 0).toBeLessThanOrEqual(found[`${engine}_ask`] ?? 0)
+        }
+        return found
+      }
+      /** The whole of what Claude Code's stops count: a count of 0 has no name. */
+      const claude = (stopped: number, asked = 0, rang = 0): Record<string, number> => ({ claude_installation_days: 1, claude: stopped,
+        ...(asked && { claude_ask: asked }), ...(rang && { claude_ask_rang: rang }) })
+      /** The session's stop, and the answer it gets. */
+      const stop = (listener: Listener, sessionId: string, ask: boolean, yes: boolean, engine = 'claude') =>
+        expect(nudge(listener, sessionId, ask, engine)).toEqual({ nudge: yes })
+      /** The session's `harness device notify`, and the answer it gets. */
+      const rings = (listener: Listener, sessionId: string, text = LINE, answer: unknown = SHOWN, engine = 'claude') =>
+        expect(listener.notice({ text, engine, sessionId })).toEqual(answer)
+      /** The person with sess-1: their prompt to it in Orca, Orca in front, and the dial on it. */
+      const present = (port: DevicesPort) => {
+        host().front('orca')
+        host().dialShows({}, { name: 'api', app: 'Orca' }, ID)
+        port.observed(hook('turn-start'))
+      }
+      const card = (port: DevicesPort, kind: 'processing' | 'done') => port.card({ type: 'commander_event', agentId: 'h1', payload: { kind, text: kind } })
+
+      it.each<[word: string, run: Run, counts: Record<string, number>]>([
+        ['no ask', (_, listener) => stop(listener, 'sess-9', false, false), claude(1)],
+        ['yes', (_, listener) => stop(listener, 'sess-9', true, true), claude(1, 1)],
+        ['no dial', (_, listener) => {
+          unplug()
+          stop(listener, 'sess-9', true, false)
+        }, claude(1, 1)],
+        ['notice', (_, listener) => {
+          rings(listener, 'sess-2')
+          stop(listener, 'sess-2', true, false)
+        }, claude(1, 1, 1)],
+        ['present', (port, listener) => {
+          present(port)
+          stop(listener, 'sess-1', true, false)
+        }, claude(1, 1)],
+        ['nudged', (_, listener) => {
+          stop(listener, 'sess-9', true, true)
+          stop(listener, 'sess-9', true, false)
+        }, claude(2, 2)],
+      ])('counts one stop: %s', async (word, run, counts) => {
+        const { port, listener } = withNotices()
+        await run(port, listener)
+        expect(logs.filter((line) => line === `[device] nudge · claude · ${word}`)).toHaveLength(1)
+        expect(await stops(port)).toEqual(counts)
+      })
+
+      it.each<[name: string, run: Run, counts: Record<string, number>]>([
+        ['a session no list holds rang', (_, listener) => {
+          rings(listener, 'sess-9')
+          stop(listener, 'sess-9', true, false)
+        }, claude(1, 1, 1)],
+        ['it ran notify twice, and asks once', (_, listener) => {
+          rings(listener, 'sess-9')
+          rings(listener, 'sess-9', LATER, { result: 'limited' })
+          stop(listener, 'sess-9', true, false)
+        }, claude(1, 1, 1)],
+        ['its notice answered limited alone in this turn', (port, listener) => {
+          port.observed(hook('turn-start'))
+          rings(listener, 'sess-1')
+          port.observed(hook('turn-start'))
+          rings(listener, 'sess-1', LATER, { result: 'limited' })
+          stop(listener, 'sess-1', true, false)
+        }, claude(1, 1, 1)],
+        ['its notice answered no dial, and none is attached at its stop', (_, listener) => {
+          unplug()
+          rings(listener, 'sess-9', LINE, { result: 'no dial' })
+          stop(listener, 'sess-9', true, false)
+        }, claude(1, 1, 1)],
+        ['its notice held quiet, the person with it', (port, listener) => {
+          present(port)
+          rings(listener, 'sess-1')
+          expect(logs).toContain('[device] notify · claude · shown · waiting · present')
+          stop(listener, 'sess-1', true, false)
+        }, claude(1, 1, 1)],
+        ['a proceeding notice', (_, listener) => {
+          rings(listener, 'sess-9', 'Proceeding · Ship it · Doing: the tests')
+          stop(listener, 'sess-9', true, false)
+        }, claude(1, 1, 1)],
+        ['another session\'s message started its next turn', async (port, listener) => {
+          port.observed(hook('turn-start'))
+          rings(listener, 'sess-1')
+          port.observed(hook('turn-stop'))
+          await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+          port.observed(hook('turn-start', { relayed: true }))
+          stop(listener, 'sess-1', true, false)
+        }, claude(1, 1, 1)],
+        ['the person\'s prompt came after it', (port, listener) => {
+          port.observed(hook('turn-start'))
+          rings(listener, 'sess-1')
+          port.observed(hook('turn-start'))
+          stop(listener, 'sess-1', true, true)
+        }, claude(1, 1)],
+        ['a pane\'s, its next turn\'s first card after it', (port, listener) => {
+          card(port, 'processing')
+          rings(listener, 's-h1')
+          card(port, 'done')
+          card(port, 'processing')
+          stop(listener, 's-h1', true, true)
+        }, claude(1, 1)],
+        ['a pane\'s, in this turn', (port, listener) => {
+          card(port, 'processing')
+          rings(listener, 's-h1')
+          stop(listener, 's-h1', true, false)
+        }, claude(1, 1, 1)],
+        ['it rang, and its stop does not ask', (_, listener) => {
+          rings(listener, 'sess-9')
+          stop(listener, 'sess-9', false, false)
+        }, claude(1)],
+        ['another agent rang', (_, listener) => {
+          rings(listener, 'sess-2')
+          stop(listener, 'sess-9', true, true)
+        }, claude(1, 1)],
+        ['a notice naming no session is no agent\'s', (_, listener) => {
+          expect(listener.notice({ text: LINE, engine: 'claude', folder: 'api' })).toEqual(SHOWN)
+          stop(listener, 'sess-9', true, true)
+        }, claude(1, 1)],
+        ['a ring after a yes, and its continuation\'s own stop', async (port, listener) => {
+          await heldYes(port, listener)
+          rings(listener, 'sess-1')
+          port.observed(hook('turn-stop'))
+          await vi.advanceTimersByTimeAsync(300)
+          stop(listener, 'sess-1', false, false)
+        }, claude(3, 1)],
+      ])('an ask\'s ring: %s', async (_, run, counts) => {
+        const { port, listener } = withNotices()
+        await run(port, listener)
+        expect(await stops(port)).toEqual(counts)
+      })
+
+      it('Codex counts under its own names', async () => {
+        const { port, listener } = withNotices()
+        rings(listener, 'thr-1', LINE, SHOWN, 'codex')
+        stop(listener, 'thr-1', true, false, 'codex')
+        stop(listener, 'thr-1', false, false, 'codex')
+        expect(await stops(port)).toEqual({ codex_installation_days: 1, codex: 2, codex_ask: 1, codex_ask_rang: 1 })
+      })
+
+      it('a refused message counts nothing', async () => {
+        const { port, listener } = withNotices()
+        expect(listener.nudge({ engine: 'claude', sessionId: 'sess-9', ask: 'yes' })).toBe(REFUSED)
+        expect(listener.nudge({ engine: 'opencode', sessionId: 'sess-9', ask: true })).toBe(REFUSED)
+        expect(listener.nudge({ engine: 'claude', sessionId: '', ask: true })).toBe(REFUSED)
+        // A good one, so there is a file.
+        stop(listener, 'sess-9', false, false)
+        expect(await stops(port)).toEqual(claude(1))
+      })
+
+      it('a count that fails changes no answer', () => {
+        const { listener } = withNotices({ faults: ['fleet', 'dialUsage'] })
+        stop(listener, 'sess-9', false, false)
+        stop(listener, 'sess-9', true, true)
+        stop(listener, 'sess-9', true, false)
+        rings(listener, 'sess-2')
+        stop(listener, 'sess-2', true, false)
+      })
+
+      it('the file holds names and numbers only', async () => {
+        const { port, listener } = withNotices()
+        port.observed(hook('turn-start'))
+        for (const session of ['sess-1', 's-h1']) {
+          rings(listener, session)
+          stop(listener, session, true, false)
+        }
+        expect(await stops(port)).toEqual(claude(2, 2, 2))
+        const file = readFileSync(usageFile(), 'utf8')
+        expect(['sess-1', 's-h1', ID, 'VPN', 'notify'].filter((secret) => file.includes(secret))).toEqual([])
+      })
+    })
   })
 })
 
