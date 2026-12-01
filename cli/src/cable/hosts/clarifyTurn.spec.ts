@@ -4,8 +4,8 @@ import { clarifyBusy, CLARIFY_REST_MS, CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIF
 
 const NOW = 1_700_000_000_000
 
-/** Sent at the agent's prompt, 7 things heard of it by then; not answered yet. */
-const SENT: ClarifySent = { sure: true, heard: 7 }
+/** Sent now at the agent's prompt, 7 things heard of it by then. */
+const SENT: ClarifySent = { sure: true, heard: 7, at: NOW }
 const HEARD = { heard: 7, now: NOW }
 
 it('waits 20 s for an agent to rest, gives a start 15 s, a turn 10 minutes, and keeps 20 agents', () => {
@@ -18,22 +18,20 @@ it('is refused in these words where its agent does not rest', () => {
 
 describe('isClarifyStart', () => {
   it.each([
-    ['before its route answered', SENT, HEARD],
-    ['as its route answered', { ...SENT, answeredAt: NOW }, HEARD],
-    ['15,000 ms after', { ...SENT, answeredAt: NOW - 15_000 }, HEARD],
-    ['by a clock that went back 15,000 ms', { ...SENT, answeredAt: NOW + 15_000 }, HEARD],
+    ['as its words went, or its route answered', SENT, HEARD],
+    ['15,000 ms after', { ...SENT, at: NOW - 15_000 }, HEARD],
+    ['by a clock that went back 15,000 ms', { ...SENT, at: NOW + 15_000 }, HEARD],
   ])('is it: %s', (_, sent, heard) => {
     expect(isClarifyStart(sent, heard)).toBe(true)
   })
 
   it.each([
     ['not sure', { ...SENT, sure: false }, HEARD],
-    ['not sure, as its route answered', { ...SENT, sure: false, answeredAt: NOW }, HEARD],
     ['anything heard of it since', SENT, { ...HEARD, heard: 8 }],
-    ['anything heard of it since, as its route answered', { ...SENT, answeredAt: NOW }, { ...HEARD, heard: 8 }],
-    ['15,001 ms after its route answered', { ...SENT, answeredAt: NOW - 15_001 }, HEARD],
+    // Its route has not answered by then, or it answered as long ago: either way it may be anyone's.
+    ['15,001 ms after', { ...SENT, at: NOW - 15_001 }, HEARD],
     // How long ago is not known then, and any doubt rings.
-    ['by a clock that went back 15,001 ms', { ...SENT, answeredAt: NOW + 15_001 }, HEARD],
+    ['by a clock that went back 15,001 ms', { ...SENT, at: NOW + 15_001 }, HEARD],
   ])('is not it: %s', (_, sent, heard) => {
     expect(isClarifyStart(sent, heard)).toBe(false)
   })
@@ -42,12 +40,12 @@ describe('isClarifyStart', () => {
 describe('ClarifyTurns', () => {
   let clock: number
   let turns: ClarifyTurns
-  /** What [id] reads as: `turn`, `end`, or `none`; look is either. */
+  /** What [id], no report of it heard, reads as: `turn`, `stop` from its Stop on, `end`, or `none`. Its look is each but that. */
   const phase = (id: string) => {
     const [turn, end, look] = [turns.turn(id), turns.end(id), turns.look(id)]
-    expect(look).toBe(turn || end)
     expect(turn && end).toBe(false)
-    return turn ? 'turn' : end ? 'end' : 'none'
+    if (turn || end) expect(look).toBe(true)
+    return turn ? 'turn' : end ? 'end' : look ? 'stop' : 'none'
   }
 
   beforeEach(() => {
@@ -82,6 +80,68 @@ describe('ClarifyTurns', () => {
     expect(phase('a')).toBe('end')
   })
 
+  // A turn another plugin's Stop hook goes on with is work, and so is what a lead does whose subagents still run.
+  it('is quiet no more from its Stop', () => {
+    turns.begin('a')
+    turns.stopped('a')
+    expect(phase('a')).toBe('stop')
+  })
+
+  it('is at its end once that is told, its Stop heard', () => {
+    turns.begin('a')
+    turns.stopped('a')
+    turns.ended('a')
+    expect(phase('a')).toBe('end')
+  })
+
+  // Whatever says that it went on past its Stop, or past its end.
+  it.each<['stopped' | 'wentOn', string]>([
+    ['stopped', 'stop'], ['stopped', 'end'], ['wentOn', 'stop'], ['wentOn', 'end'],
+  ])('is forgotten by %s in its %s', (call, name) => {
+    turns.begin('a')
+    if (name === 'end') turns.ended('a')
+    else turns.stopped('a')
+    expect(phase('a')).toBe(name)
+    turns[call]('a')
+    expect(phase('a')).toBe('none')
+    turns.ended('a')
+    expect(phase('a')).toBe('none')
+  })
+
+  it('is as it was though it goes on, before its Stop', () => {
+    turns.begin('a')
+    turns.wentOn('a')
+    expect(phase('a')).toBe('turn')
+  })
+
+  // A second one is of a further Stop, though it may beat it: the engine runs the two hooks side by side.
+  it.each(['turn', 'stop', 'end'])('looks away for one report alone, heard in its %s', (name) => {
+    turns.begin('a')
+    if (name === 'stop') turns.stopped('a')
+    if (name === 'end') turns.ended('a')
+    expect(phase('a')).toBe(name)
+    turns.reported('a')
+    expect([turns.turn('a'), turns.end('a'), turns.look('a')]).toEqual([name === 'turn', name === 'end', false])
+  })
+
+  it('looks at the next report though its Stop and its end come after the first', () => {
+    turns.begin('a')
+    turns.reported('a')
+    turns.stopped('a')
+    expect([turns.turn('a'), turns.end('a'), turns.look('a')]).toEqual([false, false, false])
+    turns.ended('a')
+    expect([turns.turn('a'), turns.end('a'), turns.look('a')]).toEqual([false, true, false])
+    turns.begin('a')
+    expect(phase('a')).toBe('turn')
+  })
+
+  it.each(['stopped', 'wentOn', 'reported'] as const)('takes no %s of a turn that is not its own', (call) => {
+    turns[call]('a')
+    expect(phase('a')).toBe('none')
+    turns.begin('a')
+    expect(phase('a')).toBe('turn')
+  })
+
   it('is forgotten when over in its turn', () => {
     turns.begin('a')
     turns.over('a')
@@ -107,8 +167,9 @@ describe('ClarifyTurns', () => {
     expect(phase('a')).toBe('none')
   })
 
-  it.each(['turn', 'end'])('in its %s, lasts 599,999 ms from its start and not 600,000', (name) => {
+  it.each(['turn', 'stop', 'end'])('in its %s, lasts 599,999 ms from its start and not 600,000', (name) => {
     turns.begin('a')
+    if (name === 'stop') turns.stopped('a')
     if (name === 'end') turns.ended('a')
     clock += 599_999
     expect(phase('a')).toBe(name)
@@ -132,10 +193,11 @@ describe('ClarifyTurns', () => {
     expect(phase('a')).toBe('none')
   })
 
-  it('takes no end told at 600,000 ms', () => {
+  it.each(['ended', 'stopped', 'wentOn', 'reported'] as const)('takes no %s told at 600,000 ms, and is forgotten', (call) => {
     turns.begin('a')
     clock += 600_000
-    turns.ended('a')
+    turns[call]('a')
+    clock -= 1
     expect(phase('a')).toBe('none')
   })
 
@@ -215,6 +277,9 @@ describe('ClarifyTurns', () => {
 
   it.each([
     ['begin', (id: string) => turns.begin(id)],
+    ['stopped', (id: string) => turns.stopped(id)],
+    ['wentOn', (id: string) => turns.wentOn(id)],
+    ['reported', (id: string) => turns.reported(id)],
     ['ended', (id: string) => turns.ended(id)],
     ['over', (id: string) => turns.over(id)],
     ['turn', (id: string) => turns.turn(id)],

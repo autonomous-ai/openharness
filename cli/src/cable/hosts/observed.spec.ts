@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ObservedAsked, ObservedHookEvent } from '../../core/observedHook.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 import { STOP_HOOK_GRACE_MS } from '../../core/turns/turnHooks.js'
@@ -8739,11 +8739,12 @@ describe('ObservedSource and a card\'s words typed into a terminal', () => {
       ...over }
     return { calls, adapter }
   }
-  /** Session s1 in HANDLE's terminal, its turn over, before that adapter. */
+  /** Session s1 in HANDLE's terminal, its turn over for long enough, before that adapter. */
   const rung = (adapter: HostAdapter, hooks: ObservedHookEvent['event'][] = ['session-start', 'turn-start', 'turn-error']) => {
     const { actions, ready } = fakeActions()
     const t = setup({ actions: { ...actions, adapters: [adapter] } })
     for (const event of hooks) t.src.ingest(t.ev(event, at(HANDLE)))
+    t.clock.t += 2_000
     return { ...t, actions, ready, agent: () => t.src.list().find(({ sessionId }) => sessionId === 's1')! }
   }
   const CARDS = ['card', 'clarify'] as const
@@ -9032,23 +9033,22 @@ describe('ObservedSource and words on their way to a session', () => {
     expect(out()).toBe(false)
   })
 
-  // Where its turn cannot be told it is the dial's, as any other words'.
-  it.each<[string, PromptSource, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
-    ['its mod', 'clarify', {}, { mod: true }],
-    ['its terminal, nothing heard of its plugin', 'dial', inOrca, {}],
-    ['Codex\'s queue', 'dial', cx, {}],
-  ])('the turn Clarify\'s words start by %s is %s, and the next the person\'s', async (_route, reads, session, over) => {
+  // Where its turn cannot be told it is Clarify's all the same: the words are no prompt of the person's.
+  it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
+    ['its mod', {}, { mod: true }],
+    ['its terminal, nothing heard of its plugin', inOrca, {}],
+    ['Codex\'s queue', cx, {}],
+  ])('the turn Clarify\'s words start by %s is clarify, and the next the person\'s', async (_route, session, over) => {
     const { src, agent, hook } = given(session, over)
     expect(await src.send(agent, 'next', 'clarify')).toEqual({ ok: true })
-    expect([hook('turn-start'), hook('turn-stop'), hook('turn-start')]).toEqual([reads, undefined, 'person'])
+    expect([hook('turn-start'), hook('turn-stop'), hook('turn-start')]).toEqual(['clarify', undefined, 'person'])
   })
 
-  // Clarify's alone in line: beside the person's words nothing says whose a start is.
   it.each<[SendKind[], PromptSource[]]>([
     [['clarify'], ['clarify']],
-    [['clarify', 'clarify'], ['clarify', 'dial']],
-    [['clarify', 'card', 'plain'], ['dial', 'dial', 'dial']],
-    [['card', 'clarify', 'plain', 'clarify'], ['dial', 'dial', 'dial', 'dial']],
+    [['clarify', 'clarify'], ['clarify', 'clarify']],
+    [['clarify', 'card', 'plain'], ['clarify', 'dial', 'dial']],
+    [['card', 'clarify', 'plain', 'clarify'], ['dial', 'clarify', 'dial', 'clarify']],
     [['plain'], ['dial']],
   ])('each words\' turn is what they were, in the order they went: %j', async (sends, starts) => {
     const { src, agent, hook } = given({}, { mod: true })
@@ -9061,7 +9061,8 @@ describe('ObservedSource and words on their way to a session', () => {
     const { src, ev, agent, hook } = given({}, { mod: true })
     await src.send(agent, 'next', 'clarify')
     expect(src.ingest(ev('turn-start', { relayed: true }))).toBe('relayed')
-    expect([hook('turn-start'), hook('turn-start')]).toEqual(['dial', 'person'])
+    expect([hook('turn-start'), hook('turn-start')]).toEqual(['clarify', 'person'])
+    expect(src.clarifyTurn(agent.id)).toBe(false)
   })
 
   it.each<[string, Partial<ObservedHookEvent>, Parameters<typeof given>[1]]>([
@@ -9619,13 +9620,18 @@ describe('ObservedSource and Clarify\'s turn', () => {
     transcriptPath: `/home/u/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-${THREAD}.jsonl`,
   }
   /** What is told of an agent in no turn of Clarify's, in one, in one that waits on a prompt, from its stop on (a turn another
-   *  plugin's Stop hook goes on with is work, and what stops while it waits was answered), and after one. */
+   *  plugin's Stop hook goes on with is work, and so is what a lead does after its subagents), and after one. */
   const NONE = { turn: false, end: false, look: false, asked: false }
   const QUIET = { turn: true, end: false, look: true, asked: false }
   const WAITS = { turn: false, end: false, look: false, asked: true }
   const STOPPED = { turn: false, end: false, look: true, asked: false }
   const ENDED = { turn: false, end: true, look: true, asked: false }
+  /** The same once its stop's own report came: the next one is another stop's. */
+  const REPORTED = <T extends typeof QUIET>(told: T): T => ({ ...told, look: false })
   const SENT = { ok: true }
+  const BUSY = { ok: false, reason: 'proj is busy. Try again when it is done.' }
+  /** How long after its last stop, or a change of its state, an agent counts as at rest for a Clarify. */
+  const SETTLES = 2_000
 
   /** A source on the fake clock and an agent no hook told of yet, its mod polling unless said. */
   const rig = (over: { session?: Partial<ObservedHookEvent>; fakes?: Partial<Fakes>; mod?: boolean; deps?: Partial<ObservedDeps> } = {}) => {
@@ -9709,6 +9715,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
     r.hook('session-start')
     await r.turn()
     r.record('idle')
+    await r.advance(SETTLES)
     return r
   }
   /** In a turn the person started, and its owner's record busy. */
@@ -9725,12 +9732,16 @@ describe('ObservedSource and Clarify\'s turn', () => {
     r.hook('session-start')
     await r.reported()
     r.record('idle')
+    await r.advance(SETTLES)
     return r
   }
   /** In Clarify's turn, its stops waiting for their report when [reported], and another Clarify in line when [twice]. */
   const inTurn = async (reported = false, twice = false): Promise<Rig> => {
     const r = await atRest()
-    if (reported) await r.reported()
+    if (reported) {
+      await r.reported()
+      await r.advance(SETTLES)
+    }
     await r.sent()
     if (twice) await r.sent()
     expect(r.hook('turn-start')).toBe('clarify')
@@ -9759,6 +9770,17 @@ describe('ObservedSource and Clarify\'s turn', () => {
     return { polls, fakes: { toMod: () => new Promise<Delivery>((resolve) => { polls.push(resolve) }) } }
   }
 
+  /** Its owner's record, as Claude Code's file of that text holds it, read as the devices read it; no file when none. */
+  const written = (text?: string, pid = 100): Partial<ObservedDeps> => {
+    const home = mkdtempSync(join(tmpdir(), 'clarify-record-'))
+    onTestFinished(() => { rmSync(home, { recursive: true, force: true }) })
+    const record = join(home, 'record.json')
+    if (text !== undefined) writeFileSync(record, text)
+    const claude = new OpenSessions({ providers: [claudeProvider({ projectsDir: join(home, 'projects'), home })] })
+    const owner = { pid, engine: 'claude', record, tty: null }
+    return { openSessions: { owners: async () => new Map([[SESSION, owner]]), busy: (of) => claude.busy(of) } as ObservedDeps['openSessions'] }
+  }
+
   describe('begins at its own start', () => {
     it.each<[string, () => Promise<Rig>]>([
       ['at rest, by its mod', async () => {
@@ -9782,10 +9804,17 @@ describe('ObservedSource and Clarify\'s turn', () => {
         await r.advance(15_000)
         return r
       }],
-      ['typed into its terminal, its start heard before that answered', async () => {
+      ['typed into its terminal, its start heard 15 s after they went, that not answered yet', async () => {
         const r = await inTerminal({ fakes: { orcaSend: () => new Promise<boolean>(() => {}) } })
         void r.send()
+        await r.advance(15_000)
+        return r
+      }],
+      ['typed into its terminal, which answered 20 s later, its start heard after that', async () => {
+        const r = await inTerminal({ fakes: { orcaSend: () => new Promise<boolean>((resolve) => { setTimeout(() => resolve(true), 20_000) }) } })
+        const sent = r.send()
         await r.advance(20_000)
+        expect(await sent).toEqual(SENT)
         return r
       }],
       ['typed into its terminal, its start heard after that answered', async () => {
@@ -9808,6 +9837,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       ['a second time, after a first', async () => {
         const r = await inTurn()
         await r.stopped()
+        await r.advance(SETTLES)
         await r.sent()
         return r
       }],
@@ -9849,6 +9879,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
         await r.stopped()
         await r.stopped()
         r.record('idle')
+        await r.advance(SETTLES)
         await r.sent()
         return r
       }],
@@ -9856,19 +9887,19 @@ describe('ObservedSource and Clarify\'s turn', () => {
         const r = rig()
         await r.stopped()
         r.record('idle')
+        await r.advance(SETTLES)
         await r.sent()
         return r
       }],
-      ['with no owner, as it opened', async () => {
+      ['with its record idle, as it opened', async () => {
         const r = rig()
         r.hook('session-start')
+        r.record('idle')
         await r.sent()
         return r
       }],
-      ['with no owner, every start heard and its turn stopped with Esc', async () => {
-        const r = atWork()
-        await r.escaped()
-        r.record(undefined)
+      ['by the record it wrote itself, which says idle', async () => {
+        const r = await atRest({ deps: written('{"pid":100,"sessionId":"sess-clarify-5d2e","status":"idle"}') })
         await r.sent()
         return r
       }],
@@ -9914,33 +9945,39 @@ describe('ObservedSource and Clarify\'s turn', () => {
     })
   })
 
-  /** What the devices heard up to the start Clarify's words made, what that start reads, and the next. */
-  type Unsure = [why: string, reads: PromptSource, given: () => Promise<Rig>, next?: PromptSource]
+  /** What the devices heard up to the start that takes Clarify's record, which reads `clarify` and is quiet in nothing, and what
+   *  the next start reads. */
+  type Unsure = [why: string, given: () => Promise<Rig>, next?: PromptSource]
   /** A start before it, quiet in nothing. */
   const before = (r: Rig, reads: PromptSource, more?: Partial<ObservedHookEvent>): void => {
     expect(r.hook('turn-start', more)).toBe(reads)
     expect(r.quiet()).toEqual(NONE)
   }
   /** How the read of its record went that tells nothing. */
-  const UNREAD: Array<[string, Partial<ObservedDeps>, (r: Rig) => Promise<void>]> = [
-    ['no owner', {}, (r) => r.sent()],
-    ['its owners threw', { openSessions: { owners: () => { throw new Error('gone') }, busy: async () => false } }, (r) => r.sent()],
-    ['its owners could not be read', { openSessions: { owners: () => Promise.reject(new Error('gone')), busy: async () => false } }, (r) => r.sent()],
-    ['its owners hang', {}, async (r) => {
+  const UNREAD: Array<[string, () => Partial<ObservedDeps>, (r: Rig) => Promise<void>]> = [
+    ['no owner', () => ({}), (r) => r.sent()],
+    ['its file is gone', () => written(), (r) => r.sent()],
+    ['its file is empty', () => written(''), (r) => r.sent()],
+    ['its file is half written', () => written('{"pid":100,"sessionId":"sess-clar'), (r) => r.sent()],
+    ['its file holds nothing', () => written('null'), (r) => r.sent()],
+    ['it is another process\'s, as the owners were read before', () => written('{"pid":101,"status":"idle"}', 101), (r) => r.sent()],
+    ['its owners threw', () => ({ openSessions: { owners: () => { throw new Error('gone') }, busy: async () => false } }), (r) => r.sent()],
+    ['its owners could not be read', () => ({ openSessions: { owners: () => Promise.reject(new Error('gone')), busy: async () => false } }), (r) => r.sent()],
+    ['its owners hang', () => ({}), async (r) => {
       r.record('idle')
       r.hold(new Promise(() => {}))
       const sent = r.send()
       await r.advance(1_000)
       expect(await sent).toEqual(SENT)
     }],
-    ['it hangs', {}, async (r) => {
+    ['it hangs', () => ({}), async (r) => {
       r.record('idle')
       r.holdBusy(() => new Promise(() => {}))
       const sent = r.send()
       await r.advance(1_000)
       expect(await sent).toEqual(SENT)
     }],
-    ['it and its owners took 1.2 s', {}, async (r) => {
+    ['it and its owners took 1.2 s', () => ({}), async (r) => {
       r.record('idle')
       r.hold(new Promise((resolve) => { setTimeout(resolve, 600) }))
       r.holdBusy(() => new Promise((resolve) => { setTimeout(resolve, 600) }))
@@ -9948,14 +9985,14 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.advance(1_000)
       expect(await sent).toEqual(SENT)
     }],
-    ['it could not be read', {}, async (r) => {
+    ['it could not be read', () => ({}), async (r) => {
       r.record('idle')
       r.holdBusy(() => Promise.reject(new Error('gone')))
       await r.sent()
     }],
   ]
   const UNSURE: Unsure[] = [
-    ['2. a prompt while its mod is waited for, at rest', 'dial', async () => {
+    ['2. a prompt while its mod is waited for, at rest', async () => {
       const { polls, fakes } = heldPoll()
       const r = await atRest({ fakes })
       const sent = r.send()
@@ -9965,26 +10002,26 @@ describe('ObservedSource and Clarify\'s turn', () => {
       expect(await sent).toEqual(SENT)
       return r
     }],
-    ['3. a relayed start between, at rest', 'dial', async () => {
+    ['3. a relayed start between, at rest', async () => {
       const r = await atRest()
       await r.sent()
       before(r, 'relayed', { relayed: true })
       return r
     }],
-    ['4. a session-start between (`/compact`), at rest', 'dial', async () => {
+    ['4. a session-start between (`/compact`), at rest', async () => {
       const r = await atRest()
       await r.sent()
       r.hook('session-start')
       return r
     }],
-    ['4. its session\'s end between, its start after it lost', 'dial', async () => {
+    ['4. its session\'s end between, its start after it lost', async () => {
       const r = await atRest()
       await r.sent()
       r.hook('session-end')
       return r
     }],
     ...(['plain', 'card'] as const).flatMap((what): Unsure[] => [
-      [`5. and 6. ${what} words ahead of them in line`, 'dial', async () => {
+      [`5. and 6. ${what} words ahead of them in line`, async () => {
         const r = await atRest()
         await r.sent(what)
         await r.sent()
@@ -9992,7 +10029,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
         return r
       }],
       // Their own record is first in line by then, and the start may be the others'.
-      [`5. and 6. ${what} words ahead of them, their record 10 minutes old by the start`, 'dial', async () => {
+      [`5. and 6. ${what} words ahead of them, their record 10 minutes old by the start`, async () => {
         const r = await atRest()
         await r.sent(what)
         await r.advance(10 * MINUTE - 1)
@@ -10001,13 +10038,13 @@ describe('ObservedSource and Clarify\'s turn', () => {
         return r
       }],
       // Two prompts of the mod's wait for the session to rest, and nothing says which of them goes first.
-      [`5. and 6. ${what} words behind them in line`, 'dial', async () => {
+      [`5. and 6. ${what} words behind them in line`, async () => {
         const r = await atRest()
         await r.sent()
         await r.sent(what)
         return r
       }, 'dial'],
-      [`7. a ${what} send open as they went`, 'dial', async () => {
+      [`7. a ${what} send open as they went`, async () => {
         const { polls, fakes } = heldPoll()
         const r = await atRest({ fakes })
         const open = r.send(what)
@@ -10019,7 +10056,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
         expect(await open).toMatchObject({ ok: false })
         return r
       }],
-      [`7. a ${what} send open as the start is heard`, 'dial', async () => {
+      [`7. a ${what} send open as the start is heard`, async () => {
         const { polls, fakes } = heldPoll()
         const r = await atRest({ fakes })
         const sent = r.send()
@@ -10030,7 +10067,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
         return r
       }],
     ]),
-    ['8. a wake\'s words with no record, before them', 'dial', async () => {
+    ['8. a wake\'s words with no record, before them', async () => {
       const r = await atRest()
       r.src.wordsOut(r.id, 'plain')(false)
       await r.advance(10 * MINUTE - 1)
@@ -10038,209 +10075,243 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.advance(1)
       return r
     }],
-    ['8. a wake\'s words with no record, after them', 'dial', async () => {
+    ['8. a wake\'s words with no record, after them', async () => {
       const r = await atRest()
       await r.sent()
       r.src.wordsOut(r.id, 'plain')(false)
       return r
     }],
-    ['9. at rest, 15,001 ms after its mod took them', 'dial', async () => {
+    ['9. at rest, 15,001 ms after its mod took them', async () => {
       const r = await atRest()
       await r.sent()
       await r.advance(15_001)
       return r
     }],
-    ['9. at rest, 15,001 ms after its terminal answered', 'dial', async () => {
+    // Its route has not answered, so nothing says that it took them (the longest takes 75 s).
+    ['9. at rest, 15,001 ms after they went, its terminal not answered yet', async () => {
+      const r = await inTerminal({ fakes: { orcaSend: () => new Promise<boolean>(() => {}) } })
+      void r.send()
+      await r.advance(15_001)
+      return r
+    }],
+    ['9. at rest, 15,001 ms after its terminal answered', async () => {
       const r = await inTerminal()
       await r.sent()
       await r.advance(15_001)
       return r
     }],
-    ['10. at rest, a stop since', 'dial', async () => {
+    ['10. at rest, a stop since', async () => {
       const r = await atRest()
       await r.sent()
       await r.stopped()
       return r
     }],
-    ['10. at rest, a stop since, in its grace', 'dial', async () => {
+    ['10. at rest, a stop since, in its grace', async () => {
       const r = await atRest()
       await r.sent()
       r.hook('turn-stop')
       return r
     }],
-    ['11. at rest, a failure since', 'dial', async () => {
+    ['11. at rest, a failure since', async () => {
       const r = await atRest()
       await r.sent()
       r.hook('turn-error')
       return r
     }],
     // What its hooks alone tell, the record not known: Esc is not a word of what is queued behind the turn it stopped.
-    ['14. a message queued while it waited on a prompt, the record not known', 'dial', async () => {
+    ['14. every start heard and its turn stopped with Esc, the record not known', async () => {
+      const r = atWork()
+      await r.escaped()
+      r.record(undefined)
+      await r.advance(SETTLES)
+      await r.sent()
+      return r
+    }],
+    ['14. as it opened, the record not known', async () => {
+      const r = rig()
+      r.hook('session-start')
+      await r.sent()
+      return r
+    }],
+    ['14. a message queued while it waited on a prompt, the record not known', async () => {
       const r = atWork()
       r.asks()
       r.hook('turn-start')
       await r.escaped()
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
-    ['14. a message sent in the grace of a stop, the record not known', 'dial', async () => {
+    ['14. a message sent in the grace of a stop, the record not known', async () => {
       const r = atWork()
       r.hook('turn-stop')
       r.hook('turn-start')
       await r.escaped()
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
     // The second is heard in the first's own turn, which had no start: it reads as one sent at rest.
-    ['14. a message queued in a queued message\'s own turn, the record not known', 'dial', async () => {
+    ['14. a message queued in a queued message\'s own turn, the record not known', async () => {
       const r = atWork()
       r.hook('turn-start')
       await r.stopped()
       r.hook('turn-start')
       await r.escaped()
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
-    ['14. a message queued two turns before, and a Clarify since, the record not known', 'dial', async () => {
+    ['14. a message queued two turns before, and a Clarify since, the record not known', async () => {
       const r = atWork()
       r.hook('turn-start')
       await r.stopped()
       r.record('idle')
+      await r.advance(SETTLES)
       await r.sent()
       expect(r.hook('turn-start')).toBe('clarify')
       await r.escaped()
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
-    ['15. a stop heard in no turn before it, the record not known', 'dial', async () => {
+    ['15. a stop heard in no turn before it, the record not known', async () => {
       const r = rig()
       r.hook('session-start')
       r.hook('turn-stop')
       r.hook('turn-aborted')
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
-    ['15. a stop heard in no turn before it, then a turn, the record not known', 'dial', async () => {
+    ['15. a stop heard in no turn before it, then a turn, the record not known', async () => {
       const r = await atRest()
       await r.stopped()
       r.hook('turn-start')
       await r.escaped()
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
     // Another plugin's Stop hook keeps a turn going, and Claude Code itself one its quota stopped.
-    ['17. the record not known, its turn over by a stop alone', 'dial', async () => {
+    ['17. the record not known, its turn over by a stop alone', async () => {
       const r = await atRest()
       r.record(undefined)
       await r.sent()
       return r
     }],
-    ['17. the record not known, its turn over by a failure alone', 'dial', async () => {
+    ['17. the record not known, its turn over by a failure alone', async () => {
       const r = atWork()
       r.hook('turn-error')
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
     ...UNREAD.flatMap(([read, deps, sent]): Unsure[] => [
-      [`17. first heard by a subagent's start, the record not known: ${read}`, 'dial', async () => {
-        const r = rig({ deps })
+      [`17. at rest, the record not known: ${read}`, async () => {
+        const r = await atRest({ deps: deps() })
+        r.record(undefined)
+        await sent(r)
+        return r
+      }],
+      [`17. first heard by a subagent's start, the record not known: ${read}`, async () => {
+        const r = rig({ deps: deps() })
         r.hook('subagent-start')
         r.hook('subagent-stop')
         await sent(r)
         return r
       }],
-      [`17. first heard by a turn's start, then its session's, the record not known: ${read}`, 'dial', async () => {
-        const r = rig({ deps })
+      [`17. first heard by a turn's start, then its session's, the record not known: ${read}`, async () => {
+        const r = rig({ deps: deps() })
         r.hook('turn-start')
         r.hook('session-start')
         r.hook('turn-aborted')
+        await r.advance(SETTLES)
         await sent(r)
         return r
       }],
-      [`17. a message queued in its turn, the record not known: ${read}`, 'dial', async () => {
-        const r = rig({ deps })
+      [`17. a message queued in its turn, the record not known: ${read}`, async () => {
+        const r = rig({ deps: deps() })
         r.hook('session-start')
         r.hook('turn-start')
         r.hook('turn-start')
         r.hook('turn-aborted')
+        await r.advance(SETTLES)
         await sent(r)
         return r
       }],
     ]),
     // The devices restarted in the middle of it: its compaction's start is no word of its prompt.
-    ['17. found in a turn by the scan, its first hook its compaction\'s, the record not known', 'dial', async () => {
+    ['17. found in a turn by the scan, its first hook its compaction\'s, the record not known', async () => {
       const r = rig()
       await r.scanned('busy')
       r.hook('session-start')
       await r.escaped()
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
-    ['17. found in a turn by the scan, its stop heard, then a turn, the record not known', 'dial', async () => {
+    ['17. found in a turn by the scan, its stop heard, then a turn, the record not known', async () => {
       const r = rig()
       await r.scanned('busy')
       await r.stopped()
       r.hook('turn-start')
       await r.escaped()
       r.record(undefined)
+      await r.advance(SETTLES)
       await r.sent()
       return r
     }],
-    ['18. no hook heard of it, by its mod: found by the scan', 'dial', async () => {
+    ['18. no hook heard of it, by its mod: found by the scan', async () => {
       const r = rig()
       await r.scanned('idle')
       await r.sent()
       return r
     }],
-    ['18. no hook heard of it, by its mod: paired with an hc terminal', 'dial', async () => {
+    ['18. no hook heard of it, by its mod: paired with an hc terminal', async () => {
       const r = rig({ deps: { herdrTerminal: () => 't7' } })
       await r.scanned('idle')
       await r.sent()
       return r
     }],
-    ['19. Codex\'s, by its queue', 'dial', async () => {
+    ['19. Codex\'s, by its queue', async () => {
       const r = rig({ session: cx, mod: false })
       r.hook('session-start')
       await r.reported()
       r.record('idle')
+      await r.advance(SETTLES)
       await r.sent()
-      return r
-    }],
-    ['20. 10 minutes in line', 'person', async () => {
-      const r = await atRest()
-      await r.sent()
-      await r.advance(10 * MINUTE)
       return r
     }],
     // With no plugin no hook tells of a prompt the person answered within 6 s, and what its agent does next is work.
-    ['21. in a terminal, nothing heard of its plugin', 'dial', async () => {
+    ['21. in a terminal, nothing heard of its plugin', async () => {
       const r = await atRest({ session: inOrca, mod: false })
       await r.sent()
       return r
     }],
-    ['21. in a terminal, a stop\'s report missed', 'dial', async () => {
+    ['21. in a terminal, a stop\'s report missed', async () => {
       const r = await inTerminal()
       r.hook('turn-start')
       r.hook('turn-stop')
-      await r.advance(6_000)
+      await r.advance(6_000 + SETTLES)
       await r.sent()
       return r
     }],
     // A turn no start told of is under way, or was: the start may be what comes after it.
-    ['22. at rest, a prompt opened since', 'dial', async () => {
+    ['22. at rest, a prompt opened since', async () => {
       const r = await atRest()
       await r.sent()
       r.asks()
       return r
     }],
-    ['22. at rest, a prompt opened and answered since', 'dial', async () => {
+    ['22. at rest, a prompt opened and answered since', async () => {
       const r = await atRest()
       await r.sent()
       r.hook('needs-input')
@@ -10248,7 +10319,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       return r
     }],
     ...([['asked', (r) => r.asks()], ['told by its Notification alone', (r) => r.hook('needs-input')]] as Array<[string, (r: Rig) => unknown]>)
-      .map(([how, opens]): Unsure => [`22. at rest, a prompt opened since, ${how}, and left with Esc`, 'dial', async () => {
+      .map(([how, opens]): Unsure => [`22. at rest, a prompt opened since, ${how}, and left with Esc`, async () => {
         const r = await atRest()
         await r.sent()
         opens(r)
@@ -10256,19 +10327,19 @@ describe('ObservedSource and Clarify\'s turn', () => {
         await r.escaped()
         return r
       }]),
-    ['22. at rest, a subagent started since', 'dial', async () => {
+    ['22. at rest, a subagent started since', async () => {
       const r = await atRest()
       await r.sent()
       r.hook('subagent-start')
       return r
     }],
-    ['22. at rest, a subagent stopped since', 'dial', async () => {
+    ['22. at rest, a subagent stopped since', async () => {
       const r = await atRest()
       await r.sent()
       r.hook('subagent-stop')
       return r
     }],
-    ['22. at rest, a yes since, though it holds nothing', 'dial', async () => {
+    ['22. at rest, a yes since, though it holds nothing', async () => {
       const r = await atRest()
       await r.sent()
       expect(r.report(true)).toBe(false)
@@ -10277,14 +10348,24 @@ describe('ObservedSource and Clarify\'s turn', () => {
   ]
 
   describe('is none where its start is not certain', () => {
-    it.each(UNSURE)('%s', async (_why, reads, given, next = 'person') => {
+    it.each(UNSURE)('%s', async (_why, given, next = 'person') => {
       const r = await given()
       expect(r.quiet()).toEqual(NONE)
-      expect(r.hook('turn-start')).toBe(reads)
+      // The words were the daemon's all the same, so nobody is taken to be there.
+      expect(r.hook('turn-start')).toBe('clarify')
       await loud(r, next)
       // Its record was used up.
       expect(r.hook('turn-start')).toBe('person')
       expect(r.quiet()).toEqual(NONE)
+    })
+
+    // It takes none by then: a start that late is not their words'.
+    it('20. 10 minutes in line', async () => {
+      const r = await atRest()
+      await r.sent()
+      await r.advance(10 * MINUTE)
+      expect(r.hook('turn-start')).toBe('person')
+      await loud(r)
     })
   })
 
@@ -10355,13 +10436,21 @@ describe('ObservedSource and Clarify\'s turn', () => {
         expect(r.hook('turn-start')).toBe('person')
         await loud(r)
       })
+
+    // Not known to be sent, they may have been: the next start may be theirs.
+    it.each<SendKind>(['plain', 'card'])('%s words keep their record though their terminal threw, as a Clarify\'s do not', async (what) => {
+      const r = await inTerminal({ fakes: { orcaSend: () => Promise.reject(new Error('gone')) } })
+      await expect(r.send(what)).rejects.toThrow('gone')
+      expect(r.hook('turn-start')).toBe('dial')
+      expect(r.hook('turn-start')).toBe('person')
+    })
   })
 
   /** One way out of Clarify's turn. */
   interface End {
     why: string
-    /** Its end is told, silent. */
-    told?: true
+    /** What is told right after it: nothing, unless its end is, silent. */
+    to?: typeof QUIET
     /** Its stops wait for their report. */
     reported?: true
     /** Another Clarify is in line behind it. */
@@ -10378,10 +10467,14 @@ describe('ObservedSource and Clarify\'s turn', () => {
   const otherTurn = async (r: Rig, sessionId: string): Promise<string> => {
     const id = observedAgentId('claude', sessionId)
     r.ready.add(sessionId)
+    r.open.set(sessionId, 'terminal')
+    r.owners.set(sessionId, { pid: 200, engine: 'claude' })
+    r.working.set(sessionId, false)
     const other = { sessionId, callerPid: 200 }
     r.src.ingest(r.ev('session-start', other))
     expect(await r.src.send(r.src.list().find((a) => a.id === id)!, 'Ask me that again.', 'clarify')).toEqual(SENT)
     expect(r.src.ingest(r.ev('turn-start', other))).toBe('clarify')
+    r.working.set(sessionId, true)
     expect(r.src.clarifyTurn(id)).toBe(true)
     return id
   }
@@ -10393,38 +10486,66 @@ describe('ObservedSource and Clarify\'s turn', () => {
     r.gens.delete(100)
   }
   const ENDS: End[] = [
-    { why: 'its stop, at its grace\'s end', told: true, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(1_499) },
+    { why: 'its stop, at its grace\'s end', to: ENDED, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(1_499) },
       ends: (r) => r.advance(1) },
-    { why: 'its stop, by the report\'s no', told: true, reported: true, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(3_000) },
-      ends: (r) => r.report() },
-    { why: 'its stop, its report early', told: true, reported: true, from: STOPPED,
+    { why: 'its stop, by the report\'s no', to: REPORTED(ENDED), reported: true, from: STOPPED,
+      given: async (r) => { r.hook('turn-stop'); await r.advance(3_000) }, ends: (r) => r.report() },
+    { why: 'its stop, its report early', to: REPORTED(ENDED), reported: true, from: REPORTED(STOPPED),
       given: async (r) => { r.report(); r.hook('turn-stop'); await r.advance(1_499) }, ends: (r) => r.advance(1) },
-    { why: 'its stop, its report in the grace', told: true, reported: true, from: STOPPED,
+    { why: 'its stop, its report in the grace', to: REPORTED(ENDED), reported: true, from: REPORTED(STOPPED),
       given: async (r) => { r.hook('turn-stop'); await r.advance(1_000); r.report(); await r.advance(499) }, ends: (r) => r.advance(1) },
-    { why: 'its stop, with no report', told: true, reported: true, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(5_999) },
+    { why: 'its stop, with no report', to: ENDED, reported: true, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(5_999) },
       ends: (r) => r.advance(1) },
-    { why: 'its stop after its subagents\'', told: true,
+    { why: 'its stop, its subagents come and gone before it', to: ENDED, from: STOPPED,
       given: async (r) => {
         r.hook('subagent-start')
-        await r.stopped()
         await r.advance(10_000)
         expect(r.quiet()).toEqual(QUIET)
         r.hook('subagent-stop')
+        expect(r.quiet()).toEqual(QUIET)
+        r.hook('turn-stop')
+        await r.advance(1_499)
       },
-      ends: (r) => r.stopped() },
-    { why: 'a failure', told: true, ends: (r) => r.hook('turn-error') },
-    { why: 'a failure while its stop is held', told: true, from: STOPPED, given: (r) => r.hook('turn-stop'), ends: (r) => r.hook('turn-error') },
+      ends: (r) => r.advance(1) },
+    // Whatever goes on past its Stop is work: another plugin's Stop hook blocked it, or its lead waits for its subagents. From
+    // that Stop on nothing is quiet but its own end and its own report, and neither once it is told that it went on.
+    ...([
+      ['in its grace', undefined, (r) => r.hook('turn-stop'), STOPPED],
+      ['its report awaited', true, async (r) => { r.hook('turn-stop'); await r.advance(3_000) }, STOPPED],
+      ['in its grace, its report come', true, (r) => { r.hook('turn-stop'); r.report() }, REPORTED(STOPPED)],
+      ['in its grace, its report come before it', true, (r) => { r.report(); r.hook('turn-stop') }, REPORTED(STOPPED)],
+      ['its subagents running', undefined, async (r) => { r.hook('subagent-start'); await r.stopped() }, STOPPED],
+      ['its subagents running, its report come', true, (r) => { r.hook('subagent-start'); r.hook('turn-stop'); r.report() }, REPORTED(STOPPED)],
+      ['its subagents running, its report come before it', true, (r) => { r.hook('subagent-start'); r.report(); r.hook('turn-stop') }, REPORTED(STOPPED)],
+      ['its subagents gone since', undefined, async (r) => { r.hook('subagent-start'); await r.stopped(); r.hook('subagent-stop') }, STOPPED],
+      ['told as its end', undefined, (r) => r.stopped(), ENDED],
+      ['told as its end, its report come', true, async (r) => { r.hook('turn-stop'); r.report(); await r.advance(1_500) }, REPORTED(ENDED)],
+    ] as Array<[string, true | undefined, (r: Rig) => unknown, typeof QUIET]>).flatMap(([when, reported, given, from]): End[] => [
+      { why: `a subagent's start after its stop, ${when}`, reported, from, given, ends: (r) => r.hook('subagent-start') },
+      { why: `a second stop after its stop, ${when}`, reported, from, given, ends: (r) => r.hook('turn-stop') },
+      { why: `a failure after its stop, ${when}`, reported, from, given, ends: (r) => r.hook('turn-error') },
+      { why: `a prompt after its stop, ${when}`, reported, from, given, ends: (r) => r.asks() },
+      { why: `a Notification after its stop, ${when}`, reported, from, given,
+        ends: async (r) => {
+          r.hook('needs-input')
+          expect(r.quiet()).toMatchObject({ turn: false, end: false, look: false, asked: false })
+          await r.answered()
+        } },
+      { why: `a yes after its stop, ${when}`, reported, from, given, ends: (r) => r.report(true) },
+      { why: `the person's prompt after its stop, ${when}`, reported, from, given, ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
+      { why: `its session's start after its stop, ${when}`, reported, from, given, ends: (r) => r.hook('session-start') },
+    ]),
+    { why: 'a yes before its stop', ends: (r) => { expect(r.report(true)).toBe(true) } },
+    { why: 'a yes before its stop, a subagent running', given: (r) => r.hook('subagent-start'), ends: (r) => { expect(r.report(true)).toBe(false) } },
+    { why: 'a failure', to: ENDED, ends: (r) => r.hook('turn-error') },
+    { why: 'a subagent\'s start after its failure', from: ENDED, given: (r) => r.hook('turn-error'), ends: (r) => r.hook('subagent-start') },
     { why: 'Esc, by its owner\'s record', ends: (r) => r.escaped() },
     { why: 'an abort', ends: (r) => r.hook('turn-aborted') },
     { why: 'the person\'s next prompt', ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
-    { why: 'the person\'s next prompt, while its stop is held', from: STOPPED, given: (r) => r.hook('turn-stop'),
-      ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
-    { why: 'the person\'s next prompt, its end told', from: ENDED, given: (r) => r.stopped(),
-      ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
     { why: 'a relayed start', ends: (r) => { expect(r.hook('turn-start', { relayed: true })).toBe('relayed') } },
     { why: 'plain words\' start', given: (r) => r.sent('plain'), ends: (r) => { expect(r.hook('turn-start')).toBe('dial') } },
     { why: 'a Voice\'s start', given: (r) => r.sent('card'), ends: (r) => { expect(r.hook('turn-start')).toBe('dial') } },
-    { why: 'another Clarify\'s start that is not certain', twice: true, ends: (r) => { expect(r.hook('turn-start')).toBe('dial') } },
+    { why: 'another Clarify\'s start that is not certain', twice: true, ends: (r) => { expect(r.hook('turn-start')).toBe('clarify') } },
     { why: 'a session-start', ends: (r) => r.hook('session-start') },
     { why: 'a permission answered', from: WAITS, given: (r) => r.asks(), ends: (r) => r.answered() },
     { why: 'a permission answered, its Notification after it', from: WAITS, given: (r) => { r.asks(); r.hook('needs-input') },
@@ -10435,13 +10556,6 @@ describe('ObservedSource and Clarify\'s turn', () => {
     // Claude Code says a Notification 6 s after its prompt opened, and the plugin's hook of that prompt is over by then.
     { why: 'a prompt after one its Notification alone told of', from: { ...WAITS, asked: false }, given: (r) => r.hook('needs-input'),
       ends: (r) => r.asks() },
-    { why: 'a prompt after its stop, which was blocked', from: STOPPED, given: (r) => r.hook('turn-stop'), ends: (r) => r.asks() },
-    { why: 'a Notification after its stop, which was blocked', from: STOPPED, given: (r) => r.hook('turn-stop'),
-      ends: async (r) => {
-        r.hook('needs-input')
-        expect(r.quiet()).toEqual({ ...WAITS, asked: false })
-        await r.answered()
-      } },
     { why: 'a stop heard while it waits', from: WAITS, given: (r) => r.asks(),
       ends: async (r) => {
         r.hook('turn-stop')
@@ -10485,10 +10599,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
     { why: 'the 20th other agent\'s', all: true, given: async (r) => { for (let n = 0; n < 19; n++) await otherTurn(r, `other-${n}`) },
       ends: (r) => otherTurn(r, 'other-19') },
     // What reads as its end is not its own: no start of that turn was heard.
-    { why: 'a stop after its end', from: ENDED, given: (r) => r.stopped(), ends: (r) => r.hook('turn-stop') },
-    { why: 'a failure after its end', from: ENDED, given: (r) => r.stopped(), ends: (r) => r.hook('turn-error') },
     { why: 'a second failure', from: ENDED, given: (r) => r.hook('turn-error'), ends: (r) => r.hook('turn-error') },
-    { why: 'a prompt after its end', from: ENDED, given: (r) => r.stopped(), ends: (r) => r.asks() },
     { why: 'a Notification after its end', from: ENDED, given: (r) => r.stopped(), ends: (r) => r.hook('needs-input') },
   ]
   const AFTER: Array<[string, (r: Rig) => unknown]> = [
@@ -10511,7 +10622,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       '%s, and nothing of its agent\'s is quiet after it: %s', async (_why, _what, end, then) => {
         const r = await onTheWay(end)
         await end.ends(r)
-        expect(r.quiet()).toEqual(end.told ? ENDED : NONE)
+        expect(r.quiet()).toEqual(end.to ?? NONE)
         await then(r)
         await loud(r)
       })
@@ -10532,6 +10643,82 @@ describe('ObservedSource and Clarify\'s turn', () => {
       const { src } = setup({ actions: r.actions })
       expect([src.clarifyTurn(r.id), src.clarifyEnd(r.id), src.clarifyLook(r.id), src.askedQuietly(r.id)]).toEqual([false, false, false, false])
     })
+  })
+
+  // Each order in which what the devices hear of a turn can come, four at a time. What may be quiet is said here of what was
+  // heard alone, and not by how the source keeps it.
+  describe('in every order', () => {
+    const STEPS: Record<string, (r: Rig) => unknown> = {
+      stop: (r) => r.hook('turn-stop'),
+      'subagent-start': (r) => r.hook('subagent-start'),
+      'subagent-stop': (r) => r.hook('subagent-stop'),
+      asks: (r) => r.asks(),
+      notified: (r) => r.hook('needs-input'),
+      answered: (r) => r.answered(),
+      prompt: (r) => r.hook('turn-start'),
+      report: (r) => r.report(),
+      yes: (r) => r.report(true),
+      grace: (r) => r.advance(1_500),
+      fails: (r) => r.hook('turn-error'),
+    }
+    const names = Object.keys(STEPS)
+    const ofLength = (n: number): string[][] => n ? ofLength(n - 1).flatMap((steps) => names.map((name) => [...steps, name])) : [[]]
+    const none = (steps: string[], ...of: string[]): boolean => !steps.some((step) => of.includes(step))
+    /** A notice is held, and a prompt quiet: nothing was heard of the turn but its subagents and a no. */
+    const held = (heard: string[]): boolean => none(heard, 'stop', 'fails', 'asks', 'notified', 'prompt', 'yes')
+    /** The prompt it waits on is the first, and nothing says that it is over. */
+    const quietly = (heard: string[]): boolean => {
+      const at = heard.indexOf('asks')
+      return at >= 0 && held(heard.slice(0, at)) && none(heard.slice(at + 1), 'asks', 'answered', 'prompt', 'fails')
+    }
+    /** Its Stop, or its failure, is the last word of the turn, or neither was heard yet. */
+    const its = (heard: string[]): boolean => {
+      const at = heard.findIndex((step) => step === 'stop' || step === 'fails')
+      return none(heard, 'asks', 'notified', 'prompt', 'yes') && (at < 0 || none(heard.slice(at + 1), 'stop', 'fails', 'subagent-start'))
+    }
+    /** No subagent ran as its Stop came. */
+    const alone = (heard: string[]): boolean => heard.slice(0, heard.indexOf('stop')).reduce((n, step) =>
+      step === 'subagent-start' ? n + 1 : step === 'subagent-stop' ? Math.max(0, n - 1) : n, 0) === 0
+
+    it.each([false, true])('of four, nothing is quiet that may be work, and what is Clarify\'s is (its stops reported: %s)', async (reported) => {
+      const r = rig()
+      for (const steps of ofLength(4)) {
+        // Listed anew, with nothing of the order before.
+        r.hook('subagent-stop', { cwd: '/data/harness/voice' })
+        r.hook('session-start')
+        if (reported) r.report()
+        r.record('idle')
+        await r.sent()
+        expect(r.hook('turn-start')).toBe('clarify')
+        expect(r.quiet()).toEqual(QUIET)
+        r.record('busy')
+        const heard: string[] = []
+        for (const step of steps) {
+          await STEPS[step](r)
+          heard.push(step)
+          const told = r.quiet()
+          const what = `${heard.join(' · ')}: `
+          expect(what + told.turn).toBe(what + held(heard))
+          expect(what + told.look).toBe(what + (its(heard) && none(heard, 'report')))
+          // Its row goes with its stop's grace, and its end is told then, or once its report came.
+          if (none(heard, 'stop')) expect(what + told.asked).toBe(what + quietly(heard))
+          else if (!quietly(heard)) expect(what + told.asked).toBe(`${what}false`)
+          if (!its(heard) || held(heard)) expect(what + told.end).toBe(`${what}false`)
+        }
+        // Past every grace and every wait for a report.
+        await r.advance(6_000)
+        const what = `${steps.join(' · ')} · 6 s: `
+        const { turn, end, asked } = r.quiet()
+        expect(what + turn).toBe(what + held(steps))
+        expect(what + end).toBe(what + (its(steps) && (!none(steps, 'fails') || (!none(steps, 'stop') && alone(steps)))))
+        if (!quietly(steps)) expect(what + asked).toBe(`${what}false`)
+        // And the person's next turn is as any.
+        expect(r.hook('turn-start')).toBe('person')
+        expect(r.quiet()).toEqual(NONE)
+        r.asks()
+        expect(r.quiet()).toEqual(NONE)
+      }
+    }, 120_000)
   })
 
   describe('a prompt it waits on', () => {
@@ -10579,7 +10766,6 @@ describe('ObservedSource and Clarify\'s turn', () => {
   // Clarify goes only to an agent at rest (Diego, 2026-12-01): queued behind a turn its start could not be told from a cron's
   // round, a message of the person's or a turn another plugin's hook goes on with, and one of those would be swallowed.
   describe('waits for its agent to rest', () => {
-    const BUSY = { ok: false, reason: 'proj is busy. Try again when it is done.' }
     /** Its turn's last stop, its record idle by then. */
     const ends = async (r: Rig): Promise<void> => {
       r.record('idle')
@@ -10592,8 +10778,8 @@ describe('ObservedSource and Clarify\'s turn', () => {
       r.report()
       await r.advance(1_500)
     }
-    /** What the devices heard up to the press, how its agent comes to rest, and what the start its words make then reads. */
-    type Work = [why: string, given: () => Rig | Promise<Rig>, rests: (r: Rig) => unknown, reads?: PromptSource]
+    /** What the devices heard up to the press, how its agent comes to rest, and what the turn its words make then is. */
+    type Work = [why: string, given: () => Rig | Promise<Rig>, rests: (r: Rig) => unknown, turn?: typeof NONE]
     const WORK: Work[] = [
       ['in a turn', () => atWork(), ends],
       ['in the grace of a stop', async () => {
@@ -10777,7 +10963,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
         const r = rig()
         await r.scanned('busy')
         return r
-      }, (r) => r.escaped(), 'dial'],
+      }, (r) => r.escaped(), NONE],
       ['a prompt opened since its stop', () => {
         const r = atWork()
         r.hook('turn-stop')
@@ -10840,19 +11026,19 @@ describe('ObservedSource and Clarify\'s turn', () => {
       }, endsReported],
     ]
 
-    it.each(WORK)('%s, and goes once it does', async (_why, given, rests, reads = 'clarify') => {
+    it.each(WORK)('%s, and goes once it does', async (_why, given, rests, turn = QUIET) => {
       const r = await given()
       const wait = r.waits()
       await r.advance(0)
       expect(wait).toEqual({})
       await rests(r)
-      await r.advance(0)
+      await r.advance(SETTLES)
       expect(wait).toEqual({ rests: true })
       expect([r.routed(), r.quiet()]).toEqual([[], NONE])
       await r.sent()
       expect(r.routed()).toHaveLength(1)
-      expect(r.hook('turn-start')).toBe(reads)
-      expect(r.quiet()).toEqual(reads === 'clarify' ? QUIET : NONE)
+      expect(r.hook('turn-start')).toBe('clarify')
+      expect(r.quiet()).toEqual(turn)
     })
 
     it.each(WORK)('%s, and is refused 20 s later: nothing is sent, and nothing is quiet', async (_why, given) => {
@@ -10884,6 +11070,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.advance(5_000)
       expect([wait, r.quiet()]).toEqual([{}, QUIET])
       await ends(r)
+      await r.advance(SETTLES)
       expect([wait, r.quiet()]).toEqual([{ rests: true }, ENDED])
       await r.sent()
       expect(r.quiet()).toEqual(ENDED)
@@ -10922,6 +11109,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.advance(3_000)
       expect([wait, r.quiet()]).toEqual([{}, NONE])
       await ends(r)
+      await r.advance(SETTLES)
       expect([wait, r.quiet()]).toEqual([{ rests: true }, NONE])
       await r.advance(5_000)
       await r.sent()
@@ -11017,15 +11205,16 @@ describe('ObservedSource and Clarify\'s turn', () => {
     })
 
     // A record that tells nothing refuses nobody: the words go, and their turn is not sure (17).
-    it.each<[string, number, (r: Rig) => unknown, Partial<ObservedDeps>?]>([
+    it.each<[string, number, (r: Rig) => unknown, (() => Partial<ObservedDeps>)?]>([
       ['it has no owner', 0, (r) => r.record(undefined)],
-      ['its owners threw', 0, () => {}, { openSessions: { owners: () => { throw new Error('gone') }, busy: async () => true } }],
-      ['its owners could not be read', 0, () => {}, { openSessions: { owners: () => Promise.reject(new Error('gone')), busy: async () => true } }],
+      ['it is another process\'s, though that one is busy', 0, (r) => { r.record('busy'); r.owners.set(SESSION, { pid: 101, engine: 'claude' }) }],
+      ['its owners threw', 0, () => {}, () => ({ openSessions: { owners: () => { throw new Error('gone') }, busy: async () => true } })],
+      ['its owners could not be read', 0, () => {}, () => ({ openSessions: { owners: () => Promise.reject(new Error('gone')), busy: async () => true } })],
       ['it could not be read', 0, (r) => r.holdBusy(() => Promise.reject(new Error('gone')))],
       ['its owners hang', 1_000, (r) => r.hold(new Promise(() => {}))],
       ['it hangs', 1_000, (r) => r.holdBusy(() => new Promise(() => {}))],
     ])('not for a record that says nothing: %s', async (_what, after, tells, deps) => {
-      const r = await atRest({ deps })
+      const r = await atRest({ deps: deps?.() })
       tells(r)
       const wait = r.waits()
       if (after) await r.advance(after - 1)
@@ -11044,38 +11233,121 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.advance(0)
       expect(wait).toEqual({})
       await ends(r)
+      await r.advance(SETTLES)
       expect(wait).toEqual({ rests: true })
     })
 
-    it('reading its record as it comes to rest and every 3 s, whatever else changes, and no more once over', async () => {
+    it('reading its record 2 s after it came to rest and every 3 s, whatever else changes, and no more once over', async () => {
       const r = atWork()
       const other = (n: number) => r.src.ingest(r.ev('subagent-stop', { sessionId: `other-${n}`, callerPid: 200 + n }))
       const wait = r.waits()
       await r.advance(6_000)
       for (let n = 0; n < 5; n++) other(n)
       expect(r.looks()).toBe(0)
-      // At rest by its hooks at 8 s, its record busy to the end.
+      // At rest by its hooks from 8 s, its record busy to the end.
       await r.advance(500)
       await r.stopped()
+      await r.advance(SETTLES - 1)
+      for (let n = 0; n < 5; n++) other(n)
+      expect(r.looks()).toBe(0)
+      await r.advance(1)
       expect(r.looks()).toBe(1)
       for (let n = 0; n < 5; n++) other(n)
-      await r.advance(999)
+      await r.advance(1_999)
       expect(r.looks()).toBe(1)
       await r.advance(1)
       expect(r.looks()).toBe(2)
-      // At once as it comes to rest again, at 11 s.
-      await r.advance(500)
+      // As it comes to rest again, at 14.5 s, and not as it was about to.
       r.hook('turn-start')
       await r.stopped()
+      await r.advance(SETTLES - 500)
+      expect(r.looks()).toBe(2)
+      await r.advance(500)
       expect(r.looks()).toBe(3)
-      await r.advance(1_000)
-      expect(r.looks()).toBe(4)
-      await r.advance(8_000)
-      expect([wait, r.looks()]).toEqual([{ rests: false }, 6])
+      await r.advance(4_500)
+      expect([wait, r.looks()]).toEqual([{ rests: false }, 4])
       r.hook('turn-start')
       await r.stopped()
       await r.advance(MINUTE)
-      expect([wait, r.looks()]).toEqual([{ rests: false }, 6])
+      expect([wait, r.looks()]).toEqual([{ rests: false }, 4])
+    })
+
+    // Its hooks run before Claude Code marks its turn over, or going on, in its record: read sooner, that may say idle of a turn
+    // another plugin's Stop hook keeps going.
+    describe('2 s from its last stop and its last change', () => {
+      /** How it came to rest, how long after that it counts as at rest, and when a wait sees that. */
+      const LATELY: Array<[string, (r: Rig) => unknown, number, number?]> = [
+        ['a stop', (r) => r.hook('turn-stop'), 1_500 + SETTLES],
+        ['a failure', (r) => r.hook('turn-error'), SETTLES],
+        ['an abort', (r) => r.hook('turn-aborted'), SETTLES],
+        ['Esc, by its record', async (r) => {
+          await r.advance(2_000)
+          await r.src.checkWorking()
+        }, SETTLES],
+        ['a stop heard at its prompt', async (r) => {
+          r.hook('turn-aborted')
+          await r.advance(10_000)
+          r.hook('turn-stop')
+        }, 1_500 + SETTLES],
+        // Its subagents' turn is no end of its own, and its state does not change.
+        ['a stop heard at its prompt, a subagent started since', async (r) => {
+          r.hook('turn-aborted')
+          await r.advance(10_000)
+          r.hook('turn-stop')
+          r.hook('subagent-start')
+        }, SETTLES, 3_000],
+      ]
+
+      it.each(LATELY)('its record reading idle too soon: %s', async (_what, rests, after) => {
+        const r = atWork()
+        r.record('idle')
+        await rests(r)
+        const wait = r.waits()
+        await r.advance(after - 1)
+        expect(wait).toEqual({})
+        expect(await r.send()).toEqual(BUSY)
+        // It says what it is by then.
+        r.record('busy')
+        await r.advance(1)
+        expect(wait).toEqual({})
+        expect(await r.send()).toEqual(BUSY)
+        expect(r.routed()).toEqual([])
+      })
+
+      it.each(LATELY)('and then goes: %s', async (_what, rests, after, seen = after) => {
+        const r = atWork()
+        r.record('idle')
+        await rests(r)
+        const wait = r.waits()
+        await r.advance(seen)
+        expect(wait).toEqual({ rests: true })
+        await r.sent()
+        expect(r.hook('turn-start')).toBe('clarify')
+        expect(r.quiet()).toEqual(QUIET)
+      })
+
+      it('by the route\'s own look too: a record whose read began sooner says nothing', async () => {
+        const r = atWork()
+        r.record('idle')
+        r.hook('turn-error')
+        await r.advance(SETTLES - 500)
+        r.hold(new Promise((resolve) => { setTimeout(resolve, 900) }))
+        const sent = r.send()
+        await r.advance(900)
+        expect(await sent).toEqual(BUSY)
+        expect(r.routed()).toEqual([])
+      })
+
+      // A stop's look, a subagent's end and its session's own start are none.
+      it('and from nothing else', async () => {
+        const r = await atRest()
+        r.hook('session-start')
+        r.hook('subagent-stop')
+        r.report()
+        const wait = r.waits()
+        await r.advance(0)
+        expect(wait).toEqual({ rests: true })
+      })
     })
 
     it('for each press by itself: one that came later waits its own 20 s', async () => {
@@ -11086,6 +11358,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
       await r.advance(10_000)
       expect([first, second]).toEqual([{ rests: false }, {}])
       await ends(r)
+      await r.advance(SETTLES)
       expect([first, second]).toEqual([{ rests: false }, { rests: true }])
     })
   })
