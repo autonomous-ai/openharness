@@ -6,10 +6,15 @@
  * its report sends no flag twice: one wait for the report covers both.
  *
  * The dial skill's use rides the same report (docs/plans/2026-11-26-dial-skill-usage-design.md): an outside Claude Code
- * session runs the real `harness device notify`, the dial shows it, and the agent answers it by closing its card with
- * `notify --done <id>`, the id `--list` printed, before its next prompt: the person's prompt answers no waiting card
+ * session runs the real `harness device notify`, the dial shows it, and the agent closes its card with `notify --done
+ * <id>`, the id `--list` printed: the person's prompt closes no waiting card
  * (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md). The attach's setup pass wrote the skill, which the
  * devices then find.
+ *
+ * Each of the four sessions' waiting cards is counted shown, and once for what it became
+ * (docs/plans/2026-12-01-waiting-answered-counts-design.md): the second's, closed after the person's prompt, answered, in
+ * the one of five times the runner makes it; the third's, left open by a session that exits with no prompt, none; the
+ * first's and the fourth's, closed before any prompt, unprompted.
  *
  * With the person there the notice is held quiet (docs/plans/2026-11-26-needs-you-right-design.md, Part 2): the person
  * just prompted the session, its app is in front and the dial shows it, so its turn end is silent and its notice is a
@@ -31,7 +36,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { askDevices, tellDevices } from '../src/devices/listenerClient.js'
-import { DIAL_USAGE_FILE } from '../src/lib/dialUsageContract.js'
+import { DIAL_RETIRED_METRICS, DIAL_USAGE_FILE, DIAL_WAITING_TIMES } from '../src/lib/dialUsageContract.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
@@ -175,7 +180,7 @@ describe('the dial\'s usage counts', () => {
       return dial.next((m) => m.t === 'summary' && m.agentId === session.id, 60_000, 'its answer', started)
     }
     const items = (m: DialMessage) => (m.items ?? []) as Array<Record<string, unknown>>
-    /** [session]'s agent closes its one card, the person's answer in, as the dial skill says: by the id `--list` prints. */
+    /** [session]'s agent closes its one card, as the dial skill says: by the id `--list` prints. */
     const done = async (session: Outside): Promise<void> => {
       const folder = join(d.projectsDir, session.folder)
       const listed = await notify(caller(session), folder, ['--list'])
@@ -216,8 +221,9 @@ describe('the dial\'s usage counts', () => {
       .toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
     expect(await dial.next((m) => m.t === 'question' && m.agentId === away.id, 45_000, 'the ring', rung))
       .toMatchObject({ id: expect.stringMatching(/^shown:/) })
+    // The person answers, and the agent closes its card in the turn after: answered.
+    await turn(away, 'connected', 2)
     await done(away)
-    away.type('connected')
 
     // The person there mid-turn: the notice is held quiet. Once they go to another app, its turn's end asks it, and the
     // end itself makes no second sound.
@@ -242,8 +248,10 @@ describe('the dial\'s usage counts', () => {
       .toMatchObject({ tier: 'silent' })
     await until('the silent end in the daemon\'s log', () => silentEnds() > before || null, 30_000, 50)
     await left.idle(d)
-    await done(left)
-    await turn(left, 'connected', 2)
+    // Left: it exits with no prompt and its card open. The list drops an ended session after 10.5 s, and its card with it.
+    const exited = dial.messages.length
+    left.type('!exit')
+    await dial.next((m) => m.t === 'question.close' && m.agentId === left.id, 45_000, 'its card gone with it', exited)
 
     // The person in another app: a second look at the fourth session's stop, and its notice in the turn the yes holds.
     const look = await Outside.start(d, 'PRIVATE_LOOK_CANARY', { TERM_PROGRAM: 'ghostty' })
@@ -281,8 +289,12 @@ describe('the dial\'s usage counts', () => {
     // Claude Code's skill is written because the case's Harness Claude agent is listed (cable/dialHomeSetup.ts).
     const skill = { dial_notice_installation_days: 1, dial_notice_claude_installation_days: 1,
       dial_skill_claude_installation_days: 1, dial_skill_codex_installation_days: 1, dial_notice_claude: 4,
-      dial_notice_shown: 4, dial_notice_waiting: 4, dial_notice_answered_10m: 4, dial_notice_present: 2,
-      dial_notice_present_answered_10m: 2, dial_notice_present_roused: 1, dial_nudge_claude: 1, dial_nudge_claude_rang: 1 }
+      dial_notice_shown: 4, dial_notice_waiting: 4, dial_notice_present: 2, dial_notice_present_roused: 1,
+      dial_notice_waiting_claude_installation_days: 1, dial_notice_waiting_claude_shown: 4,
+      dial_notice_waiting_claude_unprompted: 2, dial_notice_waiting_claude_none: 1,
+      dial_nudge_claude: 1, dial_nudge_claude_rang: 1 }
+    // The second session's: one of the five, which one depends on the runner.
+    const answerNames = DIAL_WAITING_TIMES.map((time) => `dial_notice_waiting_claude_answered_${time}`)
     const expected = { dial_connected_installation_days: 1, dial_used_installation_days: 1,
       dial_engine_claude_installation_days: 1, dial_host_harness_installation_days: 1, dial_open_ok: 1, ...skill }
     await until('the devices to write the day', () => {
@@ -290,7 +302,8 @@ describe('the dial\'s usage counts', () => {
       const counts = (JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days[day] ?? {}
       // Three waits, the two rung notices' and the roused one's: the quiet one never asked opened none.
       const waits = Object.entries(counts).filter(([metric]) => metric.startsWith('dial_wait_')).reduce((n, [, value]) => n + value, 0)
-      return (Object.entries(expected).every(([metric, value]) => counts[metric] === value) && waits === 3) || null
+      const answers = answerNames.reduce((n, metric) => n + (counts[metric] ?? 0), 0)
+      return (Object.entries(expected).every(([metric, value]) => counts[metric] === value) && waits === 3 && answers === 1) || null
     }, 30_000, 500)
     // The gateway's tick took the day into its queue, which the restart keeps.
     await until('the gateway to take the day', () => taken(day).dial_open_ok === 1 || null, TAKEN_MS, 1_000)
@@ -309,9 +322,15 @@ describe('the dial\'s usage counts', () => {
     for (const metric of ['dial_connected_installation_days', 'dial_used_installation_days', 'dial_first_use_installations',
       'dial_engine_claude_installation_days', 'dial_host_harness_installation_days']) expect(sum(metric, day), metric).toBe(1)
     for (const [metric, value] of Object.entries(skill)) expect(sum(metric, day), metric).toBe(value)
+    expect(answerNames.reduce((n, metric) => n + sum(metric, day), 0)).toBe(1)
 
     const wire = JSON.stringify(backend.productUsage!.reports)
     const file = readFileSync(usageFile(), 'utf8')
+    // No other waiting card's name, and neither retired one, in the reports or the file.
+    const named = [...backend.productUsage!.reports.map((report) => report.counters as Record<string, number>),
+      ...Object.values((JSON.parse(file) as { days: Record<string, Record<string, number>> }).days)].flatMap((counts) => Object.keys(counts))
+    expect(named.filter((metric) => metric.startsWith('dial_notice_waiting_') && !(metric in skill) && !answerNames.includes(metric))).toEqual([])
+    expect(named.filter((metric) => (DIAL_RETIRED_METRICS as readonly string[]).includes(metric))).toEqual([])
     for (const secret of ['PRIVATE_', cwd, agentId, SERIAL, MAC, machine.name, machine.machineId, machine.computerId, machine.token,
       there.sessionId, away.sessionId, left.sessionId, look.sessionId]) {
       expect(wire).not.toContain(secret)
