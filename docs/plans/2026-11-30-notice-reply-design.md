@@ -316,7 +316,11 @@ Buttons that are there and refuse, each with the card kept: in a terminal typed 
 it runs and up to 40 s after; a Codex from before `codex queue`, each time ("Codex could not take it. Try again."); a
 resting Claude app session whose plugin is not on, after 30 s ("… did not open in Claude. Try again.").
 
-A Codex timeout may have queued the words. The card stays, and pressing again can send them twice. That is the price of
+A Codex timeout may have queued the words. The card stays, and pressing again can send them twice. From the maintainer's
+side (2026-12-01, for their next change to the Codex queue, not merged and not checked here): the process is then not
+stopped at 10 s, so the words can go into the queue after that sentence. While it runs, that conversation answers `… has
+not taken your last words yet.`, and the late turn reads as typed by the person. Twice is then possible only until four
+such processes are left behind. Words and card do not change; read again at the rebase. That is the price of
 never closing on a guess (decision 4); the sentence says it did not answer, not that it failed.
 
 ### A Harness pane
