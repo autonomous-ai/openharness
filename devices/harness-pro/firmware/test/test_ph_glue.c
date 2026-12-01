@@ -1792,6 +1792,26 @@ static void picked_app_gone_before_the_tap(void) {
     CHECK(o.fx == POD_FX_NONE && changed && U.nav.depth == 1 && !U.landing[0]);
 }
 
+// A torn agent list is kept back by pro_cable (test_pro_cable.c): the apps frame comes without its roster.
+static void a_kept_list_keeps_the_room(void) {
+    pick_codex();
+    ring_lands(2100);
+    pod_ui_focus(&U, "a6", 2200);
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a6") && top()->tab == POD_TAB_APP);
+    pod_out_t o = pod_ui_apps(&U, APPS3, 3, "codex", 3000);
+    render(3100);
+    CHECK(o.fx == POD_FX_NONE && U.nav.depth == 3 && !strcmp(top()->agent, "a6") && top()->tab == POD_TAB_APP);
+}
+
+static void a_torn_pick_opens_when_the_whole_list_lands(void) {
+    pick_codex();
+    CHECK(pod_ui_apps(&U, APPS3, 3, "codex", 2100).fx == POD_FX_NONE);
+    render(2100 + 2000);   // a torn list is asked for again 2 s later
+    CHECK(U.nav.depth == 1 && !strcmp(U.landing, "codex"));
+    pod_out_t o = ring_roster();
+    CHECK(o.fx == POD_FX_NONE && U.nav.depth == 3 && !strcmp(top()->agent, "a5") && top()->tab == POD_TAB_APP && !U.landing[0]);
+}
+
 // Review Focus 2: the link drops while waiting or inside the app's room.
 static void link_drop_ends_the_wait_and_the_ring(void) {
     pick_codex();
@@ -1898,6 +1918,8 @@ int main(void) {
     landing_ends();
     pick_of_harness_waits_for_nothing();
     picked_app_gone_before_the_tap();
+    a_kept_list_keeps_the_room();
+    a_torn_pick_opens_when_the_whole_list_lands();
     link_drop_ends_the_wait_and_the_ring();
     roster_rows_carry_host_and_caps();
     apps_switch_off_turns_home_to_tabs();

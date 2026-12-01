@@ -68,6 +68,10 @@ static uint32_t    s_seq_gaps;
 static bool        s_resync_pending;
 static unsigned    s_replugs;         // self re-plugs since the last session
 static bool        s_seq_on;          // the welcome carried a seq
+// A list not heard whole is not installed: its missing row may be the open room's agent, and the room would close.
+static bool        s_agents_building; // between agents.begin and agents.end
+static uint32_t    s_agents_gaps;     // s_seq_gaps at agents.begin
+static bool        s_agents_torn;     // link_resync asks until a whole list lands
 
 // The id of the recording in flight: written by the voice task, read by the cable_link task to match a reply.
 static SemaphoreHandle_t s_upload_lock;
@@ -385,16 +389,23 @@ static void track_seq(const cJSON *root, bool welcome)
 {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(root, "seq");
     const bool ok = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble < 4294967296.0;
-    if (welcome) s_seq_on = ok;   // a daemon that does not number its frames is not checked at all
+    if (welcome) {
+        s_seq_on = ok;   // a daemon that does not number its frames is not checked at all
+        if (!ok) { s_agents_gaps = s_seq_gaps; s_agents_torn = false; }
+    }
     if (!s_seq_on || !ok) return;
     const int64_t seq = (int64_t)v->valuedouble;
-    if (!welcome && s_seq_last >= 0 && seq != s_seq_last + 1) { s_seq_gaps++; s_resync_pending = true; }
+    if (!welcome && s_seq_last >= 0 && seq != s_seq_last + 1) {
+        s_seq_gaps++;
+        s_resync_pending = true;
+        if (s_agents_building) s_agents_torn = true;   // here, not at agents.end: that may be the frame that was lost
+    }
     s_seq_last = seq;   // a welcome restarts the count
 }
 
 // ── the agent list ──────────────────────────────────────────────────────────────────────────────────
 // It arrives streamed (begin, one `agent` per agent, end) because a frame is capped and a list is not. The Pro
-// holds it in static scratch and hands pro_app the whole roster once, at `agents.end`.
+// holds it in static scratch and hands pro_app the whole roster once, at `agents.end`, unless the list is torn.
 
 typedef struct {
     char id[ID_MAX], name[CABLE_NAME_MAX], engine[12], machine_id[ID_MAX], machine[CABLE_NAME_MAX], host[16];
@@ -403,7 +414,6 @@ typedef struct {
 static EXT_RAM_BSS_ATTR agent_store_t s_agent_store[POD_AGENTS_MAX];
 static pro_agent_row_t s_agent_rows[POD_AGENTS_MAX];
 static int  s_agent_count;
-static bool s_agents_building;
 
 // As the round dial's caps_of: no `caps` grants all four; a string grants exactly its letters (s v f a, others nothing).
 static uint8_t caps_of(const char *letters)
@@ -417,9 +427,10 @@ static uint8_t caps_of(const char *letters)
 
 static void handle_agent(const cJSON *p)
 {
+    if (!s_agents_building) { s_agents_torn = s_seq_on; return; }   // its agents.begin was lost
     const char *id = str_of(p, "id");
     // Ids are opaque routing targets: a cut or duplicated one would make a name point at another pane.
-    if (!s_agents_building || !id || !id[0] || strlen(id) >= ID_MAX || s_agent_count >= POD_AGENTS_MAX) return;
+    if (!id || !id[0] || strlen(id) >= ID_MAX || s_agent_count >= POD_AGENTS_MAX) return;
     for (int i = 0; i < s_agent_count; i++)
         if (!strcmp(s_agent_store[i].id, id)) return;
     agent_store_t *a = &s_agent_store[s_agent_count];
@@ -442,8 +453,10 @@ static void handle_agent(const cJSON *p)
 
 static void handle_agents_end(const cJSON *p)
 {
-    if (!s_agents_building) return;
+    if (!s_agents_building) { s_agents_torn = s_seq_on; return; }
     s_agents_building = false;
+    s_agents_torn = s_seq_gaps != s_agents_gaps;
+    if (s_agents_torn) { ESP_LOGW(TAG, "agents: torn %d", s_agent_count); return; }
     for (int i = 0; i < s_agent_count; i++) {
         const agent_store_t *a = &s_agent_store[i];
         s_agent_rows[i] = (pro_agent_row_t){ a->id, a->name, a->engine, a->machine_id, a->machine, a->host, a->caps_off };
@@ -899,6 +912,7 @@ static void session_up(const cJSON *p)
     // Anything held belonged to another host. Drop a half-streamed roster before its end can make it current.
     cable_machines_clear(&s_machines);
     s_agents_building = false;
+    s_agents_torn = false;
     s_agent_count = 0;
     atomic_store(&s_lib_requested, false);
     pro_app_link(true, s_machine_name);
@@ -918,6 +932,7 @@ static void session_down(const char *why)
     // A row is a claim that something is reachable right now; with the cable gone nothing vouches for it.
     cable_machines_clear(&s_machines);
     s_agents_building = false;
+    s_agents_torn = false;
     s_agent_count = 0;
     s_machine_name[0] = 0;
     s_machine_id[0] = 0;
@@ -945,7 +960,7 @@ static void handle_message(const cJSON *root)
     // Everything else belongs to a session: before the welcome (or after the session ended) there is no link for
     // pro_app to show, so a stray frame must not build a roster or open a question on a screen that says "Not connected".
     if (!atomic_load(&s_session)) { s_unknown++; return; }
-    if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; return; }
+    if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; s_agents_gaps = s_seq_gaps; return; }
     if (!strcmp(t, "agent")) { handle_agent(p); return; }
     if (!strcmp(t, "agents.end")) { handle_agents_end(p); return; }
     if (!strcmp(t, "agent.updated")) { send_json(msg("agents.list")); return; }   // cheapest correct answer: re-ask
@@ -1042,14 +1057,15 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
 
 // A frame lost on the way in (a bad CRC or a seq gap) may have been a roster push; `resync` (when the welcome advertises it, else the
 // old swarms.list + agents.list) asks the daemon for the whole snapshot: machines, swarms, agents, notices and open questions. During a transfer the resend logic covers it (the loss
-// is consumed, not replayed after). At most once per 2 s.
+// is consumed, not replayed after). At most once per 2 s. A torn agent list is asked for again until a whole one lands:
+// the daemon's own 2 s limit may have dropped the request, and a transfer does not repair it.
 static void link_resync(void)
 {
     static uint32_t seen;
     static int64_t last_us = -2000000;
     uint32_t corrupt = 0, discarded = 0;
     cable_link_counters(&corrupt, &discarded);
-    if ((corrupt == seen && !s_resync_pending) || !atomic_load(&s_session)) return;
+    if ((corrupt == seen && !s_resync_pending && !s_agents_torn) || !atomic_load(&s_session)) return;
     const int64_t now = esp_timer_get_time();
     if (fw_update_active()) { seen = corrupt; s_resync_pending = false; return; }
     if (now - last_us < 2000000) return;   // keep it pending; the next tick after the window answers

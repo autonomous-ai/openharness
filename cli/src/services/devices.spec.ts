@@ -5,7 +5,10 @@ import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
+import { CableSession } from '../cable/cableSession.js'
+import { DialLog } from '../cable/dialLog.js'
 import { DIAL_USAGE_WRITE_MS } from '../cable/dialUsageFile.js'
 import { AppFilter, DIAL_BRINGS_MS, FRONT_SETTLE_MS } from '../cable/hosts/appFilter.js'
 import { claudeStoreRoots } from '../cable/hosts/appPlaces.js'
@@ -8521,6 +8524,26 @@ describe('selecting a tmux client\'s tab moves the dial on the terminal app\'s p
       expect(switches().at(-1)).toBe('[device] app filter: switched · front')
       expect((await read()).apps?.shown).toBe('iterm')
     })
+
+    // Two quick swipes across two apps (docs/plans/2026-11-30-pro-app-swipe-design.md §7).
+    it('two opens, both apps brought before either came forward, keep tmux\'s page', async () => {
+      const { listener, settle } = await dialWith()
+      await settle('ghostty')
+      expect(host().pickApp('tmux')).toBe('switched')
+      const runs = orcaRuns.length
+      expect(await host().openAgent(observedAgentId('claude', 'sess-t'))).toBeUndefined()
+      expect(await host().openAgent(PLAIN)).toBeUndefined()
+      expect(orcaRuns.slice(runs)).toEqual([
+        ['/usr/bin/open', ['-b', 'com.apple.Terminal'], 10_000], ['/usr/bin/open', ['-b', 'com.googlecode.iterm2'], 10_000],
+      ])
+      expect(listener.front('terminal-app')).toBeUndefined()
+      await settle('iterm')
+      expect(logs.filter((line) => line === '[device] app filter: front · dial')).toHaveLength(1)
+      expect((await read()).apps?.shown).toBe('tmux')
+      // The person's own switch after it turns the page.
+      await settle('terminal-app')
+      expect((await read()).apps?.shown).toBe('terminal-app')
+    })
   })
 
   it('with a window open on its tab and iTerm2 holding only the tmux agent, its settle turns the view to apps, and the follow keeps its page', async () => {
@@ -9836,6 +9859,102 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const { port, listener } = devices({ core: bound(), now: () => Date.now() })
       await setup(port)
       await rings(listener, HARNESS)
+    })
+
+    // From the Pro's own frame: its cable session and the devices' host say what it shows, never the test
+    // (docs/plans/2026-11-30-pro-app-swipe-design.md §2). The agent before is in a plain iTerm2 tab, and the one swiped to
+    // in tmux in another: a tap on it reads its client first, so a later tap can supersede its open.
+    it.each(['fails', 'is still under way', 'is superseded'] as const)('a Pro swiped to an agent whose open %s: quiet for that agent, rings for the one before', async (end) => {
+      const before = observedAgentId('claude', 'sess-p'), swipedTo = observedAgentId('claude', 'sess-t')
+      readers.processes.mockResolvedValue(TMUX_IN_ITERM)
+      let swiped = false
+      let reading = false
+      let answer = (): void => {}
+      const answered = new Promise<void>((resolve) => { answer = resolve })
+      const bring: (typeof orcaRuns)[number] = ['/usr/bin/open', ['-b', 'com.googlecode.iterm2'], 10_000]
+      const brought = () => orcaRuns.filter(([file]) => file === '/usr/bin/open')
+      const run = async (file: string, args: string[], timeoutMs: number) => {
+        const ran = await tmuxInItermRun(file, args, timeoutMs)
+        if (swiped && file === '/usr/bin/open' && end === 'is still under way') await answered
+        // Neither its tmux pane nor its app comes.
+        if (swiped && (file === '/usr/bin/open' || args[0] === 'select-window')) return { ...ran, code: 1 }
+        if (swiped && end === 'is superseded' && args[0] === 'display-message') {
+          reading = true
+          await answered
+        }
+        return ran
+      }
+      const tty = async (pid: number): Promise<TabTty | undefined> => (pid === 4101 ? { tty: '/dev/ttys001' } : undefined)
+      const { port, listener } = devices({ orca: { ...orca, platform: 'darwin', run }, tty, now: () => Date.now() })
+      port.swarms(null)
+      expect(listener.front('iterm')).toBeUndefined()
+      const prompted = (sessionId: string, callerPid: number, hostHints: Record<string, string>) =>
+        port.observed(hook('turn-start', { sessionId, callerPid, hostHints, transcriptPath: `/t/${sessionId}.jsonl` }))
+      prompted('sess-p', 4101, { TERM_PROGRAM: 'iTerm.app' })
+      prompted('sess-t', 4242, { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux' })
+      await vi.waitFor(() => expect(logs).toContain('[device] tmux client · found'))
+      await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+
+      let say = (_message: Record<string, unknown>): void => {}
+      const heard: Array<Record<string, unknown>> = []
+      const dialLog = new DialLog(join(dataDir, 'pro'))
+      const session = new CableSession(host(), dialLog, async (onData) => {
+        const decoder = new CableDecoder()
+        say = (message) => onData(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
+        return {
+          path: '/dev/pro',
+          isOpen: true,
+          write: async (bytes) => decoder.feed(Buffer.from(bytes), ({ type, payload }) => {
+            if (type === CableType.Json) heard.push(JSON.parse(Buffer.from(payload).toString('utf8')) as Record<string, unknown>)
+          }),
+          close: async () => {},
+        }
+      })
+      try {
+        session.start()
+        await vi.advanceTimersByTimeAsync(0)
+        say({ t: 'hello', product: 'harness', mac: 'aa:bb', proto: 3, board: 'pro', swarms: 'members-v1', appFilter: 'v1' })
+        // The greeting's list, then the focus that lands the Pro on it.
+        await vi.waitFor(() => expect(heard.some(({ t }) => t === 'focus')).toBe(true))
+        expect(heard.filter(({ t }) => t === 'agent').map(({ id }) => id).sort()).toEqual([before, swipedTo].sort())
+        heard.length = 0
+        say({ t: 'agent.open', agentId: before })
+        await vi.waitFor(() => expect(heard).toContainEqual(expect.objectContaining({ t: 'focus', agentId: before })))
+        expect(brought()).toEqual([bring])
+
+        swiped = true
+        say({ t: 'agent.open', agentId: swipedTo })
+        if (end === 'is superseded') {
+          await vi.waitFor(() => expect(reading).toBe(true))
+          // A tap on the notice of an agent that has left: the list does not hold it, so the Pro does not move.
+          say({ t: 'agent.open', agentId: 'left' })
+          await vi.waitFor(() => expect(logs).toContain('[cable] cable: ignored open for unknown agent left'))
+          answer()
+          await vi.advanceTimersByTimeAsync(0)
+          expect(brought()).toEqual([bring])
+        } else {
+          await vi.waitFor(() => expect(brought()).toEqual([bring, bring]))
+          if (end === 'fails') await vi.waitFor(() => expect(heard).toContainEqual(expect.objectContaining({ t: 'toast' })))
+        }
+
+        for (const sessionId of ['sess-p', 'sess-t']) expect(listener.notice({ text: LINE, engine: 'claude', sessionId })).toEqual(SHOWN)
+        await vi.waitFor(() => expect([...shownAsks(), ...calls('hold')]).toHaveLength(2))
+        expect({
+          asked: shownAsks().map(([agentId]) => agentId),
+          held: calls('hold').map(([agentId]) => agentId),
+          lines: logs.filter((line) => line.startsWith('[device] notify · claude')),
+        }).toEqual({
+          asked: [before],
+          held: [swipedTo],
+          lines: ['[device] notify · claude · shown · plain', '[device] notify · claude · shown · plain · present'],
+        })
+        // Held, its row is in the drawer all the same.
+        expect(calls('replaceNotifications').at(-1)?.[0]).toContainEqual({ agentId: swipedTo, machineId: 'machine-1', question: true, text: LINE })
+      } finally {
+        answer()
+        await session.stop()
+        await dialLog.flush()
+      }
     })
   })
 
@@ -11274,6 +11393,29 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
     release()
     await vi.waitFor(() => expect(brings()).toEqual(['[device] app filter: bring · ok']))
     expect(orcaRuns).toEqual([['/usr/bin/open', ['-b', 'com.microsoft.VSCode'], 10_000], openHerdr, switchTo('t7')])
+  })
+
+  // Two quick swipes across two apps (docs/plans/2026-11-30-pro-app-swipe-design.md §7): the row Herdr Core lists carries
+  // its pane alone, and its app is named all the same.
+  it('two opens, Herdr\'s row then an agent in Ghostty, both apps brought before either came forward, keep herdr\'s page', async () => {
+    const listener = fakeListener()
+    const { port, live } = withHc({ listen: listener.listen })
+    live()
+    for (const sessionId of ['g-1', 'g-2']) elsewhere(port, sessionId, 'ghostty')
+    const { id } = (await listed()).find(({ name }) => name === 'api')!
+    expect(listener.front('vscode')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+    expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('ghostty')
+    expect(host().pickApp('herdr')).toBe('switched')
+    const runs = orcaRuns.length
+    expect(await host().openAgent(id)).toBeUndefined()
+    expect(await host().openAgent(observedAgentId('claude', 'g-1'))).toBeUndefined()
+    expect(orcaRuns.slice(runs)).toEqual([openHerdr, switchTo('t7'), ['/usr/bin/open', ['-b', 'com.mitchellh.ghostty'], 10_000]])
+    expect(listener.front('herdr')).toBeUndefined()
+    expect(listener.front('ghostty')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
+    expect(logs.filter((line) => line === '[device] app filter: front · dial')).toHaveLength(1)
+    expect((await host().listAgentSnapshot({ apps: true })).apps?.shown).toBe('herdr')
   })
 
   it('a tap on a hooked agent in a Herdr terminal runs the same two commands, and no second open', async () => {

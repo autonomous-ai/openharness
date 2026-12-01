@@ -885,7 +885,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     windowOf: (agentId) => observed?.windowOf(agentId),
     // The app a pick, rest or tap brings from tmux's or herdr's page settles a second later: told first, that settle
     // keeps the page (docs/plans/2026-11-26-dial-mux-host-pages-design.md §6).
-    bringing: () => cableHost.dialBrings() })
+    bringing: (app) => cableHost.dialBrings(app) })
   const bring = opener.bring
   /** The route or the refusal of the dial's words, and why a queue failed: never the words, the session, the terminal or a
    *  path. */

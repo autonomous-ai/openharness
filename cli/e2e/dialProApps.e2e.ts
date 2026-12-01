@@ -6,6 +6,10 @@
  *   1 then 0, and every `apps` frame carries the `seq` after the frame before it.
  * - `app.pick` turns the ring to that app and brings it.
  * - With a window open, the Pro on an app's ring is still sent the window's `swarms`; a round dial beside it gets none.
+ * - On tmux's page, two agents whose tmux clients are in two apps: the Pro's swipes, each an `agent.open`, stay on that
+ *   page (docs/plans/2026-11-30-pro-app-swipe-design.md, §§ 1-3). The sessions are on the daemon's private tmux server,
+ *   their clients in tabs of fakes of Ghostty and VS Code (harness/ownTmux.ts). No window is raised or opened: the
+ *   daemon's `open` is a fake, and on Linux its `wmctrl` refuses (harness/daemon.ts).
  * The helpers are copied from dialAppFilter.e2e.ts: there they are file-local, and importing a test file runs its tests.
  */
 import { writeFileSync } from 'node:fs'
@@ -16,7 +20,8 @@ import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
-import { Outside } from './harness/outsideAgent.js'
+import { Outside, type FakeApp } from './harness/outsideAgent.js'
+import { InOwnTmux, tabClient } from './harness/ownTmux.js'
 
 /** What the Harness Pro says in its greeting: the split doc's Pro hello plus item B's three keys. */
 const PRO = {
@@ -47,7 +52,7 @@ function rosters(dial: FakeDial, since = 0): Roster[] {
 const appsFrames = (dial: FakeDial, since = 0): Apps[] => dial.messages.slice(since).filter((m) => m.t === 'apps') as unknown as Apps[]
 const swarmsFrames = (dial: FakeDial, since = 0): DialMessage[] => dial.messages.slice(since).filter((m) => m.t === 'swarms')
 const ids = (roster: Roster): unknown[] => roster.rows.map((r) => r.id)
-const idsOf = (agents: Outside[]): string[] => agents.map((a) => a.id)
+const idsOf = (agents: ReadonlyArray<{ id: string }>): string[] => agents.map((a) => a.id)
 /** Each app's count, in a form that compares whole. */
 const counts = (apps: Apps): Record<string, number> => Object.fromEntries(apps.apps.map((a) => [a.id, a.count]))
 const workingOf = (apps: Apps, app: string): number | undefined => apps.apps.find((a) => a.id === app)?.working
@@ -66,7 +71,7 @@ const showing = (dial: FakeDial, what: string, test: (apps: Apps, roster: Roster
 const heard = (dial: FakeDial, what: string, test: (apps: Apps) => boolean, since: number): Promise<Apps> =>
   until(what, () => appsFrames(dial, since).find(test), 45_000, 100)
 /** The dial shows [app]'s ring, [agents] in that order, under an `apps` that says so. */
-const shows = (dial: FakeDial, app: string, agents: Outside[], since = 0, ms?: number): Promise<{ apps: Apps; roster: Roster }> =>
+const shows = (dial: FakeDial, app: string, agents: ReadonlyArray<{ id: string }>, since = 0, ms?: number): Promise<{ apps: Apps; roster: Roster }> =>
   showing(dial, `the dial to show ${app}'s ring`, (apps, roster) => apps.shown === app && same(ids(roster), idsOf(agents)) && roster.end.view === 'machine', since, ms)
 
 /** The features the dial's first welcome named. */
@@ -82,8 +87,11 @@ describe('the Harness Pro\'s apps', () => {
   let desk: Desk | undefined
   const outside: Outside[] = []
   const windows: LocalClient[] = []
+  const clients: Array<{ close(): Promise<void> }> = []
   afterEach(async () => {
     for (const window of windows.splice(0)) window.close()
+    // Before their tmux server, which goes with the daemon.
+    for (const client of clients.splice(0)) await client.close()
     for (const engine of outside.splice(0)) await engine.close()
     await desk?.close()
     await daemon?.close()
@@ -135,6 +143,20 @@ describe('the Harness Pro\'s apps', () => {
       same(counts(apps), { ghostty: 2, vscode: 1 }) && apps.shown === 'ghostty' && same(ids(roster), idsOf(ghostty)))
     return { ghostty, vscode }
   }
+  /** Claude Code in a tmux session of its own, which a client in a tab of [app] shows. The client is attached first: the
+   *  agent's first hook looks for it, and no other hook comes before a turn. */
+  const startInTmux = async (d: IsolatedDaemon, folder: string, app: FakeApp): Promise<InOwnTmux> => {
+    const session = `own-${folder}`
+    await d.tmux.run('new-session', '-d', '-s', session, '-c', d.projectsDir, '/bin/sh')
+    clients.push(await tabClient(d, session, app))
+    return InOwnTmux.startIn(d, session, folder)
+  }
+  /** The dial was last sent these apps, with these counts. */
+  const counted = (dial: FakeDial, want: Record<string, number>): Promise<Apps> =>
+    until(`the apps ${JSON.stringify(want)}`, () => {
+      const apps = appsFrames(dial).at(-1)
+      return apps && same(counts(apps), want) ? apps : null
+    }, 45_000, 100)
   /** A Harness window with an empty tab, as the desktop says it. */
   const openWindow = async (d: IsolatedDaemon): Promise<LocalClient> => {
     const window = await LocalClient.connect(d)
@@ -185,6 +207,42 @@ describe('the Harness Pro\'s apps', () => {
       await until('one open -b of VS Code, logged', () =>
         same(d.opens(), [['-b', VSCODE_BUNDLE]]) && d.log().includes('[device] app filter: bring · ok'), 10_000, 100)
     }
+  })
+
+  it('swipes on tmux\'s page between agents in two apps keep that page, and no list goes after the pick\'s', async () => {
+    const { d, desk } = await fresh()
+    // Claude Code started by hand reads its hooks once, as it starts: they must be in by then.
+    await d.hooksInstalled(['claude'])
+    const pro = await plugged(desk, PRO)
+    const a = await startInTmux(d, 'a1', 'ghostty')
+    await counted(pro, { ghostty: 1, tmux: 1 })
+    const b = await startInTmux(d, 'a2', 'vscode')
+    await counted(pro, { ghostty: 1, vscode: 1, tmux: 2 })
+    // Both rows as they stay, so that none of their own changes sends a list after the pick.
+    pro.send({ t: 'app.pick', app: 'tmux' })
+    await showing(pro, 'both agents on tmux\'s page, with all the dial can do', (apps, roster) =>
+      apps.shown === 'tmux' && same(ids(roster), idsOf([a, b])) && roster.rows.every((row) => row.caps === 'svf'))
+    // To another page first, so that the pick of tmux's turns the page and sends its own list.
+    let since = pro.messages.length
+    pro.send({ t: 'app.pick', app: 'ghostty' })
+    await shows(pro, 'ghostty', [a], since)
+
+    const picked = pro.messages.length
+    pro.send({ t: 'app.pick', app: 'tmux' })
+    await shows(pro, 'tmux', [a, b], picked)
+    // The Pro lands on the first row, a. A swipe is an `agent.open`, whose open ends with the dial told its agent.
+    for (const agent of [b, a, b, a]) {
+      since = pro.messages.length
+      pro.send({ t: 'agent.open', agentId: agent.id })
+      await pro.next((m) => m.t === 'focus' && m.agentId === agent.id, 30_000, 'the end of the swipe\'s open', since)
+    }
+    await settleWindowPassed(pro, Date.now())
+
+    expect(appsFrames(pro, picked).filter((apps) => apps.shown !== 'tmux')).toEqual([])
+    expect(d.log()).not.toContain('[device] app filter: switched · notice')
+    const lists = rosters(pro, picked)
+    expect(lists.map(ids)).toEqual([idsOf([a, b])])
+    expect(lists[0].rows.map((row) => row.host)).toEqual(['tmux', 'tmux'])
   })
 
   it('with a window, a Pro on an app\'s ring keeps the window\'s swarms, and a round dial beside it gets none', async () => {

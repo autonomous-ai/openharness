@@ -17,7 +17,8 @@ A panel, "Harness Device", in Orca's right sidebar shows one state at a time:
 A status bar item shows `Dial`, or the agent's name, while a dial is attached, and nothing otherwise. The panel and the
 item change as the dial moves, with no refresh.
 
-While Orca is in front, a swipe on the dial stays among the agents of the worktree on screen.
+While Orca is in front, a swipe on the dial stays among the agents of the worktree on screen, unless you picked Orca on
+a Harness Pro: then a swipe there goes through every Orca agent until another app comes forward.
 
 ## What it never does
 

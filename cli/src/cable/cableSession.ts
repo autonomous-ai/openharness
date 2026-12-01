@@ -458,15 +458,17 @@ export interface CableHost {
   listAgents(): Promise<CableAgent[]>
   /** Pane rows and workspace identity from the same desktop announcement; with no window, `view: 'machine'` when the
    *  rows are this computer's agents instead. Asked with `apps` (a dial that says `appFilter`), the machine view is the
-   *  shown app's ring and `apps` the list the dial picks from. */
-  listAgentSnapshot?(opts?: { apps?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
+   *  shown app's ring and `apps` the list the dial picks from. `whole`: a Harness Pro that picked an app, which is listed
+   *  every agent of the app picked. */
+  listAgentSnapshot?(opts?: { apps?: boolean; whole?: boolean }): Promise<{ agents: CableAgent[]; tab: string; total: number; view?: 'machine'; apps?: AppList }>
   /** The dial picked an app, or a tapped notice turns it to its agent's app (`notice`). `ignored` on a window's tab;
-   *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. */
-  pickApp?(app: string, cause?: 'pick' | 'notice'): AppPick
+   *  `tabs` when Harness was picked on an app's ring, and the dials hold the window's tab again. `whole`: a Harness Pro
+   *  picked it, for its whole ring. */
+  pickApp?(app: string, cause?: 'pick' | 'notice', whole?: boolean): AppPick
   /** A pick switched the dial to that app's ring, which landed on that agent (undefined for an empty ring): on tmux's or
    *  herdr's page the host brings the app holding its client. */
   pickLanded?(app: string, agentId: string | undefined): void
-  /** The app an agent of the machine view is in; undefined on a window's tab. */
+  /** The page a tap on an agent of the machine view turns the dial to; undefined on a window's tab. */
   appOf?(agentId: string, opts?: { apps?: boolean }): string | undefined
   /** Every agent across the account — the overview's number. The dial gets the count, never the rows. */
   agentTotal(): number
@@ -817,8 +819,11 @@ export class CableSession {
   // What the hello NAMED. Each switches on only its own fields; a hello that names none gets the frames it
   // always got. A positive string match, per session (see hello).
   /** `swarms: 'members-v1'`: `agentIds` and `members` on the swarms items, and the window's swarms while the view is an
-   *  app's ring (syncSwarmsNow). */
+   *  app's ring (syncSwarmsNow). The Harness Pro alone says it: its `agent.open` is its move, and its ring goes whole. */
   private swarmMembers = false
+  /** A Harness Pro that picked an app, until it unplugs or another dial greets on its port: its lists ask for the picked
+   *  app's whole ring. */
+  private wholePick = false
   /** `recap: 'long-v1'`: `full` on a summary. */
   private longRecap = false
   /** `activity: 'steps-v1'`: `action`, `elapsedSeconds` and `step` on turn.activity. */
@@ -865,7 +870,7 @@ export class CableSession {
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = false
+    this.questionTier = this.appCards = this.wholePick = false
     this.seqOn = false
     this.seq = 0
     this.resyncAt = 0
@@ -939,6 +944,9 @@ export class CableSession {
   private appFocusGeneration = 0
   /** The latest local follow, of any cause: one whose list read ends after a later follow came does nothing. */
   private followGeneration = 0
+  /** A Pro's latest swipe. It ends an older follow's record and focus, never its machine: the wheel follows the window,
+   *  and a swipe that moves no window brings no later follow. */
+  private swipeGeneration = 0
   /** When the app-driven switch began — see APP_SWITCH_REPAINT_MS. */
   private drivingSince = 0
   /** While the app is rebuilding the dial's machine/list state, focus reports describe that rebuild. */
@@ -1547,6 +1555,8 @@ export class CableSession {
         this.seqOn = str('board') === 'pro'
         this.seq = 0
         const mac = str('mac') ?? ''
+        // Another dial on this port, or this one no longer a Pro: the pick was not its own.
+        if (mac !== this.greetedMac || !this.swarmMembers) this.wholePick = false
         // Rule 1: every greeting is answered, but only an unfamiliar dial gets the full state.
         await this.send({
           t: 'welcome',
@@ -1783,7 +1793,8 @@ export class CableSession {
       case 'app.pick': {
         const app = str('app')
         if (!this.appFilter || !app || app.length > 16 || !this.host.pickApp) return
-        const picked = this.host.pickApp(app)
+        const picked = this.swarmMembers ? this.host.pickApp(app, 'pick', true) : this.host.pickApp(app)
+        if (this.swarmMembers && picked !== 'ignored') this.wholePick = true
         if (picked === 'switched') {
           await this.syncAgents(true)
           // Where the dial lands on the new ring: the agent it showed, which the push steers it back to, when the ring
@@ -1800,6 +1811,16 @@ export class CableSession {
         // Only the one reason the window knows; anything else reads as a tap, the older frame's meaning.
         const agentId = str('agentId'), reason = str('reason') === 'question' ? 'question' as const : undefined
         if (!agentId) return
+        // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
+        // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
+        // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same.
+        const moved = !reason && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
+        if (moved) {
+          this.swipeGeneration++
+          this.desiredFocus = agentId
+          this.appFocusUnsent = false
+          this.host.turned?.()
+        }
         // A tapped notice for an agent of another app turns the dial to that app's ring, on the agent (decision 7, A). A
         // question that opened by itself never moves it. A Harness agent's, on an app's ring, turns the dials to the
         // window's tab (`tabs`): the window then opens the agent, and the dial follows the window's focus.
@@ -1816,7 +1837,8 @@ export class CableSession {
           if (result && !result.ok) return this.toast(result.error)
           // Another app moves no window, so no window focus will bring the dial to this agent's face: the tap's own
           // open says it. The dial does not answer a focus with one, and its echo of a swipe only marks the agent seen.
-          if (!reason && this.outsideHarness(agentId)) return this.focusAgent(agentId)
+          // An open that ends after the Pro's next swipe would take the record back.
+          if (!reason && this.outsideHarness(agentId) && (!moved || this.desiredFocus === agentId)) return this.focusAgent(agentId)
         }).catch((error) => this.log(`cable: agent.open → failed · ${errorKind(error)}`))
         return
       }
@@ -3002,7 +3024,7 @@ export class CableSession {
   /** The list this dial is sent: the shown app's ring for a dial that says `appFilter`, the single ring for one that does
    *  not, the tab's while a window holds it. */
   private async agentSnapshot() {
-    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(this.asItself) : {
+    return this.host.listAgentSnapshot ? await this.host.listAgentSnapshot(this.wholePick ? { ...this.asItself, whole: true } : this.asItself) : {
       agents: await this.host.listAgents(), tab: this.host.activeSwarm(this.asItself), total: this.host.agentTotal(),
     }
   }
@@ -3034,10 +3056,11 @@ export class CableSession {
     // 17:32:40: Orca's one agent refused, the 16 stale tiles removed, the dial on "Choose a pane". Step 1 is the ring's
     // agents the dial holds, in the ring's order, which adds nothing and removes the rest; step 2, the ring, then fits,
     // and the hold below sends it. Only the first RING_PLACES rows of a list count, the dial's and the ring's: the
-    // firmware keeps no more (cable_client.c handle_agent). A dial that holds none never splits.
+    // firmware keeps no more (cable_client.c handle_agent). A dial that holds none never splits, and a Pro never does: it
+    // replaces its whole list at agents.end and holds 32.
     const held = new Set(this.lastRing.slice(0, RING_PLACES).map((a) => a.id))
     const front = full.slice(0, RING_PLACES)
-    const split = held.size > 0 && new Set([...held, ...front.map((a) => a.id)]).size > RING_PLACES
+    const split = !this.swarmMembers && held.size > 0 && new Set([...held, ...front.map((a) => a.id)]).size > RING_PLACES
     const agents = split ? front.filter((a) => held.has(a.id)) : full
     // WHETHER there is a window is in the key, not WHICH tab: an empty tab after the window shut sends the
     // same zero rows and draws a different screen, so that flip has to push. The tab's id does not — the
@@ -3931,9 +3954,10 @@ export class CableSession {
     // and a dial's own turn comes back as an echo: neither is anyone choosing anything (review of #2504).
     const moved = agentId !== this.desiredFocus || this.appFocusUnsent
     const generation = ++this.appFocusGeneration
+    const swipe = this.swipeGeneration
     const task = this.appFocusTail.then(async () => {
-      // A newer desktop selection made this queued one obsolete before it started.
-      if (generation !== this.appFocusGeneration) return
+      // A newer desktop selection, or a Pro's swipe, made this queued one obsolete before it started.
+      if (generation !== this.appFocusGeneration || swipe !== this.swipeGeneration) return
       this.drivingSince = Date.now()
       this.drivingAppFocus = true
       try {
@@ -3960,7 +3984,7 @@ export class CableSession {
         this.desiredFocus = agentId
         this.appFocusUnsent = true
         await this.syncAgents()
-        if (generation !== this.appFocusGeneration) return
+        if (generation !== this.appFocusGeneration || swipe !== this.swipeGeneration) return
         await this.focusAgent(agentId)   // writes the record
       } finally {
         this.drivingAppFocus = false
@@ -4006,11 +4030,12 @@ export class CableSession {
     // Taken before the read: reads can end out of order, and an earlier follow's must not land after a later one's, of
     // any cause, even a later one for the agent already shown.
     const generation = ++this.followGeneration
+    const swipe = this.swipeGeneration
     // Already there: a stuck engine repeating its event costs no list read.
     if (agentId === this.desiredFocus && !this.appFocusUnsent) return
     const { agents } = await this.agentSnapshot()
     // Unplugged during the read: the move would send nothing, and a move that never happened is not counted.
-    if (!this.isConnected || generation !== this.followGeneration) return
+    if (!this.isConnected || generation !== this.followGeneration || swipe !== this.swipeGeneration) return
     if (!agents.some((a) => a.id === agentId)) return this.host.localFollowed?.(cause, 'no-tile')
     this.host.localFollowed?.(cause, 'moved')
     await this.follow(this.host.localMachine().id, agentId)
