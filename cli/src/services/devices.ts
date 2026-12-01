@@ -2144,7 +2144,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  and a plain one keeps. */
   const noticeWait = (agentId: string, card: { id: string; kind: NoticeKind }): string =>
     card.kind === 'waiting' ? `notice:${agentId}:${card.id}` : `notice:${agentId}`
-  const noticeTally = createEngineTally('[device] notify', ['claude', 'codex', 'agent'], ['shown', 'no dial', 'limited'], log)
+  const noticeTally = createEngineTally('[device] notify', ['claude', 'codex', 'agent'], ['shown', 'no dial', 'limited', 'not needed'], log)
   const noticeFile = new NoticeFile({ file: join(core.dataDir, NOTICES_FILE), cards: () => notices.stored(), after: timerIn('notices'), log })
   /** Those agents' notice rows changed with no question frame to carry them: the dial's drawer is replaced. Behind every
    *  send those agents' order holds, their holds among them: a close that came after would drop the row. */
