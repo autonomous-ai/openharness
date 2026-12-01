@@ -15,6 +15,9 @@ import { WindowsProgramRefused } from '../../lib/windows/program.js'
 import { computerSleeps } from '../../testing/computerSleep.js'
 import { listClaudeCommands, listClaudeModels, parseClaudeCommandList, parseClaudeModelList, resetClaudeListCache, type ClaudeListedModel } from './lists.js'
 
+// No file of Harness's environment is read: one can name a home, which the starts would then be given.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
+
 /** The models Claude Code 2.1.283 answered `initialize` with, trimmed to three rows. */
 const ANSWER = [
   { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · Best for everyday, complex tasks', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },

@@ -13,6 +13,10 @@ import { alive } from '../../testing/spawnedRuns.js'
 import { readCodexRateLimits, type CodexRateLimits } from '../codexRateLimits.js'
 import { startEngine, type EngineProcess } from '../engineProcess.js'
 
+// No file of Harness's environment is read: one can name a person's own Codex, as a module loads it, and a path
+// outranks the search path.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
+
 const PRIMARY = { usedPercent: 42, windowDurationMins: 300, resetsAt: 1_762_500_000 }
 const ANSWER: CodexRateLimits = { ok: true, accountId: 'acct-codex', primary: PRIMARY, secondary: null }
 
