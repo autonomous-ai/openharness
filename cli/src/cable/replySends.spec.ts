@@ -431,10 +431,10 @@ describe('a Voice that answers a card', () => {
 // Diego, 2026-11-30: Clarify asks the agent that rang to say its notice again, and answers nothing. It is written and off,
 // and these are the two sides of the one line that says so.
 describe('a Clarify on a card', () => {
-  const CLARIFY = 'Clarify your dial notice before I answer. This is not an answer: for this ask, do not choose, start, '
-    + 'continue or change anything. In 3 short lines, tell me what you need from me, my options, and what you suggest. '
-    + 'Then ring my dial again with one clearer line and your suggestion, --waiting, even though you rang for this before, '
-    + 'and end your turn. The card below is closed; leave your other cards open.'
+  const CLARIFY = 'Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is '
+    + 'going on, why you need me, each option and what it leads to, and what you suggest and why. You may read to get this '
+    + 'right. This is not an answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial '
+    + 'this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.'
   const PROCEEDING = 'Proceeding · Ship it · Doing: the tests'
   const NOT_SENT = { ok: false, message: 'Not sent. Try again.' }
   const BUSY: SendOutcome = { ok: false, machine: '', reason: 'api is busy. Say it when it is done.', message: 'api is busy. Say it when it is done.' }

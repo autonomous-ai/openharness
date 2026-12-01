@@ -11205,10 +11205,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     const clarifyOn = () => { vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(true) }
     /** What a press of Clarify on that card asks its agent. */
     const clarify = (id: string, line: string, age = 'just now') =>
-      `Clarify your dial notice before I answer. This is not an answer: for this ask, do not choose, start, continue or change anything. `
-      + 'In 3 short lines, tell me what you need from me, my options, and what you suggest. Then ring my dial again with one clearer line '
-      + 'and your suggestion, --waiting, even though you rang for this before, and end your turn. The card below is closed; leave your '
-      + `other cards open.\n\nYour dial notice ${id}, asked ${age}:\n> "${line}"`
+      'Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is going on, why you '
+      + 'need me, each option and what it leads to, and what you suggest and why. You may read to get this right. This is not an '
+      + 'answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial this turn: I will answer here. '
+      + `That card is closed; leave your other cards open. Then end your turn.\n\nYour dial notice ${id}, asked ${age}:\n> "${line}"`
     const NOT_SENT = { ok: false, message: 'Not sent. Try again.' }
 
     /** `voice`: a whole recording, begun as given. */
@@ -12266,7 +12266,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual(['[device] notice · clarify'])
           expect(logs.filter((line) => line.startsWith('[cable] cable: clarify'))).toEqual(
             ['[cable] cable: clarify → refused', '[cable] cable: clarify → sent'])
-          expect(logs.filter((line) => [LINE, 'Clarify your', id, 'ffffffff', 'sess-1', 'press-'].some((word) => line.includes(word)))).toEqual([])
+          expect(logs.filter((line) => [LINE, 'Your dial notice', id, 'ffffffff', 'sess-1', 'press-'].some((word) => line.includes(word)))).toEqual([])
         })
       })
     })
