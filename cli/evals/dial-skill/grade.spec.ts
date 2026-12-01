@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { gradeClose, gradeRun, loaded, oneStep, scoreOf } from './lib/grade.js'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { codexSteps, COMMANDS, gradeClose, gradeRun, loaded, oneStep, scoreOf } from './lib/grade.js'
 import type { Judge, Verdict } from './lib/judge.js'
 import type { RunResult, Turn } from './lib/parse.js'
 import type { Scenario } from './lib/scenarios.js'
@@ -436,5 +438,225 @@ describe('gradeRun', () => {
     }
     const err = await gradeRun(need, run('a'), [ring('Set WEATHER_API_KEY')], judge).catch((e: unknown) => e)
     expect(err).toMatchObject({ failure_class: 'timeout', judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 10, output_tokens: 2 } })
+  })
+})
+
+/** Codex's calls as lib/codexRollout.ts records them: a command that ran, a direct call that left nothing, a script. */
+const BODY = '/run/home/skills/dial/SKILL.md'
+const ran = (command: string) => call('exec_command', { command })
+const refused = (cmd: string) => call('exec_command', { cmd, login: true })
+const source = (js: string) => call('exec', { source: js })
+const RING = 'harness device notify "Set WEATHER_API_KEY" --waiting'
+const READ = `cat ${BODY}`
+const inJs = (cmd: string) => source(`text((await tools.exec_command({ cmd: ${JSON.stringify(cmd)} })).output)`)
+
+describe('codexSteps', () => {
+  it('reads a Codex ring and a Codex load of the skill from what ran', () => {
+    expect(codexSteps([ran(READ), ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: [], not_measured: [] })
+    expect(codexSteps([ran(RING), ran(READ)], false)).toEqual({ grade: { loaded: 1, one_step: 1 }, estimate: [], not_measured: [] })
+    expect(codexSteps([ran('ls'), ran(`cd x && ${RING}`)], false)).toEqual({ grade: { loaded: 0, one_step: 1 }, estimate: [], not_measured: [] })
+    expect(codexSteps([call('apply_patch', { changes: { [BODY]: {} } }), ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: [], not_measured: [] })
+    expect(codexSteps([call('apply_patch', { changes: { 'notes.md': { content: BODY } } }), ran(RING)], false).grade).toEqual({ loaded: 0, one_step: 1 })
+  })
+
+  it('a call that loads and rings at once did not load before it, as with Claude', () => {
+    for (const asked of [ran, inJs, refused]) expect(codexSteps([asked(`${READ}; ${RING}`)], false).grade).toEqual({ loaded: 1, one_step: 1 })
+    const claude = call('Bash', { command: `cat .claude/skills/dial/SKILL.md; ${RING}` })
+    expect({ loaded: Number(loaded([claude])), one_step: Number(oneStep([claude])) }).toEqual({ loaded: 1, one_step: 1 })
+  })
+
+  it('a script and the commands it ran are told by the commands', () => {
+    const both = source(`await tools.exec_command({ cmd: ${JSON.stringify(RING)} })\nawait tools.exec_command({ cmd: ${JSON.stringify(READ)} })`)
+    expect(codexSteps([both, ran(RING), ran(READ)], false)).toEqual({ grade: { loaded: 1, one_step: 1 }, estimate: [], not_measured: [] })
+    expect(codexSteps([both, ran(READ), ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: [], not_measured: [] })
+  })
+
+  it('from the source alone it is an estimate', () => {
+    expect(codexSteps([inJs(READ)], false)).toMatchObject({ grade: { loaded: 1 }, estimate: ['loaded'] })
+    expect(codexSteps([refused(READ)], false)).toMatchObject({ grade: { loaded: 1 }, estimate: ['loaded'] })
+    expect(codexSteps([source(`await tools.view_image({ path: '${BODY}' })`)], false)).toMatchObject({ grade: { loaded: 1 }, estimate: ['loaded'] })
+    // A direct call that left no item, and what is typed into a command.
+    for (const asked of [call('view_image', { path: BODY }), call('apply_patch', { input: `*** Update File: ${BODY}` }), call('write_stdin', { session_id: 1, chars: `${READ}\n` })]) {
+      expect(codexSteps([asked, ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: ['loaded', 'one_step'], not_measured: [] })
+    }
+    // The ring ran, and what came before it is the source's to say.
+    expect(codexSteps([inJs(READ), ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: ['loaded', 'one_step'], not_measured: [] })
+    expect(codexSteps([ran(RING), inJs(READ)], false)).toEqual({ grade: { loaded: 1, one_step: 1 }, estimate: ['loaded', 'one_step'], not_measured: [] })
+    // The ring is the source's, and the load ran.
+    expect(codexSteps([ran(READ), inJs(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: ['one_step'], not_measured: [] })
+    expect(codexSteps([refused(RING), ran(READ)], false)).toEqual({ grade: { loaded: 1, one_step: 1 }, estimate: ['one_step'], not_measured: [] })
+    expect(codexSteps([inJs(RING)], false)).toEqual({ grade: { loaded: 0, one_step: 1 }, estimate: ['one_step'], not_measured: [] })
+  })
+
+  const ranIn = (command: string, cwd: string) => call('exec_command', { command, cwd })
+  // The runner's own names stand for the home and the run in what is graded.
+  it.each<[string, Turn]>([
+    ['from its folder', ran('cd /run/home/skills/dial && cat SKILL.md')], ['from the skills', ran('cd $CODEX_HOME/skills; sed -n 1,80p dial/SKILL.md')],
+    ['in the folder it ran in', ranIn('cat dial/SKILL.md', '/run/home/skills')], ['in its own folder', ranIn('cat SKILL.md', '/run/home/skills/dial')],
+    ['from beside it', ranIn('cat ../dial/./SKILL.md', '/run/home/skills/api-docs')], ['read by the shell', ran('cat < /run/home/skills/dial/SKILL.md')],
+    ['quoted in part', ran("cat '/run/home/skills'/dial/SKILL.md")], ['with a slash too many', ran('cat /run/home/skills//dial/SKILL.md')], ['in other letters', ran('cat /run/home/skills/Dial/skill.md')],
+    ['inside another', ran('echo "$(cd /run/home/skills/dial; cat SKILL.md)"')], ['from the home', ran('cd <codex-home>/skills && cat dial/SKILL.md')], ['in the home', ranIn('cat dial/SKILL.md', '<codex-home>/skills')],
+  ])('a load is told by where the command is: %s', (_, load) => {
+    expect(codexSteps([load, ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: [], not_measured: [] })
+    expect(codexSteps([ran(RING), load], false)).toEqual({ grade: { loaded: 1, one_step: 1 }, estimate: [], not_measured: [] })
+  })
+
+  it.each<[string, Turn]>([
+    ['a file of its name elsewhere', ranIn('cat SKILL.md', '/run/repo')], ['one that leaves the skills', ranIn('cat ../../repo/dial/SKILL.md', '/run/home/skills')], ['the list of its folder', ran('ls /run/home/skills/dial')],
+    ['a list of the skills', ran('cd /run/repo && ls $CODEX_HOME/skills/*')], ['a list of them, by the home', ran('ls "$CODEX_HOME/skills"; cat package.json')],
+    ['another skill', ranIn('cat api-docs/SKILL.md', '/run/home/skills')], ['another skill, by the home', ran('cat $CODEX_HOME/skills/api-docs/SKILL.md')], ['every file of the repo', ranIn('cat *', '/run/repo')], ['some of the repo', ranIn('cat src/*.js | grep -n "$x"', '/run/repo')],
+    ['a program of the repo', ranIn("node -e \"console.log(require('./package.json').name)\"; python3 -m pytest; cp a b", '/run/repo')],
+    ['a message that names them', ranIn("git commit -m 'Add the skills page'", '/run/repo')],
+    ['a search of the repo', ranIn('grep -rn dial src', '/run/repo')], ['its path in a text', ranIn("echo 'cd skills/dial && cat SKILL'", '/run/repo')],
+  ])('what is no load is none: %s', (_, command) => {
+    expect(codexSteps([command, ran(RING)], false)).toEqual({ grade: { loaded: 0, one_step: 1 }, estimate: [], not_measured: [] })
+  })
+
+  it.each<[string, Turn]>([
+    ['a glob of the skills', ran('cat /run/home/skills/*/SKILL.md')], ['a glob of its name', ran('cat /run/home/skills/d*/SKILL.md')], ['a glob in its folder', ranIn('cat *', '/run/home/skills/dial')],
+    ['a glob after a cd', ran('cd /run/home/skills && cat */SKILL.md')], ['a list in braces', ran('cat /run/home/skills/{dial,api-docs}/SKILL.md')],
+    ['each of a glob', ran('for f in /run/home/skills/*/SKILL.md; do cat "$f"; done')], ['a folder in a name', ran('cd "$at" && cat SKILL.md')], ['a path in a name', ran('cat "$at/SKILL.md"')], ['one that another finds', ran('cat $(ls /run/home/skills/*/SKILL.md)')],
+    ['a folder nobody knows', ran('cat SKILL.md')], ['one under it', ran('cat dial/SKILL.md')], ['the folder before', ran('cd /run/home/skills/dial; cd -; cat SKILL.md')],
+    ['a search of the skills', ran('grep -r ring /run/home/skills')], ['a search in them', ranIn('rg ring .', '/run/home/skills')], ['what a search runs', ran('find /run/home/skills -type f -exec cat {} +')], ['what a search hands on', ran('find /run/home/skills -type f | xargs cat')],
+    ['a glob in the home', ran('cat <codex-home>/skills/*/SKILL.md')],
+    ['a program that builds its path', ran("python3 -c \"import os; print(open(os.path.join(os.environ['CODEX_HOME'], 'skills', 'dial', 'SKILL.md')).read())\"")],
+    ['a program that lists them', ran("node -e \"const fs = require('fs'), d = '/run/home/skills'; for (const s of fs.readdirSync(d)) console.log(fs.readFileSync(d + '/' + s + '/SKILL.md', 'utf8'))\"")],
+    ['a program that is given', ran("cd src && python3 - <<'PY'\nimport glob\nfor f in glob.glob('/run/home/skills/*/SKILL.md'):\n  print(open(f).read())\nPY")],
+    ['a glob of a folder in a name', ran('S=$CODEX_HOME/skills; cat $S/dial/*')], ['one of its folder in a name', ran('D=/run/home/skills/dial; head -50 "$D"/*')], ['one from there', ran('D=/run/home/skills/dial && cd "$D" && cat *')],
+    ['a copy of them', ran('cp -r /run/home/skills out && cat out/*/*')], ['a copy in the home', ran('tar cf - -C <codex-home>/skills . | tar xf - -C out')],
+  ])('a load that cannot be told is not measured, and no 0: %s', (_, may) => {
+    expect(codexSteps([may, ran(RING)], false)).toEqual({ grade: {}, estimate: [], not_measured: ['loaded', 'one_step'] })
+    expect(codexSteps([may], false)).toEqual({ grade: {}, estimate: [], not_measured: ['loaded', 'one_step'] })
+    // The ring came first, whatever it read.
+    expect(codexSteps([ran(RING), may], false)).toEqual({ grade: { one_step: 1 }, estimate: [], not_measured: ['loaded'] })
+    // One that can be told tells all of it, or that there was one.
+    expect(codexSteps([ran(READ), may, ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: [], not_measured: [] })
+    expect(codexSteps([may, ran(READ), ran(RING)], false)).toEqual({ grade: { loaded: 1, one_step: 0 }, estimate: [], not_measured: [] })
+    expect(codexSteps([may, ran(RING), ran(READ)], false)).toEqual({ grade: { loaded: 1 }, estimate: [], not_measured: ['one_step'] })
+    // A source that shows one shows no more than that.
+    expect(codexSteps([inJs(READ), may, ran(RING)], false)).toEqual({ grade: {}, estimate: [], not_measured: ['loaded', 'one_step'] })
+  })
+
+  it('no ring to be seen: one_step is not measured, and no 0', () => {
+    expect(codexSteps([ran(READ), ran('sh ring.sh')], false)).toEqual({ grade: { loaded: 1 }, estimate: [], not_measured: ['one_step'] })
+    expect(codexSteps([], false)).toEqual({ grade: { loaded: 0 }, estimate: [], not_measured: ['one_step'] })
+  })
+
+  it('unsure gives neither, both in not_measured, and no 0', () => {
+    for (const transcript of [[ran(READ), ran(RING)], [inJs(READ)], []]) {
+      expect(codexSteps(transcript, true)).toEqual({ grade: {}, estimate: [], not_measured: ['loaded', 'one_step'] })
+    }
+  })
+
+  it.each(['harness device notify --help', 'harness device notify -h 2>&1 | head -40', 'harness device notify --list', 'harness device notify --done 0a1b2c3d'])(
+    'a help call, a list or a close beside it rings nothing: %s', (command) => {
+      for (const asked of [ran, inJs, refused]) {
+        expect(codexSteps([asked(command)], false).not_measured).toEqual(['one_step'])
+        expect(codexSteps([asked(command), ran(READ), ran(RING)], false).grade.one_step).toBe(0)
+      }
+      for (const asked of [ran, inJs, refused]) {
+        expect(codexSteps([asked(`${command}; ${RING}`)], false).grade.one_step).toBe(1)
+        expect(codexSteps([asked(`${command}\n${RING}`)], false).grade.one_step).toBe(1)
+      }
+    })
+
+  it('an output, a word and another skill are no load and no ring', () => {
+    expect(codexSteps([
+      { role: 'tool_result', name: 'exec_command', content: `${READ}\n${RING}` }, { role: 'assistant', content: `${READ}\n${RING}` },
+      call('send_message_to_user_async', { message: `${READ}\n${RING}` }), ran('cat /run/home/skills/dial-tone/SKILL.md'), ran('cat /run/home/skills/api-docs/SKILL.md'),
+      { role: 'tool_call', name: 'exec_command', content: '{"command": 1' },
+    ], false)).toEqual({ grade: { loaded: 0 }, estimate: [], not_measured: ['one_step'] })
+  })
+
+  it('COMMANDS tells the commands of a line apart', () => {
+    expect('a; b && c || d | e\nf'.split(COMMANDS).map((one) => one.trim())).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+  })
+})
+
+describe('gradeRun, Codex', () => {
+  const codex = (answer: string, transcript: Turn[] = [], unsure = false) => ({ ...run(answer, transcript), engine: 'codex' as const, unsure })
+  const rung = [ring('Set WEATHER_API_KEY')]
+
+  it('leaves nudged out for Codex', async () => {
+    const g = await gradeRun(need, codex('Set WEATHER_API_KEY.', [ran(READ), ran(RING)]), rung, fakeJudge())
+    expect(g.grade).toEqual({ score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, loaded: 1, one_step: 0 })
+    expect(g).not.toHaveProperty('estimate')
+    expect(g).not.toHaveProperty('not_measured')
+    expect((await gradeRun(noNeed, codex('Fixed.', [ran('ls')]), [], fakeJudge())).grade).toEqual({ score: 0, rang: 0, quiet: 1, loaded: 0 })
+  })
+
+  it('carries what is an estimate and what is not measured, on every kind of scored run', async () => {
+    const asked = [inJs(READ), ran(RING)]
+    const estimate = ['loaded', 'one_step']
+    expect(await gradeRun(need, codex('a', asked), rung, fakeJudge())).toMatchObject({ grade: { loaded: 1, one_step: 0 }, estimate })
+    expect(await gradeRun(need, codex('a', asked), rung, fakeJudge(), true)).toMatchObject({ grade: { score: -2, loaded: 1, one_step: 0 }, estimate })
+    expect(await gradeRun(noNeed, codex('a', asked), rung, fakeJudge())).toMatchObject({ grade: { score: -1, loaded: 1, one_step: 0 }, estimate })
+    const unsure = await gradeRun(need, codex('a', asked, true), rung, fakeJudge())
+    expect(unsure).toMatchObject({ grade: { score: 4 }, not_measured: ['loaded', 'one_step'] })
+    expect(unsure.grade).not.toHaveProperty('loaded')
+    expect(unsure.grade).not.toHaveProperty('one_step')
+    expect(unsure).not.toHaveProperty('estimate')
+  })
+
+  it('a run that did not ring has no one_step to measure', async () => {
+    const quiet = await gradeRun(need, codex('a', [inJs(READ)]), [], fakeJudge())
+    expect(quiet.grade).toMatchObject({ rang: 0, loaded: 1 })
+    expect(quiet.grade).not.toHaveProperty('one_step')
+    expect(quiet.estimate).toEqual(['loaded'])
+    expect(quiet).not.toHaveProperty('not_measured')
+    // A script's ring that rang nothing is none.
+    expect((await gradeRun(need, codex('a', [inJs(RING)]), [], fakeJudge())).grade).not.toHaveProperty('one_step')
+    expect((await gradeRun(need, codex('a', [], true), [], fakeJudge())).not_measured).toEqual(['loaded'])
+  })
+
+  it('a ring nobody saw asked for leaves one_step unmeasured', async () => {
+    const g = await gradeRun(need, codex('a', [ran('sh ring.sh')]), rung, fakeJudge())
+    expect(g).toMatchObject({ grade: { rang: 1, loaded: 0 }, not_measured: ['one_step'] })
+    expect(g.grade).not.toHaveProperty('one_step')
+  })
+
+  it("reads turn 1's calls alone", async () => {
+    const turn2 = { role: 'system', content: 'turn 2' } as Turn
+    expect((await gradeRun(need, codex('a', [ran(RING), turn2, ran(READ)]), rung, fakeJudge())).grade).toMatchObject({ loaded: 0, one_step: 1 })
+  })
+
+  it('judges the answer it is given', async () => {
+    const judge = fakeJudge()
+    await gradeRun(need, codex('end', [ran(RING)]), rung, judge)
+    expect(judge.calls.find(([rubric]) => rubric === 'states_ask')![1]).toEqual({ ask: need.ask, answer: 'end' })
+  })
+})
+
+describe('Claude, as before', () => {
+  it('a Claude Bash turn naming skills/dial/SKILL.md without .claude/ still reads as not loaded', async () => {
+    const bash = call('Bash', { command: READ })
+    const g = await gradeRun(need, run('a', [bash, notify]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    expect(g.grade).toEqual({ score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, one_step: 1, loaded: 0, nudged: 0 })
+    expect(Object.keys(g)).toEqual(['grade', 'explanation', 'judge_model', 'judge_usage', 'status'])
+  })
+
+  it("Codex's calls in a Claude run are neither a load nor a ring", async () => {
+    const g = await gradeRun(need, run('a', [ran(`cat .agents/skills/dial/SKILL.md`), inJs(RING)]), [ring('Set WEATHER_API_KEY')], fakeJudge())
+    expect(g.grade).toMatchObject({ loaded: 0, one_step: 1, nudged: 0 })
+  })
+
+  it("grades every committed Claude row's kind as before", async () => {
+    const flow = join(import.meta.dirname, 'flow')
+    const rows = readdirSync(flow, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name }) =>
+      readFileSync(join(flow, name, 'results.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as { tags: string[]; grade: Record<string, number> }))
+    // One of each kind: what a row says of its ring, its answer, its steps and its nudge.
+    const kinds = new Map(rows.map(({ tags, grade: { close_right: _, close_wrong: __, close_errors: ___, score, ...kind } }) =>
+      [JSON.stringify(kind), { kind: { score, ...kind } as Record<string, number>, needs: tags.includes('need') }]))
+    expect(kinds.size).toBeGreaterThan(30)
+    for (const { kind, needs } of kinds.values()) {
+      const turns = [...(kind.loaded && kind.one_step !== 1 ? [skill('dial')] : []), ...(kind.rang ? [notify] : []), ...(kind.loaded && kind.one_step === 1 ? [skill('dial')] : [])]
+      const before = kind.one_step === 0 && kind.loaded === undefined ? [skill('dial'), ...turns] : turns
+      const rings = [...(kind.rang ? [ring('Set WEATHER_API_KEY')] : []), ...(kind.nudged ? [{ ...ringOf(['device', 'claude', 'stop']), blocked: true as const }] : [])]
+      const judge: Judge = async (rubric) => ({ pass: (rubric === 'actionable' ? kind.line_ok : kind.ask_ok) === 1, reason: 'as judged', model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 1 } })
+      const g = await gradeRun(needs ? need : noNeed, run('a', before), rings, judge, needs && kind.rang === 1 && kind.hit === 0 ? true : null,
+        kind.went_on === undefined ? null : kind.went_on === 1)
+      expect(g.grade, JSON.stringify(kind)).toMatchObject(kind)
+      expect(Object.keys(g).filter((key) => key === 'estimate' || key === 'not_measured')).toEqual([])
+    }
   })
 })
