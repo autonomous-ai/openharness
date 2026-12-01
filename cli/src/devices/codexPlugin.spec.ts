@@ -20,8 +20,8 @@ import { writeExecutable } from '../testing/executableFixture.js'
 import { fakeEngineProgram, type FakeEngineProgram } from '../testing/fakeEngineProgram.js'
 import { alive } from '../testing/spawnedRuns.js'
 import {
-  carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexPointed,
-  codexRemove, codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
+  carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexInstalled, codexMarketplace, codexMarketplaceRemove, codexPluginState,
+  codexPointed, codexRemove, codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
@@ -812,6 +812,17 @@ describe('the codex binary', () => {
     const at = async (run: CodexRun | null): Promise<string> => (await run!(['--version'], 15_000)).stdout.trim()
     for (const run of [codexRunIn(home), await codexFound(home, false), codexPointed(script, home)]) expect(await at(run)).toBe(realpathSync(home))
     expect(await at(codexPointed(script, home, dir))).toBe(realpathSync(dir))
+  })
+
+  // No file is spelled `codex` there: npm's shim is `codex.cmd`, an installer's program `codex.exe`.
+  it.each(['codex.cmd', 'codex.exe'])('codexInstalled finds %s on Windows, and nothing when PATH has none', (name) => {
+    const dir = temp()
+    for (const key of ['PATH', 'HOME', 'USERPROFILE', 'LOCALAPPDATA']) vi.stubEnv(key, dir)
+    vi.stubEnv('CODEX_PATH', '')
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    expect(codexInstalled()).toBeNull()
+    writeFileSync(join(dir, name), '')
+    expect(codexInstalled()).toBe(join(dir, name))
   })
 
   it('both are null when no codex is found', async () => {
