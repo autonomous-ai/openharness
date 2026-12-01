@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_RETIRED_METRICS, DIAL_USAGE_AGENTS_MAX, type DialFileMetric,
-  type DialSkillEngine, type DialUsageSink,
+  DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_RETIRED_METRICS, DIAL_USAGE_AGENTS_MAX,
+  type DialFileMetric, type DialSkillEngine, type DialUsageSink, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
-import { createDialUsage, dialEngine, dialHost, type DialAgent, type DialUsage, type HookedAgent } from './dialUsage.js'
+import {
+  createDialUsage, dialEngine, dialHost, waitingAgent, waitingOutcome,
+  type DialAgent, type DialUsage, type HookedAgent, type WaitingOutcome,
+} from './dialUsage.js'
+import type { NoticeCaller, NoticeEnd } from './notices.js'
 
 const T0 = Date.parse('2026-11-23T10:00:00Z')
 const DAY_MS = 86_400_000
@@ -1599,5 +1603,100 @@ describe('the dial skill\'s use', () => {
     vi.advanceTimersByTime(2 * DAY_MS)
     expect(prefixed('dial_skill_')).toEqual(['dial_skill_claude_installation_days'])
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+// docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": each waiting card shown becomes one of these, by its
+// kind of agent.
+describe('a waiting card: what it became', () => {
+  type WaitingEnd = Exclude<NoticeEnd, 'replaced' | 'prompted'> // the two no waiting card has
+  type Outcomes = Record<WaitingEnd, readonly [prompted: WaitingOutcome, notPrompted: WaitingOutcome]>
+  /** What each end is, prompted and not, for an agent whose prompts the devices hear. */
+  const HEARD = {
+    done: ['answered_under_30s', 'unprompted'],
+    tapped: ['maybe', 'maybe'],
+    sixth: ['maybe', 'none'],
+    full: ['maybe', 'none'],
+    gone: ['maybe', 'none'],
+    detached: ['maybe', 'none'],
+    expired: ['maybe', 'none'],
+  } as const satisfies Outcomes
+  /** The same for one whose prompts they do not: its agent's word alone. */
+  const UNHEARD = {
+    done: ['answered_under_30s', 'answered_under_30s'],
+    tapped: ['unknown', 'unknown'],
+    sixth: ['unknown', 'unknown'],
+    full: ['unknown', 'unknown'],
+    gone: ['unknown', 'unknown'],
+    detached: ['unknown', 'unknown'],
+    expired: ['unknown', 'unknown'],
+  } as const satisfies Outcomes
+  const KINDS = { claude: HEARD, codex: HEARD, claude_pane: UNHEARD, codex_pane: UNHEARD, other: UNHEARD } as const satisfies
+    Record<DialWaitingAgent, Outcomes>
+  const ROWS = (Object.entries(KINDS) as Array<[DialWaitingAgent, Outcomes]>).flatMap(([agent, ends]) =>
+    (Object.entries(ends) as Array<[WaitingEnd, Outcomes[WaitingEnd]]>).flatMap(([end, [prompted, notPrompted]]) =>
+      [[agent, end, true, prompted], [agent, end, false, notPrompted]] as const))
+  /** From its showing to its agent's close; a clock set back in between is the first. */
+  const TIMES: Array<[number, DialWaitingTime]> = [
+    [-3_600_000, 'under_30s'], [-1, 'under_30s'], [0, 'under_30s'], [29_999, 'under_30s'],
+    [30_000, '30s_to_2m'], [119_999, '30s_to_2m'],
+    [120_000, '2m_to_10m'], [599_999, '2m_to_10m'],
+    [600_000, '10m_to_1h'], [3_599_999, '10m_to_1h'],
+    [3_600_000, 'over_1h'], [86_399_999, 'over_1h'],
+  ]
+
+  describe('the outcome table', () => {
+    it.each(ROWS)('%s, %s, prompted %s: %s', (agent, end, prompted, outcome) => {
+      expect(waitingOutcome(agent, end, prompted, 0)).toBe(outcome)
+    })
+
+    it.each(['claude', 'codex'] as const)('claude and codex: nothing without a prompt can be answered: %s', (agent) => {
+      const outcomes = (['done', 'prompted', 'sixth', 'full', 'replaced', 'tapped', 'gone', 'detached', 'expired'] as const)
+        .flatMap((end) => TIMES.map(([ms]) => waitingOutcome(agent, end, false, ms)))
+      expect(outcomes).toHaveLength(9 * TIMES.length)
+      expect(outcomes.filter((outcome) => outcome.startsWith('answered_'))).toEqual([])
+    })
+
+    it.each(TIMES)('answered %s ms after it was shown: %s', (ms, time) => {
+      expect(waitingOutcome('claude', 'done', true, ms)).toBe(`answered_${time}`)
+    })
+  })
+
+  it.each<[string, Pick<NoticeCaller, 'host' | 'keys' | 'who'>, DialWaitingAgent]>([
+    ['claude outside a pane', { host: 'orca', keys: ['claude:s'] }, 'claude'],
+    ['codex outside a pane', { host: 'ghostty', keys: ['codex:s', 'herdr:w1:p1'] }, 'codex'],
+    ['claude in a Harness pane', { host: 'harness', keys: ['claude:s'] }, 'claude_pane'],
+    ['codex in a Harness pane', { host: 'harness', keys: ['codex:s'] }, 'codex_pane'],
+    ['a caller no list holds, by the engine it named', { host: '', keys: [], who: { name: 'api', engine: 'codex', machine: 'm' } }, 'codex'],
+    ['a caller no list holds that named no engine', { host: '', keys: [], who: { name: 'An agent', engine: '', machine: 'm' } }, 'other'],
+    ['no key and no caller', { host: 'orca', keys: [] }, 'other'],
+    ['a pane alone', { host: 'herdr', keys: ['herdr:w1:p1'] }, 'other'],
+    ['a Harness pane with no key', { host: 'harness', keys: [] }, 'other'],
+    ['another engine', { host: 'cursor', keys: ['cursor:s'] }, 'other'],
+  ])('its kind of agent: %s', (_, card, agent) => {
+    expect(waitingAgent(card)).toBe(agent)
+  })
+
+  it('shown adds its kind\'s flag and one, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitingShown('claude')
+    expect(added).toEqual(['dial_notice_waiting_claude_installation_days', 'dial_notice_waiting_claude_shown'])
+  })
+
+  it('ended adds its kind\'s flag and its outcome, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.waitingEnded('claude_pane', 'unknown')
+    expect(added).toEqual(['dial_notice_waiting_claude_pane_installation_days', 'dial_notice_waiting_claude_pane_unknown'])
+  })
+
+  it('what the table gives, each shown and each flag are exactly the contract\'s forty-four names', () => {
+    const { usage, added } = rig()
+    for (const agent of Object.keys(KINDS) as DialWaitingAgent[]) usage.waitingShown(agent)
+    for (const [agent, end, prompted] of ROWS) {
+      for (const [ms] of TIMES) usage.waitingEnded(agent, waitingOutcome(agent, end, prompted, ms))
+    }
+    const names = DIAL_DEVICE_METRICS.filter((metric) => metric.startsWith('dial_notice_waiting_')).sort()
+    expect(names).toHaveLength(44)
+    expect([...new Set(added)].sort()).toEqual(names)
   })
 })
