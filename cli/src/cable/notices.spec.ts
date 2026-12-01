@@ -1878,6 +1878,30 @@ describe('closed is told once for each card that goes, with why', () => {
           rig.notices.typed(own)
           expect(rig.ends.map(([, id, , end]) => [id, end])).toEqual([[cid(1), 'typed'], [cid(2), 'typed'], [cid(3), 'typed']])
         })
+
+        it('a typed prompt of its session, listed since, closes a card its caller\'s no list held', () => {
+          const rig = back({ keys: [], host: '', who: WHO })
+          rig.notices.typed(own)
+          expect(rig.ends.map(([, id, , end]) => [id, end])).toEqual([[cid(1), 'typed'], [cid(2), 'typed'], [cid(3), 'typed']])
+        })
+
+        // A pane alone ties them to it, where another session runs now: what was typed to that one answers none of them.
+        it.each<[string, (rig: Rig, next: { agentId: string; keys: string[] }) => unknown]>([
+          ['found by its pane', () => {}],
+          ['taken over as that one rang', (rig, { agentId }) => say(rig, W(4), agentId)],
+          ['given to its pane\'s agent while that named no session', ({ notices }, { agentId, keys: [, pane] }) =>
+            notices.look(false, () => [{ agentId, panes: [pane] }])],
+        ])('a typed prompt of another session closes none of them: %s', (_, first) => {
+          const next = { agentId: 'b', keys: ['claude:s2', 'herdr:w1:p1'] }
+          const over = { keys: ['claude:s1', 'herdr:w1:p1'] }
+          const rig = desk({ clock: NOW, hosts: { b: 'herdr' }, keys: { b: next.keys },
+            restored: [kept(1, { ...over, prompted: false }), kept(2, { ...over, line: P(2) })] })
+          first(rig, next)
+          rig.notices.typed(next)
+          // Its own goes, and no other.
+          expect(rig.ends.filter(([, id]) => [cid(1), cid(2)].includes(id))).toEqual([])
+          expect(rig.notices.stored().map(({ id }) => id)).toEqual([qid(1), qid(2)])
+        })
       })
 
       it('a typed prompt closes a card shown since the start whose caller no list holds, as before', () => {
