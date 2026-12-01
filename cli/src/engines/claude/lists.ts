@@ -18,7 +18,8 @@
  * lib/engineProcess.ts, and its input stays open a while after its answer, which the caller has at once: a renewal of up
  * to about 12 s is saved. A slower one is not promised: Claude Code ends by itself about 2 s after its input ends, as it
  * does when this process is gone, and cuts what is under way, which is its own. Ended by itself, it leaves no session
- * record behind. How many wait is bounded; one that never ends is named in the log, and a home with several starts none.
+ * record behind. How many wait is bounded, and one past that has those 2 s alone; one that never ends is named in the log,
+ * and a home with several starts none.
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -70,7 +71,8 @@ const UNANSWERED_MS = 25_000
 /** Still running so long after its input was closed, where Claude Code needs about 2 s, it is left. */
 const LEFT_MS = 10_000
 /** How many of this process's wait, answered and their input open: four hold 456 to 459 MB (Claude Code 2.1.332, Linux). A
- *  fifth's input is closed at its answer, so that no list comes later for it. */
+ *  fifth's input is closed at its answer, and a renewal it is making has Claude Code's own 2 s. None is queued, so no
+ *  list comes later for it. */
 const MAX_WAITING = 4
 /** A home with so many left starts none: there, Claude Code does not end, and each ask would leave one more. */
 const MAX_LEFT_IN_HOME = 4

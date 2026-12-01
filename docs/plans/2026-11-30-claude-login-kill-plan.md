@@ -86,6 +86,7 @@ docs/plans/2026-11-30-engine-login-kill-design.md`.
   `lib/windows/`, which `windows.yml` runs. `vitest.setup.ts` stands in for `lists.js`, so a module of a case's own is
   `vi.resetModules()` and then `vi.importActual('./lists.js')`.
 - **No end-to-end file changes.** The fake Claude Code (`answerClaudeLists`) ends with its input, so it goes with its daemon.
+  The fakes of two rigs run by hand (`cli/scripts/remote-viewer-peer.ts`, `remote-viewers-stack.ts`) now end with theirs.
 - **A sleep in a spec** is fake-timers' own `clock.jump(ms)`: the clock goes on and each timer that fell due runs once, at the first turn
   after. Vitest does not export it; the faked `setTimeout` carries its clock (`setTimeout.clock`; Vitest 4.1.10). `awakeTimeout` is a
   `setInterval`, so a spec that moves the clock fakes `setInterval` and `clearInterval` too, or its timers never come.
@@ -145,7 +146,7 @@ export const computerSleeps = (ms: number): void => { (setTimeout as unknown as 
 ```
 
 - [ ] **Step 1: the failing cases.** The spec's `toFake` takes `'setInterval', 'clearInterval'` as well. In a `describe('a computer asleep')`,
-  `it.each` an hour and 90 s (less than is left), `its 3 minutes are awake time`: a read unanswered, `advance(2 * MINUTE)`,
+  `it.each` an hour, 90 s and 30 s (less than is left), `its 3 minutes are awake time`: a read unanswered, `advance(2 * MINUTE)`,
   `computerSleeps(ms)`, `advance(0)`: `inputEnded()` false, and the reply is `late`; `advance(59 * SECOND - 1)`: still open (the tick of the
   sleep counts 1 s); `advance(1)`: closed, and `settled` is `FAILED`. Once: `a timer that is plain is spent by it`: a `setTimeout` of 3 minutes
   has run after `computerSleeps(HOUR)`, so the cases cannot pass by a jump that runs nothing. In `its timers go once they no longer matter`,
@@ -302,8 +303,8 @@ behavior changes).
   4 left starts none (those already running can still become left), in memory."; its Decided says the 8 MiB, and that all its timers
   but the 15 s count awake time, as Codex's 3 minutes now do; Limits has the sleep's remainder (Decided here); "Constraints" names the
   second product file. This plan changes only where one of these corrections would contradict it. In #4689's design the sentence "A
-  computer that sleeps during a read may count the sleep against the 3 minutes (not measured)." becomes "A computer's sleep does not
-  count against the 3 minutes (2026-11-30-claude-login-kill-plan.md)." No other doc describes the read (searched: `docs/` beside old
+  computer that sleeps during a read may count the sleep against the 3 minutes (not measured)." becomes "Each sleep of the
+  computer takes at most 2 s of the 3 minutes (2026-11-30-claude-login-kill-plan.md)." No other doc describes the read (searched: `docs/` beside old
   plans, `cli/AGENTS.md`, `cli/README.md`, `cli/src/services/AGENTS.md`). Commit.
 - [ ] **Step 2, only after 2a-1 is merged and the branch has that main:** `docs/windows-rules.md` rule 1, "Still elsewhere", as 2a-1 left
   it (`status` is gone from it): `Claude's lists` leaves the list, the rest stays. Commit. The final review and the checks on the final
