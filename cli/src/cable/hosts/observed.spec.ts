@@ -11183,8 +11183,9 @@ describe('ObservedSource and Clarify\'s turn', () => {
     ]),
     { why: 'a yes before its stop', ends: (r) => { expect(r.report(true)).toBe(true) } },
     { why: 'a yes before its stop, a subagent running', given: (r) => r.hook('subagent-start'), ends: (r) => { expect(r.report(true)).toBe(false) } },
-    { why: 'a failure', to: ENDED, ends: (r) => r.hook('turn-error') },
-    { why: 'a subagent\'s start after its failure', from: ENDED, given: (r) => r.hook('turn-error'), ends: (r) => r.hook('subagent-start') },
+    // Claude Code runs no Stop hook for a turn that failed: a report after that is of a turn that went on from it.
+    { why: 'a failure', to: REPORTED(ENDED), ends: (r) => r.hook('turn-error') },
+    { why: 'a subagent\'s start after its failure', from: REPORTED(ENDED), given: (r) => r.hook('turn-error'), ends: (r) => r.hook('subagent-start') },
     { why: 'Esc, by its owner\'s record', ends: (r) => r.escaped() },
     { why: 'an abort', ends: (r) => r.hook('turn-aborted') },
     { why: 'the person\'s next prompt', ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
@@ -11245,7 +11246,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
     { why: 'the 20th other agent\'s', all: true, given: async (r) => { for (let n = 0; n < 19; n++) await otherTurn(r, `other-${n}`) },
       ends: (r) => otherTurn(r, 'other-19') },
     // What reads as its end is not its own: no start of that turn was heard.
-    { why: 'a second failure', from: ENDED, given: (r) => r.hook('turn-error'), ends: (r) => r.hook('turn-error') },
+    { why: 'a second failure', from: REPORTED(ENDED), given: (r) => r.hook('turn-error'), ends: (r) => r.hook('turn-error') },
     { why: 'a Notification after its end', from: ENDED, given: (r) => r.stopped(), ends: (r) => r.hook('needs-input') },
   ]
   const AFTER: Array<[string, (r: Rig) => unknown]> = [
@@ -11345,7 +11346,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
           const told = r.quiet()
           const what = `${heard.join(' · ')}: `
           expect(what + told.turn).toBe(what + held(heard))
-          expect(what + told.look).toBe(what + (its(heard) && none(heard, 'report')))
+          expect(what + told.look).toBe(what + (its(heard) && none(heard, 'report', 'fails')))
           // Its row goes with its stop's grace, and its end is told then, or once its report came.
           if (none(heard, 'stop')) expect(what + told.asked).toBe(what + quietly(heard))
           else if (!quietly(heard)) expect(what + told.asked).toBe(`${what}false`)
