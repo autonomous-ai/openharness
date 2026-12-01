@@ -18550,6 +18550,67 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await waiting(port)).toEqual({ claude_shown: 1, claude_none: 1, claude_installation_days: 1 })
       })
 
+      // The dial's copy of the core's agents, read again only at a list build, still gives the session to the Harness agent
+      // that has left it: its row is folded away while its own hook is heard.
+      describe('a prompt heard while no list holds its session', () => {
+        const folded = async (...cards: unknown[]) => {
+          fileHolds(...cards)
+          const listener = fakeListener()
+          const rows = [{ agentId: 'h9', registeredAt: 1, engine: 'claude', sessionId: 'sess-1' } as RegisteredSession]
+          const { port } = withNotices({ core: fakeCore({ dataDir, agents: { advertised: vi.fn(() => rows) } }), listen: listener.listen })
+          await attach(port)
+          rows.length = 0
+          return { port, listener }
+        }
+        const card = (agentId: string, session: string) => aged(1, { agentId, at: T - 60_000, keys: [`claude:${session}`] })
+
+        it.each([['under its own id', ID], ['under the id of the row it had before the restart', 'old']])(
+          'marks its card, kept %s', async (_, agentId) => {
+            const { port, listener } = await folded(card(agentId, 'sess-1'))
+            port.observed(hook('turn-start'))
+            // Listed again, by the list built now: its card is found, and closed by its session.
+            await host().listAgentSnapshot()
+            port.observed(hook('turn-stop'))
+            closes(listener)
+            expect(await waiting(port)).toEqual({ claude_answered_30s_to_2m: 1, claude_installation_days: 1 })
+          })
+
+        it.each<[string, Record<string, unknown>]>([
+          ['another session\'s, under the same agent', card(ID, 'sess-2')],
+          ['a Codex session\'s of the same id, under the same agent', { ...card(ID, 'sess-1'), keys: ['codex:sess-1'] }],
+        ])('never marks %s', async (_, foreign) => {
+          const { port, listener } = await folded(foreign)
+          port.observed(hook('turn-start'))
+          closes(listener)
+          const counts = await waiting(port)
+          expect(Object.keys(counts).filter((name) => !name.endsWith('installation_days'))).toEqual([
+            (foreign.keys as string[])[0].startsWith('codex') ? 'codex_unprompted' : 'claude_unprompted'])
+        })
+
+        it('another session\'s prompt never marks its card', async () => {
+          const { port, listener } = await folded(card(ID, 'sess-1'))
+          port.observed(hook('turn-start', { sessionId: 'sess-2', transcriptPath: '/t/sess-2.jsonl' }))
+          closes(listener)
+          expect(await waiting(port)).toEqual({ claude_unprompted: 1, claude_installation_days: 1 })
+        })
+      })
+
+      // With 50 sessions busy the observed source takes no other: that prompt is heard by nobody, the next one is.
+      it('a prompt the full observed source drops marks nothing; its session\'s next one, once listed, does', async () => {
+        fileHolds(aged(1, { agentId: ID, at: T - 60_000, keys: ['claude:sess-1'] }),
+          aged(2, { agentId: ID, at: T - 60_000, keys: ['claude:sess-1'], line: LATER }))
+        const { port, listener } = withNotices()
+        await attach(port)
+        const other = (n: number) => ({ sessionId: `other-${n}`, transcriptPath: `/t/other-${n}.jsonl`, hostHints: {} })
+        for (let n = 0; n < 50; n++) port.observed(hook('turn-start', other(n)))
+        port.observed(hook('turn-start'))
+        closes(listener)
+        port.observed(hook('session-end', other(0)))
+        port.observed(hook('turn-start'))
+        closes(listener)
+        expect(await waiting(port)).toEqual({ claude_unprompted: 1, claude_answered_30s_to_2m: 1, claude_installation_days: 1 })
+      })
+
       // Inside the core's process (Windows) the sign-in is known at once.
       it('cards aged out while the devices were down, inside the core\'s process: counted at the start, once, by what each kept', async () => {
         fileHolds(aged(1), aged(2, { prompted: true }), aged(3, { prompted: undefined }), aged(4, { line: 'Connect the VPN', prompted: undefined }))
