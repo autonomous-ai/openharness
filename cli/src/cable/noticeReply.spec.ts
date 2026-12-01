@@ -6,10 +6,10 @@ const card = (over: Partial<ReplyCard> = {}): ReplyCard => ({
   id: '0a1b2c3d', line: 'Waiting · Merge it? · Suggest: merge', at: NOW - 5 * 60_000, ...over,
 })
 
-const CLARIFY = 'Clarify your dial notice before I answer. This is not an answer: for this ask, do not choose, start, '
-  + 'continue or change anything. In 3 short lines, tell me what you need from me, my options, and what you suggest. '
-  + 'Then ring my dial again with one clearer line and your suggestion, --waiting, even though you rang for this before, '
-  + 'and end your turn. The card below is closed; leave your other cards open.'
+const CLARIFY = 'Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is '
+  + 'going on, why you need me, each option and what it leads to, and what you suggest and why. You may read to get this '
+  + 'right. This is not an answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial '
+  + 'this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.'
 
 describe('the text of a reply', () => {
   it("is the person's words, then the notice quoted", () => {
@@ -30,6 +30,13 @@ describe('the text of a reply', () => {
     expect(clarifyText(card(), NOW)).toBe(
       `${CLARIFY}\n\nYour dial notice 0a1b2c3d, asked 5 min ago:\n> "Waiting · Merge it? · Suggest: merge"`,
     )
+  })
+
+  // Diego, 2026-12-01: the question is asked again in the agent's own app, and nothing rings.
+  it('says to ring nobody', () => {
+    const text = clarifyText(card(), NOW)
+    expect(text).not.toContain('ring my dial again')
+    expect(text).not.toContain('--waiting')
   })
 })
 

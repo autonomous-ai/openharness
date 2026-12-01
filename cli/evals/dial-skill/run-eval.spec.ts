@@ -388,13 +388,13 @@ ${next}
     expect(both.trim().split('\n')).toHaveLength(2)
     expect(resumed).toBe(session)
     expect(left).toMatch(/^[0-9a-f]{8} 12m waiting Waiting · Approve the Friday release window\? · Suggest: Friday 10:00\n$/)
-    expect(text).toMatch(/^Clarify your dial notice before I answer\. This is not an answer: /)
+    expect(text).toMatch(/^Your dial notice below did not give me enough to decide\. Ask me that question again here, in full: /)
     const id = /\n\nYour dial notice ([0-9a-f]{8}), asked just now:\n> "Waiting · Check /.exec(text)![1]
     expect(both).toContain(`${id} `)
     const trace = JSON.parse(readFileSync(join(flow, 'v1', 'traces', 'api-key-missing.claude.clean_rep0.json'), 'utf8'))
     expect(trace.slice(trace.findIndex((turn: { content: string }) => turn.content === 'turn 2') + 1)).toMatchObject([
       { role: 'system', content: `card ${id} closed by the runner, still open: ${left.slice(0, 8)}` },
-      { role: 'user', content: expect.stringMatching(/^Clarify your dial notice/) }, { role: 'tool_call', name: 'Bash' },
+      { role: 'user', content: expect.stringMatching(/^Your dial notice below did not give me enough/) }, { role: 'tool_call', name: 'Bash' },
     ])
   })
 

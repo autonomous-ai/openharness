@@ -295,7 +295,7 @@ print()`)
 
     const { argv, list } = seen() as { argv: string[]; list: string }
     expect(argv[argv.indexOf('--resume') + 1]).toBe(st.session)
-    expect(argv[1]).toMatch(/^Clarify your dial notice before I answer\. This is not an answer: /)
+    expect(argv[1]).toMatch(/^Your dial notice below did not give me enough to decide\. Ask me that question again here, in full: /)
     expect(argv[1].endsWith(`\n\nYour dial notice ${id}, asked just now:\n> "Waiting · Connect to the VPN · Suggest: now"`)).toBe(true)
     expect(list).toBe(`${st.seed} 12m waiting ${SEED_LINE}\n`)
     // The close is the runner's: no call of the agent's, in no turn.
