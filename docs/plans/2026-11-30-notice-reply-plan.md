@@ -1460,6 +1460,9 @@ cableHost.takesClarify(rowEntries.get(agentId))`.
 
 ### Task R.9: Clarify's turn rings nothing, and what comes after it rings
 
+**As built, where it rings and this text would not:** a notice from Clarify's Stop on (before its end is told); the second
+look of a stop that still reads as waiting; the second look of a session a Harness pane holds. `observed.ts` changed too.
+
 **Effort:** xhigh. **Depends on:** R.4, R.8. **Rests on:** C4, C5, P14.
 
 **Files:** Modify `cli/src/cable/notices.ts`, `cli/src/services/devices.ts`, calls only. Test both specs, and
@@ -1840,6 +1843,6 @@ Of group R (2026-12-01). Each pick below errs to ring, so the tasks are written 
 - **O27** What is left to swallow, and is not closed: a prompt someone sends in that very session in the moment between
   Clarify's send and its start (the spec's own "Left"), and, where that start's hook never comes, for 15 s after the
   answer. Nothing a hook says tells them apart without its prompt's words, which is a core file. Pick: said in the
-  release note of 4.6, not built.
+  release note of 4.6, not built. The smaller ones that stay are in the spec under "When it begins".
 
 **Proposals, not built here:** a round firmware build in CI; `firmware/RELEASE.md` rewritten to what happens.

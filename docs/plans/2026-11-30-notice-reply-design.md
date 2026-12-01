@@ -362,7 +362,13 @@ comes later, when `/compact` or a long Stop hook stood between, is not held quie
 
 Left, and said plainly: someone who presses Enter in that very session between the send and its start (a moment for a typed
 route, up to 5 s for the mod's poll) has their prompt taken for Clarify's. They are at that session. Clarify's own start
-then follows and ends it.
+then follows and ends it. Also left: a question of an MCP server answered within 6 s, whose prompt is not seen; on Windows
+under load, a prompt seen after its answer; a start whose hook is lost while a subagent runs and the record cannot be read;
+and, after Clarify's end, a turn with no start heard (a background task wakes the agent) whose report beats its stop: its
+second look can be withheld for up to 10 minutes, while its notice rings. All of it is in the release note.
+
+The other way, never a swallow: a Claude Code found open whose own record says no state counts as busy
+(`OpenSessions.busy`), whatever its hooks say, so Clarify is refused there after 20 s.
 
 ### When it ends
 
@@ -371,6 +377,10 @@ At the first of: its turn's end as told (done, error, aborted, idle by the trans
 question, a plan or a permission: what comes after is work, in the same turn, and its ring is real); `session-end`, the
 agent leaving the list; 10 minutes from its start (`CLARIFY_TURN_MS`); a restart of the devices. It is kept in memory, one
 an agent, 20 agents, the oldest out. After it, everything is as usual at once.
+
+**A notice rings from its Stop on,** before its end is told (the grace's 1.5 s, up to 6 s while the report is awaited): a
+turn another plugin's Stop hook goes on with is work. Its end is still silent and its second look still withheld. A notice
+also rings while the agent waits on a prompt of that turn: it may be the answered agent's.
 
 | Where the agent is | Begins by | Ends by | Not certain |
 |---|---|---|---|
@@ -392,6 +402,8 @@ the session.
    for a word it does not know, and exits 0. `--done` and `--list` work as ever.
 2. **The second look:** a stop of that turn that asks is answered `nudged` (no block, no `dial_nudge_*`), also when its
    report comes after the turn's end. It is over at the next start of the session, whoever wrote it, and 10 minutes at most.
+   Not while a prompt of the turn still reads as waiting: an agent that stops was answered, and what it did since is work.
+   By the stop's caller, as the notice is: a session a Harness pane holds is nudged.
 3. **The turn's own end.** The card is gone, so the rule that kept its agent's ends silent (`rule:notice`) no longer
    holds: without this the end would ring as any turn's. It is `silent`, its tile and answer drawn, in All and in Needs
    you. A turn that **failed** is put in the drawer without a ring (`list`): nothing was asked again, and the card is gone.
