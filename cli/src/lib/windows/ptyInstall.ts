@@ -4,7 +4,7 @@
  *
  *   <root>\bin\harness.exe, harness-launch.exe     copies out of the version folder in use
  *   <root>\bin\hn.exe                              a second copy of its harness.exe, which by this name is `harness tui`
- *   <root>\runtime\pty\<version>\                  the six payload files, never replaced once complete
+ *   <root>\runtime\pty\<version>\                  the payload files, never replaced once complete
  *   <root>\runtime\pty\current-pty                 the version in use (ptyHost/launch.ts currentPtyVersion)
  *   <root>\runtime\pty\pty-pending.json            { version, previous } while the new version is on probation
  *   <root>\runtime\pty\pty-rejected.json           versions rolled back on this machine, never tried again
@@ -222,9 +222,9 @@ function undoAll(steps: Array<() => void>): void {
 
 /**
  * Put [prepared] in use. The caller holds the daemon spawn lock. In order: the staging folder becomes
- * `<runtime>\pty\<version>\`; the [BIN_FILES] are replaced in order; `pty-pending.json`
- * records `{ version, previous }`; `current-pty` names the new version. A failure at any step undoes the steps
- * before it (the old bin files go back, the marker goes, the pointer is never moved) and is rethrown as it was.
+ * `<runtime>\pty\<version>\`; the [BIN_FILES] are replaced in order; `pty-pending.json` records
+ * `{ version, previous }`; `current-pty` names the new version. A failure at any step undoes the steps before it (the
+ * old bin files go back, the marker goes, the pointer is never moved) and is rethrown as it was.
  * Only content is refused ([PtyPayloadRefused]): a version launch.ts cannot read, or an existing version folder
  * with other files. Returns false, having done nothing, when `current-pty` already names the version (another
  * installer got there first). The staging folder is gone afterwards, whatever happened.
