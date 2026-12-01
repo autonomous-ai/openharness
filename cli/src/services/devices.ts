@@ -2264,8 +2264,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // card. A card replaced leaves its wait to the card that took its key (noticeShown).
     closed: (agentId, card, end) => {
       // A waiting card's outcome, worked out as it goes: one held for the first view is counted later. A card an older CLI
-      // showed kept no `prompted`, and its showing was never counted.
-      if (card.prompted !== undefined) {
+      // showed kept no `prompted`, and its showing was never counted. Clarify's end has none (Diego, 2026-12-01).
+      if (card.prompted !== undefined && end !== 'clarified') {
         const agent = waitingAgent(card)
         const outcome = waitingOutcome(agent, end, card.prompted, wallClock() - card.at)
         countWaiting((usage) => usage.waitingEnded(agent, outcome))
@@ -4004,14 +4004,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
         // card goes, as before; its waiting cards stay until it closes them (rule 5), or go too where it is told that the
-        // person typed it (Diego, 2026-11-30). Not while a card's words are on their way to it: those close that card alone,
-        // and this start may be theirs. Found as its notice found it, and for that prompt by the session the hook names
-        // though no list holds it now; only Claude Code and Codex ring.
-        if (!cardOut && (source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
+        // person typed it (Diego, 2026-11-30). None goes while a card's words are on their way to it: those close that card
+        // alone, and this start may be theirs. Its waiting cards keep that the person prompted either way. Found as its
+        // notice found it, and for `prompted` by the session the hook names though no list holds it now; only Claude Code
+        // and Codex ring.
+        if ((source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
           part.call('notices', () => {
-            if (typed && source === 'person') notices.typed(found)
-            notices.prompted(found.keys.length > 0 ? found : { ...found, keys: noticeKeys(event) }, source)
+            if (typed && !cardOut && source === 'person') notices.typed(found)
+            notices.prompted(found.keys.length > 0 ? found : { ...found, keys: noticeKeys(event) }, source, cardOut)
           })
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.

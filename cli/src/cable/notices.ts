@@ -321,20 +321,24 @@ export class Notices {
    *  its start cannot tell the two apart. Its waiting cards stay until it closes them
    *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5), and keep that the person prompted: only those
    *  of the session prompted, as a card back from a restart can be taken over by a Harness agent, whose turn names none, or
-   *  found by its pane, where another session runs now. A card with no key is its session's by its agent's id. */
-  prompted(caller: Mine, by: keyof typeof PROMPT_END): void {
+   *  found by its pane, where another session runs now. A card with no key is its session's by its agent's id. [cardOut]:
+   *  a card's words are on their way to that agent, and the start may be theirs: they close that card alone, so it closes
+   *  none, and the person prompted all the same. */
+  prompted(caller: Mine, by: keyof typeof PROMPT_END, cardOut = false): void {
     const mine = this.mine(caller)
     const heard = mine.filter(({ prompted, keys }) => prompted === false && (keys.length === 0 || keys[0] === caller.keys[0]))
     for (const card of heard) card.prompted = true
     if (heard.length > 0) this.deps.changed()
-    this.drop(mine.filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
+    if (!cardOut) this.drop(mine.filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
   }
 
   /** The person's own prompt to that agent, typed, as far as that can be told (hosts/observed.ts typedByPerson): its cards
    *  of every kind go, its waiting ones too, as at words from the dial that reached it (spoken; Diego, 2026-11-30). Never a
-   *  pane's, whose turn's start says nothing of who wrote it (P4). */
+   *  pane's, whose turn's start says nothing of who wrote it (P4), nor a card back from a restart while no list holds its
+   *  session, so that nothing but its agent's id ties it to the prompt. */
   typed(caller: Mine): void {
-    this.drop(this.mine(caller).filter((card) => this.heardHere(card)), 'typed')
+    const listed = caller.keys.length > 0
+    this.drop(this.mine(caller).filter((card) => this.heardHere(card) && (listed || !card.restored)), 'typed')
   }
 
   /** The person's words from the dial reached that agent: its cards of every kind go, its waiting ones too. It turns rule
