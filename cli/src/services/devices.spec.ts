@@ -11151,7 +11151,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     ;(seen.cable as unknown as { connected: boolean }).connected = false
     expect(listener.notice({ text: LINE })).toEqual({ result: 'no dial' })
     expect(logs).toContain('[device] notify · agent · no dial · plain')
-    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] notify · day \d{4}-\d\d-\d\d · claude shown 0 no dial 0 limited 0 · codex shown 0 no dial 0 limited 0 · agent shown 0 no dial 1 limited 0$/))
+    expect(logs).toContainEqual(expect.stringMatching(/^\[device\] notify · day \d{4}-\d\d-\d\d · claude shown 0 no dial 0 limited 0 not needed 0 · codex shown 0 no dial 0 limited 0 not needed 0 · agent shown 0 no dial 1 limited 0 not needed 0$/))
   })
 
   // On a dial that says `needs`, each card, wait and pane question is a row of its own, with a ring and a screen of its own

@@ -36,6 +36,14 @@ describe('harness device notify', () => {
     expect(await notify(['Connect the VPN', '--json'], { result: 'limited' })).toMatchObject({ code: 0, out: ['{"result":"limited"}'] })
   })
 
+  it('not needed is printed as the others, with nothing on stderr and no id', async () => {
+    for (const answer of [{ result: 'not needed' }, { result: 'not needed', id: '3f9a1c2e' }]) {
+      expect(await notify(['Q', '--waiting'], answer, { env: CLAUDE })).toMatchObject({ code: 0, out: ['not needed'], err: [] })
+      expect(await notify(['Q', '--waiting', '--json'], answer, { env: CLAUDE }))
+        .toMatchObject({ code: 0, out: ['{"result":"not needed"}'], err: [] })
+    }
+  })
+
   it("the listener's own rate refusing the notice is limited, any other status no dial", async () => {
     expect(await notify(['Connect the VPN'], 429)).toMatchObject({ code: 0, out: ['limited'], err: [] })
     expect(await notify(['Connect the VPN', '--json'], 429)).toMatchObject({ code: 0, out: ['{"result":"limited"}'] })
