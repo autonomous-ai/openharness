@@ -3422,9 +3422,9 @@ static void needs_clarify_checks(const char *dir) {
         if(end==REACHED) needs_rows("cb",13000);
         if(end==TIMED_OUT) needs_tick(11075+HT_NEEDS_CLARIFY_MS);
         else clarify_said("a",end!=REFUSED,"Still sending.",13000);
-        if(end<=REACHED_LOST) { assert(continues("Ghostty")); continued(13000); }
+        // The page the person turned to is not Clarify's, so nothing is drawn over it, nor does it come by itself.
         scene_take(); assert(needs_page_is(page) && !needs.sending[0] && clarify_pill("Clarify",true));
-        assert(needs.by_itself==(end<=REACHED_LOST));
+        assert(!needs.by_itself && !s.error_until);
         assert(end==REACHED ? ht_tab_carousel_index(&needs_carousel)==needs.index : needs_carousel.position==at);
         assert(!drawn_anywhere("Still sending") && !drawn_anywhere("No answer"));
         if(end==REACHED) { assert(needs_state("a")<0); continue; }
@@ -3509,10 +3509,11 @@ static void needs_clarify_checks(const char *dir) {
     clarify_up("ab","a"); needs_rows("b",12000); clarify_said("a",true,NULL,12000); needs_rows("bC",12500); continued(12000);
     assert(clarify_over("b",NULL) && drawn("1/2") && needs_state("c")==HT_NEED_AHEAD);
     needs_put_aside(BY_CROSS,16000); needs_tick(19000); assert(needs_page_is("c"));
-    // It came between the list and the answer: as it waits, and as it had taken the screen by then. Its page is there after.
+    // It came between the list and the answer: while it waits, its page is there after. Once it had taken the screen nothing
+    // is drawn over it.
     for(int up=0;up<2;up++) {
         clarify_up("a","a"); needs_rows("",14000); needs_rows("C",14001); if(up) { needs_tick(14002); assert(needs_page_is("c")); }
-        clarify_said("a",true,NULL,14003); continued(14003);
+        clarify_said("a",true,NULL,14003); if(up) assert(needs_page_is("c") && !s.error_until); else continued(14003);
         assert(needs_page_is("c") && needs_state("c")==HT_NEED_OPENED && needs.by_itself && wakes==1);
         needs_put_aside(BY_CROSS,20000); assert(s.view==SETTINGS && s.offset==2);
     }
@@ -3546,9 +3547,9 @@ static void needs_clarify_checks(const char *dir) {
         ui_set_connected(true); needs_rows("ab",20000); needs_tick(30000); assert(clarify_back() && needs_state("b")==HT_NEED_BEHIND);
     }
 
-    // It is drawn on the needs screen, or where that closed by this row's going and nothing moved since. Anywhere else (set
-    // aside, under a voice, a question or another message, home) nothing is drawn and what is there stays. The answer comes
-    // after the list, with the person there before the list or after it, and with the list lost.
+    // It is drawn on the card's own page, or on what stands there since the list took that page, if nothing moved since.
+    // Anywhere else (set aside, under a voice, a question or another message, home) nothing is drawn and what is there stays.
+    // The answer comes after the list, with the person there before the list or after it, and with the list lost.
     enum { SPEAKS, IS_ASKED, IS_TOLD, WENT_HOME, PUT_ASIDE, ELSEWHERES };
     enum { BEFORE_LIST, AFTER_LIST, LIST_LOST, WHENS };
     for(int where=0;where<ELSEWHERES;where++) for(int when=0;when<WHENS;when++) for(int more=0;more<2;more++) {
@@ -3573,9 +3574,108 @@ static void needs_clarify_checks(const char *dir) {
     // Nor where the screen closed with another row's page, the one the person had turned to.
     clarify_up("ab","a"); needs_turn_to("b"); needs_rows("",12000); assert(clarify_back());
     clarify_said("a",true,NULL,12000); assert(clarify_back() && !s.error_until);
-    // Set aside and come back to by the bell, the screen is up.
+    // Set aside and come back to by the bell, its own page is up again: drawn, whether the list takes that page or is lost.
+    // Had the list come while it was aside, the page the bell opens is another card's: not.
+    for(int none=0;none<2;none++) {
+        clarify_up("ab","a"); needs_put_aside(BY_CROSS,12000); ui_notif_open(); assert(needs_page_is("a"));
+        if(!none) needs_rows("b",13000);
+        clarify_said("a",true,NULL,14000); continued(14000); assert(needs_page_is("b"));
+    }
     clarify_up("ab","a"); needs_put_aside(BY_CROSS,12000); needs_rows("b",13000); ui_notif_open(); assert(needs_page_is("b"));
-    clarify_said("a",true,NULL,14000); continued(14000); assert(needs_page_is("b"));
+    clarify_said("a",true,NULL,14000); assert(needs_page_is("b") && !s.error_until && !s.needs_under);
+    // Set aside, and a card took the screen by itself, with the list and with it lost: nothing is drawn over that card, and
+    // the finger on it counts, on its pill too where that is on (none is while Clarify is on its way).
+    for(int none=0;none<2;none++) {
+        clarify_up("a","a"); needs_put_aside(BY_CROSS,12000); needs_rows(none ? "aC" : "C",13000); needs_tick(20000); scene_take();
+        int x=none ? 233 : 160, y=none ? 230 : 386;
+        assert(needs_page_is("c")); needs_finger(true,x,y,21000); assert(s.pressed>=0);
+        clarify_said("a",true,NULL,21030); assert(needs_page_is("c") && !s.error_until && !s.needs_under && !s.touch_cancelled);
+        needs_finger(false,x,y,21075);
+        assert(none ? desktop_opens==1 && !strcmp(last_queued.text,"c") : presses==2 && press.value==HT_NEED_VOICE && !strcmp(press.text,"c"));
+    }
+    // A message over its page that gives way to another card between the list and the answer: not. To its own page: drawn.
+    for(int how=0;how<OVER_ENDS;how++) {
+        if(how==BY_TIME) continue;   // a toast has no time of its own
+        clarify_up("a","a"); needs_over(TOAST); needs_rows("C",12000); needs_over_ends(how,13000); needs_tick(20000); scene_take();
+        assert(needs_page_is("c")); clarify_said("a",true,NULL,21000); assert(needs_page_is("c") && !s.error_until && !s.needs_under);
+        for(int none=0;none<2;none++) {
+            clarify_up("a","a"); needs_over(TOAST); needs_over_ends(how,13000); assert(needs_page_is("a"));
+            if(!none) needs_rows("",14000);
+            clarify_said("a",true,NULL,15000); continued(15000); assert(clarify_back());
+        }
+    }
+    // The next page's own row went too before the answer: the page after that is not the one that came in Clarify's place.
+    clarify_up("aBC","a"); needs_rows("BC",12000); assert(needs_page_is("b")); needs_rows("C",12500); assert(needs_page_is("c"));
+    clarify_said("a",true,NULL,13000); assert(needs_page_is("c") && !s.error_until && !s.needs_under);
+
+    // A finger down since the list took the row, whatever it does on the view that stands there: nothing is drawn, the view is
+    // as the person left it, and the contact goes on to its own end.
+    enum { PRESSED, HALFWAY, LET_GO, FINGERS };
+    static const int slides[][4]={{300,233,180,233},{180,233,290,233},{233,300,233,180},{233,180,233,290}};
+    for(int k=0;k<NEEDS_VIEWS;k++) for(int f=0;f<FINGERS;f++) for(unsigned d=0;d<sizeof slides/sizeof slides[0];d++) {
+        int v=needs_views[k]; const int *at=slides[d];
+        needs_at(v); s.active=1; if(v==READER) s.offset=5;
+        needs_rows("A",10000); needs_tick(10000); scene_take(); needs_speaks=true;
+        needs_touch(11000,300,386); needs_work(last_queued); needs_rows("",12000); scene_take(); assert(clarifies==1 && s.view==v);
+        COPY(s.title,"Harness"); int from=s.offset;
+        if(f==LET_GO) needs_drag(13000,at[0],at[1],at[2],at[3]);
+        else needs_finger(true,at[0],at[1],13000);
+        if(f==HALFWAY) needs_finger(true,(at[0]+at[2])/2,(at[1]+at[3])/2,13060);
+        scene_take(); int there=s.view, offset=s.offset, panes=pane_carousel.position, news=inbox_carousel.position;
+        // These do move it: the news, the panes between two of their pages, the text.
+        if(d<2 && v==INBOX && f==LET_GO) assert(offset!=from);
+        if(d<2 && v==AGENTS && f==HALFWAY) assert(pane_carousel.touching && panes%HT_TAB_PITCH);
+        if(d==2 && v==READER && f==LET_GO) assert(offset==from+5);
+        clarify_said("a",true,NULL,13500);
+        assert(s.view==there && s.offset==offset && pane_carousel.position==panes && inbox_carousel.position==news);
+        assert(!s.error_until && !s.needs_under && (f==LET_GO || !s.touch_cancelled) && !strcmp(s.title,"Harness"));
+        if(f==LET_GO) continue;
+        needs_finger(false,at[2],at[3],13600);
+        for(uint32_t t=13630;t<=14000;t+=30) { needs_tick(t); scene_take(); }
+        assert(!pane_carousel.touching && !(pane_carousel.position%HT_TAB_PITCH) && !s.needs_under);
+    }
+    // Nor over the next page: its pill, down as the answer comes, is pressed.
+    clarify_up("ab","a"); needs_rows("b",12000); scene_take(); needs_finger(true,160,386,13000); assert(s.pressed>=0);
+    clarify_said("a",true,NULL,13030); assert(needs_page_is("b") && !s.error_until && !s.touch_cancelled);
+    needs_finger(false,160,386,13075); assert(presses==2 && press.value==HT_NEED_VOICE && !strcmp(press.text,"b"));
+    // The button down since: nothing is drawn, and let go it does what it was pressed for. But the press that woke the glass
+    // was for that alone, on a page.
+    for(int woke=0;woke<2;woke++) {
+        clarify_up("ab","a"); needs_rows("b",12000); fake_ms=13000; ui_boot_pressed(woke); clarify_said("a",true,NULL,13030);
+        assert(woke ? continues("Ghostty") : needs_page_is("b") && !s.error_until && !s.needs_under);
+        fake_ms=13075; ui_boot_released();
+        if(woke) { continued(13030); assert(needs_page_is("b")); } else assert(clarify_back() && needs_state("b")==HT_NEED_ASIDE);
+        clarify_up("a","a"); needs_rows("",12000); fake_ms=13000; ui_boot_pressed(woke); assert(s.view==HOME);
+        clarify_said("a",true,NULL,13030); ui_boot_released(); assert(s.view==HOME && !s.error_until && !s.needs_under);
+    }
+    // The face moved since: the computer's focus, the ring of an app picked before, its agent gone from the roster. The focus
+    // it had already moves nothing, and none of them moves the next page.
+    enum { FOCUSED, LANDED, LEFT, SAME, MOVES };
+    for(int how=0;how<MOVES;how++) for(int over=0;over<3;over++) {
+        int v=over==2 ? NEEDS : over ? READER : AGENT;
+        needs_at(v==NEEDS ? AGENT : v); s.active=1; needs_rows(v==NEEDS ? "Ab" : "A",10000); needs_tick(10000); scene_take();
+        needs_speaks=true; needs_touch(11000,300,386); needs_work(last_queued); needs_rows(v==NEEDS ? "b" : "",12000);
+        assert(s.view==v && clarifies==1);
+        switch(how) {
+        case FOCUSED: ui_focus_project("a"); break;
+        case LANDED: COPY(s.app_landing,"orca"); COPY(s.app_shown,"orca"); ui_land_after_reload(); break;
+        case LEFT: ui_project_remove("b"); break;
+        case SAME: ui_focus_project("b"); break;
+        }
+        assert(s.active==(how==SAME) && s.view==v);
+        clarify_said("a",true,NULL,13000);
+        assert(how==SAME || v==NEEDS ? continues("Ghostty") : s.view==v && !s.error_until && !s.needs_under);
+    }
+    // What the list itself did to the news under the page is no move: a pane question that went with the card has its page
+    // there again.
+    needs_at(INBOX); s.notice[0].question=true; s.offset=1;
+    ht_need_t went[2]={needs_card(),needs_card()};
+    COPY(went[0].id,"a"); COPY(went[0].agent,"a"); went[0].take=true;
+    COPY(went[1].id,"q"); COPY(went[1].agent,"b"); went[1].kind=HT_NEED_PANE; went[1].act=0;
+    ui_needs_replace(went,2,2); needs_tick(10000); scene_take(); needs_speaks=true; assert(needs_page_is("a"));
+    int pages=notice_pages(); needs_touch(11000,300,386); needs_work(last_queued);
+    needs_rows("",12000); assert(s.view==INBOX && s.offset==1 && notice_pages()==pages+1);
+    clarify_said("a",true,NULL,12100); continued(12100); assert(s.view==INBOX && s.offset==1);
 
     // It is drawn once, by the first answer to the press that is on its way, less than 80 s after that.
     for(int more=0;more<2;more++) {
