@@ -3,8 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computerSleeps } from '../testing/computerSleep.js'
 import { claudeSignInPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, trustHarnessFolder, type EngineLogin, type SignInEngine } from './engineSignIn.js'
+
+// A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
 
 /** What a finished sign-in recorded of the engine's first-run screens: never the person's own `.claude.json`. */
 const firstRuns: SignInEngine[] = []
@@ -259,6 +263,412 @@ describe('Claude Code signed in from Chat UI', () => {
     f.child.emit('error', new Error('ENOENT'))
     expect(await signIns.read({ operationId: 'op1', engine: 'codex' }))
       .toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Codex is not installed on this computer.' })
+  })
+})
+
+// engineSignIn.real.spec.ts has what becomes of the processes.
+describe('a sign-in replaced by another', () => {
+  const SECOND = 1_000, MINUTE = 60 * SECOND
+
+  /** A fake login with a page and a port of its own. Its page returns to [redirect]. */
+  interface Login extends ReturnType<typeof fakeLogin> { id: string; engine: SignInEngine; redirect: string; page: Record<string, unknown> }
+  let logins: Login[]
+  /** The id the next login is begun under. */
+  let begun: string
+  let start: ReturnType<typeof vi.fn<(engine: SignInEngine) => EngineLogin>>
+  let replay: ReturnType<typeof vi.fn<(url: string) => Promise<number>>>
+  let signIns: EngineSignIns
+
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const ask = (operationId: string, sent: Record<string, unknown> = {}) => signIns.read({ operationId, engine: 'claude', ...sent })
+  const read = ({ id, engine }: Login, sent: Record<string, unknown> = {}) => ask(id, { engine, ...sent })
+  const callbackOf = ({ redirect }: Login): string => `${redirect}?code=c&state=s`
+  /** A sign-in begun under [id], its page shown. */
+  const begins = async (id: string, engine: SignInEngine = 'claude'): Promise<Login> => {
+    begun = id
+    await ask(id, { engine })
+    const login = logins.at(-1)!
+    if (login.page.codeUrl) login.child.stdout.write(OUTPUT.replace(CODE_PAGE, String(login.page.codeUrl)))
+    await tick()
+    expect(await read(login)).toEqual(login.page)
+    return login
+  }
+  const takenBy = async (login: Login, sent: Record<string, unknown>): Promise<void> =>
+    expect(await read(login, sent)).toEqual({ ok: true, state: 'checking' })
+  const taken = (login: Login): Promise<void> => takenBy(login, { callback: callbackOf(login) })
+  const notEnded = ({ child, done }: Login): void => {
+    expect(child.kill).not.toHaveBeenCalled()
+    expect(done).not.toHaveBeenCalled()
+  }
+  const ended = ({ child, done }: Login): void => {
+    expect(child.kill.mock.calls).toEqual([['SIGKILL']])
+    expect(done).toHaveBeenCalledTimes(1)
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    firstRuns.length = 0
+    trusted.length = 0
+    logins = []
+    start = vi.fn((engine: SignInEngine) => {
+      const port = 57_001 + logins.length, codex = engine === 'codex'
+      const redirect = codex ? `http://127.0.0.1:${port}/auth/callback` : `http://localhost:${port}/callback`
+      const url = `https://claude.com/cai/oauth/authorize?code=true&redirect_uri=${encodeURIComponent(redirect)}&state=s`
+      const page = { ok: true, state: 'page', url, codeUrl: codex ? null : CODE_PAGE.replace('state=s', `state=${port}`) }
+      const login = { ...fakeLogin(url), id: begun, engine, redirect, page }
+      logins.push(login)
+      return codex ? { ...login.login, codePages: false } : login.login
+    })
+    replay = vi.fn(async () => 200)
+    signIns = signInsOf(start, replay)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('at 10 s: not ended, and the new one starts beside it', async () => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    const second = await begins('op2')
+    expect(start).toHaveBeenCalledTimes(2)
+    notEnded(first)
+    await advance(49_999)
+    notEnded(first)
+    await advance(1)
+    ended(first)
+    await advance(10 * MINUTE)
+    ended(first)
+    notEnded(second)
+  })
+
+  it('at 2 minutes: ended as today, at once, before the new one starts', async () => {
+    const first = await begins('op1')
+    await advance(2 * MINUTE)
+    const second = await begins('op2')
+    ended(first)
+    const started = start.mock.invocationCallOrder[1]!
+    expect(first.child.kill.mock.invocationCallOrder[0]).toBeLessThan(started)
+    expect(first.done.mock.invocationCallOrder[0]).toBeLessThan(started)
+    notEnded(second)
+  })
+
+  it.each<[number, string, (login: Login) => void]>([
+    [59_999, 'beside', notEnded],
+    [60_000, 'ended', ended],
+  ])('at %i ms: %s', async (age, _, as) => {
+    const first = await begins('op1')
+    await advance(age)
+    await begins('op2')
+    as(first)
+  })
+
+  describe.each<[string, (login: Login) => Record<string, unknown>]>([
+    ['its redirect', (login) => ({ callback: callbackOf(login) })],
+    ['its code', () => ({ code: 'abc#def' })],
+  ])('while being taken by %s', (_, sent) => {
+    it.each([['2 minutes', 2 * MINUTE], ['10 s', 10 * SECOND]])('at %s: ended 5 minutes after it was replaced', async (_at, age) => {
+      const first = await begins('op1')
+      await advance(age)
+      await takenBy(first, sent(first))
+      const second = await begins('op2')
+      notEnded(first)
+      await advance(MINUTE)
+      notEnded(first)
+      await advance(4 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      notEnded(second)
+    })
+
+    it('once it is beside, before its 60 s: the same', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await advance(30 * SECOND)
+      await takenBy(first, sent(first))
+      await advance(4 * MINUTE + 29_999)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      notEnded(second)
+    })
+  })
+
+  describe('one beside that ends by itself', () => {
+    const STOPPED = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in stopped on this computer. Open Claude\'s page again.' }
+
+    it('with 0: is signed in, and answers so for 5 minutes', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await taken(first)
+      first.close(0)
+      expect(firstRuns).toEqual(['claude'])
+      await advance(5 * MINUTE - 1)
+      expect(await read(first, { folder: '/home/me/projects/a' })).toEqual({ ok: true, state: 'done' })
+      expect(trusted).toEqual(['claude /home/me/projects/a'])
+      await advance(1)
+      expect(await read(first, { callback: callbackOf(first) })).toEqual(STOPPED)
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.done).toHaveBeenCalledTimes(1)
+      notEnded(second)
+    })
+
+    it('with 1: says why in its own words for 5 minutes', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      first.child.stdout.write('\nInvalid code')
+      second.child.stdout.write('\nAnother line')
+      await tick()
+      first.close(1)
+      await advance(5 * MINUTE - 1)
+      expect(await read(first)).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Claude did not take it: Invalid code' })
+      await advance(1)
+      expect(await read(first, { callback: callbackOf(first) })).toEqual(STOPPED)
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(firstRuns).toEqual([])
+      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.done).toHaveBeenCalledTimes(1)
+      notEnded(second)
+    })
+  })
+
+  describe('each id reads its own, and a read of either starts nothing', () => {
+    let first: Login, second: Login
+    beforeEach(async () => {
+      first = await begins('op1')
+      await advance(10 * SECOND)
+      second = await begins('op2')
+    })
+    afterEach(() => {
+      expect(start).toHaveBeenCalledTimes(2)
+      notEnded(first)
+      notEnded(second)
+    })
+
+    it('its page', async () => {
+      for (const login of [first, second, first]) expect(await read(login)).toEqual(login.page)
+    })
+
+    it('its redirect, replayed to its own port; one on the other\'s is not', async () => {
+      for (const [login, other] of [[first, second], [second, first]] as const) {
+        expect(await read(login, { callback: callbackOf(other) })).toMatchObject({ error: 'NOT_EXPECTED' })
+      }
+      expect(replay).not.toHaveBeenCalled()
+      await taken(first)
+      expect(await read(second)).toEqual(second.page)
+      await taken(second)
+      expect(replay.mock.calls).toEqual([['http://127.0.0.1:57001/callback?code=c&state=s'], ['http://127.0.0.1:57002/callback?code=c&state=s']])
+    })
+
+    it('its code, into its own input', async () => {
+      await takenBy(first, { code: 'one' })
+      expect(await read(second)).toEqual(second.page)
+      await takenBy(second, { code: 'two' })
+      await tick()
+      expect([first, second].map(({ typed }) => typed.join(''))).toEqual(['one\n', 'two\n'])
+    })
+
+    it('a replay that fails leaves the other its page', async () => {
+      replay.mockRejectedValueOnce(new Error('timed out'))
+      await taken(first)
+      expect(await read(second)).toEqual(second.page)
+    })
+  })
+
+  // The other one's 15 minutes are over at the wake, as today.
+  describe('a computer asleep an hour, 5 s into one replaced at 4 s', () => {
+    it('is not ended at the wake, but once 60 s were awake', async () => {
+      const first = await begins('op1')
+      await advance(4 * SECOND)
+      await begins('op2')
+      await advance(SECOND)
+      computerSleeps(60 * MINUTE)
+      notEnded(first)
+      // The tick of the sleep counts 1 s: 6 of them are over.
+      await advance(54 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+    })
+
+    it('while being taken, is not ended at the wake, but once the 5 minutes were awake', async () => {
+      const first = await begins('op1')
+      await advance(4 * SECOND)
+      await taken(first)
+      await begins('op2')
+      await advance(SECOND)
+      computerSleeps(60 * MINUTE)
+      notEnded(first)
+      // 2 s of them are over.
+      await advance(5 * MINUTE - 2 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+    })
+  })
+
+  describe('1 beside', () => {
+    it('a third is refused: nothing starts and nothing ends', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await advance(10 * SECOND)
+      expect(await ask('op3')).toEqual({ error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' })
+      expect(start).toHaveBeenCalledTimes(2)
+      notEnded(first)
+      notEnded(second)
+      for (const login of [first, second]) expect(await read(login)).toEqual(login.page)
+      await taken(second)
+    })
+
+    it('one that ended by itself makes room, and its id is gone', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      first.close(0)
+      const third = await begins('op3')
+      expect(await read(first, { callback: callbackOf(first) })).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+      for (const login of [second, third]) {
+        notEnded(login)
+        expect(await read(login)).toEqual(login.page)
+      }
+      expect(start).toHaveBeenCalledTimes(3)
+    })
+
+    it('one past its 60 s makes room', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      await advance(50 * SECOND)
+      await begins('op3')
+      ended(first)
+      notEnded(second)
+    })
+
+    it('a current one that is ended as today needs no room', async () => {
+      const first = await begins('op1')
+      await taken(first)
+      const second = await begins('op2')
+      await advance(2 * MINUTE)
+      await begins('op3')
+      notEnded(first)
+      ended(second)
+    })
+  })
+
+  describe('the 15 minutes', () => {
+    const TOO_LONG = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in took too long. Try again.' }
+
+    it('not being taken: ended at them, as today', async () => {
+      const first = await begins('op1')
+      await advance(15 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      expect(first.child.kill.mock.calls).toEqual([['SIGKILL']])
+      expect(await read(first)).toEqual(TOO_LONG)
+    })
+
+    it('being taken: ended 5 minutes later', async () => {
+      const first = await begins('op1')
+      await advance(14 * MINUTE)
+      await taken(first)
+      await advance(MINUTE)
+      notEnded(first)
+      expect(await read(first)).toEqual({ ok: true, state: 'checking' })
+      await advance(5 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      expect(await read(first)).toEqual(TOO_LONG)
+    })
+
+    it('being taken, and ended by itself in those 5: is signed in', async () => {
+      const first = await begins('op1')
+      await advance(14 * MINUTE)
+      await taken(first)
+      await advance(2 * MINUTE)
+      first.close(0)
+      await advance(10 * MINUTE)
+      expect(await read(first)).toEqual({ ok: true, state: 'done' })
+      expect(first.child.kill).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['14:59', '19:59', 14 * MINUTE + 59 * SECOND],
+      ['16:00', '21:00', 16 * MINUTE],
+    ])('being taken, and replaced at %s: ended at %s alone', async (_at, _ended, age) => {
+      const first = await begins('op1')
+      await advance(14 * MINUTE)
+      await taken(first)
+      await advance(age - 14 * MINUTE)
+      const second = await begins('op2')
+      await advance(5 * MINUTE - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      await advance(9 * MINUTE)
+      ended(first)
+      notEnded(second)
+    })
+  })
+
+  it.each<[string, (first: Login) => Promise<unknown>]>([
+    ['at 10 s', async () => { await advance(10 * SECOND); await begins('op2') }],
+    ['while being taken', async (first) => { await taken(first); await begins('op2') }],
+    ['at its 15 minutes while being taken', async (first) => { await advance(14 * MINUTE); await taken(first); await advance(MINUTE) }],
+  ])('codex login is ended as today: %s', async (_, until) => {
+    const first = await begins('op1', 'codex')
+    await until(first)
+    expect(first.child.kill.mock.calls).toEqual([['SIGKILL']])
+    first.child.emit('close', null, 'SIGKILL')
+    expect(first.done).toHaveBeenCalled()
+  })
+
+  it('a young Claude Code replaced by Codex goes beside', async () => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    const second = await begins('op2', 'codex')
+    notEnded(first)
+    await advance(50 * SECOND)
+    ended(first)
+    notEnded(second)
+  })
+
+  it.each<[string, (first: Login) => void]>([
+    ['ended', (first) => first.close(1)],
+    ['was ended by a signal', (first) => { first.child.emit('close', null, 'SIGTERM') }],
+    ['could not start', (first) => { first.child.emit('error', new Error('ENOENT')) }],
+  ])('one that %s is not kept', async (_, over) => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    over(first)
+    expect(vi.getTimerCount()).toBe(0)
+    const second = await begins('op2')
+    await begins('op1')
+    expect(start).toHaveBeenCalledTimes(3)
+    expect(first.child.kill).not.toHaveBeenCalled()
+    expect(first.done).toHaveBeenCalledTimes(1)
+    notEnded(second)
+  })
+
+  it('its timers: only the 15 minutes keep a process, and none is left once all has ended', async () => {
+    const timeouts = vi.spyOn(globalThis, 'setTimeout'), intervals = vi.spyOn(globalThis, 'setInterval')
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    const second = await begins('op2')
+    expect(timeouts.mock.calls.map(([, ms]) => ms)).toEqual([15 * MINUTE, 15 * MINUTE])
+    const counting = intervals.mock.results.map(({ value }) => (value as NodeJS.Timeout).hasRef())
+    expect(counting.length).toBeGreaterThan(0)
+    expect(counting).not.toContain(true)
+    first.close(0)
+    second.close(0)
+    await advance(5 * MINUTE)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 
