@@ -5,3 +5,8 @@ flow/trajectory/
 flow/**/progress.txt
 .pilot/
 flow/*/private.jsonl
+flow-codex/report.html
+flow-codex/state.json
+flow-codex/trajectory/
+flow-codex/**/progress.txt
+flow-codex/*/private.jsonl
