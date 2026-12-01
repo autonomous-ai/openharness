@@ -31,6 +31,8 @@ export interface NeedsDeps {
   present(agentId: string): boolean
   /** Whether a card's words reach that agent: asked at most once a second an agent. */
   voice(agentId: string): boolean
+  /** Whether Clarify's turn could be told for that agent, asked as its voice is. */
+  clarify(agentId: string): boolean
   /** The name of where that agent is: [host]'s when no list says ('' for a wait's). */
   place(agentId: string, host: string): string
   engineOf(agentId: string): string
@@ -40,16 +42,20 @@ export interface NeedsDeps {
   rules: NoticeRules
 }
 
-const VOICE_KEEP_MS = 1_000
+const ROUTE_KEEP_MS = 1_000
 /** Past the core's poll of the panes (1.5 s) and a start of both: what a dial's plug has told again is heard by then. */
 const PANE_SETTLE_MS = 5_000
 
 /** A card's buttons: none for one that proceeds (P3), for a caller with no session (P5), in a Harness pane (P6), and where
- *  no route takes words (P20). Clarify is Claude Code's alone: Diego said yes to no other (2026-11-30). */
-export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'rules'>): NeedRow['act'] {
+ *  no route takes words (P20). Clarify is Claude Code's alone: Diego said yes to no other (2026-11-30). And only where its
+ *  turn could be told: elsewhere nothing of it could be held back, and it might ring (C6). */
+export function cardAct(card: NeedCard, deps: Pick<NeedsDeps, 'voice' | 'clarify' | 'rules'>): NeedRow['act'] {
   if (card.kind === 'proceeding' || card.session === undefined || card.host === 'harness' || !deps.voice(card.agentId)) return ''
-  return deps.rules.clarify && card.engine === 'claude' ? 'vc' : 'v'
+  return deps.rules.clarify && card.engine === 'claude' && deps.clarify(card.agentId) ? 'vc' : 'v'
 }
+
+/** What each agent's source said of its route, kept ROUTE_KEEP_MS. */
+type Routes = Map<string, { at: number; takes: boolean }>
 
 interface Wait { id: string; text: string; at: number; newAt?: number }
 interface Pane extends Wait { request: string }
@@ -60,7 +66,8 @@ export class Needs {
   private shown = false
   /** Each agent's newest pane question: this computer's alone, as another's takes no row (P22). */
   private readonly panes = new Map<string, Pane>()
-  private readonly voices = new Map<string, { at: number; reaches: boolean }>()
+  private readonly voices: Routes = new Map()
+  private readonly clarifies: Routes = new Map()
   /** When the first dial came, of any kind. None: no dial is there. */
   private attachedAt?: number
 
@@ -68,13 +75,14 @@ export class Needs {
 
   /** Every agent whose hook says it waits, with what its prompt asks, and whether they have a row now: one keeps its id
    *  until it is over, and is new when it is first shown, or was with no dial to show it to ([unheard]): the one that is
-   *  plugged in later uncovers it, and it neither rings nor opens there (P8). */
-  waits(open: ReadonlyMap<string, string>, shown: boolean, unheard: boolean): void {
+   *  plugged in later uncovers it, and it neither rings nor opens there (P8). One in [quiet], whose prompt came in Clarify's
+   *  turn, is not new: one that leaves it and still waits is another prompt in its place, and is new then. */
+  waits(open: ReadonlyMap<string, string>, shown: boolean, unheard: boolean, quiet: ReadonlySet<string>): void {
     for (const agentId of this.open.keys()) if (!open.has(agentId)) this.open.delete(agentId)
     for (const [agentId, text] of open) {
       const wait = this.open.get(agentId) ?? { id: `w${this.deps.uuid().slice(0, 8)}`, text, at: this.deps.clock() }
       wait.text = text
-      if (shown || unheard) wait.newAt ??= this.deps.now()
+      if (!quiet.has(agentId) && (shown || unheard)) wait.newAt ??= this.deps.now()
       this.open.set(agentId, wait)
     }
     this.shown = shown
@@ -105,18 +113,24 @@ export class Needs {
   rows(): NeedRow[] {
     const { deps } = this
     const now = deps.now()
-    for (const [agentId, { at }] of this.voices) if (now - at >= VOICE_KEEP_MS) this.voices.delete(agentId)
+    for (const routes of [this.voices, this.clarifies]) {
+      for (const [agentId, { at }] of routes) if (now - at >= ROUTE_KEEP_MS) routes.delete(agentId)
+    }
     return [...deps.cards().map((card) => this.cardRow(card)), ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
   }
 
   private cardRow(card: NeedCard): NeedRow {
     const { id, agentId, at, newAt } = card
     const proceeds = card.kind === 'proceeding'
+    const act = cardAct(card, {
+      voice: (agent) => this.takes(this.voices, agent, (id) => this.deps.voice(id)),
+      clarify: (agent) => this.takes(this.clarifies, agent, (id) => this.deps.clarify(id)),
+      rules: this.deps.rules,
+    })
     const where = card.who ? 'the app' : this.where(agentId, card.host)
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
-      act: cardAct(card, { voice: (agent) => this.voice(agent), rules: this.deps.rules }), where: proceeds ? '' : where, newAt,
-      takes: !proceeds && !this.deps.present(agentId),
+      act, where: proceeds ? '' : where, newAt, takes: !proceeds && !this.deps.present(agentId),
     }
   }
 
@@ -142,12 +156,12 @@ export class Needs {
     return dialText(this.deps.place(agentId, host), WHERE_MAX)
   }
 
-  private voice(agentId: string): boolean {
-    const kept = this.voices.get(agentId)
-    if (kept) return kept.reaches
-    const reaches = this.deps.voice(agentId)
-    this.voices.set(agentId, { at: this.deps.now(), reaches })
-    return reaches
+  private takes(routes: Routes, agentId: string, ask: (agentId: string) => boolean): boolean {
+    const kept = routes.get(agentId)
+    if (kept) return kept.takes
+    const takes = ask(agentId)
+    routes.set(agentId, { at: this.deps.now(), takes })
+    return takes
   }
 }
 

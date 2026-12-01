@@ -2060,14 +2060,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /**
    * The prompt an agent waits on, once its hook said what it asks, is also a question for the dial, which the dial only
    * shows (cableSession.ts SHOWN_ONLY_PREFIX): the round dial draws a line on its working face, a question on its asking
-   * one. One option, as a question needs one, and none to speak. By agent, so that each is closed by its own id.
+   * one. One option, as a question needs one, and none to speak. By agent, so that each is closed by its own id. `quiet`:
+   * it came in Clarify's turn, whose agent was asked to ask in its own app (Diego, 2026-12-01), so it is held: a row alone.
    */
-  const shown = new Map<string, { id: string; line: string; questions: unknown }>()
+  type ShownWait = { id: string; line: string; questions: unknown; quiet: boolean }
+  const shown = new Map<string, ShownWait>()
   /** Each Harness agent's question open on the dials, by its id: its notice waits behind it (cable/notices.ts). */
   const questionsOpen = new Map<string, string>()
-  const ask = (agentId: string, question: { id: string; line: string; questions: unknown }): void => {
+  const ask = (agentId: string, question: ShownWait): void => {
     shown.set(agentId, question)
-    inOrder(agentId, () => { void cable.question(agentId, question.id, question.questions) })
+    inOrder(agentId, () => { void cable[question.quiet ? 'hold' : 'question'](agentId, question.id, question.questions) })
   }
   /** The outside agents whose hook says they wait on the person, as the dial's waits count them: by the hook, not by the
    *  question shown, which a window's tab covers and a new prompt asks again, the person still to answer. */
@@ -2089,26 +2091,33 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  [entries]: the outside list when the caller merged it already. */
   const showWaits = (entries: HostEntry[] = outsideEntries()): void => {
     const waits = entries.filter((entry) => entry.source === observed && observed.waitingOn(entry.agent.id) !== undefined)
-    countOutsideWaits(entries, new Set(waits.map(({ agent }) => agent.id)))
+    const quiet = new Set(waits.map(({ agent }) => agent.id).filter((agentId) => observed!.askedQuietly(agentId)))
+    // The counts are of the dial's rings: a quiet one is none of them.
+    countOutsideWaits(entries, new Set(waits.map(({ agent }) => agent.id).filter((agentId) => !quiet.has(agentId))))
     const covered = heldOnTab()
     // By the hook, as they are counted: a row keeps its id while a tab covers it. A prompt that names nothing says so.
-    needs.waits(new Map(waits.map(({ agent }) => [agent.id, observed!.waitingOn(agent.id) || 'Waiting for you'])), !covered, !cable.wantsNeeds())
+    needs.waits(new Map(waits.map(({ agent }) => [agent.id, observed!.waitingOn(agent.id) || 'Waiting for you'])), !covered, !cable.wantsNeeds(), quiet)
     needsChanged()
     const want = new Map(covered ? [] : waits.map((entry) => [entry.agent.id, entry]))
     const closed: string[] = []
+    // A quiet one comes and goes with the drawer alone: no question frame carries it, and a close takes no held row off a Pro.
+    const redrawn = new Set<string>()
     for (const [agentId, question] of shown) {
       const entry = want.get(agentId)
-      if (entry && waiting(entry) === question.line) continue
+      if (entry && waiting(entry) === question.line && quiet.has(agentId) === question.quiet) continue
       shown.delete(agentId)
       closed.push(agentId)
+      if (question.quiet) redrawn.add(agentId)
       inOrder(agentId, () => { void cable.questionClose(agentId, question.id) })
     }
     for (const [agentId, entry] of want) {
       const line = waiting(entry)
       if (shown.has(agentId) || !line) continue
-      ask(agentId, { id: `${SHOWN_ONLY_PREFIX}${randomUUID()}`, line,
+      ask(agentId, { id: `${SHOWN_ONLY_PREFIX}${randomUUID()}`, line, quiet: quiet.has(agentId),
         questions: [{ key: 'prompt', q: line, options: [`In ${hostDisplayName(entry.agent.host)}`] }] })
+      if (quiet.has(agentId)) redrawn.add(agentId)
     }
+    if (redrawn.size > 0) redrawNotices([...redrawn])
     // After the asks: a wait whose line changed is asked again, and still holds its agent's notice back.
     for (const agentId of closed) reaskNotice(agentId)
   }
@@ -2162,6 +2171,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     cards: () => notices.needCards(),
     present: (agentId) => presentIn(rowEntries.get(agentId), agentId),
     voice: (agentId) => cableHost.takesVoice(rowEntries.get(agentId)),
+    clarify: (agentId) => cableHost.takesClarify(rowEntries.get(agentId)),
     place: (agentId, host) => {
       const entry = rowEntries.get(agentId)
       return entry ? agentPlaceName(entry.agent) : hostDisplayName(host)
