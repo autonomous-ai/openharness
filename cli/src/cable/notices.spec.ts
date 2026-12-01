@@ -1780,6 +1780,114 @@ describe('closed is told once for each card that goes, with why', () => {
       ])
     })
 
+    // docs/plans/2026-11-30-notice-reply-design.md, "Counts". To mark and to close are two things: while a card's words are
+    // on their way to its agent a start may be theirs, so it closes nothing, and the person spoke all the same.
+    describe('beside what else a prompt and the dial\'s words close', () => {
+      const S1 = { agentId: 'a', keys: ['claude:s1'] }
+      /** A card in each kind of agent it is counted by, and the prompt's caller. */
+      const KINDS = {
+        claude: [{ keys: ['claude:s1'] }, S1],
+        codex: [{ keys: ['codex:s1'] }, { agentId: 'a', keys: ['codex:s1'] }],
+        claude_pane: [{ keys: ['claude:s1'], host: 'harness' }, S1],
+        other: [{ keys: [], host: '', who: { ...WHO, engine: '' } }, by('a')],
+      } as const satisfies Record<string, readonly [Partial<StoredNotice>, { agentId: string; keys: readonly string[] }]>
+      const ROWS = Object.entries(KINDS) as Array<[string, readonly [{ keys: readonly string[]; host?: string; who?: typeof WHO }, { agentId: string; keys: readonly string[] }]]>
+
+      it.each(ROWS.flatMap(([kind, row]) => (['person', 'dial'] as const).map((who) => [kind, who, row] as const)))(
+        '%s: a start by %s while a card\'s words are on their way marks its waiting cards, and closes none', (_, who, [{ keys, ...caller }, start]) => {
+          const rig = desk({ ...caller, keys: { a: [...keys] } })
+          say(rig, W(1))
+          say(rig, P(2))
+          say(rig, W(3))
+          const changes = rig.state.changes
+          rig.calls.length = 0
+          rig.notices.prompted(start, who, true)
+          expect(marks(rig)).toEqual([true, undefined, true])
+          expect(rig.state.changes).toBe(changes + 1)
+          expect(rig.ends).toEqual([])
+          expect(rig.calls).toEqual([])
+          // A second one changes nothing; once they are over, the next closes the other card.
+          rig.notices.prompted(start, who, true)
+          expect(rig.state.changes).toBe(changes + 1)
+          rig.notices.prompted(start, who)
+          expect(rig.ends.map(([, id, kind]) => [id, kind])).toEqual([[cid(2), 'proceeding']])
+          // What it kept is what each end is told, and comes back after a restart.
+          expect(desk({ restored: rig.notices.stored() }).notices.stored().map(({ prompted }) => prompted)).toEqual([true, true])
+          rig.notices.replied(cid(1))
+          rig.notices.spoken('a')
+          expect(rig.gone.slice(1).filter(([, { prompted }]) => !prompted)).toEqual([])
+        })
+
+      it.each(ROWS)('%s: before them, each end of the dial\'s words is told that nobody prompted', (_, [{ keys, ...caller }]) => {
+        const rig = desk({ ...caller, keys: { a: [...keys] } })
+        say(rig, W(1))
+        rig.notices.replied(cid(1))
+        expect(rig.gone.map(([, { prompted }, end]) => [prompted, end])).toEqual([[false, 'replied']])
+      })
+
+      it('another agent\'s, and another session\'s of this one, mark nothing while they are on their way, nor close', () => {
+        const rig = desk({ keys: { a: ['claude:s1'] } })
+        say(rig, W(1))
+        say(rig, P(2))
+        rig.notices.prompted({ agentId: 'b', keys: ['claude:s9'] }, 'person', true)
+        rig.notices.prompted({ agentId: 'a', keys: ['claude:s2'] }, 'person', true)
+        expect(marks(rig)).toEqual([false, undefined])
+        expect(rig.ends).toEqual([])
+      })
+
+      describe('back from a restart, its session in no list', () => {
+        const back = (over: Partial<StoredNotice>) => desk({ clock: NOW, restored: [
+          kept(1, { ...over, prompted: false }), kept(2, { ...over, line: P(2) }), kept(3, { ...over, line: VPN })] })
+        /** The session, as its hook names it. */
+        const own = { agentId: 'a', keys: ['claude:s1'] }
+        /** The same as a list that does not hold it knows it. */
+        const unlisted = by('a')
+
+        it.each([['under its own id', 'a'], ['under the id of the row it had', 'old']])(
+          'kept %s: its own prompt marks the waiting one, and closes the plain and the proceeding one', (_, agentId) => {
+            const rig = back({ agentId, keys: ['claude:s1'] })
+            rig.notices.prompted(own, 'person')
+            expect(marks(rig)).toEqual([true])
+            expect(rig.ends.map(([, id]) => id)).toEqual([cid(2), cid(3)])
+          })
+
+        it.each([['under its own id', 'a'], ['under the id of the row it had', 'old']])(
+          'kept %s: while a card\'s words are on their way its own prompt only marks', (_, agentId) => {
+            const rig = back({ agentId, keys: ['claude:s1'] })
+            rig.notices.prompted(own, 'person', true)
+            expect(marks(rig)).toEqual([true, undefined, undefined])
+            expect(rig.ends).toEqual([])
+          })
+
+        // Found by the list alone, and it holds none: what was typed is not told to be that card's. On doubt it stays.
+        it.each<[string, Partial<StoredNotice>]>([
+          ['claude', { keys: ['claude:s1'] }], ['codex', { keys: ['codex:s1'] }],
+          ['claude under the id of the row it had', { agentId: 'old', keys: ['claude:s1'] }],
+          ['a pane\'s', { keys: ['claude:s1'], host: 'harness' }],
+          ['a caller\'s no list held', { keys: [], host: '', who: WHO }],
+          ['a caller\'s that named no engine', { keys: [], host: '', who: { ...WHO, engine: '' } }],
+        ])('a typed prompt closes none of them: %s', (_, over) => {
+          const rig = back(over)
+          rig.notices.typed(unlisted)
+          expect(rig.ends).toEqual([])
+          expect(rig.notices.stored()).toHaveLength(3)
+        })
+
+        it('a typed prompt of its session, listed again, closes each', () => {
+          const rig = back({ keys: ['claude:s1'] })
+          rig.notices.typed(own)
+          expect(rig.ends.map(([, id, , end]) => [id, end])).toEqual([[cid(1), 'typed'], [cid(2), 'typed'], [cid(3), 'typed']])
+        })
+      })
+
+      it('a typed prompt closes a card shown since the start whose caller no list holds, as before', () => {
+        const rig = desk({ host: '', who: WHO })
+        say(rig, W(1))
+        rig.notices.typed(by('a'))
+        expect(rig.ends).toEqual([['a', cid(1), 'waiting', 'typed']])
+      })
+    })
+
     it('a rouse keeps it', () => {
       const rig = desk({ clock: 5_000 })
       rig.state.present.add('a')

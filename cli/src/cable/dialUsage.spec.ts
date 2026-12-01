@@ -1703,10 +1703,8 @@ describe('the dial skill\'s use', () => {
 // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": each waiting card shown becomes one of these, by its
 // kind of agent.
 describe('a waiting card: what it became', () => {
-  // Two no waiting card has, and those of the round dial's Voice and Clarify, whose rows are N.1b's
-  // (docs/plans/2026-11-30-notice-reply-plan.md).
-  type WaitingEnd = Exclude<NoticeEnd, 'replaced' | 'prompted'
-    | 'said' | 'turned' | 'typed' | 'spoken' | 'replied' | 'clarified' | 'cleared'>
+  // Every end but Clarify's, which asks the agent back and is told to no count (Diego, 2026-12-01).
+  type WaitingEnd = Exclude<NoticeEnd, 'clarified'>
   type Outcomes = Record<WaitingEnd, readonly [prompted: WaitingOutcome, notPrompted: WaitingOutcome]>
   /** What each end is, prompted and not, for an agent whose prompts the devices hear. */
   const HEARD = {
@@ -1717,6 +1715,17 @@ describe('a waiting card: what it became', () => {
     gone: ['maybe', 'none'],
     detached: ['maybe', 'none'],
     expired: ['maybe', 'none'],
+    cleared: ['maybe', 'none'],
+    // Its own Voice, that reached.
+    replied: ['answered_under_30s', 'answered_under_30s'],
+    // The person's words, which may answer another of its agent's asks.
+    spoken: ['maybe', 'maybe'],
+    said: ['maybe', 'maybe'],
+    typed: ['maybe', 'maybe'],
+    // No waiting card has these.
+    prompted: ['maybe', 'none'],
+    turned: ['maybe', 'none'],
+    replaced: ['maybe', 'none'],
   } as const satisfies Outcomes
   /** The same for one whose prompts they do not: its agent's word alone. */
   const UNHEARD = {
@@ -1727,6 +1736,14 @@ describe('a waiting card: what it became', () => {
     gone: ['unknown', 'unknown'],
     detached: ['unknown', 'unknown'],
     expired: ['unknown', 'unknown'],
+    cleared: ['unknown', 'unknown'],
+    replied: ['answered_under_30s', 'answered_under_30s'],
+    spoken: ['unknown', 'unknown'],
+    said: ['unknown', 'unknown'],
+    typed: ['unknown', 'unknown'],
+    prompted: ['unknown', 'unknown'],
+    turned: ['unknown', 'unknown'],
+    replaced: ['unknown', 'unknown'],
   } as const satisfies Outcomes
   const KINDS = { claude: HEARD, codex: HEARD, claude_pane: UNHEARD, codex_pane: UNHEARD, other: UNHEARD } as const satisfies
     Record<DialWaitingAgent, Outcomes>
@@ -1756,6 +1773,11 @@ describe('a waiting card: what it became', () => {
 
     it.each(TIMES)('answered %s ms after it was shown: %s', (ms, time) => {
       expect(waitingOutcome('claude', 'done', true, ms)).toBe(`answered_${time}`)
+    })
+
+    it.each(TIMES)('a Voice on it that reached %s ms after it was shown, with no prompt heard: %s', (ms, time) => {
+      expect((Object.keys(KINDS) as DialWaitingAgent[]).map((agent) => waitingOutcome(agent, 'replied', false, ms)))
+        .toEqual(Array(5).fill(`answered_${time}`))
     })
   })
 
