@@ -1329,6 +1329,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     },
     // Built further down: read when a frame comes, never now.
     frame: (session, frame) => ingest.acceptStreamFrame(session, frame),
+    refused: (session) => ingest.holdTranscript(session),
     reattach: (session) => { void attachSession(session, true).catch((error) => console.error(`[engine-others] LIVE_REATTACH_FAILED · ${errorKind(error)}`)) },
   })
   // What the engines' hooks say of each session's turn (core/turns/turnHooks.ts), built further down.
@@ -1346,6 +1347,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     frame: (session, frame) => ingest.acceptFrame(session.sessionId, session.engine, frame, runtimeProfiles.handles(session.engine)),
     reattach: (session) => attachSession(session, true),
     hold: (session, reason) => attach.holdInterpretation(session, reason),
+    refused: (session) => ingest.holdTranscript(session),
   }, otherStreams)
   // Whether a turn is really working, beyond its transcript (core/turns/activity.ts).
   const activity = createTurnActivity({
@@ -1429,6 +1431,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     terminalGone: terminalControl.terminalGone,
     normalizers,
     others: otherStreams,
+    refused: (session) => ingest.holdTranscript(session),
     watcher,
     cursorDiscovery,
     device: () => wifiCore.feed,
@@ -2503,6 +2506,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     attachSession: (session, reset) => attachSession(session, reset),
     setIdentityHold: registry.setIdentityHold.bind(registry),
     announceSession,
+    stopping: (session) => stoppingReaderSession(session),
   })
   ingest.wireWatcher(watcher)
   // Nothing re-attaches the registry's agents here. Every one of them is dormant from the moment the

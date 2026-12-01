@@ -1,5 +1,5 @@
 import chokidar, { type FSWatcher } from 'chokidar'
-import { pathToWatch } from '../../lib/pathToWatch.js'
+import { guardTranscripts, pathToWatch } from '../../lib/pathToWatch.js'
 import type { Watcher } from '../../watcher/watcher.js'
 import { createLiveSessions, type LiveSessionDeps } from './liveSessions.js'
 import type { OtherStreams } from './otherStreams.js'
@@ -38,15 +38,13 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
         paths.delete(watchedAs)
         void signals?.unwatch(watchedAs)
       }
-      clearTimeout(followUps.get(path))
-      followUps.delete(path)
     },
   })
   const watcher: Pick<Watcher, 'on' | 'start' | 'stop' | 'addSession' | 'removeSession' | 'hold' | 'tails' | 'setTail' | 'pollSession' | 'pollAll'> = {
     on: local.on.bind(local),
     start() {
       local.start()
-      signals ??= chokidar.watch([...paths.keys()], { ignoreInitial: true })
+      signals ??= guardTranscripts(chokidar.watch([...paths.keys()], { ignoreInitial: true }))
         .on('add', path => live.changed(followed(path))).on('change', path => change(followed(path)))
         .on('unlink', path => live.changed(followed(path)))
     },

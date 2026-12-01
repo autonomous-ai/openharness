@@ -6,8 +6,9 @@
  * process there, so the abort ends every session. A watch of a file is never checked so, but chokidar watches the
  * nearest folder of a file not there yet: every path a watch is given comes through here.
  */
-import { realpathSync } from 'node:fs'
+import { realpathSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import type { FSWatcher } from 'chokidar'
 import { errorKind } from './log.js'
 
 export interface PathToWatchDeps {
@@ -33,9 +34,10 @@ const thisComputer: PathToWatchDeps = {
 /** `path` as a watch is to be given it: off Windows, as it is; on Windows, its long name, and for a path not there,
  *  its nearest parent's that is, with the rest as given (a name made later is its own long name). None when a long
  *  name cannot be read: the path is not watched, and a line says why, never the path.
- *  Every short name Windows makes has a `~` (HXDIAL~1), so a path without one is watched as given, as before: no open
- *  of it on the event loop at each watch's start, a slow network path's included, and none refused on a drive whose
- *  long names cannot be read (realpath.native fails with EISDIR on a RAM disk). */
+ *  Every short name Windows makes has a `~` (HXDIAL~1), so a path without one is watched as given, as before: it is
+ *  not looked up here at each watch's start, a slow network path's included (guardTranscripts stats a transcript
+ *  watcher's), and none is refused on a drive whose long names cannot be read (realpath.native fails with EISDIR on a
+ *  RAM disk). */
 export function pathToWatch(path: string, deps: PathToWatchDeps = thisComputer): string | undefined {
   if (deps.platform !== 'win32' || !path.includes('~')) return path
   for (let at = path; ; at = dirname(at)) {
@@ -49,5 +51,29 @@ export function pathToWatch(path: string, deps: PathToWatchDeps = thisComputer):
       }
       if (dirname(at) === at) return path
     }
+  }
+}
+
+/** The same watcher, watching no transcript that is not a regular file: asked at the one place chokidar starts a watch.
+ *  Folders pass: it watches the folder of a transcript not there yet. A transcript it did not watch is watched once it is
+ *  unwatched and added. The member is chokidar's private one: this file's spec fails when an upgrade loses it, and a line
+ *  says so where one did. */
+export function guardTranscripts(watcher: FSWatcher): FSWatcher {
+  const handler = watcher._nodeFsHandler
+  const watch = handler?._watchWithNodeFs
+  if (!watch) {
+    thisComputer.log('[watch] transcript guard unavailable')
+    return watcher
+  }
+  handler._watchWithNodeFs = (path, listener) => watchable(path) ? watch.call(handler, path, listener) : undefined
+  return watcher
+}
+
+function watchable(path: string): boolean {
+  try {
+    const at = statSync(path)
+    return at.isFile() || at.isDirectory()
+  } catch {
+    return true // Not there, or not to be looked up: chokidar answers it as it does any path.
   }
 }

@@ -1,13 +1,21 @@
-import { appendFile, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdirSync, rmSync } from 'node:fs'
+import { appendFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { liveFor } from '../live.js'
+import { openTranscript } from '../kit/transcriptOpen.js'
+import { inChild } from '../../testing/inChild.js'
 import type { ServiceRequests } from '../../core/api.js'
 import type { LivePage, LiveSession } from './liveProtocol.js'
 import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_WAIT_MS } from './liveProtocol.js'
 import { engineLiveRequests, type LiveRequestDeps } from './liveRequests.js'
 
+// Watched, and as it is: what is refused by name is not opened.
+vi.mock('../kit/transcriptOpen.js', async (original) => {
+  const real = await original<typeof import('../kit/transcriptOpen.js')>()
+  return { ...real, openTranscript: vi.fn(real.openTranscript) }
+})
 vi.mock('../../lib/runtimeProfile.js', () => { throw new Error('Engine workers must not load the monolithic runtime profile manager') })
 
 const dirs: string[] = []
@@ -259,6 +267,110 @@ describe('engine live checkpoints', () => {
       expect(await t.send()).toMatchObject({ error: 'ENGINE_TRANSCRIPT_CHANGED' })
       expect(t.payload.cursor).toEqual(first.cursor)
     }
+  })
+
+  // In a process of its own: a worker ends its own at LIVE_WAIT_MS.
+  it.skipIf(process.platform === 'win32').each(['claude', 'codex'] as const)('%s: a transcript that is not a regular file is refused by every pull, its cursor unmoved', async engine => {
+    const dir = await mkdtemp(join(tmpdir(), 'engine-stream-')); dirs.push(dir)
+    const run = inChild(`
+      const { engineLiveRequests } = await src('engines/worker/liveRequests.ts')
+      const { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } = await src('engines/worker/liveProtocol.ts')
+      const { recoveryBoundary } = await src('lib/transcriptBoundary.ts')
+      const { notAFile } = await src('testing/notAFile.ts')
+      const { appendFileSync, renameSync, writeFileSync } = await import('node:fs')
+      const [dir, engine, line] = args, out = {}
+      const stream = (name, text) => {
+        const file = dir + '/' + name + '.jsonl', worker = engineLiveRequests(engine, { recycle: () => {} })
+        writeFileSync(file, text)
+        const payload = { version: LIVE_VERSION, token: name, cursor: null, fromStart: false, replay: false, session: { agentId: 'agent',
+          sessionId: 'session', engine, transcriptPath: file, cwd: dir, model: null, cliVersion: null, codexHome: dir } }
+        return { file, payload, send: () => worker[payload.cursor ? LIVE_READ : LIVE_PREPARE](payload, { owner: true, local: true }) }
+      }
+      for (const [name, text] of [['read', line], ['empty', '']]) {
+        const s = stream(name, text)
+        s.payload.cursor = (await s.send()).answer.cursor
+        renameSync(s.file, s.file + '.kept'); notAFile(s.file)
+        out[name] = await within(s.send)
+        renameSync(s.file + '.kept', s.file); appendFileSync(s.file, line)
+        out[name + 'After'] = (await within(s.send)).value?.answer?.frames.length
+      }
+      const attach = stream('attach', line); notAFile(attach.file)
+      out.attach = await within(attach.send)
+      attach.payload.liveStart = true
+      out.first = await within(attach.send)
+      const closed = stream('closed', line)
+      closed.payload.closes = [{ offset: line.length, reason: 'cancel', boundary: recoveryBoundary(closed.file) }]
+      closed.payload.cursor = (await closed.send()).answer.cursor
+      notAFile(closed.file)
+      out.closed = await within(closed.send)
+      say(out)`, [dir, engine, prompt(engine, 'one')])
+    const refused = { value: { version: 1, error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false } }
+    expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: { read: refused, readAfter: 1, empty: refused, emptyAfter: 1,
+      attach: refused, first: refused, closed: refused } })
+  })
+
+  // A folder stands for whatever is not a regular file (kit/transcriptOpen.spec.ts has the rest).
+  it('a transcript that is not a regular file is refused by the attach after a rewrite, before anything is opened', async () => {
+    const t = await setup('claude', prompt('claude', 'a much longer original turn') + done('claude'))
+    await t.page()
+    await writeFile(t.file, prompt('claude', 'history'))
+    expect(await t.send()).toMatchObject({ error: 'ENGINE_TRANSCRIPT_CHANGED' })
+    await rm(t.file)
+    await mkdir(t.file)
+    vi.mocked(openTranscript).mockClear()
+    expect(await t.send(LIVE_PREPARE, { token: 'next', cursor: null, rewritten: true, rewrittenFrom: 'binding' })).toMatchObject({ error: 'ENGINE_TRANSCRIPT_REFUSED' })
+    expect(openTranscript).not.toHaveBeenCalled()
+  })
+
+  /** The next open, then a folder in the transcript's place. Windows replaces no open file. */
+  const replacedOnceOpened = (file: string): void => {
+    const real = vi.mocked(openTranscript).getMockImplementation()!
+    vi.mocked(openTranscript).mockClear().mockImplementationOnce(async path => {
+      const handle = await real(path)
+      rmSync(file)
+      mkdirSync(file)
+      return handle
+    })
+  }
+
+  it.skipIf(process.platform === 'win32')('a transcript found rewritten and then not a regular file is opened no more', async () => {
+    const t = await setup('claude', prompt('claude', 'a much longer original turn') + done('claude'))
+    await t.page()
+    await writeFile(t.file, prompt('claude', 'history'))
+    replacedOnceOpened(t.file)
+    expect(await t.send()).toMatchObject({ error: 'ENGINE_TRANSCRIPT_CHANGED' })
+    expect(openTranscript).toHaveBeenCalledOnce()
+  })
+
+  it.skipIf(process.platform === 'win32')('a transcript that is no regular file once its turn is found is refused, and opened no more', async () => {
+    const t = await setup('claude', prompt('claude', 'one'))
+    replacedOnceOpened(t.file)
+    expect(await t.send(LIVE_PREPARE, { closes: [{ offset: 1, reason: 'cancel' }] })).toMatchObject({ error: 'ENGINE_TRANSCRIPT_REFUSED' })
+    expect(openTranscript).toHaveBeenCalledOnce()
+  })
+
+  it.each(['empty', 'missing'])('a transcript with a turn closed before it is %s is an empty stream, never refused', async is => {
+    const t = await setup('claude')
+    if (is === 'missing') await rm(t.file)
+    expect(await t.page({ closes: [{ offset: 0, reason: 'cancel' }] })).toMatchObject({ prepared: true, frames: [], cursor: { offset: 0 } })
+  })
+
+  // An engine has just created this file.
+  it.each([['claude', false], ['claude', true], ['codex', false], ['codex', true]] as const)('%s: an empty transcript is read, never refused, and its first record is delivered (live start %s)', async (engine, liveStart) => {
+    const t = await setup(engine)
+    expect(await t.page({ liveStart })).toMatchObject({ prepared: true, end: 0, frames: [], cursor: { offset: 0 } })
+    expect((await t.page()).frames).toEqual([])
+    await appendFile(t.file, prompt(engine, 'one'))
+    expect((await t.page()).frames.flatMap(frame => frame.events).some(event => event.type === 'turn_started')).toBe(true)
+  })
+
+  it.each([false, true])('a transcript not written yet is still an empty stream, and its first record is delivered (live start %s)', async liveStart => {
+    const t = await setup('claude')
+    await rm(t.file)
+    expect(await t.page({ liveStart })).toMatchObject({ prepared: true, end: 0, frames: [], cursor: { offset: 0 } })
+    expect((await t.page()).frames).toEqual([])
+    await appendFile(t.file, prompt('claude', 'one'))
+    expect((await t.page()).frames.flatMap(frame => frame.events).some(event => event.type === 'turn_started')).toBe(true)
   })
 
   it('closes only the expected turn and preserves explicit closure through restart', async () => {

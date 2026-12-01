@@ -235,3 +235,36 @@ it.each(['exact leaf', 'missing ancestor', 'dangling alias'])('requires complete
   if (kind === 'exact leaf') expect(await result).toMatchObject({ file: { path: piPath } })
   else await expect(result).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
 })
+
+it.skipIf(process.platform === 'win32')('on Windows a conversation is looked for by its path only on a drive', async () => {
+  const { inspectNativeHistory } = await import('./purgeAgentService.js')
+  const stream = join(root, 'of:stream', basename(path)), exists = vi.spyOn(fs, 'existsSync')
+  for (const transcriptPath of [`/${path}`, `//.${path}`, stream, `/${join(dirname(path), `rollout-${ID}.jsonl`)}`]) {
+    await inspectNativeHistory({ ...row, transcriptPath }, 'win32').catch(() => {})
+    expect(exists).not.toHaveBeenCalledWith(transcriptPath)
+  }
+  expect(await inspectNativeHistory(row, 'win32')).toMatchObject({ file: { path } })
+})
+
+it.skipIf(process.platform === 'win32')('on Windows a working folder on a share changes nothing for a transcript on a drive', async () => {
+  const { inspectNativeHistory } = await import('./purgeAgentService.js')
+  const piPath = join(root, 'PI_HOME', 'agent', 'sessions', 'fixture', `${ID}.jsonl`), folder = `/${cwd}`
+  write(piPath, JSON.stringify({ type: 'session', version: 3, id: ID, cwd: folder }) + '\n')
+  const pi = { ...row, engine: 'pi' as const, cwd: folder, transcriptPath: piPath }
+  expect(await inspectNativeHistory(pi, 'win32')).toMatchObject({ file: { path: piPath } })
+  const { validTranscriptPath } = await import('./registry.js')
+  expect(validTranscriptPath('pi', piPath, undefined, false, 'win32')).toBe(true)
+  // The folder a transcript belongs to is looked up as it is given.
+  const { projectMatches } = await import('../engines/kit/projectFolder.js')
+  expect(projectMatches({ mangle: /[^A-Za-z0-9]/g, with: '-' } as never, folder, join(root, cwd.replace(/[^A-Za-z0-9]/g, '-'), 't.jsonl'))).toBe(true)
+})
+
+it.skipIf(process.platform === 'win32')('on Windows only a transcript on a drive is an engine\'s file', async () => {
+  const { validTranscriptPath } = await import('./registry.js')
+  const stream = join(dirname(path), 'of:stream', basename(path))
+  write(stream, codex())
+  const valid = (platform: NodeJS.Platform) => [path, `/${path}`, `//.${path}`, stream]
+    .map(at => validTranscriptPath('codex', at, undefined, false, platform))
+  expect(valid('linux')).toEqual([true, true, true, true])
+  expect(valid('win32')).toEqual([true, false, false, false])
+})

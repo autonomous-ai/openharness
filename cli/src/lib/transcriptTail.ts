@@ -1,6 +1,6 @@
-import { open, stat, type FileHandle } from 'node:fs/promises'
-import { createReadStream } from 'node:fs'
+import type { FileHandle } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
+import { openTranscript, rethrowRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
 import { verifyTranscriptHandle, type TranscriptFileIdentity } from './transcriptBoundary.js'
 
 const CHUNK_BYTES = 64 * 1024
@@ -44,7 +44,7 @@ export async function scanRecordsBackward(
   passed?: (offset: number) => boolean | void,
   expectedFile?: TranscriptFileIdentity,
 ): Promise<boolean> {
-  const handle = await open(filePath, 'r')
+  const handle = await openTranscript(filePath)
   try {
     if (expectedFile) await verifyTranscriptHandle(handle, expectedFile)
     let position = end
@@ -108,7 +108,7 @@ export async function streamRecords(
   maxRecordBytes = MAX_RECORD_BYTES,
   expectedFile?: TranscriptFileIdentity,
 ): Promise<{ next: number; records: number; partial: boolean } | null> {
-  const handle = await open(filePath, 'r')
+  const handle = await openTranscript(filePath)
   try {
     if (expectedFile) await verifyTranscriptHandle(handle, expectedFile)
     let position = start
@@ -171,7 +171,7 @@ export async function streamRecords(
  * captured at open: later appends belong to the next read. A missing boundary reads back to BOF. */
 export async function tailFileUntil(filePath: string, select: (line: string) => 'keep' | 'skip' | 'stop'): Promise<string[]> {
   try {
-    const { size } = await stat(filePath)
+    const { size } = await transcriptStat(filePath)
     const lines: string[] = []
     const whole = await scanRecordsBackward(filePath, size, (record) => {
       const line = record.toString('utf8')
@@ -181,7 +181,8 @@ export async function tailFileUntil(filePath: string, select: (line: string) => 
     })
     // Truncated during the read; don't recap a mixed snapshot.
     return whole ? lines.reverse() : []
-  } catch {
+  } catch (error) {
+    rethrowRefused(error)
     return []
   }
 }
@@ -196,11 +197,11 @@ export const WHOLE_READ_CAP_BYTES = 64 * 1024 * 1024
  * A transcript's newest records, up to `maxBytes` of them, in order: what `tailFile(path, Infinity)`
  * returns for a file under the cap, with `truncated` saying older records were left unread. A record
  * that alone is bigger than what is left of the cap ends the read there. Empty for a file that cannot
- * be read.
+ * be read; one that is not a regular file is refused.
  */
 export async function tailFileCapped(filePath: string, maxBytes = WHOLE_READ_CAP_BYTES): Promise<{ lines: string[]; truncated: boolean }> {
   try {
-    const { size } = await stat(filePath)
+    const { size } = await transcriptStat(filePath)
     const lines: string[] = []
     let bytes = 0
     let truncated = false
@@ -210,7 +211,8 @@ export async function tailFileCapped(filePath: string, maxBytes = WHOLE_READ_CAP
       lines.push(record.toString('utf8'))
     })
     return { lines: lines.reverse(), truncated }
-  } catch {
+  } catch (error) {
+    rethrowRefused(error)
     return { lines: [], truncated: false }
   }
 }
@@ -224,7 +226,7 @@ export async function tailFile(filePath: string, n = 200): Promise<string[]> {
       // A long-running session can exceed V8's maximum single-string length.
       // Keep the full-history contract, without decoding the entire file at once.
       const lines: string[] = []
-      const input = createReadStream(filePath, { encoding: 'utf8' })
+      const input = (await openTranscript(filePath)).createReadStream({ encoding: 'utf8' })
       const reader = createInterface({ input, crlfDelay: Infinity })
       try {
         for await (const line of reader) if (line.trim()) lines.push(line)
@@ -234,7 +236,7 @@ export async function tailFile(filePath: string, n = 200): Promise<string[]> {
     if (!Number.isFinite(n)) return []
     n = Math.floor(n)
     if (n <= 0) return []
-    const handle = await open(filePath, 'r')
+    const handle = await openTranscript(filePath)
     try {
       let position = (await handle.stat()).size
       const chunks: Buffer[] = []

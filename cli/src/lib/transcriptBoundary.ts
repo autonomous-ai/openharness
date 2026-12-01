@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
+import { openTranscriptSync } from '../engines/kit/transcriptOpen.js'
 
 export interface RecoveryBoundary { offset: number; device: number; inode: number; digest: string }
 export type TranscriptFileIdentity = Pick<RecoveryBoundary, 'device' | 'inode'>
@@ -20,10 +21,10 @@ export async function verifyTranscriptHandle(handle: FileHandle, expected?: Tran
 /** The control action does not wait for an interpreter. At most 1 KiB is read synchronously to bind
  * its boundary to a regular file and its surrounding bytes. Unknown evidence is retained as a hold. */
 export function recoveryBoundary(file: string, at?: RecoveryBoundary): RecoveryBoundary {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  const fd = openTranscriptSync(file)
   try {
     const before = fstatSync(fd), offset = at?.offset ?? before.size
-    if (!before.isFile() || before.size < offset) throw new Error('the transcript was replaced or truncated')
+    if (before.size < offset) throw new Error('the transcript was replaced or truncated')
     const bytes = Math.min(offset, 512), first = Buffer.alloc(bytes), last = Buffer.alloc(bytes)
     if (readSync(fd, first, 0, bytes, 0) !== bytes || readSync(fd, last, 0, bytes, offset - bytes) !== bytes) {
       throw new Error('the transcript boundary is unreadable')

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -62,6 +62,21 @@ describe('relaunch marks', () => {
       writeFileSync(join(dir, 'session.jsonl'), '{"a":1}\n')
       expect(transcriptSize(join(dir, 'session.jsonl'))).toBe(8)
       expect(transcriptSize(join(dir, 'missing.jsonl'))).toBeNull()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  // On POSIX each names a file that is there: with no size, it was not asked for.
+  it.skipIf(process.platform === 'win32')('on Windows only a transcript on a drive is asked its size', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relaunch-'))
+    try {
+      const file = join(dir, 'session.jsonl'), stream = join(dir, 'of:stream', 'session.jsonl')
+      mkdirSync(join(dir, 'of:stream'))
+      for (const path of [file, stream]) writeFileSync(path, '{"a":1}\n')
+      const sizes = (platform: NodeJS.Platform) => [file, `/${file}`, `//.${file}`, stream].map(path => transcriptSize(path, platform))
+      expect(sizes('linux')).toEqual([8, 8, 8, 8])
+      expect(sizes('win32')).toEqual([8, null, null, null])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -37,14 +37,14 @@ it('catalog preserves a previous owned conversation with its own resume folder a
   expect(index.search('Previous').hits[0].external).toBeUndefined()
 })
 
-function setup(initial: string, agents?: () => string[]) {
+function setup(initial: string, agents?: () => string[], log?: (line: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'session-search-'))
   dirs.push(dir)
   const path = join(dir, 's1.jsonl')
   writeFileSync(path, initial)
   const store = SessionSearchStore.open(':memory:')!
   let sources: SearchSource[] = [{ agentId: 'agent-1', sessionId: 's1', engine: 'claude', transcriptPath: path, header: 'Dial firmware · harness', changedAt: 1 }]
-  const index = new SessionSearchIndex({ store, sources: () => sources, agents, touchDelayMs: 5 })
+  const index = new SessionSearchIndex({ store, sources: () => sources, agents, touchDelayMs: 5, log })
   cleanups.push(() => { index.stop(); store.close() })
   const found = (query: string) => index.search(query).hits.map((hit) => hit.sessionId)
   const settle = async () => {
@@ -515,6 +515,44 @@ describe('SessionSearchIndex', () => {
     agents = []
     await settle()
     expect(store.counts().sessions).toBe(0)
+  })
+
+  // A folder stands for whatever is not a regular file (engines/kit/transcriptOpen.spec.ts has the rest).
+  it('a transcript that is not a regular file is nothing to read: its name is found, what was read of it stays, and no pass fails', async () => {
+    const logged = vi.fn()
+    const { path, store, found, settle, setSources } = setup(prompt('why does the dial scroll jump', 0) + answer('The delta is doubled.', 1), undefined, logged)
+    await settle()
+    const read = store.session('s1')!
+    logged.mockClear()
+    const other = join(path, '..', 'other.jsonl')
+    mkdirSync(other)
+    rmSync(path)
+    mkdirSync(path)
+    const row = { agentId: 'agent-1', engine: 'claude', changedAt: 2 }
+    setSources([{ ...row, sessionId: 's1', transcriptPath: path, header: 'Cable firmware · harness' },
+      { ...row, sessionId: 's2', transcriptPath: other, header: 'Keyboard layout · harness' }])
+    await settle()
+    expect(logged).not.toHaveBeenCalled()
+    expect([found('keyboard'), found('cable'), found('doubled')]).toEqual([['s2'], ['s1'], ['s1']])
+    expect(store.session('s1')).toEqual({ ...read, header: 'Cable firmware · harness' })
+    expect(store.session('s2')).toMatchObject({ size: 0, resumeOffset: 0, turns: 0 })
+
+    // A regular file again, it is read from where the last pass stopped.
+    rmSync(path, { recursive: true })
+    writeFileSync(path, prompt('why does the dial scroll jump', 0) + answer('The delta is doubled.', 1) + prompt('now flash it', 2))
+    await settle()
+    expect([found('doubled'), found('flash')]).toEqual([['s1'], ['s1']])
+    expect(logged).not.toHaveBeenCalled()
+  })
+
+  it('an empty transcript is read, and its first turn is found', async () => {
+    const { path, store, found, settle } = setup('')
+    await settle()
+    expect(store.session('s1')).toMatchObject({ path, size: 0, turns: 0 })
+    expect(found('dial')).toEqual(['s1'])
+    appendFileSync(path, prompt('why does the wheel jump', 0))
+    await settle()
+    expect(found('wheel')).toEqual(['s1'])
   })
 
   it('names folders the way a person would: the last two segments', () => {

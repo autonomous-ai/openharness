@@ -56,6 +56,8 @@ export interface StreamFrame {
   hold?: string | null
   /** The transcript was rewritten in place with too much history to replay: its session is attached again. */
   rewritten?: true
+  /** The transcript is not read any further: the stream ends with this frame. */
+  refused?: true
   /** Where the transcript's next record starts, once this frame is taken: a stream opened again resumes there. */
   offset?: number
   stamp?: LiveStamp | null
@@ -113,6 +115,7 @@ export function streamFrame(value: unknown): value is StreamFrame {
     && (value.evidence === undefined || evidenceList(value.evidence, STREAM_EVIDENCE))
     && (value.hold === undefined || value.hold === null || text(value.hold, 512))
     && (value.rewritten === undefined || value.rewritten === true)
+    && (value.refused === undefined || value.refused === true)
     && (value.offset === undefined || count(value.offset)) && (value.stamp === undefined || liveStamp(value.stamp)) && streamTurn(value.turn)
 }
 
