@@ -572,9 +572,25 @@ changes here.
   today's `prompted` by a start the person wrote); `voice` (`replied`, `spoken`, and `prompted` by a start that is the dial's words); `clarify`; `turn` (`prompted` by a Harness pane's
   turn start, which does not say who wrote it); `gone` (`gone`, `cleared`, `detached`, `tapped`);
   `expired`; `dropped` (`sixth`, `full`, `replaced`). Eight words. These words replace the log words in "Ends".
-- **Answered** (`waitEnded` `answered`, `noticeEnded` true): `done`, `typed`, `voice`, and `turn`, as today. One prompt or one
+- **Answered** (`waitEnded` `answered`): `done`, `typed`, `voice`, and `turn`, as today. One prompt or one
   voice that closes N cards counts N: each card was a ring that asked. **Clarify is no answer**: it ends
-  its card's wait as `gone`, is never `answered_10m`, is not presence, and never goes through `tapped` or `voiceEnded`.
+  its card's wait as `gone`, is not presence, and never goes through `tapped` or `voiceEnded`.
+- **What a waiting card became** (`dial_notice_waiting_<kind>_*`, #4697, joined on 2026-12-01; the rest is
+  `2026-12-01-waiting-answered-counts-design.md`'s table), by its end:
+
+  | End | `claude`, `codex` | Panes, `other` |
+  |---|---|---|
+  | `replied`: a Voice on it that reached | `answered_<time>`, also where no prompt was heard | `answered_<time>` |
+  | `spoken`, `typed`: words that close every card of the agent (`said`: an other card's alone) | `maybe`, each one | `unknown` |
+  | `cleared` and a new conversation, `gone`, `expired`, `sixth`, `full`, `detached`, `turned` | prompted `maybe`, else `none` | `unknown` |
+  | `tapped` | `maybe` | `unknown` |
+  | `clarified` | nothing: no outcome and no name | nothing |
+
+- **To mark and to close are two things.** A start by the person or the dial marks its session's waiting cards prompted,
+  always, also while a card's words are on their way to its agent; it closes the agent's other cards only when none are.
+  So the start of a Voice on one card marks the others too, whichever side of the send's answer it is heard on. A start
+  that takes Clarify's record marks none and closes none. The mark and that close find the session by the key its hook
+  names, though no list holds it; a typed prompt does not, and closes no card back from a restart then.
 - **Use of the dial** (`dial_used_*`): a press of Voice or Clarify, a tap on the text, and the bell's tap where it opens
   an agent. Not: a screen that opens by itself, ✕, a swipe or the physical button that sets it aside, turning pages. The
   dial tells the daemon nothing of those.
@@ -582,7 +598,7 @@ changes here.
   is in the log's tally and in no usage count.
 - **Cron and `/loop`:** with typing on, a round that were read as typing would close every card, waiting ones too, and no
   count could tell it from typing. The gate in "Typing" exists so that it does not; what it cannot see stays a limit.
-- **Not comparable:** from its release on, `dial_notice_answered_10m`, `dial_notice_present_answered_10m`, `dial_wait_*`,
+- **Not comparable:** from its release on, `dial_wait_*`,
   `dial_wait_*_dial_*`, `dial_value_ring_*_answered_*`, `dial_wait_none`, `dial_notice_present`, `_present_roused`, `_limited` and
   `dial_nudge_*_rang_*` cannot be compared with the days before, and
   more turn ends ring (`rule:notice` is silent less, as cards close sooner). The pull requests and the release note say so.
@@ -591,7 +607,6 @@ changes here.
 
 | Count today | What it would mean after, with nothing done | What would fix it |
 |---|---|---|
-| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice, and typing once on | nothing here: a counter of the maintainer's side, not joined (2026-12-01) |
 | `dial_notice_shown`, `_waiting`, `_limited` | a second card of one agent rings by itself, so more take a part of the limits | nothing |
 | `dial_wait_*` | a wait ends at the first answer by voice: shorter, nobody answered faster | a new meaning from the release day, written in the README |
 | `dial_wait_none` | also a wait Clarify ended | a name of its own for it |

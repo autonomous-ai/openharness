@@ -100,10 +100,9 @@ tonight or later before T-cron. **Off by the CLI alone:** it is off. **Release n
 Each body starts with these lines, then its own, then platforms, red-then-green commits, receipts, numbers:
 
 > Waits for Diego. Ken took this direction on 2026-11-30 (state here when he has read the spec). **Counts from the release day on cannot be
-> compared with the days before** (`dial_notice_answered_10m`, `dial_notice_present_answered_10m`, `dial_wait_*`,
-> `dial_wait_*_dial_*`, `dial_value_ring_*_answered_*`, `dial_wait_none`, `dial_notice_present`, `_present_roused`,
-> `_limited`, `dial_nudge_*_rang_*`), **and more turn ends ring**: `rule:notice` is
-> silent less, as cards close sooner. The release note says both.
+> compared with the days before** (`dial_wait_*`, `dial_wait_*_dial_*`, `dial_value_ring_*_answered_*`,
+> `dial_wait_none`, `dial_notice_present`, `_present_roused`, `_limited`, `dial_nudge_*_rang_*`), **and more turn ends
+> ring**: `rule:notice` is silent less, as cards close sooner. The release note says both.
 
 - **T:** "Eval: Clarify as a follow-up, and its trial. No product code. Adds `lib/clarify.ts` and `flow/v8`; no scenario,
   split, grader, rubric or baseline changes; the rows hold counts."
@@ -1609,7 +1608,7 @@ look's fifth condition) is task 4.6's. The typing notes of the spec are open the
 | Task | What | Waits for |
 |---|---|---|
 | **N.1** | The second reading: after #4686 (merged 2026-12-01), #4697, 0.7.6, #4688, #4689 and plugin-no-kill merged, `rebase --onto origin/main` each branch, B.1's table again, every line number, the affected specs, `local-checks` on each branch's own head, the receipts. Before any pull request | those merges |
-| **N.1b** | With the rebase on #4697 (only once it is in `main`): Voice on the card that reached is its `answered_<time>`; typing or plain voice that closes every card of an agent is `maybe` for each; `/clear` as any other end; Clarify counts nothing. Both `answered_10m` names leave the code, the tests, the spec's "Not comparable" and both "Proposed" tables. Red rows first, each kind of agent | #4697 merged |
+| **N.1b** | Built on 2026-12-01, with the merge of `98d2ada445`. With the rebase on #4697 (only once it is in `main`): Voice on the card that reached is its `answered_<time>`; typing or plain voice that closes every card of an agent is `maybe` for each; `/clear` as any other end; Clarify counts nothing. Both `answered_10m` names leave the code, the tests, the spec's "Not comparable" and both "Proposed" tables. Red rows first, each kind of agent | #4697 merged |
 | **N.2** | Pull requests opened, one a group, in the order T, PR1, PR2, PR3, PR4; PR5 stays a branch | N.1, Ken has read the spec, Diego |
 | **N.3** | The dial eval, tiers A and B, before and after, for PR1 and PR2 (if the end turn had no room) | a turn |
 | **5.5 T-cron** | Real Claude Code, its interactive TUI, as `2026-11-30-synthetic-prompts-design.md` ran it: a container with no network, a dummy login, a local model stub, on Ken's machine. (1) a cron the model makes, (2) `/loop 5m x`, (3) a `/loop` with no interval between its rounds: in the next Stop's `session_crons`? (4) a removed one, a stopped loop, a one-shot that fired: out of it? (5) does the report come before the first round's prompt hook, 20 warm and 20 cold? (6) Esc after `CronCreate`, a resumed session, a compaction: what does the next Stop list? And messages queued while the agent works, two turns running (the second message typed during the first one's own turn): is the third read as the person's, and is a cron made there and stopped with Esc read as none? And turns with no start heard: (a) another plugin's Stop hook that blocks, (b) a Codex turn begun after a subagent or an exec ended: is a message sent in one, or after it, read as typed at rest? And a durable scheduled prompt made by another session of the same project: does this session's Stop list it, and which session's prompt hook does its round run? A limit it does not answer: a stop's report that comes twice, the second time after the next start, while that next stop's own report is lost, still reads as no scheduled prompt. (7) is the field an array with none? Pass: 1 to 5 and 7, no row of 6 that lists nothing while a cron lives, and none that reads a turn as rest. Fail: typing closes nothing for Claude Code, and P10 goes back to Diego (O11) | Diego and Ken; not allowed tonight |
@@ -1627,7 +1626,6 @@ Nothing here adds a backend event, name or allowlist. What today's numbers come 
 
 | Count today | What it means after | What would fix it |
 |---|---|---|
-| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice (PR1, PR2), and typing once on | nothing here: a counter of the maintainer's side, not joined (2026-12-01) |
 | `dial_notice_shown`, `_waiting`, `_limited` | a second card of one agent rings by itself on a `needs` dial, so more take a part of the limits. Clarify adds none: what its turn rings is `not needed`, in no count | nothing |
 | `dial_wait_*`, `dial_wait_*_dial_*` | a wait ends at the first answer by voice: shorter, nobody answered faster | a new meaning from the release day, in the README |
 | `dial_wait_none` | also a wait `/clear` ended in a pane, and with Clarify on one it ended | a name of its own |
