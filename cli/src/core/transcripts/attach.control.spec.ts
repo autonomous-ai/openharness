@@ -577,7 +577,9 @@ async function replacedRow(mode: 'inline' | 'worker' | 'copilot', content: strin
   const replace = () => { renameSync(t.file, `${t.file}.was`); mkdirSync(t.file) }
   const read = async () => { await t.watcher.pollSession(t.row.sessionId).catch(() => {}) }
   const back = async (now: string) => {
-    rmSync(t.file, { recursive: true, force: true }); writeFileSync(t.file, now)
+    // Made while what was there still is: Linux may give a removed file's inode to the next one, which is then that file.
+    writeFileSync(`${t.file}.new`, now)
+    rmSync(t.file, { recursive: true, force: true }); renameSync(`${t.file}.new`, t.file)
     t.recover(t.row.identityHold === TRANSCRIPT_REPLACED ? TRANSCRIPT_BACK : 'recovering')
     await t.attach.attachSession(t.row, true)
   }
