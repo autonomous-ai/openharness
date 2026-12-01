@@ -111,6 +111,10 @@ export const DIAL_DEVICE_METRICS = [
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),
+  // The plugin's Stop reports (docs/plans/2026-12-01-dial-stop-counts-design.md): each stop the devices were told of,
+  // those that end on a question, and those of them whose agent rang in that turn.
+  ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_stop_${e}_installation_days`, `dial_stop_${e}`, `dial_stop_${e}_ask`,
+    `dial_stop_${e}_ask_rang`] as const),
 ] as const
 
 /** In the file only, never sent: the gateway turns them into the used-day and unused-day waits as a day closes. */

@@ -1,19 +1,18 @@
-import { type ChildProcess, execFile } from 'node:child_process'
-import { once } from 'node:events'
+import type { ChildProcess } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { appCodexCandidates, CODEX_THREAD, codexQueueDeps, createCodexQueue, type CodexQueueDeps, type CodexRunEnd } from './codexQueue.js'
 import { MAX_TEXT } from './orca.js'
+import type { EngineProcess, EngineStart } from '../../lib/engineProcess.js'
+import { WindowsProgramRefused } from '../../lib/windows/program.js'
 import { storePackageLook } from '../../lib/windows/storePackage.js'
+import { computerSleeps } from '../../testing/computerSleep.js'
 import { writeExecutable } from '../../testing/executableFixture.js'
 
-// The real execFile, watched: a spec reads how the child of a run ended.
-vi.mock('node:child_process', async (original) => {
-  const real = await original<typeof import('node:child_process')>()
-  return { ...real, execFile: vi.fn(real.execFile) }
-})
+// A person's own engine is named by neither. Empty, so no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
 
 // The login shell, never a real one: each spec says what it gave and when its read ends.
 const shell = vi.hoisted(() => ({ env: {} as NodeJS.ProcessEnv, read: (): Promise<NodeJS.ProcessEnv> => Promise.resolve({}) }))
@@ -36,6 +35,8 @@ const REFUSED = { outcome: 'failed', reason: 'refused' }
 let dir: string
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'codex-queue-'))
+  // The search path has this folder alone: no engine of the person's is on it.
+  vi.stubEnv('PATH', dir)
   // The real look never reaches the developer's own ChatGPT app: it looks here alone, where there is none.
   vi.stubEnv('HARNESS_CODEX_APP_BIN', join(dir, 'no-app', 'codex'))
 })
@@ -115,6 +116,23 @@ function held() {
     cwd: '/home/u',
   })
   return { calls, waiting, queue }
+}
+
+/** A `start` that starts nothing and notes what it was given. Each process has the next of [pids] (null: it could not
+ *  start), and ends only when the case ends it, with that exit code; null when it gave none. */
+function fakeStart(pids: ReadonlyArray<number | null> = []) {
+  const starts: EngineStart[] = []
+  const runs: Array<{ pid: number | null; end(code: number | null): void }> = []
+  const kill = vi.fn()
+  const start = (given: EngineStart): EngineProcess => {
+    const pid = runs.length < pids.length ? pids[runs.length]! : 4242 + runs.length
+    let end!: (code: number | null) => void
+    const ended = new Promise<number | null>((resolve) => { end = resolve })
+    starts.push(given)
+    runs.push({ pid, end })
+    return { child: { kill } as unknown as ChildProcess, pid, ended }
+  }
+  return { start, starts, runs, kill }
 }
 
 /** The real deps, running [file] in the test's folder. */
@@ -205,30 +223,8 @@ describe('codex queue', () => {
     const plain = join(dir, 'plain')
     writeFileSync(plain, '')
     expect(await run(plain, [], options())).toBe('not-started')
-    // execFile throws on an argument with a NUL, before any child.
+    // spawn throws on an argument with a NUL, before any child.
     expect(await run(fake.file, ['one\0two'], options())).toBe('not-started')
-  })
-
-  it('a run that outlasts its 10 s answers timeout at the deadline, and its codex is killed with SIGKILL', async () => {
-    // Deaf to SIGTERM, it would outlive a kill that sent one: its sleep runs past the test's own timeout.
-    const fake = fakeCodex(`trap '' TERM\nexec sleep 300`)
-    const real = codexQueueDeps()
-    const asked: number[] = []
-    const queue = realQueue(fake.file, {
-      // The real run, with the 10 s it is asked for cut short so the test does not wait them out.
-      run: (file, args, given) => {
-        asked.push(given.timeoutMs)
-        return real.run(file, args, { ...given, timeoutMs: 200 })
-      },
-    })
-    expect(await queue.send(THREAD, 'hi', false, HOME)).toEqual({ outcome: 'timeout' })
-    expect(asked).toEqual([10_000])
-    const child = vi.mocked(execFile).mock.results.at(-1)!.value as ChildProcess
-    // A run that is never killed fails the test on its timeout, and its sleep, deaf to SIGTERM, would outlive the suite.
-    onTestFinished(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
-    // Answered by the deadline, the child may still be on its way out.
-    if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
-    expect(child.signalCode).toBe('SIGKILL')
   })
 
   // Neither an exit code nor the deadline: the message may be queued, so it is no definite failure.
@@ -239,7 +235,7 @@ describe('codex queue', () => {
   })
 
   it('run ends its codex\'s stdin at once', async () => {
-    const fake = fakeCodex('cat > /dev/null')
+    const fake = fakeCodex('/bin/cat > /dev/null')
     expect(await codexQueueDeps().run(fake.file, [], options())).toBe(0)
   })
 
@@ -512,6 +508,215 @@ describe('codex queue', () => {
   })
 })
 
+// `start` is a fake one and the clock is faked; codexQueue.real.spec.ts has real processes.
+describe('a run no signal ends', () => {
+  const ENV = { PATH: '/usr/bin', VARIABLE: 'its own' }
+  const ARGS = ['queue', '--thread', THREAD, '--message=hi']
+  const SECOND = 1000, HOUR = 3_600_000
+  const BUSY = { outcome: 'busy' }
+  let fake: ReturnType<typeof fakeStart>
+  let log: string[]
+  let signals: Array<{ mock: { calls: unknown[][] } }>
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const starts = (pids?: ReadonlyArray<number | null>): void => {
+    fake = fakeStart(pids)
+    signals.push(fake.kill)
+  }
+  const run = (start = fake.start) => codexQueueDeps(undefined, start).run(FAKE_CODEX, ARGS, { cwd: dir, env: ENV, timeoutMs: 10 * SECOND })
+  const queueOf = (over: Partial<CodexQueueDeps> = {}) => createCodexQueue({
+    ...codexQueueDeps(undefined, fake.start), binary: () => FAKE_CODEX, appBinary: () => null, parentEnv: () => ENV, cwd: dir, ...over,
+  })
+  /** The thread of that number. */
+  const thread = (n: number): string => `${THREAD.slice(0, -1)}${n}`
+  /** What [made] has come to so far. */
+  const soFar = <T>(made: Promise<T>): { answer?: T } => {
+    const come: { answer?: T } = {}
+    void made.then((answer) => { come.answer = answer })
+    return come
+  }
+  const left = (pid: number | null): string => `[device] codex queue left running · pid ${pid}`
+  const over = (pid: number | null): string => `[device] codex queue ended · pid ${pid}`
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+    log = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { log.push(String(line)) })
+    // Stood in for, as a fake's pid can be a real process's.
+    signals = [vi.spyOn(process, 'kill').mockReturnValue(true)]
+    starts()
+  })
+  afterEach(() => {
+    const sent = signals.flatMap(({ mock }) => mock.calls)
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    expect(sent).toEqual([])
+  })
+
+  it('starts codex with startEngine, its output dropped', async () => {
+    const sent = queueOf().send(THREAD, 'hi', false, HOME)
+    expect(fake.starts).toEqual([
+      { file: FAKE_CODEX, args: ARGS, cwd: dir, env: { ...ENV, CODEX_HOME: HOME }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+    ])
+    fake.runs[0]!.end(0)
+    expect(await sent).toEqual({ outcome: 'queued' })
+  })
+
+  describe('its end', () => {
+    it.each<[number | null, number | null, CodexRunEnd]>([
+      // On Windows startEngine gives null for the runner's 213.
+      [0, 4242, 0], [3, 4242, 3], [213, 4242, 213], [null, 4242, 'unknown'], [null, null, 'not-started'],
+    ])('exit code %s of pid %s is %s', async (code, pid, end) => {
+      starts([pid])
+      const ran = run()
+      expect(fake.starts).toHaveLength(1)
+      fake.runs[0]!.end(code)
+      expect(await ran).toBe(end)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it.each<[string, Error]>([
+      ['nothing there', Object.assign(new Error('spawn codex ENOENT'), { code: 'ENOENT' })],
+      ['a batch file Harness does not start', new WindowsProgramRefused('codex.cmd')],
+      ['an argument with a NUL', Object.assign(new TypeError('must be a string without null bytes'), { code: 'ERR_INVALID_ARG_VALUE' })],
+    ])('a start that throws is not-started: %s', async (_, error) => {
+      const start = vi.fn((_given: EngineStart): EngineProcess => { throw error })
+      expect(await run(start)).toBe('not-started')
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+
+  it('at 10 s it answers the run itself', async () => {
+    const ran = soFar(run())
+    await advance(10 * SECOND - 1)
+    expect(ran).toEqual({})
+    await advance(1)
+    expect(ran).toEqual({ answer: { pid: 4242, ended: expect.any(Promise) } })
+
+    const sent = soFar(queueOf().send(THREAD, 'hi', false, HOME))
+    await advance(10 * SECOND - 1)
+    expect(sent).toEqual({})
+    await advance(1)
+    expect(sent).toEqual({ answer: { outcome: 'timeout' } })
+  })
+
+  it.each([0, 1, null])('the thread is busy until its process has ended (exit code %s)', async (code) => {
+    const queue = queueOf()
+    const sent = soFar(queue.send(THREAD, 'one', false, HOME))
+    await advance(10 * SECOND)
+    expect(sent).toEqual({ answer: { outcome: 'timeout' } })
+    for (const ms of [1, HOUR]) {
+      await advance(ms)
+      expect(await queue.send(THREAD, 'two', false, HOME)).toEqual(BUSY)
+      expect(fake.starts).toHaveLength(1)
+    }
+    const other = queue.send(OTHER, 'three', false, HOME)
+    expect(fake.starts).toHaveLength(2)
+    fake.runs[1]!.end(0)
+    expect(await other).toEqual({ outcome: 'queued' })
+
+    fake.runs[0]!.end(code)
+    await advance(0)
+    const next = queue.send(THREAD, 'four', false, HOME)
+    expect(fake.starts).toHaveLength(3)
+    fake.runs[2]!.end(0)
+    expect(await next).toEqual({ outcome: 'queued' })
+  })
+
+  it('is left 60 s after its start: one line, and one once it has ended', async () => {
+    void queueOf().send(THREAD, 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(1)
+    await advance(60 * SECOND - 1)
+    expect(log).toEqual([])
+    await advance(1)
+    expect(log).toEqual([left(4242)])
+    await advance(HOUR)
+    expect(log).toEqual([left(4242)])
+    fake.runs[0]!.end(0)
+    await advance(0)
+    expect(log).toEqual([left(4242), over(4242)])
+    await advance(HOUR)
+    expect(log).toEqual([left(4242), over(4242)])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('one that ends before its 60 s says nothing', async () => {
+    void queueOf().send(THREAD, 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(1)
+    await advance(60 * SECOND - 1)
+    fake.runs[0]!.end(0)
+    await advance(0)
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(HOUR)
+    expect(log).toEqual([])
+  })
+
+  it('a computer asleep does not spend its 60 s', async () => {
+    void queueOf().send(THREAD, 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(1)
+    await advance(20 * SECOND)
+    computerSleeps(HOUR)
+    await advance(0)
+    expect(log).toEqual([])
+    // The tick of the sleep counts 1 s.
+    await advance(39 * SECOND - 1)
+    expect(log).toEqual([])
+    await advance(1)
+    expect(log).toEqual([left(4242)])
+  })
+
+  it('with 4 left every send is busy', async () => {
+    const queue = queueOf()
+    for (const n of [1, 2, 3, 4]) void queue.send(thread(n), 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(4)
+    await advance(60 * SECOND)
+    expect(log).toEqual(fake.runs.map(({ pid }) => left(pid)))
+    expect(await queue.send(thread(5), 'hi', false, HOME)).toEqual(BUSY)
+    expect(fake.starts).toHaveLength(4)
+    expect([queue.can(false), queue.can(true)]).toEqual([true, true])
+    expect(await queue.send(thread(5), '', false, HOME)).toEqual(REFUSED)
+
+    fake.runs[0]!.end(0)
+    await advance(0)
+    const sent = queue.send(thread(5), 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(5)
+    fake.runs[4]!.end(0)
+    expect(await sent).toEqual({ outcome: 'queued' })
+  })
+
+  it('one under its 60 s is not counted, and of 5 that came to be left 2 must end', async () => {
+    const queue = queueOf()
+    for (const n of [1, 2, 3]) void queue.send(thread(n), 'hi', false, HOME)
+    await advance(1)
+    void queue.send(thread(4), 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(4)
+    await advance(60 * SECOND - 1)
+    expect(log).toHaveLength(3)
+    // The fourth is 59 999 ms old.
+    void queue.send(thread(5), 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(5)
+    await advance(60 * SECOND)
+    expect(log).toHaveLength(5)
+    for (const { end } of fake.runs.slice(0, 2)) {
+      expect(await queue.send(thread(6), 'hi', false, HOME)).toEqual(BUSY)
+      end(0)
+      await advance(0)
+    }
+    void queue.send(thread(6), 'hi', false, HOME)
+    expect(fake.starts).toHaveLength(6)
+  })
+
+  it('no line carries the thread, the words or the home', async () => {
+    void queueOf().send(THREAD, 'fix the login bug', false, HOME)
+    expect(fake.starts).toHaveLength(1)
+    await advance(60 * SECOND)
+    fake.runs[0]!.end(1)
+    await advance(0)
+    expect(log).toHaveLength(2)
+    for (const part of [THREAD, 'fix the login bug', HOME, dir, FAKE_CODEX]) expect(log.join('\n')).not.toContain(part)
+  })
+})
+
 describe('codex queue on Windows', () => {
   // PATH there is the daemon's own, with no login shell. The ChatGPT app holds a Codex of its own, which runs its
   // threads (docs/plans/2026-11-19-dial-windows-vm-notes.md `## Task 37`, section 2), as on macOS.
@@ -556,34 +761,15 @@ describe('codex queue on Windows', () => {
       onTestFinished(() => { Object.defineProperty(process, 'platform', platform) })
     })
 
-    /** Codex as npm installs it (fixtures/npm-codex.cmd, the VM's codex.cmd byte for byte), with a node.exe beside it. */
-    function npmCodex() {
-      const npm = join(dir, 'npm')
-      const script = join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
-      mkdirSync(dirname(script), { recursive: true })
-      writeFileSync(script, '')
-      const shim = join(npm, 'codex.cmd')
-      writeFileSync(shim, readFileSync(join(import.meta.dirname, '..', '..', 'lib', 'windows', 'fixtures', 'npm-codex.cmd')))
-      const node = join(npm, 'node.exe')
-      writeFileSync(node, '')
-      return { shim, script, node }
-    }
-
-    it('starts the npm shim\'s node on its script, hidden, with no shell', async () => {
-      const { shim, script, node } = npmCodex()
-      vi.mocked(execFile).mockImplementationOnce(((_file: string, _args: string[], _options: object, done: (error: null) => void) => {
-        done(null)
-        return { pid: 1, stdin: null }
-      }) as unknown as typeof execFile)
+    it('starts the shim with startEngine, with no shell', async () => {
+      const shim = join(dir, 'codex.cmd')
+      const { start, starts, runs } = fakeStart()
       const env = { PATH: dir, CODEX_HOME: join(dir, 'codex-home') }
       const args = ['queue', '--thread', THREAD, '--message=fix&calc 100%PATH%']
-      expect(await codexQueueDeps().run(shim, args, { cwd: dir, env, timeoutMs: 10_000 })).toBe(0)
-      const [file, given, how] = vi.mocked(execFile).mock.calls.at(-1)! as unknown as
-        [string, string[], { shell?: unknown; windowsHide?: boolean; env?: NodeJS.ProcessEnv; cwd?: string }]
-      expect(file).toBe(node)
-      expect(given).toEqual([script, ...args])
-      expect(how).toMatchObject({ cwd: dir, env, windowsHide: true })
-      expect(how.shell).toBeUndefined()
+      const end = codexQueueDeps(undefined, start).run(shim, args, { cwd: dir, env, timeoutMs: 10_000 })
+      expect(starts).toEqual([{ file: shim, args, cwd: dir, env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }])
+      runs[0]!.end(0)
+      expect(await end).toBe(0)
     })
 
     /** The ChatGPT app's package as Windows installs it, in a folder named for its version, with its codex.exe. */
@@ -687,9 +873,7 @@ describe('codex queue on Windows', () => {
     it('a batch file only cmd.exe could run is not started', async () => {
       const other = join(dir, 'codex.cmd')
       writeFileSync(other, '@echo off\r\nstart calc %*\r\n')
-      const before = vi.mocked(execFile).mock.calls.length
       expect(await codexQueueDeps().run(other, ['queue'], options())).toBe('not-started')
-      expect(vi.mocked(execFile).mock.calls.length).toBe(before)
     })
   })
 })

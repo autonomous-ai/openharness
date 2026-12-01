@@ -141,6 +141,24 @@ describe("the devices' dial-usage.json", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('a stop\'s flag stays 1; its counts stop at DIAL_USAGE_MAX_COUNT', () => {
+    const file = aFile()
+    const { usage } = open(file)
+    usage.add('dial_stop_codex_installation_days')
+    usage.add('dial_stop_codex_installation_days')
+    for (const metric of ['dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang'] as const) {
+      usage.add(metric, DIAL_USAGE_MAX_COUNT - 1)
+      usage.add(metric, 5)
+    }
+    flush()
+    expect(saved(file).days).toEqual({
+      [TODAY]: {
+        dial_stop_codex_installation_days: 1, dial_stop_codex: DIAL_USAGE_MAX_COUNT,
+        dial_stop_codex_ask: DIAL_USAGE_MAX_COUNT, dial_stop_codex_ask_rang: DIAL_USAGE_MAX_COUNT,
+      },
+    })
+  })
+
   it('counts nothing signed out, and firstEver stays unspent', () => {
     const file = aFile()
     let signedIn = false

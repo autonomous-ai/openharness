@@ -392,6 +392,10 @@ describe.skipIf(process.platform === 'win32')('how a one-shot ends', () => {
       expect(engines).toEqual([])
       await advance(SECOND)
       expect(engines).toHaveLength(1)
+      // After a failure it is said to be ready once it has lived 10 s.
+      await advance(10 * SECOND - 1)
+      expect(readied(engine)).toBe(0)
+      await advance(1)
       expect(readied(engine)).toBe(1)
     })
   })
@@ -666,6 +670,9 @@ describe.skipIf(process.platform === 'win32')('how a one-shot ends', () => {
       expect(engines).toHaveLength(2)
       await advance(SECOND)
       expect(engines).toHaveLength(3)
+      await advance(10 * SECOND - 1)
+      expect(readied('claude')).toBe(1)
+      await advance(1)
       expect(readied('claude')).toBe(2)
     })
 

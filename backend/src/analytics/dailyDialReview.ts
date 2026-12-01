@@ -138,12 +138,19 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
         ...DIAL_NOTICE_KINDS.flatMap(k => line(`Rule: ${k}`, noticed, sum(`dial_notice_${k}`))),
         ...line('Quiet: the person was with that agent', noticed, sum('dial_notice_present')),
         ...line("Quiet, rung: the person had gone by its turn's end", noticed, sum('dial_notice_present_roused')),
+        // The stops heard show with their engine's flag, even at 0, as 0 asks is the signal. With no flag they have no
+        // row: a report of 64 names can carry the asks and not the flag.
         // The second look asks only where Harness's skill is on, so its computers are the skill's. Those show before any
         // CLI counts a yes, so an engine's rows wait for one; then its rang row shows even at 0, as 0 rings is the signal.
         ...DIAL_SKILL_ENGINES.flatMap(e => {
+          const stopped = computerDays(`dial_stop_${e}_installation_days`)
+          const stops = (name: string, metric: string) => line(`${e}: ${name} (computer-days; stops)`, stopped, sum(metric))
+          const heard = COLUMNS.some(k => stopped.cells(k) > 0) ? [...stops('stops heard', `dial_stop_${e}`),
+            ...stops('stops that ask', `dial_stop_${e}_ask`),
+            ...stops('stops that ask, rang in that turn', `dial_stop_${e}_ask_rang`)] : []
           const yeses = sum(`dial_nudge_${e}`), skill = computerDays(`dial_skill_${e}_installation_days`)
-          if (!COLUMNS.some(k => yeses(k) > 0)) return []
-          return [...line(`${e}: second looks, yes (skill computer-days; yeses)`, skill, yeses),
+          if (!COLUMNS.some(k => yeses(k) > 0)) return heard
+          return [...heard, ...line(`${e}: second looks, yes (skill computer-days; yeses)`, skill, yeses),
             ...line(`${e}: second looks, rang after (skill computer-days; rings)`, skill, sum(`dial_nudge_${e}_rang`))]
         }),
       ] },
@@ -269,6 +276,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       'day is the last complete UTC day; d7 and d28 the 7 and 28 complete days before today.',
       "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
       'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
+      'Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.',
       "Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.",
     ],
     coverage: outsideCells(of('health_cli_collector_days')),

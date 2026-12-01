@@ -39,7 +39,9 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
       dial_d28_returning_installations: 1, dial_skill_claude_installation_days: 1, dial_notice_installation_days: 1,
       dial_notice_claude_installation_days: 1, dial_notice_claude: 2, dial_notice_shown: 2, dial_notice_answered_10m: 1,
       dial_notice_waiting_claude_installation_days: 1, dial_notice_waiting_claude_shown: 2,
-      dial_notice_waiting_claude_answered_30s_to_2m: 1 } })
+      dial_notice_waiting_claude_answered_30s_to_2m: 1,
+      dial_stop_claude_installation_days: 1, dial_stop_claude: 4, dial_stop_claude_ask: 2, dial_stop_claude_ask_rang: 1,
+      dial_stop_codex_installation_days: 1, dial_stop_codex: 3, dial_stop_codex_ask: 2, dial_stop_codex_ask_rang: 1 } })
   // Five computers outside the team, one of the team's, and a development build's report that is kept nowhere.
   for (const n of [1, 2, 3, 4, 5]) expect(await usage.ingestProductUsage(outside, report(`dial-outside-${n}`), now)).toMatchObject({ accepted: true })
   expect(await usage.ingestProductUsage(staff, report('dial-staff-1'), now)).toMatchObject({ accepted: true })
@@ -89,6 +91,11 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
   expect(skill(section.outsideTeam, 'Reach: shown')?.events?.day).toBe(10)
   expect(section.outsideTeam.find(s => s.name === 'Dial skill')!.rows.filter(r => r.name.startsWith('Answered'))).toEqual([])
   expect(skill(section.team, 'claude: skill installed (computer-days)')?.computers.day).toBe('<5')
+  for (const [name, stops] of [['claude: stops heard', 20], ['claude: stops that ask', 10], ['claude: stops that ask, rang in that turn', 5],
+    ['codex: stops heard', 15], ['codex: stops that ask', 10], ['codex: stops that ask, rang in that turn', 5]] as const) {
+    expect(skill(section.outsideTeam, `${name} (computer-days; stops)`)).toMatchObject({ computers: { day: 5 }, events: { day: stops } })
+    expect(skill(section.team, `${name} (computer-days; stops)`)).toMatchObject({ computers: { day: '<5' }, events: { day: '<5' } })
+  }
   const waiting = (sections: typeof section.outsideTeam, name: string) => sections.find(s => s.name === 'Waiting cards')?.rows
     .find(r => r.name === `claude: ${name}`)
   expect(waiting(section.outsideTeam, 'shown')).toMatchObject({ computers: { day: 5 }, events: { day: 10 } })

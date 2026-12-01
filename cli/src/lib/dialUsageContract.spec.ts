@@ -106,6 +106,17 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
+  // docs/plans/2026-12-01-dial-stop-counts-design.md, "Names": written out from it, not from the contract's lists.
+  it('names the stops heard: eight names, two of them computer flags', () => {
+    const eight = ['dial_stop_claude_installation_days', 'dial_stop_claude', 'dial_stop_claude_ask', 'dial_stop_claude_ask_rang',
+      'dial_stop_codex_installation_days', 'dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang']
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_stop_/.test(m)).sort()).toEqual([...eight].sort())
+    expect(DIAL_FLAG_METRICS.filter((m) => /^dial_stop_/.test(m)).sort()).toEqual(
+      ['dial_stop_claude_installation_days', 'dial_stop_codex_installation_days'])
+    const usage = new Set<string>(DIAL_USAGE_METRICS)
+    for (const name of eight) expect(usage.has(name), name).toBe(true)
+  })
+
   // The contract imports nothing, so this pins its words to the devices' own.
   it('names a notice\'s answers and kinds as lib/dialNotice.ts does', () => {
     // `not needed` is an answer and no count.

@@ -16,7 +16,7 @@ import { type HostAdapter, oncePerCaller, type Pane, type Place } from './adapte
 import { AppWake } from './appWake.js'
 import { createClaudeAppAdapter } from './claudeApp.js'
 import { createCodexAppAdapter } from './codexApp.js'
-import type { CodexQueueResult } from './codexQueue.js'
+import { createCodexQueue, type CodexQueueResult, type CodexRunEnd } from './codexQueue.js'
 import { codexServed, type CodexServedDeps, type Served, type ServedAsk } from './codexServed.js'
 import type { HcPrompt } from './hcClient.js'
 import { createHerdrAdapter } from './herdr.js'
@@ -3810,6 +3810,28 @@ describe('ObservedSource and codex queue', () => {
     expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj has not taken your last words yet.' })
     expect(actions.orcaSend).not.toHaveBeenCalled()
     expect(actions.count.mock.calls).toEqual([['pending']])
+  })
+
+  // The real queue: its `codex queue` is past its 10 s and still runs, as one that renews its login first can.
+  it('words said again while they may still be queued are not queued or typed again', async () => {
+    const { src, actions } = given(inOrca)
+    let end!: () => void
+    const ended = new Promise<void>((resolve) => { end = resolve })
+    const run = vi.fn(async (): Promise<CodexRunEnd> => 0).mockResolvedValueOnce({ pid: 4242, ended })
+    const queue = createCodexQueue({
+      run, binary: () => '/fake/bin/codex', appBinary: () => null, parentEnv: () => ({}), readLoginShell: () => {}, platform: 'linux', cwd: '/home/u',
+    })
+    actions.codexQueue.send.mockImplementation((...words) => queue.send(...words))
+    const say = () => src.send(src.list()[0], 'next')
+    expect(await say()).toEqual({ ok: false, reason: 'proj did not answer.' })
+    expect(await say()).toEqual({ ok: false, reason: 'proj has not taken your last words yet.' })
+    expect(run).toHaveBeenCalledTimes(1)
+    end()
+    await ended
+    expect(await say()).toEqual({ ok: true })
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(actions.orcaSend).not.toHaveBeenCalled()
+    expect(actions.count.mock.calls).toEqual([['codex-timeout'], ['pending'], ['codex']])
   })
 
   it('a session that ended, or moved to another terminal, while the queue ran is not typed into', async () => {
