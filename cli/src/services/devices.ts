@@ -2278,8 +2278,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { agent } = outside(agentId)!
       return { session: listedAgent(agentId, agent).session, live: !agent.ended, name: agent.name }
     },
-    // Only the observed source tells Clarify's turn: the words another source takes wait for nothing.
-    rests: async (agentId) => outside(agentId)?.source === observed ? observed!.rests(agentId) : true,
+    takesClarify: (agentId) => cableHost.takesClarify(outside(agentId)),
+    // Only the observed source tells Clarify's turn, so one that takes it is its own.
+    rests: (agentId) => observed!.rests(agentId),
     send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
     clock: Date.now,
   })
@@ -3552,7 +3553,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     notice: noticeHandler((ask) => {
       let answer: { result: NoticeResult; id?: string } = { result: 'no dial' }
       part.call('notices', () => {
-        // Only a session's notice: none other is ever nudged. Nor one held back, which is no ring.
+        // Only a session's notice: none other is ever nudged. Nor one of Clarify's turn: with a dial or with none it rings
+        // nowhere, and is asked again in its app.
         const { agentId } = noticeCaller(ask)
         if (ask.engine && ask.sessionId && !clarifying(agentId)) noteRang(agentId)
         const { result, card } = notices.notify(ask)

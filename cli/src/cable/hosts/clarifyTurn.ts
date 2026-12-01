@@ -9,8 +9,8 @@
 /** How long a press waits for its agent to rest. Queued behind a turn its start could not be told from a cron's round, a
  *  message of the person's or a turn another plugin's hook goes on with, and one of those would be swallowed. */
 export const CLARIFY_REST_MS = 20_000
-/** How long after its route answered a start may still be Clarify's. Longer, as when `/compact` or a long Stop hook stood
- *  between, it may be anyone's. */
+/** How long after its words went, or its route answered, a start may still be Clarify's. Longer, as when `/compact` or a long
+ *  Stop hook stood between, it may be anyone's. */
 export const CLARIFY_START_MS = 15_000
 /** How long a turn is quiet at most: its stop and an Esc may both be lost. */
 export const CLARIFY_TURN_MS = 600_000
@@ -25,38 +25,64 @@ export interface ClarifySent {
   readonly sure: boolean
   /** What was heard of the session by then, counted (Entry.heard): nothing more until its own start. */
   readonly heard: number
-  /** When its route answered; none yet. */
-  answeredAt?: number
+  /** When its words went; once its route answered, when that was. */
+  at: number
 }
 
 /** Whether the start heard at [now], with that much heard of its session before it, is Clarify's. Any doubt is no; a clock
  *  that went back more than its 15 s tells nothing. */
 export function isClarifyStart(sent: ClarifySent, { heard, now }: { heard: number; now: number }): boolean {
-  return sent.sure && heard === sent.heard
-    && (sent.answeredAt === undefined || Math.abs(now - sent.answeredAt) <= CLARIFY_START_MS)
+  return sent.sure && heard === sent.heard && Math.abs(now - sent.at) <= CLARIFY_START_MS
 }
 
-/** Each agent's Clarify turn: quiet from its start, its end told silent, and nothing after. In memory alone: a restart of
- *  the devices ends every one. */
+interface ClarifyTurn {
+  readonly begunAt: number
+  /** Quiet, until its Stop is heard, or its end told with none. */
+  phase: 'quiet' | 'stopped' | 'ended'
+  /** A Stop of its was reported. */
+  reported?: true
+}
+
+/** Each agent's Clarify turn: quiet from its start to its first Stop, that Stop's own report and its end told silent, and
+ *  nothing after. A turn can go on past its Stop, as another plugin's Stop hook blocks it or its lead waits for its subagents:
+ *  what it does then is work. In memory alone: a restart of the devices ends every one. */
 export class ClarifyTurns {
   /** By agent, the one begun longest ago first. */
-  private readonly turns = new Map<string, { readonly begunAt: number; ended?: true }>()
+  private readonly turns = new Map<string, ClarifyTurn>()
 
   /** Only differences of [now] are read. */
   constructor(private readonly now: () => number) {}
 
   begin(agentId: string): void {
     this.turns.delete(agentId)
-    this.turns.set(agentId, { begunAt: this.now() })
+    this.turns.set(agentId, { begunAt: this.now(), phase: 'quiet' })
     if (this.turns.size <= CLARIFY_TURNS_MAX) return
     const [oldest] = this.turns.keys()
     this.turns.delete(oldest!)
   }
 
-  /** Its turn's end is told: nothing for one that is not quiet. */
+  /** A Stop of it was heard: its turn's own, or a further one, which says that the turn went on past that. */
+  stopped(agentId: string): void {
+    const turn = this.standing(agentId)
+    if (turn?.phase === 'quiet') turn.phase = 'stopped'
+    else this.over(agentId)
+  }
+
+  /** It goes on, past its Stop or its end if one was heard. */
+  wentOn(agentId: string): void {
+    if (this.standing(agentId)?.phase !== 'quiet') this.over(agentId)
+  }
+
+  /** A Stop of it was reported, and not blocked: its turn's own, and the next one is of a further Stop, which it may beat. */
+  reported(agentId: string): void {
+    const turn = this.standing(agentId)
+    if (turn) turn.reported = true
+  }
+
+  /** Its turn's end is told: nothing for an agent in none. */
   ended(agentId: string): void {
     const turn = this.standing(agentId)
-    if (turn) turn.ended = true
+    if (turn) turn.phase = 'ended'
   }
 
   /** A start, a prompt over, Esc, its leaving: forgotten. */
@@ -66,23 +92,23 @@ export class ClarifyTurns {
 
   /** Quiet now. */
   turn(agentId: string): boolean {
-    const turn = this.standing(agentId)
-    return turn !== undefined && !turn.ended
+    return this.standing(agentId)?.phase === 'quiet'
   }
 
   /** The last end told was its turn's. */
   end(agentId: string): boolean {
-    return this.standing(agentId)?.ended === true
+    return this.standing(agentId)?.phase === 'ended'
   }
 
-  /** Either. */
+  /** The next report of a Stop is its turn's own. */
   look(agentId: string): boolean {
-    return this.standing(agentId) !== undefined
+    const turn = this.standing(agentId)
+    return turn !== undefined && !turn.reported
   }
 
   /** Its turn, in its 10 minutes. Past them, or by a clock that went back behind its start, it is forgotten and not only
    *  unread: a clock that comes to the same time again would make it quiet again. */
-  private standing(agentId: string): { ended?: true } | undefined {
+  private standing(agentId: string): ClarifyTurn | undefined {
     const turn = this.turns.get(agentId)
     if (!turn) return undefined
     const age = this.now() - turn.begunAt

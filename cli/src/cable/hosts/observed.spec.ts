@@ -11903,19 +11903,58 @@ describe('ObservedSource and Clarify\'s turn', () => {
       expect(r.looks()).toBe(1)
       await r.advance(1)
       expect(r.looks()).toBe(2)
-      // As it comes to rest again, at 14.5 s, and not as it was about to.
+      // As it comes to rest again, at 14 s, and not as it was about to.
       r.hook('turn-start')
-      await r.stopped()
-      await r.advance(SETTLES - 500)
+      r.hook('turn-error')
+      const timers = vi.getTimerCount()
+      for (let n = 0; n < 5; n++) other(n)
+      expect(vi.getTimerCount()).toBe(timers)
+      await r.advance(SETTLES - 1)
       expect(r.looks()).toBe(2)
-      await r.advance(500)
+      await r.advance(1)
       expect(r.looks()).toBe(3)
-      await r.advance(4_500)
-      expect([wait, r.looks()]).toEqual([{ rests: false }, 4])
+      await r.advance(6_000)
+      expect([wait, r.looks()]).toEqual([{ rests: false }, 5])
       r.hook('turn-start')
       await r.stopped()
       await r.advance(MINUTE)
-      expect([wait, r.looks()]).toEqual([{ rests: false }, 4])
+      expect([wait, r.looks()]).toEqual([{ rests: false }, 5])
+    })
+
+    it('no more once over, and not as it comes to rest after that', async () => {
+      const r = atWork()
+      const wait = r.waits()
+      await r.advance(17_000)
+      await r.stopped()
+      await r.advance(1_500)
+      expect(wait).toEqual({ rests: false })
+      await r.advance(MINUTE)
+      expect(r.looks()).toBe(0)
+    })
+
+    // Its hooks say that it is not, whatever its record does.
+    it.each<[string, (r: Rig) => unknown, (r: Rig) => unknown]>([
+      ['it waits on a prompt', (r) => r.asks(), (r) => r.hook('turn-error')],
+      ['a stop heard at its prompt is to be reported', async (r) => {
+        r.hook('turn-aborted')
+        await r.advance(MINUTE)
+        r.report()
+        r.hook('turn-start')
+        r.hook('turn-aborted')
+        r.hook('turn-stop')
+        await r.advance(3_000)
+      }, (r) => r.report()],
+    ])('though its record reads idle, while %s', async (_what, given, rests) => {
+      const r = atWork()
+      r.record('idle')
+      await given(r)
+      await r.advance(2_500)
+      const wait = r.waits()
+      await r.advance(400)
+      expect([wait, await r.send()]).toEqual([{}, BUSY])
+      rests(r)
+      await r.advance(SETTLES)
+      expect(wait).toEqual({ rests: true })
     })
 
     // Its hooks run before Claude Code marks its turn over, or going on, in its record: read sooner, that may say idle of a turn
