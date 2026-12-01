@@ -14796,6 +14796,27 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     await vi.waitFor(() => expect(held(other)).toBe(DIAL_SKILL))
   })
 
+  it('a Codex home under the temporary folder is set up nothing', async () => {
+    vi.useFakeTimers()
+    const temporary = join(homes, 't', 'codex')
+    const work = join(homes, 'work', 'codex')
+    for (const home of [temporary, work]) mkdirSync(home, { recursive: true })
+    vi.stubEnv('TMPDIR', join(homes, 't'))
+    // The temporary one first: once the other is set up, the scan has passed it.
+    for (const [id, home] of [['cx-temporary', temporary], ['cx-work', work]]) {
+      readers.known.set(id, 'app')
+      readers.owners.set(id, { engine: 'codex', pid: 91, tty: null,
+        record: join(home, 'sessions', '2026', '11', '16', 'rollout-2026-11-16T00-00-00-a.jsonl') })
+    }
+    start({ faults: ['fleet'], listen: fakeListener().listen })
+    seen.host.watching!(true)
+
+    await vi.waitFor(() => expect(held(work)).toBe(DIAL_SKILL))
+
+    expect(existsSync(join(temporary, 'skills'))).toBe(false)
+    expect(logs.filter((line) => line === '[device] dial setup · codex · skipped · temporary')).toHaveLength(1)
+  })
+
   it('with no claude or codex given, the daemon\'s own lookups are used and find none', async () => {
     // An empty PATH and home: no `claude` or `codex` of the developer's is found, or run.
     const empty = mkdtempSync(join(homes, 'path-'))

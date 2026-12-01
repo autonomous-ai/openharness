@@ -17,8 +17,8 @@
  * of its own: it rides the gateway's sessions, and borrows the dial's walk and stroke through the core.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, statSync, writeFileSync, type Stats } from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync, realpathSync, statSync, writeFileSync, type Stats } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
@@ -96,6 +96,7 @@ import { PetStore } from '../cable/pets/store.js'
 import { DialLog } from '../cable/dialLog.js'
 import { DialVerdicts, greetedAsDial } from '../cable/dialPortVerdicts.js'
 import { createDialSetup } from '../cable/dialSetup.js'
+import { temporaryRoots } from '../cable/codexTemporaryHome.js'
 import { carriedClaudePlugin, claudeFound, type ClaudePluginSource, type ClaudeRun } from '../devices/claudePlugin.js'
 import { codexFound } from '../devices/codexPlugin.js'
 import { claudePluginState, installedSkills } from '../devices/dialSkill.js'
@@ -910,6 +911,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const orca = orcaHomes.get()
       return { claude: [...moved.claude, ...orca.claude], codex: [...moved.codex, ...orca.codex] }
     },
+    // Once a process start. os.homedir() honours HOME, so a daemon under test with a home in a temporary folder has no
+    // root that holds it.
+    temporary: temporaryRoots({ platform: apps.platform, tmpdir: tmpdir(), home: homedir(), realpath: realpathSync }),
     removed: () => readRemoved(core.dataDir),
     // Cloud harnesses are in this view too, and match nothing: their engines are their own (fo, devin-cloud,
     // cursor-cloud).
