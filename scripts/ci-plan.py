@@ -231,6 +231,12 @@ LINUX_E2E_ORCA_FILES = ("cli/e2e/dialOrcaFocus.e2e.ts", "cli/e2e/dialOrcaFullRin
 # beside the PR's own files; its deletion too, as a canary path's does.
 LINUX_E2E_ORCA_PATHS = ("cli/e2e/harness/orcaHost.ts", "cli/e2e/harness/inOrca.ts", "cli/e2e/harness/fakeOrca.ts",
                         "cli/src/cable/hosts/orca.ts", "cli/e2e/harness/pluginLoop.ts", "cli/e2e/harness/pluginDial.ts")
+# The hooks that wait while their session is admitted, and what they run on: the registry, the transcript bindings, the
+# wait, the hook server and the hook. A change to one runs the file beside the PR's own; its deletion too, as the Orca
+# paths' does.
+LINUX_E2E_HOOK_WAIT_FILES = ("cli/e2e/hookWait.e2e.ts",)
+LINUX_E2E_HOOK_WAIT_PATHS = ("cli/src/lib/registry.ts", "cli/src/engines/transcriptBindings.ts",
+                             "cli/src/core/engines/sessionHookWait.ts", "cli/src/hookServer.ts", "cli/hook/notify.mjs")
 # The dial app eval's tier B files (docs/plans/2026-11-21-dial-app-eval-design.md,
 # docs/plans/2026-11-22-dial-eval-vscode-cursor-design.md for VS Code's and Cursor's and
 # docs/plans/2026-11-22-dial-eval-orca-design.md for Orca's), and what they cover: the hosts' adapters, the eval's
@@ -592,6 +598,11 @@ def linux_e2e_orca_path(path):
     return path in LINUX_E2E_ORCA_PATHS
 
 
+def linux_e2e_hook_wait_path(path):
+    """What linux-e2e runs LINUX_E2E_HOOK_WAIT_FILES for."""
+    return path in LINUX_E2E_HOOK_WAIT_PATHS
+
+
 def linux_e2e_app_eval_path(path):
     """What linux-e2e runs LINUX_E2E_APP_EVAL_FILES for."""
     return any(listed(entry, path) for entry in LINUX_E2E_APP_EVAL_PATHS)
@@ -606,7 +617,7 @@ def e2e_owners(path):
     """The end-to-end suites whose own paths include this path."""
     suites = {"windows-e2e"} if windows_e2e(path) else set()
     if (linux_e2e_file(path) or linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
-            or linux_e2e_app_eval_path(path)):
+            or linux_e2e_hook_wait_path(path) or linux_e2e_app_eval_path(path)):
         suites.add("linux-e2e")
     if dial_hosts_path(path):
         suites.add("dial-hosts")
@@ -626,8 +637,8 @@ def select(paths, present=None):
     """Each changed path runs its owners' suites, the end-to-end suites whose own paths include it, and every suite
     that declares reading it (PR_READS); a path a suite owns, a component or an end-to-end one, runs the cross-read
     scan too. linux-e2e runs an e2e file only when the diff leaves it in the tree (present: the paths it adds or
-    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files and the dial app
-    eval's for any change to what they cover."""
+    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files, hookWait's and the
+    dial app eval's for any change to what they cover."""
     selected, reasons = set(), {}
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
@@ -638,6 +649,7 @@ def select(paths, present=None):
         if (own | e2e_owners(path)) - {"cross-read-scan"}:
             scopes.add("cross-read-scan")
         if present is not None and path not in present and not (linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
+                                                                 or linux_e2e_hook_wait_path(path)
                                                                  or linux_e2e_app_eval_path(path)):
             scopes.discard("linux-e2e")
         selected |= scopes
@@ -1263,10 +1275,9 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
 def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     """What the running end-to-end suites' jobs read besides their flags: whether windows-e2e adds arm64 (for a
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
-    (cli/-relative; a run by hand's files, else the present paths', the Orca files and the dial app eval's for what they
-    cover, and the canary
-    for what it runs for or when its job's definition changed alone) and rows, or the full suite above
-    LINUX_E2E_FILES_MAX files."""
+    (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's and the dial app eval's for
+    what they cover, and the canary for what it runs for or when its job's definition changed alone) and rows, or the
+    full suite above LINUX_E2E_FILES_MAX files."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
@@ -1275,6 +1286,8 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
         if files is None:
             files = [path for path in paths if (present is None or path in present) and linux_e2e_file(path)]
             for covered, listed_files, name in ((linux_e2e_orca_path, LINUX_E2E_ORCA_FILES, "LINUX_E2E_ORCA_FILES"),
+                                                (linux_e2e_hook_wait_path, LINUX_E2E_HOOK_WAIT_FILES,
+                                                 "LINUX_E2E_HOOK_WAIT_FILES"),
                                                 (linux_e2e_app_eval_path, LINUX_E2E_APP_EVAL_FILES,
                                                  "LINUX_E2E_APP_EVAL_FILES")):
                 if not any(covered(path) for path in paths):
