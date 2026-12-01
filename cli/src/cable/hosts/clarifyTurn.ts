@@ -37,15 +37,16 @@ export function isClarifyStart(sent: ClarifySent, { heard, now }: { heard: numbe
 
 interface ClarifyTurn {
   readonly begunAt: number
-  /** Quiet, until its Stop is heard, or its end told with none. */
-  phase: 'quiet' | 'stopped' | 'ended'
+  /** Its Stop was not heard yet, or was, or its end was told, with a Stop or with none. */
+  phase: 'begun' | 'stopped' | 'ended'
   /** No report of its own is to come. */
   reported?: true
 }
 
 /** Each agent's Clarify turn: quiet from its start to its first Stop, that Stop's own report and its end told silent, and
  *  nothing after. A turn can go on past its Stop, as another plugin's Stop hook blocks it or its lead waits for its subagents:
- *  what it does then is work. In memory alone: a restart of the devices ends every one. */
+ *  what it does then is work. The engine runs its Stop hooks side by side, so either of the Stop and its report says that it
+ *  came. In memory alone: a restart of the devices ends every one. */
 export class ClarifyTurns {
   /** By agent, the one begun longest ago first. */
   private readonly turns = new Map<string, ClarifyTurn>()
@@ -55,7 +56,7 @@ export class ClarifyTurns {
 
   begin(agentId: string): void {
     this.turns.delete(agentId)
-    this.turns.set(agentId, { begunAt: this.now(), phase: 'quiet' })
+    this.turns.set(agentId, { begunAt: this.now(), phase: 'begun' })
     if (this.turns.size <= CLARIFY_TURNS_MAX) return
     const [oldest] = this.turns.keys()
     this.turns.delete(oldest!)
@@ -64,13 +65,13 @@ export class ClarifyTurns {
   /** A Stop of it was heard: its turn's own, or a further one, which says that the turn went on past that. */
   stopped(agentId: string): void {
     const turn = this.standing(agentId)
-    if (turn?.phase === 'quiet') turn.phase = 'stopped'
+    if (turn?.phase === 'begun') turn.phase = 'stopped'
     else this.over(agentId)
   }
 
-  /** It goes on, past its Stop or its end if one was heard. */
+  /** It goes on, past its Stop or its end if one was told. */
   wentOn(agentId: string): void {
-    if (this.standing(agentId)?.phase !== 'quiet') this.over(agentId)
+    if (!this.turn(agentId)) this.over(agentId)
   }
 
   /** Its turn's own report came, a no, or none will come: the next one is of a further Stop, which it may beat. */
@@ -92,7 +93,8 @@ export class ClarifyTurns {
 
   /** Quiet now. */
   turn(agentId: string): boolean {
-    return this.standing(agentId)?.phase === 'quiet'
+    const turn = this.standing(agentId)
+    return turn?.phase === 'begun' && !turn.reported
   }
 
   /** The last end told was its turn's. */
