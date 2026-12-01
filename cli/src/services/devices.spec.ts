@@ -6932,6 +6932,7 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     port.observed(hook('session-start', session))
     seen.host.watching!(true)
     port.swarms(null)
+    return port
   }
 
   it('the queue is wired with env.CODEX_HOME and the home directory', async () => {
@@ -7120,6 +7121,63 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
       expect(codexRuns).toHaveLength(1)
       expect((listener.noticeList(who) as { cards: Array<{ line: string }> }).cards.map(({ line }) => line)).toEqual(left)
     })
+
+  // Nothing ends a `codex queue` past its 10 s (cable/hosts/codexQueue.ts): its words may come later, as a turn no record
+  // tells, so it reads as the person's prompt.
+  describe('a codex queue past its 10 s, and the agent\'s card', () => {
+    const PLAIN = 'Connect the VPN so I can run the staging tests'
+    const WAITING = 'Waiting · Connect the VPN'
+    /** The card, and the dial's first words to its agent, whose `codex queue` goes on till `end`. */
+    const late = async (text: string) => {
+      vi.useFakeTimers()
+      let end!: () => void
+      const ended = new Promise<void>((resolve) => { end = resolve })
+      const listener = fakeListener()
+      const port = started({ codex: ending({ pid: 4242, ended }), listen: listener.listen })
+      const who = { engine: 'codex', sessionId: THREAD }
+      const { id } = listener.notice({ text, ...who }) as { id: string }
+      const answer = host().replyPin(id, ID)
+      if (!answer.ok) throw new Error(answer.message)
+      return {
+        port, end, ended,
+        voice: () => host().sendReply(answer.pin, 'Yes'),
+        plain: () => host().sendTurn(ID, 'Yes'),
+        lines: () => (listener.noticeList(who) as { cards: Array<{ line: string }> }).cards.map(({ line }) => line),
+      }
+    }
+
+    it.each<[words: 'voice' | 'plain', text: string, afterMs: number, left: string[]]>([
+      ['voice', PLAIN, 50_000, [PLAIN]],
+      ['voice', PLAIN, 600_000, []],
+      ['plain', PLAIN, 50_000, []],
+      ['voice', WAITING, 600_000, [WAITING]],
+      ['plain', WAITING, 50_000, [WAITING]],
+    ])('%s words, the card `%s`: their turn %i ms later leaves %j', async (words, text, afterMs, left) => {
+      const { port, lines, ...say } = await late(text)
+      expect(await say[words]()).toMatchObject({ ok: false, message: 'api did not answer.' })
+      await vi.advanceTimersByTimeAsync(afterMs)
+      expect(lines()).toEqual([text])
+      port.observed(hook('turn-start'))
+      expect(lines()).toEqual(left)
+    })
+
+    // The claim is let go at the answer, and the thread is not: pressed again the words do not go twice while it runs.
+    it('a Voice pressed again while it runs is refused and keeps the card, and once it has ended goes', async () => {
+      const { voice, end, ended, lines } = await late(WAITING)
+      expect(await voice()).toMatchObject({ ok: false, message: 'api did not answer.' })
+      for (const afterMs of [0, 60_000, 600_000]) {
+        await vi.advanceTimersByTimeAsync(afterMs)
+        expect(await voice()).toMatchObject({ ok: false, message: 'api has not taken your last words yet.' })
+      }
+      expect(lines()).toEqual([WAITING])
+      expect(codexRuns).toHaveLength(1)
+      end()
+      await ended
+      expect(await voice()).toEqual({ ok: true })
+      expect(lines()).toEqual([])
+      expect(codexRuns).toHaveLength(2)
+    })
+  })
 
   it('no log line carries the thread id, the words, the transcript\'s path or the Codex home', async () => {
     madeBy('orca-agents')
