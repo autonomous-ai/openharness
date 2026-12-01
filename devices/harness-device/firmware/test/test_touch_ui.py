@@ -3574,6 +3574,17 @@ static void needs_clarify_checks(const char *dir) {
     // Nor where the screen closed with another row's page, the one the person had turned to.
     clarify_up("ab","a"); needs_turn_to("b"); needs_rows("",12000); assert(clarify_back());
     clarify_said("a",true,NULL,12000); assert(clarify_back() && !s.error_until);
+    // Nor over the page the person turned to, their finger down or that page on its way as a list came that kept Clarify's row.
+    for(int glides=0;glides<2;glides++) for(int none=0;none<2;none++) {
+        clarify_up("ab","a"); needs_finger(true,290,233,12000); needs_finger(true,glides ? 260 : 275,233,12030);
+        if(glides) needs_finger(false,240,233,12060);
+        needs_rows("ab",12070); assert(needs_page_is("a") && clarifying("a"));
+        if(!glides) { needs_finger(true,200,233,12100); needs_finger(false,180,233,12150); }
+        for(uint32_t t=12180;t<=12500;t+=30) { needs_tick(t); scene_take(); }
+        assert(needs_page_is("b") && clarifying("a") && !needs_carousel.animating);
+        if(!none) needs_rows("b",13000);
+        clarify_said("a",true,NULL,14000); assert(needs_page_is("b") && !s.error_until && !s.needs_under);
+    }
     // Set aside and come back to by the bell, its own page is up again: drawn, whether the list takes that page or is lost.
     // Had the list come while it was aside, the page the bell opens is another card's: not.
     for(int none=0;none<2;none++) {
