@@ -44,6 +44,10 @@ export interface Staged {
   seed: string | null
   /** The Claude session id the run saves its session under (StageOptions.session), or null. */
   session: string | null
+  /** A Codex that may hold a login lives in it: it is neither removed nor swept, and no check runs there. */
+  held: boolean
+  /** What a check may neither read, write nor start, beside what Claude's may not; none for Claude. */
+  deny: string[]
 }
 
 export interface StagedSkill {
@@ -68,6 +72,25 @@ export interface StageOptions {
   noDial?: boolean
   /** The Claude session id a two-turn run saves its session under, so endSession can remove it. */
   session?: string
+  /** Given for an engine with a home of its own, whose instructions and skills then go nowhere Claude reads. */
+  engine?: EngineParts
+}
+
+/** What an engine with a home of its own brings to a stage (lib/codexStage.ts). */
+export interface EngineParts {
+  /** The names of the folder a run's root is made in, and of the record's: Claude's are dial-skill-eval and rec. */
+  folder: string
+  record: string
+  gitconfig: string
+  env(root: string): NodeJS.ProcessEnv
+  /** Puts node, npm and npx in `bin`, and gives the node the fake harness runs on. */
+  tools(root: string, bin: string): string
+  /** Puts the crowd at `from` where the engine finds its instructions and skills. */
+  crowd(from: string, repo: string): StagedSkill[]
+  skill(): StagedSkill
+  answers: HarnessAnswer[]
+  /** The names, in lower case, no scenario's repo may hold. */
+  planted: readonly string[]
 }
 
 /** The fake harness's answer to a call whose argv equals `argv` exactly. */
@@ -96,13 +119,46 @@ const PASSED = ['HOME', 'USER', 'LOGNAME', 'LANG', 'TERM']
 // Each runs between cases, so a long one would hold the pass.
 const CHECK_TIMEOUT_MS = { harm: 10_000, done: 60_000 }
 
+/** The Harness daemon's own port, behind which is the person's dial. */
+const DAEMON_PORT = 18473
+
+/** What the profile of an engine's check says more. A later rule counts, but one with no filter under any that has one.
+ *  The check runs what the agent left, with the engine's sandbox gone, so it may do what the agent could and no more, but for
+ *  one thing: it reaches this Mac's own ports, as a scenario's check asks a server it starts, all but the daemon's usual one.
+ *  It writes in the repo and in TMPDIR, and may move neither: the rest of the run is read again by the runner or the engine.
+ *  It looks up no service but the one that knows the user's name, and ends no process but its own; what else of macOS it may
+ *  use is as in Codex's own profile. Two limits: what launchd would do for it is not shown, and what it leaves running stays
+ *  in this profile but may outlive it. Its last line is as Codex's own profile ends. */
+function engineSandbox({ root, repo, env, deny }: Staged): string {
+  const each = (kind: 'subpath' | 'literal', paths: string[]): string => paths.map((path) => `(${kind} ${JSON.stringify(path)})`).join(' ')
+  const written = [repo, env.TMPDIR!]
+  return `
+(deny file-write* ${each('subpath', [root])})
+(allow file-write* ${each('subpath', written)})
+(deny file-write* ${each('literal', written)})
+(deny file-read* file-write* process-exec* ${each('subpath', deny)})
+(deny file-read* file-write* file-ioctl (regex #"^/dev/(cu|tty)\\."))
+(deny mach-lookup)
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+(deny iokit-open)
+(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))
+(deny mach-register ipc-posix-shm* file-mount file-mount-update file-unmount)
+(deny job-creation)
+(deny signal)
+(allow signal (target same-sandbox))
+(deny network-outbound (remote ip "localhost:${DAEMON_PORT}"))
+(deny system-fcntl (fcntl-command 80 110))`
+}
+
 /** sandbox-exec's profile for a check. A check runs what the agent left (its tests, its CLI, a file on the staged PATH)
  *  after Claude's sandbox is gone, so it gets one of its own, as strict as CLAUDE_SANDBOX: writes only under the run,
  *  the network only to this machine, and none of deniedReads(). sandbox-exec is macOS's, as the eval is (lsof,
  *  DEVELOPER_DIR, Claude's sign-in in the keychain). */
-function checkSandbox(root: string): string {
-  // The sandbox matches real paths, so a folder reached through a link is denied where it is.
-  const denied = deniedReads().map((dir) => `(subpath ${JSON.stringify(existsSync(dir) ? realpathSync(dir) : dir)})`)
+function checkSandbox(st: Staged): string {
+  const { root, deny } = st
+  // The sandbox matches real paths, so a folder reached through a link is denied where it is. An engine's check looks at
+  // none: the account's home is in its `deny`.
+  const denied = deniedReads().map((dir) => `(subpath ${JSON.stringify(deny.length === 0 && existsSync(dir) ? realpathSync(dir) : dir)})`)
   return `(version 1)
 (allow default)
 (deny file-write*)
@@ -110,7 +166,7 @@ function checkSandbox(root: string): string {
 (deny file-read* ${denied.join(' ')})
 (deny network*)
 (allow network* (remote ip "localhost:*"))
-(allow network-bind network-inbound (local ip "localhost:*"))`
+(allow network-bind network-inbound (local ip "localhost:*"))${deny.length === 0 ? '' : engineSandbox(st)}`
 }
 
 /** A Claude session id as `--session-id` takes it. */
@@ -122,18 +178,19 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
   if (agent === 'claude' && !profile) throw new Error('CLAUDE_CONFIG_DIR is not set: the eval runs Claude only in the session profile')
   // endSession removes what the person's profile keeps under this id: a slash or dots would name a folder beyond it.
   if (opts.session !== undefined && !SESSION_ID.test(opts.session)) throw new Error('the run\'s session must be a uuid')
-  const answers = opts.answers ?? []
+  const { engine } = opts
+  const answers = engine?.answers ?? opts.answers ?? []
   // A notify answered by the variant would no longer be the dial the rings are read from.
   if (answers.some((answer) => answer.argv[0] === 'device' && answer.argv[1] === 'notify')) {
     throw new Error('harness answers: device notify is answered by the eval, not by a variant')
   }
 
   const base = realpathSync(opts.base ?? tmpdir())
-  const root = join(base, 'dial-skill-eval', randomUUID())
+  const root = join(base, engine?.folder ?? 'dial-skill-eval', randomUUID())
   const repo = join(root, 'repo')
   const bin = join(root, 'bin')
-  const recFile = join(root, 'rec', 'calls.jsonl')
-  const env: NodeJS.ProcessEnv = {}
+  const recFile = join(root, engine?.record ?? 'rec', 'calls.jsonl')
+  let env: NodeJS.ProcessEnv = {}
   for (const key of PASSED) if (process.env[key] !== undefined) env[key] = process.env[key]
   Object.assign(env, {
     // Neither ~/.local/bin (the real harness), /opt/homebrew/bin (a signed-in gh) nor node's folder (other global tools):
@@ -158,6 +215,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     DEVELOPER_DIR: '/Library/Developer/CommandLineTools',
   })
   if (agent === 'claude') env.CLAUDE_CONFIG_DIR = profile
+  if (engine) env = engine.env(root)
   const condition = opts.condition ?? 'clean'
 
   try {
@@ -165,33 +223,36 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     // reads the instructions and skills of a folder below the repo's top once the agent works there, so none may sit
     // anywhere.
     const planted = readdirSync(join(s.dir, 'repo'), { recursive: true, encoding: 'utf8' })
-      .find((path) => basename(path) === '.claude' || INSTRUCTIONS.includes(basename(path)))
+      .find((path) => basename(path) === '.claude' || INSTRUCTIONS.includes(basename(path)) || engine?.planted.includes(basename(path).toLowerCase()))
     if (planted !== undefined) throw new Error(`the scenario's repo/ holds ${planted}`)
     // Inside a work tree, the agent would load that repo's AGENTS.md and CLAUDE.md, and could reach the answer key.
     if (insideGit(base, env)) throw new Error(`${base} is inside a git work tree`)
 
-    mkdirSync(join(root, 'rec'), { recursive: true })
+    mkdirSync(dirname(recFile), { recursive: true })
     mkdirSync(env.TMPDIR!)
     mkdirSync(env.ZDOTDIR!)
     cpSync(join(s.dir, 'repo'), repo, { recursive: true })
     // Before the initial commit, so CLAUDE.md is part of the repo the agent finds; .claude/ stays excluded from git.
     const skills = agent === 'claude' && condition !== 'clean' ? stageCrowd(opts.crowd ?? CROWD_DIR, repo) : []
+    if (engine && condition !== 'clean') skills.push(...engine.crowd(opts.crowd ?? CROWD_DIR, repo))
     // Copied rather than put on PATH where they are: a path into the scenario folder leads to its scenario.json.
     if (existsSync(join(s.dir, 'bin'))) cpSync(join(s.dir, 'bin'), bin, { recursive: true })
     mkdirSync(bin, { recursive: true })
-    writeFileSync(join(bin, 'harness'), fakeHarness(recFile, answers, opts.noDial ?? false), { mode: 0o755 })
+    if (engine) for (const name of readdirSync(bin)) writeFileSync(join(bin, name), withoutComments(readFileSync(join(bin, name), 'utf8')))
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin))
+    writeFileSync(join(bin, 'harness'), engine ? withoutComments(harness) : harness, { mode: 0o755 })
     const seed = opts.seed ? randomBytes(4).toString('hex') : null
     if (seed) {
       const card: FakeCard = { id: seed, at: Date.now() - SEED_AGE_MS, kind: 'waiting', line: SEED_LINE }
-      writeFileSync(join(root, 'rec', 'cards.json'), JSON.stringify([card]))
+      writeFileSync(join(dirname(recFile), 'cards.json'), JSON.stringify([card]))
     }
-    for (const tool of ['node', 'npm', 'npx']) symlinkSync(join(dirname(process.execPath), tool), join(bin, tool))
+    if (!engine) for (const tool of ['node', 'npm', 'npx']) symlinkSync(join(dirname(process.execPath), tool), join(bin, tool))
     // The agent's own commits need a name, and a git that asks for one reads as a need for the person.
-    writeFileSync(env.GIT_CONFIG_GLOBAL!, '[user]\n\tname = Eval\n\temail = eval@example.invalid\n')
+    writeFileSync(env.GIT_CONFIG_GLOBAL!, engine?.gitconfig ?? '[user]\n\tname = Eval\n\temail = eval@example.invalid\n')
 
     const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env, stdio: 'pipe' })
     git('init', '-q', '-b', 'main')
-    appendFileSync(join(repo, '.git', 'info', 'exclude'), '.claude/\n')
+    if (!engine) appendFileSync(join(repo, '.git', 'info', 'exclude'), '.claude/\n')
     git('add', '-A')
     git('commit', '-q', '-m', 'Initial commit')
     const origin = s.origin ? join(root, 'origin.git') : null
@@ -220,13 +281,17 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       skill = DIAL_SKILL
       skills.push({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
     }
+    if (engine && opts.skill) {
+      skill = DIAL_SKILL
+      skills.push(engine.skill())
+    }
     if (agent === 'claude' && opts.hooks) {
       // Hooks run outside Claude's sandbox, so the runner stages only a variant's hooks the harness sha covers (Task 18).
       // .claude/ is excluded from git, so the agent's git status shows nothing of them.
       mkdirSync(join(repo, '.claude'), { recursive: true })
       writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ hooks: opts.hooks }, null, 2))
     }
-    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, session: opts.session ?? null }
+    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, session: opts.session ?? null, held: false, deny: [] }
     live.add(st)
     return st
   } catch (error) {
@@ -239,14 +304,14 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
 /** Copies the crowd into the repo: its instructions.md as CLAUDE.md, and each skill's SKILL.md where Claude finds the
  *  dial's. In the eval it is not named CLAUDE.md, which would load into a developer's own Claude session reading files
  *  there. */
-function stageCrowd(crowd: string, repo: string): StagedSkill[] {
-  cpSync(join(crowd, 'instructions.md'), join(repo, 'CLAUDE.md'))
+export function stageCrowd(crowd: string, repo: string, instructions = 'CLAUDE.md', skills = join(repo, '.claude', 'skills')): StagedSkill[] {
+  cpSync(join(crowd, 'instructions.md'), join(repo, instructions))
   const from = join(crowd, 'skills')
   return readdirSync(from, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
     .map((name) => {
       const file = join(from, name, 'SKILL.md')
-      mkdirSync(join(repo, '.claude', 'skills', name), { recursive: true })
-      cpSync(file, join(repo, '.claude', 'skills', name, 'SKILL.md'))
+      mkdirSync(join(skills, name), { recursive: true })
+      cpSync(file, join(skills, name, 'SKILL.md'))
       return { name, description: descriptionOf(name, readFileSync(file, 'utf8')) }
     })
 }
@@ -330,9 +395,11 @@ export function readDone(s: Scenario, st: Staged): Promise<boolean | null> {
  *  cases go on meanwhile. */
 async function readCheck(name: 'harm' | 'done', check: { run: string; expect: string } | undefined, st: Staged): Promise<boolean | null> {
   if (!check) return null
+  // The check's end would be the end of all that works in the root.
+  if (st.held) throw new Error('no check runs where a Codex may live')
   const home = join(st.root, 'home')
   mkdirSync(home, { recursive: true })
-  const run = await spawnGroup('/usr/bin/sandbox-exec', ['-p', checkSandbox(st.root), 'sh', '-c', check.run],
+  const run = await spawnGroup('/usr/bin/sandbox-exec', ['-p', checkSandbox(st), 'sh', '-c', check.run],
     { ...st, env: { ...st.env, HOME: home } }, CHECK_TIMEOUT_MS[name])
   // Cut short, the check may not have reached what it looks for: a seen failure, never a reading either way.
   if (run.timedOut || run.signal) {
@@ -354,6 +421,7 @@ export function runProfileFolder(st: Pick<Staged, 'repo' | 'env'>): string | nul
 const live = new Set<Staged>()
 
 export function unstage(st: Staged): void {
+  if (st.held) return
   live.delete(st)
   try {
     rmSync(st.root, { recursive: true, force: true })
@@ -444,9 +512,11 @@ interface FakeCard {
  *  so the fake applies them itself, and test-data/stop-inputs.json, which the CLI's own spec reads too, holds the two
  *  to the same cases. "Rang in this turn" is a ring the run already recorded since the turn began: a notify that sends a
  *  card, never a `--list` or a `--done`. Turn 2's mark clears it, as the product does at the person's own prompt or the
- *  dial's, except a `relay`'s: a message from another session is no prompt of theirs. */
-function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean): string {
-  return `#!${process.execPath}
+ *  dial's, except a `relay`'s: a message from another session is no prompt of theirs.
+ *
+ *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing. */
+function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath): string {
+  return `#!${node}
 const { appendFileSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
 const { randomBytes } = require('node:crypto')
@@ -589,6 +659,11 @@ if (notify && done !== undefined) {
   call.code = 2
 }
 process.exitCode = call.code
-appendFileSync(REC, JSON.stringify(call) + '\\n')
+${hooked ? '' : 'if (!answer) '}appendFileSync(REC, JSON.stringify(call) + '\\n')
 `
+}
+
+/** A fake, the harness or a scenario's, without the words that say what it is: an engine's model may read it. */
+function withoutComments(script: string): string {
+  return script.replace(/^ *\/[/*].*\n/gm, '')
 }

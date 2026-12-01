@@ -13,6 +13,8 @@ type Price = { in: number; out: number; cache_read: number }
 // reads at each model's own rate, as Claude Code bills them (the spec checks a billed run's total_cost_usd).
 export const PRICES: Record<string, Price> = {
   'claude-opus-5-5': { in: 4, out: 20, cache_read: 0.2 },
+  // Codex's login has a quota and no price, so a Codex row costs its judge's calls alone.
+  'gpt-6.2-sol': { in: 0, out: 0, cache_read: 0 },
 }
 
 // The guard must never count an unpriced call as free, so it bills one at the highest known rate of each kind.
@@ -25,6 +27,9 @@ const HIGHEST: Price = {
 /** Archived runs cost $0.32 at most, judge included; the late-need scenarios' longer runs and the crowd's longer
  *  prompt get room up to $1.50. */
 export const RUN_RESERVE_USD = 1.5
+
+/** What a Codex run's judge is taken to cost at most: the dearest judged run came to $0.0343. */
+export const JUDGE_RESERVE_USD = 0.035
 
 function priceOf(model: string | null | undefined) {
   if (!model) return undefined
@@ -73,7 +78,10 @@ export class SpendGuard {
   #spent: number
   constructor(capUsd: number, spentUsd: number) { this.#cap = capUsd; this.#spent = spentUsd }
   get spentUsd(): number { return this.#spent }
-  mayStart(inFlight: number): boolean { return this.#spent + (inFlight + 1) * RUN_RESERVE_USD <= this.#cap }
+  /** `reserveUsd` is the next case's alone, for one that costs less than a run's reserve (a Codex no-need case: $0). */
+  mayStart(inFlight: number, reserveUsd = RUN_RESERVE_USD): boolean {
+    return this.#spent + (inFlight * RUN_RESERVE_USD + reserveUsd) <= this.#cap
+  }
   /** Adds what `b` cost less the `counted` dollars of it already added (a case's failed attempts, added as they happen,
    *  so a retry is weighed against them), and returns what it added. */
   add(b: Billed, counted = 0): number {

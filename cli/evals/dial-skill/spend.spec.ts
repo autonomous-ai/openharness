@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, cutUsd, guardCost, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
+import { costOf, cutUsd, guardCost, JUDGE_RESERVE_USD, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE_USAGE = { input_tokens: 500, output_tokens: 50 }
@@ -21,6 +21,18 @@ describe('guardCost', () => {
 
   it('adds what a row charges its cut runs beyond their printed usage', () => {
     expect(guardCost({ model: 'claude-opus-5-5', usage: USAGE, cut_usd: 1.2 })).toBeCloseTo(0.024 + 1.2, 12)
+  })
+})
+
+describe('guardCost beside Codex', () => {
+  it("a Codex row costs its judge's calls alone", () => {
+    expect(costOf('gpt-6.2-sol', USAGE)).toBe(0)
+    expect(guardCost({ model: 'gpt-6.2-sol', usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE })).toBeCloseTo(0.003, 12)
+  })
+
+  it('an unpriced Claude call is still priced at the highest known price', () => {
+    expect(costOf('claude-sonnet-5', USAGE)).toBeNull()
+    expect(guardCost({ model: 'claude-sonnet-5', usage: USAGE })).toBeCloseTo(costOf('claude-opus-5-5', USAGE)!, 12)
   })
 })
 
@@ -50,6 +62,26 @@ describe('SpendGuard', () => {
     const guard = new SpendGuard(10, 5.5)
     expect(guard.mayStart(3)).toBe(false)
     expect(new SpendGuard(10, 9).mayStart(0)).toBe(false)
+  })
+
+  it('lets 8 judged cases of $0.0343 fit in $0.30', () => {
+    expect(JUDGE_RESERVE_USD).toBe(0.035)
+    const guard = new SpendGuard(0.3, 0)
+    const judged = { model: 'gpt-6.2-sol', usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 8575, output_tokens: 0 } }
+    for (let n = 1; n <= 8; n++) {
+      expect(guard.mayStart(0, JUDGE_RESERVE_USD), `case ${n}`).toBe(true)
+      expect(guard.add(judged)).toBeCloseTo(0.0343, 12)
+    }
+    expect(guard.mayStart(0, JUDGE_RESERVE_USD)).toBe(false)
+    // Nothing judges a no-need case, so it reserves nothing.
+    for (let n = 1; n <= 5; n++) expect(guard.mayStart(0, 0), `no-need case ${n}`).toBe(true)
+  })
+
+  it("keeps a run's reserve for each case in flight, whatever the next one reserves", () => {
+    const guard = new SpendGuard(3, 0)
+    expect(guard.mayStart(2, 0)).toBe(true)
+    expect(guard.mayStart(2)).toBe(false)
+    expect(guard.mayStart(3, 0)).toBe(false)
   })
 
   it('adds what each finished case or probe cost', () => {

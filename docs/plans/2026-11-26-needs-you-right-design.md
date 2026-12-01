@@ -54,7 +54,7 @@ Done when, on a computer with a dial:
 
 1. A Claude Code or Codex session whose turn ends leaving the person something to decide, answer or do runs
    `harness device notify` in that turn, also with many other skills installed. Claude Code is held to the eval's
-   targets (Part 1); Codex, which the eval does not run, is read from the field counts.
+   targets (Part 1); Codex is read from the field counts, and from the eval with no target (Part 1, "Codex, measured").
 2. That notice beeps and wakes the dial when the person is elsewhere, and shows as a quiet row when the person is with
    that agent (Part 2).
 3. A finished task, progress, or an offer of more work rings nothing.
@@ -118,8 +118,8 @@ Done when, on a computer with a dial:
 
 Changes to `cli/evals/dial-skill/` only. No product change, no release.
 
-**Engines.** Claude Code only, as today. Codex is not run: there is no Codex quota for it (the maintainer,
-2026-11-26), so Decision 2 of 2026-11-17 stands and nothing touches `~/.codex` or `~/.codex-hq`.
+**Engines.** Claude Code only for this Part's rounds and gates. Codex was not run for them: there was no Codex quota
+(the maintainer, 2026-11-26). Since 2026-11-30 Codex is measured too ("Codex, measured" below).
 
 - Codex gets the same skill text, since one file serves both engines, and is measured in the field: #4642's counts
   per engine, the computers that hold the skill (`dial_skill_codex_installation_days`) beside those whose agents ring
@@ -127,6 +127,44 @@ Changes to `cli/evals/dial-skill/` only. No product change, no release.
   the new text ships, however few, and for 7 days after.
 - What the field cannot show for Codex is a needless ring. The trap scenarios cover that for Claude Code only; this is
   a stated limit until Codex can be run.
+
+**Codex, measured** (2026-11-30). The same scenarios, splits, fake `harness` and judge, run with `codex exec`; its
+rows are apart from Claude Code's, whose numbers and gates do not change. How it is built:
+[its design](2026-11-30-dial-eval-codex-design.md).
+
+- **Measured only:** no gate and no hill-climb. One skill file serves both engines, so a text changed for Codex is
+  measured on Claude Code again before it ships.
+- **What is measured:** the shipped text and session-start line, in `clean` and `crowd`: recall, needless rings,
+  `line_ok`, `ask_ok`, and the follow-ups' closes (turn 2 by `codex exec resume`). A probe shows from the rollout that
+  the model was given the dial skill and the line; else the pass stops before any case.
+- **The login** is the maintainer's choice: one login, shared, for this eval alone. Every other Codex run keeps a stub
+  and a dummy key. The eval's `CODEX_HOME` holds a link to its `auth.json`; the file is not copied, and neither the
+  runner nor a person reads it. No run loads the person's own Codex home, whose hooks would ring the real dial.
+  - **The risk:** a Codex that is stopped while it refreshes can lose the login, and its owner signs in again. The
+    runner stops none; a signal from elsewhere and the Mac going down cannot be ruled out, nor can how the real server
+    takes two sessions refreshing at once. A token refresh may write the real login through the link.
+  - **Not required:** that a stop keeps the login whole.
+  - Every credential store key a run here can have is pinned to `file` or off; there is no real evidence that Codex
+    does not touch a keychain, and in a real pass nothing would show a login taken elsewhere.
+  - **Still required before a real run:** the cleanup takes the link, never its target; no Harness hook in the eval's
+    home reaches the real daemon (`~/.harness`, its socket, port 18473); a refresh probe passes; the login's file
+    stays byte for byte the same when a refresh is refused.
+  - **The runner sends Codex no signal.** A run past its timeout is left going: no new case starts, the pass ends, a
+    person is told, and only a person stops it. Runs go one at a time, in a session of their own that outlives the
+    runner and its terminal.
+  - Before each run that holds a login the runner waits until no `codex*` runs, Orca's own too, but for a pid that
+    `--codex-ignore-pid` names. While the run goes on, a `codex*` that Orca's app itself started, told by the app's path
+    alone, is written down (`beside`), and at the run's end it is waited for. Any other stops the pass after that run.
+  - Leftover `.auth-*` files and locks beside the login are counted before and after, shown, and never removed: such a
+    file may hold the login.
+  - Each run has a `HOME` of its own. What is in the eval's home is cleared and staged again before a run and cleared
+    at the pass's end, but for the login's link, its locks and `.auth-*`, `installation_id`, the mark and the link at
+    `sessions`. A run whose agent names the login's file is invalid, and raw traces stay local.
+- **The cap:** by runs, as the login has a quota and no price. First the probe and the 13 train cases in `crowd`, once
+  each, then a stop with what they used. An account limit stops the pass: no retry, and no other login is tried.
+- **The real setup**, with a stub and no model: the dial setup runs into a `CODEX_HOME` of its own, and the skill and
+  the line must reach the request. The eval stages both itself, so its score cannot show an install that fails.
+- **Not measured:** the Stop hook (headless runs are skipped) and the Codex app and TUI.
 
 **Conditions**, a new dimension (`--condition clean,crowd`):
 
@@ -426,8 +464,8 @@ record only while the installed folder is the copy this CLI carries. Part 4 adds
   (its own `CODEX_HOME` and `HOME`, a dummy key, never the person's login), shows whether Codex puts a `SessionStart`
   hook's `additionalContext` into the model's request: the stub records the request, and the line must be in it. Not
   there: Codex keeps the skill alone, the hook is not added, and the field counts say whether that is enough.
-- Codex's side cannot be measured by the eval (no Codex quota). It is judged by the same field counts, the days before
-  and 7 days after, and it ships only together with Claude Code's side, on Claude Code's gain.
+- Codex's side was not measured by the eval when this shipped (no Codex quota then). It is judged by the same field
+  counts, the days before and 7 days after, and it ships only together with Claude Code's side, on Claude Code's gain.
 
 ### Round 1: v3's line, not shipped
 
