@@ -23,6 +23,10 @@ export interface NeedRow {
   newAt?: number
   /** Whether it may take the screen: its agent does not go on without the person, who is not with it now. */
   takes: boolean
+  /** A Harness pane's waiting or plain card: nothing there closes it but `--done` until Q6 is answered, so the dial counts
+   *  it on its bell only until its page was shown, and it stays on the list (C7, Diego 2026-12-02). Dropped once a pane's
+   *  card can close by typing. */
+  once?: true
 }
 
 export interface NeedsDeps {
@@ -131,6 +135,7 @@ export class Needs {
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
       act, where: proceeds ? '' : where, newAt, takes: !proceeds && !this.deps.present(agentId),
+      ...(card.host === 'harness' && !proceeds && { once: true as const }),
     }
   }
 
@@ -216,6 +221,7 @@ export class NeedsDial {
         id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
+        ...(row.once && { once: true }),
       }
     })
     const total = Math.min(TOTAL_MAX, kept.length)
