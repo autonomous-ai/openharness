@@ -86,7 +86,8 @@ docs/plans/2026-11-30-engine-login-kill-design.md`.
   `lib/windows/`, which `windows.yml` runs. `vitest.setup.ts` stands in for `lists.js`, so a module of a case's own is
   `vi.resetModules()` and then `vi.importActual('./lists.js')`.
 - **No end-to-end file changes.** The fake Claude Code (`answerClaudeLists`) ends with its input, so it goes with its daemon.
-  The fakes of two rigs run by hand (`cli/scripts/remote-viewer-peer.ts`, `remote-viewers-stack.ts`) now end with theirs.
+  The fakes of the rigs run by hand (`cli/scripts/remote-viewer-peer.ts`, `remote-viewers-stack.ts`, `tui/tests/viewer-live.mjs`, and
+  for Codex's read `cli/scripts/local-stack-peer.ts`, `share-harness-e2e.ts`) now end with theirs.
 - **A sleep in a spec** is fake-timers' own `clock.jump(ms)`: the clock goes on and each timer that fell due runs once, at the first turn
   after. Vitest does not export it; the faked `setTimeout` carries its clock (`setTimeout.clock`; Vitest 4.1.10). `awakeTimeout` is a
   `setInterval`, so a spec that moves the clock fakes `setInterval` and `clearInterval` too, or its timers never come.
@@ -326,10 +327,12 @@ Nothing reaches production or a person's daemon. No check needs the user.
    hand, only if the automatic one did not run: Actions → Windows.
 3. **End to end.** A person sees what they see today: the model picker and the `/` list. No `e2e` file changes, so PR CI selects none.
    - **macOS, locally**, isolated as above, final head: `cd cli && npx vitest run --config vitest.e2e.config.ts
-     e2e/engineModelControl.e2e.ts e2e/engineReaders.e2e.ts e2e/serviceProcesses.e2e.ts e2e/leftBehind.e2e.ts` (the last for Codex's read). Green (the first asserts that Claude Code's own
-     list reaches the picker); processes that name a test root: the same number before and after (0).
+     e2e/leftBehind.e2e.ts` (for Codex's read; it starts no Codex agent, only the fake rate-limit read). Green; processes that name a
+     test root: the same number before and after (0). `engineModelControl.e2e.ts`, `engineReaders.e2e.ts` and
+     `serviceProcesses.e2e.ts` run on Linux alone: a fake Codex there holds a rollout open, which is not run on a person's Mac.
    - **Linux:** Actions → CLI end to end → Run workflow, once, on the branch's final head: any of its files can ask for a list, whose
-     fake now lives up to 10 s beside its daemon. Green; the link goes into the pull request.
+     fake now lives up to 10 s beside its daemon. Green (`engineModelControl.e2e.ts` asserts that Claude Code's own list reaches the
+     picker); the link goes into the pull request.
 4. **Windows: the CI job for correctness; the VM for what CI cannot show, held** until the orchestrator gives it (Windows 11 arm64, one VM
    at a time, signed out of Harness, a throwaway folder with its own `npm ci` and `USERPROFILE`, all removed after). It can share a
    session with 2a-1's. Fakes are npm's shim.
@@ -373,7 +376,8 @@ Nothing reaches production or a person's daemon. No check needs the user.
      its own, three passes of each tree in turn;
    - while one waits: one that answers and then `exec cat >/dev/null`: 5 s after its answer the processes beside the asker and their
      memory (`Pss` of `/proc/<pid>/smaps_rollup`), and when it is gone; then six asked together: how many wait 5 s on.
-   Expected: the answer is not slower (the tie's 1.7 to 3.7 ms and its watcher are gone); one process for 10 s where there was none, and
+   Expected: the answer is not slower (the tie and its watcher are gone: 1.7 to 3.7 ms is macOS' figure;
+   on Linux the gain was about 0.3 ms, 0.9 to 0.6 ms at the median); one process for 10 s where there was none, and
    four of the six. The fake's memory is the fake's: Claude Code's own (one 168 MB, four 456 to 459 MB) is the spec's, and cited as such.
    **macOS: not measured.** Windows: 4's table, and one waiting (the runner's and the fake's resident memory). The medians go into the pull
    request.

@@ -71,7 +71,8 @@ repository is misled by one left behind.
 ## Limits, not fixed here
 
 A renewal slower than about 12 s. The fifth waiting process of a burst: what it is renewing then can be cut (seen in 2 of 5 bursts of four where
-three closed early). A worker, or the daemon, that goes while one waits: its end
+three closed early). With its input open 10 s more, Claude Code has time for background work of its own that the kill used to cut;
+not measured. A worker, or the daemon, that goes while one waits: its end
 closes the input and breaks the output pipe: Claude Code ends by itself about 2 s later, and cuts a renewal that is longer.
 A sleep: what was left of a timer, less at most 2 s, is what is left at the wake, so on a computer asleep in the ninth second
 the input closes about 1 s after the wake. What Claude Code itself starts (an `apiKeyHelper`)
