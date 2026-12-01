@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, constants, linkSync, mkdirSync, openSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { TRANSCRIPT_REPLACED } from '../src/engines/kit/identityScan.js'
 import { notAFile } from '../src/testing/notAFile.js'
@@ -75,6 +75,92 @@ const staysUp = async (d: IsolatedDaemon, ms: number): Promise<void> => {
 }
 const draws = async (d: IsolatedDaemon, agent: Row): Promise<void> => {
   expect((await d.capture(String(agent.tmuxPane))).trim()).not.toBe('')
+}
+
+/** Copilot and Cursor, as far as a transcript goes: the test writes their records and sends their hooks, and a Cancel ends
+ *  neither. Their Stop closes their turn; only Copilot writes that it is over. */
+const OWN_ID = 'aaaaaaaa-1111-4222-8333-444444444444'
+const own = {
+  copilot: {
+    path: (home: string) => join(home, 'session-state', OWN_ID, 'events.jsonl'),
+    user: (text: string) => [{ type: 'user.message', data: { content: text }, id: text, parentId: '' }],
+    answer: [{ type: 'assistant.message', data: { content: 'done' }, id: 'answer', parentId: '' }, { type: 'assistant.turn_end', data: {}, id: 'end', parentId: '' }],
+    first: (cwd: string) => [{ type: 'session.start', data: { context: { cwd } } }],
+    locks: true,
+  },
+  cursor: {
+    path: (home: string) => join(home, 'projects', 'p', 'agent-transcripts', OWN_ID, `${OWN_ID}.jsonl`),
+    user: (text: string) => [{ role: 'user', message: { content: [{ type: 'text', text }] } }],
+    answer: [{ role: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } }],
+    first: () => [],
+    locks: false,
+  },
+}
+type Own = keyof typeof own
+const lines = (records: readonly object[]): string => records.map((record) => `${JSON.stringify(record)}\n`).join('')
+const ownHome = (d: IsolatedDaemon, engine: Own): string => join(d.env.HOME!, `${engine}-home`)
+/** Its stand-in, in the daemon's environment before it starts. */
+const installOwn = (d: IsolatedDaemon, engine: Own): void => {
+  const bin = join(d.root, 'bin', engine), kind = own[engine], path = kind.path(ownHome(d, engine))
+  d.env[`${engine.toUpperCase()}_HOME`] = ownHome(d, engine)
+  d.env[`${engine.toUpperCase()}_PATH`] = bin
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(bin, `#!${process.execPath}
+if (process.argv.includes('--version') || process.argv.includes('--help')) { console.log('1.0.0 --force'); process.exit(0) }
+const fs = require('node:fs');
+process.title = ${JSON.stringify(engine)}.padEnd(120);
+const interrupted = () => console.log('(interrupted)');
+process.on('SIGINT', interrupted);
+if (process.stdin.isTTY) process.stdin.setRawMode(true);
+process.stdin.on('data', (keys) => { if (keys.includes(3)) interrupted() });
+if (${kind.locks}) fs.writeFileSync(${JSON.stringify(dirname(path))} + '/inuse.' + process.pid + '.lock', '');
+fs.writeFileSync(${JSON.stringify(join(d.root, 'own.pid'))}, String(process.pid));
+console.log('fixture-ready'); setInterval(() => {}, 1000);
+`, { mode: 0o755 })
+}
+/** Its agent, bound and followed. */
+const createOwn = async (d: IsolatedDaemon, c: LocalClient, engine: Own) => {
+  const kind = own[engine], path = kind.path(ownHome(d, engine)), cwd = join(d.projectsDir, engine)
+  mkdirSync(cwd)
+  writeFileSync(path, lines(kind.first(cwd)))
+  const made = await c.request('agent_create', { engine, cwd, bypassPermission: true }, 60_000)
+  expect(made.error, JSON.stringify(made)).toBeUndefined()
+  const id: string = made.agent.id, pane = String(made.agent.terminal?.runtimes?.[0]?.paneId ?? made.agent.tmuxPane)
+  await until('the engine', async () => (await d.capture(pane)).includes('fixture-ready'), 20_000, 100)
+  const callerPid = Number(readFileSync(join(d.root, 'own.pid'), 'utf8'))
+  const hook = async (route: string, hookEvent: string): Promise<void> => {
+    const reply = await fetch(`http://127.0.0.1:${d.port}/api/hook/${route}`, {
+      method: 'POST', signal: AbortSignal.timeout(5_000),
+      headers: { 'content-type': 'application/json', 'x-harness-hook-token': d.hookCredential() },
+      body: JSON.stringify({ engine, sessionId: OWN_ID, cwd, tmuxPane: pane, callerPid, hookEvent, transcriptPath: path }),
+    })
+    expect(reply.status).toBe(200)
+  }
+  await hook('session-start', 'SessionStart')
+  // It is attached twice as it starts, one after the other: a turn begun between them is shown as begun by both.
+  await until('its transcript followed, and no attach of it left', async () => d.log().includes(`attached · engine=${engine}`)
+    && !(await (await fetch(`http://127.0.0.1:${d.port}/api/status`, { headers: d.localHeaders() })).json()).attaching.length, 30_000, 100)
+  const closed = () => d.log().split('\n').filter((line) => line.includes(`closed by its ${engine} Stop hook`)).length
+  return { id, sessionId: OWN_ID, path,
+    started: (text: string) => c.frames.filter(started(id, text)).length,
+    /** A turn it begins, shown live. */
+    begins: async (text: string): Promise<void> => {
+      const live = c.next(started(id, text), 30_000, `turn_started (${text})`)
+      appendFileSync(path, lines(kind.user(text)))
+      await live
+    },
+    /** It answers, and its Stop closes the turn. */
+    stops: async (): Promise<void> => {
+      const before = closed(), ended = c.next((frame) => frame.type === 'turn_ended' && frame.agentId === id, 30_000, 'turn_ended')
+      appendFileSync(path, lines(kind.answer))
+      await hook('turn-stop', 'Stop')
+      await until('its Stop to close the turn', () => closed() > before, 30_000, 100)
+      await ended
+    },
+    cancelled: async (): Promise<void> => {
+      c.send('cancel', { agentId: id })
+      await until('its engine to take it', async () => (await d.capture(pane)).includes('(interrupted)'), 30_000, 100)
+    } }
 }
 
 describe.skipIf(process.platform === 'win32')('a transcript that is not a regular file', () => {
@@ -163,6 +249,23 @@ describe.skipIf(process.platform === 'win32')('a transcript that is not a regula
     expect((await row(c, one.id))?.activity?.state).not.toBe('working')
     expect(await said(c, one.sessionId)).toContain('!hold')
     await c.turn(one.id, 'and on')
+  }, 240_000)
+
+  it.each([['copilot', false], ['cursor', false], ['copilot', true], ['cursor', true]] as const)('%s: a transcript that was replaced, then is back, holds its agent no more, and the next turn is live: its turn closed by its Stop, then a Cancel: %s', async (engine, cancelled) => {
+    const [d, c] = await start((starting) => installOwn(starting, engine))
+    const one = await createOwn(d, c, engine)
+    await one.begins('first')
+    const path = keep(one.path)
+    await one.stops()
+    if (cancelled) await one.cancelled()
+    notAFile(path)
+    await saysSo(c, one.id, 'the agent')
+    back(path)
+    await goesOn(c, one).catch(async (late) => { throw new Error(`${late.message}, held: ${(await row(c, one.id))?.identityHold}`) })
+    expect((await row(c, one.id))?.activity?.state).not.toBe('working')
+    await one.begins('second')
+    await one.stops()
+    expect([one.started('first'), one.started('second')]).toEqual([1, 1])
   }, 240_000)
 
   // The words on the agent tell the person to do exactly this.
