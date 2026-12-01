@@ -42,6 +42,8 @@ describe('the fake engines\' sign-in status', () => {
     let timer: NodeJS.Timeout | undefined
     const code = await Promise.race([ended, new Promise<'still running'>((done) => { timer = setTimeout(() => done('still running'), 10_000) })])
     clearTimeout(timer)
+    // Ended, and with it all it started: its group's number may be another's by the cleanup.
+    if (code !== 'still running') child = undefined
     // A status is no launch: the tests that read launch-argv see agents only, and no hook runs.
     expect({ code, out, err, launched: existsSync(join(root, 'launch-argv')), hooked: existsSync(join(root, 'hooks.log')) })
       .toEqual({ code: 0, out: stdout, err: stderr, launched: false, hooked: false })
