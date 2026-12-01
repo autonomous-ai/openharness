@@ -277,6 +277,17 @@ describe.skipIf(process.platform === 'win32')('how a one-shot ends', () => {
       expect(performance.now()).toBe(began)
     })
 
+    it('claude, a character of it cut between two reads', async () => {
+      const asked = await ask('claude')
+      const said = Buffer.from(`${JSON.stringify({ type: 'result', result: 'é' })}\n`)
+      const within = said.indexOf('é') + 1
+      for (const part of [said.subarray(0, within), said.subarray(within)]) {
+        at(0).stdout.write(part)
+        await turn()
+      }
+      expect(asked.value).toEqual({ text: 'é', sessionId: null })
+    })
+
     it('codex', async () => {
       const asked = run('codex'), so = come(asked)
       await turn()

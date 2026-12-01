@@ -318,6 +318,30 @@ describe('how its Codex ends', () => {
     expect(catalog.stdout.readableLength + catalog.stdout.writableLength).toBe(0)
   })
 
+  it('a character of the catalog cut between two reads of it is whole', async () => {
+    const server = fakeStart({ initialize: {}, 'model/list': MODELS }), catalog = fakeStart()
+    move(server, { catalog })
+    await advance(0)
+    const printed = Buffer.from(JSON.stringify({ models: [{ slug: 'own-model', base_instructions: 'é' }] }))
+    const within = printed.indexOf('é') + 1
+    for (const part of [printed.subarray(0, within), printed.subarray(within)]) {
+      catalog.stdout.write(part)
+      await advance(0)
+    }
+    await catalog.end(0)
+    expect(server.fork()).toEqual({ threadId: 'source', baseInstructions: 'é' })
+  })
+
+  it('fails as soon as the catalog is read when the server ended meanwhile', async () => {
+    const server = fakeStart({ initialize: {}, 'model/list': MODELS }), catalog = fakeStart()
+    const moved = move(server, { catalog })
+    await advance(0)
+    server.exit(1)
+    await catalog.end(0)
+    expect(moved).toEqual({ error: 'Codex exited during the move' })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('takes the catalog as soon as its read has ended', async () => {
     const server = fakeStart({ initialize: {}, 'model/list': MODELS }), catalog = fakeStart()
     move(server, { catalog })
