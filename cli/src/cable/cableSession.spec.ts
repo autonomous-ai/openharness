@@ -15,7 +15,7 @@ import { heardClip } from './__fixtures__/heardClip.js'
 import { CABLE_MAX_FRAME, CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost } from './cableHost.js'
 import type { MachineFleet } from './machineFleet.js'
-import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type SendOutcome, type WindowRoute } from './cableSession.js'
+import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST_MS, type CableAgent, type CableHost, type CableMachine, type CablePort, type CableSwarm, type DialAgent, type DialStatus, type ClarifyOutcome, type SendOutcome, type WindowRoute } from './cableSession.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
@@ -3908,8 +3908,9 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       }),
       clarify: vi.fn<NonNullable<CableHost['clarify']>>(async (id) => {
         state.rows = state.rows.filter((held) => held.id !== id)
-        return { ok: true }
+        return { ok: true, agentId: PIN.agentId }
       }),
+      bringAgent: vi.fn<NonNullable<CableHost['bringAgent']>>(async () => true),
       transcribe: vi.fn(async () => WORDS), voiceEnded: vi.fn(), spoke: vi.fn(), onFault: vi.fn(),
       appFocus: vi.fn((): { machineId: string; agentId: string } | undefined => ({ machineId: 'mac-local', agentId: 'a2' })),
     }
@@ -4721,9 +4722,9 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       })
     })
 
-    it('on its way as the dial is unplugged costs nothing, and no later port is answered', async () => {
-      const answer = held<SendOutcome>()
-      const { host, clarify, onFault } = desk()
+    it('on its way as the dial is unplugged costs nothing, and no later port is answered, and its app comes forward', async () => {
+      const answer = held<ClarifyOutcome>()
+      const { host, clarify, bringAgent, onFault } = desk()
       clarify.mockReturnValueOnce(answer.value)
       const ports: LoopbackPort[] = []
       const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
@@ -4742,15 +4743,148 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       for (let n = 0; n < 5; n += 1) await later(1_000)
       ports[1].say(NEEDS)
       await settled()
-      answer.give({ ok: true })
+      expect(bringAgent).not.toHaveBeenCalled()
+      answer.give({ ok: true, agentId: PIN.agentId })
       await settled()
       for (const { sent } of ports) expect(sent.filter((m) => m.t === 'clarify.result')).toEqual([])
+      expect(bringAgent.mock.calls).toEqual([[PIN.agentId]])
       expect(onFault).not.toHaveBeenCalled()
       // Asked for there under its request id, it is told what became of it.
       ports[1].say({ t: 'clarify', id: CARD, requestId: 'press-1' })
       await settled()
       expect(ports[1].sent.filter((m) => m.t === 'clarify.result')).toEqual([result('press-1')])
       expect(clarify).toHaveBeenCalledTimes(1)
+      expect(bringAgent).toHaveBeenCalledTimes(1)
+    })
+
+    // Diego, 2026-12-01: the agent asks again in its own app, so that app comes forward, by the open a tap runs and with
+    // nothing else a tap does.
+    describe('brings its agent\'s app forward once it was sent', () => {
+      const AGENT = PIN.agentId
+      const opens = (lines: string[]) => lines.filter((line) => line.startsWith('cable: clarify open'))
+      const moving = () => ({ pickApp: vi.fn(() => 'switched' as const), turned: vi.fn(), swipeEnded: vi.fn(), appOf: vi.fn(() => 'ghostty') })
+
+      it('after its rows and its answer, once, and moves no dial: not its own, and not a Pro\'s beside it', async () => {
+        const doors = moving()
+        const { host, bringAgent, lines } = desk(doors)
+        const [here, pro] = [await pressing(host), await pressing(host, { ...PRO, t: 'hello', product: 'harness', mac: 'cc:dd', proto: 3 })]
+        for (const { session } of [here, pro]) session.recordFocus('a1')
+        const order = here.order
+        bringAgent.mockImplementation(async () => {
+          order.push('bringAgent')
+          return true
+        })
+        await here.press('press-1')
+        expect(order).toEqual(['needs', 'clarify.result', 'bringAgent'])
+        await later(1_000)
+        expect(bringAgent.mock.calls).toEqual([[AGENT]])
+        expect(here.answers()).toEqual([result('press-1')])
+        expect(opens(lines)).toEqual(['cable: clarify open → ok'])
+        for (const door of [host.openAgent, host.focus, ...Object.values(doors)]) expect(door).not.toHaveBeenCalled()
+        for (const { session, port } of [here, pro]) {
+          expect(session.focusRecorded()).toBe('a1')
+          expect(port.sent.filter(({ t }) => /^(?:focus|agents|apps)/.test(String(t)))).toEqual([])
+        }
+      })
+
+      it.each<[string, NonNullable<CableHost['bringAgent']>, string]>([
+        ['comes', async () => true, 'ok'], ['does not come', async () => false, 'not opened'],
+        ['is replaced by a later open', async () => 'superseded', 'superseded'],
+        ['cannot be opened', async () => { throw new Error('canary') }, 'failed · Error'],
+        ['breaks at once', () => { throw new Error('canary') }, 'failed · Error'],
+      ])('when it %s, says so on one log line and changes nothing', async (_, open, word) => {
+        const { host, bringAgent, lines, onFault } = desk()
+        bringAgent.mockImplementation(open)
+        const { press, answers, order, rows } = await pressing(host)
+        await press('press-1')
+        expect(answers()).toEqual([result('press-1')])
+        expect(order).toEqual(['needs', 'clarify.result'])
+        expect(rows()).toEqual([[]])
+        expect(opens(lines)).toEqual([`cable: clarify open → ${word}`])
+        expect(onFault).not.toHaveBeenCalled()
+        expect(lines.filter((line) => line.includes('canary') || line.includes(AGENT))).toEqual([])
+      })
+
+      it('and one that never comes holds no later frame', async () => {
+        const { host, state, clarify, bringAgent, lines } = desk()
+        bringAgent.mockImplementation(() => new Promise(() => {}))
+        const { session, press, answers, rows } = await pressing(host)
+        await press('press-1')
+        await later(1_000)
+        clarify.mockResolvedValueOnce({ ok: false, message: 'Still sending.' })
+        await press('press-2')
+        state.rows = [row(OTHER)]
+        await session.syncNeeds()
+        expect(answers()).toEqual([result('press-1'), result('press-2', { ok: false, message: 'Still sending.' })])
+        expect(rows().at(-1)).toEqual([OTHER.id])
+        expect(opens(lines)).toEqual([])
+      })
+
+      it('once a press: its resends, on its way and after, open nothing', async () => {
+        const answer = held<ClarifyOutcome>()
+        const { host, clarify, bringAgent } = desk()
+        clarify.mockReturnValueOnce(answer.value)
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await press('press-1')
+        expect(bringAgent).not.toHaveBeenCalled()
+        answer.give({ ok: true, agentId: AGENT })
+        await settled()
+        await press('press-1')
+        await later(5_000)
+        await press('press-1', OTHER.id)
+        expect(answers()).toEqual(Array(4).fill(result('press-1')))
+        expect(bringAgent.mock.calls).toEqual([[AGENT]])
+      })
+
+      it('for the dial it was sent from: the other, told it was answered elsewhere, opens nothing', async () => {
+        const { host, clarify, bringAgent } = desk()
+        const [here, other] = [await pressing(host), await pressing(host, { ...NEEDS, mac: 'cc:dd' })]
+        await here.press('press-1')
+        clarify.mockResolvedValueOnce({ ok: false, message: 'Answered elsewhere.' })
+        await other.press('press-1')
+        expect(other.answers()).toEqual([result('press-1', { ok: false, message: 'Answered elsewhere.' })])
+        expect(bringAgent).toHaveBeenCalledTimes(1)
+      })
+
+      // Off, every press is refused so: `Not sent. Try again.`.
+      it.each<[string, NonNullable<CableHost['clarify']> | undefined]>([
+        ['the host refuses, as it does while Clarify is off', async () => ({ ok: false, message: NOT_SENT })],
+        ['it may have gone', async () => { throw new Error('broken') }],
+        ['the host sent it to an agent it does not name', async () => ({ ok: true })],
+        ['the host has none', undefined],
+      ])('but not when %s', async (_, clarify) => {
+        const { host, bringAgent, lines } = desk({ clarify })
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        await press('press-0', 'w0000001')
+        expect(answers()).toHaveLength(2)
+        expect(bringAgent).not.toHaveBeenCalled()
+        expect(opens(lines)).toEqual([])
+      })
+
+      it('also when the answer could not be written', async () => {
+        const { host, bringAgent } = desk()
+        const { port, press, answers } = await pressing(host)
+        const write = port.write.bind(port)
+        port.write = async (bytes) => {
+          if (Buffer.from(bytes).includes('clarify.result')) throw new Error('gone')
+          await write(bytes)
+        }
+        await press('press-1')
+        expect(answers()).toEqual([])
+        expect(port.closedWith).toBe('write failed')
+        expect(bringAgent.mock.calls).toEqual([[AGENT]])
+      })
+
+      it('and on a host that opens none, nothing', async () => {
+        const { host, lines, onFault } = desk({ bringAgent: undefined })
+        const { press, answers } = await pressing(host)
+        await press('press-1')
+        expect(answers()).toEqual([result('press-1')])
+        expect(opens(lines)).toEqual([])
+        expect(onFault).not.toHaveBeenCalled()
+      })
     })
 
     it('rows that cannot be read cost it no answer', async () => {
@@ -4779,7 +4913,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       await press('press-4')
       await press('press-5', 'w0000001')
       expect(lines.filter((line) => line.includes('clarify'))).toEqual(
-        ['cable: clarify → sent', 'cable: clarify → refused', 'cable: clarify → failed · Error'])
+        ['cable: clarify → sent', 'cable: clarify open → ok', 'cable: clarify → refused', 'cable: clarify → failed · Error'])
       expect(lines.filter((line) => /secret-session|Merge it|s-9|0a1b2c3d|press-/.test(line))).toEqual([])
     })
 

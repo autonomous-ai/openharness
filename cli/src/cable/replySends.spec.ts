@@ -426,6 +426,8 @@ describe('a Clarify on a card', () => {
     + 'this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.'
   const PROCEEDING = 'Proceeding · Ship it · Doing: the tests'
   const NOT_SENT = { ok: false, message: 'Not sent. Try again.' }
+  /** Sent, and the agent whose app comes forward. */
+  const REACHED = { ok: true, agentId: 'a' }
   const BUSY: SendOutcome = { ok: false, machine: '', reason: 'api is busy. Say it when it is done.', message: 'api is busy. Say it when it is done.' }
 
   describe('off, as it ships', () => {
@@ -438,7 +440,7 @@ describe('a Clarify on a card', () => {
       const id = ring(agentId, line)
       const before = notices.pin(id, agentId)
       const closes = notices.closes()
-      expect(await sends.clarify(id)).toEqual(NOT_SENT)
+      expect(await sends.clarify(id)).toStrictEqual(NOT_SENT)
       expect([steps, sent, ends]).toEqual([[], [], []])
       expect(cards(agentId)).toEqual([id])
       expect(notices.pin(id, agentId)).toEqual(before)
@@ -467,7 +469,7 @@ describe('a Clarify on a card', () => {
       ring('b')
       const id = ring()
       state.clock += 5 * MIN
-      expect(await sends.clarify(id)).toEqual({ ok: true })
+      expect(await sends.clarify(id)).toEqual(REACHED)
       expect(sent).toEqual([['a',
         `${CLARIFY}\n\nYour dial notice 00000002, asked 5 min ago:\n> "Waiting · Merge it? · Suggest: merge"`, 'clarify']])
     })
@@ -489,10 +491,28 @@ describe('a Clarify on a card', () => {
       const clarify = sends.clarify(first)
       expect(cards()).toEqual([first, second])
       answer({ ok: true })
-      expect(await clarify).toEqual({ ok: true })
+      expect(await clarify).toEqual(REACHED)
       expect(cards()).toEqual([second])
       expect(ends).toEqual([['a', first, 'clarified']])
       expect(notices.closes()).toMatchObject({ clarify: 1, voice: 0, done: 0, typed: 0 })
+    })
+
+    // Its app comes forward, so it is the agent the words went to. A Voice brings none.
+    it('names the agent it reached, and no refusal and no Voice names one', async () => {
+      const { sends, ring, pin, listed, answer, routed } = rig(ON)
+      const id = ring()
+      const clarify = sends.clarify(id)
+      // Another session behind its id by then: the words are on their way to the one that rang.
+      listed.set('a', { session: 'claude:S2', live: true })
+      answer({ ok: true })
+      expect(await clarify).toStrictEqual({ ok: true, agentId: 'a' })
+      routed(() => BUSY)
+      const refusals = [await sends.clarify(id), await sends.clarify(ring('a', ASK_2))]
+      listed.set('a', { session: 'claude:S1', live: true })
+      refusals.push(await sends.clarify(ring('a', 'Waiting · Tag it?')))
+      expect(refusals).toStrictEqual([ELSEWHERE, CHANGED, BUSY])
+      routed(() => ({ ok: true }))
+      expect(await sends.voice(pin(ring('a', 'Waiting · Announce it?')), 'Yes')).toStrictEqual({ ok: true })
     })
 
     it.each<[string, string, string]>([
@@ -523,7 +543,7 @@ describe('a Clarify on a card', () => {
       expect(await sends.clarify('0a1b2c3d')).toEqual(ELSEWHERE)
       expect(sent).toEqual([])
       notices.look(false, () => [{ agentId: 'a', session: 'claude:S1', panes: [] }])
-      expect(await sends.clarify('0a1b2c3d')).toEqual({ ok: true })
+      expect(await sends.clarify('0a1b2c3d')).toEqual(REACHED)
       expect(sent.map(([agentId]) => agentId)).toEqual(['a'])
     })
 
@@ -574,7 +594,7 @@ describe('a Clarify on a card', () => {
       state.clock += MIN - 1
       expect(again().result).toBe('limited')
       routed(() => ({ ok: true }))
-      expect(await sends.clarify(id)).toEqual({ ok: true })
+      expect(await sends.clarify(id)).toEqual(REACHED)
       expect(cards()).toEqual([])
     })
 
@@ -599,7 +619,7 @@ describe('a Clarify on a card', () => {
         expect(await sends.clarify(id)).toEqual(SENDING)
         expect(steps).toEqual(['used', 'claim', 'listed', 'send', 'used', 'claim', 'used', 'claim'])
         answer({ ok: true })
-        expect(await first).toEqual({ ok: true })
+        expect(await first).toEqual(REACHED)
         expect(await sends.clarify(id)).toEqual(ELSEWHERE)
         expect(sent).toHaveLength(1)
         expect(ends).toEqual([['a', id, 'clarified']])
@@ -640,7 +660,7 @@ describe('a Clarify on a card', () => {
         const presses = [sends.clarify(first), sends.clarify(second)]
         answer({ ok: true })
         answer(BUSY)
-        expect(await Promise.all(presses)).toEqual([{ ok: true }, BUSY])
+        expect(await Promise.all(presses)).toEqual([REACHED, BUSY])
         expect(ends).toEqual([['a', first, 'clarified']])
       })
     })
@@ -651,7 +671,7 @@ describe('a Clarify on a card', () => {
       const clarify = sends.clarify(id)
       notices.done({ agentId: 'a', keys: [] }, id)
       answer({ ok: true })
-      expect(await clarify).toEqual({ ok: true })
+      expect(await clarify).toEqual(REACHED)
       expect(ends).toEqual([['a', id, 'done']])
       expect(notices.closes().clarify).toBe(0)
     })
@@ -659,7 +679,7 @@ describe('a Clarify on a card', () => {
     it('a press asks the desk for the card, its pin and its claim, and ends it, and no more', async () => {
       const { sends, ring, steps, asked, routed } = rig(ON)
       routed(() => ({ ok: true }))
-      expect(await sends.clarify(ring())).toEqual({ ok: true })
+      expect(await sends.clarify(ring())).toEqual(REACHED)
       expect(asked).toEqual(['card', 'pin', 'claim', 'clarified'])
       expect(steps).toEqual(['used', 'claim', 'listed', 'send', 'clarified', 'release'])
     })
@@ -675,7 +695,7 @@ describe('a Clarify on a card', () => {
       const shown = (n: number): string[] => Array(n).fill('shown')
       const clarified = async ({ sends, routed }: Rig, id: string) => {
         routed(() => ({ ok: true }))
-        expect(await sends.clarify(id)).toEqual({ ok: true })
+        expect(await sends.clarify(id)).toEqual(REACHED)
       }
 
       it('the same line in its minute is limited', async () => {
@@ -693,7 +713,7 @@ describe('a Clarify on a card', () => {
         expect([again().result, again('a', ASK_2).result]).toEqual(['limited', 'limited'])
         expect(cards()).toEqual([id])
         answer({ ok: true })
-        expect(await clarify).toEqual({ ok: true })
+        expect(await clarify).toEqual(REACHED)
       })
 
       it('the same line is limited after its minute too, until its ten', async () => {

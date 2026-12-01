@@ -14,7 +14,7 @@ import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
-import type { CableAgent, SendOutcome } from './cableSession.js'
+import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
 import type { NeedRow } from './needs.js'
 import type { PinAnswer, ReplyPin } from './notices.js'
 
@@ -3778,6 +3778,56 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       })
     })
 
+    // Clarify on a card: whether the turn its words start could be told from any other.
+    describe('takesClarify', () => {
+      const entries = (host: DaemonCableHost, source: Partial<HostSource>): Map<string, HostEntry> =>
+        new Map(new HostRegistry([host.harness, { id: 'observed', list: () => [scratch],
+          capabilities: () => ({ status: true, voice: true, focus: true, answer: true }), ...source }])
+          .entries().map((entry) => [entry.agent.id, entry]))
+
+      it.each(['observed', 'herdr', 'herdr-app', 'cmux', 'opencode', 'claude-app', 'codex-app'])(
+        'what %s says, whatever it says of a card, off the ring with a window on its tab too', (id) => {
+          for (const takes of [true, false]) {
+            const source = { id, takesClarify: vi.fn((_agent: HostAgent) => takes), takesCard: vi.fn((_agent: HostAgent) => !takes) }
+            const { host } = setup(source)
+            const entry = entries(host, source).get('o1')
+            expect(host.takesClarify(entry)).toBe(takes)
+            onTab(host, ['r1'])
+            expect(host.takesClarify(entry)).toBe(takes)
+            expect(source.takesClarify.mock.calls).toEqual([[scratch], [scratch]])
+            expect(source.takesCard).not.toHaveBeenCalled()
+          }
+        })
+
+      it('false of a source that does not say, whatever its caps and whatever it says of a card', () => {
+        const { host } = setup()
+        expect(host.takesClarify(entries(host, { takesCard: () => true }).get('o1'))).toBe(false)
+      })
+
+      // Each row of every dial, every second: the merge reads every source's whole list.
+      it('merges no list of its own', () => {
+        const list = vi.fn(() => [scratch])
+        const source = { list, takesClarify: () => true }
+        const { host } = setup(source)
+        const entry = entries(host, source).get('o1')
+        list.mockClear()
+        expect(host.takesClarify(entry)).toBe(true)
+        expect(list).not.toHaveBeenCalled()
+      })
+
+      it('false for no agent of the list, a Harness agent and a session that moved into a Harness pane', () => {
+        const source = { takesClarify: () => true }
+        const { host, w } = setup(source)
+        host.harness.update([{ id: 'r1', name: 'api', engine: 'claude', machineId: 'mine' }], 'mine', new Map())
+        const rows = entries(host, source)
+        expect([host.takesClarify(rows.get('r1')), host.takesClarify(rows.get('nobody')), host.takesClarify(rows.get('o1'))])
+          .toEqual([false, false, true])
+        const advertised = w.sessions
+        w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+        expect(host.takesClarify(rows.get('o1'))).toBe(false)
+      })
+    })
+
     // A card's Voice: the desk pins the card and sends its words, and no agent's own door hears of either.
     describe('a voice that answers a card', () => {
       const PIN: ReplyPin = { id: '0a1b2c3d', agentId: 'o1', engine: 'claude', session: 'claude:s-o1', line: 'Merge it?', at: 5 }
@@ -3831,7 +3881,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
 
     // Clarify on a card: the dial names the card, and the desk alone says whose it is and what is sent.
     describe('a Clarify on a card', () => {
-      it.each<SendOutcome>([{ ok: true }, { ok: false, message: 'scratch is busy. Say it when it is done.' }])(
+      it.each<ClarifyOutcome>([{ ok: true, agentId: 'o1' }, { ok: false, message: 'scratch is busy. Say it when it is done.' }])(
         'goes to the desk by the card\'s id alone, and is answered as it answers: %j', async (outcome) => {
           const { host, w, observed, fleet } = setup()
           w.clarify = vi.fn(async () => outcome)
@@ -3846,6 +3896,121 @@ describe('the dial reaches the fleet through the core\'s port', () => {
         expect(await host.clarify('0a1b2c3d')).toEqual({ ok: false })
         expect(observed.send).not.toHaveBeenCalled()
       })
+    })
+
+    // Once Clarify was sent its agent's app comes forward: the open a tap runs, and nothing else a tap does (O15).
+    describe('bringAgent', () => {
+      /** Every door a tap, a pick, a rest, a turn or a voice tells. */
+      const DOORS = ['tapped', 'tappedUnlisted', 'openEnded', 'opened', 'focused', 'swiped', 'turned', 'appPicked', 'appBrought',
+        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded'] as const
+      /** The host with its source's agents o1 and o2, whose open reads till `read`, then acts if it is still the latest. */
+      function bringing(source: Partial<HostSource> = {}) {
+        const opened: string[] = []
+        let read!: () => void
+        const reading = new Promise<void>((resolve) => { read = resolve })
+        const focus = vi.fn(async (agent: HostAgent, latest: () => boolean): Promise<boolean | 'superseded'> => {
+          await reading
+          if (!latest()) return 'superseded'
+          opened.push(agent.id)
+          return true
+        })
+        const s = setup({ list: () => [scratch, { ...scratch, id: 'o2', sessionId: 's-o2' }], focus, ...source })
+        const doors = Object.fromEntries(DOORS.map((name) => [name, vi.fn()])) as Record<(typeof DOORS)[number], ReturnType<typeof vi.fn>>
+        Object.assign(s.w, doors)
+        return { ...s, focus, opened, read, doors }
+      }
+      const untold = (doors: Record<string, ReturnType<typeof vi.fn>>) => {
+        for (const [name, door] of Object.entries(doors)) expect(door, name).not.toHaveBeenCalled()
+      }
+
+      it.each<[boolean | 'superseded']>([[true], [false], ['superseded']])(
+        'runs its source\'s open once, as the latest, and answers what came of it: %s', async (outcome) => {
+          const focus = vi.fn(async (_agent: HostAgent, latest: () => boolean) => latest() && outcome)
+          const { host } = bringing({ focus })
+          expect(await host.bringAgent('o1')).toBe(outcome)
+          expect(focus.mock.calls.map(([agent]) => agent)).toEqual([scratch])
+        })
+
+      it.each<[string, NonNullable<HostSource['focus']>]>([
+        ['rejects', async () => { throw new Error('gone') }], ['throws', () => { throw new Error('gone') }],
+      ])('rejects when its source\'s open %s, and the next one runs its own', async (_, broken) => {
+        const focus = vi.fn<NonNullable<HostSource['focus']>>(async () => true).mockImplementationOnce(broken)
+        const { host } = bringing({ focus })
+        await expect(host.bringAgent('o1')).rejects.toThrow('gone')
+        expect(await host.bringAgent('o1')).toBe(true)
+        expect(focus).toHaveBeenCalledTimes(2)
+      })
+
+      it('with a window open on its tab too, where its agent is on no ring', async () => {
+        const { host, focus, read } = bringing()
+        onTab(host, ['r1'])
+        read()
+        expect(await host.bringAgent('o1')).toBe(true)
+        expect(focus).toHaveBeenCalledTimes(1)
+      })
+
+      it('joins an open of that agent under way, and a tap after it joins too', async () => {
+        const { host, focus, read } = bringing()
+        const opens = [host.openAgent('o1'), host.bringAgent('o1'), host.bringAgent('o1'), host.openAgent('o1')]
+        read()
+        expect(await Promise.all(opens)).toEqual([undefined, true, true, undefined])
+        expect(focus).toHaveBeenCalledTimes(1)
+      })
+
+      it.each<[string, (host: DaemonCableHost) => unknown]>([
+        ['rest', (host) => host.swipeEnded('o2', 'rest')], ['tap', (host) => host.openAgent('o2')],
+        ['pick', (host) => host.pickApp('ghostty')], ['Clarify', (host) => host.bringAgent('o2')],
+      ])('still reading is superseded by a later %s', async (_, later) => {
+        const { host, opened, read } = bringing()
+        const brought = host.bringAgent('o1')
+        void later(host)
+        read()
+        expect(await brought).toBe('superseded')
+        expect(opened).not.toContain('o1')
+      })
+
+      it('stops no tap still reading', async () => {
+        const { host, opened, read } = bringing()
+        const tapped = host.openAgent('o2')
+        const brought = host.bringAgent('o1')
+        read()
+        expect([await tapped, await brought]).toEqual([undefined, true])
+        expect(opened).toEqual(['o2', 'o1'])
+      })
+
+      it('false for an agent no list holds, a Harness agent and a session that moved into a Harness pane, opening nothing', async () => {
+        const { host, w, focus, doors, heard } = bringing()
+        host.harness.update([{ id: 'r1', name: 'api', engine: 'claude', machineId: 'mine' }], 'mine', new Map())
+        expect([await host.bringAgent('nobody'), await host.bringAgent('r1')]).toEqual([false, false])
+        const advertised = w.sessions
+        w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+        expect(await host.bringAgent('o1')).toBe(false)
+        expect(focus).not.toHaveBeenCalled()
+        untold(doors)
+        expect(JSON.stringify(heard())).not.toMatch(/nobody|o1/)
+      })
+
+      it('false of a source with no open', async () => {
+        expect(await bringing({ focus: undefined }).host.bringAgent('o1')).toBe(false)
+      })
+
+      it.each<[boolean | 'superseded' | Error]>([[true], [false], ['superseded'], [new Error('gone')]])(
+        'counts no tap and no open, ends no card, marks nothing seen, picks no app and turns no page: %s', async (outcome) => {
+          const focus = vi.fn(async () => {
+            if (outcome instanceof Error) throw outcome
+            return outcome
+          })
+          const { host, observed, doors, heard } = bringing({ focus })
+          host.front('orca')
+          const where = () => [host.latestFront(), host.settledApp(), host.holdsTab()]
+          const before = where()
+          await host.bringAgent('o1').catch(() => undefined)
+          expect(focus).toHaveBeenCalledTimes(1)
+          untold(doors)
+          expect(observed.markSeen).not.toHaveBeenCalled()
+          expect(where()).toEqual(before)
+          expect(JSON.stringify(heard())).not.toContain('o1')
+        })
     })
 
     // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): an answer for an agent outside
