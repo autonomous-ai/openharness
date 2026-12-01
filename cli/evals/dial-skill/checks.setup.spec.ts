@@ -74,9 +74,9 @@ const CLAIMS = [...RULES, ...WAYS.flatMap((way) => [inRequest(way, 'skill'), inR
 
 /** What the model must have been told, of the product's own source. */
 const ofSource = (file: string, name: string): string =>
-  new RegExp(`${name} = '([^']+)'`).exec(readFileSync(join(import.meta.dirname, '..', '..', 'src', file), 'utf8'))![1]!
-const SKILL = ofSource('devices/dialSkill.ts', 'DIAL_SKILL_DESCRIPTION')
-const LINE = ofSource('deviceClaude/start.ts', 'DIAL_START_LINE')
+  new RegExp(`${name} = '([^']+)'`).exec(readFileSync(join(import.meta.dirname, '..', '..', file), 'utf8'))![1]!
+const SKILL = ofSource('src/devices/dialSkill.ts', 'DIAL_SKILL_DESCRIPTION')
+const LINE = ofSource('src/deviceClaude/start.ts', 'DIAL_START_LINE')
 
 /** A built CLI that ends as it is told to. */
 function build(): void {

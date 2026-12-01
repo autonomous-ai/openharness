@@ -36,7 +36,7 @@ type Out = (line: string) => void
 export async function run(out: Out, account: (dir: string) => string = standIn, dist = join(CLI, 'dist')): Promise<Claim[]> {
   if (!built(dist)) throw new Refused(2, 'run npm run build')
   if (linked(theAccounts().account)) throw new Refused(2, 'a folder the rules are written on is a link')
-  const said: Said = { skill: words('devices/dialSkill.ts', 'DIAL_SKILL_DESCRIPTION'), line: words('deviceClaude/start.ts', 'DIAL_START_LINE') }
+  const said: Said = { skill: words('src/devices/dialSkill.ts', 'DIAL_SKILL_DESCRIPTION'), line: words('src/deviceClaude/start.ts', 'DIAL_START_LINE') }
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'setup-')))
   let remove = true
   try {
@@ -197,14 +197,14 @@ const ATTACH = `
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 const from = (file) => import(new URL(file, process.argv[1]))
-const { createDialSetup } = await from('cable/dialSetup.js')
-const { createEngineTally } = await from('cable/engineTally.js')
-const { env } = await from('config/env.js')
-const { harnessPath } = await from('config/harnessHome.js')
-const { carriedClaudePlugin } = await from('devices/claudePlugin.js')
-const { codexFound } = await from('devices/codexPlugin.js')
-const { readRemoved, SETUP_COUNTS } = await from('devices/dialSkillFiles.js')
-const { VERSION } = await from('version.js')
+const { createDialSetup } = await from('./cable/dialSetup.js')
+const { createEngineTally } = await from('./cable/engineTally.js')
+const { env } = await from('./config/env.js')
+const { harnessPath } = await from('./config/harnessHome.js')
+const { carriedClaudePlugin } = await from('./devices/claudePlugin.js')
+const { codexFound } = await from('./devices/codexPlugin.js')
+const { readRemoved, SETUP_COUNTS } = await from('./devices/dialSkillFiles.js')
+const { VERSION } = await from('./version.js')
 await createDialSetup({
   dataDir: env.ADAPTER_DATA_DIR,
   platform: process.platform,
@@ -352,7 +352,7 @@ interface Said { skill: string; line: string }
 
 /** A constant's words in the product's source. */
 function words(file: string, name: string): string {
-  const found = new RegExp(`${name} = '([^'\\\\]+)'`).exec(readFileSync(join(CLI, 'src', file), 'utf8'))?.[1]
+  const found = new RegExp(`${name} = '([^'\\\\]+)'`).exec(readFileSync(join(CLI, file), 'utf8'))?.[1]
   if (found === undefined) throw new Error(`${file} has no ${name}`)
   return found
 }
