@@ -226,6 +226,11 @@ const newConversation = ({ keys }: Pending, entry: ListedAgent | undefined): boo
 /** Who names its own cards: its agent, and the keys that find its restored ones. */
 type Mine = Pick<NoticeCaller, 'agentId' | 'keys'>
 
+/** Whether that card, one of [caller]'s, is of the session [caller] names: one back from a restart can be taken over by a
+ *  Harness agent, whose turn names none, or found by its pane, where another session runs now. A card with no key is its
+ *  session's by its agent's id. */
+const ofSession = ({ keys }: Pending, caller: Mine): boolean => keys.length === 0 || keys[0] === caller.keys[0]
+
 /** A dial still shows one card an agent: the protocol and the firmware hold one question an agent (`held`), so its
  *  other cards wait behind the one shown, and that one's line says how many there are. One that says `needs` shows every
  *  card (Diego, 2026-11-30), each by a need of its own beside the marks that feed the others: new (`newAt`), quiet
@@ -320,13 +325,11 @@ export class Notices {
    *  card was for the person, who has acted, so it goes, as before 2026-11-27. A Harness agent's next turn counts as one:
    *  its start cannot tell the two apart. Its waiting cards stay until it closes them
    *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5), and keep that the person prompted: only those
-   *  of the session prompted, as a card back from a restart can be taken over by a Harness agent, whose turn names none, or
-   *  found by its pane, where another session runs now. A card with no key is its session's by its agent's id. [cardOut]:
-   *  a card's words are on their way to that agent, and the start may be theirs: they close that card alone, so it closes
-   *  none, and the person prompted all the same. */
+   *  of the session prompted (ofSession). [cardOut]: a card's words are on their way to that agent, and the start may be
+   *  theirs: they close that card alone, so it closes none, and the person prompted all the same. */
   prompted(caller: Mine, by: keyof typeof PROMPT_END, cardOut = false): void {
     const mine = this.mine(caller)
-    const heard = mine.filter(({ prompted, keys }) => prompted === false && (keys.length === 0 || keys[0] === caller.keys[0]))
+    const heard = mine.filter((card) => card.prompted === false && ofSession(card, caller))
     for (const card of heard) card.prompted = true
     if (heard.length > 0) this.deps.changed()
     if (!cardOut) this.drop(mine.filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
@@ -334,11 +337,12 @@ export class Notices {
 
   /** The person's own prompt to that agent, typed, as far as that can be told (hosts/observed.ts typedByPerson): its cards
    *  of every kind go, its waiting ones too, as at words from the dial that reached it (spoken; Diego, 2026-11-30). Never a
-   *  pane's, whose turn's start says nothing of who wrote it (P4), nor a card back from a restart while no list holds its
-   *  session, so that nothing but its agent's id ties it to the prompt. */
+   *  pane's, whose turn's start says nothing of who wrote it (P4), nor a card back from a restart that only its agent's id or
+   *  its pane ties to the prompt: no list holds its session, or the one prompted is another. */
   typed(caller: Mine): void {
     const listed = caller.keys.length > 0
-    this.drop(this.mine(caller).filter((card) => this.heardHere(card) && (listed || !card.restored)), 'typed')
+    this.drop(this.mine(caller).filter((card) => this.heardHere(card)
+      && (!card.restored || (listed && ofSession(card, caller)))), 'typed')
   }
 
   /** The person's words from the dial reached that agent: its cards of every kind go, its waiting ones too. It turns rule

@@ -590,7 +590,8 @@ changes here.
   always, also while a card's words are on their way to its agent; it closes the agent's other cards only when none are.
   So the start of a Voice on one card marks the others too, whichever side of the send's answer it is heard on. A start
   that takes Clarify's record marks none and closes none. The mark and that close find the session by the key its hook
-  names, though no list holds it; a typed prompt does not, and closes no card back from a restart then.
+  names, though no list holds it; a typed prompt does not, and closes no card back from a restart then, nor another
+  session's in the same pane.
 - **Use of the dial** (`dial_used_*`): a press of Voice or Clarify, a tap on the text, and the bell's tap where it opens
   an agent. Not: a screen that opens by itself, ✕, a swipe or the physical button that sets it aside, turning pages. The
   dial tells the daemon nothing of those.
