@@ -25,7 +25,7 @@ const OUTPUT = `Opening browser to sign in…\nIf the browser didn't open, visit
 function fakeLogin(local: string | null = LOCAL_PAGE) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null,
-    kill: vi.fn(),
+    signalCode: null as NodeJS.Signals | null, kill: vi.fn(),
   })
   const typed: string[] = []
   child.stdin.on('data', (d: Buffer) => typed.push(d.toString()))
@@ -288,6 +288,8 @@ describe('a sign-in replaced by another', () => {
     begun = id
     await ask(id, { engine })
     const login = logins.at(-1)!
+    // Refused, it would be the one before.
+    expect(login.id).toBe(id)
     if (login.page.codeUrl) login.child.stdout.write(OUTPUT.replace(CODE_PAGE, String(login.page.codeUrl)))
     await tick()
     expect(await read(login)).toEqual(login.page)
@@ -540,6 +542,19 @@ describe('a sign-in replaced by another', () => {
       expect(start).toHaveBeenCalledTimes(3)
     })
 
+    // Its `close` waits for its output, which something it started can hold open.
+    it('one that a signal ended makes room, its output still open', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      first.child.signalCode = 'SIGTERM'
+      const third = await begins('op3')
+      expect(first.child.kill).not.toHaveBeenCalled()
+      expect(first.done).toHaveBeenCalledTimes(1)
+      notEnded(second)
+      notEnded(third)
+    })
+
     it('one past its 60 s makes room', async () => {
       const first = await begins('op1')
       await advance(10 * SECOND)
@@ -653,6 +668,18 @@ describe('a sign-in replaced by another', () => {
     expect(start).toHaveBeenCalledTimes(3)
     expect(first.child.kill).not.toHaveBeenCalled()
     expect(first.done).toHaveBeenCalledTimes(1)
+    notEnded(second)
+  })
+
+  it('one that a signal ended is not kept, its output still open', async () => {
+    const first = await begins('op1')
+    await advance(10 * SECOND)
+    first.child.signalCode = 'SIGTERM'
+    const second = await begins('op2')
+    expect(first.done).toHaveBeenCalledTimes(1)
+    await begins('op1')
+    expect(start).toHaveBeenCalledTimes(3)
+    expect(first.child.kill).not.toHaveBeenCalled()
     notEnded(second)
   })
 

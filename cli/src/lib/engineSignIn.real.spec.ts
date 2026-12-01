@@ -3,7 +3,7 @@
  * never run: a fake is a Node script in a throwaway folder, that folder the whole search path and the home, which notes what
  * it is given and ends by itself. engineSignIn.spec.ts has the rest, on the clock.
  */
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -131,6 +131,21 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     await soon(() => expect(logins[0]!.child.signalCode).toBe('SIGKILL'))
     expect([alive(first.pid), existsSync(first.folder)]).toEqual([false, false])
     expect([alive(second.pid), existsSync(second.folder)]).toEqual([true, true])
+  })
+
+  // Thrown from a timer it would end this process, and the other sign-in with it (the tie). Root removes it all the same.
+  it('the first is ended at 60 s, its folder one that cannot be removed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    const first = await begins('op1'), second = await begins('op2')
+    const closed = new Promise((resolve) => { logins[0]!.child.once('close', resolve) })
+    chmodSync(first.folder, 0o500)
+    try {
+      await vi.advanceTimersByTimeAsync(60 * SECOND)
+      await closed
+      expect([alive(first.pid), alive(second.pid), existsSync(second.folder)]).toEqual([false, true, true])
+    } finally {
+      if (existsSync(first.folder)) chmodSync(first.folder, 0o700)
+    }
   })
 })
 
