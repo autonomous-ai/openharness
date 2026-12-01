@@ -4293,13 +4293,14 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         expect(asked).toEqual(['w1:p2'])
         expect((await host().listAgentSnapshot({ apps: true })).apps?.apps?.map(({ id, count }) => `${id} ${count}`)).toEqual(['iterm 1', 'herdr 2'])
         seen.host.watching!(false)
+        // However long the first attach took, one more opened then (the pane it listed) is not the second attach's.
+        const before = subs.length
         shells.set('w1:p2', 4000)
         attach(port)
-        // The agents' subscription of the second attach: the first attach's focus one (herdrSource.ts watchFocus) is subs[1].
-        // It opens once a second has passed since the first attach's (herdrSource.ts SUBSCRIBE_EVERY_MS).
+        // The agents' subscription of the second attach opens within a second (herdrSource.ts SUBSCRIBE_EVERY_MS).
         await vi.advanceTimersByTimeAsync(1_000)
-        expect(subs).toHaveLength(3)
-        subs[2].started()
+        expect(subs).toHaveLength(before + 1)
+        subs[before].started()
         await vi.waitFor(async () => expect((await listed()).map(({ id }) => id)).toEqual([ID]))
         expect(asked).toEqual(['w1:p2', 'w1:p2'])
       })
