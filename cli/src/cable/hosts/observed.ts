@@ -972,6 +972,8 @@ export class ObservedSource implements HostSource {
       }
       const changed = (): void => {
         clearTimeout(settled)
+        // By a clock that went back when it moved is not known: it may have been now.
+        e.movedAt = Math.min(e.movedAt, this.deps.now())
         const left = this.restsIn(e)
         if (!this.live(e)) end(false)
         else if (left === 0) {
