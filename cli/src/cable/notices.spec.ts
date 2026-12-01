@@ -37,6 +37,8 @@ function desk(opts: {
   const state = {
     connected: opts.connected ?? true, at: 0, clock: opts.clock ?? 0, ids: 0, resolved: 0, changes: 0, redraws: [] as string[][], held: new Set<string>(),
     present: new Set<string>(), presentReads: 0, needs: opts.needs ?? false,
+    /** The agents in Clarify's turn. */
+    clarifying: new Set<string>(),
     /** The timers' own time, apart from the wall clock: a sleep moves the clock alone. */
     ticks: 0, timers: [] as Array<{ due: number; ms: number; run: () => void; live: boolean }>,
   }
@@ -54,6 +56,7 @@ function desk(opts: {
       return { agentId, keys: opts.keys?.[agentId] ?? [], host: opts.hosts?.[agentId] ?? opts.host ?? 'orca', who: opts.who }
     },
     held: (agentId) => state.held.has(agentId),
+    clarifying: (agentId) => state.clarifying.has(agentId),
     present: (agentId) => {
       state.presentReads += 1
       return state.present.has(agentId)
@@ -2293,5 +2296,94 @@ describe('Clarify reached an agent', () => {
     expect(rig.notices.claim(cid(1))).toBeUndefined()
     release!()
     expect(rig.notices.claim(cid(1))).toBeTypeOf('function')
+  })
+})
+
+// Diego, 2026-12-01: that turn's agent was asked to ask again in its own app, so nothing of it rings. What is taken for it and
+// is not, or comes after it, is a real one.
+describe('a notice in Clarify\'s turn', () => {
+  const MIN = 61_000
+  const NOW = 1_800_000_000_000
+  const HELD = { result: 'not needed' }
+  const kept: StoredNotice = { agentId: 'old', keys: ['claude:S1'], id: qid(90), line: W(90), host: 'orca', at: NOW - 60_000 }
+  /** All a notice could move. */
+  const all = ({ notices, state: { changes, redraws, presentReads, ids, timers }, calls, logs, ends }: ReturnType<typeof desk>) => structuredClone({
+    stored: notices.stored(), rows: notices.rows('m'), needCards: notices.needCards(), closes: notices.closes(), shown: notices.shown('a'),
+    list: notices.list(by('a')), changes, redraws, presentReads, ids, timers: timers.length, calls, logs, ends })
+
+  it.each<[string, string, boolean]>([
+    ['waiting', W(9), true], ['waiting', W(9), false], ['proceeding', P(9), true], ['proceeding', P(9), false], ['plain', VPN, true], ['plain', VPN, false],
+  ])('is not needed, and moves nothing, its agent\'s restored card neither: %s, "%s", a dial that says needs %s', (kind, line, needs) => {
+    const rig = desk({ needs, clock: NOW, keys: { a: ['claude:S1'] }, restored: [kept] })
+    const { notices, state, counted } = rig
+    notices.notify(notice(W(1), 'b'))
+    const before = all(rig)
+    state.clarifying.add('a')
+    expect(notices.notify(notice(line, 'a'))).toEqual(HELD)
+    expect(all(rig)).toEqual(before)
+    expect(counted.at(-1)).toEqual(['claude', 'not needed', kind])
+  })
+
+  it('is not needed with cards of its agent shown, quiet and behind, and leaves each as it was', () => {
+    const rig = desk({ needs: true, clock: NOW })
+    const { notices, state } = rig
+    state.present.add('a')
+    for (const text of [W(1), W(2), P(3)]) {
+      notices.notify(notice(text, 'a'))
+      state.at += MIN
+    }
+    const before = all(rig)
+    state.clarifying.add('a')
+    for (const text of [W(4), P(5), VPN]) expect(notices.notify(notice(text, 'a'))).toEqual(HELD)
+    expect(all(rig)).toEqual(before)
+    // Closed as ever, by the ids it was given.
+    expect(notices.done(by('a'), cid(2))).toBe(1)
+    expect(notices.list(by('a')).map(({ line }) => line)).toEqual([W(1), P(3)])
+  })
+
+  it('is nobody\'s with no dial', () => {
+    const { notices, state, counted } = desk({ connected: false })
+    state.clarifying.add('a')
+    expect(notices.notify(notice(W(1), 'a'))).toEqual({ result: 'no dial' })
+    expect(counted).toEqual([['claude', 'no dial', 'waiting']])
+  })
+
+  it.each<[string, string, boolean]>([
+    ['another line', W(2), true], ['another line', W(2), false], ['the same line', W(1), true], ['the same line', W(1), false],
+  ])('the first one after it is shown and rings in the same minute, not limited: %s, "%s", a dial that says needs %s', (_, line, needs) => {
+    const { notices, state, calls, counted } = desk({ needs })
+    state.clarifying.add('a')
+    for (let n = 0; n < 5; n++) expect(notices.notify(notice(W(1), 'a'))).toEqual(HELD)
+    state.clarifying.delete('a')
+    expect(notices.notify(notice(line, 'a'))).toEqual({ result: 'shown', card: { id: cid(1), kind: 'waiting', quiet: false, rang: true } })
+    expect(calls).toEqual([['ask', 'a', qid(1), expect.anything()]])
+    expect(notices.needCards().map(({ newAt }) => newAt)).toEqual([0])
+    expect(counted.at(-1)).toEqual(['claude', 'shown', 'waiting'])
+  })
+
+  it('takes none of the hour\'s twenty', () => {
+    const { notices, state } = desk()
+    state.clarifying.add('a')
+    for (let n = 0; n < 25; n++) {
+      notices.notify(notice(W(n), 'a'))
+      state.at += MIN
+    }
+    for (let n = 0; n < 20; n++) expect(notices.notify(notice(VPN, `b${n}`)).result).toBe('shown')
+    expect(notices.notify(notice(VPN, 'b20')).result).toBe('limited')
+  })
+
+  it('another agent\'s rings meanwhile', () => {
+    const { notices, state, asks } = desk()
+    state.clarifying.add('a')
+    expect(notices.notify(notice(W(1), 'b')).result).toBe('shown')
+    expect(asks().map(([, agentId]) => agentId)).toEqual(['b'])
+  })
+
+  // The agent is asked of by who the caller is, as its cards are: a pane's, another list's row or a caller's no list holds.
+  it('is asked of by the agent its caller was found to be', () => {
+    const { notices, state } = desk()
+    state.clarifying.add('S1')
+    expect(notices.notify(notice(W(1), 'a')).result).toBe('shown')
+    expect(notices.notify(notice(W(1), 'S1'))).toEqual(HELD)
   })
 })

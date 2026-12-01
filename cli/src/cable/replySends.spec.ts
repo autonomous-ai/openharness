@@ -42,6 +42,7 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
     needs: () => true,
     resolve: ({ sessionId }) => ({ agentId: sessionId!, keys: keys[sessionId!], host: sessionId === 'h' ? 'harness' : 'ghostty' }),
     held: () => false,
+    clarifying: () => false,
     present: () => false,
     ask: () => {},
     close: () => {},
