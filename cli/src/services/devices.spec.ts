@@ -12402,7 +12402,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       }
 
       // Diego, 2026-11-30: written and off. Nothing here gives the devices a rule: these are the ones they ship.
-      it('is off as the devices build it: every frame is refused, no route is called, and no card, row or excuse moves', async () => {
+      it('is off as the devices build it: every frame is refused, no route is called, and no card or row moves', async () => {
         const { port, listener } = listed()
         // Whatever a dial or a frame says of it.
         await plugged([{ ...NEEDS, clarify: 'v1', rules: { clarify: true } }], async ([dial]) => {
@@ -12412,7 +12412,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           // Asked at most once a second an agent.
           await vi.advanceTimersByTimeAsync(1_000)
           const routes = [vi.spyOn(host(), 'sendTurn'), ...(['send'] as const).map((name) => vi.spyOn(ObservedSource.prototype, name))]
-          const desk = (['claim', 'excuse', 'clarified', 'replied'] as const).map((name) => vi.spyOn(Notices.prototype, name))
+          const desk = (['claim', 'clarified', 'replied'] as const).map((name) => vi.spyOn(Notices.prototype, name))
           const before = rows()
           expect(new Set(before.map(({ act }) => act))).toEqual(new Set(['', 'v']))
           const stored = left(listener)
@@ -12457,12 +12457,26 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(route).toHaveBeenCalledTimes(1)
           expect(left(listener)).toEqual([LINE])
           expect(ends()).toEqual(['[device] notice · clarify'])
-          // It is asked to ring again, and no limit refuses it; its turn gets no second look.
+          // Its turn gets no second look.
           port.observed(hook('turn-start'))
           expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true })).toEqual({ nudge: false })
-          const again = ring(listener, ASK)
-          await vi.advanceTimersByTimeAsync(0)
-          expect(rang(dial)).toContain(`${again} take`)
+        })
+      })
+
+      it('on, its agent\'s next notice in the minute is limited', async () => {
+        clarifyOn()
+        const { port, listener } = listed()
+        await plugged([NEEDS], async ([dial]) => {
+          const id = ring(listener, ASK)
+          const poll = polls(port)
+          await press(dial, id, 'press-1')
+          await vi.waitFor(() => expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })]))
+          expect(await poll).toEqual({ text: clarify(id, ASK) })
+          port.observed(hook('turn-start'))
+          for (const text of [ASK, SECOND]) {
+            expect(listener.notice({ text, engine: 'claude', sessionId: 'sess-1' })).toEqual({ result: 'limited' })
+          }
+          expect(left(listener)).toEqual([])
         })
       })
 
@@ -12520,24 +12534,22 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
 
       // A person told that it did not reach would press again, and the agent would be asked twice.
-      it.each([['excuse', ['excuse', 'clarified'], []], ['clarified', ['excuse', 'clarified'], [ASK]]] as const)(
-        'on, that reached its agent says so, though the desk throws at %s', async (fails, asked, kept) => {
-          clarifyOn()
-          const { port, listener } = listed()
-          await plugged([NEEDS], async ([dial]) => {
-            const poll = polls(port)
-            const id = ring(listener, ASK)
-            const calls = asked.map((name) => vi.spyOn(Notices.prototype, name))
-            vi.spyOn(Notices.prototype, fails).mockImplementation(() => { throw new Error(`no card: ${ASK}`) })
-            await press(dial, id, 'press-1')
-            await vi.waitFor(() => expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })]))
-            expect(await poll).toEqual({ text: clarify(id, ASK) })
-            for (const call of calls) expect(call).toHaveBeenCalledTimes(1)
-            expect(left(listener)).toEqual(kept)
-          })
-          expect(logs).toContain('[devices] notices failed · Error')
-          expect(logs.filter((line) => line.includes(ASK))).toEqual([])
+      it('on, that reached its agent says so, though the desk throws at clarified', async () => {
+        clarifyOn()
+        const { port, listener } = listed()
+        await plugged([NEEDS], async ([dial]) => {
+          const poll = polls(port)
+          const id = ring(listener, ASK)
+          const call = vi.spyOn(Notices.prototype, 'clarified').mockImplementation(() => { throw new Error(`no card: ${ASK}`) })
+          await press(dial, id, 'press-1')
+          await vi.waitFor(() => expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })]))
+          expect(await poll).toEqual({ text: clarify(id, ASK) })
+          expect(call).toHaveBeenCalledTimes(1)
+          expect(left(listener)).toEqual([ASK])
         })
+        expect(logs).toContain('[devices] notices failed · Error')
+        expect(logs.filter((line) => line.includes(ASK))).toEqual([])
+      })
 
       it('on, writes the line, the card, the session and the press on no log line', async () => {
         clarifyOn()
@@ -12757,7 +12769,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await vi.advanceTimersByTimeAsync(11_000)
           expect(logs).toContainEqual(expect.stringMatching(
             /^\[device\] notices · day \d{4}-\d\d-\d\d · done 0 · typed 0 · voice 0 · clarify 1 · gone 0 · expired 0 · dropped 0$/))
-          done(listener, ring(listener, ASK))
+          await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+          done(listener, ring(listener, SECOND))
         })
         const counts = await counted(port)
         expect(counts).toMatchObject({

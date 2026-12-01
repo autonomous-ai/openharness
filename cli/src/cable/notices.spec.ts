@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { composeNotice, NOTICE_HOUR_MS, type NoticeAsk } from '../lib/dialNotice.js'
 import { localDay } from '../lib/notifyTier.js'
 import {
-  type ListedAgent, listedAgent, NOTICE_EXCUSE_MS, NOTICE_REASON, noticeAnswered, type NoticeCaller, type NoticeEnd, noticeKeys,
+  type ListedAgent, listedAgent, NOTICE_REASON, noticeAnswered, type NoticeCaller, type NoticeEnd, noticeKeys,
   type NoticeReason, Notices, NOTICE_WAITING_MAX, type StoredNotice,
 } from './notices.js'
 
@@ -2308,28 +2308,12 @@ describe('a card is pinned and claimed for a reply', () => {
   })
 })
 
-// Diego, 2026-11-30 (docs/plans/2026-11-30-notice-reply-design.md, "After Clarify: the agent rings again"): Clarify takes
-// its card and asks the agent to ring again, so nothing on the dial holds the ask, and no limit may refuse that ring.
+// Diego, 2026-12-01 (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn"): Clarify takes its card and has the
+// agent ask again in its own app, so it changes nothing of what may ring.
 describe('Clarify reached an agent', () => {
   type Rig = ReturnType<typeof desk>
   const MIN = 61_000
-  const LIMITED = { result: 'limited' }
   const ring = ({ notices }: Rig, line: string, agentId = 'a') => notices.notify(notice(line, agentId))
-  /** [n] other agents ring once each, their cards gone again: what each is answered. */
-  const others = (rig: Rig, name: string, n: number) => Array.from({ length: n }, (_, i) => {
-    const { result } = ring(rig, VPN, `${name}${i}`)
-    rig.notices.ended(`${name}${i}`)
-    return result
-  })
-  const shown = (n: number): string[] => Array(n).fill('shown')
-  /** A desk where a rang W(1) and was clarified, the hour's twenty used up. */
-  const spent = () => {
-    const rig = desk({ needs: true })
-    ring(rig, W(1))
-    expect(others(rig, 'other', 20)).toEqual([...shown(19), 'limited'])
-    rig.notices.clarified(cid(1))
-    return rig
-  }
 
   it('clarified takes that card alone, by its own reason, and is no answer', () => {
     const rig = desk({ needs: true })
@@ -2370,179 +2354,5 @@ describe('Clarify reached an agent', () => {
     expect(rig.notices.claim(cid(1))).toBeUndefined()
     release!()
     expect(rig.notices.claim(cid(1))).toBeTypeOf('function')
-  })
-
-  it('clarified excuses nobody by itself', () => {
-    expect(ring(spent(), W(1))).toEqual(LIMITED)
-  })
-
-  it('its ring in the minute, with the same line, with the hour spent, is shown, once', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    const n = rig.state.ids + 1
-    expect(ring(rig, W(1))).toEqual({ result: 'shown', card: { id: cid(n), kind: 'waiting', quiet: false, rang: true } })
-    expect(rig.notices.needCards().map(({ id, newAt }) => [id, newAt])).toEqual([[cid(n), 0]])
-    expect(rig.asks().at(-1)).toEqual(['ask', 'a', qid(n), [{ key: 'notice', q: W(1), options: ['In Orca'] }]])
-    expect(ring(rig, W(2))).toEqual(LIMITED)
-    // Past its own minute, the hour refuses it as any other's.
-    rig.state.at += MIN
-    expect(ring(rig, W(2))).toEqual(LIMITED)
-  })
-
-  it('its ring takes no part of the hour, where what rang before Clarify keeps its part', () => {
-    const rig = desk({ needs: true })
-    ring(rig, W(1))
-    rig.notices.clarified(cid(1))
-    rig.notices.excuse('a')
-    expect(ring(rig, W(2)).card?.rang).toBe(true)
-    expect(others(rig, 'other', 20)).toEqual([...shown(19), 'limited'])
-  })
-
-  it('the ring after that one takes its part of the hour', () => {
-    const rig = desk({ needs: true })
-    rig.notices.excuse('a')
-    ring(rig, W(1))
-    rig.state.at += MIN
-    ring(rig, W(2))
-    expect(others(rig, 'other', 20)).toEqual([...shown(19), 'limited'])
-  })
-
-  it('no other agent is excused', () => {
-    const rig = spent()
-    rig.notices.excuse('b')
-    expect(ring(rig, W(1))).toEqual(LIMITED)
-    expect(ring(rig, W(1), 'b').result).toBe('shown')
-  })
-
-  it.each([[NOTICE_EXCUSE_MS - 1, 'shown'], [NOTICE_EXCUSE_MS, 'limited']])('after %d ms its ring with the hour spent is %s', (ms, result) => {
-    expect(NOTICE_EXCUSE_MS).toBe(600_000)
-    const rig = spent()
-    rig.notices.excuse('a')
-    rig.state.at += ms
-    expect(ring(rig, W(1)).result).toBe(result)
-  })
-
-  it('a ring that came too late leaves no later one excused', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    rig.state.at += NOTICE_EXCUSE_MS
-    expect(ring(rig, W(1))).toEqual(LIMITED)
-    rig.state.at = NOTICE_HOUR_MS
-    expect(others(rig, 'next', 20)).toEqual(shown(20))
-    expect(ring(rig, W(1))).toEqual(LIMITED)
-  })
-
-  it('Clarify again starts the 10 minutes again, for one ring still', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    rig.state.at += NOTICE_EXCUSE_MS - 1
-    rig.notices.excuse('a')
-    rig.state.at += NOTICE_EXCUSE_MS - 1
-    expect(ring(rig, W(1)).result).toBe('shown')
-    rig.state.at += MIN
-    expect(ring(rig, W(2))).toEqual(LIMITED)
-  })
-
-  it('twenty agents are excused at once, the one excused longest ago dropped first', () => {
-    const rig = spent()
-    for (let n = 1; n <= 20; n++) rig.notices.excuse(`e${n}`)
-    // Excused again, it is the newest.
-    rig.notices.excuse('e1')
-    rig.notices.excuse('e21')
-    expect(ring(rig, VPN, 'e2')).toEqual(LIMITED)
-    for (const n of [1, 3, 20, 21]) expect(ring(rig, VPN, `e${n}`).result).toBe('shown')
-  })
-
-  // Who was there before Clarify sees it: presence is no limit.
-  it('its ring with the person there stays quiet, and is the one excused', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    rig.state.present.add('a')
-    const n = rig.state.ids + 1
-    expect(ring(rig, W(1))).toEqual({ result: 'shown', card: { id: cid(n), kind: 'waiting', quiet: true, rang: false } })
-    expect(rig.notices.needCards().map(({ id, newAt }) => [id, newAt])).toEqual([[cid(n), undefined]])
-    rig.state.present.clear()
-    rig.state.at += MIN
-    expect(ring(rig, W(2))).toEqual(LIMITED)
-  })
-
-  // It is what Clarify asked for, so the hour must not keep it from ringing once the person left.
-  it('a quiet one takes no part of the hour at its turn\'s end', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    rig.state.present.add('a')
-    const n = rig.state.ids + 1
-    ring(rig, W(1))
-    rig.state.present.clear()
-    expect(rig.notices.rouse('a')).toEqual({ id: cid(n), kind: 'waiting', present: true })
-  })
-
-  it('a quiet one behind others takes no part of it there either, whatever the hour refuses before it', () => {
-    const rig = desk({ needs: true })
-    ring(rig, W(1))
-    rig.state.at += MIN
-    rig.state.present.add('a')
-    ring(rig, W(2))
-    rig.notices.excuse('a')
-    ring(rig, W(3))
-    rig.state.present.clear()
-    expect(others(rig, 'other', 20)).toEqual([...shown(19), 'limited'])
-    expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(3), kind: 'waiting', present: false }])
-  })
-
-  // A notice with no dial is nobody's, so its ring is still to come.
-  it('a notice with no dial leaves its ring excused', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    rig.state.connected = false
-    expect(ring(rig, W(1))).toEqual({ result: 'no dial' })
-    rig.state.connected = true
-    expect(ring(rig, W(1)).result).toBe('shown')
-  })
-
-  // Clarify excuses before it is sent, and one that did not reach asked for no ring.
-  it('an excuse taken back leaves the limits as they were', () => {
-    const rig = spent()
-    rig.notices.excuse('a')()
-    expect(ring(rig, W(1))).toEqual(LIMITED)
-    const minute = desk({ needs: true })
-    ring(minute, W(1))
-    minute.notices.excuse('a')()
-    minute.state.at += 59_999
-    expect(ring(minute, W(2))).toEqual(LIMITED)
-    minute.state.at += 1
-    expect(ring(minute, W(1))).toEqual(LIMITED)
-    expect(ring(minute, W(2)).result).toBe('shown')
-  })
-
-  it('an excuse taken back takes no other of that agent with it, nor one given after its ring', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    const takeBack = rig.notices.excuse('a')
-    takeBack()
-    expect(ring(rig, W(1)).result).toBe('shown')
-    expect(ring(rig, W(2))).toEqual(LIMITED)
-    rig.notices.excuse('a')
-    takeBack()
-    expect(ring(rig, W(2)).result).toBe('shown')
-  })
-
-  it('one ring spends every excuse of that agent', () => {
-    const rig = spent()
-    rig.notices.excuse('a')
-    rig.notices.excuse('a')
-    expect(ring(rig, W(1)).result).toBe('shown')
-    expect(ring(rig, W(2))).toEqual(LIMITED)
-  })
-
-  it('excuse tells the dials nothing and writes nothing', () => {
-    const rig = desk({ needs: true })
-    ring(rig, W(1))
-    const { changes } = rig.state
-    rig.calls.length = 0
-    rig.notices.excuse('a')
-    expect(rig.state.changes).toBe(changes)
-    expect([rig.calls, rig.logs, rig.ends]).toEqual([[], [], []])
-    expect(rig.notices.needCards().map(({ id }) => id)).toEqual([cid(1)])
   })
 })
