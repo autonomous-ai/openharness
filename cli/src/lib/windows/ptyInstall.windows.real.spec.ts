@@ -8,11 +8,12 @@
 // install behind it.
 //   cd cli && npx vitest run src/lib/windows/ptyInstall.windows.real.spec.ts
 import { spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { removeRoot } from '../../testing/removeRoot.js'
 import { PTY_PAYLOAD_FILES } from './ptyPayload.js'
 import { defaultPtyInstallFs, installPreparedPty, sweepAsideFiles, type PtyInstallFs } from './ptyInstall.js'
 
@@ -47,7 +48,7 @@ describe.runIf(process.platform === 'win32')('ptyInstall on real Windows', () =>
       child.kill()
     })))
     children = []
-    rmSync(root, { recursive: true, force: true })
+    await removeRoot(root)
   })
 
   /** A program file: this Node, with [tag] appended so each version's bytes differ (Windows ignores the overlay). */
