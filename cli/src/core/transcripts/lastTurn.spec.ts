@@ -1,4 +1,5 @@
 import { EngineReadError } from '../../engines/worker/protocol.js'
+import { TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import { engineTranscriptFor } from '../../engines/transcripts.js'
 import { describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
@@ -114,6 +115,19 @@ it('drops a recap read when its session binding changes and contains worker fail
     }
     expect(warn).toHaveBeenCalledWith('[engine claude] last turn unavailable · ENGINE_BUSY')
     expect(warn).toHaveBeenCalledWith('[engine claude] last turn unavailable · ENGINE_UNAVAILABLE')
+  } finally { warn.mockRestore() }
+})
+
+it('is nothing, said by its code, for a refused transcript', async () => {
+  const s = session('claude', '/read.jsonl')
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    for (const error of [new TranscriptRefused('not-a-file'), new EngineReadError('ENGINE_TRANSCRIPT_REFUSED')]) {
+      warn.mockClear()
+      const readerFor = () => ({ historyPage: async () => ({ events: [], timestamp: '' }), lastTurnText: async () => { throw error } })
+      expect(await createLastTurnReader({ bySession: () => s, storeOf: async () => null, readerFor })('claude-s')).toBeNull()
+      expect(warn.mock.calls).toEqual([['[engine claude] last turn unavailable · ENGINE_TRANSCRIPT_REFUSED']])
+    }
   } finally { warn.mockRestore() }
 })
 

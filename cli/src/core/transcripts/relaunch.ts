@@ -18,9 +18,12 @@
  * the old turn resumed: a queued attach keeps its boundary until it commits or the session is released.
  */
 import { statSync } from 'node:fs'
+import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 
-/** A transcript's size now, or null when there is no file to tail. One stat: nothing for a launch to wait on. */
-export function transcriptSize(path: string): number | null {
+/** A transcript's size now, or null when there is no file to tail. One stat: nothing for a launch to wait on. On
+ *  Windows only a path on a drive is asked for: none other is bound. */
+export function transcriptSize(path: string, platform: NodeJS.Platform = process.platform): number | null {
+  if (windowsShape(path, platform)) return null
   try { return statSync(path).size } catch { return null }
 }
 

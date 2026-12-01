@@ -14,11 +14,12 @@
  */
 import { stampOf, sameStamp, stampAt } from '../worker/liveFiles.js'
 import type { LiveStamp } from '../worker/liveProtocol.js'
-import { access, open as openFile } from 'node:fs/promises'
+import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProfileEvidence } from '../facets/runtime.js'
 import type { LiveEvent } from '../kit/events.js'
 import { foldTranscript } from '../kit/transcriptFold.js'
+import { openTranscript } from '../kit/transcriptOpen.js'
 import { loadEngine, type InProcessModules } from '../inProcess.js'
 import { PENDING_TASKS_FILE } from '../cursor/contract.js'
 import { OPENCLAW_STATES } from '../openclaw/contract.js'
@@ -29,7 +30,7 @@ import { LIVE_CACHE_BYTES } from '../worker/liveProtocol.js'
 import { env } from '../../config/env.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { WHOLE_READ_CAP_BYTES } from '../../lib/transcriptTail.js'
-import type { HistoryEvent, LineEvent, RewrittenEvent, Watcher } from '../../watcher/watcher.js'
+import type { HistoryEvent, LineEvent, RefusedEvent, RewrittenEvent, Watcher } from '../../watcher/watcher.js'
 import { STREAM_EVIDENCE, STREAM_KEPT_BYTES, STREAMS_MAX, type StreamFrame, type StreamOpened, type StreamTurn } from '../worker/otherStreamProtocol.js'
 
 /** The session a stream reads: what the core sent of it, and nothing else. */
@@ -88,6 +89,8 @@ class Stream {
   kept = 0
   held: boolean
   retired = false
+  /** Its transcript is not read any further: the frame that said so is its last. */
+  refused = false
   /** Where the transcript's next unread record starts, as the frames taken so far leave it. */
   offset: number | undefined
   stamp: LiveStamp | null | undefined
@@ -111,7 +114,7 @@ class Stream {
   }
 
   push(parts: Omit<StreamFrame, 'serial' | 'turn'>): void {
-    if (this.retired) return
+    if (this.retired || this.refused) return
     this.moved(parts.events)
     const frame: StreamFrame = { serial: ++this.serial, ...parts, turn: this.turn() }
     const bytes = Buffer.byteLength(JSON.stringify(frame))
@@ -159,7 +162,7 @@ function keepEvidence(list: ProfileEvidence[], next: ProfileEvidence | null): vo
 
 /** The lines of a transcript up to `end`, the newest `cap` bytes of them: what a stream opened again folds. */
 async function readFold(path: string, cap: number, end?: number, whole = false): Promise<{ lines: string[]; offset: number; stamp: LiveStamp | null }> {
-  const handle = await openFile(path, 'r')
+  const handle = await openTranscript(path)
   try {
     const info = await handle.stat(), size = info.size
     if (whole && size > cap) throw new Error('ENGINE_TRANSCRIPT_TOO_LARGE')
@@ -217,7 +220,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
   }
   let wake: (() => void) | null = null
   let tailing = false
-  const addSession: OtherStreamsDeps['watcher']['addSession'] = (session, options) => {
+  const addSession: OtherStreamsDeps['watcher']['addSession'] = async (session, options) => {
     if (!tailing) { tailing = true; deps.watcher.start?.() }
     return deps.watcher.addSession(session, options)
   }
@@ -315,6 +318,17 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     const stream = bySession.get(event.sessionId)
     if (stream && stream.session.transcriptPath === event.transcriptPath) stream.push({ events: [], rewritten: true })
   })
+  // Not a regular file: the stream ends, and stays for the core to take that and forget it, or to acknowledge it (`ack`).
+  // Its tail ends at once: what the transcript holds once it is a regular file again is history, to the stream the core
+  // opens then.
+  const refuse = (event: Pick<RefusedEvent, 'sessionId' | 'transcriptPath'>): void => {
+    const stream = bySession.get(event.sessionId)
+    if (stream?.session.transcriptPath !== event.transcriptPath) return
+    stream.push({ events: [], refused: true })
+    stream.refused = true
+    void deps.watcher.removeSession(event.sessionId)
+  }
+  deps.watcher.on('refused', refuse)
 
   /** A database engine's reader, wired to its stream (core/transcripts/attach.ts, as it was). */
   const storeReader = (stream: Stream): StoreReader => {
@@ -610,7 +624,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       return events
     },
     async tail(stream: Stream, path: string, fromStart: boolean): Promise<void> {
-      if (!stream.normalizer) return
+      if (!stream.normalizer || stream.refused) return
       stream.session.transcriptPath = path
       await addSession({ sessionId: stream.session.sessionId, engine: stream.engine, transcriptPath: path }, { fromStart, stamp: stampOf, current: () => bySession.get(stream.session.sessionId) === stream })
     },
@@ -633,7 +647,9 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
           const before = stream.kept
           stream.ack(serial)
           queuedBytes -= before - stream.kept
-          if (stream.retired && !stream.outbox.length) { forget(token); lose(token) }
+          // A core that knows a refused stream's last frame forgets it and acknowledges nothing. An older one took that
+          // frame for an empty one: told the stream is lost, it opens it again, and the answer to that is the refusal.
+          if ((stream.retired || stream.refused) && !stream.outbox.length) { forget(token); lose(token) }
         }
       }
       const gone = [...lost]

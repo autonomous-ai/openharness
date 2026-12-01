@@ -2,8 +2,12 @@
 //! it reads. It runs the CLI they name with its arguments untouched, in the caller's working folder and
 //! environment, and exits with the CLI's exit code. A broken install says so in one sentence and exits 3.
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use harness_pty::command::BROKEN;
 
@@ -17,6 +21,21 @@ process.exitCode = exit ? Number(exit.slice(5)) : 0\n";
 
 /// The fake inbox follower prints its own name and what it was given. An ES module, as the real inbox.mjs is.
 const INBOX_MJS: &str = "console.log(JSON.stringify({ script: 'inbox.mjs', args: process.argv.slice(2) }))\n";
+
+/// Prints what it was typed and exits 7. It leaves a process running as it leaves an engine's command
+/// (`cli/src/lib/engineProcess.ts`): detached, with stdio of its own, until the file it was given is there, or a minute
+/// is over.
+const LEAVING_CLI_JS: &str = "const fs = require('node:fs')\n\
+const [node, letGo, gone] = process.argv.slice(2)\n\
+const left = `const fs = require('node:fs')\n\
+const [, letGo, gone] = process.argv\n\
+setInterval(() => { if (fs.existsSync(letGo)) { fs.writeFileSync(gone, ''); process.exit() } }, 50)\n\
+setTimeout(() => process.exit(), 60000)`\n\
+require('node:child_process').spawn(node, ['-e', left, letGo, gone], { detached: true, windowsHide: true, stdio: 'ignore' }).unref()\n\
+const typed = Buffer.alloc(16)\n\
+fs.writeSync(1, typed.subarray(0, fs.readSync(0, typed)))\n\
+fs.writeSync(2, 'an error')\n\
+process.exitCode = 7\n";
 
 /// The follower's line, as the plugin's mod runs it (`device.js`).
 const FOLLOWER: [&str; 4] = ["device", "claude", "inbox", "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"];
@@ -108,6 +127,44 @@ fn exits_with_the_clis_exit_code() {
         let status = output_of(Command::new(&exe).arg(format!("exit={code}"))).status;
         assert_eq!(status.code(), Some(code));
     }
+}
+
+/// Whether [done] comes true in time.
+fn comes_true(mut done: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        if Instant::now() > deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// On Windows node got harness.exe's own standard handles as well, beside the copies that are its stdio, and what it
+/// left running got them from it: whoever read the output waited for the end of that.
+#[test]
+fn the_callers_pipes_end_with_the_cli_and_not_with_what_it_leaves_running() {
+    let node = require_node!();
+    let dir = tempfile::tempdir().unwrap();
+    let exe = install(dir.path(), &node);
+    fs::write(dir.path().join("cli").join("1.2.3").join("cli.js"), LEAVING_CLI_JS).unwrap();
+    let (let_go, gone) = (dir.path().join("let-go"), dir.path().join("gone"));
+    let (stdin, mut typing) = std::io::pipe().unwrap();
+    typing.write_all(b"typed").unwrap();
+    let mut command = Command::new(exe);
+    command.arg(&node).args([&let_go, &gone]).stdin(stdin);
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || sender.send(output_of(&mut command)));
+
+    let read = receiver.recv_timeout(Duration::from_secs(20));
+    let stdin_ended = read.is_ok() && comes_true(|| typing.write_all(b".").is_err());
+    fs::write(&let_go, b"").unwrap();
+    assert!(comes_true(|| gone.exists()), "the CLI left nothing running");
+    let out = read.expect("whoever reads stdout and stderr waits for what the CLI left running");
+    assert_eq!((String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)), ("typed".into(), "an error".into()));
+    assert_eq!(out.status.code(), Some(7));
+    assert!(stdin_ended, "whoever writes to stdin waits for what the CLI left running");
 }
 
 /// The same program by the name `hn` is the terminal app: install.ps1 copies it to `bin\hn.exe`.

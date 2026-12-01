@@ -128,6 +128,7 @@ WINDOWS_SPECS = (
     "cli/src/lib/engineBin.pathEntries.spec.ts", "cli/src/hookServer.wait.spec.ts",
     "cli/src/core/engines/sessionHookWait.spec.ts", "cli/src/deviceClaude/codexTurn.spec.ts",
     "cli/src/devices/codexPluginTrust.spec.ts", "cli/src/devices/codexPlugin.spec.ts",
+    "cli/src/lib/engineCommand.spec.ts", "cli/src/lib/engineRuns.spec.ts", "cli/src/lib/fileLock.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",
@@ -152,6 +153,10 @@ WINDOWS_E2E_HARNESS_PATHS = (
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
 WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCommand.ts")
+# windows-e2e: what starts an engine's command, what is said of one and the fake one its specs run, which have no spec in
+# WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
+WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
+                        "cli/src/testing/fakeEngineProgram.ts")
 # A spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
 WINDOWS_SPEC_MODULES = {str(PurePosixPath(spec).with_name(PurePosixPath(spec).name.split(".")[0] + ".ts"))
                         for spec in WINDOWS_SPECS if not spec.endswith("/")}
@@ -231,6 +236,12 @@ LINUX_E2E_ORCA_FILES = ("cli/e2e/dialOrcaFocus.e2e.ts", "cli/e2e/dialOrcaFullRin
 # beside the PR's own files; its deletion too, as a canary path's does.
 LINUX_E2E_ORCA_PATHS = ("cli/e2e/harness/orcaHost.ts", "cli/e2e/harness/inOrca.ts", "cli/e2e/harness/fakeOrca.ts",
                         "cli/src/cable/hosts/orca.ts", "cli/e2e/harness/pluginLoop.ts", "cli/e2e/harness/pluginDial.ts")
+# The hooks that wait while their session is admitted, and what they run on: the registry, the transcript bindings, the
+# wait, the hook server and the hook. A change to one runs the file beside the PR's own; its deletion too, as the Orca
+# paths' does.
+LINUX_E2E_HOOK_WAIT_FILES = ("cli/e2e/hookWait.e2e.ts",)
+LINUX_E2E_HOOK_WAIT_PATHS = ("cli/src/lib/registry.ts", "cli/src/engines/transcriptBindings.ts",
+                             "cli/src/core/engines/sessionHookWait.ts", "cli/src/hookServer.ts", "cli/hook/notify.mjs")
 # The dial app eval's tier B files (docs/plans/2026-11-21-dial-app-eval-design.md,
 # docs/plans/2026-11-22-dial-eval-vscode-cursor-design.md for VS Code's and Cursor's and
 # docs/plans/2026-11-22-dial-eval-orca-design.md for Orca's), and what they cover: the hosts' adapters, the eval's
@@ -479,7 +490,6 @@ NOT_READS = {
     "cli/src/lib/opencodeOneShot.spec.ts": ("test data: a model name", {"provider/"}),
     "cli/src/lib/runtimeProfile.spec.ts": ("test data: a model name", {"provider/"}),
     "cli/src/lib/transcriptReader.spec.ts": ("test data: a tool result's text", {"devices/"}),
-    "cli/src/lib/windows/noWindow.spec.ts": ("test data: file names under cli/src", {"devices/"}),
     "companions/src/application/modelProfile.spec.ts": ("test data: a model name", {"provider/"}),
     "companions/src/memory/lessons/signals.spec.ts": ("test data: a test id", {"tests/"}),
     "desktop/tool/native_benchmark/connected_stack.mjs": ("a benchmark run by hand against the built CLI", {"cli/"}),
@@ -557,15 +567,15 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, the inbox follower its install check runs, the Store's pipe test with
-    what it imports, and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing
-    helpers it and windows.yml's e2e config run."""
+    runs, its specs with the modules they test, the inbox follower its install check runs, what starts an engine's
+    command, the Store's pipe test with what it imports, and the dial desk bundle dialWindowsTools.e2e.ts builds and
+    runs, with the harness and the testing helpers it and windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
         path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/", "tui/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
-        or path in WINDOWS_FOLLOWER_PATHS
+        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS
         or any(covers(spec, path) for spec in WINDOWS_SPECS))
 
 
@@ -592,6 +602,11 @@ def linux_e2e_orca_path(path):
     return path in LINUX_E2E_ORCA_PATHS
 
 
+def linux_e2e_hook_wait_path(path):
+    """What linux-e2e runs LINUX_E2E_HOOK_WAIT_FILES for."""
+    return path in LINUX_E2E_HOOK_WAIT_PATHS
+
+
 def linux_e2e_app_eval_path(path):
     """What linux-e2e runs LINUX_E2E_APP_EVAL_FILES for."""
     return any(listed(entry, path) for entry in LINUX_E2E_APP_EVAL_PATHS)
@@ -606,7 +621,7 @@ def e2e_owners(path):
     """The end-to-end suites whose own paths include this path."""
     suites = {"windows-e2e"} if windows_e2e(path) else set()
     if (linux_e2e_file(path) or linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
-            or linux_e2e_app_eval_path(path)):
+            or linux_e2e_hook_wait_path(path) or linux_e2e_app_eval_path(path)):
         suites.add("linux-e2e")
     if dial_hosts_path(path):
         suites.add("dial-hosts")
@@ -626,8 +641,8 @@ def select(paths, present=None):
     """Each changed path runs its owners' suites, the end-to-end suites whose own paths include it, and every suite
     that declares reading it (PR_READS); a path a suite owns, a component or an end-to-end one, runs the cross-read
     scan too. linux-e2e runs an e2e file only when the diff leaves it in the tree (present: the paths it adds or
-    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files and the dial app
-    eval's for any change to what they cover."""
+    modifies; None, all of them), its canary for any change to what it runs for, and the Orca files, hookWait's and the
+    dial app eval's for any change to what they cover."""
     selected, reasons = set(), {}
     for path in paths:
         if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
@@ -638,6 +653,7 @@ def select(paths, present=None):
         if (own | e2e_owners(path)) - {"cross-read-scan"}:
             scopes.add("cross-read-scan")
         if present is not None and path not in present and not (linux_e2e_canary_path(path) or linux_e2e_orca_path(path)
+                                                                 or linux_e2e_hook_wait_path(path)
                                                                  or linux_e2e_app_eval_path(path)):
             scopes.discard("linux-e2e")
         selected |= scopes
@@ -1263,10 +1279,9 @@ def make_plan(root, event_name, event, scope="full", source=None, evidence=None,
 def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
     """What the running end-to-end suites' jobs read besides their flags: whether windows-e2e adds arm64 (for a
     Windows-only path, or a run by hand, which names none), the Device packages to build, and linux-e2e's files
-    (cli/-relative; a run by hand's files, else the present paths', the Orca files and the dial app eval's for what they
-    cover, and the canary
-    for what it runs for or when its job's definition changed alone) and rows, or the full suite above
-    LINUX_E2E_FILES_MAX files."""
+    (cli/-relative; a run by hand's files, else the present paths', the Orca files, hookWait's and the dial app eval's for
+    what they cover, and the canary for what it runs for or when its job's definition changed alone) and rows, or the
+    full suite above LINUX_E2E_FILES_MAX files."""
     arm64 = "windows-e2e" in running and (not paths or any(windows_only(path) for path in paths))
     builds = [dict(bundle=bundle, arch=arch) for bundle, arch in DEVICE_APP_PACKAGES
               if any((bundle, arch) in DEVICE_APP_BUILDS.get(suite, ()) for suite in running)]
@@ -1275,6 +1290,8 @@ def e2e_plan(paths, running, root=None, head=None, present=None, files=None):
         if files is None:
             files = [path for path in paths if (present is None or path in present) and linux_e2e_file(path)]
             for covered, listed_files, name in ((linux_e2e_orca_path, LINUX_E2E_ORCA_FILES, "LINUX_E2E_ORCA_FILES"),
+                                                (linux_e2e_hook_wait_path, LINUX_E2E_HOOK_WAIT_FILES,
+                                                 "LINUX_E2E_HOOK_WAIT_FILES"),
                                                 (linux_e2e_app_eval_path, LINUX_E2E_APP_EVAL_FILES,
                                                  "LINUX_E2E_APP_EVAL_FILES")):
                 if not any(covered(path) for path in paths):

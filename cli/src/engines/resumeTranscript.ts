@@ -16,6 +16,7 @@ import { nativeFileKey, verifyNativePathFacts } from './kit/nativePaths.js'
 import { firstLine, nativeSessionMeta } from './kit/nativeHeader.js'
 import { IdentityReadUnavailable } from './kit/identityScan.js'
 import { nativeUnavailable } from './kit/nativeEvidence.js'
+import { windowsShape } from './kit/transcriptOpen.js'
 import { completeZstdFrames } from './kit/zstdFrames.js'
 import type { AgentEngine } from './types.js'
 
@@ -34,12 +35,13 @@ const defaultLimits = { timeoutMs: 30_000, maxBytes: 4 * 1024 ** 3 }
 /** Caller holds the stopped harness's resume reservation, has ruled out its previous writer, and
  * checks this returned path with controlTranscriptEvidence before allocating an engine. */
 export async function materializeResumeTranscript(engine: AgentEngine, sessionId: string, path: string,
-  profile: string | undefined, current: () => boolean, limits = defaultLimits,
+  profile: string | undefined, current: () => boolean, limits = defaultLimits, platform: NodeJS.Platform = process.platform,
 ): Promise<string> {
   const store = sessionStoreOf(engine), compression = store?.compression, first = store?.first
   if (!compression || !first) return path
   const plain = path.endsWith(compression.suffix) ? path.slice(0, -compression.suffix.length) : path
-  if (!plain.endsWith(store.byId.suffix) || exists(plain) || !exists(plain + compression.suffix)) return plain
+  // That check refuses a Windows path that is not on a drive: none is looked for here.
+  if (windowsShape(plain, platform) || !plain.endsWith(store.byId.suffix) || exists(plain) || !exists(plain + compression.suffix)) return plain
   if (!nativeZstd.createZstdDecompress) return nativeUnavailable('opening compressed history requires the current Harness runtime (Node 22.15 or newer)')
 
   let input: number | undefined, output: number | undefined, temporary: string | undefined

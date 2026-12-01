@@ -193,3 +193,15 @@ it('bounds the total restore time without leaving a partial destination', async 
   expect(existsSync(path)).toBe(false)
   noTemporary()
 })
+
+it.skipIf(process.platform === 'win32')('on Windows only a history on a drive is looked for', async () => {
+  const limits = { timeoutMs: 30_000, maxBytes: 1024 ** 2 }, lstat = vi.spyOn(fs, 'lstatSync')
+  const at = (given: string) => materializeResumeTranscript('codex', id, given, home, () => true, limits, 'win32')
+  for (const given of [`/${path}`, `//.${path}`, join(dirname(path), 'of:stream', `rollout-${id}.jsonl`)]) {
+    expect(await at(given)).toBe(given)
+    expect(await at(given + '.zst')).toBe(given)
+  }
+  expect(lstat).not.toHaveBeenCalled()
+  expect(await at(path)).toBe(path)
+  expect(readFileSync(path, 'utf8')).toBe(history())
+})

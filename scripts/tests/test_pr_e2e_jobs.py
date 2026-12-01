@@ -20,6 +20,13 @@ def ci_jobs():
     return text, by_id, needs
 
 
+class RequiredGateTests(unittest.TestCase):
+    def test_a_run_by_hand_posts_no_ci_required(self):
+        # It runs one scope: on a pull request's head its gate would read as the pull request's own (#4683).
+        self.assertIn("    name: ${{ github.event_name == 'workflow_dispatch' && 'ci/by-hand' || 'ci/required' }}\n",
+                      ci_jobs()[1]["required"])
+
+
 class WindowsE2ETests(unittest.TestCase):
     def test_windows_e2e_calls_windows_yml_x64_alone_unless_the_plan_says_arm64(self):
         _, jobs, needs = ci_jobs()

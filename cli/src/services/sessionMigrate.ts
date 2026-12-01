@@ -9,12 +9,13 @@
  * beside the handoff, whose conversation facts (`core.conversations`) it asks the core for as it needs them.
  */
 import { randomUUID } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import type { ConversationReads } from '../core/api.js'
 import { env } from '../config/env.js'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { claudeSessionPath, codexRolloutPath, convertSession, MIGRATE_ENGINES, writeNewSessionFile, type MigrateEngine } from '../engines/migrate/session.js'
 import { launchCodexHome, sessionClaudeHome } from '../lib/engineHomes.js'
 import { commandOutputInInteractiveShell } from '../lib/engineLaunch.js'
@@ -147,7 +148,9 @@ async function migrate(deps: MigrateDeps, agentId: string, target: MigrateEngine
 
   const size = (await stat(path)).size
   if (size > (deps.maxBytes ?? MIGRATE_MAX_BYTES)) throw new MigrateError('CONVERT_FAILED')
-  const text = await readFile(path, 'utf8')
+  const source = await openTranscript(path)
+  let text: string
+  try { text = await source.readFile('utf8') } finally { await source.close() }
   tick()
   const now = (deps.now ?? Date.now)(), sessionId = (deps.newId ?? randomUUID)()
   const converted = convertSession(from as MigrateEngine, text, { sessionId, cwd, now, ...(cliVersion ? { cliVersion } : {}) })

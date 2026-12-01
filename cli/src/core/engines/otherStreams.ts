@@ -31,6 +31,9 @@ export interface OtherStreamsDeps {
   reattach(session: RegisteredSession): void
   /** The live view is waiting on its reader; panes and Stop remain usable. */
   held?(session: RegisteredSession, held: boolean, rewritten?: boolean | 'lost'): void
+  /** Its transcript is not one that is read. Whether the row is held now is the core's (core/transcripts/ingest.ts): its
+   *  stream is opened again by a later attach, not by this reader's retries. */
+  refused?(session: RegisteredSession): void
   /** The lifecycle's existing reservation. Reader recovery never changes its authority while Stop owns it. */
   stopping?(session: RegisteredSession): Promise<unknown> | undefined
   log?(line: string): void
@@ -58,6 +61,8 @@ export interface OtherStream {
 }
 
 interface Handle extends OtherStream {
+  /** The transcript the stream was last told of. */
+  path: string | null
   store: string | null
   token: string
   applied: number
@@ -169,6 +174,9 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
   const reattach = (session: RegisteredSession): void => {
     if (!deferRecovery(session)) deps.reattach(session)
   }
+  const refuse = (session: RegisteredSession): void => {
+    if (!deferRecovery(session)) deps.refused?.(session)
+  }
 
   const apply = (handle: Handle, frames: readonly StreamFrame[]): boolean => {
     for (const frame of frames) {
@@ -183,6 +191,15 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       if (!handle.closing || frame.turn.identity !== handle.turn.identity) handle.turn = frame.turn
       handle.quietUntil = 0
       const session = deps.bySession(handle.sessionId)
+      if (frame.refused) {
+        // The stream ends here and in the worker. Its handle stays, so a Stop can still close its turn.
+        forgetHandle(handle)
+        handle.orphan = true
+        handle.givenUp = true
+        // Of a path its row has moved on from it says nothing: the stream of the one it moved on to is opened.
+        if (session?.engine === handle.engine) (session.transcriptPath === handle.path ? refuse : reattach)(session)
+        return false
+      }
       if (session && session.engine === handle.engine) {
         if (frame.rewritten) {
           log(`[watcher] ${sid(handle.sessionId)} transcript rewritten in place — attaching it again from its end`)
@@ -231,7 +248,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
 
   const handleOf = (session: RegisteredSession, token: string, opened: StreamOpened, store: string | null): Handle => {
     const handle: Handle = {
-      engine: session.engine, sessionId: session.sessionId, store, token, applied: 0, turn: opened.turn,
+      engine: session.engine, sessionId: session.sessionId, path: session.transcriptPath, store, token, applied: 0, turn: opened.turn,
       offset: opened.offset, stamp: opened.stamp, orphan: false, givenUp: false, closing: 0, quietUntil: 0,
       get turnOpen() { return handle.turn.turnOpen },
       closeTurn(reason) {
@@ -257,7 +274,10 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       retryLater(session)
     } else if (reply.error === undefined || reply.error === 'ENGINE_UNAVAILABLE' || reply.error === 'SERVICE_UNAVAILABLE') {
       unavailable(session)
-    } else giveUp(session.sessionId)
+    } else {
+      giveUp(session.sessionId)
+      if (reply.error === 'ENGINE_TRANSCRIPT_REFUSED') refuse(session)
+    }
     return null
   }
   // A stream given up with its worker connected is left to a discovery pass to revalidate: no connection may come to
@@ -441,7 +461,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     },
     async tail(sessionId: string, path: string, fromStart: boolean): Promise<void> {
       const handle = handles.get(sessionId)
-      if (handle) await op(handle, 'tail', { path, fromStart })
+      if (handle && await op(handle, 'tail', { path, fromStart })) handle.path = path
     },
     /** Command Code's turn opened from outside its transcript; nothing when the worker does not answer. */
     async openTurn(sessionId: string, text?: string): Promise<LiveEvent[]> {
@@ -504,7 +524,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
           session: { agentId: session.agentId, sessionId: session.sessionId, engine: session.engine, transcriptPath: session.transcriptPath ?? null, store: handle.store } }, () => !stopped && at === generation && handles.get(handle.sessionId) === handle && transcriptReadIdentity(deps.bySession(handle.sessionId)) === identity)
         if (!opened) return
         byToken.delete(handle.token)
-        Object.assign(handle, { token, applied: 0, orphan: false, turn: opened.turn, offset: opened.offset ?? handle.offset, stamp: opened.stamp })
+        Object.assign(handle, { token, applied: 0, orphan: false, turn: opened.turn, path: session.transcriptPath, offset: opened.offset ?? handle.offset, stamp: opened.stamp })
         byToken.set(token, handle)
         held(session, false)
         if (!apply(handle, opened.frames)) return

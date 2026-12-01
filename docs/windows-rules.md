@@ -47,7 +47,10 @@ The rules:
 - **A process that must outlive Node** (Node ends a child that is not detached when Node exits) starts through
   `bin\harness-launch.exe` (`cli/src/lib/windows/launcher.ts`), which uses `CREATE_NO_WINDOW`, or through a small
   detached runner that starts the real work hidden (`cli/src/engines/kit/windowsInstall.ts`,
-  `cli/src/devices/runToEnd.ts`).
+  `cli/src/lib/engineProcess.ts`).
+  An engine process that may hold the login starts in `cli/src/lib/engineProcess.ts`, its stdio passed straight through
+  and nothing ending it. Start a new one there. Still elsewhere, besides agents' panes: one-shots, sign-in, the provider
+  move, `codex queue` and the other engines' commands.
 - **Desktop (Dart): use `startHidden` and `runHidden`** (`desktop/lib/core/hidden_process.dart`). Plain
   `Process.start` and `Process.run` in normal mode are hidden too. `ProcessStartMode.detached` is only for a GUI
   program (`explorer.exe`, the launcher). `inheritStdio` and `runInShell` are not for a console program.
@@ -72,6 +75,9 @@ everywhere), [Process Creation Flags](https://learn.microsoft.com/en-us/windows/
   result the script should have made.
 - Node ends a child that is not detached when Node exits (a kill-on-close job). Only that direct child: what the child
   starts in turn is outside the job.
+- **A child gets every inheritable handle of its parent, the parent's own standard handles too**, beside its stdio, and
+  passes them on: whoever reads the parent's output then waits for what the child leaves running. Rust's `Command` does
+  not clear them (`keep_standard_handles_from_node`, `pty/src/command.rs`). Test: `pty/tests/harness_command.rs`.
 - SSH sessions and scheduled tasks end their children too. A survival test run through either one tells you nothing about
   a person's computer. Test from the app.
 - `-EncodedCommand` makes PowerShell write CLIXML to stderr. Use `-Command` when anyone reads the error.

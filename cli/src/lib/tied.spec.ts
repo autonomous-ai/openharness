@@ -191,7 +191,7 @@ describe('spawnTied', () => {
 spawnTied(${JSON.stringify(fake)}, [], { env: process.env, detached: true, stdio: ['ignore', 'ignore', 'ignore'] })`, { count: 2 })
   }, 90_000)
 
-  // Callers tell "not installed" from this error (gridExec.ts, codexRateLimits.ts).
+  // Callers tell "not installed" from this error (gridExec.ts).
   it.each([
     ['a bare name', () => `no-such-command-${process.pid}`],
     ['a path', () => join(scratch, 'removed')],

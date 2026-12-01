@@ -3,9 +3,9 @@
  * layout (`<session>/subagents/agent-<id>.jsonl`) and the counting (`SubagentStats`) are Claude Code's, and only
  * its reader runs it (engines/claude/transcript.ts), in its worker or the inline compatibility path, never core.
  */
-import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SessionEvent } from '../kit/events.js'
+import { transcriptStat } from '../kit/transcriptOpen.js'
 import { streamRecords } from '../../lib/transcriptTail.js'
 import { SubagentStats } from './normalize.js'
 
@@ -23,7 +23,7 @@ export async function enrichSubagentStats(events: SessionEvent[], transcriptPath
       // A line at a time: a long sub-agent's transcript is never held whole to count its calls.
       const file = join(subagentsDir, `agent-${sub.agentId}.jsonl`)
       const totals = new SubagentStats()
-      await streamRecords(file, 0, (await stat(file)).size, (line) => { totals.push(line) }, () => true)
+      await streamRecords(file, 0, (await transcriptStat(file)).size, (line) => { totals.push(line) }, () => true)
       const stats = totals.result()
       sub.totalToolUseCount = stats.totalToolUseCount
       if (sub.totalDurationMs === undefined) sub.totalDurationMs = stats.totalDurationMs

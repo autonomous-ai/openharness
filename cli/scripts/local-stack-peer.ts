@@ -155,11 +155,15 @@ try {
   const engine = join(root, 'bin/codex')
   await writeFile(engine, `#!${process.execPath}
 if (process.argv.includes('--version')) { console.log('codex-cli 1.0.0'); process.exit(0) }
+// Its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts).
+if (process.argv.includes('status')) process.exit(0)
 process.title = 'codex';
 process.stdin.setRawMode?.(true);
 console.log('STACK_READY pid=' + process.pid);
 process.stdin.on('data', chunk => process.stdout.write('ECHO:' + chunk.toString() + '\\r\\n'));
 setInterval(() => {}, 1000);
+// Asked for its rate limits, which nothing of Harness's ends (lib/codexRateLimits.ts).
+process.stdin.on('end', () => process.exit(0));
 `, { mode: 0o700 })
   await exec('tmux', ['-S', socket, '-f', '/dev/null', 'new-session', '-d', '-s', 'fixture-keeper'])
   const daemonEnv = { ...process.env, NODE_ENV: 'test', TMUX: `${socket},0,0`, PORT: String(cliPort),

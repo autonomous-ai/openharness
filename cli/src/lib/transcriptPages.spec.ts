@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { codexPageStart, windowCodexLines } from '../engines/codex/normalizer.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 import { claude, claudeScenario, codex, codexScenario } from '../testing/transcriptScenarios.js'
 import { claudePageLine, windowRawLines } from './normalize.js'
 import { tailFile } from './transcriptTail.js'
@@ -384,9 +386,54 @@ describe('LineIndex', { timeout: FILE_WORK_TIMEOUT_MS }, () => {
     expect(gone.count()).toBe(0)
     const pager = new TranscriptPager()
     expect(await pager.lineCount(dir)).toBe(0)
-    expect(asOld(await pageOf(pager, 'codex', dir, { limit: 2 }))).toEqual(windowCodexLines([], { limit: 2 }))
-    expect(asOld(await pageOf(pager, 'codex', dir, { limit: 2, before: 'codex:3' }))).toEqual(windowCodexLines([], { limit: 2, before: 'codex:3' }))
-    expect(asOld(await pageOf(pager, 'codex', dir, {}))).toEqual(windowCodexLines([], { limit: Infinity }))
+    for (const ask of [{ limit: 2 }, { limit: 2, before: 'codex:3' }, {}]) {
+      await expect(pageOf(pager, 'codex', dir, ask)).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+    }
+  })
+})
+
+describe('a transcript that is not a regular file', () => {
+  const win = process.platform === 'win32'
+  const refused = { code: 'ENGINE_TRANSCRIPT_REFUSED' }
+
+  it.skipIf(win)('is refused by a page of either kind, and has no lines', () => {
+    const other = join(dir, 'other.jsonl')
+    notAFile(other)
+    const run = inChild(`const { TranscriptPager } = await src('lib/transcriptPages.ts'), p = new TranscriptPager(), out = {}
+      const record = { cursor: 'record', line: () => ({ cursor: null, startsPage: true }) }, line = { cursor: 'line', prefix: 'x', startsPage: () => true }
+      for (const [name, rules, before] of [['record', record], ['before', record, 'u1'], ['line', line]]) out[name] = await within(() => p.page(args[0], rules, { limit: 5, before }))
+      out.lines = await within(() => p.lineCount(args[0]))
+      say(out)`, [other])
+    expect(run).toMatchObject({ ended: true, said: { record: refused, before: refused, line: refused, lines: { value: 0 } } })
+  })
+
+  it.skipIf(win)('is refused by the walk of a page whose length was already taken', () => {
+    const other = join(dir, 'other.jsonl')
+    notAFile(other)
+    const run = inChild(`const { pageBefore } = await src('lib/transcriptPages.ts')
+      say(await within(() => pageBefore(args[0], 100, 5, { startsPage: () => true })))`, [other])
+    expect(run).toMatchObject({ ended: true, said: refused })
+  })
+
+  it.skipIf(win)('is refused while a cursor is looked for', () => {
+    const file = fresh('one\ntwo\n')
+    const run = inChild(`const { TranscriptPager } = await src('lib/transcriptPages.ts'), { notAFile } = await src('testing/notAFile.ts'), p = new TranscriptPager()
+      const first = await p.page(args[0], { cursor: 'record', line: (line) => ({ cursor: line, startsPage: true }) }, { limit: 1 })
+      // That line no longer names the cursor, so the file is walked: what the walk opens is checked too.
+      let replaced = false
+      const line = () => { if (!replaced) { replaced = true; notAFile(args[0]) } return { cursor: null, startsPage: true } }
+      say({ first: first.oldestCursor, before: await within(() => p.page(args[0], { cursor: 'record', line }, { limit: 1, before: first.oldestCursor })), replaced })`, [file])
+    expect(run).toMatchObject({ ended: true, said: { first: 'two', before: refused, replaced: true } })
+  })
+
+  // What is empty is not what is refused.
+  it.each(['claude', 'codex'] as const)('%s: an empty transcript is a page with no lines, never refused, and its first line is read', async (engine) => {
+    const pager = new TranscriptPager(), file = fresh('')
+    expect(asOld(await pageOf(pager, engine, file, { limit: 5 }))).toEqual(window(engine, [], { limit: 5 }))
+    expect(await pager.lineCount(file)).toBe(0)
+    const [line] = engine === 'claude' ? claudeScenario() : codexScenario()
+    appendFileSync(file, line + '\n')
+    expect((await pageOf(pager, engine, file, { limit: 5 })).lines).toEqual([line])
   })
 })
 

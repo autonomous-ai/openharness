@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { launch as codex } from '../codex/launch.js'
 import { prepareResume, type ResumeSource } from '../resumePreparation.js'
-import { REPAIR_LIMITS, repairHistory, repairHistoryText, ResumePreparationError, type RepairLimits } from './resumeRepair.js'
+import { locateRepairHistory, REPAIR_LIMITS, repairHistory, repairHistoryText, ResumePreparationError, type RepairLimits } from './resumeRepair.js'
 
 // The former engines/codex/portableHistory.spec.ts, its cases unchanged, against Codex's declared repair
 // (`resumeRepair` in codex/launch.ts) applied by the kit, through the composition the resume calls.
@@ -406,6 +406,18 @@ describe('the bounds of a resume preparation', () => {
     writeFileSync(file, rollout())
     heldCopies()
     expect(await repair()).toMatchObject({ repairedItems: 1, backupPath: expect.stringContaining('.reasoning-backup-') })
+  })
+
+  // On POSIX each names the history: found by its id instead, it was not asked for.
+  it.skipIf(process.platform === 'win32')('on Windows only a history on a drive is taken by its path', () => {
+    writeFileSync(file, rollout())
+    const sessions = join(profile, 'sessions'), stream = join(profile, 'of:stream')
+    symlinkSync(sessions, stream)
+    const located = (path: string, platform: NodeJS.Platform) => locateRepairHistory(codex.resumeRepair!, SESSION, path, [sessions], platform)?.file
+    for (const path of [`/${file}`, `//.${file}`, file.replace(sessions, stream)]) {
+      expect([located(path, 'linux'), located(path, 'win32')]).toEqual([path, file])
+    }
+    expect(located(file, 'win32')).toBe(file)
   })
 
   it('reads none of a history larger than it reads', async () => {

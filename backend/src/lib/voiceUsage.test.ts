@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { VOICE_USAGE_METRICS, voiceIncrements, voiceSurface } from './voiceUsage.js'
 import { PRODUCT_USAGE_METRICS } from '../types/productUsage.js'
-import { DIAL_USAGE_METRICS } from '../types/dialUsage.js'
+import { DIAL_RETIRED_METRICS, DIAL_USAGE_METRICS } from '../types/dialUsage.js'
 
 describe('voiceIncrements', () => {
   it('a first 30 s dial clip: one dial clip, its seconds, one account-day, no edge', () => {
@@ -72,6 +72,6 @@ describe('voiceSurface', () => {
 
 it('no voice name is one a client may report', () => {
   // Voice is counted at the route, never taken from a report: a client naming one is dropped as unknown.
-  const reportable = new Set<string>([...PRODUCT_USAGE_METRICS, ...DIAL_USAGE_METRICS])
+  const reportable = new Set<string>([...PRODUCT_USAGE_METRICS, ...DIAL_USAGE_METRICS, ...DIAL_RETIRED_METRICS])
   expect(VOICE_USAGE_METRICS.filter(name => reportable.has(name))).toEqual([])
 })

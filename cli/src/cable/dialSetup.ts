@@ -3,10 +3,13 @@
 // start, at each attach and at each open scan. The plugin reads from the homes'
 // record whether a dial attached here once, the version that last set it up and the Orca homes it turned on. Harness's
 // extension (vscodeExtensionSetup.ts), in VS Code and in Cursor, reads and saves each editor's version through it too,
-// and Orca's own plugin its versions, so the record has one writer.
+// and Orca's own plugin its versions, so the record has one writer. Each of these moments also looks at the engines'
+// commands that were left, whichever process left them, and while one is, so does each minute.
 import type { ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
 import { readPluginHomes } from '../devices/dialSkillFiles.js'
+import { watchLeftCommands } from '../lib/engineCommand.js'
+import { engineRuns } from '../lib/engineRuns.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
 import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup } from './dialCodexPluginSetup.js'
 import { createDialHomeSetup, type DialHomeSetup, type DialHomeSetupDeps } from './dialHomeSetup.js'
@@ -62,6 +65,7 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     count: (kind, reason) => deps.count('claude', kind, reason),
   })
   const codexCount = createEngineTally('[device] codex plugin', ['codex'], CODEX_SETUP_COUNTS, deps.log)
+  const runs = engineRuns(deps.dataDir, deps.log)
   const codexPlugin = createDialCodexPluginSetup({
     platform: deps.platform,
     version: deps.version,
@@ -72,6 +76,7 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     recorded: () => homes.codexPlugin(),
     record: (home, version) => homes.recordCodexPlugin(home, version),
     trust: writePluginTrust,
+    held: async () => await runs.hold('codex', 0) !== null,
     now: deps.now,
     count: (kind, reason) => codexCount('codex', kind, reason),
   })
@@ -80,6 +85,8 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
    *  Claude Code's skill follow in the same moment, not a scan later. Codex's plugin last, over the Codex homes the
    *  skill setup serves after it. */
   const moment = async (homesStep: () => void, attached = false): Promise<void> => {
+    // Not waited for, and before the passes, which a left command can hold up.
+    void watchLeftCommands(deps.dataDir, deps.log)
     homesStep()
     if (await plugin.pass(attached)) homes.scanned([])
     await codexPlugin.pass(attached)

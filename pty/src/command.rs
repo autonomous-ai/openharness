@@ -99,6 +99,24 @@ fn leave_ctrl_c_to_node() {
 #[cfg(not(windows))]
 fn leave_ctrl_c_to_node() {}
 
+/// Node's stdio is copies `Command` makes of this process's standard handles, and node keeps those from what it starts.
+/// The handles themselves can be inherited too, as this process inherited them: node would get them beside its stdio and
+/// pass them on, and whoever reads this process's output would wait for what the CLI leaves running.
+#[cfg(windows)]
+fn keep_standard_handles_from_node() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // One that is not there is refused, which changes nothing.
+        unsafe {
+            SetHandleInformation(GetStdHandle(id), HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn keep_standard_handles_from_node() {}
+
 /// Run node on the script for [args] (`script_for`) with [args] unchanged, and wait for it.
 pub fn run_resolved(resolved: &Resolved, args: &[OsString]) -> io::Result<ExitStatus> {
     Command::new(&resolved.node).arg(script_for(resolved, args)).args(args).status()
@@ -121,6 +139,7 @@ pub fn run(exe: io::Result<PathBuf>, args: Vec<OsString>) -> i32 {
         return EXIT_BROKEN;
     };
     leave_ctrl_c_to_node();
+    keep_standard_handles_from_node();
     match run_resolved(&resolved, &args) {
         Ok(status) => exit_code(status),
         Err(err) => {

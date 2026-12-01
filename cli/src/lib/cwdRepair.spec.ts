@@ -1,9 +1,11 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { RegisteredSession } from './registry.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 
 let directory = ''
 let projects = ''
@@ -102,5 +104,16 @@ describe('repairProjectCwds (Claude Code rows)', () => {
     expect(await repairClaudeCwd({ registry, stoppedAgents: store, log })).toEqual({ registry: 0, archived: 0 })
     expect(registry.byAgent(codex.agentId)?.cwd).toBe(join(project, 'cli'))
     expect(registry.byAgent(gone.agentId)?.cwd).toBe(join(project, 'cli'))
+  })
+
+  it.skipIf(process.platform === 'win32')('a transcript that is not a regular file moves no row, live or stopped', () => {
+    const path = join(projects, '-repo', 's.jsonl'); mkdirSync(dirname(path), { recursive: true }); notAFile(path)
+    const run = inChild(`const { repairProjectCwds } = await src('lib/cwdRepair.ts'), moved = [], logs = []
+      const row = (agentId) => ({ agentId, engine: 'claude', cwd: '/elsewhere', transcriptPath: args[0] })
+      const summary = await repairProjectCwds({ log: (line) => logs.push(line),
+        registry: { list: () => [row('live')], byAgent: () => undefined, setCwd: (id) => { moved.push(id); return true }, transaction: async (apply) => apply() },
+        stoppedAgents: { list: () => [row('stopped')], patch: (id) => { moved.push(id); return true } } })
+      say({ summary, moved, kept: logs.filter((line) => line.includes('left as is')).length })`, [path], 8_000)
+    expect(run).toMatchObject({ ended: true, said: { summary: { registry: 0, archived: 0 }, moved: [], kept: 2 } })
   })
 })

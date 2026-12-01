@@ -257,16 +257,16 @@ describe('the edge host: several services in one process of their own', () => {
     const installed = async () => {
       const answer = await client.request('engines_probe', { engines: ['claude', 'codex'] }, 60_000)
       expect(answer.error, JSON.stringify(answer)).toBeUndefined()
-      return answer.engines.map((entry: Record<string, any>) => [entry.engine, entry.installed])
+      return answer.engines.map((entry: Record<string, any>) => [entry.engine, entry.installed, entry.signedIn])
     }
-    expect(await installed()).toEqual([['claude', true], ['codex', true]])
+    expect(await installed()).toEqual([['claude', true, true], ['codex', true, true]])
     // A caller told nothing would take it for no engine here: asked while the host is gone, the answer waits for the one
     // the master starts.
     const before = edgePids(d)
     expect(before).toHaveLength(1)
     for (const pid of before) process.kill(pid, 'SIGKILL')
     await until('the core to see the edge host gone', async () => (await client.request('fs_list_dir', {}, 30_000)).error === 'SERVICE_UNAVAILABLE' || null, 30_000, 50)
-    expect(await installed()).toEqual([['claude', true], ['codex', true]])
+    expect(await installed()).toEqual([['claude', true, true], ['codex', true, true]])
     expect(connected()).toBe(2)
     expect(edgePids(d).some((pid) => !before.includes(pid))).toBe(true)
     expect(d.coresStarted()).toBe(1)

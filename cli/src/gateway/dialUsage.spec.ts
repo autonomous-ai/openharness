@@ -40,6 +40,8 @@ describe('the devices\' file, read by the gateway', () => {
     write({ version: 1, series: 7, connectedBefore: true, usedBefore: true, days: {
       [TODAY]: { dial_connected_installation_days: 1, dial_open_ok: 3, dial_wait_none: 2,
         dial_not_a_name: 1, PRIVATE_PROJECT_CANARY: 5, constructor: 1, dial_connected_outside_app_installation_days: 1,
+        // Retired: an older CLI's.
+        dial_notice_answered_10m: 4,
         dial_open_failed: 1.5, dial_voice_delivered: -1, dial_voice_failed: 0, dial_voice_held: DIAL_USAGE_MAX_COUNT + 1,
         dial_voice_cancelled: '3', dial_used_installation_days: 2 },
       [shift(TODAY, -1)]: [1],
@@ -324,7 +326,7 @@ describe('the gateway\'s merge of the dial\'s day', () => {
   it('a record read back keeps only what a record holds, and a clock set back reopens no day', () => {
     const ahead = shift(TODAY, 2)
     expect(cleanDialRecord({ series: 3, baseline: true, closedThrough: ahead, PRIVATE_PROJECT_CANARY: 'x',
-      sent: { [TODAY]: { dial_open_ok: 2, dial_not_a_name: 1, dial_used_installation_days: 2 },
+      sent: { [TODAY]: { dial_open_ok: 2, dial_not_a_name: 1, dial_used_installation_days: 2, dial_notice_answered_10m: 4 },
         [shift(TODAY, -40)]: { dial_open_ok: 1 }, PRIVATE_PROJECT_CANARY: { dial_open_ok: 1 } },
       earlierWaits: { [TODAY]: { dial_wait_none: 3, PRIVATE_PROJECT_CANARY: 1 }, [shift(TODAY, -40)]: { dial_wait_none: 1 } },
       usedDays: [TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', TODAY, 5], usedOutsideDays: 'no',
@@ -352,7 +354,7 @@ describe('an answer on the dial whose wait is counted past UTC midnight', () => 
 
   const voice = (usage: DialUsage, since = Date.now()): void => usage.voiceEnded({ outcome: 'sent', agentId: 'a', since, spoken: since })
   /** Its agent closes the card, as the devices say it. */
-  const closed = (usage: DialUsage): void => { usage.waitEnded('k', 'answered'); usage.noticeEnded('k', true) }
+  const closed = (usage: DialUsage): void => usage.waitEnded('k', 'answered')
   it.each<[string, string[], (usage: DialUsage) => void]>([
     ['a voice delivered before it, the card closed after it', [first], (usage) => {
       voice(usage)
@@ -391,8 +393,7 @@ describe('an answer on the dial whose wait is counted past UTC midnight', () => 
     const usage = createDialUsage({ sink, now: Date.now, after, describe: () => undefined, working: () => false,
       away: () => false, log: () => {}, skills: () => [] })
     usage.attached(true)
-    usage.noticeShown('k', false)
-    usage.waitOpened('k', 'a')
+    usage.waitOpened('k', 'a', true)
     play(usage)
     // The second day's other waits: one answered elsewhere, one gone.
     vi.advanceTimersByTime(60_000)

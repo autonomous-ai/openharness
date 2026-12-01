@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../../core/api.js'
 import type { EngineTranscript } from '../facets/transcript.js'
+import { TranscriptRefused } from '../kit/transcriptOpen.js'
 import { createHash } from 'node:crypto'
 import { READER_HISTORY, READER_IN_FLIGHT, READER_LAST_TURN, READER_PART, READER_PARTED_BYTES } from '../worker/protocol.js'
 import { otherEngineRequests, runOtherEngines } from './otherEnginesProcess.js'
@@ -147,6 +148,15 @@ describe('the other engines\' readers in their worker', () => {
     expect(await t.requests[READER_LAST_TURN]({ version: 1, session }, asker)).toEqual(failed('ENGINE_UNAVAILABLE'))
     expect(t.log).toHaveBeenLastCalledWith('[engine pi] LAST_TURN_READ_FAILED · string')
     expect(await t.read()).toEqual({ version: 1, answer: page })
+  })
+
+  it.each([READER_HISTORY, READER_LAST_TURN])('%s: a refused transcript is answered by its own code, and any other failure as before', async (type) => {
+    const t = setup()
+    const fails = (error: Error) => { t.reader.historyPage.mockRejectedValue(error); t.reader.lastTurnText.mockRejectedValue(error) }
+    fails(new TranscriptRefused('not-a-file'))
+    expect(await t.requests[type]({ version: 1, session, ask: {} }, asker)).toEqual(failed('ENGINE_TRANSCRIPT_REFUSED', false))
+    fails(new Error('disk'))
+    expect(await t.requests[type]({ version: 1, session, ask: {} }, asker)).toEqual(failed('ENGINE_UNAVAILABLE'))
   })
 
   it('sends a reply past one frame in parts, each once, keeping a few, and refuses one past the parts\' bound', async () => {

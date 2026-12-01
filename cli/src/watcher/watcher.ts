@@ -3,12 +3,14 @@
 
 import { EventEmitter } from 'events'
 import chokidar, { type FSWatcher } from 'chokidar'
-import { open, readFile, stat } from 'fs/promises'
+import type { Stats } from 'fs'
+import type { FileHandle } from 'fs/promises'
 import { basename, dirname } from 'path'
 import type { LiveStamp } from '../engines/worker/liveProtocol.js'
+import { openTranscript, TranscriptRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
 import type { AgentEngine } from '../engines/types.js'
 import { errorKind } from '../lib/log.js'
-import { pathToWatch } from '../lib/pathToWatch.js'
+import { guardTranscripts, pathToWatch } from '../lib/pathToWatch.js'
 
 export interface WatchedSession {
   sessionId: string
@@ -64,6 +66,13 @@ export interface RewrittenEvent {
   transcriptPath: string
 }
 
+/** A read found that the transcript is not a regular file: said at each one that does, its cursor left where it is. */
+export interface RefusedEvent {
+  sessionId: string
+  engine: AgentEngine
+  transcriptPath: string
+}
+
 /** How much the tail reads at once: a tail that fell behind reads its backlog a chunk at a time, never
  *  in one buffer as large as everything appended since. */
 export const READ_CHUNK_BYTES = 8 * 1024 * 1024
@@ -100,6 +109,9 @@ interface FileState extends WatchedSession {
   cursorLines: string[]
   /** The path chokidar was given for it (lib/pathToWatch.ts), none when it could not be watched. */
   watchedAs: string | undefined
+  /** A read of it was refused: what watched it may have ended with that (lib/pathToWatch.ts). A Cursor tail is gone by then
+   *  (engines/others/streams.ts). */
+  unwatched: boolean
 }
 
 const DEBOUNCE_MS = 40
@@ -113,19 +125,19 @@ export class Watcher extends EventEmitter {
 
   private readonly readChunkBytes: number
   private readonly historyMaxBytes: number
-  private readonly openFile: (filePath: string) => ReturnType<typeof open>
+  private readonly openFile: (filePath: string) => Promise<FileHandle>
 
   /** `openFile` is how a transcript is opened for reading: swapped in tests for one cut short as it is read. */
-  constructor(options: { readChunkBytes?: number; historyMaxBytes?: number; openFile?: (filePath: string) => ReturnType<typeof open> } = {}) {
+  constructor(options: { readChunkBytes?: number; historyMaxBytes?: number; openFile?: (filePath: string) => Promise<FileHandle> } = {}) {
     super()
     this.readChunkBytes = options.readChunkBytes ?? READ_CHUNK_BYTES
     this.historyMaxBytes = options.historyMaxBytes ?? HISTORY_MAX_BYTES
-    this.openFile = options.openFile ?? ((filePath) => open(filePath, 'r'))
+    this.openFile = options.openFile ?? openTranscript
   }
 
   start(): void {
     if (this.watcher) return
-    this.watcher = chokidar.watch([], { ignoreInitial: false, alwaysStat: true })
+    this.watcher = guardTranscripts(chokidar.watch([], { ignoreInitial: false, alwaysStat: true }))
     const tailed = (watchedAs: string): string => this.watched.get(watchedAs) ?? watchedAs
     this.watcher
       .on('add', (filePath: string) => this.schedule(tailed(filePath)))
@@ -140,27 +152,34 @@ export class Watcher extends EventEmitter {
 
   /** Attach one trusted transcript. Runtime hydration is handled by cli.ts; the tail starts at EOF, or at
    *  `fromOffset` — where that hydration stopped reading — so a record written while it read is tailed
-   *  rather than lost between the two. */
-  async addSession(session: WatchedSession, opts: { fromStart?: boolean; fromOffset?: number; cursorLines?: readonly string[]; stamp?: FileState['stamp']; validate?: () => Promise<void>; current?: () => boolean; deliveryAllowed?: (size?: number) => boolean } = {}): Promise<void> {
+   *  rather than lost between the two. False when what is there is not a regular file, which is said as at a read: a
+   *  tail started there would deliver as new all it holds once it is one, so none is. */
+  async addSession(session: WatchedSession, opts: { fromStart?: boolean; fromOffset?: number; cursorLines?: readonly string[]; stamp?: FileState['stamp']; validate?: () => Promise<void>; current?: () => boolean; deliveryAllowed?: (size?: number) => boolean } = {}): Promise<void | false> {
     const oldPath = this.bySession.get(session.sessionId)
     if (oldPath && oldPath !== session.transcriptPath) await this.removeSession(session.sessionId)
 
     let offset = 0
     let cursorLines: string[] = []
     let size = 0
-    try { size = (await stat(session.transcriptPath)).size } catch { size = 0 }
-    if (!opts.fromStart) {
+    let refused = false
+    try { size = (await transcriptStat(session.transcriptPath)).size } catch (err) { refused = err instanceof TranscriptRefused }
+    if (!opts.fromStart && !refused) {
       // A file that shrank since is a rewrite; its tail starts at the new end, as without an offset.
       offset = opts.fromOffset !== undefined && opts.fromOffset <= size ? opts.fromOffset : size
       if (session.engine === 'cursor') {
-        try { cursorLines = opts.cursorLines ? [...opts.cursorLines] : completeLines((await readFile(session.transcriptPath)).subarray(0, offset).toString('utf8')) } catch { cursorLines = [] }
+        try { cursorLines = opts.cursorLines ? [...opts.cursorLines] : completeLines((await this.readWhole(session.transcriptPath)).subarray(0, offset).toString('utf8')) } catch (err) { refused = err instanceof TranscriptRefused }
       }
     }
     if (opts.current?.() === false) return
     if (opts.validate) await opts.validate()
     if (opts.current?.() === false) return
+    if (refused) {
+      this.emit('refused', { sessionId: session.sessionId, engine: session.engine, transcriptPath: session.transcriptPath } satisfies RefusedEvent)
+      return false
+    }
     const existing = this.files.get(session.transcriptPath)
     if (existing) {
+      this.rewatch(existing)
       existing.engine = session.engine
       existing.sessionId = session.sessionId
       this.bySession.set(session.sessionId, session.transcriptPath)
@@ -191,6 +210,7 @@ export class Watcher extends EventEmitter {
       moves: 0,
       cursorLines,
       watchedAs,
+      unwatched: false,
     })
     this.bySession.set(session.sessionId, session.transcriptPath)
     if (watchedAs !== undefined) {
@@ -373,8 +393,9 @@ export class Watcher extends EventEmitter {
       return
     }
     let size: number
-    try { size = (await stat(filePath)).size } catch { return }
+    try { size = (await transcriptStat(filePath)).size } catch (err) { this.refused(filePath, state, err); return }
     if (this.files.get(filePath) !== state || state.deliveryAllowed?.() === false) return
+    if (state.unwatched) this.rewatch(state)
     if (size < state.offset) {
       state.partial = []
       state.partialBytes = 0
@@ -416,7 +437,7 @@ export class Watcher extends EventEmitter {
         await fh.close()
       }
     } catch (err) {
-      console.error(`[watcher] read failed · ${errorKind(err)}`)
+      if (!this.refused(filePath, state, err)) console.error(`[watcher] read failed · ${errorKind(err)}`)
     }
     if (history.length && this.files.get(filePath) === state && state.deliveryAllowed?.() !== false) this.flushHistory(state, history)
   }
@@ -461,12 +482,35 @@ export class Watcher extends EventEmitter {
     }
   }
 
+  /** Whether a read failed because the transcript is not a regular file, which its session's owner is told. */
+  private refused(filePath: string, state: FileState, err: unknown): boolean {
+    if (!(err instanceof TranscriptRefused)) return false
+    state.unwatched = true
+    if (this.files.get(filePath) === state && state.deliveryAllowed?.() !== false) {
+      this.emit('refused', { sessionId: state.sessionId, engine: state.engine, transcriptPath: filePath } satisfies RefusedEvent)
+    }
+    return true
+  }
+
+  /** Heard again: what chokidar did not watch as it was not a regular file it watches once it is unwatched and added. */
+  private rewatch(state: FileState): void {
+    state.unwatched = false
+    if (state.watchedAs === undefined) return
+    void this.watcher?.unwatch(state.watchedAs)
+    this.watcher?.add(state.watchedAs)
+  }
+
   private flushHistory(state: FileState, lines: LineEvent[]): void {
     this.emit('history', { sessionId: state.sessionId, engine: state.engine, lines: lines.splice(0) } satisfies HistoryEvent)
   }
 
+  private async readWhole(filePath: string): Promise<Buffer> {
+    const handle = await this.openFile(filePath)
+    try { return await handle.readFile() } finally { await handle.close() }
+  }
+
   private async readCursor(filePath: string, state: FileState): Promise<void> {
-    let content: string, bytes: Buffer, info: Awaited<ReturnType<typeof stat>>
+    let content: string, bytes: Buffer, info: Stats
     try {
       const handle = await this.openFile(filePath)
       try {
@@ -482,7 +526,7 @@ export class Watcher extends EventEmitter {
         }
         bytes = bytes.subarray(0, offset); content = bytes.toString('utf8')
       } finally { await handle.close() }
-    } catch { return }
+    } catch (err) { this.refused(filePath, state, err); return }
     const records: Array<{ text: string; next: number }> = []
     let offset = 0
     const lines = content.split('\n')

@@ -59,8 +59,9 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
   let running = false
   let retryAt = -Infinity
   let shellAt = -Infinity
-  /** An undo that failed: tried again at the passes after its hour while Claude Code is not wanted, as nothing else
-   *  would take out what this setup put in. */
+  /** An undo that failed, or an install that was left and can end after a `disable`: tried at the passes after its hour
+   *  while Claude Code is not wanted, as nothing else would take out what this setup put in. A setup that is done since
+   *  owes nothing: a `disable` finds the plugin by itself. */
   let undoOwed = false
   /** Orca's list as last worked out, and its homes by real path. */
   let orcaList: readonly string[] | undefined
@@ -106,7 +107,12 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
     if (!files) return undo(claude)
     const install = { ...claude, folder: deps.plugin.folder, files }
     const done = deps.recorded() === undefined ? await claudeSetUp(install) : await claudeUpdate(install)
-    if (!done.ok) return failed(failureWords(done))
+    if (!done.ok) {
+      // Any other call that was left puts nothing in.
+      if (done.left && done.step === 'install') undoOwed = true
+      return failed(failureWords(done))
+    }
+    undoOwed = false
     // A `disable` that landed while the install or the update ran found nothing to undo yet: it is undone here, and
     // nothing recorded. One not known is neither: a moment's read error never uninstalls a plugin the person keeps, and
     // the next pass finds it current and records it.

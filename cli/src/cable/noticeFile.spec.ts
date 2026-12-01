@@ -94,6 +94,9 @@ const BAD_CARDS: Array<[string, Record<string, unknown>]> = [
   ['an at below 0', { at: -1 }],
   ['an at that is a fraction', { at: 1.5 }],
   ['an at that is a string', { at: '1' }],
+  ['a prompted that is a string', { prompted: 'true' }],
+  ['a null prompted', { prompted: null }],
+  ['a prompted that is a number', { prompted: 1 }],
 ]
 
 // Not JSON, or JSON that is not an object: the shared reader's to set aside.
@@ -191,6 +194,16 @@ describe('the file of pending notices', () => {
     const next = store(file)
     expect(next.noticeFile.load()).toEqual(cards)
     expect(next.logs).toEqual([])
+  })
+
+  // A card with none was shown by an older CLI and is never counted: it must come back as neither.
+  it('whether the person prompted is written and read back, and none stays none', () => {
+    const file = aFile()
+    const cards = [{ ...waiting(1), prompted: true }, { ...waiting(2), prompted: false }, waiting(3)]
+    const { noticeFile, pending } = store(file, cards)
+    noticeFile.changed()
+    pending[0].run()
+    expect(store(file).noticeFile.load()).toStrictEqual(cards)
   })
 
   it('an empty set is an empty list', () => {

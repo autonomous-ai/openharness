@@ -547,6 +547,19 @@ describe('ObservedSource codex and open sessions', () => {
     expect(src.list()[0].state).toBe('working')
   })
 
+  it.each([
+    ['a device', '\\\\.\\C:\\t\\s.jsonl', 'needs-you'], ['a stream', 'C:\\t\\s.jsonl:stream', 'needs-you'],
+    ['a share', '\\\\server\\share\\s.jsonl', 'working'], ['a drive', 'C:\\t\\s.jsonl', 'working'],
+  ])('on Windows a transcript that is %s by its name is asked its stamp only where one is read', async (_, transcriptPath, state) => {
+    const { src, clock, stamps, ev } = setup({ platform: 'win32' })
+    src.ingest(ev('turn-start', { transcriptPath }))
+    clock.t += 6_000
+    src.ingest(ev('needs-input'))
+    stamps.set(transcriptPath, clock.t + 1)
+    await src.checkWorking()
+    expect(src.list()[0].state).toBe(state)
+  })
+
   describe('a transcript stamp read that never answers (a stalled network share)', () => {
     beforeEach(() => { vi.useFakeTimers() })
     afterEach(() => { vi.useRealTimers() })

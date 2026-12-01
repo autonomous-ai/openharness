@@ -2,11 +2,12 @@ import { liveFor } from '../../engines/live.js'
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
-import type { HistoryEvent, LineEvent, RewrittenEvent, Watcher } from '../../watcher/watcher.js'
+import type { HistoryEvent, LineEvent, RefusedEvent, RewrittenEvent, Watcher } from '../../watcher/watcher.js'
 import { createIngest, type IngestDeps } from './ingest.js'
 import { createSessionNormalizers } from './normalizers.js'
 import type { LiveFrame } from '../../engines/worker/liveProtocol.js'
 import type { StreamFrame } from '../../engines/worker/otherStreamProtocol.js'
+import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { OPENCLAW_STATES } from '../../engines/openclaw/contract.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
 
@@ -266,6 +267,60 @@ describe('the watcher wiring', () => {
     run.watcher.emit('rewritten', rewritten('s1', '/t/s1.jsonl'))
     await new Promise((done) => setTimeout(done, 0))
     expect(error.mock.calls.map((call) => call[1])).toEqual(['Error', 'string'])
+  })
+})
+
+describe('a transcript that is not a regular file', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('holds its row once, announced, in one line with no path', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = setup({ s1: 'claude', s2: 'codex' }, { setIdentityHold: vi.fn().mockReturnValueOnce(true).mockReturnValue(false) })
+    const row = run.sessions.get('s1')!
+    run.ingest.holdTranscript(row); run.ingest.holdTranscript(row)
+    expect(vi.mocked(run.deps.setIdentityHold).mock.calls).toEqual([['agent-s1', TRANSCRIPT_REPLACED], ['agent-s1', TRANSCRIPT_REPLACED]])
+    expect(run.deps.announceSession).toHaveBeenCalledExactlyOnceWith(row)
+    expect(warn.mock.calls).toEqual([['[transcript] refused · not-a-file · claude · s1']])
+  })
+
+  it('holds nothing for a session gone, taken by another agent, or while a Stop or Close owns it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const job = Promise.resolve()
+    const stopping = vi.fn<NonNullable<IngestDeps['stopping']>>(() => job)
+    const run = setup({ s1: 'claude' }, { stopping })
+    run.ingest.holdTranscript({ agentId: 'agent-s1', sessionId: 'gone' })
+    run.ingest.holdTranscript({ agentId: 'another', sessionId: 's1' })
+    expect(stopping).not.toHaveBeenCalled()
+    run.ingest.holdTranscript({ agentId: 'agent-s1', sessionId: 's1' })
+    expect(stopping).toHaveBeenCalledExactlyOnceWith(run.sessions.get('s1'))
+    expect(run.deps.setIdentityHold).not.toHaveBeenCalled()
+    expect(run.deps.announceSession).not.toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+    stopping.mockReturnValue(undefined)
+    run.ingest.holdTranscript({ agentId: 'agent-s1', sessionId: 's1' })
+    expect(run.deps.setIdentityHold).toHaveBeenCalledExactlyOnceWith('agent-s1', TRANSCRIPT_REPLACED)
+  })
+
+  it.each(['set', 'announced', 'owned'] as const)('a hold that cannot be %s is said, and throws at no read', step => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), broken = vi.fn(() => { throw new TypeError('/t/s1.jsonl') })
+    const run = setup({ s1: 'claude' }, step === 'set' ? { setIdentityHold: broken } : step === 'announced' ? { announceSession: broken } : { stopping: broken })
+    run.ingest.holdTranscript(run.sessions.get('s1')!)
+    expect(broken).toHaveBeenCalledOnce()
+    expect(warn.mock.calls).toEqual([...(step === 'announced' ? [['[transcript] refused · not-a-file · claude · s1']] : []),
+      ['[transcript] hold failed · claude · s1', 'TypeError']])
+  })
+
+  it('a tail in this process refused holds its session\'s row, only for the transcript it is bound to', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = setup({ s1: 'claude' }), watcher = new EventEmitter()
+    run.ingest.wireWatcher(watcher as unknown as Pick<Watcher, 'on'>)
+    const refused = (sessionId: string, transcriptPath: string): boolean =>
+      watcher.emit('refused', { sessionId, engine: 'claude', transcriptPath } satisfies RefusedEvent)
+    refused('s1', '/t/other.jsonl')
+    refused('gone', '/t/s1.jsonl')
+    expect(run.deps.setIdentityHold).not.toHaveBeenCalled()
+    refused('s1', '/t/s1.jsonl')
+    expect(run.deps.setIdentityHold).toHaveBeenCalledExactlyOnceWith('agent-s1', TRANSCRIPT_REPLACED)
   })
 })
 

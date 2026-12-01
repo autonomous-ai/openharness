@@ -11,6 +11,7 @@ import { AgentCreationReceiptError } from './agentCreationReceipt.js'
 import type { RegisteredSession } from './registry.js'
 import { engineKeepsTranscriptFile, transcriptEvidence } from '../engines/transcriptBindings.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { windowsShape } from '../engines/kit/transcriptOpen.js'
 import { nativeUnavailable } from '../engines/kit/nativeEvidence.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { nativeHistoryEvidence, nativeHistoryFile, type NativeHistoryProof } from './nativeHistoryEvidence.js'
@@ -54,7 +55,7 @@ const checkpointsOf = (s: RegisteredSession, checkpoints: SessionCheckpointStore
   [s.sessionId, ...(s.earlierSessionIds ?? [])].flatMap(sessionId => checkpoints.deletionFiles({ ...s, sessionId }))
 
 /** Known native history layouts only. A shared database is never removed or vacuumed. */
-export async function inspectNativeHistory(s: RegisteredSession): Promise<History> {
+export async function inspectNativeHistory(s: RegisteredSession, platform: NodeJS.Platform = process.platform): Promise<History> {
   // OpenClaw's store is its own: Harness neither reads nor writes it, and the person deletes its session with OpenClaw.
   if (s.engine === 'openclaw') return { bytes: 0, kept: { what: 'engine-store', reason: OPENCLAW_STORE_KEPT } }
   if (!s.sessionId || s.engine === 'terminal') return { bytes: 0 }
@@ -76,8 +77,9 @@ export async function inspectNativeHistory(s: RegisteredSession): Promise<Histor
       proof.verify()
       return { path: join(parent.path, name), key: nativeFileKey(parent.info) }
     }
-    // existsSync cannot distinguish an absent file from unavailable ancestry. The native proof must.
-    if (!existsSync(path)) {
+    // existsSync cannot distinguish an absent file from unavailable ancestry. The native proof must, and it refuses a
+    // Windows path that is not on a drive without looking it up.
+    if (!windowsShape(path, platform) && !existsSync(path)) {
       const before = missing()
       return { missingFile: before.path, bytes: 0, verify: () => {
         const after = missing()

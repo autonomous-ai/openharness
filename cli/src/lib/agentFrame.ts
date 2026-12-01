@@ -33,7 +33,7 @@ import { guardHeld, isNameChosen, projectDisplayName, sessionDisplayTitle, type 
 import { engineCanFork } from './forkAgent.js'
 import { resumeMode, type ResumeMode } from './resumeCapability.js'
 import type { DshVerdict } from '../dsh/verdict.js'
-import { MISSING_HELPER, REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
+import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { OTHER_ENGINE_STATES } from '../engines/otherEngines.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { startMarkerMs } from './processProof.js'
@@ -280,7 +280,7 @@ function frameTitle(s: RegisteredSession): string | null {
  * half of "last used" — when a person last opened it, from any app — and a client sorts by the later
  * of the two.
  */
-const NAMED_STATES = new Set<string>([...Object.values(OPENCLAW_STATES), ...Object.values(OTHER_ENGINE_STATES), MISSING_HELPER, REPLACED_PROGRAM])
+const NAMED_STATES = new Set<string>([...Object.values(OPENCLAW_STATES), ...Object.values(OTHER_ENGINE_STATES), MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED])
 
 export async function agentFrame(
   s: RegisteredSession,
@@ -295,6 +295,7 @@ export async function agentFrame(
     observedAt: null, locations: [], pullRequests: [], truncated: false, checkouts: [] }
   const updatedAt = await lastActivityAt(s)
   const shown = shownLaunch(s)
+  const named = s.identityHold ?? s.admissionHold
   const frame: AgentFrame = {
     id: s.agentId,
     sessionId: s.sessionId,
@@ -308,7 +309,7 @@ export async function agentFrame(
     closeSupported: true,
     launch: shown.launch ?? { state: 'ready' },
     ...((s.identityHold || s.interpretationHold || s.admissionHold) ? { identityHold: s.identityHold || s.interpretationHold || s.admissionHold } : {}),
-    ...(s.identityHold && (NAMED_STATES.has(s.identityHold) || isOpenclawLocalStopped(s.identityHold)) ? { namedState: s.identityHold } : {}),
+    ...(named && (NAMED_STATES.has(named) || isOpenclawLocalStopped(s.identityHold)) ? { namedState: named } : {}),
     createdAt: new Date(s.registeredAt).toISOString(),
     updatedAt: new Date(updatedAt).toISOString(),
     // Null, never omitted, for the reason the module doc gives: a push without the key would erase

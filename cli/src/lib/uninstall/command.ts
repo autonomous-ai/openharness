@@ -31,6 +31,8 @@ import type { HookFileRemoval } from '../../engines/kit/hookRemovalOutcome.js'
 import { BRIDGE_FILE, type BridgeRecord } from '../../homeMove/bridge.js'
 import { OWN_FILES } from '../../homeMove/plan.js'
 import type { SpawnLockOwner, SpawnLockPurpose } from '../daemonSpawnLock.js'
+import { working } from '../engineLines.js'
+import type { RunningCommand } from '../engineRuns.js'
 import type { AgentsStopped } from './agents.js'
 import type { DialPluginRemoval } from './dialPlugin.js'
 import type { PtyHostEnd } from './ptyHosts.js'
@@ -153,8 +155,10 @@ export interface UninstallDeps {
   stopDaemon(): Promise<{ pid: number | null; stopped: boolean }>
   endPtyHosts(): Promise<PtyHostEnd[]>
   removeHooks(): Promise<UninstallHookFile[]>
-  /** [starting]: called once, only when an engine is asked to do something. */
+  /** [starting]: called once, only when an engine is asked to do something, or a command of it is waited for. */
   removeDialPlugin(keepData: boolean, starting: () => void): Promise<DialPluginRemoval>
+  /** The engines' commands that run, whoever started them (lib/engineRuns.ts), by the record in the data folder. */
+  runningCommands(): Promise<RunningCommand[]>
   /** mac and Linux: the launchers in ~/.local/bin (on Windows they are in ~\.harness\bin, with the rest). A launcher
    *  removed is its path; one that could not be, the path and why. */
   removeLaunchers(): Array<string | { path: string; failed: string }>
@@ -305,26 +309,28 @@ function becameLinks(plan: RemovalPlan, left: readonly StillThere[]): StillThere
 
 /**
  * What Windows still lists, as one problem for each kind: a folder that has become a link ([links]), a delete it
- * accepted, which only a restart ends, and a refused one.
+ * accepted, which only a restart ends, and a refused one. [running]: a command of an engine still runs, or may, which
+ * can hold some of it (its output files) and which a restart would end.
  */
-function stillThere(deps: UninstallDeps, root: string, links: readonly StillThere[], left: readonly StillThere[]): string[] {
+function stillThere(deps: UninstallDeps, root: string, links: readonly StillThere[], left: readonly StillThere[], running: boolean): string[] {
   const named = (paths: string[]) => paths.slice(0, 3).join(', ') + (paths.length > 3 ? ` and ${paths.length - 3} more` : '')
   const linked = links.map(({ path }) => deps.tildify(path))
   // A folder in the root is left the same way when the root is the link.
   const link = linked.includes(root) ? root : `${named(linked)}, or ${root} itself,`
   const deleting = left.filter(({ code }) => code === null).map(({ path }) => deps.tildify(path))
   const refused = left.filter((each) => each.code !== null && !links.includes(each)).map(({ path, code }) => `${deps.tildify(path)} (${code})`)
-  const next = links.length ? 'delete it yourself' : 'the last step tries again once this command has exited. If it is still there afterwards, restart this computer'
+  const restart = running ? 'let any command still running end, then restart this computer' : 'restart this computer'
+  const next = links.length ? 'delete it yourself' : `the last step tries again once this command has exited. If it is still there afterwards, ${restart}`
   return [
     ...(linked.length ? [`${link} became a link to another folder, so the last step removes nothing: remove the link yourself`] : []),
-    ...(deleting.length ? [`Windows is still deleting ${named(deleting)}: restart this computer before you install Harness again`] : []),
+    ...(deleting.length ? [`Windows is still deleting ${named(deleting)}: ${restart} before you install Harness again`] : []),
     ...(refused.length ? [`could not remove ${named(refused)}: ${next}`] : []),
   ]
 }
 
 /**
- * Windows: what a command of the dial plugin's step that still runs can keep past the last step's tries, as one problem.
- * The runtime, whose node.exe holds it (devices/runToEnd.ts), and the plugin's folder, which it can read, when some of
+ * Windows: what a command of an engine that still runs can keep past the last step's tries, as one problem.
+ * The runtime, whose node.exe holds it (lib/engineCommand.ts), and the plugin's folder, which it can read, when some of
  * that is in [left].
  */
 function mayStay(deps: UninstallDeps, plan: RemovalPlan, left: readonly StillThere[]): string[] {
@@ -334,8 +340,8 @@ function mayStay(deps: UninstallDeps, plan: RemovalPlan, left: readonly StillThe
 }
 
 /**
- * The files of [dir], one of the roots; [running]: a command of the dial plugin's step still runs. Returns false when
- * they were not removed nor set to be: the uninstall is then only partly done. [handover.done] is set once a Windows last
+ * The files of [dir], one of the roots; [running]: a command of an engine still runs, or may. Returns false when they
+ * were not removed nor set to be: the uninstall is then only partly done. [handover.done] is set once a Windows last
  * step has them, and the uninstall marker with them.
  */
 function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, running: boolean, problems: string[], handover: { done: boolean }): boolean {
@@ -365,7 +371,7 @@ function removeFiles(deps: UninstallDeps, dir: string, keepData: boolean, runnin
         left = [{ path: plan.root, code: 'ELOOP' }]
       }
       const links = becameLinks(plan, left)
-      problems.push(...stillThere(deps, root, links, left))
+      problems.push(...stillThere(deps, root, links, left, running))
       if (links.length) return false
       const held = running ? mayStay(deps, plan, left) : []
       problems.push(...held)
@@ -555,6 +561,18 @@ async function removeHarness(deps: UninstallDeps, daemon: number | null, keepDat
 
   await step(problems, (detail) => `Harness could not take itself off your PATH (${detail}): remove its entry yourself`,
     () => reportPath(deps, deps.removePathEntry(), problems))
+
+  // Before the roots' files, which take the record.
+  await step(problems, (detail) => `Harness could not tell which commands of Claude Code and Codex still run (${clause(detail)}): let any of them end before you install Harness again`, async () => {
+    const commands = await deps.runningCommands().catch((error: unknown) => {
+      running = true // one may
+      throw error
+    })
+    for (const command of commands) {
+      running = true
+      deps.out(`· ${working(command.engine, command)}`)
+    }
+  })
 
   // Before the roots' files: the bridge's record is in the state root, which they take.
   if (deps.move) removeMoved(deps, deps.move, problems)
