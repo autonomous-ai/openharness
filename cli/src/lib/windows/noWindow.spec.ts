@@ -12,7 +12,6 @@ const SOURCE = fileURLToPath(new URL('../..', import.meta.url))
 const ALLOWED: Record<string, string> = {
   'lib/ptyHost/launch.ts': 'the pty host must outlive the daemon, and what it starts runs in its own pseudo console',
   'engines/kit/windowsInstall.ts': 'a runner that must outlive the daemon, and starts the installer itself with windowsHide',
-  'devices/runToEnd.ts': 'a runner that must outlive the command, and starts the engine itself with windowsHide',
   'lib/engineProcess.ts': 'a runner that must outlive the daemon, and starts the engine itself with windowsHide',
   'engines/kit/nativeInstall.ts': 'macOS and Linux only: Windows takes createWindowsInstallations (core/main.ts)',
   'services/osDevice.ts': 'nmcli and the like, on Harness OS: never on Windows',

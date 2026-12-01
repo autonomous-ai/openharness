@@ -22,9 +22,9 @@
  * the harness has no starter here, so neither the cascade nor the idle cleanup closes it (services/agentCleanup.ts) and
  * Hachi may no longer tell or close it. Older readers skip that line too.
  */
-import { appendFileSync, closeSync, constants, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { lockOwnerAlive, lockStartMarker, processLockIdentity, type LockGeneration } from '../lib/processLiveness.js'
+import { FileLockBusy, withFileLockSync } from '../lib/fileLock.js'
 import { atomicWriteFile } from '../lib/secureState.js'
 
 export interface LedgerMember { machineId: string; agentId: string }
@@ -94,38 +94,6 @@ export class LedgerBusyError extends Error {
     super('The agent ledger is busy. Try again.')
     this.name = 'LedgerBusyError'
   }
-}
-
-const pause = new Int32Array(new SharedArrayBuffer(4))
-
-/** The lock's text, or null once its writer let go. */
-function lockText(lock: string): string | null {
-  try { return readFileSync(lock, 'utf8') } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw error
-  }
-}
-
-/** A lock that names no one is a writer between making it and writing its pid, unless it is older than this: its writer
- *  died in between. Under the wait, so a waiter still takes such a lock over. */
-const OWNERLESS_STALE_MS = 1_000
-
-function ownerlessStale(lock: string): boolean {
-  try { return Date.now() - statSync(lock).mtimeMs > OWNERLESS_STALE_MS } catch { return true }
-}
-
-/** Removes [lock] when the process it names is gone, or it has named no one for too long, and says whether to try for
- *  it again at once. */
-function takeOver(lock: string): boolean {
-  const seen = lockText(lock)
-  if (seen === null) return true
-  let owner: (LockGeneration & { pid?: unknown }) | null = null
-  try { owner = JSON.parse(seen) } catch { /* names no one */ }
-  const pid = Number(owner?.pid)
-  if (pid > 0 ? lockOwnerAlive(pid, lockStartMarker(owner)) : !ownerlessStale(lock)) return false
-  // The check can run `ps`, for milliseconds: a lock let go and taken meanwhile is a live writer's, not this one's.
-  if (lockText(lock) === seen) rmSync(lock, { force: true })
-  return true
 }
 
 const member = (v: unknown): v is LedgerMember => {
@@ -269,27 +237,12 @@ export class Ledger {
     })
   }
 
-  /** Runs [write] holding `<path>.lock`, made with O_EXCL. A lock whose owner is gone is taken over; a live owner is
+  /** Runs [write] holding `<path>.lock` (lib/fileLock.ts). A lock whose owner is gone is taken over; a live owner is
    *  waited for up to [lockWaitMs], then LedgerBusyError with nothing written. */
   private locked<T>(write: () => T): T {
     mkdirSync(dirname(this.path), { recursive: true })
-    const lock = `${this.path}.lock`
-    // Known before the lock is made: `ps` can take milliseconds, and a lock that names no one meanwhile is taken over.
-    const mine = JSON.stringify({ pid: process.pid, ...processLockIdentity(process.pid) })
-    const deadline = Date.now() + this.lockWaitMs
-    for (;;) {
-      let fd: number
-      try { fd = openSync(lock, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600) } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        if (takeOver(lock)) continue
-        if (Date.now() >= deadline) throw new LedgerBusyError()
-        // Blocks this thread without spinning, as the registry's lock does: every writer here is synchronous.
-        Atomics.wait(pause, 0, 0, LOCK_STEP_MS)
-        continue
-      }
-      // not a state file: the lock's owner; a lock that names no one is taken over once stale
-      try { writeFileSync(fd, mine) } finally { closeSync(fd) }
-      try { return write() } finally { rmSync(lock, { force: true }) }
+    try { return withFileLockSync(`${this.path}.lock`, write, { waitMs: this.lockWaitMs, stepMs: LOCK_STEP_MS }) } catch (error) {
+      throw error instanceof FileLockBusy ? new LedgerBusyError() : error
     }
   }
 

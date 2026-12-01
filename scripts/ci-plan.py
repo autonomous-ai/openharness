@@ -128,6 +128,7 @@ WINDOWS_SPECS = (
     "cli/src/lib/engineBin.pathEntries.spec.ts", "cli/src/hookServer.wait.spec.ts",
     "cli/src/core/engines/sessionHookWait.spec.ts", "cli/src/deviceClaude/codexTurn.spec.ts",
     "cli/src/devices/codexPluginTrust.spec.ts", "cli/src/devices/codexPlugin.spec.ts",
+    "cli/src/lib/engineCommand.spec.ts", "cli/src/lib/engineRuns.spec.ts", "cli/src/lib/fileLock.spec.ts",
     # The two real builds.
     "cli/src/lib/hostMove/hostMove.real.spec.ts", "cli/src/lib/ptyHost/drain.spec.ts",
     "cli/src/lib/windows/ptyInstall.windows.real.spec.ts", "cli/src/scripts/installPs1.spec.ts",
@@ -152,6 +153,10 @@ WINDOWS_E2E_HARNESS_PATHS = (
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
 WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCommand.ts")
+# windows-e2e: what starts an engine's command, what is said of one and the fake one its specs run, which have no spec in
+# WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
+WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
+                        "cli/src/testing/fakeEngineProgram.ts")
 # A spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
 WINDOWS_SPEC_MODULES = {str(PurePosixPath(spec).with_name(PurePosixPath(spec).name.split(".")[0] + ".ts"))
                         for spec in WINDOWS_SPECS if not spec.endswith("/")}
@@ -485,7 +490,6 @@ NOT_READS = {
     "cli/src/lib/opencodeOneShot.spec.ts": ("test data: a model name", {"provider/"}),
     "cli/src/lib/runtimeProfile.spec.ts": ("test data: a model name", {"provider/"}),
     "cli/src/lib/transcriptReader.spec.ts": ("test data: a tool result's text", {"devices/"}),
-    "cli/src/lib/windows/noWindow.spec.ts": ("test data: file names under cli/src", {"devices/"}),
     "companions/src/application/modelProfile.spec.ts": ("test data: a model name", {"provider/"}),
     "companions/src/memory/lessons/signals.spec.ts": ("test data: a test id", {"tests/"}),
     "desktop/tool/native_benchmark/connected_stack.mjs": ("a benchmark run by hand against the built CLI", {"cli/"}),
@@ -563,15 +567,15 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, the inbox follower its install check runs, the Store's pipe test with
-    what it imports, and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing
-    helpers it and windows.yml's e2e config run."""
+    runs, its specs with the modules they test, the inbox follower its install check runs, what starts an engine's
+    command, the Store's pipe test with what it imports, and the dial desk bundle dialWindowsTools.e2e.ts builds and
+    runs, with the harness and the testing helpers it and windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
         path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/", "tui/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
-        or path in WINDOWS_FOLLOWER_PATHS
+        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS
         or any(covers(spec, path) for spec in WINDOWS_SPECS))
 
 

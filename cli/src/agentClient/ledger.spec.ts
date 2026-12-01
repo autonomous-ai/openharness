@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, type PathLike } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, type PathLike } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -208,6 +208,72 @@ setTimeout(() => fs.unlinkSync(lock), 300)`
     expect(ledger.all()).toHaveLength(1)
     expect(existsSync(`${ledger.path}.lock`)).toBe(false)
   })
+
+  // Another process's writer: it appends a line for [name]. It stops before it first removes the lock when told to, and,
+  // holding the lock, until the other writer is in too or has been turned away.
+  const WRITER = `import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { join } from 'node:path'
+const [source, dir, path, name, other, stops, row] = process.argv.slice(1)
+const { appendFileSync, rmSync, openSync } = fs
+const lock = path + '.lock', at = (file) => join(dir, file), mark = (file) => fs.writeFileSync(at(file), '')
+const say = (text) => appendFileSync(at('log'), text + ' ' + name + '\\n')
+const cell = new Int32Array(new SharedArrayBuffer(4)), giveUp = Date.now() + 20000
+const until = (ok) => { while (!ok()) { if (Date.now() > giveUp) process.exit(9); Atomics.wait(cell, 0, 0, 5) } }
+let refused = 0, stopped = stops !== 'stops'
+fs.openSync = (file, ...rest) => {
+  try { return openSync(file, ...rest) } catch (error) {
+    if (file === lock && ++refused === 3) mark('refused-' + name)
+    throw error
+  }
+}
+fs.rmSync = (file, options) => {
+  if (file === lock && !stopped) { stopped = true; mark('stopped-' + name); until(() => fs.existsSync(at('resume'))) }
+  return rmSync(file, options)
+}
+fs.appendFileSync = (file, ...rest) => {
+  if (file !== path) return appendFileSync(file, ...rest)
+  say('in')
+  until(() => fs.existsSync(at('refused-' + other)) || fs.readFileSync(at('log'), 'utf8').includes('in ' + other))
+  appendFileSync(file, ...rest)
+  say('out')
+}
+syncBuiltinESMExports()
+const { Ledger } = await import(source)
+new Ledger(path, 20000).append(JSON.parse(row))`
+
+  it('two writers that find one dead process\'s lock run one after the other', async () => {
+    const ledger = placed()
+    const dir = dirname(dirname(ledger.path))
+    const has = (file: string): boolean => existsSync(join(dir, file))
+    const log = (): string[] => has('log') ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n') : []
+    const writers: Array<{ child: ChildProcess; ended: Promise<number | null> }> = []
+    const writer = (name: string, other: string, stops: string): void => {
+      const child = spawn(process.execPath, ['--import', new URL('../../node_modules/tsx/dist/loader.mjs', import.meta.url).href, '--input-type=module', '-e', WRITER,
+        new URL('./ledger.ts', import.meta.url).href, dir, ledger.path, name, other, stops, JSON.stringify(row('lead', name))], { stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true })
+      writers.push({ child, ended: new Promise((resolve, reject) => { child.once('error', reject).once('close', resolve) }) })
+    }
+    writeFileSync(`${ledger.path}.lock`, JSON.stringify({ pid: deadPid(), startMarker: '' }))
+    try {
+      // The first has judged the lock dead, read it again unchanged, and is about to remove it.
+      writer('a', 'b', 'stops')
+      await vi.waitUntil(() => has('stopped-a'), { timeout: 20_000, interval: 5 })
+      // The second finds the same one, and has either taken it over or been turned away from it.
+      writer('b', 'a', 'runs')
+      await vi.waitUntil(() => has('refused-b') || log().includes('in b'), { timeout: 20_000, interval: 5 })
+      writeFileSync(join(dir, 'resume'), '')
+      expect(await Promise.all(writers.map(({ ended }) => ended))).toEqual([0, 0])
+    } finally {
+      for (const { child, ended } of writers) {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await ended
+      }
+    }
+    expect([['in a', 'out a', 'in b', 'out b'], ['in b', 'out b', 'in a', 'out a']]).toContainEqual(log())
+    expect(ledger.all().map((r) => r.child.agentId).sort()).toEqual(['a', 'b'])
+    // Neither the lock nor anything of its taking over is left.
+    expect(readdirSync(dirname(ledger.path))).toEqual(['started.jsonl'])
+  }, 60_000)
 
   // A writer makes the lock, then writes its name into it: one that reads it between the two must not take it.
   it('waits for a lock that names no one yet, and takes it over only once it is old', () => {

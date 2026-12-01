@@ -78,7 +78,8 @@ export interface DialHomeSetup {
   /** The Codex homes the last pass handled while Codex was on: the default, the adopted and Orca's, and each a scan
    *  found; empty while Codex is removed. */
   codexHomes(): readonly string[]
-  /** A Codex home's real path to the CLI version that last set Harness Device's plugin up there. */
+  /** A Codex home's real path to the CLI version that last set Harness Device's plugin up there, or to
+   *  CODEX_NOT_SET_UP. */
   codexPlugin(): Readonly<Record<string, string>>
   /** [version] null removes [home]'s entry. false when the record could not be saved, or already holds MAX_HOMES homes
    *  and not [home], and the record is as before. */

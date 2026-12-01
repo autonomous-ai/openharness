@@ -36,6 +36,9 @@ const MAX_PATH_BYTES = 1024
 const CONTROL = /\p{Cc}/u
 /** A CLI version: a value edited by hand is compared with this CLI's own, so nothing but a version is kept. */
 const VERSION = /^[0-9A-Za-z.+-]{1,64}$/
+/** codexPlugin's value for a home no version set the plugin up in, whose `plugin add` was left, as it can end at any time,
+ *  or whose undo failed: a `disable` and the uninstall look there too. No CLI has this version. */
+export const CODEX_NOT_SET_UP = '0.0.0'
 
 export interface DialSkillHomes { claude: string[]; codex: string[] }
 
@@ -44,8 +47,8 @@ export interface DialRemoved { claude?: true; codex?: true; vscode?: true; curso
 
 /** [orca]: the version of Orca's plugin that last set it up or found it removed; [orcaHeld]: the one held for asking
  *  more access. [pluginHomes]: the Orca homes the devices turned Claude Code's plugin on in, by real path.
- *  [codexPlugin]: a Codex home's real path to the CLI version that last set Harness Device's plugin up there; absent
- *  when empty. */
+ *  [codexPlugin]: a Codex home's real path to the CLI version that last set Harness Device's plugin up there, or to
+ *  CODEX_NOT_SET_UP; absent when empty. */
 export interface DialSetupRecord { dial: boolean; plugin?: string; vscode?: string; cursor?: string; orca?: string; orcaHeld?: string; homes: DialSkillHomes; pluginHomes: string[]; codexPlugin?: Record<string, string> }
 
 /** A file read: [unread] when it is there but could not be read (EACCES, EIO, EMFILE), so it reads as empty, and
