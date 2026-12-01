@@ -481,10 +481,11 @@ export async function routeVoiceTask(
     if (err instanceof Error && err.name === 'AbortError') throw err   // caller cancelled — don't paper over it
     // The classifier timed out / spawn failed → NEVER fail the RPC. Fall back to a heuristic pick so the
     // voice still dispatches to a plausible agent instead of erroring out on the device.
-    // Its kind, and a one-shot's own category and stderr size (lib/oneshot.ts), never its message: an engine's
-    // stderr or result can echo the prompt (the spoken task, agent names).
+    // Its kind, and a one-shot's own category and stderr size, where it is read (lib/oneshot.ts), never its message: an
+    // engine's stderr or result can echo the prompt (the spoken task, agent names).
     const { failure, stderrBytes } = (err ?? {}) as { failure?: unknown; stderrBytes?: unknown }
-    console.log(`[voice-route] ${engine} one-shot failed (${errorKind(err)}${typeof failure === 'string' ? ` · ${failure} · stderr=${stderrBytes}B` : ''}) → name matching`)
+    const bytes = typeof stderrBytes === 'number' ? ` · stderr=${stderrBytes}B` : ''
+    console.log(`[voice-route] ${engine} one-shot failed (${errorKind(err)}${typeof failure === 'string' ? ` · ${failure}${bytes}` : ''}) → name matching`)
     return logDecision(`heuristic (${engine} failed)`, pickAgentHeuristic(transcript, agents, continuity))
   }
 }

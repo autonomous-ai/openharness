@@ -2,7 +2,8 @@
 
 import type { ChildProcess } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { chmod, copyFile, mkdtemp, readFile, readdir, rm, unlink } from 'fs/promises'
+import { chmod, copyFile, mkdtemp, readFile, readdir, rm, stat, unlink } from 'fs/promises'
+import type { Socket } from 'net'
 import { dirname, join } from 'path'
 import { randomUUID } from 'crypto'
 import { homedir, tmpdir, userInfo } from 'os'
@@ -17,10 +18,12 @@ import {
   type DisposableWorker,
   type OneShotEngine,
 } from './disposableOneShotPool.js'
+import { startEngine, type EngineProcess } from './engineProcess.js'
 import { oneShotParentEnv } from './loginShellEnv.js'
+import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { scrubTerminalContext } from './terminalEnvironment.js'
-// Every worker is tied: each crash of its service left its warm workers, and what they started in their group,
-// running on the person's computer, one more set per crash.
+// Every worker but Claude Code's and Codex's (RenewingWorker) is tied: each crash of its service left its warm workers,
+// and what they started in their group, running on the person's computer, one more set per crash.
 import { spawnTied } from './tied.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { type Program, windowsProgram } from './windows/program.js'
@@ -102,11 +105,13 @@ function abortError(engine: OneShotEngine): Error {
 }
 
 /** A one-shot that gave no answer: what failed (`exited 3`, `timed out after 20000ms`, `error result`) and
- *  how much stderr, never its text. The engine's stderr and its error result can echo the prompt (what the
- *  person said, their agents' names), and this error reaches logs. */
-function oneShotFailure(engine: string, failure: string, stderr: string): Error {
+ *  how much stderr, where it is read, never its text. The engine's stderr and its error result can echo the
+ *  prompt (what the person said, their agents' names), and this error reaches logs. */
+function oneShotFailure(engine: string, failure: string, stderr?: string): Error {
+  const message = `${engine} one-shot ${failure}`
+  if (stderr === undefined) return Object.assign(new Error(message), { failure })
   const stderrBytes = Buffer.byteLength(stderr)
-  return Object.assign(new Error(`${engine} one-shot ${failure} · stderr=${stderrBytes}B`), { failure, stderrBytes })
+  return Object.assign(new Error(`${message} · stderr=${stderrBytes}B`), { failure, stderrBytes })
 }
 
 function killGroup(child: ChildProcess, signal: NodeJS.Signals = 'SIGKILL'): void {
@@ -166,10 +171,136 @@ abstract class ProcessWorker implements DisposableWorker<OneShotOptions, OneShot
   }
 }
 
-class ClaudeWorker extends ProcessWorker {
+type RenewingEngine = 'claude' | 'codex'
+
+/** How long a Claude Code with no prompt keeps its input from its start, where it renews: closed there, it has about 3.4 s
+ *  left for it. Closed at 30 s, a renewal of 8 s was saved. */
+const RENEW_MS = 30_000
+/** One that answered ends in milliseconds, and one dropped warm with its input closed once a renewal under way is over: still
+ *  running so long after, it counts as abandoned. */
+const ENDS_MS = 10_000
+/** Still running so long after its input was closed, where a turn of a few words takes seconds, it is named in the log. */
+const LEFT_MS = 60_000
+
+/** Those no one waits for any more that still run: while an engine has one, none of it starts. */
+const abandoned = new Set<RenewingWorker>()
+
+/** Throws when there is nothing to start, and while one of [engine] is abandoned: no caller tells the two apart. */
+function startOneShot(engine: RenewingEngine, command: () => string, args: readonly string[],
+  { cwd, env: processEnv, stdout }: { cwd: string; env: NodeJS.ProcessEnv; stdout: 'pipe' | 'ignore' }): Pick<EngineProcess, 'child' | 'ended'> {
+  if ([...abandoned].some((worker) => worker.engine === engine)) {
+    throw Object.assign(new Error(`a ${engine} one-shot is still running`), { code: 'ONE_SHOT_RUNNING' })
+  }
+  const program = oneShotProgram(engine, command, args, { environment: processEnv })
+  const environment = program.env ?? processEnv
+  if (process.platform !== 'win32') {
+    return startEngine({ file: program.file, args: program.args, env: environment, cwd, stdin: 'pipe', stdout, stderr: 'ignore' })
+  }
+  // A plain hidden child: startEngine's small Node would be one more process beside each worker that waits. So it goes with
+  // its service (Node's job), but nothing of it keeps that service running, and a pipe that breaks is heard.
+  const child = spawnTied(program.file, program.args, { cwd, env: environment, ...ownProcessGroup(), stdio: ['pipe', stdout, 'ignore'] })
+  child.unref()
+  for (const pipe of child.stdio ?? []) (pipe as Socket | null)?.on('error', () => {}).unref()
+  const ended = new Promise<number | null>((done) => {
+    child.once('error', () => done(null))
+    child.once('exit', done)
+  })
+  return { child, ended }
+}
+
+/**
+ * A one-shot of Claude Code or of Codex. Both renew a login that is due at their start, before any prompt, and a signal there
+ * can cut the renewal; no real login has been seen lost by any of this. So no signal of Harness's ends one: its input is
+ * closed, and it ends by itself, one that was given its prompt once its turn is over, which no one reads then. A Claude Code
+ * with no prompt keeps its input until it is RENEW_MS old.
+ *
+ * One that no one waits for any more and that still runs is abandoned: at once when it was given a prompt and has not
+ * answered, or when its input is kept, else ENDS_MS later. While one is, none of its engine is started in this process, so
+ * no word after another leaves one more; the one that was ready is still handed out. One that never ends is named in the log.
+ */
+abstract class RenewingWorker extends ProcessWorker {
+  abstract override readonly engine: RenewingEngine
+  private running = true
+  private inputClosed = false
+  private dropped = false
+  private asked = false
+  private answered = false
+  private left = false
+  /** Its first RENEW_MS, when it has them and no prompt. */
+  private renewing: AwakeTimeout | null = null
+  private readonly timers: AwakeTimeout[] = []
+
+  constructor({ child, ended }: Pick<EngineProcess, 'child' | 'ended'>, renewMs: number) {
+    super(child)
+    if (renewMs > 0) {
+      this.renewing = this.after(renewMs, () => {
+        this.renewing = null
+        if (this.dropped) this.closeInput()
+      })
+    }
+    // Its exit: its output's close waits for what it started, which may hold that.
+    void ended.then(() => {
+      this.running = false
+      for (const timer of this.timers) timer.cancel()
+      abandoned.delete(this)
+      if (this.left) console.log(`[one-shot] ${this.engine} ended · pid ${this.child.pid}`)
+    })
+  }
+
+  /** Rejects its run, when that waits. */
+  protected abstract fail(err: unknown): void
+
+  override isAlive(): boolean {
+    return this.running && !this.inputClosed && !this.dropped
+  }
+
+  override dispose(): void {
+    if (this.dropped) return
+    this.dropped = true
+    // A run still waiting is one whose pool shuts down: it does not wait for the end.
+    this.fail(oneShotFailure(this.engine, 'dropped'))
+    // Read on, and dropped: a full pipe would hold its end.
+    this.child.stdout?.removeAllListeners('data').resume()
+    if (!this.running) return
+    if (!this.renewing) this.closeInput()
+    if (this.renewing || (this.asked && !this.answered)) abandoned.add(this)
+    else this.after(ENDS_MS, () => { abandoned.add(this) })
+  }
+
+  /** Gives it its prompt, and with the [last] of it the end of its input. */
+  protected ask(prompt: string, last: boolean): void {
+    this.asked = true
+    this.renewing?.cancel()
+    this.renewing = null
+    this.child.stdin!.write(prompt)
+    if (last) this.closeInput()
+  }
+
+  protected hasAnswered(): void {
+    this.answered = true
+  }
+
+  private closeInput(): void {
+    if (this.inputClosed) return
+    this.inputClosed = true
+    this.child.stdin?.end()
+    this.after(LEFT_MS, () => {
+      this.left = true
+      console.log(`[one-shot] ${this.engine} left running · pid ${this.child.pid}`)
+    })
+  }
+
+  /** In awake time: a plain timer set before a sleep would be spent by it. */
+  private after(ms: number, then: () => void): AwakeTimeout {
+    const timer = awakeTimeout(then, ms, { tickMs: 1_000 })
+    this.timers.push(timer)
+    return timer
+  }
+}
+
+class ClaudeWorker extends RenewingWorker {
   readonly engine = 'claude' as const
   private buffer = ''
-  private stderr = ''
   private sessionId: string | null = null
   private resultText = ''
   private readonly assistantParts: string[] = []
@@ -197,20 +328,18 @@ class ClaudeWorker extends ProcessWorker {
       ...(effort ? ['--effort', effort] : []),
     ]
     const processEnv = buildEnv()
-    const program = oneShotProgram('claude', claudeBin, args, { environment: processEnv })
-    const child = spawnTied(program.file, program.args, {
-      cwd, env: program.env ?? processEnv, ...ownProcessGroup(), stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    super(child)
-    child.stdout?.on('data', (chunk: Buffer) => this.onStdout(chunk.toString()))
-    child.stderr?.on('data', (chunk: Buffer) => { this.stderr += chunk.toString() })
+    const started = startOneShot('claude', claudeBin, args, { cwd, env: processEnv, stdout: 'pipe' })
+    super(started, RENEW_MS)
+    const { child } = started
+    // Decoded as one text: a character can be cut between two reads.
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => this.onStdout(chunk))
     child.stdin?.on('error', (err) => this.fail(err))
     child.on('error', (err) => this.fail(err))
     child.on('close', (code) => {
       if (this.buffer.trim()) this.handleLine(this.buffer)
       if (!this.pending) return
       const text = (this.resultText || this.assistantParts.join('')).trim()
-      if (!text && code !== 0) this.fail(oneShotFailure('claude', `exited ${code}`, this.stderr))
+      if (!text && code !== 0) this.fail(oneShotFailure('claude', `exited ${code}`))
       else this.complete(text)
     })
   }
@@ -223,7 +352,7 @@ class ClaudeWorker extends ProcessWorker {
     return new Promise((resolve, reject) => {
       const onAbort = (): void => { this.fail(abortError(this.engine)); this.dispose() }
       const timer = setTimeout(() => {
-        this.fail(oneShotFailure('claude', `timed out after ${timeoutMs}ms`, this.stderr))
+        this.fail(oneShotFailure('claude', `timed out after ${timeoutMs}ms`))
         this.dispose()
       }, timeoutMs)
       this.pending = { resolve, reject, timer, signal: options.signal, onAbort }
@@ -233,7 +362,7 @@ class ClaudeWorker extends ProcessWorker {
         return
       }
       try {
-        this.child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: options.prompt } }) + '\n')
+        this.ask(JSON.stringify({ type: 'user', message: { role: 'user', content: options.prompt } }) + '\n', false)
       } catch (err) {
         this.fail(err)
       }
@@ -277,17 +406,31 @@ class ClaudeWorker extends ProcessWorker {
 
   private complete(text: string): void {
     const pending = this.cleanupPending()
-    pending?.resolve({ text, sessionId: this.sessionId })
+    if (!pending) return
+    this.hasAnswered()
+    pending.resolve({ text, sessionId: this.sessionId })
   }
 
-  private fail(err: unknown): void {
+  protected fail(err: unknown): void {
     this.cleanupPending()?.reject(err)
   }
 }
 
-class CodexWorker extends ProcessWorker {
+/** An hour: a turn of a few words is long over then, so no Codex still writes its file. */
+const OLD_FILE_MS = 60 * 60_000
+
+/** Removes the file of each Codex in [cwd] whose service went before it ended, which no worker could remove. */
+async function removeOldFiles(cwd: string): Promise<void> {
+  for (const name of await readdir(cwd).catch((): string[] => [])) {
+    if (!name.startsWith('.codex-recap-') || !name.endsWith('.txt')) continue
+    const path = join(cwd, name)
+    const written = await stat(path).then(({ mtimeMs }) => mtimeMs, () => Infinity)
+    if (Date.now() - written > OLD_FILE_MS) await unlink(path).catch(() => {})
+  }
+}
+
+class CodexWorker extends RenewingWorker {
   readonly engine = 'codex' as const
-  private stderr = ''
   private readonly output: string
   private pending: {
     resolve: (result: OneShotResult) => void
@@ -308,21 +451,14 @@ class CodexWorker extends ProcessWorker {
     ]
     const processEnv = scrubTerminalContext({ ...oneShotParentEnv() })
     if (codexHome) processEnv.CODEX_HOME = codexHome
-    const program = oneShotProgram('codex', () => process.env.CODEX_PATH || 'codex', args, { environment: processEnv })
-    const child = spawnTied(program.file, program.args, {
-      cwd, env: program.env ?? processEnv, ...ownProcessGroup(), stdio: ['pipe', 'ignore', 'pipe'],
-    })
-    super(child)
+    const started = startOneShot('codex', () => process.env.CODEX_PATH || 'codex', args, { cwd, env: processEnv, stdout: 'ignore' })
+    super(started, 0)
     this.output = output
-    child.stderr?.on('data', (chunk: Buffer) => { this.stderr += chunk.toString() })
+    const { child } = started
     child.stdin?.on('error', (err) => this.fail(err))
     child.on('error', (err) => this.fail(err))
     child.on('close', (code) => { void this.onClose(code) })
-  }
-
-  override dispose(): void {
-    super.dispose()
-    void unlink(this.output).catch(() => {})
+    void removeOldFiles(cwd)
   }
 
   run(options: OneShotOptions): Promise<OneShotResult> {
@@ -333,7 +469,7 @@ class CodexWorker extends ProcessWorker {
     return new Promise((resolve, reject) => {
       const onAbort = (): void => { this.fail(abortError(this.engine)); this.dispose() }
       const timer = setTimeout(() => {
-        this.fail(oneShotFailure('codex', `timed out after ${timeoutMs}ms`, this.stderr))
+        this.fail(oneShotFailure('codex', `timed out after ${timeoutMs}ms`))
         this.dispose()
       }, timeoutMs)
       this.pending = { resolve, reject, timer, signal: options.signal, onAbort }
@@ -342,15 +478,16 @@ class CodexWorker extends ProcessWorker {
         this.fail(new Error('codex recap worker is not writable'))
         return
       }
-      try { this.child.stdin.end(options.prompt) } catch (err) { this.fail(err) }
+      try { this.ask(options.prompt, true) } catch (err) { this.fail(err) }
     })
   }
 
+  /** Its file goes once it has ended, answered or not: Codex opens it as its turn starts, and as it ends refuses one that
+   *  was replaced. */
   private async onClose(code: number | null): Promise<void> {
-    if (!this.pending) return
     const text = (await readFile(this.output, 'utf8').catch(() => '')).trim()
     await unlink(this.output).catch(() => {})
-    if (!text && code !== 0) this.fail(oneShotFailure('codex', `exited ${code}`, this.stderr))
+    if (!text && code !== 0) this.fail(oneShotFailure('codex', `exited ${code}`))
     else this.complete(text)
   }
 
@@ -367,7 +504,7 @@ class CodexWorker extends ProcessWorker {
     this.cleanupPending()?.resolve({ text, sessionId: null })
   }
 
-  private fail(err: unknown): void {
+  protected fail(err: unknown): void {
     this.cleanupPending()?.reject(err)
   }
 }
@@ -1057,13 +1194,12 @@ function pinRouterEngine(engine: OneShotEngine): void {
 }
 
 export function configureRouterOneShot(next: { engine: OneShotEngine; cwd: string; model?: string; effort?: OneShotOptions['effort'] }): void {
-  const changed = routerConfig != null && (
-    routerConfig.engine !== next.engine || routerConfig.cwd !== next.cwd ||
-    routerConfig.model !== next.model || routerConfig.effort !== next.effort
+  const changed = routerConfig != null && routerConfig.engine === next.engine && (
+    routerConfig.cwd !== next.cwd || routerConfig.model !== next.model || routerConfig.effort !== next.effort
   )
   routerConfig = next
+  // An engine change drops the old engine's warm worker here and starts the new one's, which a recycle would drop at once.
   pinRouterEngine(next.engine)
-  // An engine change must drop the warm worker too — it is the wrong CLI now, not just the wrong model.
   if (changed) routerPool.recycleReady()
 }
 

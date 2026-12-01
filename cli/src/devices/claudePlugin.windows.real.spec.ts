@@ -4,18 +4,21 @@
  * paths are Windows' own, so this runs on Windows alone; a Mac run would prove nothing. The stand-in `claude.exe` is a
  * copy of this run's node.exe, in a throwaway profile.
  */
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
+import { removeRoot } from '../testing/removeRoot.js'
+import { alive } from '../testing/spawnedRuns.js'
 import { claudeFound, claudeRun } from './claudePlugin.js'
 
 const profiles: string[] = []
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-  for (const dir of profiles.splice(0)) rmSync(dir, { recursive: true, force: true })
+  // Asked again while it fails: the removal failed once with EPERM (windows-11-arm, 2026-12-01). The stand-in ran from here.
+  for (const dir of profiles.splice(0)) await removeRoot(dir)
 })
 
 /** A throwaway profile with the stand-in claude.exe in its .local\bin, and this process pointed at it. */
@@ -41,10 +44,13 @@ describe.runIf(process.platform === 'win32')('Claude Code on Windows', () => {
 
     for (const run of runs) {
       expect(run).not.toBeNull()
-      const { stdout, ...answer } = await run!(['-e', 'process.stdout.write(JSON.stringify([process.execPath, process.cwd()]))'], 15_000)
+      const { stdout, ...answer } = await run!(['-e', 'process.stdout.write(JSON.stringify([process.execPath, process.cwd(), process.pid]))'], 15_000)
       expect(answer).toEqual({ code: 0, stderr: '' })
+      const [program, folder, pid] = JSON.parse(stdout) as [string, string, number]
       // In the home folder: the folder a command runs in cannot be renamed or deleted until it ends.
-      expect((JSON.parse(stdout) as string[]).map((path) => realpathSync(path))).toEqual([realpathSync(exe), profile])
+      expect([program, folder].map((path) => realpathSync(path))).toEqual([realpathSync(exe), profile])
+      // Ended before the folder is removed: a removal that is tried again must not cover for one that still runs.
+      expect(alive(pid)).toBe(false)
       expect(JSON.parse(readFileSync(join(env.ADAPTER_DATA_DIR, 'engine-runs.json'), 'utf8'))).toEqual([])
     }
   })
