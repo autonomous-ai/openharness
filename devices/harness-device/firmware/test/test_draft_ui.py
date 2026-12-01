@@ -43,7 +43,7 @@ static ht_form_t form;
 static ht_needs_t needs;
 static ht_tab_carousel_t inbox_carousel,needs_carousel;
 static struct {bool voice_open,voice_waiting,voice_review;int voice_return,view,offset;uint32_t voice_draft_revision;char title[80],message[256];
-    bool needs_under,needs_news;int needs_from,needs_offset,notice_count,tab_count,pressed,active;uint32_t voice_retry_until,error_until;
+    bool needs_under,needs_news,clarify_shut;int needs_from,needs_offset,notice_count,tab_count,pressed,active;uint32_t voice_retry_until,error_until;
     char voice_need[16],selected_tab[64],opening_notice[48];} s;
 static int gesture,changes;
 static uint32_t ms(void){return 1000;}

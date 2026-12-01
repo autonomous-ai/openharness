@@ -569,6 +569,16 @@ static void sent_row_gone(void)
     assert(!ht_needs_tick(&n, 200000) && !n.line_id[0]);
     assert(ht_needs_send(&n, "b", HT_NEED_CLARIFY, "r2", 21000));
     assert(!ht_needs_result(&n, "a", "r1", true, "") && !strcmp(n.sending, "b"));
+    // With a next page and with none: whoever wants to know whose answer it is keeps that for itself. With that list lost
+    // the answer is the send's.
+    for (int none = 0; none < 2; none++) for (int lost = 0; lost < 2; lost++) {
+        start(none ? "a" : "ab");
+        ht_needs_open(&n, "a", false, 20000);
+        assert(ht_needs_send(&n, "a", HT_NEED_CLARIFY, "r1", 20000));
+        if (!lost) frame(none ? "" : "b", 21000);
+        assert(!n.sending[0] == !lost && ht_needs_result(&n, "a", "r1", true, NULL) == lost && !n.sending[0]);
+        assert(!ht_needs_result(&n, "a", "r1", true, NULL));
+    }
     // So do its line and its `Again`: the same id coming back starts clean.
     start("ab");
     ht_needs_open(&n, "a", false, 20000);
