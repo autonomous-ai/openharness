@@ -1020,6 +1020,21 @@ it.skipIf(win).each(noStopEngines)('%s: a Cancel before its transcript was repla
   expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
 })
 
+const befores: Record<string, (t: OwnRow) => Promise<unknown>> = {
+  'nothing before': async () => {},
+  'its turn closed by its Stop': t => t.stops(),
+  'a Cancel': t => t.cancels(),
+}
+it.skipIf(win).each(fileEngines.flatMap(engine => Object.keys(befores).map(before => [engine, before] as const)))('%s: a turn not read yet is told as begun when the row is read again, its transcript back: %s', async (engine, before) => {
+  const t = await ownRow(engine)
+  await befores[before](t)
+  await replaced(t); await isBack(t)
+  t.writes(t.turn('T2'))
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'T2']])
+})
+
 /** What says that a turn is over, once its transcript is back: its own record, or an idle pane. */
 const ownEnds = { cursor: line({ type: 'turn_ended', status: 'success' }), copilot: recordDone, agy: '',
   commandcode: line({ type: 'message', id: 'a', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop' } }) }
