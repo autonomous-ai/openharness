@@ -1,6 +1,6 @@
 // What a press on a card sends (Diego, 2026-11-30): one a card at a time, to the session that rang it and to no other.
 
-import type { SendOutcome } from './cableSession.js'
+import type { ClarifyOutcome, SendOutcome } from './cableSession.js'
 import type { SendKind } from './hosts/types.js'
 import { clarifyText, replyText } from './noticeReply.js'
 import type { NoticeRules } from './noticeRules.js'
@@ -39,8 +39,9 @@ export class ReplySends {
   }
 
   /** Asks the agent that rang card [id] to ask it again, in its own app (Diego, 2026-12-01). The card goes as a Voice's
-   *  does, and no answer with it. Off, it is as if it had not been pressed. */
-  async clarify(id: string): Promise<SendOutcome> {
+   *  does, and no answer with it. One that reached names its agent, whose app comes forward. Off, it is as if it had not
+   *  been pressed. */
+  async clarify(id: string): Promise<ClarifyOutcome> {
     const { notices, rules } = this.deps
     if (!rules.clarify) return refused('Not sent. Try again.')
     this.deps.used()
@@ -52,13 +53,14 @@ export class ReplySends {
       if (!pinned?.ok || pinned.pin.engine !== 'claude') return refused('Answered elsewhere.')
       const { pin } = pinned
       const outcome = await this.route(pin, clarifyText(pin, this.deps.clock()), 'clarify')
-      if (outcome.ok) notices.clarified(id)
-      return outcome
+      if (!outcome.ok) return outcome
+      notices.clarified(id)
+      return { ok: true, agentId: pin.agentId }
     })
   }
 
   /** One send answers that card while [run] is under way: every other press of it is told so. */
-  private async claimed(id: string, run: () => Promise<SendOutcome>): Promise<SendOutcome> {
+  private async claimed<T extends SendOutcome>(id: string, run: () => Promise<T>): Promise<T | SendOutcome> {
     const release = this.deps.notices.claim(id)
     if (!release) return refused('Still sending.')
     try {

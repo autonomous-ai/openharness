@@ -420,6 +420,8 @@ export type OpenReason = 'question'
 export type FollowCause = 'prompt' | 'tab' | 'attach' | 'focus' | 'thread' | 'vscode' | 'pane'
 /** What a send answers. `message` is a sentence for the dial, shown in place of the generic one. */
 export type SendOutcome = { ok: true } | { ok: false; machine?: string; reason?: string; message?: string }
+/** What a Clarify answers: the agent it reached, whose app then comes forward. */
+export type ClarifyOutcome = SendOutcome & { agentId?: string }
 
 export type { WindowRoute } from './windowRoute.js'
 import type { WindowRoute } from './windowRoute.js'
@@ -547,7 +549,10 @@ export interface CableHost {
   /** Sends the words that answer a pinned card. Ok once they reached its agent, the card gone by then. */
   sendReply?(pin: ReplyPin, words: string): Promise<SendOutcome>
   /** Clarify, pressed on that card: its agent is asked to say it again. Ok once that reached it, the card gone by then. */
-  clarify?(id: string): Promise<SendOutcome>
+  clarify?(id: string): Promise<ClarifyOutcome>
+  /** Brings that agent's app forward and nothing else: no tap, no count, and no dial moves. False when it did not come,
+   *  `superseded` when a later open replaced it before it acted. */
+  bringAgent?(agentId: string): Promise<boolean | 'superseded'>
   focus(agentId: string): void
   /**
    * "Put this one in front of me" — a NOTIFICATION was tapped.
@@ -880,9 +885,9 @@ export class CableSession {
    *  drawer row (isRow). Off with a host that has no rows: the dial then draws what it always did. */
   private needs = false
   private readonly needsDial = new NeedsDial()
-  /** Each press of Clarify's answer, by its request, oldest first: one sent again gets it and presses nothing. Kept past the
-   *  port, as an answer lost with it is why a dial would ask again. */
-  private readonly clarifies = new Map<string, Promise<Message>>()
+  /** Each press of Clarify's answer and the agent it reached, by its request, oldest first: one sent again gets the answer
+   *  and presses nothing. Kept past the port, as an answer lost with it is why a dial would ask again. */
+  private readonly clarifies = new Map<string, Promise<{ frame: Message; agentId?: string }>>()
   /** When the host was last asked for one, by performance.now(). Never, at first. */
   private clarifiedAt = -Infinity
   private playerOffset = 0
@@ -2643,26 +2648,41 @@ export class CableSession {
   }
 
   /** Clarify, pressed on a Needs you card (Diego, 2026-11-30): answered whenever its request can be named, as the dial's
-   *  page waits for it. Whether one is sent at all is the host's to say. */
+   *  page waits for it. Whether one is sent at all is the host's to say. Then its agent asks again in its own app
+   *  (2026-12-01), which comes forward once, whether or not the dial could be told, and after it: a slow app holds no dial. */
   private async clarify(id: string, requestId: string): Promise<void> {
     if (!requestId || Buffer.byteLength(requestId) > CLARIFY_REQUEST_MAX) return
     const link = this.link
     let answer = this.clarifies.get(requestId)
+    const asks = !answer
     if (!answer) {
-      answer = this.askClarify(id).then((result) => ({ t: 'clarify.result', id: dialText(id, ROW_ID_MAX), requestId, ...result }))
+      answer = this.askClarify(id).then(({ agentId, ...result }) =>
+        ({ frame: { t: 'clarify.result', id: dialText(id, ROW_ID_MAX), requestId, ...result }, agentId }))
       this.clarifies.set(requestId, answer)
       if (this.clarifies.size > CLARIFIES_MAX) this.clarifies.delete(this.clarifies.keys().next().value!)
     }
-    const result = await answer
-    if (this.link === link) await this.send(result)
+    const { frame, agentId } = await answer
+    if (this.link === link) await this.send(frame)
+    if (asks && agentId) void this.bringClarified(agentId)
+  }
+
+  /** What came of it is the log's alone: Clarify was sent. */
+  private async bringClarified(agentId: string): Promise<void> {
+    try {
+      const opened = await this.host.bringAgent?.(agentId)
+      if (opened === undefined) return
+      this.log(`cable: clarify open → ${opened === true ? 'ok' : opened === false ? 'not opened' : 'superseded'}`)
+    } catch (error) {
+      this.log(`cable: clarify open → failed · ${errorKind(error)}`)
+    }
   }
 
   /** What became of it: never a throw. Its agent's own words for a refusal go to the dial and not to the log. */
-  private async askClarify(id: string): Promise<{ ok: boolean; message?: string }> {
+  private async askClarify(id: string): Promise<{ ok: boolean; message?: string; agentId?: string }> {
     const now = performance.now()
     if (!NOTICE_CARD_ID.test(id) || now - this.clarifiedAt < CLARIFY_EVERY_MS) return { ok: false, message: NOT_SENT }
     this.clarifiedAt = now
-    let sent: SendOutcome | undefined
+    let sent: ClarifyOutcome | undefined
     try {
       sent = await this.host.clarify?.(id)
     } catch (error) {
@@ -2672,7 +2692,7 @@ export class CableSession {
     }
     this.log(`cable: clarify → ${sent?.ok ? 'sent' : 'refused'}`)
     await this.rowsFirst()
-    return sent?.ok ? { ok: true } : { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
+    return sent?.ok ? { ok: true, agentId: sent.agentId } : { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
