@@ -1835,8 +1835,9 @@ Of group R (2026-12-01). Each pick below errs to ring, so the tasks are written 
 - **O23** A failed turn of Clarify's is `turn.done` and a `list` summary `The turn failed`, as `turn.error` rings by
   itself. Pick: yes (R.9).
 - **O24** With no dial attached a notice of that turn is answered `no dial`, as ever. Pick: yes (R.9).
-- **O25** `Continue in <app>` is drawn only while the needs screen is up, or closed by that very row and nothing moved
-  since; a person who set it aside, spoke or looked elsewhere gets no screen, and the app comes forward all the same.
+- **O25** `Continue in <app>` is drawn only while that card's own page is up (or the list took it and nothing moved since:
+  the next page may stand there); a person who set it aside, spoke or looked elsewhere gets no screen, and the app comes
+  forward all the same.
   After 80 s nothing is drawn. Pick: yes (R.10).
 - **O26** T.3's `notified` is hard, 0 of n, though the devices hold such a ring back. Pick: hard: the words are what is
   measured.
