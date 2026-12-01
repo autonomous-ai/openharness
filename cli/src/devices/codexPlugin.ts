@@ -141,9 +141,14 @@ export async function codexFound(home: string, shell: boolean): Promise<CodexRun
   return bin ? codexPointed(bin, home, undefined, (line) => console.log(line)) : null
 }
 
+/** claudePlugin.ts's claudeInstalled, for `codex`: on Windows `codex.exe` or an npm `codex.cmd`. */
+export function codexInstalled(): string | null {
+  return process.platform === 'win32' ? engineNearby('codex') : installedEngineBin('codex')
+}
+
 /** Codex as claudeRunIn finds Claude Code, pointed at [home] on this child alone; null: no `codex`. */
 export function codexRunIn(home: string): CodexRun | null {
-  const bin = process.platform === 'win32' ? engineNearby('codex') : installedEngineBin('codex')
+  const bin = codexInstalled()
   return bin ? codexRunner(bin, { ...process.env, CODEX_HOME: home }) : null
 }
 
