@@ -12,8 +12,15 @@
  * Code also prints a page for a browser elsewhere ("If the browser didn't open, visit: …"), whose end is Claude's code
  * page: kept as `codeUrl`, for a phone that cannot catch the redirect, whose code then goes into the login's input.
  *
- * One sign-in at a time, by the phone's operation id: asked again under it, the phone reads how it goes; a new id stops
- * the one before. Bounded in time and output.
+ * One sign-in at a time, by the phone's operation id: asked again under it, the phone reads how it goes; a new id ends the
+ * one before. Bounded in time and output.
+ *
+ * But a Claude Code that is under 60 s old, or whose sign-in is being taken (`checking`), is not ended by another: it renews
+ * a login that is due at its start, and a signal then can cut that renewal. No real login has been seen lost by any of this.
+ * The new one starts beside it, and each answers under its own id. The first is ended when neither holds, at most 5 minutes
+ * later; until then a third is refused while the second may not be ended either. Older and not being taken, it is ended at
+ * once: it renews only at its start, and it would hold its port. It stays tied (lib/tied.ts): on a restart within those
+ * 60 s the renewal can be cut.
  */
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -24,12 +31,20 @@ import { launchContract } from '../engines/launches.js'
 import { engineInstallPaths, engineInstallRecipe } from './engineInstall.js'
 import { launchHomeOf, launchPersonalHome } from './engineHomes.js'
 import { projectsRoot } from './projectFolder.js'
+import { awakeTimeout, type AwakeTimeout } from './sleepAware.js'
 import { spawnTied } from './tied.js'
 
 type Json = Record<string, unknown>
 
 /** How long the person has to sign in on the phone. */
 export const ENGINE_SIGN_IN_MS = 15 * 60_000
+/** How long after its start a Claude Code may be renewing. This and the next are awake time: a plain timer set before a
+ *  sleep would be spent by it, and end the sign-in at the wake. */
+const RENEWS_MS = 60_000
+/** How long a replaced one has beside the new one, and one being taken past its 15 minutes. */
+const BESIDE_MS = 5 * 60_000
+/** How many go on beside the current one: two in all. */
+const MAX_BESIDE = 1
 const MAX_OUTPUT = 64 * 1024
 const OPERATION_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 
@@ -77,17 +92,31 @@ const NAME: Record<SignInEngine, string> = { claude: 'Claude Code', codex: 'Code
 interface Job {
   id: string; engine: SignInEngine; login: EngineLogin; output: string; result: Json; timer: NodeJS.Timeout
   codeUrl: string | null; codeAt: number
+  /** Its 60 s: null once they are over, and for Codex. */
+  renews: AwakeTimeout | null
+  /** Its 5 minutes, beside another or past its 15. */
+  rest?: AwakeTimeout
+  /** Its process ended, was ended here, or could not start. */
+  over: boolean
   /** The redirect's replay failed or timed out: the login's own exit says whether it took all the same. */
   undelivered?: boolean
 }
 
 const NOT_DELIVERED: Json = { error: 'NOT_DELIVERED', detail: 'The engine on this computer did not take the sign-in. Try again.' }
+const BUSY: Json = { error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' }
+
+const awake = (then: () => void, ms: number): AwakeTimeout => awakeTimeout(then, ms, { tickMs: 1_000 })
+const runs = ({ over, login }: Job): boolean => !over && login.child.exitCode === null
+/** A Claude Code whose sign-in is being taken: it stays so until its process ends. */
+const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 
 /** How long after its printed page the localhost one may still be on its way from BROWSER. */
 const LOCAL_PAGE_WAIT_MS = 3_000
 
 export class EngineSignIns {
   private job: Job | null = null
+  /** Those replaced and not ended, by their operation ids. */
+  private readonly beside = new Map<string, Job>()
   constructor(
     private readonly start: (engine: SignInEngine) => EngineLogin = startEngineLogin,
     private readonly replay: (url: string) => Promise<number> = loopbackGet,
@@ -122,14 +151,14 @@ export class EngineSignIns {
       return { ok: true, state: 'done' }
     }
     if (typeof input.operationId !== 'string' || !OPERATION_ID.test(input.operationId)) return { error: 'INVALID_REQUEST' }
-    let job = this.job
-    if (job?.id !== input.operationId) {
+    let job = this.job?.id === input.operationId ? this.job : this.beside.get(input.operationId)
+    if (!job) {
       // A redirect or a code for a sign-in no longer here (stopped as this computer's connection dropped): a new one would
       // never take it, so the phone is told to open the sign-in page again.
       if (typeof input.callback === 'string' || typeof input.code === 'string') {
         return { error: 'SIGN_IN_EXPIRED', detail: `The sign-in stopped on this computer. Open ${ACCOUNT[engine]}'s page again.` }
       }
-      this.stop()
+      if (!this.replace()) return BUSY
       job = this.job = this.begin(input.operationId, engine)
     }
     this.look(job)
@@ -160,12 +189,32 @@ export class EngineSignIns {
     return job.result
   }
 
-  stop(): void {
-    if (!this.job) return
-    clearTimeout(this.job.timer)
-    if (this.job.login.child.exitCode === null) this.job.login.child.kill('SIGKILL')
-    this.job.login.done()
+  /** Puts the current one beside, or ends it, for a new one to start. False, with nothing changed, when it would go beside
+   *  and there is no room. */
+  private replace(): boolean {
+    const job = this.job
+    if (job && runs(job) && (job.renews || beingTaken(job))) {
+      for (const other of this.beside.values()) if (!runs(other)) this.end(other)
+      if (this.beside.size >= MAX_BESIDE) return false
+      clearTimeout(job.timer)
+      job.rest?.cancel()
+      job.rest = awake(() => this.end(job), BESIDE_MS)
+      this.beside.set(job.id, job)
+    } else if (job) this.end(job)
     this.job = null
+    return true
+  }
+
+  /** Ends [job], which is then no longer beside. */
+  private end(job: Job): void {
+    clearTimeout(job.timer)
+    job.renews?.cancel()
+    job.rest?.cancel()
+    this.beside.delete(job.id)
+    if (job.over) return
+    if (runs(job)) job.login.child.kill('SIGKILL')
+    job.over = true
+    job.login.done()
   }
 
   /** The page once both are known: the localhost one its BROWSER wrote, else (an older Claude Code that opens none)
@@ -186,11 +235,27 @@ export class EngineSignIns {
   private begin(id: string, engine: SignInEngine): Job {
     const login = this.start(engine)
     const { child } = login
-    const job: Job = { id, engine, login, output: '', codeUrl: null, codeAt: 0, result: { ok: true, state: 'starting' },
+    const expire = (): void => {
+      this.end(job)
+      job.result = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in took too long. Try again.' }
+    }
+    const job: Job = { id, engine, login, output: '', codeUrl: null, codeAt: 0, result: { ok: true, state: 'starting' }, over: false,
       timer: setTimeout(() => {
-        child.kill('SIGKILL')
-        job.result = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in took too long. Try again.' }
-      }, ENGINE_SIGN_IN_MS) }
+        if (beingTaken(job)) job.rest = awake(expire, BESIDE_MS)
+        else expire()
+      }, ENGINE_SIGN_IN_MS),
+      renews: engine === 'codex' ? null : awake(() => {
+        job.renews = null
+        if (this.beside.has(id) && !beingTaken(job)) this.end(job)
+      }, RENEWS_MS) }
+    const ended = (): void => {
+      job.over = true
+      clearTimeout(job.timer)
+      job.renews?.cancel()
+      // One beside answers under its id until its 5 minutes are over.
+      if (!this.beside.has(id)) job.rest?.cancel()
+      login.done()
+    }
     const read = (chunk: Buffer): void => {
       if (job.output.length < MAX_OUTPUT) job.output += chunk.toString('utf8')
       if (job.codeUrl || login.codePages === false) return
@@ -201,13 +266,11 @@ export class EngineSignIns {
     child.stderr?.on('data', read)
     child.stdin?.on('error', () => { /* it exited before reading the code */ })
     child.on('error', () => {
-      clearTimeout(job.timer)
-      login.done()
+      ended()
       job.result = { error: 'ENGINE_UNAVAILABLE', detail: `${NAME[engine]} is not installed on this computer.` }
     })
     child.on('close', (status) => {
-      clearTimeout(job.timer)
-      login.done()
+      ended()
       // Signed in, whatever the replay of its redirect said on the way.
       if (status === 0) {
         // The harness waiting on its first-run screens starts again past them (the phone restarts it).
