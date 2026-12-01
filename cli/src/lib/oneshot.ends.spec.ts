@@ -436,6 +436,22 @@ describe.skipIf(process.platform === 'win32')('how a one-shot ends', () => {
       await works('claude')
     })
 
+    it('a computer asleep spends neither its 10 s nor the 60 s after which it is left', async () => {
+      const first = await starts('claude')
+      await first.answer('yes')
+      await advance(5 * SECOND)
+      computerSleeps(HOUR)
+      await advance(0)
+      await works('claude')
+      // The tick of the sleep counts 1 s.
+      await advance(4 * SECOND)
+      await refused('claude')
+      await advance(50 * SECOND - 1)
+      expect(said()).toEqual([])
+      await advance(1)
+      expect(said()).toEqual([left('claude', first)])
+    })
+
     describe.each<[string, (engine: Engine) => Promise<Fake>]>([
       ['over its budget', (engine) => abandon(engine)],
       ['aborted with its prompt', async (engine) => {
