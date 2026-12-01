@@ -188,6 +188,13 @@ everywhere), [Process Creation Flags](https://learn.microsoft.com/en-us/windows/
   VM (156 processes) and added 58 ms to every Codex hook at the median (2026-11-20). A hook runs on every turn: it
   reads `harness-pty ps --json --ancestors <pid>`, at most 9 rows, which opens only the processes on the chain
   (`cli/hook/notify.mjs`). Tests: `pty/src/ps.rs` (`chain`), `cli/src/hookNotify.spec.ts`.
+- **A Codex hook's 5 s include PowerShell's start.** Codex runs a command hook with the session's shell, Windows
+  PowerShell where there is no `pwsh`, and no setting of the hook changes that: `commandWindows` changes the line, not
+  the shell. Its limit counts from that start: at 5 s (3 s for `Interrupt`, Codex's own cap, which cannot be raised)
+  Codex ends the hook's whole tree, says `hook timed out after 5s` and goes on with the turn (read in Codex 0.172.0's
+  source). So a slow computer can lose hooks, and that line is the sign. The daemon's hook takes 0.29 s on a Windows 11
+  x64 laptop, 0.33 s with its `harness-pty ps` read (medians of 20, warm, 2026-12-01). On an ARM64 VM that
+  macOS ran at background priority, 12 of 26 took over 5 s after a restart.
 
 Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-20):
 
