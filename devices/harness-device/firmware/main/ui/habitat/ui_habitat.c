@@ -265,7 +265,7 @@ static EXT_RAM_BSS_ATTR struct {
     // the row's app and the time of the press.
     char clarify_request[24], clarify_where[24];
     uint32_t clarify_ms;
-    bool clarify_shut;       // NEEDS closed by that row's going, and nothing moved since
+    bool clarify_shut;       // its page was up as the last list came, and nothing was touched or moved since
     hit_t hits[24];
     int hit_count, pressed;
     bool touch_down, touch_cancelled;
@@ -703,6 +703,7 @@ static void input_cancel(void)
     s.voice_review_preview = false;
     if (s.touch_down) s.touch_cancelled = true;
     s.pressed = -1;
+    s.clarify_shut = false;   // what takes the glass from a finger moved what is on it
 }
 static void view(view_t v)
 {
@@ -724,7 +725,6 @@ static void view(view_t v)
     s.needs_under = needs_here() && (v == VOICE || v == DRAFT || v == DRAFT_OPTIONS || v == MESSAGE);
     if (s.needs_under && v == MESSAGE && s.needs_from == MESSAGE) s.needs_from = HOME;   // its words are these by now
     s.view = v;
-    s.clarify_shut = false;
     s.error_until = 0;   // whoever opens a timed message sets its time after this; any move off or onto MESSAGE ends it
     s.offset = 0;
     s.pressed = -1;
@@ -861,10 +861,11 @@ static void needs_clarify(const char *id)
     snprintf(send.id, sizeof needs.request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
     COPY(send.text, row->id);
     if (!needs_emit(send)) return;
-    ht_needs_send(&needs, row->id, HT_NEED_CLARIFY, send.id, ms());
+    uint32_t now = ms();
+    ht_needs_send(&needs, row->id, HT_NEED_CLARIFY, send.id, now);
     COPY(s.clarify_request, send.id);
     COPY(s.clarify_where, row->where);
-    s.clarify_ms = ms();
+    s.clarify_ms = now;
 }
 // It reached, and the list without its row was lost: its page does not stay as if nothing had been sent. Under a message
 // that page closes; a page the person turned to stays.
@@ -884,7 +885,6 @@ static void needs_continue(void)
     COPY(s.title, "Clarify");
     snprintf(s.message, sizeof s.message, "Continue in %s", s.clarify_where[0] ? s.clarify_where : "the app");
     view(MESSAGE);
-    if (s.view != MESSAGE) return;
     s.needs_under = true;
     if (s.needs_from == MESSAGE) s.needs_from = HOME;   // its words are these by now
     s.error_until = ms() + CONTINUE_VIEW_MS;
@@ -3443,7 +3443,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
     }
     surface = s.view == HOME || s.view == AGENT;
     if (down && !s.touch_down) {
-        s.touch_cancelled = false;
+        s.touch_cancelled = s.clarify_shut = false;
         s.touch_brake = s.coasting && (int32_t)(now - s.coast_until) < 0;
         s.coasting = false;
         ht_scroll_cancel(&scroll);
@@ -4709,7 +4709,8 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     char shown[sizeof needs.row[0].id] = "";
     int at = needs.index;
     if (page) COPY(shown, page->id);
-    bool clarify = page && !strcmp(needs.sending, shown);   // never a Voice: while that sends, NEEDS is under it
+    // Its page is up. Never a Voice's: while that sends, NEEDS is under it.
+    bool clarify = s.view == NEEDS && !strcmp(needs.sending, shown);
     uint32_t news = notice_paged_rows();
     // Under a message a page closes with its row: the one that takes its place was on nobody's glass.
     bool goes = s.view == MESSAGE && page && page->state == HT_NEED_OPENED;
@@ -4723,10 +4724,8 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         COPY(needs.row[i].text, text);
     }
     page = ht_needs_page(&needs);
-    if (s.view == NEEDS && (!page || page->state != HT_NEED_OPENED)) {
-        needs_back();   // none may stand in its place
-        s.clarify_shut = clarify;
-    } else if (s.view == NEEDS && strcmp(page->id, shown)) {
+    if (s.view == NEEDS && (!page || page->state != HT_NEED_OPENED)) needs_back();   // none may stand in its place
+    else if (s.view == NEEDS && strcmp(page->id, shown)) {
         // Another page is there: the finger on the one before is not for it.
         input_cancel();
         ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
@@ -4744,6 +4743,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         if (needs_carousel.target < 0) needs_carousel.target = 0;
     }
     notice_repage(news);
+    if (clarify) s.clarify_shut = true;   // after all that the list moves itself
     change();
     if (rings) display_wake();
     display_unlock();
@@ -4763,10 +4763,10 @@ void ui_needs_forget(void)
 void ui_clarify_result(const char *id, const char *request, bool ok, const char *message)
 {
     display_lock();
-    // Whose answer it is the rows may not know by now: the list that took the row ended its send. Set aside, or under
-    // anything else, the person went on already (Diego, 2026-12-01).
+    // Whose answer it is the rows may not know by now: the list that took the row ended its send. Where neither its page nor
+    // what came in that page's place is there, the person went on already (Diego, 2026-12-01).
     bool mine = request && *request && !strcmp(s.clarify_request, request);
-    bool here = s.view == NEEDS || s.clarify_shut;
+    bool here = s.clarify_shut || (s.view == NEEDS && !strcmp(needs.row[needs.index].id, needs.sending));
     if (mine) s.clarify_request[0] = 0;
     mine = mine && ms() - s.clarify_ms < HT_NEEDS_CLARIFY_MS;
     needs_closed();   // what it says is for the page as it is, open or not
@@ -5467,7 +5467,10 @@ void ui_boot_pressed(bool woke)
     if (s.view == NEEDS || (s.view == MESSAGE && s.needs_under)) {
         // Also while the clip of a voice cancelled from the page is being ended. Held, the button turns the glass off and
         // sets nothing aside, and a press that woke it was for that alone: ui_boot_released does what a tap does.
-        if (!woke) s.boot_view = s.view;
+        if (!woke) {
+            s.boot_view = s.view;
+            s.clarify_shut = false;
+        }
     } else if (s.voice_open || audio_client_active()) {
         dispatch((action_t){.kind = A_VOICE_ABORT});
     } else if (s.view == AGENT && active() && active()->busy) {
