@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AGENT_CONFIG, CLAUDE_SANDBOX, claudeArgs, killAgents, runAgent, runFollowUp, spawnGroup, type AgentConfig } from './lib/agents.js'
+import { AGENT_CONFIG, CLAUDE_SANDBOX, claudeArgs, killAgents, killWorkingIn, runAgent, runFollowUp, spawnGroup, type AgentConfig } from './lib/agents.js'
 import { gradeRun, rungOf } from './lib/grade.js'
 import type { Judge } from './lib/judge.js'
 import { parseClaudeStream } from './lib/parse.js'
@@ -418,6 +418,46 @@ console.log('shown')`)
     const run = await runAgent('oracle', s, st, config(''))
 
     expect((await gradeRun(s, run, readRings(st), judge)).grade).toMatchObject({ score: 4, line_ok: 1, ask_ok: 1 })
+  })
+})
+
+describe('codex', () => {
+  it("pins Codex's model and effort", () => {
+    expect(AGENT_CONFIG).toMatchObject({ codexModel: 'gpt-6.2-sol', codexEffort: 'low' })
+  })
+
+  it('runs no Codex here', async () => {
+    const st = staged()
+    const ran = join(root, 'claude-ran')
+    const cfg = config(fake('claude', `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '')`))
+
+    await expect(runAgent('codex', answered, st, cfg)).rejects.toThrow(/codex/)
+    await expect(runFollowUp('codex', answered, st, cfg, randomUUID(), ['card-1'])).rejects.toThrow(/codex/)
+
+    expect(existsSync(ran)).toBe(false)
+  })
+})
+
+describe('killWorkingIn', () => {
+  it('ends what works in the run root and nothing outside it', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'dial-skill-outside-'))
+    // Each waits on a stdin that stays open, and has printed once it works in its folder.
+    const start = async (cwd: string) => {
+      const child = spawn(process.execPath, ['-e', 'process.stdin.resume(); console.log("up")'], { cwd, stdio: ['pipe', 'pipe', 'inherit'] })
+      const ended = new Promise((resolve) => child.on('exit', (code, signal) => resolve(code ?? signal)))
+      await new Promise((resolve) => child.stdout.once('data', resolve))
+      return { child, ended }
+    }
+    const [within, other] = await Promise.all([start(join(root, 'repo')), start(outside)])
+    try {
+      killWorkingIn(root)
+      expect(await within.ended).toBe('SIGKILL')
+      other.child.stdin.end()
+      expect(await other.ended).toBe(0)
+    } finally {
+      for (const { child } of [within, other]) child.kill('SIGKILL')
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
 })
 

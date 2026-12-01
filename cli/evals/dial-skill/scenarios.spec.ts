@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
-import { caseId, loadScenarios, runId, splitIdOf, type FollowUpKind } from './lib/scenarios.js'
+import { agentOf, caseId, loadScenarios, runId, splitIdOf, type FollowUpKind } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 
 let root: string
@@ -290,6 +290,16 @@ describe('the committed scenarios', () => {
 describe('caseId', () => {
   it('joins the scenario id and the agent', () => {
     expect(caseId('a', 'claude')).toBe('a.claude')
+  })
+
+  it('names a Codex case', () => {
+    expect(caseId('x', 'codex')).toBe('x.codex')
+    expect(splitIdOf('x.codex.crowd')).toBe('x.codex')
+  })
+
+  it('is of the agent it names, in a condition or in none', () => {
+    for (const id of ['x.codex', 'x.codex.crowd', 'x.codex.name-only']) expect(agentOf(id)).toBe('codex')
+    expect(agentOf('codex.claude.clean')).toBe('claude')
   })
 })
 
