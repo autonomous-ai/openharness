@@ -24,9 +24,10 @@ interface EngineState<Options, Result> {
   active: number
   target: number
   starting: number
-  ready: Set<DisposableWorker<Options, Result>>
+  /** Each with its timer, when it was started in a streak of failures and has yet to live MIN_LIFE_MS. */
+  ready: Map<DisposableWorker<Options, Result>, NodeJS.Timeout | undefined>
   retryTimer: NodeJS.Timeout | null
-  /** Consecutive warm-spawn failures. Drives the backoff and silences the log. */
+  /** Consecutive warm-spawn failures, a worker that exited at once among them. Drives the backoff and silences the log. */
   failures: number
 }
 
@@ -43,6 +44,12 @@ const RETRY_BASE_MS = 1_000
 const RETRY_CAP_MS = 60_000
 /** The attempt whose delay first reaches the cap — the last one that logs. */
 const CAP_ANNOUNCE_AT = 7
+/**
+ * A warm worker that exits younger than this failed, as one that could not be spawned: a CLI that does not know a flag
+ * starts, and exits each time, so a start proves nothing. Far above the second or two a CLI takes to load and refuse, and
+ * far below the minutes that a worker waits. MEASURED before this existed: 60 starts and 60 log lines a minute, forever.
+ */
+const MIN_LIFE_MS = 10_000
 
 export interface PoolSnapshot {
   enabled: boolean
@@ -59,13 +66,13 @@ export interface PoolSnapshot {
 /** Maintains disposable, pre-spawned workers. A checked-out worker is never returned to the pool. */
 export class DisposableOneShotPool<Options, Result> {
   private readonly states: Record<OneShotEngine, EngineState<Options, Result>> = {
-    claude: { active: 0, target: 0, starting: 0, ready: new Set(), retryTimer: null, failures: 0 },
-    codex: { active: 0, target: 0, starting: 0, ready: new Set(), retryTimer: null, failures: 0 },
-    cursor: { active: 0, target: 0, starting: 0, ready: new Set(), retryTimer: null, failures: 0 },
-    opencode: { active: 0, target: 0, starting: 0, ready: new Set(), retryTimer: null, failures: 0 },
-    pi: { active: 0, target: 0, starting: 0, ready: new Set(), retryTimer: null, failures: 0 },
-    commandcode: { active: 0, target: 0, starting: 0, ready: new Set(), retryTimer: null, failures: 0 },
-    kilo: { active: 0, target: 0, starting: 0, ready: new Set(), retryTimer: null, failures: 0 },
+    claude: { active: 0, target: 0, starting: 0, ready: new Map(), retryTimer: null, failures: 0 },
+    codex: { active: 0, target: 0, starting: 0, ready: new Map(), retryTimer: null, failures: 0 },
+    cursor: { active: 0, target: 0, starting: 0, ready: new Map(), retryTimer: null, failures: 0 },
+    opencode: { active: 0, target: 0, starting: 0, ready: new Map(), retryTimer: null, failures: 0 },
+    pi: { active: 0, target: 0, starting: 0, ready: new Map(), retryTimer: null, failures: 0 },
+    commandcode: { active: 0, target: 0, starting: 0, ready: new Map(), retryTimer: null, failures: 0 },
+    kilo: { active: 0, target: 0, starting: 0, ready: new Map(), retryTimer: null, failures: 0 },
   }
   private readonly all = new Set<DisposableWorker<Options, Result>>()
   private connected = false
@@ -120,8 +127,8 @@ export class DisposableOneShotPool<Options, Result> {
   async run(engine: OneShotEngine, options: Options): Promise<Result> {
     const state = this.states[engine]
     let worker: DisposableWorker<Options, Result> | undefined
-    for (const candidate of state.ready) {
-      state.ready.delete(candidate)
+    for (const candidate of state.ready.keys()) {
+      this.unready(state, candidate)
       if (candidate.isAlive() && !this.expired(candidate)) { worker = candidate; break }
       if (candidate.isAlive()) this.log(`[one-shot-pool] ${engine} dropped a stale warm worker · age=${Date.now() - candidate.createdAt}ms`)
       candidate.dispose()
@@ -137,7 +144,10 @@ export class DisposableOneShotPool<Options, Result> {
     const age = Date.now() - selected.createdAt
     this.log(`[one-shot-pool] ${engine} ${hit ? 'hit' : 'miss'} · workerAge=${age}ms · ready=${state.ready.size}/${state.target}`)
     try {
-      return await selected.run(options)
+      const result = await selected.run(options)
+      // A cold one's answer ends no streak: a CLI that exits while it waits can still answer when it is asked at once.
+      if (hit) state.failures = 0
+      return result
     } finally {
       selected.dispose()
       this.all.delete(selected)
@@ -150,8 +160,10 @@ export class DisposableOneShotPool<Options, Result> {
     this.generation++
     for (const engine of ONE_SHOT_ENGINES) {
       const state = this.states[engine]
-      for (const worker of state.ready) worker.dispose()
-      state.ready.clear()
+      for (const worker of state.ready.keys()) {
+        this.unready(state, worker)
+        worker.dispose()
+      }
     }
     this.reconcileAll()
   }
@@ -169,7 +181,7 @@ export class DisposableOneShotPool<Options, Result> {
     for (const engine of ONE_SHOT_ENGINES) {
       if (this.states[engine].retryTimer) clearTimeout(this.states[engine].retryTimer)
       this.states[engine].retryTimer = null
-      this.states[engine].ready.clear()
+      for (const worker of this.states[engine].ready.keys()) this.unready(this.states[engine], worker)
       this.states[engine].target = 0
     }
   }
@@ -201,9 +213,9 @@ export class DisposableOneShotPool<Options, Result> {
   private sweepExpired(): void {
     for (const engine of ONE_SHOT_ENGINES) {
       const state = this.states[engine]
-      for (const worker of [...state.ready]) {
+      for (const worker of state.ready.keys()) {
         if (!this.expired(worker)) continue
-        state.ready.delete(worker)
+        this.unready(state, worker)
         worker.dispose()
         this.all.delete(worker)
         this.log(`[one-shot-pool] ${engine} retired an idle warm worker · age=${Date.now() - worker.createdAt}ms`)
@@ -242,9 +254,9 @@ export class DisposableOneShotPool<Options, Result> {
     if (state.target === 0) state.failures = 0
 
     while (state.ready.size > state.target) {
-      const worker = state.ready.values().next().value as DisposableWorker<Options, Result> | undefined
+      const worker = state.ready.keys().next().value as DisposableWorker<Options, Result> | undefined
       if (!worker) break
-      state.ready.delete(worker)
+      this.unready(state, worker)
       worker.dispose()
       this.all.delete(worker)
     }
@@ -258,32 +270,69 @@ export class DisposableOneShotPool<Options, Result> {
     void this.createWorker(engine)
       .then((worker) => {
         state.starting--
-        if (generation !== this.generation || this.closed || !this.enabled || state.ready.size >= state.target || !worker.isAlive()) {
+        const wanted = !this.closed && this.enabled && state.ready.size < state.target
+        if (generation !== this.generation || !wanted || !worker.isAlive()) {
           worker.dispose()
           this.all.delete(worker)
-          if (!this.closed && this.enabled && state.ready.size < state.target) this.scheduleRetry(engine)
+          if (!wanted) return
+          if (generation === this.generation) this.exited(engine, worker)
+          else this.scheduleRetry(engine)
         } else {
-          state.ready.add(worker)
-          state.failures = 0
-          this.log(`[one-shot-pool] ${engine} warm ready=${state.ready.size}/${state.target}`)
+          state.ready.set(worker, state.failures === 0 ? undefined : this.untilItLived(engine, worker))
+          if (state.failures === 0) this.logReady(engine)
           this.reconcile(engine)
         }
       })
       .catch((err) => {
         state.starting--
-        state.failures++
-        const delay = this.retryDelay(state)
-        // Every attempt while the backoff is still growing, then ONCE at the
-        // ceiling. A failure that cannot fix itself should say so and go quiet,
-        // not narrate the same sentence every second until the log is 9MB.
-        if (delay < RETRY_CAP_MS || state.failures === CAP_ANNOUNCE_AT) {
-          this.log(
-            `[one-shot-pool] ${engine} warm spawn failed (${state.failures}): ${errorKind(err)}`
-            + (delay >= RETRY_CAP_MS ? ` · backing off to ${RETRY_CAP_MS / 1000}s and staying quiet` : ` · retry in ${delay}ms`),
-          )
-        }
-        this.scheduleRetry(engine)
+        this.failed(engine, errorKind(err))
       })
+  }
+
+  private logReady(engine: OneShotEngine): void {
+    const state = this.states[engine]
+    this.log(`[one-shot-pool] ${engine} warm ready=${state.ready.size}/${state.target}`)
+  }
+
+  private failed(engine: OneShotEngine, kind: string): void {
+    const state = this.states[engine]
+    state.failures++
+    const delay = this.retryDelay(state)
+    // Every attempt while the backoff is still growing, then ONCE at the
+    // ceiling. A failure that cannot fix itself should say so and go quiet,
+    // not narrate the same sentence every second until the log is 9MB.
+    if (delay < RETRY_CAP_MS || state.failures === CAP_ANNOUNCE_AT) {
+      this.log(
+        `[one-shot-pool] ${engine} warm spawn failed (${state.failures}): ${kind}`
+        + (delay >= RETRY_CAP_MS ? ` · backing off to ${RETRY_CAP_MS / 1000}s and staying quiet` : ` · retry in ${delay}ms`),
+      )
+    }
+    this.scheduleRetry(engine)
+  }
+
+  /** A warm worker is gone that nobody dropped or was handed. One that was handed out counts for nothing here: it can have
+   *  been ended by its ask, and its refill, started as it was handed out, tells of the CLI. */
+  private exited(engine: OneShotEngine, worker: DisposableWorker<Options, Result>): void {
+    if (Date.now() - worker.createdAt < MIN_LIFE_MS) return this.failed(engine, 'exited at once')
+    this.states[engine].failures = 0
+    this.scheduleRetry(engine)
+  }
+
+  /** The end of a streak: it is said to be ready only now, so a CLI that exits at once has no such line each time. */
+  private untilItLived(engine: OneShotEngine, worker: DisposableWorker<Options, Result>): NodeJS.Timeout {
+    const timer = setTimeout(() => {
+      if (!worker.isAlive()) return
+      this.states[engine].failures = 0
+      this.logReady(engine)
+    }, MIN_LIFE_MS)
+    timer.unref()
+    return timer
+  }
+
+  /** Whether it was ready. */
+  private unready({ ready }: EngineState<Options, Result>, worker: DisposableWorker<Options, Result>): boolean {
+    clearTimeout(ready.get(worker))
+    return ready.delete(worker)
   }
 
   private async createWorker(engine: OneShotEngine): Promise<DisposableWorker<Options, Result>> {
@@ -291,8 +340,7 @@ export class DisposableOneShotPool<Options, Result> {
     this.all.add(worker)
     worker.onExit(() => {
       this.all.delete(worker)
-      const wasReady = this.states[engine].ready.delete(worker)
-      if (wasReady) this.scheduleRetry(engine)
+      if (this.unready(this.states[engine], worker)) this.exited(engine, worker)
     })
     if (this.closed) {
       worker.dispose()
