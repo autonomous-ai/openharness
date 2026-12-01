@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import { END_MS, within } from './checks/codeMode.js'
 import { BASE, inFolder, newLogin, tokenIn, tokenOf, watchEnd } from './checks/stops.js'
 import { linkPinned, Refused } from './lib/codex.js'
-import { RUN_FOLDER } from './lib/codexConfig.js'
+import { RUN_FOLDER } from './lib/stage.js'
 import { beside, HOME_MARK, isRetired, linked, makeHome, newTemps, openHome, ownerOf, running, type EvalHome, type Running } from './lib/codexHome.js'
 import { objectsIn } from './lib/codexRollout.js'
 import { passScript, startStub, type CodexStub, type Step, type StubOptions, type StubRequest } from './lib/codexStub.js'
@@ -159,7 +159,7 @@ const first = (what: Promise<unknown>, { out }: { out: Promise<Out> }): Promise<
 /** What a pass gives back however it ended, but in a home that is not as it was. */
 const given = ({ dir, home }: Bench): object => ({
   link: lstatSync(join(home.dir, 'auth.json'), { throwIfNoEntry: false }) !== undefined, owner: ownerOf(home), codex: running(home), temps: newTemps([], beside(home)),
-  runs: existsSync(join(dir, 'runs', RUN_FOLDER)) ? readdirSync(join(dir, 'runs', RUN_FOLDER)) : [], left: readdirSync(join(dir, 'runs')).filter((name) => /^(work|codex-version|dial-skill-judge)-/.test(name)),
+  runs: existsSync(join(dir, 'runs', RUN_FOLDER)) ? readdirSync(join(dir, 'runs', RUN_FOLDER)) : [], left: readdirSync(join(dir, 'runs')).filter((name) => /^(work|codex-version)-/.test(name)),
 })
 const GIVEN = { link: false, owner: null, codex: null, temps: [], runs: [], left: [] }
 

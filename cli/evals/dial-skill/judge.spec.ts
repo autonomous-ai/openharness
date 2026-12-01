@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { claudeJudge, JUDGE_MODEL, RUBRICS } from './lib/judge.js'
 
@@ -66,6 +66,11 @@ describe('claudeJudge', () => {
     expect(files).toEqual([])
     expect(cwd.startsWith(tmpdir()) || cwd.startsWith('/private' + tmpdir())).toBe(true)
     expect(existsSync(cwd)).toBe(false)
+  })
+
+  it('judges in a folder whose name says nothing of what it is for, as a run beside it may list the folder it is in', async () => {
+    await judgeWith({ FAKE_REPLY: reply({ structured_output: { pass: true, reason: 'x' } }) })('actionable', { ask: 'a', line: 'b' })
+    expect(basename(recorded().cwd)).toMatch(/^work-\w{6}$/)
   })
 
   it('gives the ask and the line or answer as fenced data, a fence no backtick run inside can close', async () => {
