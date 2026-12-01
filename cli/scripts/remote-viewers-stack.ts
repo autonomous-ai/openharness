@@ -157,6 +157,8 @@ try {
   const engine = join(root, 'claude')
   await writeFile(engine, `#!${process.execPath}
 if (process.argv.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0) }
+// Its sign-in status, which nothing of Harness's ends (lib/engineAccount.ts).
+if (process.argv.includes('status')) process.exit(0)
 process.title = 'claude'; process.stdin.setRawMode?.(true);
 console.log('VIEWER_STACK_READY');
 process.stdin.on('data', chunk => process.stdout.write('ECHO:' + chunk.toString() + '\\r\\n'));
