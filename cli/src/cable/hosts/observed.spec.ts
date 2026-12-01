@@ -11181,6 +11181,13 @@ describe('ObservedSource and Clarify\'s turn', () => {
       { why: `the person's prompt after its stop, ${when}`, reported, from, given, ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
       { why: `its session's start after its stop, ${when}`, reported, from, given, ends: (r) => r.hook('session-start') },
     ]),
+    // Its report says that its Stop came, though that hook is slow or lost: the engine runs the two side by side.
+    { why: 'its report, its stop lost', to: REPORTED(STOPPED), ends: (r) => r.report() },
+    { why: 'a subagent\'s start after its report, its stop not heard', from: REPORTED(STOPPED), given: (r) => r.report(),
+      ends: (r) => r.hook('subagent-start') },
+    { why: 'a failure after its report, its stop not heard', from: REPORTED(STOPPED), given: (r) => r.report(), ends: (r) => r.hook('turn-error') },
+    { why: 'a prompt after its report, its stop not heard', from: REPORTED(STOPPED), given: (r) => r.report(),
+      ends: async (r) => { r.asks(); expect(r.quiet().asked).toBe(false); await r.answered() } },
     { why: 'a yes before its stop', ends: (r) => { expect(r.report(true)).toBe(true) } },
     { why: 'a yes before its stop, a subagent running', given: (r) => r.hook('subagent-start'), ends: (r) => { expect(r.report(true)).toBe(false) } },
     // Claude Code runs no Stop hook for a turn that failed: a report after that is of a turn that went on from it.
@@ -11311,17 +11318,19 @@ describe('ObservedSource and Clarify\'s turn', () => {
     const names = Object.keys(STEPS)
     const ofLength = (n: number): string[][] => n ? ofLength(n - 1).flatMap((steps) => names.map((name) => [...steps, name])) : [[]]
     const none = (steps: string[], ...of: string[]): boolean => !steps.some((step) => of.includes(step))
-    /** A notice is held, and a prompt quiet: nothing was heard of the turn but its subagents and a no. */
-    const held = (heard: string[]): boolean => none(heard, 'stop', 'fails', 'asks', 'notified', 'prompt', 'yes')
+    /** A notice is held, and a prompt quiet: nothing was heard of the turn but its subagents. */
+    const held = (heard: string[]): boolean => none(heard, 'stop', 'report', 'fails', 'asks', 'notified', 'prompt', 'yes')
     /** The prompt it waits on is the first, and nothing says that it is over. */
     const quietly = (heard: string[]): boolean => {
       const at = heard.indexOf('asks')
       return at >= 0 && held(heard.slice(0, at)) && none(heard.slice(at + 1), 'asks', 'answered', 'prompt', 'fails')
     }
-    /** Its Stop, or its failure, is the last word of the turn, or neither was heard yet. */
+    /** Its Stop, told by itself or by its report, or its failure, is the last word of the turn, or neither was heard yet. */
     const its = (heard: string[]): boolean => {
-      const at = heard.findIndex((step) => step === 'stop' || step === 'fails')
-      return none(heard, 'asks', 'notified', 'prompt', 'yes') && (at < 0 || none(heard.slice(at + 1), 'stop', 'fails', 'subagent-start'))
+      const at = heard.findIndex((step) => step === 'stop' || step === 'report' || step === 'fails')
+      const rest = heard.slice(at + 1)
+      return none(heard, 'asks', 'notified', 'prompt', 'yes')
+        && (at < 0 || (none(rest, 'fails', 'subagent-start') && rest.filter((step) => step === 'stop').length < (heard[at] === 'report' ? 2 : 1)))
     }
     /** No subagent ran as its Stop came. */
     const alone = (heard: string[]): boolean => heard.slice(0, heard.indexOf('stop')).reduce((n, step) =>

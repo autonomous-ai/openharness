@@ -13122,6 +13122,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           reports(all)
           await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
         }],
+        ['after its stop\'s report, that stop lost', (all) => { reports(all) }],
         ['after its stop, a subagent running', ({ port }) => {
           port.observed(hook('subagent-start'))
           port.observed(hook('turn-stop'))
@@ -13326,6 +13327,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // From it on: a turn another plugin's Stop hook goes on with is work, and its end is told only later.
         { why: 'its stop', ends: opens(hook('turn-stop')) },
         { why: 'its stop, at its grace\'s end', ends },
+        // The engine runs its Stop hooks side by side: the plugin's report says that it came, and the other's may be lost.
+        { why: 'its stop\'s report, that stop lost', ends: reports },
         { why: 'its stop, its report awaited', reported: true, ends: async (all) => { opens(hook('turn-stop'))(all); await advance(3_000) } },
         { why: 'its stop, by the report\'s no', reported: true, ends: async (all) => { opens(hook('turn-stop'))(all); await advance(3_000); reports(all) } },
         { why: 'its stop, with no report', reported: true, ends: async (all) => { opens(hook('turn-stop'))(all); await advance(6_000) } },
@@ -22856,8 +22859,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await host().sendTurn(ID, 'Say more.', 'clarify')).toEqual({ ok: true })
       expect(await poll).toEqual({ text: 'Say more.' })
       port.observed(hook('turn-start'))
-      expect(nudge(listener, 'sess-1', true)).toEqual({ nudge: false })
       expect(listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' })).toEqual({ result: 'not needed' })
+      expect(nudge(listener, 'sess-1', true)).toEqual({ nudge: false })
       expect(await nudges(port)).toEqual({ dial_nudge_claude: 1 })
     })
 
