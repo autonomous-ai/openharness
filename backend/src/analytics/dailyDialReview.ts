@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { DIAL_FIRST_AGENT_BUCKETS, DIAL_NOTICE_ENGINES, DIAL_NOTICE_KINDS, DIAL_NOTICE_RESULTS, DIAL_OPEN_FAILURES, DIAL_OTHER_APPS,
   DIAL_RECOGNITION, DIAL_SKILL_ENGINES, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_METRICS, DIAL_VALUE_COUNTS, DIAL_VOICE_FAILURES, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS, type DialValueCount } from '../types/dialUsage.js'
+  DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialValueCount, type DialWaitingTime } from '../types/dialUsage.js'
 import { VOICE_USAGE_METRICS } from '../lib/voiceUsage.js'
 
 /** The `dial` section of usage:daily (docs/plans/2026-11-23-dial-usage-counts-design.md, "Daily review"). */
@@ -32,6 +32,8 @@ const VALUE_LABELS = {
   ring_away_answered_10m: 'Rang with its app not in front, answered within 10 min',
   done_away_prompted_10m: "Turn end announced with its app not in front, the person's next prompt within 10 min",
 } as const satisfies Record<DialValueCount, string>
+const WAITING_TIME_LABELS = { under_30s: 'under 30 s', '30s_to_2m': '30 s to 2 min', '2m_to_10m': '2 to 10 min', '10m_to_1h': '10 min to 1 h',
+  over_1h: 'over 1 h' } as const satisfies Record<DialWaitingTime, string>
 // A return is counted on its return day N+L and rated against the used day N, L days earlier: an N+28 return in the
 // 28-day column needs used days 29-56 days back, so they read 28 days more than the rest (Design 3).
 const COHORT_NAMES = new Set<string>(['dial_used_installation_days', 'dial_used_outside_app_installation_days'])
@@ -145,6 +147,17 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
             ...line(`${e}: second looks, rang after (skill computer-days; rings)`, skill, sum(`dial_nudge_${e}_rang`))]
         }),
       ] },
+      // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": only where the devices hear the person's
+      // prompt is a card told prompted or not.
+      { name: 'Waiting cards', rows: DIAL_WAITING_AGENTS.flatMap(a => {
+        const computers = computerDays(`dial_notice_waiting_${a}_installation_days`)
+        const cards = (name: string, metric: string) => line(`${a}: ${name}`, computers, sum(`dial_notice_waiting_${a}_${metric}`))
+        return [...cards('shown', 'shown'),
+          ...DIAL_WAITING_TIMES.flatMap(t => cards(`answered, ${WAITING_TIME_LABELS[t]}`, `answered_${t}`)),
+          ...(DIAL_WAITING_HEARD as readonly string[]).includes(a)
+            ? [...cards('closed, no prompt', 'unprompted'), ...cards('maybe', 'maybe'), ...cards('none', 'none')]
+            : cards('cannot tell', 'unknown')]
+      }) },
       { name: 'First agent on the dial, from a dial connected with an agent running', rows: [
         ...DIAL_FIRST_AGENT_BUCKETS.flatMap(b => line(`First connection ever: ${b}`, distinct(sum(`dial_first_agent_first_${b}_installations`)))),
         ...DIAL_FIRST_AGENT_BUCKETS.flatMap(b => line(`Day's first connection: ${b}`, computerDays(`dial_first_agent_day_${b}_installations`))),
@@ -255,6 +268,7 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
       'Any cell under 5 computers, and the events beside it, shows "<5"; a 7- or 28-day column of computer-days goes by its largest day.',
       'day is the last complete UTC day; d7 and d28 the 7 and 28 complete days before today.',
       "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
+      'Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.',
       "Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.",
     ],
     coverage: outsideCells(of('health_cli_collector_days')),
