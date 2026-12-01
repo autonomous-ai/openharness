@@ -87,8 +87,11 @@ Anti-goals: a card that vanishes before the person saw it; a ring for a card the
      not close the agent's other card.
    - **Clarify on a card is off and closes nothing** (the same design): no dial is given its button, and the daemon refuses
      the frame and leaves the card. Written, and unreachable until a commit of its own turns it on: for Claude Code alone,
-     a Clarify whose route says it reached the session that rang closes that card alone, not as answered, and its turn's
-     start, which is not the person's, closes none.
+     a Clarify whose route says it reached the session that rang closes that card alone, not as answered. Its agent asks
+     again in its own app, which comes forward (Diego, 2026-12-01). Its turn's start, which is not the person's, closes no
+     card, and that turn rings nothing: a `notify` in it is answered `not needed` and makes no card, no quiet card is asked
+     at its end (rule 4), its end is silent and a failed one is a drawer row (rule 8). No limit has an exception for it. On
+     any doubt whether a turn is Clarify's, it rings.
    - Nothing else closes a card.
 6. **Across agents:** the pending total stays at 20 (`NOTICES_PENDING_MAX`), the oldest dropped first.
 7. **The place** is `(1/m)`: the card shown is always the agent's first open card, `m` all its open cards, waiting and
@@ -158,12 +161,16 @@ answer: unit tests hold it. What the eval measures is the agent's judgment, whic
 
 - `dial-notices.json` keeps several cards an agent (each with its id, kind, line and time); the 24-hour rule applies
   to live and restored cards alike. At most 20 cards, as today.
-- Counts: no new name. `dial_notice_answered_10m`, and its quiet share `dial_notice_present_answered_10m`, count a card the agent or the person's words from the dial (rule 5) closed within 10 minutes of showing it (an other card: also the person's own prompt within 10 minutes, as before), not a
-  turn start. A card dropped by rule 1, by 24 hours, by its agent leaving or by a new conversation counts as
-  gone.
-- Logs: every close, in fixed words only (`[device] notice · <reason>`), never a line, id or session. Seven reasons:
-  `done`; `typed` (the other card, at a prompt or a Harness agent's turn start); `voice`; `clarify` (no close has it
-  while Clarify is off); `gone` (its agent left, the last dial unplugged, a tap on an unlisted agent's card, a new conversation);
+- Counts: no new name. `dial_notice_answered_10m`, and its quiet share `dial_notice_present_answered_10m`, count a card the agent or the person's words from the dial (rule 5) closed within 10 minutes of showing it (an other card: also the person's own prompt, or a Harness agent's turn start, within 10 minutes, as before), never a
+  waiting card's turn start. A card dropped by rule 1, by 24 hours, by its agent leaving or by a new conversation counts as
+  gone. One prompt or one voice that closes N cards counts N: each card was a ring that asked. On a dial that says `needs`
+  a second card of an agent rings by itself and each quiet card is asked at the turn's end, so `dial_notice_present`,
+  `dial_notice_present_roused`, `dial_notice_limited` and `dial_nudge_*_rang_*` move, and do not compare with the days
+  before. A notice answered `not needed` is in no usage count, and Clarify's turn moves no `dial_nudge_*`.
+- Logs: every close, in fixed words only (`[device] notice · <reason>`), never a line, id or session. Eight reasons:
+  `done`; `typed` (the other card, at a prompt the person wrote); `voice` (the person's words from the dial, also the other
+  card at a prompt that is the dial's); `clarify` (no close has it while Clarify is off); `turn` (the other card, at a
+  Harness agent's turn start, which does not say who wrote it); `gone` (its agent left, the last dial unplugged, a tap on an unlisted agent's card, a new conversation);
   `expired`; `dropped` (a cap, or a newer other card). The day's count of each follows each close
   (`[device] notices · day <date> · …`).
 

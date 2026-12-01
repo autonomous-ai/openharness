@@ -79,8 +79,8 @@ only once its welcome lists `needs`, beside at most 9 other names.
 | `.text` | string | 1..239 B | a card's own line, never with `(1/m)` |
 | `.ageS` | int | 0..86400 | at the send |
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
-| `.act` | `""`, `"v"` | | `v`: Voice answers it; the dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
-| `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
+| `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too, never sent while it is off (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
+| `.where` | string | 23 B | the app it is answered in, also the dial's for `Continue in <app>`; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, its agent not going on without the person, who is not with it now. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 
@@ -97,10 +97,10 @@ and `voice.end` is answered with `voice.error`: `Answered elsewhere.` (none open
 to it is on its way) or `Not sent. Try again.` (malformed). At the send, another session there is `Not sent. Its session
 changed.`; the card stays, as at every refused send.
 
-**`clarify` and `clarify.result`: off.** Clarify asks a card's agent to say its ask again. The shipped daemon refuses every
-one: a well-formed `clarify` gets `ok: false`, `Not sent. Try again.`, and nothing is sent, claimed, closed or counted. No
-row's `act` holds `c`, the letter that would draw its button. One constant in the daemon's code holds it off
-(`cli/src/cable/noticeRules.ts`); no setting, message or file turns it on.
+**`clarify` and `clarify.result`: off.** Clarify asks a card's agent to ask its question again, in full, in its own app.
+The shipped daemon refuses every one: a well-formed `clarify` gets `ok: false`, `Not sent. Try again.`, and nothing is
+sent, claimed, closed or counted. No row's `act` holds `c`, the letter that would draw its button. One constant in the
+daemon's code holds it off (`cli/src/cable/noticeRules.ts`); no setting, message or file turns it on.
 
 | Message | Field | Type | Limit | Meaning |
 |---|---|---|---|---|
@@ -114,11 +114,31 @@ row's `act` holds `c`, the letter that would draw its button. One constant in th
 A request id sent again gets the first one's result and presses nothing, among the last 16. A malformed `id`, or a press
 within 1 s of the last, is `Not sent. Try again.`.
 
-What the daemon's code would do once on, which nothing reaches now: the fixed text goes to the session that rang, outside
-a Harness pane and for Claude Code alone. Once its route says it reached, that card goes, no other, and the `needs` without
-it comes before the result. A refused one keeps the card: `Still sending.` (an answer to it is on its way), `Answered
-elsewhere.` (no card that takes it), `Not sent. Its session changed.`, or the route's own words. A send that failed
-part-way is `Could not send. Check the terminal before trying again.`
+What the code would do once on, which nothing reaches now:
+
+- **The button.** `act` is `vc` for Claude Code alone, outside a Harness pane, where its own hooks and Harness's plugin were
+  heard since the devices started and its route keeps the send among that agent's starts: elsewhere Clarify's turn could
+  not be told from another.
+- **The send.** A fixed text goes to the session that rang: ask that question again here, in full; this is no answer, so
+  choose, start and change nothing; do not ring this turn. It goes to an agent at rest; a press while it works waits up to
+  20 s.
+- **The order.** Once its route says it reached, that card goes, no other; the `needs` without it comes first, then
+  `clarify.result`, then the daemon opens the agent in its app, as a tap does, but counts no tap and moves no dial. A slow
+  app holds no dial, and an open that fails changes nothing. A request sent again opens nothing again.
+- **The dial** writes `Continue in <app>` itself, from the row's `where` (`Continue in the app` when that is `""`), for 3 s
+  or until a tap, a swipe or the button. The list took the row before the answer, so it keeps that name beside the request.
+  Its page set aside, something else on the glass, or an answer after 80 s: it is not drawn.
+- **Refused,** the card stays: `Still sending.` (an answer to it is on its way), `Answered elsewhere.` (no card that takes
+  it), `<name> is busy. Try again when it is done.` (it did not rest in 20 s), `Not sent. Its session changed.`, or the
+  route's own words. A send that failed part-way is `Could not send. Check the terminal before trying again.`
+- **The quiet turn.** The turn those words start rings no dial. A `harness device notify` in it, to its Stop, is answered
+  `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed, `turn.done`
+  and a `list` one, no `turn.error`. A wait in it has its row, without `ring` or `take`, and a dial that does not say
+  `needs` is not asked. Its other cards do not ring by it, and it gets no second look.
+- **On doubt it rings.** Nothing is held for a start that is not surely Clarify's. The quiet ends with the turn, at any next
+  start, once a prompt in it is over, as the session ends, after 10 minutes and at a restart. A notice from its Stop on
+  rings, and one sent while it waits on a prompt rings as that closes. Another agent, and a session a Harness pane holds,
+  ring as ever.
 
 **`swarms` on an app's ring.** A device that says `swarms: "members-v1"` keeps getting the window's `swarms`
 (`selected`, `items`, `tiles`) while the view is an app's ring. A flip of the view sends no `swarms`; a real tab change
