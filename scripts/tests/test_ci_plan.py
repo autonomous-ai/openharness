@@ -509,12 +509,13 @@ class SelectionTests(unittest.TestCase):
     def test_the_engine_commands_run_windows_end_to_end_on_x64_alone(self):
         # Their only Windows proof is windows.yml's specs: engineCommand.windows.real.spec.ts runs them all on the fake
         # engine, and engineProcess.ts, engineLines.ts and the fake have no spec of their own there.
+        tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "cli"], cwd=REPOSITORY, text=True).split("\0")
         for path in (*(f"cli/src/lib/{name}.ts" for name in ("engineCommand", "engineRuns", "engineProcess", "engineLines",
                                                               "fileLock", "engineCommand.spec", "engineRuns.spec",
                                                               "fileLock.spec")),
                      "cli/src/testing/fakeEngineProgram.ts"):
             with self.subTest(path=path):
-                self.assertTrue((REPOSITORY / path).is_file())
+                self.assertTrue(path in tracked)
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
 
