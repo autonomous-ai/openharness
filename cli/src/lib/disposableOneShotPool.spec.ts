@@ -460,6 +460,40 @@ describe('DisposableOneShotPool', () => {
       pool.shutdown()
     })
 
+    it('a start that fails once the engine has no session is in no streak of the next one', async () => {
+      const lines: string[] = []
+      let refuse = (_: Error): void => {}, starts = 0
+      const pool = new DisposableOneShotPool<string, Result>((engine) => ++starts === 1
+        ? new Promise((_, reject) => { refuse = reject })
+        : Promise.resolve(new FakeWorker(engine, starts)), 300_000, (line) => lines.push(line))
+      pool.setDeviceConnected(true)
+      pool.setActiveCounts(claude(1))
+      pool.setActiveCounts(claude(0))
+      refuse(new Error('spawn claude ENOENT'))
+      await settle()
+      pool.setActiveCounts(claude(1))
+      await settle()
+      expect(lines.filter((line) => line === READY)).toHaveLength(1)
+      pool.shutdown()
+    })
+
+    it.each<[string, (rig: Rig) => void, number[]]>([
+      ['a recycle', ({ pool }) => pool.recycleReady(), [0, 0, 1_000]],
+      ['no session', ({ pool }) => pool.setActiveCounts(claude(0)), [0, 0]],
+    ])('one dropped while it starts counts for nothing: %s', async (_, drop, starts) => {
+      const rig = await pooled(() => Infinity)
+      // Its refill starts in this turn.
+      const asked = rig.word()
+      drop(rig)
+      await asked
+      await settle()
+      expect(rig.readied()).toBe(1)
+      await rig.until(SECOND)
+      expect(rig.starts).toEqual(starts)
+      expect(rig.failures()).toEqual([])
+      rig.pool.shutdown()
+    })
+
     it.each<[string, number, (rig: Rig) => unknown]>([
       // Beside the sweep's: the retry's, or the replacement's own.
       ['its exit', 2, ({ workers }) => workers[1]!.crash()],
