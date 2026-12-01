@@ -5,10 +5,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LiveState } from '../../engines/facets/live.js'
 import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
+import { OTHER_ENGINES } from '../../engines/otherEngines.js'
 import { TranscriptRefused } from '../../engines/kit/transcriptOpen.js'
 import { createSessionNormalizers } from './normalizers.js'
 import { createTurnReplacements } from './turnReplacement.js'
 import * as transcriptBoundary from '../../lib/transcriptBoundary.js'
+import { TRANSCRIPT_BACK } from '../../lib/transcriptControls.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
 
 const dirs: string[] = []
@@ -119,6 +121,27 @@ it('a Stop and a Cancel under its own hold leave nothing to match, and supersede
   expect(again.plan().closes).toEqual([])
   expect(again.commit(again.plan(), next)).toBe(true)
   expect(row.refused).not.toHaveBeenCalled()
+})
+const left = {
+  'a Stop': ['stop'], 'a Cancel': ['cancel'], 'a Cancel, then a Stop': ['cancel', 'stop'], 'a Cancel with no place to keep': ['no place', 'cancel'],
+}
+it.each(OTHER_ENGINES.flatMap(engine => Object.keys(left).map(what => [engine, what as keyof typeof left] as const)))('%s: the first reading of a transcript that was replaced, then is back, has nothing to resolve: %s', (engine, what) => {
+  const { session, replacements } = setup(), pending = replacements.stage({ ...session, engine, interpretationHold: TRANSCRIPT_BACK })
+  for (const control of left[what]) {
+    if (control === 'stop') pending.stop()
+    else if (control === 'cancel') pending.handle.closeTurn('cancel')
+    else writeFileSync(session.transcriptPath!, '{')
+  }
+  const plan = pending.plan()
+  expect(plan.closes).toEqual([])
+  expect(pending.commit(plan)).toBe(true)
+})
+it.each(['claude', 'codex', 'terminal'] as const)('%s: a transcript that was replaced, then is back, keeps what there is to resolve', engine => {
+  const { session, replacements } = setup(), pending = replacements.stage({ ...session, engine, interpretationHold: TRANSCRIPT_BACK })
+  pending.handle.closeTurn('cancel')
+  expect(pending.plan().closes).toHaveLength(1)
+  pending.stop()
+  expect(() => pending.commit(pending.plan())).toThrow('Stop could not be matched')
 })
 it('bounds retained control work without throwing through eager cancellation', () => {
   const { session, replacements } = setup(), pending = replacements.stage(session)

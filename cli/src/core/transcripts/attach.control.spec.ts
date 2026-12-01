@@ -51,8 +51,8 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.mocked(nativeReads.open).mockReset()
 })
-/** `holds`: whether a refused read can hold the row, and whether a Stop owns it. `store`: a database engine's. */
-function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string } = {}) {
+/** `holds`: whether a refused read can hold the row, and whether a Stop owns it. `store`: a database engine's. `pane`: what it shows. */
+function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string; pane?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'attach-control-')), file = join(root, 'session.jsonl')
   writeFileSync(file, content)
   const row = { agentId: 'agent', sessionId: 'session', engine: 'claude', transcriptPath: file,
@@ -90,7 +90,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     }, announceSession: vi.fn(), terminalGone: async () => false,
     runtimeProfiles: { transcriptFields: () => [], beginHydrate: () => profile, hydrate: vi.fn(), hydrateEvidence: vi.fn(), ingest: () => false,
       ingestConfig: async () => false, ingestPane: () => false, capturePane: async () => null },
-    cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => null,
+    cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => holds.pane ?? null,
     emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { start: vi.fn() }, terminalLabel: () => 'private fixture',
     storeOf: async () => holds.store ?? null, concurrency: 1, refused })
   const ingest = createIngest({ liveFor, has: () => true, bySession: () => row, normalizers,
@@ -869,7 +869,7 @@ it.skipIf(win)('a first read refused in this process holds its row and leaves no
   expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(false)
 })
 
-// The engines whose Stop closes their turn. None of these records says that it is over.
+// The engines whose Stop closes their turn, and those whose records alone do. None of these says that it is over.
 const line = (value: unknown) => JSON.stringify(value) + '\n'
 const ownRecords = {
   cursor: (text: string) => line({ role: 'user', message: { content: [{ type: 'text', text }] } }),
@@ -877,15 +877,20 @@ const ownRecords = {
   agy: (text: string) => line({ step_index: 0, type: 'USER_INPUT', content: `<USER_REQUEST>${text}</USER_REQUEST>` }),
   commandcode: (text: string) => line({ type: 'message', id: text, message: { role: 'user', content: [{ type: 'text', text }], meta: { source: 'user' } } }),
   devin: (text: string) => line({ message_id: text, role: 'user', content: text }),
+  grok: (text: string) => line({ params: { update: { sessionUpdate: 'user_message_chunk', content: { text } } } }),
+  pi: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
+  omp: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
+  amp: (text: string) => line({ t: 'turn_start', message: text }),
+  muse: (text: string) => line({ payload: { kind: 'run', event: { kind: 'started', prompt: text } } }),
 } as const
-type StopEngine = keyof typeof ownRecords
-const stopEngines = Object.keys(ownRecords) as StopEngine[]
+type OwnEngine = keyof typeof ownRecords
+const stopEngines = ['cursor', 'copilot', 'agy', 'commandcode', 'devin'] as const, noStopEngines = ['grok', 'pi', 'omp', 'amp', 'muse'] as const
 const fileEngines = stopEngines.filter(engine => engine !== 'devin')
 
 /** A row of theirs, followed, a turn begun in it. Devin's has a store, and no transcript. */
-async function ownRow(engine: StopEngine) {
+async function ownRow(engine: OwnEngine, pane?: string) {
   const root = mkdtempSync(join(tmpdir(), 'attach-store-')), store = join(root, 'sessions.db')
-  const turn = ownRecords[engine], t = setup('inline', '', { on: true, ...(engine === 'devin' ? { store } : {}) })
+  const turn = ownRecords[engine], t = setup('inline', '', { on: true, pane, ...(engine === 'devin' ? { store } : {}) })
   cleanups.push(async () => { closeSqliteHandles(); rmSync(root, { recursive: true, force: true }) })
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   t.row.engine = engine
@@ -997,9 +1002,52 @@ it.skipIf(win).each(fileEngines)('%s: a Cancel while its row is held so leaves n
   await t.cancels()
   expect(t.open()).toBe(false)
   await isBack(t)
-  expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, true, ['T1'], []])
+  // It is kept: no later reading of the row tells the turn as begun again either.
+  for (let reads = 0; reads < 2; reads++) {
+    expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, true, ['T1'], []])
+    await t.readsAgain()
+  }
   await t.begins('next')
   expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+})
+
+it.skipIf(win).each(noStopEngines)('%s: a Cancel before its transcript was replaced holds its row no more once it is back', async engine => {
+  const t = await ownRow(engine)
+  await t.cancels()
+  await replaced(t); await isBack(t)
+  expect([t.held(), userTurns(t), toldEnds(t)]).toEqual([undefined, ['T1'], []])
+  await t.begins('next')
+  expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+})
+
+/** What says that a turn is over, once its transcript is back: its own record, or an idle pane. */
+const ownEnds = { cursor: line({ type: 'turn_ended', status: 'success' }), copilot: recordDone, agy: '',
+  commandcode: line({ type: 'message', id: 'a', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop' } }) }
+it.skipIf(win).each(fileEngines.flatMap(engine => (['Stop', 'Cancel'] as const).map(which => [engine, which] as const)))('%s: a turn that ended while its row was held so is told over once, as history, whatever an earlier %s left', async (engine, which) => {
+  const t = await ownRow(engine, '? for shortcuts')
+  await (which === 'Stop' ? t.stops() : t.cancels())
+  await t.begins('T2')
+  t.emit.mockClear()
+  await replaced(t)
+  appendFileSync(`${t.file}.was`, ownEnds[engine])
+  await t.stop()
+  await isBack(t)
+  expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, false, [], [[{}, { replay: true }]]])
+  expect(t.settled).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
+  await t.begins('next')
+  expect([userTurns(t), toldEnds(t).length]).toEqual([['next'], 1])
+})
+
+it.skipIf(win).each(fileEngines)('%s: a Stop after its transcript was read again holds its row as any does, at its next recovery', async engine => {
+  const t = await ownRow(engine)
+  await replaced(t)
+  // Kept, and what came before it with it.
+  await t.cancels()
+  await isBack(t)
+  await t.begins('T2')
+  await t.stops()
+  await t.recovers(recovering)
+  expect(t.held()).toBe(unmatched)
 })
 
 const waits = (why: string) => `Waiting for transcript interpretation: ${why}`
@@ -1078,7 +1126,7 @@ const unresolved = {
 }
 type Unresolved = keyof typeof unresolved
 type Words = Partial<Record<Unresolved, string | null>>
-interface Cause { engines?: readonly StopEngine[]; words?: Words; store?: Words; comes(t: OwnRow): unknown; goes(t: OwnRow): Promise<unknown> }
+interface Cause { engines?: readonly OwnEngine[]; words?: Words; store?: Words; comes(t: OwnRow): unknown; goes(t: OwnRow): Promise<unknown> }
 const recovering = 'Waiting for transcript interpretation to recover.', incomplete = waits('the transcript boundary is an incomplete record')
 const none: Words = { 'a Stop before it': null, 'a Stop under it': null, 'a Cancel before it': null, 'a Cancel under it': null }
 /** Every other cause that holds a row of theirs: as it comes, as it goes, and where its words are others (null: none). */

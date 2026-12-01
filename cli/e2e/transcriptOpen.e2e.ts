@@ -78,7 +78,7 @@ const draws = async (d: IsolatedDaemon, agent: Row): Promise<void> => {
 }
 
 /** Copilot and Cursor, as far as a transcript goes: the test writes their records and sends their hooks, and a Cancel ends
- *  neither. Their Stop closes their turn; only Copilot writes that it is over. */
+ *  neither. Their Stop closes their turn; of these records, only Copilot's say that it is over. */
 const OWN_ID = 'aaaaaaaa-1111-4222-8333-444444444444'
 const own = {
   copilot: {
