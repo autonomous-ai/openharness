@@ -10,8 +10,6 @@ export interface ReplySendsDeps {
   notices: Pick<Notices, 'claim' | 'card' | 'pin'> & {
     replied(id: string): void
     clarified(id: string): void
-    /** Its taking back; none when the desk failed. */
-    excuse(agentId: string): (() => void) | undefined
   }
   /** That agent as its list has it now: `session` is the whole key, as a pin's and a ListedAgent's. */
   listed(agentId: string): { session?: string; live: boolean } | undefined
@@ -40,10 +38,8 @@ export class ReplySends {
     })
   }
 
-  /** Asks the agent that rang card [id] to say it again (Diego, 2026-11-30). The card goes as a Voice's does, and no answer
-   *  with it: its agent may ring again past the limits, excused before the send, as a route that types answers seconds
-   *  after its agent started, which may ring by then. Taken back when it is not known to have reached. Off, it is as if it
-   *  had not been pressed. */
+  /** Asks the agent that rang card [id] to ask it again, in its own app (Diego, 2026-12-01). The card goes as a Voice's
+   *  does, and no answer with it. Off, it is as if it had not been pressed. */
   async clarify(id: string): Promise<SendOutcome> {
     const { notices, rules } = this.deps
     if (!rules.clarify) return refused('Not sent. Try again.')
@@ -55,16 +51,9 @@ export class ReplySends {
       // Claude Code's alone: Diego said yes to no other.
       if (!pinned?.ok || pinned.pin.engine !== 'claude') return refused('Answered elsewhere.')
       const { pin } = pinned
-      const takeBack = notices.excuse(pin.agentId)
-      let reached = false
-      try {
-        const outcome = await this.route(pin, clarifyText(pin, this.deps.clock()), 'clarify')
-        reached = outcome.ok
-        if (reached) notices.clarified(id)
-        return outcome
-      } finally {
-        if (!reached) takeBack?.()
-      }
+      const outcome = await this.route(pin, clarifyText(pin, this.deps.clock()), 'clarify')
+      if (outcome.ok) notices.clarified(id)
+      return outcome
     })
   }
 
