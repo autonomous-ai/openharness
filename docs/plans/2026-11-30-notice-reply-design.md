@@ -347,7 +347,8 @@ says nothing of its prompt's words, so a start is known to be Clarify's only by 
 
 1. the agent's own hooks and Harness's plugin have been heard since the devices started, and the route records the send in the line of the
    agent's starts (`Entry.dialPrompts`). Elsewhere Clarify has no button (`act` `v`): its turn could not be told;
-2. no other start of that session was heard since the send, and no words of the dial are ahead of it in the line;
+2. nothing at all was heard of that session since the send (a start, a stop, a prompt, a subagent, a second look's yes), and
+   no other words of the dial are in the line;
 3. the agent was at rest at the send, by its hooks and, where it can be read, by Claude Code's own record, and the start
    came before the answer or within 15 s of it.
 
