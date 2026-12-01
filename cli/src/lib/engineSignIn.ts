@@ -106,7 +106,8 @@ const NOT_DELIVERED: Json = { error: 'NOT_DELIVERED', detail: 'The engine on thi
 const BUSY: Json = { error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' }
 
 const awake = (then: () => void, ms: number): AwakeTimeout => awakeTimeout(then, ms, { tickMs: 1_000 })
-const runs = ({ over, login }: Job): boolean => !over && login.child.exitCode === null
+/** One that a signal ended has no exit code. `over` alone is not enough: it waits for the output's end. */
+const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCode === null && child.signalCode === null
 /** A Claude Code whose sign-in is being taken: it stays so until its process ends. */
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 
@@ -303,7 +304,8 @@ export function startEngineLogin(engine: SignInEngine): EngineLogin {
   return {
     child,
     page: () => { try { return readFileSync(page, 'utf8').trim() || null } catch { return null } },
-    done: () => rmSync(folder, { recursive: true, force: true }),
+    // Never thrown: the timers that end a sign-in call it, and it would end the service, with the other sign-in (the tie).
+    done: () => { try { rmSync(folder, { recursive: true, force: true }) } catch { /* it stays in the temporary folder */ } },
     ...(engine === 'codex' ? { codePages: false } : {}),
   }
 }
