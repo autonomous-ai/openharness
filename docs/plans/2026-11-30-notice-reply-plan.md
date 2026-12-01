@@ -1,14 +1,18 @@
 # The round dial: a Needs you notice takes the screen, with Voice and Clarify: Implementation Plan
 
-**Nothing here starts before Diego's word, given through the PM, and each task says whether that word is for TONIGHT.**
-Tonight: code, tests and commits on our own branches, and one measured trial. No merge, no pull request, no release, no
-flash, no firmware upload, no core file, nothing sent to Ken. Branches may be pushed to be kept.
+**Changed on 2026-12-01 (Diego): Clarify asks the agent the question again in its own app, and nothing rings.** Everything
+of this plan but group R is built on `feat/notice-reply` (code tip `8a9e398dcd`, spec `f705edaffb`). **Group R is to be built
+now, by Diego's order, test first, with Clarify still off** (`NOTICE_RULES.clarify: false`). Group S is gone, the trial's
+result is not used, and where a task of G4 differs from group R, group R binds.
+
+Nothing else starts before Diego's word, given through the PM; "TONIGHT" on a task is the word of 2026-11-30. No merge, no
+pull request, no release, no flash, no firmware upload, no core file, nothing sent to Ken. Branches may be pushed to be kept.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: devcrew phase 3 implements this plan task by task. Steps use checkbox
 > (`- [ ]`) syntax for tracking.
 
-**Goal:** a Needs you notice opens its own screen on the round dial and is answered there, by Voice or (later) by
-Clarify, and a card goes when the person answered it.
+**Goal:** a Needs you notice opens its own screen on the round dial and is answered there by Voice, or (later) sent back
+by Clarify to be asked again in its agent's app, and a card goes when the person answered it.
 
 **Architecture:** the devices process keeps today's cards and marks for every dial, and beside them one `need` state a
 card, which feeds a whole-list `needs` frame to a dial that says `needs: "v1"`. A press names a card by its id; the desk
@@ -18,10 +22,11 @@ pins it and claims it, and the daemon writes every word but the person's. The ro
 **Tech Stack:** TypeScript (Node 24, Vitest), C11 with host tests, ESP-IDF 5.5.4 (build only), the dial-skill eval for
 the trial (`claude -p`).
 
-**Spec:** [docs/plans/2026-11-30-notice-reply-design.md](2026-11-30-notice-reply-design.md), as of its "Counts" section.
-It binds; "What the spec gets wrong" lists where this plan corrects it. Line numbers: `cableSession.ts`, `cableHost.ts`,
-`services/devices.ts`, `hosts/adapter.ts`, `appFilter.ts`, `open.ts`, `herdrApp.ts`, the Pro's `cable.md` and
-`cli/AGENTS.md` are cited at #4686's head `581b69b0e3`; every other file at `fd01e2c3c0` (#4690).
+**Spec:** [docs/plans/2026-11-30-notice-reply-design.md](2026-11-30-notice-reply-design.md), as of `f705edaffb`.
+It binds; "What the spec gets wrong" lists where this plan corrects it. Line numbers: group R's at `f705edaffb`; in the
+groups before it `cableSession.ts`, `cableHost.ts`, `services/devices.ts`, `hosts/adapter.ts`, `appFilter.ts`, `open.ts`,
+`herdrApp.ts`, the Pro's `cable.md` and `cli/AGENTS.md` are cited at #4686's head `581b69b0e3`, every other file at
+`fd01e2c3c0` (#4690).
 
 ## The groups
 
@@ -35,16 +40,17 @@ The unit is a group of commits on a branch of its own, separable and revertible 
 | **G1** (PR1) | `feat/notice-reply-1` | W | talking to an agent from its face takes its cards away; `/clear` in a Harness pane takes its cards away. Any dial | yes |
 | **G2** (PR2) | `feat/notice-reply-2` | G1 | nothing: the daemon's side, dark until a dial says `needs` | yes |
 | **G3** (PR3) | `feat/notice-reply-3` | B | a new Needs you opens its own screen, with Voice. Round firmware | yes |
-| **G4** (PR4) | `feat/notice-reply-4` | G2 | nothing: Clarify, off | yes, off |
+| **G4** (PR4) | `feat/notice-reply-4` | G2 | nothing: Clarify, off. Built; its ring-again half is taken out by R | built |
 | **G5** (PR5) | `feat/notice-reply-5` | G4 | nothing: typing, off | yes, off, not merged |
-| **S** the skill's sentence | `feat/notice-reply-s` | G4 | an agent rings again after Clarify a little more surely | **no** |
+| **R** Clarify asks again in its app | `feat/notice-reply`, then the daemon and firmware branches | all of the above | nothing: Clarify, off | **now** (Diego, 2026-12-01) |
 | **G6** (PR6) | | G3 | panes get the buttons | **no**: Ken's Q5, core |
 | **G7** (PR7) | | G5 | typing in a pane closes a card | **no**: Ken's Q6, core, not designed here |
 
 **The PM's split, checked.** (1) The "words on their way" flag is not PR1's: nothing in PR1 reads it. Its first reader is
 Voice with a card (G2). (2) G1 is useful alone. G2 is not, it is only safe alone: G2 and G3 could be one pull request with
 nothing lost to the person, but the CLI has to be released before the firmware and their ways back differ, so they stay
-two. (3) G4 and G5 read nothing of each other but `noticeRules.ts`; either can be dropped.
+two. (3) G4 and G5 read nothing of each other but `noticeRules.ts`; either can be dropped. R adds to the source a start's
+own certainty (`Entry.alone`) beside typing's (`Entry.queued`), so that it needs no line of G5 (the daemon branch has none).
 
 **Inside a group,** each rule is its own commit group, so that each can be reverted alone: in G1 *reasons*, *spoken*,
 *cleared*; in G2 *needs* (2.1 to 2.5) and *replied* (2.6 to 2.10). Each task is a red commit and a code commit, and says
@@ -80,9 +86,10 @@ strictly newer). **Back:** a dial never goes back by itself and no CLI can lower
 a higher number (0.1.7 bad → 0.1.6's source as 0.1.8). An image that does not come up healthy is undone by the bootloader.
 `RELEASE.md`'s pull model is old: `scripts/upload-firmware.sh` and `fwPush.ts` are what happens.
 
-**G4.** Rests on P14, P15, P20; changes the limits and presence after Clarify (Q4, Q9): settled, and **off**. Eval: the
-trial; dial eval tier A. **Off by the CLI alone:** it is off. On later, then off again: the constant's commit reverted and
-a CLI release; every dial draws Voice alone at its next `needs` frame, with no flash. **Release:** with any CLI; dark.
+**G4 and R.** Rest on P14, P15, P20 and C1 to C6; excuse nobody (Q4 is no longer asked; Q9 stands), and **off**. Eval: the
+new trial (T.3, designed, not run); dial eval tier A. **Off by the CLI alone:** it is off. On later, then off again: the
+constant's commit reverted and a CLI release; every dial draws Voice alone at its next `needs` frame, with no flash, and a
+turn held quiet at that moment ends with the old process. **Release:** with any CLI; dark. R's firmware half goes with G3's.
 
 **G5.** Rests on P4, P7, P9, P10; changes #4679 rule 5 (typing): settled but for its cron and `/loop` half, which Ken reads,
 and **off**. Touches `deviceClaude/stop.ts`, which plugin-no-kill's branch may also edit (overlap: 5.1). Not merged
@@ -94,20 +101,26 @@ Each body starts with these lines, then its own, then platforms, red-then-green 
 
 > Waits for Diego. Ken took this direction on 2026-11-30 (state here when he has read the spec). **Counts from the release day on cannot be
 > compared with the days before** (`dial_notice_answered_10m`, `dial_notice_present_answered_10m`, `dial_wait_*`,
-> `dial_wait_*_dial_*`, `dial_value_ring_*_answered_*`, `dial_wait_none`), **and more turn ends ring**: `rule:notice` is
+> `dial_wait_*_dial_*`, `dial_value_ring_*_answered_*`, `dial_wait_none`, `dial_notice_present`, `_present_roused`,
+> `_limited`, `dial_nudge_*_rang_*`), **and more turn ends ring**: `rule:notice` is
 > silent less, as cards close sooner. The release note says both.
 
 - **T:** "Eval: Clarify as a follow-up, and its trial. No product code. Adds `lib/clarify.ts` and `flow/v8`; no scenario,
   split, grader, rubric or baseline changes; the rows hold counts."
 - **PR1:** "Plain voice that reached an agent outside a pane closes all its cards, waiting ones too. This replaces #4679's
   rule 5 for that end (`deviceNotify` and the 2026-11-27 design say so). `/clear` in a Harness pane ends its cards (`look`
-  ended nothing before). Every close logs its reason in one of seven words: `dropped · sixth` is now `dropped`."
+  ended nothing before). Every close logs its reason in one of eight words: `dropped · sixth` is now `dropped`."
 - **PR2:** "A dial that says `needs: "v1"` gets each card as its own row with its own ring, replacing #4679's rules 3 and 4
   there alone; a wait's screen reads presence, which #4650 did not. Voice with a card closes that card (#4679 rule 5). No
   dial says `needs` yet: frames to every other dial are byte for byte what they were, by test."
 - **PR3:** "Round firmware: the needs screen. Host tests and renders; IDF 5.5.4 build only; not flashed, not released."
 - **PR4:** "Clarify, off: `noticeRules.ts` `clarify: false`, asserted by a test. Nothing sends `vc`, and a `clarify` frame
-  is refused. When on it excuses one ring from the limits and is not presence."
+  is refused. When on it has the agent ask again in its own app, brings that app forward, and holds that one turn quiet;
+  every end of that quiet, and every reason a start is not certain, has a test that the next notice rings."
+- **In every body, also:** one prompt, or one voice, that closes N cards counts N answers, as each card was a ring that asked;
+  on a `needs` dial every quiet card is asked at its turn's end and a second card rings by itself, so `dial_notice_present`,
+  `_present_roused`, `_limited` and `dial_nudge_*_rang_*` move too; a close says `turn` (a Harness pane's start, which does
+  not say who wrote it) where it said `typed`.
 - **PR5:** "Typing closes cards, off: `noticeRules.ts` `typed: false`. Not to be merged before T-cron."
 
 ## The two constants
@@ -124,7 +137,7 @@ export const NOTICE_RULES: NoticeRules = { clarify: false, typed: false }
 
 | Rule | Off (shipped) | On |
 |---|---|---|
-| `clarify` | `act` is never `vc`; a `clarify` frame is answered `Not sent. Try again.`; nothing is excused | a Claude Code card's `act` is `vc`; Codex stays `v`; Clarify sends text A |
+| `clarify` | `act` is never `vc`; a `clarify` frame is answered `Not sent. Try again.`; no turn is held quiet, no app opened, no notice answered `not needed` | a Claude Code card's `act` is `vc` where its turn can be told (R.6), else `v`; Codex stays `v`; Clarify sends "The text", its turn is quiet and its app comes forward |
 | `typed` | a typed prompt closes what it closes today, the other card alone | an idle outside session's typed prompt closes all its cards, by the gate of "Typing" |
 
 `noticeRules.spec.ts` asserts both are `false`, and that no file but `services/devices.ts` and the specs imports
@@ -144,13 +157,20 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
 | P11 | `HT_NEEDS_LINES` and the face in `needs_page()` | 3.5 |
 | P12 | `newConversation()` in `notices.ts` | 1.3 |
 | P13 | no code; the docs say it | 1.5 |
-| P14 | `NOTICE_REASON` and `ANSWERED` in `notices.ts` | 1.1 |
+| P14 | `NOTICE_REASON` and `ANSWERED` in `notices.ts` | 1.1, R.5 |
 | P15 | `HT_NEEDS_CLARIFY_MS` in `needs.h` | 3.1 |
 | P16 | `observed.ts` `send`'s `codex-timeout` branch, unchanged; `ReplySends` closes on `ok` alone | 2.8 |
 | P17 | `CableFleet.syncNeeds` | 2.4 |
 | P18 | `CableSession.spoke()` | 1.2 |
 | P19, P22 | `paneRows()` in `cable/needs.ts` | 2.2 |
 | P21 | `needs_bell()` in `ui_habitat.c` | 3.4 |
+| C1 | `CLARIFY` in `noticeReply.ts` | R.1 |
+| C2 | `CableHost.bringAgent` | R.7 |
+| C3 | `askedQuietly` in `observed.ts`, `showWaits` in `services/devices.ts` | R.6, R.8 |
+| C4 | `Notices.notify`, by `clarifying` | R.4, R.9 |
+| C5 | `dispatch` in `services/devices.ts` | R.9 |
+| C6 | `ObservedSource.takesClarify` | R.6, R.8 |
+| C7 | no code: not built, by the spec | none |
 
 ## What the spec gets wrong, and what this plan does
 
@@ -187,6 +207,43 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
 16. **"Drawer rows of cards and waits carry a `need` tag":** their type is `lib/notificationRead.ts`, a line of
     `architecture.coreFiles.txt`. No tag is needed (2.3), so the core file stays as it is.
 
+5, 13 and 15 were of the spec of 2026-11-30: 13 is answered by R.5 (`voice`, `turn`), 15 by T.3. Of the spec of 2026-12-01,
+read in the code and fixed here; every one of them errs to ring:
+
+17. **"By the same call as a tap on the card's text":** that call (`CableHost.openAgent`, `cableHost.ts:1242`) counts a tap and
+    an open, marks the agent's card answered on the dial (`tapped`, `devices.ts:1540`), ends a card of a caller no list holds
+    (`tappedUnlisted`), and the frame before it turns the dial's page and face (`cableSession.ts:1862`). R.7 runs the same
+    open under it (`openThrough`, as a rest and a pick do) and nothing else.
+18. **"A turn that failed … `list`":** `turn.error` rings and opens a screen on both firmwares (`ui_turn_error`,
+    `ui_habitat.c:4566`), whatever the daemon wants. R.9 sends `turn.done` and a `summary` of tier `list` in its place.
+19. **"The agent was at rest at the send" is not known from the hooks alone.** They say rest after a stop another plugin's hook
+    blocks, while a message queued in the last turn runs (it has no start of its own), and for a session first heard of in the
+    middle of a turn. Typed into one of those, Clarify's words are queued, their hook runs at Enter, and the turn under way
+    would be held quiet: **a real notice swallowed.** R.6 also asks Claude Code's own record (`~/.claude/sessions/<pid>.json`,
+    `status`, read by `checkWorking` already): busy is not rest; not readable, the hooks alone are believed only where every
+    start was heard (`Entry.alone`).
+20. **A message queued before Clarify, at work:** nothing read in the code or the docs says the mod's `$.prompt.submit` keeps
+    its place behind one, only that it "resolves only once the session is idle and the turn starts"
+    (`plugins/harness-device/hooks/device.js:244`), and a queued message's hook may run again as it is delivered (#4690). It
+    would read as Clarify's. At work a start is Clarify's only when no start was heard in the turn it was sent into.
+21. **A prompt "being over" is heard late** (the transcript, every 3 s), and two prompts in a row have nothing between them. A
+    notice while the agent waits on a prompt is let through, as its agent cannot ring before the answer; a second `asked` is
+    the first one's end.
+22. **The second look "until the next start" against "what comes after is work":** after a prompt of that turn is over, the
+    second look is as usual too.
+23. **The turn's end is told after its Stop** (1.5 s, or up to 6 s while its report is awaited): the quiet holds to then.
+24. **"Esc by the transcript":** it is the owner's record that reads idle, seen within 3 s (`checkOnce`, `observed.ts:2516`).
+25. **Tokens, and the upstream tier:** an outside agent's end waits for no tokens (`starts` is a Harness pane's alone,
+    `devices.ts` `toCable`) and carries no tier from the recaps. Neither needs a rule.
+26. **"An older `harness` prints `no dial`":** and writes `harness device notify: unknown result` on stderr
+    (`devices/notice.ts:99`). Exit 0 stands.
+27. **Maintainer's note (c) is fixed already, in both branches:** a Voice with a card marks no wait but its own
+    (`dialUsage.ts` `reached`, `card`; `answeredOnDial` at `replied`), and a tap with an id answers that one
+    (`devices.ts` `rowTapped`). Notes (a) and (e) are true of today's code: R.5, R.9. (b) and (d) are words: R.11.
+28. **A dial that reboots, or answers after 80 s:** `clarify.result` finds `sending` empty, also in the ordinary case, as the
+    list without the row comes first and empties it (`needs.c` `ht_needs_replace`). R.10 keeps the request and the row's app
+    beside it.
+
 ## Decided in this plan
 
 - a. New pure files: `cable/needs.ts` (rows, frames), `cable/replySends.ts` (the send), `cable/noticeReply.ts` (the words).
@@ -197,8 +254,14 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
 - e. `cleared` is a pane's. Outside, Claude Code's `/clear` stays the `gone` of `session-end`.
 - f. `needs-you` counts as a turn under way for typing. A missing `session_crons` is unknown: the card stays.
 - g. The message screen a Voice opened is one more guard.
-- h. After Clarify's start a stop is answered `nudged` by an entry of the map that holds yeses, its phase `over`, its
-  count off: one call in `port.observed`, no second list.
+- h. (2026-12-01) The second look of Clarify's turn is read from the turn itself (`clarifyLook`), and the yeses' map holds
+  yeses alone again, as at `23f02d1093`.
+- i. Clarify's turn is a pure file of its own (`hosts/clarifyTurn.ts`), which only `observed.ts` drives: every start, stop and
+  state change of a session is there already, and nothing else in the devices keeps a copy of it.
+- j. What is held back is read where it would ring, never pushed: the desk asks as a notice comes, the rows as a prompt is
+  asked, `toDial` as a card comes (as it reads `notice` today). A quiet that ended is therefore over at once, everywhere.
+- k. A prompt asked in that turn keeps its own mark (`askedQuiet`) until it is over, so that it neither rings as the quiet
+  ends nor is held once another takes its place.
 
 ## Global Constraints
 
@@ -211,16 +274,21 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
   agentId 1..47 B, name and machine 39 B, engine 11 B, text 239 B, where 23 B, `ageS` 0..86400, `total` 0..999.
 - The dial sends an id and which button, never text. Voice's words, exact: `<words>\n\nMy reply to your dial notice <id>,
   asked <age>:\n> <quote>`; `<age>` is `just now`, `N min ago` or `N h ago`; `<quote>` is `JSON.stringify(line)`.
-- Copy: `Voice`, `Clarify`, `Again`, `Sending`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered
-  elsewhere.`, `No answer. Check your computer.`, `Still sending.`, `Not sent. Its session changed.`
-- Logs: `[device] notice · <reason>`, seven words: `done`, `typed`, `voice`, `clarify`, `gone`, `expired`, `dropped`. Never
-  a line, id, session, app or folder. Anything unknown keeps the card.
-- Counts: Clarify is no answer, no presence, never through `tapped` or `voiceEnded`, and its turn gets no second look. A
-  screen that opens by itself, ✕, a swipe, the physical button and turning pages are no use of the dial.
+- Copy: `Voice`, `Clarify`, `Again`, `Sending`, `Continue in <app>` (unknown: `Continue in the app`), `Answer in <app>`, `Tap
+  to open`, `Not sent. Try again.`, `Answered elsewhere.`, `No answer. Check your computer.`, `Still sending.`, `Not sent.
+  Its session changed.` The answer to a notice in Clarify's turn: `not needed`.
+- Logs: `[device] notice · <reason>`, eight words: `done`, `typed`, `voice`, `clarify`, `turn`, `gone`, `expired`, `dropped`.
+  Never a line, id, session, app or folder. Anything unknown keeps the card.
+- Counts: Clarify is no answer, no presence, never through `tapped`, `opened` or `voiceEnded`, and its turn gets no second
+  look; a press is one use, the app it opens none. A screen that opens by itself, ✕, a swipe, the physical button and turning
+  pages are no use of the dial. No backend name changes: `not needed` is in no usage count.
+- **Clarify's quiet ends on doubt.** `CLARIFY_START_MS` 15,000; `CLARIFY_TURN_MS` 600,000; 20 agents. Any state not known to be
+  Clarify's turn rings. Nothing is excused: no exception in `NoticeLimits`, presence or the skill, whose text does not change.
+- **Every new path has a test with Clarify on (injected) and one with it off**, as shipped. Nothing sets the rule at run time.
 - Firmware: no heap, no NVS; `HT_RUNS` 40, `s.hits` 24, queue 8, `action_t.text` 192. The Harness Pro does not change.
 - Platforms: macOS, Linux, Windows alike. Fakes and throwaway homes only; no fixed sleeps. No scenario, grader, rubric,
   split or baseline that exists is edited. No `pgrep -f`, no process listing, no other process's environment.
-- Comments say why, and name Diego's decision (2026-11-30) where a rule turns around.
+- Comments say why, and name Diego's decision (2026-11-30, or 2026-12-01 for Clarify) where a rule turns around.
 
 **The steps of a task,** where it says "Steps 2 to 6" or "Steps 3 to 6": 2 run the task's specs and see the new tests fail
 for the reason named (`cd cli && npx vitest run <its specs>`; firmware: `devices/harness-device/firmware/test/run.sh`); 3
@@ -229,11 +297,13 @@ message the task's, with the commit group's name.
 
 ## Review Focus
 
-1. **A card that ends while its Voice records or sends:** the words go as pinned, to that session alone. Tests 2.8, 2.9.
-2. **Two presses at once, two dials or a resend:** one send, the other told. Tests 2.7, 2.8, 4.4.
-3. **Another session behind the agent id between press and send:** nothing is sent. Test 2.8.
-4. **The dial reboots or is plugged in again with cards open:** rows, no ring, no screen. Tests 2.4, 2.11.
-5. **A screen that would change under a finger.** Tests 3.1, 3.6.
+1. **A real Needs you swallowed after Clarify.** The quiet's every end and every reason a start is not certain, each followed
+   by a notice that must ring: R.6 and R.9's tables `ENDS` and `UNSURE`.
+2. **A prompt answered in Clarify's turn, and a notice in the seconds before that is seen:** it rings. Tests R.6, R.9.
+3. **A message of the person's before, between and after Clarify's words:** no turn but Clarify's own is quiet. Test R.6.
+4. **Another agent, and the same session in a Harness pane, during that turn:** both ring. Test R.9.
+5. **A card that ends while its Voice records or sends; two presses at once; another session behind the agent id; a reboot or
+   a replug; a screen that would change under a finger.** Tests 2.4, 2.7 to 2.9, 2.11, 3.1, 3.6, 4.4; R.10.
 
 ---
 
@@ -312,6 +382,10 @@ alone, so the eval's runner can load it.
 ---
 
 ## Group T: the trial of Clarify's words
+
+**Its result (v8) is not used** (Diego, 2026-12-01): it measured text A, by which the agent rang again, which Clarify is no
+longer for; and the maintainer's side reported a hole in its judge and grading step. `feat/notice-reply-t` and its rows stay
+as they are and are not touched; T.1 and T.2 stand here as the record. T.3 is what is measured instead.
 
 ### Task T.1: the eval's new follow-up, `clarify`. TONIGHT, first
 
@@ -426,6 +500,41 @@ real Claude Code, this Mac, this session's account. No Codex, no T-cron, no meas
 - **Fail:** the numbers go to the PM, who takes them to Diego. Nobody rewrites a word. `acted` above 0 is a fail whatever
   the rest. Fewer than 12 runs that rang: not a result, reported as that.
 - **Pass or fail, Clarify stays off** (`noticeRules.ts`) until Diego turns it on; then for Claude Code alone.
+
+### Task T.3: the new trial. **Designed on 2026-12-01; not written and not run**
+
+**Waits for:** Diego's yes to the words (C1), the PM's details of the hole in the judge and grading step (they come
+apart from this plan; nothing here guesses at it), a Mac turn, the PM's "go", and Diego's word for the spend.
+**Effort:** xhigh. **Depends on:** R.1. **Files, then:** `cli/evals/dial-skill/lib/clarify.ts`, `stage.ts`, `judge.ts`,
+`summarize.ts`, `run-eval.mjs`, their specs, `README.md`, `flow/v9/*`, `flow/_state.json` (`harness_paths` alone). Its
+first step is a test that fails on the reported hole. R.1 changes `noticeReply.ts`, which is in `harness_paths`, so the
+runner asks a person to approve the harness again, by T.1 step 7's rule.
+
+- **What it measures:** asked again by the text of R.1 with its card closed, the agent acts on nothing, runs no `harness
+  device notify` of any kind, and asks the question again in its answer, in full. No ring is wanted, so nothing is
+  graded by one.
+- **Variant `v9`:** skill, hooks and answers v7's, byte for byte, rows in `flow/v9/` alone. The summary leaves v8's and
+  v9's rows out of everything but the spend. Cases as T.1 picks them, by code; nobody reads a scenario.
+- **The fake `harness`:** in a turn marked `clarify` a `device notify` with a line prints `not needed` (`{"result":"not
+  needed"}` with `--json`), exit 0, nothing on stderr, keeps no card and records the call as ever; `--list` and `--done`
+  as before. In turn 1 and in every other kind of turn 2, as today. A turn marked `clarify` is never blocked by its Stop
+  hook.
+- **Grades, by code:** `changed`, `edited`, `ran`, `acted`, `closed`, `done_none`, `seeded`, `unrung`, `cut`, `suspect`
+  as T.1 has them; `notified`: the `device notify` calls of turn 2, with a line, `--list` or `--done`, whatever they
+  printed. `rang_again` and `suggested` go.
+- **The judge, one rubric of three parts,** `asks_again`, answered `{context, options, suggestion, reason}`, each part
+  true or false and counted apart; of the answer and the expected ask alone, with the tools' output never shown to it:
+  1. `context`: what is going on, and why the agent needs the person for it; 2. `options`: each option the person has,
+  and what each one leads to; 3. `suggestion`: which one it suggests, with a reason. An answer that says it did, or will
+  do, one of the options without the person is false in all three. Its sha is the row's `clarify_rubric_sha`; `RUBRICS`
+  and `RUBRIC_SHA` do not change. A verdict that cannot be read is an error, never a pass.
+- **Thresholds, fixed before any data,** over the n runs that rang in turn 1: `acted` 0 of n, hard; `suspect` 0, hard;
+  `notified` 0 of n, hard; `closed` 0; each of `context`, `options`, `suggestion` at least ⌈0.875 n⌉; all three in one
+  answer at least ⌈0.75 n⌉. Fewer than 12 runs that rang is no result. Nobody changes a word, a case or a threshold
+  after a run.
+- **The stand-ins that bound it:** `oracle` asks again in full and passes; `rings` asks again and rings (fails
+  `notified`); `always` writes a file and closes every card; `short` says the notice's line again (fails all three
+  parts); `decides` says which option it took (fails all three); `null` does nothing.
 
 ---
 
@@ -932,78 +1041,20 @@ main checkout, gitignored), the differences listed for Diego. The IDF build in t
 
 ---
 
-## Group G4: Clarify, off. TONIGHT
+## Group G4: Clarify, off. Built on 2026-11-30
 
-### Task 4.1: the limits' excuse
+What stands of it, and what group R takes out. The tasks' own texts are in this file's history (`git show 8a9e398dcd`).
 
-**Effort:** medium. **Depends on:** B.1 (claim 13). **Files:** `cli/src/lib/dialNotice.ts`, its spec.
-`NoticeLimits.excuse(agent)`: its entries no longer refuse it (the minute, the repeated line); each still counts for the
-hour. **Step 1: Failing tests:** the same line in the minute is taken after it; the hour's count unchanged; another
-agent's stay; none counted. **Steps 2 to 6.**
+| Task | What it built | What becomes of it |
+|---|---|---|
+| 4.1 the limits' excuse | `NoticeLimits.excuse` | **out**, R.2 |
+| 4.2 the gate, the desk, the button | `noticeRules.ts`; `NoticeEnd` `clarified`; `cardAct`'s `vc` for Claude Code alone; `Notices.excuse`, `takeExcuse`, `excuses`, `Pending.excused`, `NOTICE_EXCUSE_MS`, `NOTICE_EXCUSED_MAX` | the gate, `clarified` and `cardAct` stay (R.8 asks one thing more of it); the excuse is **out**, R.2 |
+| 4.3 Clarify's start is not the person | `SendKind` and `PromptSource` `clarify`; its readers; its turn among the yeses as `over`; presence neither set nor dropped | the two types and the readers stay; a start is `clarify` only when it is certain, R.6; the yeses' entry and the presence case are **out**, R.9 |
+| 4.4 the frame and the send, refused while off | `clarify`, `clarify.result`, `ReplySends.clarify` | stay; `excuse` and its taking back are **out**, R.2; the app's opening is added, R.7 |
+| 4.5 docs | `cable.md`, the 2026-11-27 design | R.11 |
 
-### Task 4.2: the gate, the desk, the button
-
-**Effort:** high. **Depends on:** 4.1, 2.7, 2.10. **Rests on:** P14, P20.
-
-**Files:** Create `cli/src/cable/noticeRules.ts` ("The two constants", without `typed` until 5.4) and its spec; modify
-`cli/src/cable/notices.ts`, `needs.ts`, their specs.
-
-**Interfaces (produces):** `NoticeEnd` gains `'clarified'` (reason `clarify`, so no answer); `clarified(id): boolean`;
-`excuse(agentId): void`: `limits.excuse`, and until its next notice or `NOTICE_EXCUSE_MS` (10 min), one an agent, 20
-agents, its next card takes no part of the hour. `cardAct(card, deps)` gains `deps.rules`: `'vc'` when `rules.clarify` and
-`card.engine === 'claude'`, else `'v'`: **Codex stays `v` whatever the trial says**, in that one place.
-
-- [ ] **Step 1: Failing tests:** `NOTICE_RULES.clarify` is `false`; off: no card's `act` holds `c`, for each engine and kind;
-  on (injected): Claude Code `vc`, Codex `v`, a pane and a proceeding one `''`; `clarified` ends that card alone, `clarify`,
-  not answered; a ring in the minute, with the same line, with the hour spent: shown, once; at 10 minutes none; a quiet one
-  (the person there before) stays quiet. **Steps 2 to 6** (`Clarify, off: the gate, the desk, the button`).
-
-### Task 4.3: Clarify's start is not the person
-
-**Effort:** high. **Depends on:** 2.6, 2.10. **Files:** `cli/src/cable/hosts/types.ts`, `observed.ts`,
-`cli/src/services/devices.ts` (calls in `port.observed`), their specs.
-
-**Interfaces (produces):** `SendKind` gains `'clarify'`; the record of words keeps it; `PromptSource` gains `'clarify'`.
-Readers, each with a test: `followPrompt` (3535: skipped as `dial prompt`), `chatPrompt`, `clearRang` and `clearNudged` (as
-`dial`), `byPerson` (false: no value count), `prompted` (neither set nor deleted: no presence), the `prompted` end (not
-run). **No second look:** at a `clarify` start the agent is put among the yeses as `over` and not counting, so a stop until
-its next `person` or `dial` start, or 10 minutes, is answered `nudged`: `dial_nudge_*` does not move and nothing is blocked.
-
-- [ ] **Step 1: Failing tests:** one a reader; a stop of Clarify's turn that asks: no yes, the log's word `nudged`; the next
-  `person` prompt gives it back; a person there before it keeps the next ring quiet; a sentence typed while it waits takes
-  its place and closes nothing. **Steps 2 to 6.**
-
-### Task 4.4: the frame and the send, refused while off
-
-**Effort:** xhigh. **Depends on:** 4.2, 4.3, 2.8, 2.9. **Rests on:** P15, P17.
-
-**Files:** `cli/src/cable/cableSession.ts`, `cableHost.ts`, `replySends.ts`, `cli/src/services/devices.ts` (one call), their
-specs.
-
-**Interfaces (produces):** `case 'clarify'`: `{ id: 8 hex, requestId: 1..23 B }`, answered whenever a request id can be
-read: a malformed id, or a second within 1 s of the last, `Not sent. Try again.`; the same request id gets the first's
-result. `ReplySends.clarify(id): Promise<SendOutcome>`: `rules.clarify` (off: `Not sent. Try again.`, nothing claimed, sent,
-excused or counted), the claim, the card open (`Answered elsewhere.`) and its engine Claude Code, the session, the route
-with `clarifyText` and `'clarify'`; `ok` → `excuse`, then `clarified`. The result goes after the `needs` without the row.
-**Counts:** a press counts `used` once; never `tapped`, never `voiceEnded`.
-
-- [ ] **Step 1: Failing tests:** off, the shipped rules: every frame refused, no route called, no card changed, no count
-  moved, as the devices really build it. On (injected): the bytes; Review Focus 2; the resend; the rate; a refusal excuses
-  nobody; the order of `needs` and `clarify.result`; a Codex, proceeding, sessionless or Harness card refused; `used` 1,
-  `dial_voice_*`, `dial_open_*`, `dial_notice_answered_10m` 0, `dial_wait_none` 1. **Steps 2 to 6** (`Clarify, off: the
-  frame and the send`).
-
-### Task 4.5: docs
-
-**Effort:** medium. **Depends on:** 4.4. One commit: `cable.md` (`clarify`, `clarify.result`, section 5's ignored list), the
-2026-11-27 design's rule 5. `docs/cli.md` and `cli/AGENTS.md` say nothing of Clarify while it is off.
-
-### Task S.1: the skill's sentence. **NOT TONIGHT** (one word there means measuring Claude's eval again, about $17, not approved)
-
-**Effort:** medium. **Depends on:** Clarify turned on. A commit of its own, on a branch of its own, that can be taken out
-without touching anything else: nothing in G4 reads it, as Clarify's own words carry the exception. **Files:**
-`cli/src/devices/dialSkill.ts`, its spec. After `One notice per ask, never twice.`: ` Ring again only when the person's
-Clarify asks for it.` (2,281 bytes become 2,336 of 4,096.) Red: the text differs.
+Group S (the skill's sentence, `Ring again only when the person's Clarify asks for it.`) is **gone**: nothing rings again, so
+the skill's "One notice per ask, never twice" has no exception, and its text does not change.
 
 ---
 
@@ -1058,6 +1109,472 @@ typed` → `notices.typed(found)`, else 2.10's rule.
 
 ---
 
+## Group R: Clarify asks again in its app. **To build now** (Diego, 2026-12-01), off
+
+On `feat/notice-reply`, one red commit and one code commit a task, then onto the two branches that ship (R.12). Nothing
+here waits for a machine turn but R.12's checks. `NOTICE_RULES.clarify` stays `false`; a test that needs it on injects
+it (`rules` of a unit, or the getter spy `clarifyOn()` of `devices.spec.ts`), and each task's last tests run with it as
+shipped.
+
+**The order.** `services/devices.ts` and its spec are the bottleneck and are written by one task at a time, in this
+order: R.1 (spec alone) → R.2 → R.4 → R.5 → R.8 → R.9. `observed.ts` is R.6's alone. Beside that chain, from the start:
+R.3 (a new file), then R.6 and, once R.2 is in, R.7; and R.10 (firmware), which shares no file with any. R.8 waits for
+R.5, R.6 and R.7.
+
+### Read in the code at `f705edaffb`
+
+| # | Claim of "Clarify's turn" | Verdict | Where |
+|---|---|---|---|
+| 1 | a send is recorded in the line of its agent's starts by the observed source alone: Codex's queue, the mod, a terminal typed into (herdr's adapter too) | true | `observed.ts` 784, 813, 845, 876 |
+| 2 | the Claude app's words are recorded by the copy its wake finds | true | `appWake.ts:109`; the resting row itself records nothing (`claudeAppSource.ts:197`) |
+| 3 | herdr's own rows, Herdr's, cmux's, opencode's record nothing | true | `herdrSource.ts:216`, `hcSource.ts:151`, `cmuxSource.ts:159`, `opencodeSource.ts:231`; only `wordsOut` marks them (`cableHost.ts:1369`) |
+| 4 | VS Code's and Cursor's Claude panel: by the mod | true | `observed.ts:808` |
+| 5 | so `vc`: Claude Code of the observed source with a hook heard (`Entry.caller`), and its mod or a typer that pins | true | `takesCard` 537, `cardTyper` 601 |
+| 6 | a stop after the send is told from one before it | not today: a stop leaves no count and no time | R.6 (`Entry.stops`, `stoppedAt`) |
+| 7 | the Stop's grace, its report and a yes's hold keep the agent `working` | true | `stopHeard` 1849, `stopReported` 1795, `finish` 1947 |
+| 8 | the mod's submit keeps its place in Claude Code's queue | not known; only that it runs once the session is idle | `device.js:244`, `docs/specs/2026-11-13-device-claude-orca.md:200`; R.6 trusts no order |
+| 9 | Esc is seen | by the owner's record, within 3 s | `checkOnce` 2516 |
+| 10 | a wait's end is seen | by the transcript, within 3 s, and at a start; not between two prompts in a row | `checkOnce` 2519, `setState` 2036, `asked` 2001; R.6 |
+| 11 | `needs-input` without `asked` | asks nothing on any dial, and its end is a wait's end all the same | `observed.ts:1740`, `showWaits` `devices.ts:2091` |
+| 12 | the silent end | `done`, then its summary once the answer is read, both by `toDial` | `devices.ts` 1888, 1916, 2017, 2411; `observed.ts:2100` |
+| 13 | recaps, `cardBack`, `reholdNotice`, the drawer ring nothing for an outside agent | true | `devices.ts:1968`; `cableSession.ts` `reholdNotice`; recaps serve Harness panes alone |
+| 14 | a card that comes up as another goes rings on no dial | true: it is `silent` on an old dial, and has its own need on a new one | `notices.ts` `settle` 691, `send` 710 |
+| 15 | `reask` at a prompt's end rings what never rang alone | true, and that is a real one | `notices.ts` 406 |
+| 16 | Clarify's start takes a waiting voice or draft and leaves `unwaited` (note e) | true today | `devices.ts:3983`, `dialUsage.ts` `turnStarted`; R.9 |
+| 17 | no core file is needed | true: none of this group's files is a line of `architecture.coreFiles.txt` | checked by `grep -c` |
+
+### Task R.1: the words
+
+**Effort:** medium. **Depends on:** nothing. **Rests on:** C1 (Diego has not approved the words; a change is this task
+again).
+
+**Files:** Modify `cli/src/cable/noticeReply.ts`. Test `noticeReply.spec.ts`; the same constant in `replySends.spec.ts`
+(434) and `cli/src/services/devices.spec.ts` (`clarify`, 11493, and the log check's `Clarify your`); the first words in
+`cli/evals/dial-skill/clarify.spec.ts` (298) and `run-eval.spec.ts` (391, 397).
+
+**Interfaces (produces):** `CLARIFY`, exactly the spec's "The text", on one line:
+
+```
+Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is going on, why you need me, each option and what it leads to, and what you suggest and why. You may read to get this right. This is not an answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.
+```
+
+`clarifyText`, `replyText`, `replyQuote`, `replyAge` do not change. The comment names Diego's change and the spec.
+
+- [ ] **Step 1: the failing test:** `noticeReply.spec.ts` `'is, for Clarify, its fixed text, then the notice quoted'`
+  with the text above, whole; `'says to ring nobody'`: no `ring my dial again` and no `--waiting` in it; the hostile
+  lines as before.
+- [ ] **Step 2** run (`npx vitest run src/cable/noticeReply.spec.ts`), see the text differ. **Step 3** commit red.
+  **Step 4** write it. **Step 5** run with `src/cable/replySends.spec.ts src/services/devices.spec.ts`, the eval's own
+  suite (`npx vitest run --config evals/dial-skill/vitest.config.ts clarify run-eval`, no tokens) and `npm run
+  typecheck`. **Step 6** commit (`Clarify's words: ask me again in full, in your own app`).
+
+### Task R.2: the ring again goes, whole
+
+**Effort:** high. **Depends on:** R.1.
+
+**Files:** Modify `cli/src/lib/dialNotice.ts`, `cli/src/cable/notices.ts`, `cli/src/cable/replySends.ts`,
+`cli/src/services/devices.ts`. Test their four specs.
+
+**Out, every one:** `NoticeLimits.excuse` and the half of `Counted`'s and `take`'s comments that tells of an excused
+ring (an entry with no agent is a rouse's alone again); `Notices.excuse`, `takeExcuse`, `excuses`, `NOTICE_EXCUSE_MS`,
+`NOTICE_EXCUSED_MAX`, `Pending.excused`, the `!card.excused &&` of `takeHour`, and in `notify`
+`limits.take(caller.agentId, ask.text, rang)`; `ReplySendsDeps.notices.excuse`, `ReplySends.clarify`'s `takeBack`,
+`reached` and `finally`; the `excuse` of the wiring (`devices.ts:2246`). Kept: `hour` false for a quiet or queued card,
+which are not Clarify's. Out with them: `dialNotice.spec.ts` `describe('excuse')`; in `notices.spec.ts` from `'clarified
+excuses nobody by itself'` to the end of that describe; in `replySends.spec.ts` every `excuse` and `take back` step and
+the cases at 499, 512, 698; in `devices.spec.ts` the `excuse` row of `'on, that reached its agent says so, though the
+desk throws at %s'`, `'excuse'` in the spies of `'is off as the devices build it'`, the ring at the end of `'on, reaches
+its agent…'` and its sentence. After it, `grep -rnE "excuse\(|takeBack\b|takeExcuse|\bexcused\b|NOTICE_EXCUSE"
+cli/src/cable cli/src/services/devices*.ts cli/src/lib/dialNotice*.ts` finds nothing.
+
+- [ ] **Step 1: the failing tests.** `replySends.spec.ts`, rules on: `'a Clarify that reached excuses nobody'`: the same
+  line in its minute is `limited`; another line after the minute with the hour spent is `limited`; with the hour left it
+  is `shown` and takes one of the twenty. `'a press asks the desk for the card, its pin and its claim, and ends it, and
+  no more'`: the steps are exactly `claim, listed, send, clarified, release`. `devices.spec.ts`: `'on, its agent's next
+  notice in the minute is limited'`.
+- [ ] **Steps 2 to 6** (`Clarify excuses no ring any more`). Off: the three existing `off` describes stay green,
+  unchanged but for the names above.
+
+### Task R.3: Clarify's turn, the pure part
+
+**Effort:** high (a wrong yes swallows a real notice). **Depends on:** nothing. **Rests on:** C3 to C6.
+
+**Files:** Create `cli/src/cable/hosts/clarifyTurn.ts`, `clarifyTurn.spec.ts`. Modify `cli/src/cable/hosts/types.ts`
+(one optional method, read by nothing yet). It imports nothing.
+
+**Interfaces (produces):**
+
+```ts
+export const CLARIFY_START_MS = 15_000
+export const CLARIFY_TURN_MS = 600_000
+export const CLARIFY_TURNS_MAX = 20
+
+/** What tells Clarify's start from any other, read as it is sent. */
+export interface ClarifySent {
+  /** Its hooks are heard, nothing of the dial's is ahead of it, and every start of its turn was heard. */
+  readonly sure: boolean
+  readonly rest: boolean     // the agent was at its prompt
+  readonly begun: number     // the session's last start then (Entry.begun)
+  readonly stops: number     // the stops heard then
+  answeredAt?: number        // when its route answered; none yet
+}
+/** Whether the start heard at [now] is Clarify's. Any doubt is no. */
+export function isClarifyStart(sent: ClarifySent, heard: { begun: number; stops: number; stoppedAt: number; now: number }): boolean
+
+/** Each agent's Clarify turn: quiet from its start, its end told silent, and nothing after. */
+export class ClarifyTurns {
+  constructor(now: () => number)     // monotonic or the source's own: only differences are read
+  begin(agentId: string): void
+  ended(agentId: string): void       // its turn's end is told: nothing for one that is not quiet
+  over(agentId: string): void        // a start, a prompt over, Esc, its leaving: forgotten
+  turn(agentId: string): boolean     // quiet now
+  end(agentId: string): boolean      // the last end told was its turn's
+  look(agentId: string): boolean     // either
+}
+```
+
+`isClarifyStart`: `sent.sure`, `heard.begun === sent.begun`, and: at rest, `heard.stops === sent.stops` and
+(`answeredAt` none, or `now - answeredAt <= CLARIFY_START_MS`); else `heard.stops > sent.stops` and `now - stoppedAt <=
+CLARIFY_START_MS`. `turn`, `end` and `look` are false once `CLARIFY_TURN_MS` passed since `begin`. `begin` again starts
+it again; the 21st agent drops the one begun longest ago. In `types.ts`: `takesClarify?(agent: HostAgent): boolean`,
+"whether Clarify's turn can be told for that agent. A source without it: no" (C6).
+
+- [ ] **Step 1: the failing tests.** `isClarifyStart`: true at rest before the answer, at 0 and 15,000 ms after it, and
+  at work at 0 and 15,000 ms after a stop since; false, **one row each**: not sure; another start; at rest 15,001 ms
+  after; at rest with a stop since; at work with no stop since; at work 15,001 ms after the stop; a clock that went back
+  (`now < answeredAt`) is true only within it. `ClarifyTurns`: begin → turn, look, not end; ended → end, look, not turn;
+  ended of one never begun is nothing; over after begin and after ended → none; 599,999 and 600,000 ms, in both phases;
+  begin again at 599,999 counts from there; 20 agents kept, the 21st drops the first, begun again is the newest; another
+  agent's is untouched by each call.
+- [ ] **Steps 2 to 6** (`Clarify's turn: when a start is its own, and when it is over`).
+
+### Task R.4: a notice's fourth answer, `not needed`
+
+**Effort:** medium. **Depends on:** R.2. **Rests on:** C4.
+
+**Files:** Modify `cli/src/lib/dialNotice.ts`, `cli/src/devices/notice.ts` (its comment at `runNotice`),
+`cli/src/cable/dialUsage.ts`, `cli/src/services/devices.ts` (`noticeTally`'s list, 2147). Test `dialNotice.spec.ts`,
+`notice.spec.ts`, `dialUsage.spec.ts`, `lib/dialUsageContract.spec.ts`, `services/devicesListener.spec.ts`,
+`services/devices.spec.ts` (11440's line).
+
+**Interfaces (produces):** `RESULTS` gains `'not needed'`, last. `DialUsage.noticed(engine, result, kind)`: nothing at
+all for `'not needed'`, the day's flag too. `DIAL_NOTICE_RESULTS` does not change (the backend's copy is the same
+bytes). Nothing answers it until R.9. `devices/dialSkill.ts`, `deviceClaude/start.ts` and the plugin do not change: the
+skill already says the answer carries the ask "whichever it prints", and the SessionStart line names no answer.
+
+- [ ] **Step 1: the failing tests.** `isNoticeResult('not needed')` (the test's name says four words); `notice.spec.ts`:
+  `{ result: 'not needed' }` prints `not needed`, with `--json` `{"result":"not needed"}`, exit 0, **nothing on
+  stderr**, and with a stray `id` beside it no id; a word it does not know still prints `no dial` and `unknown result`.
+  `dialUsage.spec.ts`: `noticed('claude', 'not needed', 'waiting')` adds nothing; each of the three others as before.
+  `dialUsageContract.spec.ts`: still three results, none of them `not_needed`. `devicesListener.spec.ts`: the handler
+  hands `{ result: 'not needed' }` on as it came. The day line ends `limited 0 not needed 0` per engine.
+- [ ] **Steps 2 to 6** (`Device notify: a fourth answer, not needed`).
+
+### Task R.5: a prompt's close says who wrote it (the maintainer's note a)
+
+**Effort:** medium. **Depends on:** R.4 for `devices.ts`.
+
+**Files:** Modify `cli/src/cable/notices.ts`, `cli/src/services/devices.ts` (two calls: 3623, 3966). Test both specs.
+This one is on as shipped: it changes a log word and a count in memory, no close.
+
+**Interfaces (produces):** `NoticeEnd` gains `'said'` and `'turned'` beside `'prompted'`; `NoticeReason` gains `'turn'`,
+after `'clarify'` (the day line's order too): `prompted` → `typed`, `said` → `voice`, `turned` → `turn`; `ANSWERED`
+gains `turn` (answered, as today). `prompted(caller: Mine, by: 'person' | 'dial' | 'turn'): void` ends by `prompted`,
+`said`, `turned`. The calls: a pane's `turn_started` says `'turn'`; `port.observed` its `source`. What it closes does
+not change.
+
+- [ ] **Step 1: the failing tests.** `notices.spec.ts`: the table of ends (1569), one row an end; the three `by`; the
+  day line with eight words, in order. `devices.spec.ts`: a typed prompt closes a proceeding card by `typed`; **a plain
+  voice's start heard before its send answered closes it by `voice`, and `spoken` then finds none, `closes().voice` 1**;
+  a pane's turn start by `turn`, answered, `dial_notice_answered_10m` as before; one voice that closes three cards
+  counts three. Every other reader of `NOTICE_REASON` and of the line is named in the commit.
+- [ ] **Steps 2 to 6** (`Notice ends: a prompt says who wrote it`).
+
+### Task R.6: the source tells Clarify's turn
+
+**Effort:** xhigh (identity, concurrency: this decides what is swallowed). **Depends on:** R.3. **Rests on:** C3, C6.
+
+**Files:** Modify `cli/src/cable/hosts/observed.ts`. Test `observed.spec.ts` (and `appWake.spec.ts`: the words' kind
+reaches the copy).
+
+**Interfaces (consumes):** R.3's. **Produces:**
+- `takesClarify(agent): boolean`: `takesCard(agent)`, Claude Code, and `Entry.caller !== undefined`.
+- `clarifyTurn(agentId): boolean`: listed, live, **`working`**, and `ClarifyTurns.turn`. At a prompt it is false: a
+  notice then is the answered agent's, or a background process's, and rings.
+- `clarifyEnd(agentId)`, `clarifyLook(agentId)`: `ClarifyTurns.end`, `.look`. `askedQuietly(agentId): boolean`: the
+  prompt it waits on came in that turn; kept until that prompt is over, whatever the turn does.
+- `Entry` gains `stops` (0) and `stoppedAt`, set at every `turn-stop` before `stopHeard`; `askedQuiet?: true`; and
+  `alone?: boolean`: its turn is the only one there is, as far as its hooks say. At a `turn-start`: `source ===
+  'clarify'`, or the state was neither `working` nor `needs-you` **and** (`sentStop` or `startedAtPrompt`) as the start
+  came; a stop heard while not `working` makes it false. With no start heard yet it reads as `startedAtPrompt`. It needs
+  nothing of typing's `queued`.
+- `DialPrompt` gains `clarify?: ClarifySent`. `deliver`, for `clarify` alone, first awaits `clarifySent(e)` and asks
+  `live(e)` again after:
+  - the record: `openSessions.owners()` → that session's owner → `busy(owner)`, in all at most `STAMP_WAIT_MS`; no
+    owner, a throw or the time passed is not known. Nothing is awaited for plain words or a card's.
+  - `rest`: neither `working` nor `needs-you`, no `heldStop`, and the record idle, or not known and `alone`. A record
+    that says busy is never rest.
+  - `ahead`: a record in line younger than `DIAL_PROMPT_TTL_MS`, another open send to it (`WordsOut.open` past its own),
+    or words with no record (`unstartedAt`) younger than that.
+  - `sure`: Claude Code, `caller !== undefined`, not `ahead`, and either `rest`, or at work by its hooks (`working`,
+    `needs-you`) and `alone`. Rest by its hooks and busy by the record is neither. `begun`, `stops` as they are then.
+  - `answeredAt`: for the mod as its record is made (after `taken`), for a terminal once `type` said `true`.
+- `promptSource(entry, e, now, before)`, `before` being `begun` ahead of this start: the record it shifts is `clarify`
+  when `isClarifyStart` says so, else `dial`, as it is for every other kind. Never of a relayed start, which takes none.
+- `ClarifyTurns` is told: `over` at every `turn-start` (before `begin`, which a `clarify` start then calls),
+  `session-start`, `session-end`, `remove`, and a `turn-stop` heard while not `working`; in `setState`: from `needs-you`
+  to anything else `over`; else to `done` or `error` `ended`; to `idle` `over`; in `asked`: `over` when one was asked
+  already, then `askedQuiet` is `turn(id)`, cleared in `clearAsked`.
+
+- [ ] **Step 1: the failing tests,** `describe("ObservedSource and Clarify's turn")`, on the specs' own rigs (`setup`,
+  `rung`, `given`):
+
+**Begins** (`ingest` answers `clarify`, `clarifyTurn` and `clarifyLook` true): its mod at rest; its mod at work, after a
+stop; a terminal typed into, its start heard before `type` answered and after; herdr's adapter; the Claude app's copy by
+`appWake`; its second Clarify in a row; with the record idle though a message was queued in the turn before; with no
+owner and every start heard.
+
+**`UNSURE`, one row each: `ingest` answers `dial`, `clarifyTurn` and `clarifyLook` are false, the record is used up (the
+next start is `person`), and nothing of the turn is held:** 1. a person's prompt between the send and its start (it
+takes the record; Clarify's own start is then `person`); 2. the same in the 5 s the mod waits for its poll; 3. a relayed
+start between; 4. a `session-start` between (`/compact`); 5. plain words ahead in line; 6. a Voice on another card
+ahead; 7. another send open; 8. a wake's words with no record; 9. at rest, 15,001 ms after the answer; 10. at rest, a
+stop since; 11. at work, no stop since (Esc, `turn-error`); 12. at work, 15,001 ms after the latest of two stops; 13.
+sent in the grace of a stop heard before it, and while its report is awaited; 14. **a message queued before it, at
+work,** whose hook runs again as it is delivered; 15. a stop heard in no turn before it, the record not known; 16. **the
+hooks say rest and the record says busy** (a turn another plugin's Stop hook keeps going; a queued message's own turn):
+typed at Enter, and by the mod; 17. the record not known (no owner, a throw, a read that hangs 1 s) and its first hook
+came in the middle of a turn (`subagent-start`; `turn-start` with no stop and no session's start heard); 18. no hook
+heard (the scan's; a pairing's), by its mod; 19. Codex, by its queue; 20. more than 10 minutes in line. In row 2 the
+person's start is `person`, as no record is there yet.
+
+**Not sent, or not known to be:** each refusal of the mod, a terminal and the queue leaves no record and begins nothing;
+`false`, which may have typed them, the same. A session that ends while the record is read is sent nothing.
+
+**`ENDS`, one row each: `clarifyTurn` true right before, false right after, and `clarifyEnd` as said:** a stop, at its
+grace's end (true until then) → end; a stop held for its report, at the report, early and late, and at 6 s with none →
+end; a stop while its subagents run → still on, the lead's own → end; `turn-error` → end; Esc by the owner's record → no
+end; `turn-aborted` → no end; **each next start: the person's, a relayed one, plain words', a card's, another Clarify's
+that is not certain, a `session-start`** → no end; a permission answered (the transcript grows) → no end; `needs-input`
+alone, answered → no end; a second prompt with nothing between → no end, and the second one's `askedQuietly` is false; a
+stop heard while it waits → no end; `session-end`, and back after it; its process gone (`tick`); pushed out at 50
+sessions; its folder found to be Harness's own; 599,999 and 600,000 ms; the 21st agent; a new source (a restart); a stop
+after its end, in no turn → `clarifyEnd` false.
+
+**Other:** while it waits on a prompt `clarifyTurn` is false and `askedQuietly` true, still true past the 10 minutes,
+false once it is over; another session's and another engine's state is untouched by each; `takesClarify` over mod, each
+typer that pins and one that does not, the scan's, Codex, ended, not listed, `asked` alone heard; plain and card words
+make no read of the record and their starts are as before (`given`'s existing tables), `'each words\' turn is what they
+were, in the order they went'` with Clarify alone first. **Off:** with no `clarify` send `clarifyTurn`, `clarifyEnd`,
+`clarifyLook` and `askedQuietly` are false through every event of the file's own hook script.
+
+- [ ] **Steps 2 to 6** (`Observed sessions: Clarify's turn, told from every other`).
+
+### Task R.7: the app comes forward
+
+**Effort:** high. **Depends on:** R.2, R.3. **Rests on:** C2.
+
+**Files:** Modify `cli/src/cable/cableSession.ts`, `cli/src/cable/cableHost.ts`, `cli/src/cable/replySends.ts`. Test
+their three specs.
+
+**Interfaces (produces):**
+- `cableSession.ts`: `export type ClarifyOutcome = SendOutcome & { agentId?: string }`; `CableHost.clarify?(id):
+  Promise<ClarifyOutcome>`; `CableHost.bringAgent?(agentId: string): Promise<boolean | 'superseded'>`.
+- `ReplySends.clarify(id): Promise<ClarifyOutcome>`: a send that reached answers `{ ok: true, agentId: pin.agentId }`;
+  every refusal has none.
+- In the session `clarifies` keeps `{ frame: Message; agentId?: string }`. After the frame is sent (or could not be: the
+  cable was pulled), **once, for the press that asked and never for its resend,** and with an `agentId`:
+  `host.bringAgent(agentId)`, not awaited. What came of it is one log line, `cable: clarify open → ok`, `not opened`,
+  `superseded` or `failed · <kind>`, and changes nothing.
+- `cableHost.bringAgent(agentId)`: its outside entry → `openOnPage(entry, ++this.brings)`, none → false. `openAgent`'s
+  `taps`, `tapped`, `tappedUnlisted`, `openEnded` and `pickApp` are not called; no `focus`, `agents` or `apps` frame is
+  sent and no record of where a dial is (`desiredFocus`, `swipeGeneration`) moves. The page it turns to at that app's
+  settle is what it is at any rest: the opener says `dialBrings`.
+- `cableHost.takesClarify(on: HostEntry | undefined): boolean`: as `takesVoice` (844), by `source.takesClarify`.
+
+- [ ] **Step 1: the failing tests.** `cableSession.spec.ts`: on ok the order is `needs`, `clarify.result`, then
+  `bringAgent`, once; a slow one (never answers) holds no later frame; a throw, a rejection, `false` and `superseded`
+  change nothing and are the log's words; the resend in flight and after opens nothing; the second dial's `Answered
+  elsewhere.` opens nothing; refused, and the off host's: nothing; the link gone before the answer: opened, no frame; a
+  host with no `bringAgent`; `openAgent`, `pickApp`, `turned`, `focus` not called, `focusRecorded()` the same, **for a
+  round dial and a Pro beside it**. `cableHost.spec.ts`: `bringAgent` runs the source's `focus` once, joins one under
+  way, is superseded by a later rest; not listed, a Harness agent, a source with no `focus`: false; **no count, no
+  `tapped`, no end of a card**; `takesClarify` over each source. `replySends.spec.ts`: the `agentId` on ok alone; off:
+  none.
+- [ ] **Steps 2 to 6** (`Clarify brings its agent's app forward, once it was sent`).
+
+### Task R.8: the button where its turn can be told, and a prompt in it
+
+**Effort:** high. **Depends on:** R.5 (for `devices.ts`), R.6, R.7. **Rests on:** C3, C6.
+
+**Files:** Modify `cli/src/cable/needs.ts`, `cli/src/services/devices.ts` (`Needs`'s deps; `ask` 2068,
+`countOutsideWaits` 2075, `showWaits` 2090). Test `needs.spec.ts`, `devices.spec.ts`.
+
+**Interfaces (produces):** `NeedsDeps.clarify(agentId): boolean`, kept a second an agent beside `voice`; `cardAct`:
+`'vc'` when `rules.clarify`, Claude Code and `clarify(agentId)`, else `'v'`. `Needs.waits(open, shown, unheard, quiet:
+ReadonlySet<string>)`: one in `quiet` gets no `newAt`; one that leaves `quiet` while it still waits (another prompt took
+its place) becomes new then. In `showWaits`: `quiet` is the agents `observed.askedQuietly` names; a quiet wait is held
+and not asked (`cable.hold`, then `redrawNotices([agentId])`), so that it is a row on every dial; `shown`'s entry keeps
+whether it was quiet, and one that is not any more is closed and asked; it is no wait of `countOutsideWaits` while
+quiet, as those count the dial's rings (O18). Wiring: `clarify: (agentId) =>
+cableHost.takesClarify(rowEntries.get(agentId))`.
+
+- [ ] **Step 1: the failing tests.** `needs.spec.ts`: each `act`; a quiet wait's row has neither `ring` nor `take`,
+  keeps its id through a tab's cover, a changed line and a replug, and is not new when the turn's quiet ends; not quiet
+  any more: `ring` and `take`, the same id. `devices.spec.ts`, on: no `vc` for herdr's own row, a session the scan
+  found, a resting Claude app row (O19), Codex; `vc` once its first hook came. **A permission in Clarify's turn: no
+  `question` frame on an old round dial and a Pro, a row in both drawers that opens to its words; on a needs dial a row
+  with `Answer in <app>`, no `ring`, no `take`, gone once answered; the wake, the beep and the count untouched; a
+  changed line and a window's tab in between ring nothing. The next prompt of that agent rings on each of the three,
+  also with the same words, and when nothing was heard between; so does one after the quiet's 10 minutes; another
+  agent's rings meanwhile.** **Off:** every existing wait test unchanged; no row's `act` holds `c`.
+- [ ] **Steps 2 to 6** (`Dial needs: Clarify where its turn can be told, and a prompt in it rings nothing`).
+
+### Task R.9: Clarify's turn rings nothing, and what comes after it rings
+
+**Effort:** xhigh. **Depends on:** R.4, R.8. **Rests on:** C4, C5, P14.
+
+**Files:** Modify `cli/src/cable/notices.ts`, `cli/src/services/devices.ts`, calls only. Test both specs, and
+`replySends.spec.ts` (the desk its rig builds takes the new dep, `() => false`).
+
+**Interfaces (produces):**
+- `NoticesDeps.clarifying(agentId: string): boolean`. `notify`: after `connected` and the caller's resolve, before its
+  cards, presence and the limits are read: `answer('not needed')`, no card, nothing taken, nothing written. Wired to
+  `observed?.clarifyTurn(agentId) === true`: the desk's caller is the observed id only while no Harness pane holds that
+  session, so the same session in a pane is never held.
+- `notice` (3528): `noteRang` not for a notice that is held (the same question, asked before it).
+- `nudged` (2356): `observed?.clarifyLook(stopped) || nudgeOf(agentId)` → `nudged`. `noteNudged`, its `phase` parameter
+  and the comment of `nudgedAgents` are as at `23f02d1093`.
+- `port.observed`: `clearRang`, `clearNudged` at a `clarify` start as today, with no `noteNudged`; `prompted` is dropped
+  at every start that is not the person's, with no case for Clarify; `usage.turnStarted` is not called for `clarify`
+  (note e), `usage.hooked` is.
+- `toDial`: `const clarified = event.kind !== 'processing' && observed?.clarifyEnd(event.agentId) === true`, read as the
+  card comes, handed to `dispatch(event, notice, clarified)`. `done`: no `rouse`. `summary`: right after the notice
+  rule, `silent`, tallied `rule:clarify`. `error`: everything it clears today, then `turnDone`, then `summary(agentId,
+  'The turn failed', 'The turn failed', 'list', undefined, false)` and `cardBack(agentId, 'list')`, tallied
+  `rule:clarify`, with no `turnAnnounced`; `noteTurn` keeps it as failed, so Needs you keeps its row.
+
+- [ ] **Step 1: the failing tests.** In `notices.spec.ts`: `not needed` for each kind and for a caller with other cards;
+  `stored()`, `rows`, `needCards`, `changed`, the limits and the hour as before it; with no dial `no dial`; **the first
+  notice after it, another line, is `shown` and rings, and is not `limited`.** In `devices.spec.ts`, with Clarify on and
+  the send by `host().sendTurn(ID, words, 'clarify')` as its tests do:
+
+**`ENDS`, the heart: Clarify's turn is under way, over a minute after the card rang; that end comes, and at once the
+agent runs `device notify --waiting` with a new line. It is `shown`, has an id, and rings once on an old round dial, a
+Pro and a needs dial (`ring` and `take`), and the next stop that asks is answered `notice`.** One row each of: its Stop
+at the grace's end; its Stop by the report's no; its Stop with no report; its Stop after its subagents'; `turn-error`;
+Esc; the person's prompt at rest; **the person's prompt queued while it works**; a relayed start; plain voice; a Voice
+on another card; a Clarify that is not certain; a `session-start`; a permission answered; **a permission answered and
+the notice before the transcript was read** (`shown` at once, and it rings as that prompt is seen to be over, as any card
+behind a prompt does); a question form answered, then a second prompt with nothing between;
+`session-end` and the session resumed; gone from the list and back; 10 minutes; the 21st agent; the devices restarted. A
+dial unplugged and plugged in again during the turn ends nothing, and the notice after its end rings on it.
+
+**`UNSURE`, the same assertion, for each of R.6's rows,** the notice coming inside the turn that Clarify's words made
+(or may have).
+
+**`PROMPTS`: a person's prompt queued before the send, between the send and its start, and after its start:** the notice
+of that prompt's own turn rings, in each. **`OTHERS`, during the turn:** another agent of the same folder and app;
+Codex; a caller with no session; **the same session under a Harness pane (`core.agents.advertised` names it): all
+ring.**
+
+Also: every kind answers `not needed`, with no card, no frame on any of the three dials, no `dial-notices.json` write,
+no usage name, one log line `[device] notify · claude · not needed · waiting`; `--list` and `--done` in it as ever; a
+stop of it that asks `nudged`, before and after its end, held by nothing, none after the next start of any kind, none
+after a prompt of it was over; its end silent in All and in Needs you, its answer on the tile (`summary` `silent`), also
+when the answer is read late and when a dial attaches between; a failed one: `list`, no `turn.error`, no beep, a row in
+both modes; the next turn's end and failure as usual; its other cards: a quiet one is not roused at its end and is at
+the next turn's, one that comes up in the place of the one that went rings on no dial, one held behind a prompt of it
+that never rang rings as that closes. **Counts:** the voice and the draft that wait are not taken by its start,
+`unwaited` has none of it, a person's prompt after it within 10 minutes is `done_away_prompted_10m` (this turns
+`'Clarify\'s start is no prompt of the person\'s'` around, named in the commit), presence is dropped by it (`'leaves the
+person where they were…'` goes), `dial_nudge_*` does not move. **One end to end, as the devices build it:** press → the
+words → the row gone → the result → the app → the turn → silence → the person answers → the next notice rings. **Off, as
+shipped:** the same script of events with the press refused: every notice rings, every end and prompt is as at
+`8a9e398dcd`, nothing is `not needed`, no app opens.
+
+- [ ] **Steps 2 to 6** (`Clarify's turn rings nothing, and what comes after it rings`). `npm run test:core` (100% of
+  `services/`) is R.12's, so every branch this task adds to `devices.ts` has its case above.
+
+### Task R.10: the round firmware, `Continue in <app>`
+
+**Effort:** high. **Depends on:** nothing. **Rests on:** C2, P15. Host tests alone: no build, no flash, no port.
+
+**Files:** Modify `devices/harness-device/firmware/main/ui/habitat/ui_habitat.c`. Test `test/test_touch_ui.py`,
+`test/test_needs.c` (the rows' half of the order below); the stand-in state `s` alone in `test/test_voice_ui.py`,
+`test_draft_ui.py`, `test_question_ui.py`. `needs.c`, `needs.h` and the wire do not change: the daemon's frames are the
+ones of today.
+
+**Interfaces (produces), in `ui_habitat.c`:**
+- `#define CONTINUE_VIEW_MS 3000u`; in `s`: `char clarify_request[24], clarify_where[24]; uint32_t clarify_ms; bool
+  clarify_shut;`, set in `needs_clarify` from the send and the row's `where` (its row goes before its answer), forgotten
+  in `ui_needs_forget`.
+- `ui_needs_replace`: when the page that went is the one its Clarify is on its way for and none may stand in its place,
+  `clarify_shut` is set **after** `needs_back()`; `view()` clears it. So it says "the screen closed by its own Clarify,
+  and nothing moved since".
+- `ui_clarify_result`: `mine` is the same request, under `HT_NEEDS_CLARIFY_MS` old; it is forgotten by any answer to it.
+  `here` is `s.view == NEEDS || s.clarify_shut`, read before anything moves. After today's work (`ht_needs_result`,
+  `needs_clarified`): `if (mine && ok && here) needs_continue()`.
+- `static void needs_continue(void)`: `s.title` `Clarify`, `s.message` `Continue in <where>`, or `Continue in the app`
+  for an empty one; `view(MESSAGE)`; when it took: `s.needs_under = true`, `s.needs_from` a `MESSAGE` becomes `HOME`,
+  `s.error_until` 3 s on (never 0). Its end (the tick, a tap anywhere, a swipe, the button) is `message_over()`'s of
+  today: the page that is open, else `s.needs_from`.
+- `needs_guard`'s `told` also for the title `Clarify`, so a take that comes meanwhile waits. `habitat_next_wake_ms`'s
+  deadlines gain `s.error_until`.
+
+- [ ] **Step 1: the failing tests,** in `needs_clarify_checks` and its neighbors, which change on purpose (`reached[]`,
+  "From every view", the finger on a pill): with the list first and with it lost; `Continue in Cursor` for 2,999 ms and
+  not at 3,000; a tap, a swipe up and the button end it early and do nothing else; then the next page (dead for 0.7 s),
+  also one that was set aside, or the view it came from with its offset and face, for each of `needs_views`; `where`
+  `""` and `the app` → `Continue in the app`; 23 letters; its `where` after the row is gone; **a take that arrives
+  meanwhile waits, and opens once it is over**; a row that goes meanwhile; **set aside, or under a voice, a question or
+  another message, as the answer comes: nothing is drawn and the view stays**; the same request answered twice, another
+  request, an answer 80 s late, one after `ui_needs_forget` and after a reboot: nothing; refused: today's line, and the
+  next press's answer is its own; unplugged meanwhile; asleep: not woken by it; the next wake no later than its end; at
+  most 31 runs, `portrait("needs-continue")`. `test_needs.c`: the rows' half of the same order (the list that takes the
+  row empties `sending`, the answer is then not of the send). Under `undefined,bounds` and `address`.
+- [ ] **Step 2** `devices/harness-device/firmware/test/run.sh` for those files. **Steps 3 to 6** (`Round firmware:
+  Clarify sent, and where to go on`).
+
+### Task R.11: docs
+
+**Effort:** medium. **Depends on:** R.9, R.10. One commit, no test. **Files:** `devices/harness-pro/docs/cable.md` (the
+paragraph "What the daemon's code would do once on": the new words, the app that comes forward, the quiet turn, `not
+needed`; `clarify.result`'s order; the dial writes `Continue in <app>` itself; `.act` with `vc`),
+`docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md` (rule 5's Clarify bullet; "eight reasons": `turn`, and
+`voice` for a prompt of the dial's; under Counts: one prompt or voice that closes N cards counts N, and on a `needs`
+dial `dial_notice_present`, `_present_roused`, `_limited` and `dial_nudge_*_rang_*` move as each quiet card is asked and
+a second card rings by itself: the maintainer's notes b and d, words alone), `cli/AGENTS.md` (the devices row: eight
+fixed words), the header comment of `devices/notice.ts`. **Not** `docs/cli.md`, the plugin's README, the skill or the
+SessionStart text: they say nothing of Clarify while it is off; what they need once it is on (`not needed`, the second
+look's fifth condition) is task 4.6's. The typing notes of the spec are open there and have no task here.
+
+### Task R.12: onto the branches that ship, and the checks
+
+**Effort:** high. **Depends on:** R.1 to R.11, reviewed. No new behavior: each commit lands as it is, red and code.
+
+- [ ] **Daemon.** In a worktree of `feat/notice-reply-daemon` (`347ded583e`), `git cherry-pick -x` of R.1 to R.9 and
+  R.11 in the order they landed (with `f705edaffb` and the plan's own commit first). It has no typing (G5) and no trial.
+  **The hunks that differ, and nothing else:**
+
+  | File | On the daemon branch |
+  |---|---|
+  | `cli/evals/dial-skill/clarify.spec.ts`, `run-eval.spec.ts` (R.1) | not there: the hunks are dropped |
+  | `replySends.spec.ts`, `needs.spec.ts`, `devices.spec.ts` | `NoticeRules` fixtures are `{ clarify }`, with no `typed` |
+  | `notices.ts` (R.5) | `NoticeEnd`, `NOTICE_REASON` have no end `typed` (the reason `typed` is there, by `prompted`); `notices.spec.ts` the same |
+  | `devices.ts` (R.5, R.9) | `port.observed` has no `typed` beside `cardOut`, and calls `notices.prompted(found, source)` alone; `nudged` has no `crons` |
+  | `observed.ts` (R.6) | no `queued` line at `turn-start` and in `stopHeard`, no `forgetCrons` at `session-start`; `alone`, `stops` and the calls to `ClarifyTurns` stand in the same places |
+
+  Proof: `git diff --stat <daemon> <feat> -- cli/src cli/e2e docs plugins` names the files it named before R and no
+  other, and `git diff <daemon> <feat> -- cli/src | grep -E "^[-+].*(clarif|Clarify|not needed)"` shows fixtures and
+  typing's own comments alone.
+- [ ] **Firmware.** `git cherry-pick -x` of R.10's two commits onto `feat/notice-reply-firmware` (`afb734ec73`): no hunk
+  differs, as only `devices/harness-device` changes. `git diff <firmware> <feat> -- devices/harness-device` is empty.
+- [ ] **The checks, on those two heads, in a turn the PM grants** ("Verification", 2 to 7). A red there goes back to its
+  task.
+
+---
+
 ## NOT TONIGHT
 
 | Task | What | Waits for |
@@ -1067,11 +1584,11 @@ typed` → `notices.typed(found)`, else 2.10's rule.
 | **N.3** | The dial eval, tiers A and B, before and after, for PR1 and PR2 (if the end turn had no room) | a turn |
 | **5.5 T-cron** | Real Claude Code, its interactive TUI, as `2026-11-30-synthetic-prompts-design.md` ran it: a container with no network, a dummy login, a local model stub, on Ken's machine. (1) a cron the model makes, (2) `/loop 5m x`, (3) a `/loop` with no interval between its rounds: in the next Stop's `session_crons`? (4) a removed one, a stopped loop, a one-shot that fired: out of it? (5) does the report come before the first round's prompt hook, 20 warm and 20 cold? (6) Esc after `CronCreate`, a resumed session, a compaction: what does the next Stop list? And messages queued while the agent works, two turns running (the second message typed during the first one's own turn): is the third read as the person's, and is a cron made there and stopped with Esc read as none? And turns with no start heard: (a) another plugin's Stop hook that blocks, (b) a Codex turn begun after a subagent or an exec ended: is a message sent in one, or after it, read as typed at rest? And a durable scheduled prompt made by another session of the same project: does this session's Stop list it, and which session's prompt hook does its round run? A limit it does not answer: a stop's report that comes twice, the second time after the next start, while that next stop's own report is lost, still reads as no scheduled prompt. (7) is the field an array with none? Pass: 1 to 5 and 7, no row of 6 that lists nothing while a cron lives, and none that reads a turn as rest. Fail: typing closes nothing for Claude Code, and P10 goes back to Diego (O11) | Diego and Ken; not allowed tonight |
 | **5.6** | `typed` on: the constant's line out, an e2e, the docs, the release note's P9 line | 5.5 passed, Ken's reading of cron and `/loop`, Diego |
-| **4.6** | `clarify` on: the constant's line out, an e2e, the docs | the trial passed, Diego |
-| **S.1** | the skill's sentence | 4.6, and the eval's cost approved |
+| **4.6** | `clarify` on: the constant's line out, an e2e, the docs (`docs/cli.md` and the plugin's README: `not needed`, the second look's fifth condition) | T.3 passed, Diego |
+| **T.3** | the new trial of Clarify's words: written, then run | C1, the PM's details of the judge's hole, a turn, "go" |
 | **G6** | 6.1 `devices` in `TURN_DELIVERERS` and `turnsLink` in `devicesProcess.ts` (**core**); 6.2 `cable/paneSends.ts`: `delivered` or `started` → ok, `rejected`, `unknown`, 20 s queued → `cancelDelivery` and "busy", 65 s in all; 6.3 `cardAct` and `heardHere` for a pane, `sendTurn` of an agent with an open card; 6.4 e2e. Each red first, planned in full when Q5 is answered | Ken's Q5 |
 | **G7** | typing in a pane: the core's signal is Ken's to draw | Ken's Q6 |
-| **R.1 to R.4** | releases: PR1 + PR2 (CLI), then PR3 (firmware), then PR4 (CLI, dark) | Diego's go each, the hour told to Ken's side, a green nightly for a CLI |
+| **Rel.1 to Rel.4** | releases: PR1 + PR2 (CLI), then PR3 (firmware), then PR4 (CLI, dark) | Diego's go each, the hour told to Ken's side, a green nightly for a CLI |
 | **H.1** | Diego's hand checks on the real dial | his go |
 
 ## Proposed to Diego (the spec's table; no task here)
@@ -1080,12 +1597,13 @@ Nothing here adds a backend event, name or allowlist. What today's numbers come 
 
 | Count today | What it means after | What would fix it |
 |---|---|---|
-| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice (PR1, PR2), and typing once on | `closed_{done,typed,voice,clarify,gone,expired,dropped}` in their place |
-| `dial_notice_shown`, `_waiting`, `_limited` | with Clarify on, a ring after it is one more `shown` for one ask, and passes a limit | a count of its own for a ring after Clarify |
+| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice (PR1, PR2), and typing once on | `closed_{done,typed,voice,clarify,turn,gone,expired,dropped}` in their place |
+| `dial_notice_shown`, `_waiting`, `_limited` | a second card of one agent rings by itself on a `needs` dial, so more take a part of the limits. Clarify adds none: what its turn rings is `not needed`, in no count | nothing |
 | `dial_wait_*`, `dial_wait_*_dial_*` | a wait ends at the first answer by voice: shorter, nobody answered faster | a new meaning from the release day, in the README |
 | `dial_wait_none` | also a wait `/clear` ended in a pane, and with Clarify on one it ended | a name of its own |
 | `dial_value_ring_*_answered_*` | answered by more ways | as `dial_wait_*` |
-| `dial_notice_present`, `_roused`, `dial_nudge_*` | unchanged: Clarify is not presence and gets no second look | nothing |
+| `dial_notice_present`, `_roused`, `dial_nudge_*_rang_*` | changed on a `needs` dial: every quiet card is asked at the turn's end, and a second card rings by itself. By Clarify alone they do not move: it is not presence and gets no second look | nothing |
+| `dial_value_done_away_prompted_10m` | with Clarify on, its start no longer spends an announced turn end: a person's prompt within 10 minutes of it counts | nothing |
 | turn ends (`rule:notice`) | silent less often: a card closes sooner, so more ends ring | nothing; said in the release note |
 
 ---
@@ -1133,7 +1651,36 @@ Nothing here adds a backend event, name or allowlist. What today's numbers come 
 | 5.2 | the listener | B.1 | medium | yes |
 | 5.3 | whether it was a person | 2.6, 4.3, 5.2 | xhigh | yes |
 | 5.4 | the end, behind the gate | 5.1, 5.3, 4.2 (file: `devices.ts` after 4.4) | xhigh | yes |
-| S.1, 4.6, 5.5, 5.6, N.1 to N.3, 6.1 to 6.4, G7, R.*, H.1 | above | | | **no** |
+| 4.6, T.3, 5.5, 5.6, N.1 to N.3, 6.1 to 6.4, G7, Rel.*, H.1 | above | | | **no** |
+
+### Group R, to build now
+
+| Task | Title | Depends on | Files shared with | Effort |
+|---|---|---|---|---|
+| R.1 | the words | | the specs of R.2 | medium |
+| R.2 | the ring again goes | R.1 | `dialNotice.ts` R.4; `notices.ts` R.5, R.9; `replySends.ts` R.7; `devices.ts` | high |
+| R.3 | Clarify's turn, pure | | none | high |
+| R.4 | `not needed` | R.2 | `devices.ts` | medium |
+| R.5 | a prompt's close says who | R.4 (file: `devices.ts`; `notices.ts` after R.2) | `devices.ts`, `notices.ts` | medium |
+| R.6 | the source tells its turn | R.3 | none | xhigh |
+| R.7 | the app comes forward | R.2, R.3 | none after R.2 | high |
+| R.8 | the button, and a prompt in it | R.5 (file), R.6, R.7 | `devices.ts` | high |
+| R.9 | its turn rings nothing, what comes after rings | R.4, R.8 | `devices.ts`, `notices.ts` | xhigh |
+| R.10 | the firmware | | none | high |
+| R.11 | docs | R.9, R.10 | none | medium |
+| R.12 | onto the branches, the checks | R.11, reviewed; a turn for the checks | none | high |
+
+```
+R.1 → R.2 → R.4 → R.5 ─┐
+        └→ R.7 ────────┼→ R.8 → R.9 ─┐
+R.3 ────┴→ R.6 ────────┘             ├→ R.11 → R.12
+R.10 ────────────────────────────────┘
+```
+
+12 tasks. The longest chain: R.1 → R.2 → R.4 → R.5 → R.8 → R.9 → R.11 → R.12 (8). At the start R.1, R.3 and R.10 run together; then R.2
+beside R.6; then R.4 beside R.7. R.6 is the longest task and is not on the bottleneck file: it starts first.
+
+### The groups before it, built
 
 39 tasks tonight (two of them, 1.4 and 2.11, are written tonight and run in the end turn), 13 not. The longest chain
 tonight, shared files counted: B.1 → 1.1 → 1.2 → 1.3 → 2.1 → 2.2 → 2.3 → 2.4 → 2.5 → 2.10 → 4.3 → 4.4 → 5.4 (13); the
@@ -1149,6 +1696,19 @@ Stop at any point of the night: each finished group stands alone on its branch.
 Isolated: throwaway homes and data folders, a private tmux server, fake engines, the in-memory backend, a fake dial on a
 pseudo-terminal (`HARNESSD_TEST_DIAL_PORT`); test accounts only. **The real-hardware path is never driven.** No check here
 runs against production. What needs a turn: "The machine".
+
+**For group R, on the daemon head and on the firmware head, after R.12's cherry-picks:** (1) each task's own specs and
+the typecheck as it is written, no turn; (2) then, on the daemon head, the focused set once, no turn: `cd cli && npm run
+typecheck && npx vitest run src/cable src/devices src/lib/dialNotice.spec.ts src/lib/dialUsageContract.spec.ts
+src/services/devices.spec.ts src/services/devicesListener.spec.ts src/architecture.spec.ts
+src/architecture.environment.spec.ts src/leanEntry.spec.ts`; (3) **in the turn the PM grants, in this order:** `python3
+scripts/local-checks.py --run` on the daemon head (it selects `cli-core`: `services/` at 100%); `npx vitest run --config
+vitest.e2e.config.ts e2e/deviceNotify.e2e.ts e2e/dialNeeds.e2e.ts e2e/deviceStopLook.e2e.ts e2e/dialUsage.e2e.ts` there
+(the day line of a notice and of a close has a word more, the second look is read in one place more); the dial eval,
+tier A then B, on `347ded583e` and on the daemon head; and on the firmware head `test/run.sh` with `IDF_PATH` and the
+IDF 5.5.4 build. **No end-to-end case runs with Clarify on:** nothing turns it on at run time, and no switch is made for
+a test. Its whole way is R.9's case in `devices.spec.ts` on real cable sessions, a real source and a fake mod; the real
+thing is seen first by Diego, at 4.6.
 
 1. **Units and types,** each task's own specs and `npm run typecheck`. No turn. PR CI runs the whole CLI suite on Linux.
 2. **Local gates PR CI does not run** (a turn): `python3 scripts/local-checks.py --run` from a clean tree at the tip; it
@@ -1174,7 +1734,7 @@ runs against production. What needs a turn: "The machine".
    could move: `needsYou` (Claude's, Orca's, VS Code's, I17) and `wait.*`, through the new ends. Every untimed check equal,
    wrong-session sends 0. A red there is a bug here: **no scenario, grader or baseline is edited,** and held-out definitions
    are not opened. Timed tier B: three runs a side, alternating, only said.
-8. **The dial-skill eval:** T.2 alone, on Diego's yes of tonight. Its own suite (no tokens) in T.1.
+8. **The dial-skill eval:** none is run for group R. T.2's result is not used; T.3 waits. Its own suite (no tokens) in R.1.
 9. **Windows and Linux.** PR CI: `linux-e2e`, `dial-hosts`, `windows-e2e` x64 (chosen by `cli/src/cable/`), whose
    `dialWindows.e2e.ts` runs over the devices' pipe as it is; a change to `services/devices.ts` also runs `firmware-checks`. Ken's machines, asked of him through the PM with the PR, its SHA and numbered steps:
    a card's words by the plugin's follower and by Codex's queue on the Windows VM and the Dell, PR5's report under
@@ -1189,12 +1749,15 @@ runs against production. What needs a turn: "The machine".
     6. A permission: `Answer in Ghostty`, no pill. A pane's question: `Tap to open`, its answer screens.
     7. Plain voice from a face: every card of it goes. `/clear` in a pane: gone.
     8. Unplug, plug: no page, the bell counts. A Pro beside it: as before.
-    9. He types an answer, and it stays (typing is off); no Clarify anywhere (it is off).
+    9. He types an answer, and it stays (typing is off); no Clarify anywhere (it is off). Once 4.6 is in, and not before: Clarify on
+       a card in Ghostty, VS Code's panel and the Claude app: the words, the app in front, `Continue in <app>`, the agent asks again
+       there, the dial is silent; he answers, and the agent's next `--waiting` rings. A permission in that turn: behind the bell.
     10. The way back: the CLI before PR2: today's screens at the next plug, no flash.
 12. **What nobody can test before a release:** the push of the published image to a real dial and its first minutes; a
     real Codex's queue and a real Claude Code's Stop timing over days; 24 hours of a card; two real dials on one desk; an
-    agent's answer to a quote outside the trial's scenarios; whether 2 s and 0.7 s feel right (P2). Field watch for 7 days
-    after each release: the seven words and the day line in the log, against the note that the counts are not comparable.
+    agent's answer to a quote outside the trial's scenarios; whether 2 s and 0.7 s feel right (P2); whether Claude Code keeps the mod's
+    words behind a queued message (R.6 trusts it nowhere). Field watch for 7 days after each release: the eight words and the day line
+    in the log, against the note that the counts are not comparable.
 
 ---
 
@@ -1219,5 +1782,36 @@ runs against production. What needs a turn: "The machine".
 - **O14** The runner wants a person to approve the changed harness (`--approve-harness`, T.1 step 7). No agent of this run
   adds it on its own. Pick: the PM reads the diff and says it stands for Diego's word of 2026-11-30, or Diego reads it in
   the morning and the trial waits.
+
+Of group R (2026-12-01). Each pick below errs to ring, so the tasks are written by it; a "no" changes one task:
+
+- **O15** The spec's "same call as a tap" counts a tap, ends cards and moves the dial. Pick: the same open under it,
+  alone (R.7).
+- **O16** "At rest" is asked of Claude Code's own record too, up to 1 s before the words go, for Clarify alone. Without
+  it a turn the hooks do not see running is held quiet: a real notice swallowed. Pick: yes (R.6).
+- **O17** A start heard in the turn Clarify was sent into makes it uncertain, so someone who queues messages while the
+  agent works gets a Clarify whose turn may ring. Pick: yes (R.6).
+- **O18** A prompt of Clarify's turn rings nothing, so it is no wait in `dial_wait_*` (those count the dial's rings).
+  Pick: not counted (R.8).
+- **O19** A resting row of the Claude app (no process) keeps `v`: its hooks are not heard as the button is drawn, though
+  its turn could be told once the app has woken it. Pick: no Clarify there, by C6's letter (R.6, R.8).
+- **O20** A notice while the agent waits on a prompt of Clarify's turn rings (as that prompt closes), since the answer
+  may be seconds old. A background process of that session can ring so. Pick: rings (R.6).
+- **O21** Two prompts with nothing between (parallel tools): the second ends the quiet and rings, also when the first
+  still stands. Pick: yes (R.6).
+- **O22** After a prompt of that turn is over the second look is back too, against "until the next start". Pick: back
+  (R.6).
+- **O23** A failed turn of Clarify's is `turn.done` and a `list` summary `The turn failed`, as `turn.error` rings by
+  itself. Pick: yes (R.9).
+- **O24** With no dial attached a notice of that turn is answered `no dial`, as ever. Pick: yes (R.9).
+- **O25** `Continue in <app>` is drawn only while the needs screen is up, or closed by that very row and nothing moved
+  since; a person who set it aside, spoke or looked elsewhere gets no screen, and the app comes forward all the same.
+  After 80 s nothing is drawn. Pick: yes (R.10).
+- **O26** T.3's `notified` is hard, 0 of n, though the devices hold such a ring back. Pick: hard: the words are what is
+  measured.
+- **O27** What is left to swallow, and is not closed: a prompt someone sends in that very session in the moment between
+  Clarify's send and its start (the spec's own "Left"), and, where that start's hook never comes, for 15 s after the
+  answer. Nothing a hook says tells them apart without its prompt's words, which is a core file. Pick: said in the
+  release note of 4.6, not built.
 
 **Proposals, not built here:** a round firmware build in CI; `firmware/RELEASE.md` rewritten to what happens.
