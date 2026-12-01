@@ -62,7 +62,13 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
     expect(entry.docsExamined, JSON.stringify(plan(read))).toBe(entry.nreturned)
   }
 
+  // Retired: taken from an older CLI, kept until its TTL, and read by no review.
+  const retired = 'dial_notice_answered_10m'
+  expect(await db.productUsageTotal.findMany({ where: { metric: { endsWith: retired } }, select: { metric: true, value: true },
+    orderBy: { metric: 'asc' } })).toEqual([{ metric: retired, value: 5 }, { metric: `staff:${retired}`, value: 1 }])
+
   const rows = await review.readDialRows(db, now)
+  expect(rows.filter(r => r.metric.endsWith(retired))).toEqual([])
   const value = (metric: string) => rows.find(r => r.metric === metric)?.value
   expect(rows.filter(r => r.dayUtc < ago(28)).map(r => [r.metric, r.value])).toEqual([['dial_used_installation_days', 6]])
   expect([value('voice_dial_clips'), value('voice_dial_audio_s'), value('voice_rest_clips'), value('voice_rest_audio_s')])
@@ -79,7 +85,7 @@ it('counts the dial outside the team and the team apart, a dial clip and a rest 
     .find(r => r.name === name)
   expect(skill(section.outsideTeam, 'claude: skill installed (computer-days)')?.computers.day).toBe(5)
   expect(skill(section.outsideTeam, 'Reach: shown')?.events?.day).toBe(10)
-  expect(skill(section.outsideTeam, "Answered: the person's prompt within 10 min")?.events?.day).toBe(5)
+  expect(section.outsideTeam.find(s => s.name === 'Dial skill')!.rows.filter(r => r.name.startsWith('Answered'))).toEqual([])
   expect(skill(section.team, 'claude: skill installed (computer-days)')?.computers.day).toBe('<5')
   expect(section.voice.outsideTeam.dial.clips.day).toBe(1)
   expect(section.voice.outsideTeam.rest.clips.day).toBe('<5')

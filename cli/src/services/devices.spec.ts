@@ -18058,8 +18058,11 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
   })
 
   describe('the dial skill\'s use (docs/plans/2026-11-26-dial-skill-usage-design.md)', () => {
-    /** How many shown notices the person's prompt answered within 10 min. */
-    const answered = async (port: DevicesPort): Promise<number> => (await counted(port)).dial_notice_answered_10m ?? 0
+    /** The counts of the waits: where each was answered and how fast, and the rings answered within 10 min. The two
+     *  retired answer counts too, which no test expects. */
+    const waitsOf = (counts: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(counts)
+      .filter(([name]) => /^dial_wait_|^dial_value_ring_answered_10m$|^dial_notice_(present_)?answered_10m$/.test(name)))
+    const waits = async (port: DevicesPort): Promise<Record<string, number>> => waitsOf(await counted(port))
     /** The outside agent sess-1's notice, as its session's `harness device notify` sends it. */
     const outsideNotice = (listener: ReturnType<typeof fakeListener>, text: string) =>
       expect(listener.notice({ text, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
@@ -18095,7 +18098,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       port.observed(hook('turn-start'))
       await vi.advanceTimersByTimeAsync(599_000)
       done(listener, 'sess-1', listed(listener, 'sess-1')[0])
-      expect(await answered(port)).toBe(1)
+      expect(await waits(port)).toEqual({ dial_wait_elsewhere_2m_to_10m: 1, dial_value_ring_answered_10m: 1 })
     })
 
     // Rule 5 (the PM, after the final review): an other card closes at the person's own prompt, as before this design,
@@ -18111,7 +18114,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       await vi.advanceTimersByTimeAsync(599_000)
       port.observed(hook('turn-start'))
       expect(listed(listener, 'sess-1')).toEqual([])
-      expect(await answered(port)).toBe(1)
+      expect(await waits(port)).toEqual({ dial_wait_elsewhere_2m_to_10m: 1, dial_value_ring_answered_10m: 1 })
     })
 
     it.each(['Proceeding · Ship it · Doing: the tests', 'Connect the VPN'])(
@@ -18125,7 +18128,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(listed(listener, 'sess-1')).toHaveLength(1)
         const counts = await counted(port)
         expect(counts).toMatchObject({ dial_notice_shown: 1 })
-        expect(Object.keys(counts).filter((name) => /answered|^dial_value_/.test(name))).toEqual([])
+        expect(Object.keys(counts).filter((name) => /answered|^dial_value_|^dial_wait_/.test(name))).toEqual([])
       })
 
     // Rule 5 (the PM, 2026-11-27): a Harness agent's other card goes at its turn_started, as before this design, and counts
@@ -18140,7 +18143,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       for (const agentId of ['h1', 'h2']) port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started' } })
       expect(listed(listener, 's-h1')).toEqual([])
       expect(listed(listener, 's-h2')).toHaveLength(1)
-      expect(await answered(port)).toBe(1)
+      expect(await waits(port)).toEqual({ dial_wait_elsewhere_2m_to_10m: 1, dial_value_ring_answered_10m: 1 })
     })
 
     it('the person\'s prompt alone answers none, nor does the dial\'s voice', async () => {
@@ -18153,7 +18156,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       notice(listener, 'h1', 'Waiting · Connect the VPN')
       seen.host.voiceEnded!({ outcome: 'sent', agentId: 'h1', since: Date.now(), spoken: Date.now() })
       port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
-      expect(await answered(port)).toBe(0)
+      expect(await waits(port)).toEqual({})
     })
 
     it('its agent\'s close past 10 minutes, and its agent leaving, answer none', async () => {
@@ -18166,21 +18169,23 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       await vi.advanceTimersByTimeAsync(600_000)
       done(listener, 'sess-1', listed(listener, 'sess-1')[0])
       port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
-      expect(await answered(port)).toBe(0)
+      expect(await waits(port)).toEqual({ dial_wait_elsewhere_over_10m: 1, dial_wait_none: 1 })
     })
 
-    it('a dial unplugged keeps it: its agent\'s close answers it', async () => {
+    it('a dial unplugged keeps the card, still its agent\'s to close, and ends its wait uncounted', async () => {
       const { port, listener } = withNotices()
       port.observed(hook('session-start'))
       await attach(port)
       outsideNotice(listener, 'Waiting · Connect the VPN')
       seen.host.watching!(false)
-      done(listener, 'sess-1', listed(listener, 'sess-1')[0])
-      expect(await answered(port)).toBe(1)
+      const open = listed(listener, 'sess-1')
+      expect(open).toHaveLength(1)
+      done(listener, 'sess-1', open[0])
+      expect(await waits(port)).toEqual({})
     })
 
     // Not a ring: the waits keep meaning the dial rang (docs/plans/2026-11-26-needs-you-right-design.md, Part 2).
-    it('a notice held quiet counts as such, opens no wait, and its close counts', async () => {
+    it('a notice held quiet counts as such and opens no wait', async () => {
       vi.useFakeTimers()
       const { port, listener } = withNotices()
       await attach(port)
@@ -18195,18 +18200,17 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       // Its agent leaving ends the rung one's wait with no answer.
       port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
       const counts = await counted(port)
-      expect(counts).toMatchObject({
-        dial_notice_shown: 2, dial_notice_present: 1, dial_notice_answered_10m: 1, dial_notice_present_answered_10m: 1,
-      })
-      expect(Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_'))))
-        .toEqual({ dial_wait_none: 1 })
+      expect(counts).toMatchObject({ dial_notice_shown: 2, dial_notice_present: 1 })
+      expect(waitsOf(counts)).toEqual({ dial_wait_none: 1 })
       expect(readFileSync(usageFile(), 'utf8')).not.toMatch(/sess-1|s-h1/)
     })
 
     // From then a ring: the waits count it, as a rung notice's, unless it proceeds (docs/plans/2026-11-26-needs-you-right-
     // design.md, Part 2b). [open]: its cards left after the person's next prompt, which closes a proceeding one (rule 5).
-    it.each([['Waiting · Connect the VPN', 1, 1], ['Proceeding · Use Redis', 0, 0]])(
-      'a quiet notice asked at its turn\'s end counts as roused and opens its wait: %s', async (text, waits, open) => {
+    it.each<[string, Record<string, number>, number]>([
+      ['Waiting · Connect the VPN', { dial_wait_elsewhere_under_30s: 1, dial_value_ring_answered_10m: 1 }, 1],
+      ['Proceeding · Use Redis', {}, 0],
+    ])('a quiet notice asked at its turn\'s end counts as roused and opens its wait: %s', async (text, ended, open) => {
         vi.useFakeTimers()
         readers.answer.mockResolvedValue('Built.')
         const { port, listener } = withNotices()
@@ -18226,11 +18230,73 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(left).toHaveLength(open)
         for (const id of left) done(listener, 'sess-1', id)
         const counts = await counted(port)
-        expect(counts).toMatchObject({ dial_notice_present: 1, dial_notice_present_roused: 1, dial_notice_present_answered_10m: 1 })
-        expect(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_')).reduce((sum, [, n]) => sum + n, 0))
-          .toBe(waits)
+        expect(counts).toMatchObject({ dial_notice_present: 1, dial_notice_present_roused: 1 })
+        expect(waitsOf(counts)).toEqual(ended)
         expect(readFileSync(usageFile(), 'utf8')).not.toMatch(/sess-1/)
       })
+
+    // Held behind that turn, or steered into it: they answer no prompt or question the agent waits on. Each wait says as it
+    // opens whether it is a notice's.
+    describe('words queued into a running turn answer a notice\'s wait, and only a notice\'s', () => {
+      /** A voice to it, its turn running: 10 s on, with no turn of its own, it is queued. */
+      const queue = async (agentId: string) => {
+        await vi.advanceTimersByTimeAsync(1_000)
+        seen.host.voiceEnded!({ outcome: 'sent', agentId, since: Date.now(), spoken: Date.now() })
+        await vi.advanceTimersByTimeAsync(10_000)
+      }
+      const DIAL = { dial_wait_dial_under_30s: 1, dial_value_ring_answered_10m: 1 }
+      const ELSEWHERE = { dial_wait_elsewhere_under_30s: 1, dial_value_ring_answered_10m: 1 }
+      beforeEach(() => { vi.useFakeTimers() })
+
+      it.each(['Waiting · Connect the VPN', 'Connect the VPN'])('a notice rung is the dial\'s: %s', async (text) => {
+        const { port, listener } = withNotices()
+        await attach(port)
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+        notice(listener, 'h1', text)
+        await queue('h1')
+        done(listener, 's-h1', listed(listener, 's-h1')[0])
+        expect(await waits(port)).toEqual(DIAL)
+      })
+
+      it('a quiet notice asked at its turn\'s end is the dial\'s', async () => {
+        readers.answer.mockResolvedValue('Built.')
+        const { port, listener } = withNotices()
+        await attach(port)
+        // The person with sess-1, then gone to another app by the turn's end.
+        host().front('orca')
+        host().dialShows({}, { name: 'api', app: 'Orca' }, ID)
+        port.observed(hook('turn-start'))
+        outsideNotice(listener, 'Waiting · Connect the VPN')
+        host().front('vscode')
+        port.observed(hook('turn-stop'))
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        port.observed(hook('turn-start', { relayed: true }))
+        await queue(ID)
+        done(listener, 'sess-1', listed(listener, 'sess-1')[0])
+        expect(await waits(port)).toEqual(DIAL)
+      })
+
+      it('a Harness agent\'s question is elsewhere', async () => {
+        const { port } = start({ core: harnessAgent(), faults: ['fleet'] })
+        await attach(port)
+        port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'q1', questions: [] } })
+        await queue('h1')
+        port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'q1' } })
+        expect(await waits(port)).toEqual(ELSEWHERE)
+      })
+
+      it('an outside agent\'s prompt is elsewhere', async () => {
+        const { port } = start({ faults: ['fleet'] })
+        port.observed(hook('session-start'))
+        await attach(port)
+        port.observed(hook('turn-start'))
+        port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'asked', tool: 'Bash', summary: 'npm test', cwd: '/work/api' })
+        await queue(ID)
+        port.observed(hook('turn-stop'))
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        expect(await waits(port)).toEqual(ELSEWHERE)
+      })
+    })
   })
 
   // A yes to a stop, and a notice rung in the continuation it holds, once a yes (docs/plans/2026-11-26-needs-you-right-

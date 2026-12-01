@@ -451,11 +451,37 @@ it('takes the dial skill\'s names', async () => {
     'dial_notice_installation_days', 'dial_notice_claude', 'dial_notice_codex', 'dial_notice_other',
     'dial_notice_claude_installation_days', 'dial_notice_codex_installation_days', 'dial_notice_other_installation_days',
     'dial_notice_shown', 'dial_notice_no_dial', 'dial_notice_limited', 'dial_notice_proceeding', 'dial_notice_waiting',
-    'dial_notice_plain', 'dial_notice_answered_10m', 'dial_notice_present', 'dial_notice_present_answered_10m',
-    'dial_notice_present_roused']
+    'dial_notice_plain', 'dial_notice_present', 'dial_notice_present_roused']
     .map((name) => [name, 1]))
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// docs/plans/2026-12-01-waiting-answered-counts-design.md, "Names": written out from it, not from the contract's lists.
+it('takes the waiting cards\' names', async () => {
+  const every = ['installation_days', 'shown', 'answered_under_30s', 'answered_30s_to_2m', 'answered_2m_to_10m',
+    'answered_10m_to_1h', 'answered_over_1h']
+  const named = (agents: string[], ends: string[]) => agents.flatMap((a) => ends.map((e) => [`dial_notice_waiting_${a}_${e}`, 1]))
+  const counters = Object.fromEntries([...named(['claude', 'codex'], [...every, 'unprompted', 'maybe', 'none']),
+    ...named(['claude_pane', 'codex_pane', 'other'], [...every, 'unknown'])])
+  expect(Object.keys(counters)).toHaveLength(44)
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// Retired names (DIAL_RETIRED_METRICS): an older CLI still sends them, and a report refused for one is sent again for days.
+it.each(['dial_notice_answered_10m', 'dial_notice_present_answered_10m'])(
+  'takes a report with a retired name alone, as an older CLI sends it: %s', async (name) => {
+    expect((await submit({ ...good, context: cli, counters: { [name]: 2 } })).statusCode).toBe(200)
+    expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters: { [name]: 2 } })
+  })
+it('a retired name beside others is no unknown metric', async () => {
+  const counters = { dial_notice_shown: 3, dial_notice_answered_10m: 2, dial_notice_present_answered_10m: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
+// What a newer CLI sends of a report an older one left with retired names alone (cli/src/gateway/productUsage.ts).
+it('takes a report left with no name', async () => {
+  expect((await submit({ ...good, context: cli, counters: {} })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters: {} })
 })
 it('takes the second look\'s names', async () => {
   const counters = { dial_nudge_claude: 1, dial_nudge_codex: 1, dial_nudge_claude_rang: 1, dial_nudge_codex_rang: 1 }
