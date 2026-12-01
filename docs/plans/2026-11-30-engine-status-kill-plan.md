@@ -71,6 +71,8 @@ starts from `origin/main` once #4689 is merged there: first read
 - **The end-to-end fake learns the two commands (Task 3).** `e2e/harness/fakeEngine.mjs` takes both for a launch, draws its screen
   and never ends: today's SIGKILL at 5 s is all that ended it, and Codex's native half outlived even that. Without Task 3 each
   such fake, with its hooks, would stay until its daemon's close.
+  The same goes for the fakes of five rigs run by hand, where the gateway asks (`cli/scripts/local-stack-peer.ts`, `remote-viewer-peer.ts`,
+  `remote-viewers-stack.ts`, `share-harness-e2e.ts`; `tui/tests/viewer-live.mjs`): each ends once asked.
 - Besides the New dialog's probe and the gateway, `services/sessionMigrate.ts` asks (the probe of one engine, where "signed
   out" refuses). It needs no change: each ask is its own. Its test is a unit spec that runs `startEngine` as Windows, as
   `createSessionMigrate` is called with no service around it; so it is red on macOS and Linux (CI's too), before Task 1's code. Real Windows has
