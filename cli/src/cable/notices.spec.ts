@@ -16,12 +16,12 @@ const cid = (n: number): string => uuid(n).slice(0, 8)
 const qid = (n: number, again = n): string => `shown:${cid(n)}${uuid(again).slice(8)}`
 /** How many cards went for each reason: none but those said. */
 const went = (counts: Partial<Record<NoticeReason, number>>): Record<NoticeReason, number> =>
-  ({ done: 0, typed: 0, voice: 0, clarify: 0, gone: 0, expired: 0, dropped: 0, ...counts })
+  ({ done: 0, typed: 0, voice: 0, clarify: 0, turn: 0, gone: 0, expired: 0, dropped: 0, ...counts })
 /** A close's two lines: its reason, then its local day's counts. */
 const closeLog = (reason: NoticeReason, clock: number, counts: Partial<Record<NoticeReason, number>>): string[] => {
   const n = went(counts)
   return [`[device] notice · ${reason}`, `[device] notices · day ${localDay(clock)} · done ${n.done} · typed ${n.typed} · voice ${
-    n.voice} · clarify ${n.clarify} · gone ${n.gone} · expired ${n.expired} · dropped ${n.dropped}`]
+    n.voice} · clarify ${n.clarify} · turn ${n.turn} · gone ${n.gone} · expired ${n.expired} · dropped ${n.dropped}`]
 }
 /** A caller that names its cards by its agent alone, with no keys that find a restored one. */
 const by = (agentId: string) => ({ agentId, keys: [] })
@@ -1168,21 +1168,33 @@ describe('several cards an agent', () => {
     say(rig, P(1))
     say(rig, W(2))
     clear(rig)
-    rig.notices.prompted(by('a'))
+    rig.notices.prompted(by('a'), 'person')
     expect(lines(rig)).toEqual([W(2)])
     expect(rig.calls).toEqual([['close', 'a', qid(1)], ['hold', 'a', qid(2), card(W(2))]])
     expect(rig.ends).toEqual([['a', cid(1), 'proceeding', 'prompted']])
     clear(rig)
-    rig.notices.prompted(by('a'))
-    rig.notices.prompted(by('b'))
+    rig.notices.prompted(by('a'), 'person')
+    rig.notices.prompted(by('b'), 'person')
     expect(rig.calls).toEqual([])
     expect(lines(rig)).toEqual([W(2)])
     // A restored card not yet re-found is its caller's by its keys.
     const NOW = 1_800_000_000_000
     const back = desk({ clock: NOW, restored: [{ agentId: 'old', keys: ['claude:s1'], id: 'shown:k1', line: VPN, host: 'orca', at: NOW - 60_000 }] })
-    back.notices.prompted({ agentId: 'new', keys: ['claude:s1'] })
+    back.notices.prompted({ agentId: 'new', keys: ['claude:s1'] }, 'person')
     expect(back.notices.pending('old')).toBe(false)
   })
+
+  // Who wrote it changes the word a close keeps, and nothing of what closes.
+  it.each([['person', 'prompted', 'typed'], ['dial', 'said', 'voice'], ['turn', 'turned', 'turn']] as const)(
+    'a prompt by %s ends its other card as %s, counted as %s, and leaves its waiting one', (who, end, reason) => {
+      const rig = desk()
+      say(rig, W(1))
+      say(rig, P(2))
+      rig.notices.prompted(by('a'), who)
+      expect(rig.ends).toEqual([['a', cid(2), 'proceeding', end]])
+      expect(rig.notices.closes()).toEqual(went({ [reason]: 1 }))
+      expect(lines(rig)).toEqual([W(1)])
+    })
 
   it('ids are unique among pending cards', () => {
     const rig = desk({ uuids: ['3f9a1c2e-0001', '3f9a1c2e-0002', '0b1c2d3e-0003'] })
@@ -1461,7 +1473,9 @@ describe('closed is told once for each card that goes, with why', () => {
       for (let n = 3; n <= 21; n++) say(rig, VPN, `o${n}`)
     }],
     replaced: [P(1), 'proceeding', {}, (rig) => say(rig, P(2))],
-    prompted: [P(1), 'proceeding', {}, (rig) => rig.notices.prompted(by('a'))],
+    prompted: [P(1), 'proceeding', {}, (rig) => rig.notices.prompted(by('a'), 'person')],
+    said: [P(1), 'proceeding', {}, (rig) => rig.notices.prompted(by('a'), 'dial')],
+    turned: [P(1), 'proceeding', { host: 'harness' }, (rig) => rig.notices.prompted(by('a'), 'turn')],
     spoken: [W(1), 'waiting', {}, (rig) => rig.notices.spoken('a')],
     replied: [W(1), 'waiting', {}, (rig) => { rig.notices.replied(cid(1)) }],
     clarified: [W(1), 'waiting', {}, (rig) => { rig.notices.clarified(cid(1)) }],
@@ -1491,8 +1505,8 @@ describe('closed is told once for each card that goes, with why', () => {
   })
 
   const REASON: Record<NoticeEnd, NoticeReason> = {
-    done: 'done', prompted: 'typed', spoken: 'voice', replied: 'voice', clarified: 'clarify', gone: 'gone', detached: 'gone',
-    tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+    done: 'done', prompted: 'typed', said: 'voice', spoken: 'voice', replied: 'voice', clarified: 'clarify',
+    turned: 'turn', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
   }
 
   // Diego, 2026-11-30: every close keeps its reason, in fixed words, so that what took a card can be read from the log.
@@ -1510,7 +1524,8 @@ describe('closed is told once for each card that goes, with why', () => {
 
   it.each(Object.keys(ENDS) as NoticeEnd[])('%s says whether the person answered', (end) => {
     expect(NOTICE_REASON[end]).toBe(REASON[end])
-    expect(noticeAnswered(end)).toBe(end === 'done' || end === 'prompted' || end === 'spoken' || end === 'replied')
+    expect(noticeAnswered(end)).toBe(
+      ['done', 'prompted', 'said', 'turned', 'spoken', 'replied'].includes(end))
   })
 
   // Built from local time, so a day is the person's day whatever the zone the test runs in.
@@ -1524,9 +1539,9 @@ describe('closed is told once for each card that goes, with why', () => {
     rig.notices.ended('b')
     expect(rig.logs).toEqual([
       '[device] notice · done',
-      '[device] notices · day 2026-11-30 · done 1 · typed 0 · voice 0 · clarify 0 · gone 0 · expired 0 · dropped 0',
+      '[device] notices · day 2026-11-30 · done 1 · typed 0 · voice 0 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0',
       '[device] notice · gone',
-      '[device] notices · day 2026-12-01 · done 0 · typed 0 · voice 0 · clarify 0 · gone 1 · expired 0 · dropped 0',
+      '[device] notices · day 2026-12-01 · done 0 · typed 0 · voice 0 · clarify 0 · turn 0 · gone 1 · expired 0 · dropped 0',
     ])
     expect(before).toEqual(went({ done: 1 }))
     expect(rig.notices.closes()).toEqual(went({ done: 1, gone: 1 }))
@@ -1975,7 +1990,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       step(() => notices.look(false, () => [{ agentId: 'r', session: 'claude:S1', panes: [] }]))
       step(() => notices.done(by('a'), cid(1)))
       step(() => rouse('a'))
-      step(() => notices.prompted(by('b')))
+      step(() => notices.prompted(by('b'), 'person'))
       step(() => notices.tapped('b'))
       step(() => notices.attached())
       step(() => notices.look(true, () => [{ agentId: 'h', session: 'claude:H1', panes: [] }]))

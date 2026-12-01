@@ -9758,7 +9758,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(listed(listener, HARNESS)).toEqual([])
       // Fixed words: never the card's id, its line or its session.
       const closes = (n: number) => expect.stringMatching(
-        new RegExp(`^\\[device\\] notices · day \\d{4}-\\d\\d-\\d\\d · done ${n} · typed 0 · voice 0 · clarify 0 · gone 0 · expired 0 · dropped 0$`))
+        new RegExp(`^\\[device\\] notices · day \\d{4}-\\d\\d-\\d\\d · done ${n} · typed 0 · voice 0 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$`))
       expect(logs.filter((line) => /^\[device\] notices? ·/.test(line)))
         .toEqual(['[device] notice · done', closes(1), '[device] notice · done', closes(2)])
       expect(logs.filter((line) => [cardId(outside), cardId(own)].some((id) => line.includes(id)))).toEqual([])
@@ -12414,7 +12414,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await vi.advanceTimersByTimeAsync(11_000)
         })
         expect(logs).toContainEqual(expect.stringMatching(
-          /^\[device\] notices · day \d{4}-\d\d-\d\d · done 1 · typed 0 · voice 1 · clarify 0 · gone 0 · expired 0 · dropped 0$/))
+          /^\[device\] notices · day \d{4}-\d\d-\d\d · done 1 · typed 0 · voice 1 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$/))
         const counts = await counted(port)
         expect(counts).toMatchObject({ [outcome]: 1, dial_notice_answered_10m: 2, dial_used_installation_days: 1 })
         expect(waits(counts)).toEqual({ dial_wait_dial_under_30s: 1, dial_wait_elsewhere_30s_to_2m: 1 })
@@ -12482,7 +12482,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           port.observed(hook('turn-start'))
           await vi.advanceTimersByTimeAsync(11_000)
           expect(logs).toContainEqual(expect.stringMatching(
-            /^\[device\] notices · day \d{4}-\d\d-\d\d · done 0 · typed 0 · voice 0 · clarify 1 · gone 0 · expired 0 · dropped 0$/))
+            /^\[device\] notices · day \d{4}-\d\d-\d\d · done 0 · typed 0 · voice 0 · clarify 1 · turn 0 · gone 0 · expired 0 · dropped 0$/))
           await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
           done(listener, ring(listener, SECOND))
         })
@@ -19871,6 +19871,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
   describe('the dial skill\'s use (docs/plans/2026-11-26-dial-skill-usage-design.md)', () => {
     /** How many shown notices the person's prompt answered within 10 min. */
     const answered = async (port: DevicesPort): Promise<number> => (await counted(port)).dial_notice_answered_10m ?? 0
+    /** Why each card went, in fixed words. */
+    const ends = () => logs.filter((line) => line.startsWith('[device] notice · '))
     /** The outside agent sess-1's notice, as its session's `harness device notify` sends it. */
     const outsideNotice = (listener: ReturnType<typeof fakeListener>, text: string) =>
       expect(listener.notice({ text, engine: 'claude', sessionId: 'sess-1' })).toEqual(SHOWN)
@@ -19925,6 +19927,15 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(await answered(port)).toBe(1)
     })
 
+    it('the person\'s typed prompt closes a proceeding card by typed', () => {
+      const { port, listener } = withNotices()
+      port.observed(hook('session-start'))
+      outsideNotice(listener, 'Proceeding · Ship it · Doing: the tests')
+      port.observed(hook('turn-start'))
+      expect(listed(listener, 'sess-1')).toEqual([])
+      expect(ends()).toEqual(['[device] notice · typed'])
+    })
+
     it.each(['Proceeding · Ship it · Doing: the tests', 'Connect the VPN'])(
       'a relayed prompt answers neither the card nor its ring: %s', async (text) => {
         vi.useFakeTimers()
@@ -19951,6 +19962,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       for (const agentId of ['h1', 'h2']) port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started' } })
       expect(listed(listener, 's-h1')).toEqual([])
       expect(listed(listener, 's-h2')).toHaveLength(1)
+      expect(ends()).toEqual(['[device] notice · turn'])
       expect(await answered(port)).toBe(1)
     })
 
@@ -19992,6 +20004,53 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(counts.dial_notice_answered_10m).toBe(1)
         expect(Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_wait_'))))
           .toEqual({ dial_wait_dial_under_30s: 1 })
+      })
+
+      /** A plain voice's words to sess-1, whose turn's hook is heard before their send answered. */
+      const heardFirst = async (port: DevicesPort) => {
+        const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+        const send = ObservedSource.prototype.send
+        vi.spyOn(ObservedSource.prototype, 'send').mockImplementationOnce(async function (this: ObservedSource, ...args) {
+          const result = await send.apply(this, args)
+          port.observed(hook('turn-start'))
+          return result
+        })
+        expect(await host().sendTurn(ID, 'Yes, merge it')).toEqual({ ok: true })
+        expect(await poll).toEqual({ text: 'Yes, merge it' })
+      }
+
+      it.each(['Proceeding · Ship it · Doing: the tests', 'Connect the VPN'])(
+        'closes the other card by voice at its turn\'s start, heard before its send answered, and then finds none: %s', async (text) => {
+          const { port, listener } = withNotices()
+          const spoken = vi.spyOn(Notices.prototype, 'spoken')
+          port.observed(hook('session-start'))
+          await attach(port)
+          outsideNotice(listener, text)
+          await heardFirst(port)
+          expect(listed(listener, 'sess-1')).toEqual([])
+          expect(ends()).toEqual(['[device] notice · voice'])
+          voice(ID)
+          expect(spoken).toHaveBeenCalledTimes(1)
+          expect(ends()).toEqual(['[device] notice · voice'])
+          expect((spoken.mock.contexts[0] as Notices).closes()).toMatchObject({ typed: 0, voice: 1 })
+          expect(await answered(port)).toBe(1)
+        })
+
+      it('counts three by voice where it closes three', async () => {
+        vi.useFakeTimers()
+        const { port, listener } = withNotices()
+        port.observed(hook('session-start'))
+        await attach(port)
+        for (const text of [CARD, 'Waiting · Merge it now?', 'Proceeding · Ship it · Doing: the tests']) {
+          outsideNotice(listener, text)
+          await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+        }
+        await heardFirst(port)
+        expect(ends()).toEqual(['[device] notice · voice'])
+        voice(ID)
+        expect(ends()).toEqual(Array(3).fill('[device] notice · voice'))
+        expect(logs.filter((line) => line.startsWith('[device] notices · ')).at(-1))
+          .toMatch(/ · done 0 · typed 0 · voice 3 · clarify 0 · turn 0 · gone 0 · expired 0 · dropped 0$/)
       })
 
       // Held behind the running turn, or steered into it, its words start none: at 10 s they answer the notice alone.
