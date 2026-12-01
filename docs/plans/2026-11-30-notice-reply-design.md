@@ -7,7 +7,8 @@ text, the plan binds.
 **Changed on 2026-12-01: what Clarify is.** Diego: the person read the notice and it did not say enough to decide; a press
 of Clarify has the agent ask that question again, with all of it, **in its own app**. The notice leaves the dial, the
 person goes on in the app, and **nothing of it rings on the dial again**. Text A, which had the agent ring again, is gone,
-and with it all that let that ring through. Where the plan of 2026-11-30 still says otherwise, this text binds.
+and with it all that let that ring through. Where an older part of the plan still says otherwise, this text binds; where
+the plan's group R (2026-12-01, checked in the code) differs from this text, group R binds.
 
 **No build, test, Claude Code, Codex or device was run for this document.** What it says of today's code was read in the
 code; what it says of an engine's behavior was read in #4690's design and the Part 5 plan, whose authors measured it.
