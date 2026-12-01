@@ -1673,7 +1673,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A measure: the app's name only.
     desktopTimedOut: () => log('[device] open · harness · no window'),
     voiceEnded: (end) => count((usage) => usage.voiceEnded(end)),
-    spoke: (agentId) => part.call('notices', () => notices.spoken(agentId)),
+    // Never a Harness agent's, whose send answers ok whatever came of it: not even for a card it took over, back from a
+    // restart, that its session rang outside the pane (cable/notices.ts `notify`).
+    spoke: (agentId) => part.call('notices', () => {
+      if (!core.agents.advertised().some((own) => own.agentId === agentId)) notices.spoken(agentId)
+    }),
     replyPin: (id, agentId) => notices.pin(id, agentId),
     sendReply: (pin, words) => replySends.voice(pin, words),
     clarify: (id) => replySends.clarify(id),
