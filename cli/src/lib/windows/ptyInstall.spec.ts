@@ -37,12 +37,14 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'pty-install-'))
   ptyRoot = join(root, 'runtime', 'pty')
   bin = join(root, 'bin')
-  // The machine as install.ps1 leaves it: 0.10.0 in use, its two bin files copied out of its folder.
+  // The machine as install.ps1 leaves it: 0.10.0 in use, its bin files copied out of its folder.
   mkdirSync(join(ptyRoot, '0.10.0'), { recursive: true })
   for (const name of PTY_PAYLOAD_FILES) writeFileSync(join(ptyRoot, '0.10.0', name), `old ${name}`)
   writeFileSync(join(ptyRoot, 'current-pty'), '0.10.0\r\n')
   mkdirSync(bin)
   for (const name of ['harness.exe', 'harness-launch.exe']) writeFileSync(join(bin, name), `old ${name}`)
+  // harness.exe's bytes under a second name; the payload holds no hn.exe.
+  writeFileSync(join(bin, 'hn.exe'), 'old harness.exe')
 })
 afterEach(() => {
   io.written.length = 0
@@ -131,6 +133,9 @@ const STEPS: Array<[string, boolean]> = [
   ['copy harness-launch.exe to its temporary name', true],
   ['link the old harness-launch.exe aside', false],
   ['rename the new harness-launch.exe over it', true],
+  ['copy harness.exe to hn.exe\'s temporary name', true],
+  ['link the old hn.exe aside', false],
+  ['rename the new hn.exe over it', true],
 ]
 
 describe('installPreparedPty', () => {
@@ -141,20 +146,33 @@ describe('installPreparedPty', () => {
     for (const name of PTY_PAYLOAD_FILES) expect(readFileSync(join(ptyRoot, '0.11.0', name), 'utf8')).toBe(`new ${name}`)
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
     expect(readFileSync(join(bin, 'harness-launch.exe'), 'utf8')).toBe('new harness-launch.exe')
-    const aside = readdirSync(bin).filter((n) => n !== 'harness.exe' && n !== 'harness-launch.exe').sort()
-    expect(aside).toHaveLength(2)
+    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('new harness.exe')
+    const aside = readdirSync(bin).filter((n) => n !== 'harness.exe' && n !== 'harness-launch.exe' && n !== 'hn.exe').sort()
+    expect(aside).toHaveLength(3)
     expect(aside[0]).toMatch(new RegExp(`^harness-launch\\.exe\\.old-${process.pid}-\\d+$`))
     expect(aside[1]).toMatch(new RegExp(`^harness\\.exe\\.old-${process.pid}-\\d+$`))
+    expect(aside[2]).toMatch(new RegExp(`^hn\\.exe\\.old-${process.pid}-\\d+$`))
     expect(JSON.parse(readFileSync(join(ptyRoot, 'pty-pending.json'), 'utf8'))).toEqual({ version: '0.11.0', previous: '0.10.0' })
     expect(readPointer(ptyRoot, 'current-pty')).toBe('0.11.0')
     // No temporary file is left behind.
     expect(readdirSync(ptyRoot).sort()).toEqual(['0.10.0', '0.11.0', 'current-pty', 'pty-pending.json'])
   })
 
-  it('puts a bin file in even when there was none before', () => {
-    rmSync(join(bin, 'harness.exe'))
+  it.each(['harness.exe', 'hn.exe'])('puts %s in even when there was none before', (name) => {
+    rmSync(join(bin, name))
     installPreparedPty(staged(), root, realFs)
-    expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
+    expect(readFileSync(join(bin, name), 'utf8')).toBe('new harness.exe')
+  })
+
+  it('takes an hn.exe there was none of before back out when a later step fails', () => {
+    rmSync(join(bin, 'hn.exe'))
+    const before = snapshot()
+    const counter = faulty(0)
+    io.failRenameOnto = 'current-pty'
+    expect(() => installPreparedPty(staged(), root, counter.fs)).toThrow('injected EIO onto current-pty')
+    // It had gone in.
+    expect(counter.log.some((e) => /^rename .+ -> bin.hn\.exe$/.test(e))).toBe(true)
+    expect(snapshot()).toEqual(before)
   })
 
   it('makes exactly the calls the failure cases below cover', () => {
@@ -179,7 +197,7 @@ describe('installPreparedPty', () => {
   })
 
   it('a link that fails (FAT, or a running image) falls back to the rename-aside pair', () => {
-    for (const failAt of [3, 6]) {
+    for (const failAt of [3, 6, 9]) {
       rmSync(join(ptyRoot, '0.11.0'), { recursive: true, force: true })
       rmSync(join(ptyRoot, 'pty-pending.json'), { force: true })
       writeFileSync(join(ptyRoot, 'current-pty'), '0.10.0\r\n')
@@ -187,8 +205,9 @@ describe('installPreparedPty', () => {
       expect(installPreparedPty(staged(), root, counter.fs)).toBe(true)
       expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
       expect(readFileSync(join(bin, 'harness-launch.exe'), 'utf8')).toBe('new harness-launch.exe')
+      expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('new harness.exe')
       expectPairsAdjacent(counter.log)
-      expect(counter.log.some((e) => /^rename bin.harness(-launch)?\.exe -> .+\.old-/.test(e))).toBe(true)
+      expect(counter.log.some((e) => /^rename bin.(harness(-launch)?|hn)\.exe -> .+\.old-/.test(e))).toBe(true)
     }
   })
 
@@ -201,6 +220,8 @@ describe('installPreparedPty', () => {
       ['copy harness-launch.exe', 'fatal'], ['link harness-launch.exe aside', 'falls back'],
       ['rename over harness-launch.exe', 'refused'], ['rename harness-launch.exe aside', 'fatal'],
       ['rename harness-launch.exe in', 'fatal'],
+      ['copy hn.exe', 'fatal'], ['link hn.exe aside', 'falls back'], ['rename over hn.exe', 'refused'],
+      ['rename hn.exe aside', 'fatal'], ['rename hn.exe in', 'fatal'],
     ]
 
     it('renames the old files aside instead, as adjacent pairs, and the install completes', () => {
@@ -211,10 +232,11 @@ describe('installPreparedPty', () => {
       expect(counter.log.some((e) => e.startsWith('sleep'))).toBe(false)
       expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
       expect(readFileSync(join(bin, 'harness-launch.exe'), 'utf8')).toBe('new harness-launch.exe')
+      expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('new harness.exe')
       expect(readPointer(ptyRoot, 'current-pty')).toBe('0.11.0')
       // The extra links went; one aside file per bin file holds the old bytes.
       const aside = readdirSync(bin).filter((n) => n.includes('.old-')).map((n) => readFileSync(join(bin, n), 'utf8')).sort()
-      expect(aside).toEqual(['old harness-launch.exe', 'old harness.exe'])
+      expect(aside).toEqual(['old harness-launch.exe', 'old harness.exe', 'old harness.exe'])
     })
 
     it.each(FALLBACK_STEPS.map(([name, kind], i) => [i + 1, name, kind] as const).filter(([, , kind]) => kind === 'fatal'))(
@@ -305,14 +327,14 @@ describe('installPreparedPty', () => {
     it('a restore whose rename-in and every put-back fail has the undo put the current file back, and says kept', () => {
       installPreparedPty(staged(), root, running)
       // putBack's five attempts all fail; the undo's rename then succeeds.
-      expect(restorePty(root, restoreFailing(5))).toEqual({ found: true, pointer: true, restored: ['harness-launch.exe'], kept: ['harness.exe'], missing: [] })
+      expect(restorePty(root, restoreFailing(5))).toEqual({ found: true, pointer: true, restored: ['harness-launch.exe', 'hn.exe'], kept: ['harness.exe'], missing: [] })
       expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
       expect(readFileSync(join(bin, 'harness-launch.exe'), 'utf8')).toBe('old harness-launch.exe')
     })
 
     it('a restore that can put nothing back reports the path missing, not kept', () => {
       installPreparedPty(staged(), root, running)
-      expect(restorePty(root, restoreFailing(Infinity))).toEqual({ found: true, pointer: true, restored: ['harness-launch.exe'], kept: [], missing: ['harness.exe'] })
+      expect(restorePty(root, restoreFailing(Infinity))).toEqual({ found: true, pointer: true, restored: ['harness-launch.exe', 'hn.exe'], kept: [], missing: ['harness.exe'] })
       expect(existsSync(join(bin, 'harness.exe'))).toBe(false)
       // Its bytes are still there, under an aside name.
       expect(readdirSync(bin).some((n) => n.startsWith('harness.exe.old-') && readFileSync(join(bin, n), 'utf8') === 'new harness.exe')).toBe(true)
@@ -320,9 +342,10 @@ describe('installPreparedPty', () => {
 
     it('restorePty puts the old files back the same way', () => {
       installPreparedPty(staged(), root, running)
-      expect(restorePty(root, running)).toEqual({ found: true, pointer: true, restored: ['harness.exe', 'harness-launch.exe'], kept: [], missing: [] })
+      expect(restorePty(root, running)).toEqual({ found: true, pointer: true, restored: ['harness.exe', 'harness-launch.exe', 'hn.exe'], kept: [], missing: [] })
       expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('old harness.exe')
       expect(readFileSync(join(bin, 'harness-launch.exe'), 'utf8')).toBe('old harness-launch.exe')
+      expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('old harness.exe')
     })
   })
 
@@ -434,10 +457,11 @@ describe('installPreparedPty', () => {
 describe('restorePty', () => {
   it('restorePty puts the pointer and the bin files back, rejects the version, and keeps the folder', () => {
     installPreparedPty(staged(), root, realFs)
-    expect(restorePty(root)).toEqual({ found: true, pointer: true, restored: ['harness.exe', 'harness-launch.exe'], kept: [], missing: [] })
+    expect(restorePty(root)).toEqual({ found: true, pointer: true, restored: ['harness.exe', 'harness-launch.exe', 'hn.exe'], kept: [], missing: [] })
     expect(readPointer(ptyRoot, 'current-pty')).toBe('0.10.0')
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('old harness.exe')
     expect(readFileSync(join(bin, 'harness-launch.exe'), 'utf8')).toBe('old harness-launch.exe')
+    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('old harness.exe')
     expect(rejectedPtyVersions(root)).toEqual(['0.11.0'])
     expect(existsSync(join(ptyRoot, 'pty-pending.json'))).toBe(false)
     expect(readdirSync(join(ptyRoot, '0.11.0')).sort()).toEqual([...PTY_PAYLOAD_FILES].sort())
@@ -446,7 +470,7 @@ describe('restorePty', () => {
   it('keeps the current bin file for one the previous version lacks', () => {
     installPreparedPty(staged(), root, realFs)
     rmSync(join(ptyRoot, '0.10.0', 'harness-launch.exe'))
-    expect(restorePty(root)).toEqual({ found: true, pointer: true, restored: ['harness.exe'], kept: ['harness-launch.exe'], missing: [] })
+    expect(restorePty(root)).toEqual({ found: true, pointer: true, restored: ['harness.exe', 'hn.exe'], kept: ['harness-launch.exe'], missing: [] })
     expect(readPointer(ptyRoot, 'current-pty')).toBe('0.10.0')
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('old harness.exe')
     expect(readFileSync(join(bin, 'harness-launch.exe'), 'utf8')).toBe('new harness-launch.exe')
@@ -454,10 +478,18 @@ describe('restorePty', () => {
     expect(existsSync(join(ptyRoot, 'pty-pending.json'))).toBe(false)
   })
 
+  it('keeps the current hn.exe with harness.exe when the previous version lacks the file both come from', () => {
+    installPreparedPty(staged(), root, realFs)
+    rmSync(join(ptyRoot, '0.10.0', 'harness.exe'))
+    expect(restorePty(root)).toEqual({ found: true, pointer: true, restored: ['harness-launch.exe'], kept: ['harness.exe', 'hn.exe'], missing: [] })
+    expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
+    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('new harness.exe')
+  })
+
   it('with the previous folder gone, rejects the version and leaves the pointer and bin files', () => {
     installPreparedPty(staged(), root, realFs)
     rmSync(join(ptyRoot, '0.10.0'), { recursive: true })
-    expect(restorePty(root)).toEqual({ found: true, pointer: false, restored: [], kept: ['harness.exe', 'harness-launch.exe'], missing: [] })
+    expect(restorePty(root)).toEqual({ found: true, pointer: false, restored: [], kept: ['harness.exe', 'harness-launch.exe', 'hn.exe'], missing: [] })
     expect(readPointer(ptyRoot, 'current-pty')).toBe('0.11.0')
     expect(readFileSync(join(bin, 'harness.exe'), 'utf8')).toBe('new harness.exe')
     expect(rejectedPtyVersions(root)).toEqual(['0.11.0'])
@@ -479,7 +511,7 @@ describe('restorePty', () => {
   it('a bin file Windows will not take is kept, and the restore still completes', () => {
     installPreparedPty(staged(), root, realFs)
     const fs: PtyInstallFs = { ...realFs, copyFile: () => { throw err('EIO') } }
-    expect(restorePty(root, fs)).toEqual({ found: true, pointer: true, restored: [], kept: ['harness.exe', 'harness-launch.exe'], missing: [] })
+    expect(restorePty(root, fs)).toEqual({ found: true, pointer: true, restored: [], kept: ['harness.exe', 'harness-launch.exe', 'hn.exe'], missing: [] })
     expect(existsSync(join(ptyRoot, 'pty-pending.json'))).toBe(false)
   })
 
@@ -558,7 +590,7 @@ describe('rejectedPtyVersions', () => {
 
 describe('sweepAsideFiles', () => {
   it('sweepAsideFiles deletes what it can', () => {
-    const leftovers = ['harness.exe.old-1-1', 'harness-launch.exe.old-1-2', '.harness.exe.old-3-4', '.harness.exe.new-5-6', 'harness.exe~RF1a2b.TMP']
+    const leftovers = ['harness.exe.old-1-1', 'hn.exe.old-1-3', '.hn.exe.new-5-7', 'harness-launch.exe.old-1-2', '.harness.exe.old-3-4', '.harness.exe.new-5-6', 'harness.exe~RF1a2b.TMP']
     for (const n of leftovers) writeFileSync(join(bin, n), n)
     // A file still running cannot be deleted on Windows; the injected rm stands in for that here.
     const fs: PtyInstallFs = {
@@ -569,9 +601,9 @@ describe('sweepAsideFiles', () => {
       },
     }
     expect(sweepAsideFiles(root, fs)).toBe(1)
-    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness-launch.exe.old-1-2', 'harness.exe'])
+    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness-launch.exe.old-1-2', 'harness.exe', 'hn.exe'])
     expect(sweepAsideFiles(root)).toBe(0)
-    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe'])
+    expect(readdirSync(bin).sort()).toEqual(['harness-launch.exe', 'harness.exe', 'hn.exe'])
   })
 
   it('is zero with no bin folder', () => {
