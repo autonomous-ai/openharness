@@ -478,6 +478,13 @@ describe('restorePty', () => {
     expect(existsSync(join(ptyRoot, 'pty-pending.json'))).toBe(false)
   })
 
+  it('leaves an hn.exe the update added as the previous harness.exe', () => {
+    rmSync(join(bin, 'hn.exe'))
+    installPreparedPty(staged(), root, realFs)
+    expect(restorePty(root)).toEqual({ found: true, pointer: true, restored: ['harness.exe', 'harness-launch.exe', 'hn.exe'], kept: [], missing: [] })
+    expect(readFileSync(join(bin, 'hn.exe'), 'utf8')).toBe('old harness.exe')
+  })
+
   it('keeps the current hn.exe with harness.exe when the previous version lacks the file both come from', () => {
     installPreparedPty(staged(), root, realFs)
     rmSync(join(ptyRoot, '0.10.0', 'harness.exe'))
