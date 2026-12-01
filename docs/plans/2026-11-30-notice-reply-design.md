@@ -1,7 +1,8 @@
 # The round dial: a Needs you notice takes the screen, with Voice and Clarify
 
-Status: approved by the PM on 2026-11-30 for the plan, with P1 to P22 as picked; Diego answers that list. Code, a real
-agent's run, and a release each wait for Diego's own word. Where the plan's "What the spec gets wrong" differs from this
+Status: approved by the PM on 2026-11-30 for the plan. **On 2026-12-02 Diego took every pick: P1 to P22, C1 to C8, and the
+plan's O1 to O26.** That turns nothing on: Clarify and typing stay off, and turning on either, a real agent's run (T.3,
+T-cron, an eval), a core change, a merge and a release each still wait for Diego's own word. Where the plan's "What the spec gets wrong" differs from this
 text, the plan binds.
 
 **Changed on 2026-12-01: what Clarify is.** Diego: the person read the notice and it did not say enough to decide; a press
@@ -23,8 +24,8 @@ Words used here: **card** = one `harness device notify` notice. **Needs you card
 **Wait** = the prompt an outside agent's hook says it waits on (`shown`, `devices.ts:2052`). **Pane question** = a
 question of an agent in a Harness pane. **Reached** = the route said it took the words ("Sending", below). **The person
 with the agent** = `present` (`devices.ts:1749`). **Needs you row** = the row of a Needs you card, a wait or a pane
-question. `PROPOSED` (P1 to P22) = not decided by Diego: written as the
-author's pick, and listed at the end.
+question. `PROPOSED` (P1 to P22) = written as the author's pick, listed at
+the end, and taken by Diego on 2026-12-02.
 
 ## Why
 
@@ -260,7 +261,8 @@ My reply to your dial notice <id>, asked <age>:
 > <quote>
 ```
 
-Clarify (the PM's draft of 2026-12-01 with the four changes below; Diego has not approved the words):
+Clarify (the PM's draft of 2026-12-01 with the four changes below; Diego took the words with C1 on 2026-12-02, and turning
+Clarify on is still a word of its own):
 
 ```
 Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is going on, why you need me, each option and what it leads to, and what you suggest and why. You may read to get this right. This is not an answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.
@@ -778,9 +780,10 @@ pairs), `cableFleet.spec.ts`, `observed.spec.ts`, `stop.spec.ts`, `devicesListen
 the Claude, Orca, VS Code and iTerm2 (I17) scenarios (a wait's row) and the `wait.*` checks, through the new ends. A red
 there is a bug here: no scenario, grader or baseline is edited to pass.
 
-## Everything still open (for Diego, as one short list)
+## The picks (Diego, 2026-12-02: all of them)
 
-Each is written above as the pick. "Yes" to all is a full answer.
+Each is written above as the pick. Diego's answer is yes to all. A pick that speaks of Clarify or of typing is how it works
+once it is on; it does not turn it on.
 
 - **P1** A tap on the text opens the agent in its app, and the card stays.
 - **P2** 0.7 s of dead time after the screen opens by itself; 2 s without a touch before it may.
@@ -812,9 +815,9 @@ today), R6 → `act: ""`, R7 → P1, R8 → P2, R9 → P3, R10 → P10. New: P6,
 
 **Closed on 2026-12-01:** whether Clarify's own turn gets a second look. It does not: nothing is to ring.
 
-New with Clarify's new meaning, each written above as the pick:
+New with Clarify's new meaning, each written above as the pick, and taken with the rest:
 
-- **C1** The words of Clarify ("The text"), not yet approved by Diego.
+- **C1** The words of Clarify ("The text").
 - **C2** A press of Clarify brings the agent's app to the front once it was sent.
 - **C3** A question, plan or permission in Clarify's turn: no ring, no screen, its row in the list.
 - **C4** A notice of that turn is answered `not needed` and makes nothing.
@@ -823,5 +826,5 @@ New with Clarify's new meaning, each written above as the pick:
 - **C8** Clarify waits up to 20 s for its agent to rest and is refused past that (the mockup of 2026-12-01 in the morning
   showed it queued).
 - **C7** `P21` and a Harness pane: until Q6 is answered a pane's card keeps the bell lit up to 24 hours, as nothing there
-  closes a waiting card but `--done`. Proposed: the row stays in the list, and a pane's card counts on the bell only until
-  its page was shown. Not built: the dial would need a read mark for it.
+  closes a waiting card but `--done`. The pick: the row stays in the list, and a pane's card counts on the bell only until
+  its page was shown. Not built yet (2026-12-02): its design waits for the PM's yes.

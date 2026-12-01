@@ -5,6 +5,10 @@ of this plan but group R is built on `feat/notice-reply` (code tip `8a9e398dcd`,
 now, by Diego's order, test first, with Clarify still off** (`NOTICE_RULES.clarify: false`). Group S is gone, the trial's
 result is not used, and where a task of G4 differs from group R, group R binds.
 
+**On 2026-12-02 Diego took every pick, P, C and O.** It turns nothing on: no Clarify, no typing, no T.3, no T-cron, no eval
+with a real agent, no core file. What it starts is C7, and Diego lets the daemon's and the firmware's pull requests be
+opened once the PM says the real dial was tried and 0.7.8 is out. They are not merged by it.
+
 Nothing else starts before Diego's word, given through the PM; "TONIGHT" on a task is the word of 2026-11-30. No merge, no
 pull request, no release, no flash, no firmware upload, no core file, nothing sent to Ken. Branches may be pushed to be kept.
 
@@ -169,7 +173,7 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
 | C4 | `Notices.notify`, by `clarifying` | R.4, R.9 |
 | C5 | `dispatch` in `services/devices.ts` | R.9 |
 | C6 | `ObservedSource.takesClarify` | R.6, R.8 |
-| C7 | no code: not built, by the spec | none |
+| C7 | not built yet: its design waits for the PM's yes (2026-12-02) | to come |
 
 ## What the spec gets wrong, and what this plan does
 
@@ -502,7 +506,7 @@ real Claude Code, this Mac, this session's account. No Codex, no T-cron, no meas
 
 ### Task T.3: the new trial. **Designed on 2026-12-01; not written and not run**
 
-**Waits for:** Diego's yes to the words (C1), the PM's details of the hole in the judge and grading step (they come
+**Waits for:** (Diego's yes to the words, C1, came on 2026-12-02) the PM's details of the hole in the judge and grading step (they come
 apart from this plan; nothing here guesses at it), a Mac turn, the PM's "go", and Diego's word for the spend.
 **Effort:** xhigh. **Depends on:** R.1. **Files, then:** `cli/evals/dial-skill/lib/clarify.ts`, `stage.ts`, `judge.ts`,
 `summarize.ts`, `run-eval.mjs`, their specs, `README.md`, `flow/v9/*`, `flow/_state.json` (`harness_paths` alone). Its
@@ -1144,7 +1148,7 @@ R.5, R.6 and R.7.
 
 ### Task R.1: the words
 
-**Effort:** medium. **Depends on:** nothing. **Rests on:** C1 (Diego has not approved the words; a change is this task
+**Effort:** medium. **Depends on:** nothing. **Rests on:** C1 (Diego took the words on 2026-12-02; a change is this task
 again).
 
 **Files:** Modify `cli/src/cable/noticeReply.ts`. Test `noticeReply.spec.ts`; the same constant in `replySends.spec.ts`
@@ -1611,12 +1615,12 @@ look's fifth condition) is task 4.6's. The typing notes of the spec are open the
 |---|---|---|
 | **N.1** | The second reading: after #4686 (merged 2026-12-01), #4697, 0.7.6, #4688, #4689 and plugin-no-kill merged, `rebase --onto origin/main` each branch, B.1's table again, every line number, the affected specs, `local-checks` on each branch's own head, the receipts. Before any pull request | those merges |
 | **N.1b** | Built on 2026-12-01, with the merge of `98d2ada445`. With the rebase on #4697 (only once it is in `main`): Voice on the card that reached is its `answered_<time>`; typing or plain voice that closes every card of an agent is `maybe` for each; `/clear` as any other end; Clarify counts nothing. Both `answered_10m` names leave the code, the tests, the spec's "Not comparable" and both "Proposed" tables. Red rows first, each kind of agent | #4697 merged |
-| **N.2** | Pull requests opened, one a group, in the order T, PR1, PR2, PR3, PR4; PR5 stays a branch | N.1, Ken has read the spec, Diego |
+| **N.2** | Pull requests opened, one a group, in the order T, PR1, PR2, PR3, PR4; PR5 stays a branch | N.1 and Ken's reading (done), Diego's yes (2026-12-02, for the daemon's and the firmware's alone), then the PM's word: Diego tried the real dial, 0.7.8 is out |
 | **N.3** | The dial eval, tiers A and B, before and after, for PR1 and PR2 (if the end turn had no room) | a turn |
 | **5.5 T-cron** | Real Claude Code, its interactive TUI, as `2026-11-30-synthetic-prompts-design.md` ran it: a container with no network, a dummy login, a local model stub, on Ken's machine. (1) a cron the model makes, (2) `/loop 5m x`, (3) a `/loop` with no interval between its rounds: in the next Stop's `session_crons`? (4) a removed one, a stopped loop, a one-shot that fired: out of it? (5) does the report come before the first round's prompt hook, 20 warm and 20 cold? (6) Esc after `CronCreate`, a resumed session, a compaction: what does the next Stop list? And messages queued while the agent works, two turns running (the second message typed during the first one's own turn): is the third read as the person's, and is a cron made there and stopped with Esc read as none? And turns with no start heard: (a) another plugin's Stop hook that blocks, (b) a Codex turn begun after a subagent or an exec ended: is a message sent in one, or after it, read as typed at rest? And a durable scheduled prompt made by another session of the same project: does this session's Stop list it, and which session's prompt hook does its round run? A limit it does not answer: a stop's report that comes twice, the second time after the next start, while that next stop's own report is lost, still reads as no scheduled prompt. (7) is the field an array with none? Pass: 1 to 5 and 7, no row of 6 that lists nothing while a cron lives, and none that reads a turn as rest. Fail: typing closes nothing for Claude Code, and P10 goes back to Diego (O11) | Diego and Ken; not allowed tonight |
 | **5.6** | `typed` on: the constant's line out, an e2e, the docs, the release note's P9 line | 5.5 passed, Ken's reading of cron and `/loop`, Diego |
 | **4.6** | `clarify` on: the constant's line out, an e2e, the docs (`docs/cli.md` and the plugin's README: `not needed`, the second look's fifth condition). Its own count, `dial_notice_waiting_claude_clarified` (a card Clarify ended, no answer): contract, backend allowlist and review, **backend released before the CLI**. Not in the two branches: with Clarify off nothing counts it. Also settled there: a Stop report of its turn that asks is counted by #4704 as an ask that did not ring, and that row of `docs/product-measurement.md` | T.3 passed, Diego |
-| **T.3** | the new trial of Clarify's words: written, then run | C1, the PM's details of the judge's hole, a turn, "go" |
+| **T.3** | the new trial of Clarify's words: written, then run | the PM's details of the judge's hole, a turn, "go" |
 | **G6** | 6.1 `devices` in `TURN_DELIVERERS` and `turnsLink` in `devicesProcess.ts` (**core**); 6.2 `cable/paneSends.ts`: `delivered` or `started` → ok, `rejected`, `unknown`, 20 s queued → `cancelDelivery` and "busy", 65 s in all; 6.3 `cardAct` and `heardHere` for a pane, `sendTurn` of an agent with an open card; 6.4 e2e. Each red first, planned in full when Q5 is answered | Ken's Q5 |
 | **G7** | typing in a pane: the core's signal is Ken's to draw | Ken's Q6 |
 | **Rel.1 to Rel.4** | releases: PR1 + PR2 (CLI), then PR3 (firmware), then PR4 (CLI, dark) | Diego's go each, the hour told to Ken's side, a green nightly for a CLI |
@@ -1791,7 +1795,9 @@ thing is seen first by Diego, at 4.6.
 
 ---
 
-## Open: what is left to the plan, each with its pick
+## What was left to the plan, each with its pick (Diego, 2026-12-02: all of them)
+
+A pick that asks for a word of Diego's of its own (O11's typing, O14's harness) still waits for it.
 
 - **O1** (PM's to decide) Claude's own answer of a failed **held-out** run: it can show the scenario. Pick: not opened; train's only.
 - **O2** n of the trial is what the code counts (about 12 cases, 24 runs, $9 to $15), not "about 16". Pick: all of them, as
