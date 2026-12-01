@@ -24110,6 +24110,43 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await stops(port)).toEqual(counts)
       })
 
+      // Clarify's turn rings nothing (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn"), and its stops are
+      // reports like any other. Off, as shipped, the press is refused: the turn after it is the person's, counted as main's.
+      it.each<[rule: 'on' | 'off', what: string, run: Run, answer: string, counts: Record<string, number>]>([
+        ['on', 'its notice rings nowhere: an ask not rung in', (_, listener) => {
+          rings(listener, 'sess-1', LATER, { result: 'not needed' })
+          stop(listener, 'sess-1', true, false)
+        }, 'nudged', claude(2, 1)],
+        ['on', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, false), 'nudged', claude(2, 1)],
+        ['on', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
+        ['off', 'a notice: an ask rung in', (_, listener) => {
+          rings(listener, 'sess-1', LATER)
+          stop(listener, 'sess-1', true, false)
+        }, 'notice', claude(2, 1, 1)],
+        ['off', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, true), 'yes', claude(2, 1)],
+        ['off', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
+      ])('the turn after a press of Clarify, which is %s: %s', async (rule, _, run, answer, counts) => {
+        if (rule === 'on') vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(true)
+        const { port, listener } = withNotices()
+        port.observed(hook('turn-start', { relayed: true }))
+        port.observed(hook('turn-stop'))
+        stop(listener, 'sess-1', false, false)
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        const { id } = listener.notice({ text: LINE, engine: 'claude', sessionId: 'sess-1' }) as { id: string }
+        await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
+        recorded('idle')
+        const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
+        expect(await host().clarify(id)).toMatchObject({ ok: rule === 'on' })
+        if (rule === 'on') await poll
+        // What rang before the press is of no turn after it, either way.
+        port.observed(hook('turn-start'))
+        recorded('busy')
+        logs.length = 0
+        await run(port, listener)
+        expect(logs.filter((line) => line.startsWith('[device] nudge · claude'))).toEqual([`[device] nudge · claude · ${answer}`])
+        expect(await stops(port)).toEqual(counts)
+      })
+
       it('Codex counts under its own names', async () => {
         const { port, listener } = withNotices()
         rings(listener, 'thr-1', LINE, SHOWN, 'codex')
