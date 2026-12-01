@@ -73,6 +73,7 @@
 // a pane every REMIND_MS (cli/src/services/devices.ts), which test_touch_ui.py keeps below this.
 #define BUSY_FUSE_MS 25000u
 #define HT_NEEDS_LINES 4   // P11: a Needs you row's words, as a notice's; past them they end in "..."
+#define CONTINUE_VIEW_MS 3000u   // Diego, 2026-12-01: how long the message says where to go on after Clarify
 typedef enum {
     HOME,
     AGENTS,
@@ -230,7 +231,7 @@ static EXT_RAM_BSS_ATTR struct {
     uint8_t notice_read_next;
     uint32_t notice_revision, notice_frame;
     int notice_count;
-    uint32_t error_until;   // when the turn-error view clears itself (ms() clock), 0 = not a timed one
+    uint32_t error_until;   // when a timed message (a turn error, Clarify's) clears itself (ms() clock), 0 = not a timed one
     question_t q;
     char message[256], title[80], pending_focus[ID_MAX], opening_notice[ID_MAX];
     char voice_target[CABLE_NAME_MAX];
@@ -260,6 +261,11 @@ static EXT_RAM_BSS_ATTR struct {
     uint32_t voice_wait_until;
     char voice_upload[24];   // the upload this voice's start took; "" while it is queued or did not take
     char voice_need[16];     // the needs row that the last voice from NEEDS, or its draft, answers
+    // The Clarify pressed last, kept here because its row goes before its answer: its request ("" once that is answered),
+    // the row's app and the time of the press.
+    char clarify_request[24], clarify_where[24];
+    uint32_t clarify_ms;
+    bool clarify_shut;       // NEEDS closed by that row's going, and nothing moved since
     hit_t hits[24];
     int hit_count, pressed;
     bool touch_down, touch_cancelled;
@@ -718,7 +724,8 @@ static void view(view_t v)
     s.needs_under = needs_here() && (v == VOICE || v == DRAFT || v == DRAFT_OPTIONS || v == MESSAGE);
     if (s.needs_under && v == MESSAGE && s.needs_from == MESSAGE) s.needs_from = HOME;   // its words are these by now
     s.view = v;
-    s.error_until = 0;   // a timed error view belongs to ui_turn_error alone; any move off or onto MESSAGE ends it
+    s.clarify_shut = false;
+    s.error_until = 0;   // whoever opens a timed message sets its time after this; any move off or onto MESSAGE ends it
     s.offset = 0;
     s.pressed = -1;
     change();
@@ -855,6 +862,9 @@ static void needs_clarify(const char *id)
     COPY(send.text, row->id);
     if (!needs_emit(send)) return;
     ht_needs_send(&needs, row->id, HT_NEED_CLARIFY, send.id, ms());
+    COPY(s.clarify_request, send.id);
+    COPY(s.clarify_where, row->where);
+    s.clarify_ms = ms();
 }
 // It reached, and the list without its row was lost: its page does not stay as if nothing had been sent. Under a message
 // that page closes; a page the person turned to stays.
@@ -865,6 +875,20 @@ static void needs_clarified(const char *id)
     if (s.view != NEEDS) ht_needs_aside(&needs);
     else if (ht_needs_next(&needs)) needs_return();
     else needs_back();
+}
+// Clarify reached: its agent asks again in its app, so the message says which (Diego, 2026-12-01). Over the page that is
+// next, or where the screen closed. A row whose list was lost does not come back after it as if nothing had been sent.
+static void needs_continue(void)
+{
+    needs_closed();
+    COPY(s.title, "Clarify");
+    snprintf(s.message, sizeof s.message, "Continue in %s", s.clarify_where[0] ? s.clarify_where : "the app");
+    view(MESSAGE);
+    if (s.view != MESSAGE) return;
+    s.needs_under = true;
+    if (s.needs_from == MESSAGE) s.needs_from = HOME;   // its words are these by now
+    s.error_until = ms() + CONTINUE_VIEW_MS;
+    if (!s.error_until) s.error_until = 1;
 }
 // The message's end, its own or the person's. False: it came over no page.
 static bool message_over(void)
@@ -1283,10 +1307,11 @@ static ht_needs_guard_t needs_guard(uint32_t now)
         .stopping = s.view == STOP,
         .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || visit.pending ||
             (s.app_landing[0] && (int32_t)(now - s.app_deadline) < 0),
-        // What became of the person's words: the messages of a voice, its draft or its answer to a question, and the face's
-        // "Try again" after one that heard nothing.
+        // What became of the person's words: the messages of a voice, its draft, its answer to a question or Clarify, and the
+        // face's "Try again" after a voice that heard nothing.
         .told = s.voice_retry_until || (s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
-                                                              !strcmp(s.title, "Question changed"))),
+                                                              !strcmp(s.title, "Question changed") ||
+                                                              !strcmp(s.title, "Clarify"))),
         .finger = s.touch_down,
         .last_touch = now - since,
     };
@@ -3794,7 +3819,7 @@ uint32_t habitat_next_wake_ms(void)
         uint32_t left = elapsed >= due ? 1 : due - elapsed;
         if (left < delay) delay = left;
     }
-    uint32_t deadlines[] = {s.pet_pose ? s.pet_until : 0, s.nap ? s.nap_until : 0, s.voice_retry_until};
+    uint32_t deadlines[] = {s.pet_pose ? s.pet_until : 0, s.nap ? s.nap_until : 0, s.voice_retry_until, s.error_until};
     for (unsigned i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++)
         if (deadlines[i]) {
             int32_t left = (int32_t)(deadlines[i] - now);
@@ -4684,6 +4709,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     char shown[sizeof needs.row[0].id] = "";
     int at = needs.index;
     if (page) COPY(shown, page->id);
+    bool clarify = page && !strcmp(needs.sending, shown);   // never a Voice: while that sends, NEEDS is under it
     uint32_t news = notice_paged_rows();
     // Under a message a page closes with its row: the one that takes its place was on nobody's glass.
     bool goes = s.view == MESSAGE && page && page->state == HT_NEED_OPENED;
@@ -4697,8 +4723,10 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         COPY(needs.row[i].text, text);
     }
     page = ht_needs_page(&needs);
-    if (s.view == NEEDS && (!page || page->state != HT_NEED_OPENED)) needs_back();   // none may stand in its place
-    else if (s.view == NEEDS && strcmp(page->id, shown)) {
+    if (s.view == NEEDS && (!page || page->state != HT_NEED_OPENED)) {
+        needs_back();   // none may stand in its place
+        s.clarify_shut = clarify;
+    } else if (s.view == NEEDS && strcmp(page->id, shown)) {
         // Another page is there: the finger on the one before is not for it.
         input_cancel();
         ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
@@ -4726,6 +4754,7 @@ void ui_needs_forget(void)
     display_lock();
     uint32_t news = notice_paged_rows();
     ht_needs_forget(&needs);
+    s.clarify_request[0] = 0;
     if (s.view == NEEDS) needs_back();
     notice_repage(news);
     change();
@@ -4734,11 +4763,18 @@ void ui_needs_forget(void)
 void ui_clarify_result(const char *id, const char *request, bool ok, const char *message)
 {
     display_lock();
+    // Whose answer it is the rows may not know by now: the list that took the row ended its send. Set aside, or under
+    // anything else, the person went on already (Diego, 2026-12-01).
+    bool mine = request && *request && !strcmp(s.clarify_request, request);
+    bool here = s.view == NEEDS || s.clarify_shut;
+    if (mine) s.clarify_request[0] = 0;
+    mine = mine && ms() - s.clarify_ms < HT_NEEDS_CLARIFY_MS;
     needs_closed();   // what it says is for the page as it is, open or not
     if (ht_needs_result(&needs, id, request, ok, message)) {
         if (ok) needs_clarified(id);
         change();
     }
+    if (mine && ok && here) needs_continue();
     display_unlock();
 }
 static void question_load(const cJSON *questions)
