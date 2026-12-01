@@ -557,7 +557,7 @@ describe("the Claude app's wake (docs/plans/2026-11-21-dial-claude-app-wake-send
   })
 
   // They are on their way once its copy's own send takes them: that send marks them, and the wake marks none.
-  it.each(['card', 'plain', undefined] as const)('what the words are (%s) goes to its copy\'s own send, and the wake marks none', async (what) => {
+  it.each(['card', 'clarify', 'plain', undefined] as const)('what the words are (%s) goes to its copy\'s own send, and the wake marks none', async (what) => {
     const t = setup()
     const sent = track(t.wake.send(TARGET, WORDS, what))
     t.opens[0].resolve(true)
