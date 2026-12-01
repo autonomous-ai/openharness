@@ -50,8 +50,8 @@ The rules:
   `cli/src/lib/engineProcess.ts`).
   An engine process that may hold the login starts in `cli/src/lib/engineProcess.ts`, its stdio passed straight through
   and nothing ending it. Start a new one there. Still elsewhere, besides agents' panes: on Windows the one-shots
-  of Claude Code and Codex, which no signal ends and which go with their service (Node's job), sign-in, `codex queue` and
-  the other engines' commands.
+  of Claude Code and Codex, which no signal ends and which go with their service (Node's job), sign-in (tied; a Claude
+  Code's that is under 60 s old or being taken is not ended by another) and the other engines' commands.
 - **Desktop (Dart): use `startHidden` and `runHidden`** (`desktop/lib/core/hidden_process.dart`). Plain
   `Process.start` and `Process.run` in normal mode are hidden too. `ProcessStartMode.detached` is only for a GUI
   program (`explorer.exe`, the launcher). `inheritStdio` and `runInShell` are not for a console program.
