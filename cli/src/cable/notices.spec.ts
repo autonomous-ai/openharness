@@ -1369,6 +1369,26 @@ describe('closed is told once for each card that goes, with why', () => {
       expect(marks(rig)).toEqual([false])
     })
 
+    // A card can be found by an agent that is not its session's: one back from a restart by its pane, where another session
+    // runs now, or taken over by a Harness agent, whose turn start names no session and cannot tell who started it.
+    it.each<[string, string[]]>([
+      ['a Harness agent\'s turn', []],
+      ['another session\'s in its pane', ['claude:s2', 'herdr:w1:p1']],
+    ])('%s marks nothing, and still closes the other card', (_, keys) => {
+      const shown = { agentId: 'old', keys: ['claude:s1', 'herdr:w1:p1'], prompted: false }
+      const rig = desk({ clock: NOW, restored: [kept(1, shown), kept(2, { ...shown, line: P(2), prompted: undefined })] })
+      rig.notices.prompted({ agentId: keys.length > 0 ? 'new' : 'old', keys })
+      expect(marks(rig)).toEqual([false])
+      expect(rig.ends).toEqual([['old', cid(2), 'proceeding', 'prompted']])
+    })
+
+    it('a caller no list holds names no key: its session\'s prompt marks its card, whatever keys it has by then', () => {
+      const rig = desk({ who: WHO })
+      say(rig, W(1))
+      rig.notices.prompted({ agentId: 'a', keys: ['codex:s1', 'herdr:w1:p1'] })
+      expect(marks(rig)).toEqual([true])
+    })
+
     it.each([['proceeding', P(1)], ['plain', VPN]] as const)('a %s card carries none', (kind, line) => {
       const rig = desk()
       say(rig, line)
@@ -1392,7 +1412,7 @@ describe('closed is told once for each card that goes, with why', () => {
       for (const prompted of [false, true]) {
         const rig = desk({ ...opts, keys: { a: ['claude:s1'] }, clock: 5_000 })
         say(rig, line)
-        if (prompted) rig.notices.prompted(by('a'))
+        if (prompted) rig.notices.prompted({ agentId: 'a', keys: ['claude:s1'] })
         ending(rig)
         rig.notices.ended('a')
         expect(rig.gone.filter(([, { id }]) => id === cid(1))).toEqual([

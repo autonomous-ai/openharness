@@ -18499,6 +18499,57 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         expect(await waiting(port)).toEqual({})
       })
 
+      // What a card is counted as is read from the card alone, so whoever closes it, it ends as the kind it was shown as.
+      describe('a card found again under another agent ends as the kind it was shown as', () => {
+        const shownAs = (session: string, host: string) =>
+          aged(1, { agentId: 'old', at: T - 60_000, keys: [`claude:${session}`], host })
+
+        it('an outside agent\'s, under a new id', async () => {
+          fileHolds(shownAs('sess-1', 'orca'))
+          const { port, listener } = await outside()
+          port.observed(hook('turn-start'))
+          closes(listener)
+          expect(await waiting(port)).toEqual({ claude_answered_30s_to_2m: 1, claude_installation_days: 1 })
+        })
+
+        it('a Harness agent\'s, under a new id', async () => {
+          fileHolds(shownAs('s-h1', 'harness'))
+          const { port, listener } = withNotices()
+          await attach(port)
+          paneCloses(listener)
+          expect(await waiting(port)).toEqual({ claude_pane_answered_30s_to_2m: 1, claude_pane_installation_days: 1 })
+        })
+
+        // Resumed in a pane: whoever starts its turns there, Harness cannot tell, so none is the person's prompt.
+        it('an outside agent\'s, its session now in a Harness pane, whose turns are no prompt', async () => {
+          fileHolds(shownAs('s-h1', 'orca'))
+          const { port, listener } = withNotices()
+          await attach(port)
+          // Its next card takes the restored one over, under the Harness agent's id.
+          notice(listener, 'h1', LATER)
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+          expect(listener.noticeDone({ engine: 'claude', sessionId: 's-h1' }, 'all')).toEqual({ closed: 2 })
+          expect(await waiting(port)).toEqual({ claude_unprompted: 1, claude_installation_days: 1,
+            claude_pane_shown: 1, claude_pane_answered_under_30s: 1, claude_pane_installation_days: 1 })
+        })
+      })
+
+      it('an outside agent\'s session bound to a Harness agent while its card is open: the card goes as it was shown', async () => {
+        const listener = fakeListener()
+        const rows: RegisteredSession[] = []
+        const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => rows) } })
+        const { port } = withNotices({ core, listen: listener.listen })
+        port.observed(hook('session-start'))
+        await attach(port)
+        asks(listener)
+        rows.push({ agentId: 'h9', registeredAt: 1, engine: 'claude', sessionId: 'sess-1' } as RegisteredSession)
+        await host().listAgentSnapshot()
+        port.observed(hook('turn-stop'))
+        await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+        port.card({ type: 'commander_event', agentId: 'h9', payload: { kind: 'turn_started' } })
+        expect(await waiting(port)).toEqual({ claude_shown: 1, claude_none: 1, claude_installation_days: 1 })
+      })
+
       // Inside the core's process (Windows) the sign-in is known at once.
       it('cards aged out while the devices were down, inside the core\'s process: counted at the start, once, by what each kept', async () => {
         fileHolds(aged(1), aged(2, { prompted: true }), aged(3, { prompted: undefined }), aged(4, { line: 'Connect the VPN', prompted: undefined }))
