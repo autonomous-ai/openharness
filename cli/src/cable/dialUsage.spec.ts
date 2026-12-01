@@ -1465,6 +1465,13 @@ describe('the value from the dial', () => {
 describe('the dial skill\'s use', () => {
   const ANSWERED = 'dial_notice_answered_10m'
 
+  it('counts nothing for a notice that was not needed, the day\'s flags too', () => {
+    const { usage, added } = rig()
+    const before = added.length
+    for (const engine of ['claude', 'codex', 'agent'] as const) usage.noticed(engine, 'not needed', 'waiting')
+    expect(added.slice(before)).toEqual([])
+  })
+
   it('counts each notice by the engine it names, its answer and its kind, with the day\'s flags, dial or no dial', () => {
     const { usage, count } = rig()
     usage.noticed('claude', 'shown', 'waiting')
