@@ -18593,6 +18593,32 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           closes(listener)
           expect(await waiting(port)).toEqual({ claude_unprompted: 1, claude_installation_days: 1 })
         })
+
+        // Restored under an older row's id, only its session's key ties the card to the prompt.
+        describe.each([['plain', 'Connect the VPN'], ['proceeding', 'Proceeding · Use Redis']])('a %s card restored under an older row\'s id', (_, line) => {
+          /** Whether the card of that key is still open after the prompt, by the file the stop leaves. */
+          const open = async (key: string, over: Parameters<typeof hook>[1] = {}): Promise<boolean> => {
+            const kept = { ...card('old', 'sess-1'), keys: [key], line, prompted: undefined }
+            const { port } = await folded(kept)
+            port.observed(hook('turn-start', over))
+            await port.stop()
+            const { cards } = JSON.parse(readFileSync(join(dataDir, 'dial-notices.json'), 'utf8')) as { cards: Array<{ id: string }> }
+            return cards.some(({ id }) => id === kept.id)
+          }
+
+          it('goes at its own session\'s prompt', async () => {
+            expect(await open('claude:sess-1')).toBe(false)
+          })
+
+          it.each([['another session\'s', 'claude:sess-2'], ['a Codex session\'s of the same id', 'codex:sess-1']])(
+            'stays when it is %s', async (_, key) => {
+              expect(await open(key)).toBe(true)
+            })
+
+          it('stays at a relayed prompt', async () => {
+            expect(await open('claude:sess-1', { relayed: true })).toBe(true)
+          })
+        })
       })
 
       // With 50 sessions busy the observed source takes no other: that prompt is heard by nobody, the next one is.
