@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import * as nativeReads from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { OTHER_ENGINE_STATES } from '../../engines/otherEngines.js'
 import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { liveFor } from '../../engines/live.js'
 import { CopilotNormalizer } from '../../engines/copilot/normalizer.js'
@@ -10,6 +11,7 @@ import { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } from '../../engines/worker/live
 import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { DONE_QUIET_MS } from '../../lib/agentNotifications.js'
+import { builtinSqlite, closeSqliteHandles } from '../../lib/sqliteBuiltin.js'
 import { TRANSCRIPT_BACK } from '../../lib/transcriptControls.js'
 import { createRecaps } from '../../services/recaps.js'
 import { fakeCore } from '../../testing/fakeCore.js'
@@ -17,10 +19,11 @@ import { Watcher } from '../../watcher/watcher.js'
 import { createLiveTransport } from '../engines/liveTransport.js'
 import { createLiveWatcher } from '../engines/liveWatcher.js'
 import { createCancel } from '../turns/cancel.js'
-import { createTurnHooks } from '../turns/turnHooks.js'
+import { createTurnHooks, STOP_HOOK_GRACE_MS } from '../turns/turnHooks.js'
 import { createAttach } from './attach.js'
 import { createIngest } from './ingest.js'
 import { createSessionNormalizers } from './normalizers.js'
+import { notAFile } from '../../testing/notAFile.js'
 import { inProcessOtherStreams } from '../../testing/otherStreamsInProcess.js'
 
 vi.mock('node:fs/promises', async original => {
@@ -33,21 +36,39 @@ const prompt = (text: string) => JSON.stringify({ type: 'user', uuid: text, mess
 const continuation = JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, condition: 'finish' } }) + '\n'
 const done = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [], stop_reason: 'end_turn' } }) + '\n'
 const cleanups: Array<() => Promise<void>> = []
+const realTimeout = setTimeout
+/** Until it is so, and no longer than it can take, whatever timers are faked. */
+const until = async (so: () => unknown, next = async () => {}) => {
+  for (const from = performance.now(); !so();) {
+    if (performance.now() - from > 20_000) throw new Error('it did not come to be so')
+    await next()
+    await new Promise(done => realTimeout(done, 1))
+  }
+}
 afterEach(async () => {
   vi.useRealTimers()
   for (const clean of cleanups.splice(0)) await clean()
   vi.restoreAllMocks()
   vi.mocked(nativeReads.open).mockReset()
 })
-/** `holds`: whether a refused read can hold the row, and whether a Stop owns it. */
-function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean } = {}) {
+/** `holds`: whether a refused read can hold the row, and whether a Stop owns it. `store`: a database engine's. `pane`: what it shows. */
+function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: boolean; stopping?: boolean; store?: string; pane?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'attach-control-')), file = join(root, 'session.jsonl')
   writeFileSync(file, content)
   const row = { agentId: 'agent', sessionId: 'session', engine: 'claude', transcriptPath: file,
     cwd: root, model: null, cliVersion: null, evidenceRevision: 0 } as RegisteredSession
   // The other engines' streams, their worker in this process (testing/otherStreamsInProcess.ts).
   const others = inProcessOtherStreams({ bySession: () => row, frame: (session, frame) => ingest.acceptStreamFrame(session, frame),
-    refused: session => ingest.holdTranscript(session) })
+    refused: session => ingest.holdTranscript(session),
+    // As the daemon's own wiring (core/main.ts): the reader's holds come and go, and no other cause's.
+    held: (_session, held, rewritten) => {
+      const states = OTHER_ENGINE_STATES, reason = rewritten === 'lost' ? states.lost : rewritten ? states.rewritten : states.unavailable
+      if (row.identityHold && !(Object.values(states) as string[]).includes(row.identityHold)) return
+      if (row.identityHold === (held ? reason : undefined)) return
+      if (held) row.identityHold = reason; else delete row.identityHold
+      row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
+    },
+    reattach: session => { void attach.attachSession(session, true) } })
   const normalizers = createSessionNormalizers(others.streams, { held: () => false, closed: () => {}, forget: () => {} }), emit = vi.fn(), settled = vi.fn()
   let worker = engineLiveRequests('claude')
   const transport = createLiveTransport({ call: async (_service, type, payload) =>
@@ -69,9 +90,9 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     }, announceSession: vi.fn(), terminalGone: async () => false,
     runtimeProfiles: { transcriptFields: () => [], beginHydrate: () => profile, hydrate: vi.fn(), hydrateEvidence: vi.fn(), ingest: () => false,
       ingestConfig: async () => false, ingestPane: () => false, capturePane: async () => null },
-    cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => null,
+    cursorDiscovery: { add: async () => {} }, device: () => undefined, captureTerminal: async () => holds.pane ?? null,
     emit, settled, tokenUsage: { changed: () => {} }, questionWatcher: { start: vi.fn() }, terminalLabel: () => 'private fixture',
-    storeOf: async () => null, concurrency: 1, refused })
+    storeOf: async () => holds.store ?? null, concurrency: 1, refused })
   const ingest = createIngest({ liveFor, has: () => true, bySession: () => row, normalizers,
     tokenUsage: { changed: vi.fn() }, device: () => undefined, runtimeProfiles: { ingest: () => false, evidence: () => false },
     announceTurnAborted: vi.fn(), emit, attachSession: attach.attachSession, announceSession: announce,
@@ -86,14 +107,15 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
     turnStartedAt: new Map<string, number>(), tell: vi.fn() }
   const cancel = createCancel({ ...cancels, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
+  const stopLog = vi.fn()
   const hooks = createTurnHooks({ resolve: () => row, normalizers, others: others.streams, holdStop: attach.holdStop, afterStop: attach.afterStop,
     emit, drain: async () => watcher.pollSession(row.sessionId), announceTurnAborted: vi.fn(),
     armAgyIdleWatch: vi.fn(), clearAgyIdleWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
-    turnActivity: { withdraw: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), log: () => {} })
+    turnActivity: { withdraw: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), log: stopLog })
   const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
   cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })
-  return { row, file, normalizers, emit, settled, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
+  return { row, file, normalizers, emit, settled, stopLog, attach, cancel, cancels, hooks, profile, watcher, live, hold, recover, others, refused, announce,
     restartWorker: () => { worker = engineLiveRequests('claude') },
     failReads: (error: string) => {
       const reply = async () => ({ version: LIVE_VERSION, error })
@@ -845,4 +867,334 @@ it.skipIf(win)('a first read refused in this process holds its row and leaves no
   expect(said.mock.calls).toEqual([[refusedLine]])
   expect(t.normalizers.liveParsers.has(t.row.sessionId)).toBe(false)
   expect(t.watcher.tails(t.row.sessionId, t.file)).toBe(false)
+})
+
+// The engines whose Stop closes their turn, and those whose records alone do. None of these says that it is over.
+const line = (value: unknown) => JSON.stringify(value) + '\n'
+const ownRecords = {
+  cursor: (text: string) => line({ role: 'user', message: { content: [{ type: 'text', text }] } }),
+  copilot: record,
+  agy: (text: string) => line({ step_index: 0, type: 'USER_INPUT', content: `<USER_REQUEST>${text}</USER_REQUEST>` }),
+  commandcode: (text: string) => line({ type: 'message', id: text, message: { role: 'user', content: [{ type: 'text', text }], meta: { source: 'user' } } }),
+  devin: (text: string) => line({ message_id: text, role: 'user', content: text }),
+  grok: (text: string) => line({ params: { update: { sessionUpdate: 'user_message_chunk', content: { text } } } }),
+  pi: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
+  omp: (text: string) => line({ type: 'message', message: { role: 'user', content: text } }),
+  amp: (text: string) => line({ t: 'turn_start', message: text }),
+  muse: (text: string) => line({ payload: { kind: 'run', event: { kind: 'started', prompt: text } } }),
+} as const
+type OwnEngine = keyof typeof ownRecords
+const stopEngines = ['cursor', 'copilot', 'agy', 'commandcode', 'devin'] as const, noStopEngines = ['grok', 'pi', 'omp', 'amp', 'muse'] as const
+const fileEngines = stopEngines.filter(engine => engine !== 'devin')
+
+/** A row of theirs, followed, a turn begun in it. Devin's has a store, and no transcript. */
+async function ownRow(engine: OwnEngine, pane?: string) {
+  const root = mkdtempSync(join(tmpdir(), 'attach-store-')), store = join(root, 'sessions.db')
+  const turn = ownRecords[engine], t = setup('inline', '', { on: true, pane, ...(engine === 'devin' ? { store } : {}) })
+  cleanups.push(async () => { closeSqliteHandles(); rmSync(root, { recursive: true, force: true }) })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  t.row.engine = engine
+  const sql = (statement: string) => {
+    const db = new (builtinSqlite()!)(store, { readOnly: false })
+    try { db.exec(statement) } finally { db.close() }
+  }
+  if (engine === 'devin') {
+    t.row.transcriptPath = null
+    sql('CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, chat_message TEXT NOT NULL)')
+  }
+  const writes = (text: string) => engine === 'devin'
+    ? sql(`INSERT INTO message_nodes (session_id, chat_message) VALUES ('${t.row.sessionId}', '${text.trim()}')`) : appendFileSync(t.file, text)
+  const read = () => t.others.streams.drain(t.row.sessionId)
+  const own = { ...t, writes, read, turn,
+    begins: async (text: string) => { writes(turn(text)); await read() },
+    readsAgain: () => t.attach.attachSession(t.row, true),
+    recovers: async (words?: string) => { t.recover(words); await t.attach.attachSession(t.row, true) },
+    held: () => t.row.identityHold ?? t.row.interpretationHold,
+    open: () => t.normalizers.sessionTurnOpen(t.row.sessionId),
+    cancels: () => t.cancel(t.row.agentId),
+    stop: async () => t.hooks.onTurnStop({ sessionId: t.row.sessionId }),
+    /** Its Stop, until it has closed its turn. */
+    stops: async () => {
+      const closed = t.stopLog.mock.calls.length
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await own.stop()
+      await until(() => t.stopLog.mock.calls.length > closed, async () => { await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS) })
+      vi.useRealTimers()
+      expect(own.open()).toBe(false)
+    } }
+  await t.attach.attachSession(t.row)
+  await own.begins('T1')
+  expect([userTurns(t), own.open()]).toEqual([['T1'], true])
+  return own
+}
+type OwnRow = Awaited<ReturnType<typeof ownRow>>
+/** No attach of it is left. */
+const settled = (t: { attach: ReturnType<typeof createAttach> }) => until(() => !t.attach.attaches.attaching().length)
+/** Its transcript is replaced, and its row held so by the next read. */
+const replaced = async (t: OwnRow) => {
+  renameSync(t.file, `${t.file}.was`); notAFile(t.file)
+  await t.read()
+  expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+}
+/** It is back, and its row recovers as a discovery pass asks. */
+const isBack = async (t: OwnRow) => { renameSync(`${t.file}.was`, t.file); await t.recovers(TRANSCRIPT_BACK) }
+/** It is back, and this comes once it is opened, before its row has recovered. */
+const backAs = async (t: OwnRow, comes: () => Promise<unknown>) => {
+  const { open } = t.others.streams
+  vi.spyOn(t.others.streams, 'open').mockImplementationOnce(async (...args) => {
+    const opened = await open(...args)
+    await comes()
+    return opened
+  })
+  await isBack(t)
+}
+/** It is back, its first read fails, and this comes then. */
+const backUnread = async (t: OwnRow, comes: () => Promise<unknown>) => {
+  vi.spyOn(t.others.streams, 'open').mockRejectedValueOnce(new Error('its reader failed'))
+  await isBack(t)
+  expect(t.row.interpretationHold).toBe('Waiting for transcript interpretation: its reader failed')
+  await comes()
+}
+const controls: Record<string, (t: OwnRow) => Promise<unknown>> = {
+  'its turn closed by its Stop': async t => { await t.stops(); await replaced(t); await isBack(t) },
+  'its turn closed by its Stop, then a Cancel': async t => { await t.stops(); await t.cancels(); await replaced(t); await isBack(t) },
+  'its turn cancelled': async t => { await t.cancels(); await replaced(t); await isBack(t) },
+  'its turn closed by its Stop, and one as it is read again': async t => { await t.stops(); await replaced(t); await backAs(t, t.stop) },
+  'its turn closed by its Stop, and one after a read that failed': async t => { await t.stops(); await replaced(t); await backUnread(t, t.stop) },
+  'its turn closed by its Stop, and a Cancel as it is read again': async t => { await t.stops(); await replaced(t); await backAs(t, t.cancels) },
+  'its turn closed by its Stop, and a Cancel after a read that failed': async t => { await t.stops(); await replaced(t); await backUnread(t, t.cancels) },
+  'a Stop as it is read again': async t => { await replaced(t); await backAs(t, t.stop) },
+  'a Stop after a read that failed': async t => { await replaced(t); await backUnread(t, t.stop) },
+  'a Cancel as it is read again': async t => { await replaced(t); await backAs(t, t.cancels) },
+  'a Cancel after a read that failed': async t => { await replaced(t); await backUnread(t, t.cancels) },
+  'a Cancel as it is read again, half a record at its end': async t => {
+    await replaced(t)
+    await backAs(t, async () => { t.writes('{'); await t.cancels(); t.writes('}\n') })
+  },
+}
+it.skipIf(win).each(fileEngines.flatMap(engine => Object.keys(controls).map(control => [engine, control] as const)))('%s: a transcript that was replaced, then is back, holds its row no more, and the next turn is live: %s', async (engine, control) => {
+  const t = await ownRow(engine)
+  await controls[control](t)
+  // A Stop asks for another read itself, and any read that failed is tried again a second later.
+  await settled(t)
+  if (t.row.interpretationHold) await t.readsAgain()
+  expect(t.held()).toBeUndefined()
+  expect([userTurns(t), toldEnds(t).length]).toEqual([['T1'], control.startsWith('its turn closed') ? 1 : 0])
+  expect(t.settled).not.toHaveBeenCalled()
+  await t.begins('next')
+  expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+  await t.stops()
+})
+
+it.skipIf(win).each(fileEngines.flatMap(engine => [[engine, 'its first'], [engine, 'the one after another its Stop closed']] as const))('%s: a turn running when its transcript was replaced is open once it is back, and ends by its Stop: %s', async (engine, which) => {
+  const t = await ownRow(engine), turns = which === 'its first' ? ['T1'] : ['T1', 'T2']
+  if (turns.length > 1) { await t.stops(); await t.begins('T2') }
+  await replaced(t); await isBack(t)
+  expect(t.held()).toBeUndefined()
+  expect([t.open(), userTurns(t), toldEnds(t).length]).toEqual([true, turns, turns.length - 1])
+  await t.stops()
+  expect([userTurns(t), toldEnds(t).length]).toEqual([turns, turns.length])
+})
+
+it.skipIf(win).each(fileEngines)('%s: a Cancel while its row is held so leaves nothing held, and nothing of the turn is told again', async engine => {
+  const t = await ownRow(engine)
+  await replaced(t)
+  await t.cancels()
+  expect(t.open()).toBe(false)
+  await isBack(t)
+  // It is kept: no later reading of the row tells the turn as begun again either.
+  for (let reads = 0; reads < 2; reads++) {
+    expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, true, ['T1'], []])
+    await t.readsAgain()
+  }
+  await t.begins('next')
+  expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+})
+
+it.skipIf(win).each(noStopEngines)('%s: a Cancel before its transcript was replaced holds its row no more once it is back', async engine => {
+  const t = await ownRow(engine)
+  await t.cancels()
+  await replaced(t); await isBack(t)
+  expect([t.held(), userTurns(t), toldEnds(t)]).toEqual([undefined, ['T1'], []])
+  await t.begins('next')
+  expect([t.open(), userTurns(t)]).toEqual([true, ['T1', 'next']])
+})
+
+const befores: Record<string, (t: OwnRow) => Promise<unknown>> = {
+  'nothing before': async () => {},
+  'its turn closed by its Stop': t => t.stops(),
+  'a Cancel': t => t.cancels(),
+}
+it.skipIf(win).each(fileEngines.flatMap(engine => Object.keys(befores).map(before => [engine, before] as const)))('%s: a turn not read yet is told as begun when the row is read again, its transcript back: %s', async (engine, before) => {
+  const t = await ownRow(engine)
+  await befores[before](t)
+  await replaced(t); await isBack(t)
+  t.writes(t.turn('T2'))
+  await t.readsAgain()
+  await settled(t)
+  expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T1', 'T2']])
+})
+
+/** What says that a turn is over, once its transcript is back: its own record, or an idle pane. */
+const ownEnds = { cursor: line({ type: 'turn_ended', status: 'success' }), copilot: recordDone, agy: '',
+  commandcode: line({ type: 'message', id: 'a', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stopReason: 'stop' } }) }
+it.skipIf(win).each(fileEngines.flatMap(engine => (['Stop', 'Cancel'] as const).map(which => [engine, which] as const)))('%s: a turn that ended while its row was held so is told over once, as history, whatever an earlier %s left', async (engine, which) => {
+  const t = await ownRow(engine, '? for shortcuts')
+  await (which === 'Stop' ? t.stops() : t.cancels())
+  await t.begins('T2')
+  t.emit.mockClear()
+  await replaced(t)
+  appendFileSync(`${t.file}.was`, ownEnds[engine])
+  await t.stop()
+  await isBack(t)
+  expect([t.held(), t.open(), userTurns(t), toldEnds(t)]).toEqual([undefined, false, [], [[{}, { replay: true }]]])
+  expect(t.settled).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
+  await t.begins('next')
+  expect([userTurns(t), toldEnds(t).length]).toEqual([['next'], 1])
+})
+
+it.skipIf(win).each(fileEngines)('%s: a Stop after its transcript was read again holds its row as any does, at its next recovery', async engine => {
+  const t = await ownRow(engine)
+  await replaced(t)
+  // Kept, and what came before it with it.
+  await t.cancels()
+  await isBack(t)
+  await t.begins('T2')
+  await t.stops()
+  await t.recovers(recovering)
+  expect(t.held()).toBe(unmatched)
+})
+
+const waits = (why: string) => `Waiting for transcript interpretation: ${why}`
+const unmatched = waits('Stop could not be matched to its turn; Cancel can resolve this hold')
+/** Claude Code's keep what they had to resolve: its reader replays a Cancel where it came. */
+const claudeModes = ['inline', 'worker'] as const
+async function claudeRow(mode: typeof claudeModes[number], stopped: boolean) {
+  const t = setup(mode, prompt('T1'), { on: true })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  await t.attach.attachSession(t.row)
+  if (stopped) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+    await until(() => !t.normalizers.sessionTurnOpen(t.row.sessionId), async () => { await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS) })
+    vi.useRealTimers()
+  }
+  return { ...t, held: () => t.row.identityHold ?? t.row.interpretationHold, open: () => t.normalizers.sessionTurnOpen(t.row.sessionId),
+    replaced: async () => {
+      renameSync(t.file, `${t.file}.was`); notAFile(t.file)
+      await t.watcher.pollSession(t.row.sessionId).catch(() => {})
+      expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
+    },
+    back: async () => { renameSync(`${t.file}.was`, t.file); t.recover(TRANSCRIPT_BACK); await t.attach.attachSession(t.row, true) } }
+}
+it.skipIf(win).each(claudeModes.flatMap(mode => (['before it was replaced', 'as it is read again', 'after a read of it that failed'] as const)
+  .map(when => [mode, when] as const)))('%s: a Stop %s is kept as it was: the row is held for it, and a Cancel clears it', async (mode, when) => {
+  const t = await claudeRow(mode, when === 'before it was replaced'), stop = () => t.hooks.onTurnStop({ sessionId: t.row.sessionId })
+  await t.replaced()
+  if (when === 'as it is read again') t.profile.config.mockImplementationOnce(async () => stop())
+  if (when === 'after a read of it that failed') t.profile.config.mockRejectedValueOnce(new Error('configuration unavailable'))
+  await t.back()
+  if (when === 'after a read of it that failed') { expect(t.row.interpretationHold).toBeTruthy(); stop() }
+  await settled(t)
+  await t.attach.attachSession(t.row, true)
+  expect(t.held()).toBe(unmatched)
+  await t.cancel(t.row.agentId)
+  await t.attach.attachSession(t.row, true)
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+})
+it.skipIf(win).each(claudeModes.flatMap(mode => (['before it was replaced', 'as it is read again', 'after a read of it that failed'] as const)
+  .map(when => [mode, when] as const)))('%s: a Cancel %s is kept as it was: the turn it ended is over, at each later reading too', async (mode, when) => {
+  const t = await claudeRow(mode, false), cancel = () => t.cancel(t.row.agentId)
+  if (when === 'before it was replaced') await cancel()
+  await t.replaced()
+  if (when === 'as it is read again') t.profile.config.mockImplementationOnce(async () => { await cancel() })
+  if (when === 'after a read of it that failed') t.profile.config.mockRejectedValueOnce(new Error('configuration unavailable'))
+  await t.back()
+  if (when === 'after a read of it that failed') { expect(t.row.interpretationHold).toBeTruthy(); await cancel() }
+  for (let times = 0; times < 2; times++) {
+    await t.attach.attachSession(t.row, true)
+    expect([t.held(), t.open()]).toEqual([undefined, false])
+  }
+  expect(t.settled).not.toHaveBeenCalled()
+})
+
+/** Its reader's hold, kept until it goes: its reader tries again after a second. */
+const readerHolds = async (t: OwnRow, state: keyof typeof OTHER_ENGINE_STATES, comes: () => unknown) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await comes()
+  await until(() => t.row.identityHold === OTHER_ENGINE_STATES[state])
+}
+const readerBack = async (t: OwnRow) => {
+  await vi.advanceTimersByTimeAsync(1_000)
+  await until(() => !t.row.identityHold && !t.attach.attaches.attaching().length, async () => { await vi.advanceTimersByTimeAsync(10) })
+  vi.useRealTimers()
+}
+const notReplayed = waits('the native reader cannot yet replay ordered cancellation boundaries'), noFile = waits('the native store has no file cancellation boundary')
+/** What a row has unresolved when it recovers, and the words it is held in then: a transcript's, and Devin's. */
+const unresolved = {
+  'a Stop before it': { before: (t: OwnRow) => t.stops(), words: unmatched, store: unmatched },
+  'a Stop under it': { under: (t: OwnRow) => t.stop(), words: unmatched, store: unmatched },
+  // Nothing is kept of a Cancel of a row with no transcript while nothing holds it.
+  'a Cancel before it': { before: (t: OwnRow) => t.cancels(), words: notReplayed, store: undefined },
+  'a Cancel under it': { under: (t: OwnRow) => t.cancels(), words: notReplayed, store: noFile },
+}
+type Unresolved = keyof typeof unresolved
+type Words = Partial<Record<Unresolved, string | null>>
+interface Cause { engines?: readonly OwnEngine[]; words?: Words; store?: Words; comes(t: OwnRow): unknown; goes(t: OwnRow): Promise<unknown> }
+const recovering = 'Waiting for transcript interpretation to recover.', incomplete = waits('the transcript boundary is an incomplete record')
+const none: Words = { 'a Stop before it': null, 'a Stop under it': null, 'a Cancel before it': null, 'a Cancel under it': null }
+/** Every other cause that holds a row of theirs: as it comes, as it goes, and where its words are others (null: none). */
+const causes: Record<string, Cause> = {
+  'native evidence that cannot be read': { comes: t => t.hold(), goes: t => t.recovers(recovering) },
+  'a binding another process wrote': { comes: t => { t.hold(); t.row.identityHold = 'Waiting for native evidence after a concurrent binding write.' },
+    goes: t => t.recovers(recovering) },
+  // It goes on from where it was taken: nothing is read again.
+  'its reader, gone': { words: none, store: none,
+    comes: t => readerHolds(t, 'unavailable', () => t.others.streams.disconnected()), goes: t => { t.others.streams.connected(); return readerBack(t) } },
+  'its reader, gone as it was asked': { comes: t => readerHolds(t, 'unavailable', () => {
+    vi.spyOn(t.others.worker, 'open').mockImplementationOnce(async () => null)
+    return t.readsAgain()
+  }), goes: readerBack },
+  'its stream, lost by its reader': { comes: t => readerHolds(t, 'lost', () => {
+    t.others.worker.forget(t.others.worker.all()[0].token)
+    return t.read()
+  }), goes: readerBack },
+  'its transcript, changed while its reader was gone': { engines: fileEngines, words: { 'a Cancel before it': waits('the transcript no longer matches the control boundary') },
+    comes: t => readerHolds(t, 'rewritten', () => {
+      t.others.streams.disconnected()
+      writeFileSync(t.file, t.turn('T0') + t.turn('T1'))
+      t.others.streams.connected()
+    }), goes: readerBack },
+  'a recovery': { comes: t => t.recover(recovering), goes: t => t.readsAgain() },
+  'a recovery that failed': { comes: async t => {
+    vi.spyOn(t.others.streams, 'open').mockRejectedValueOnce(new Error('its reader failed'))
+    await t.recovers(recovering)
+  }, goes: t => t.readsAgain() },
+  'a Cancel kept through a reset': { engines: fileEngines, words: { 'a Stop before it': notReplayed, 'a Stop under it': notReplayed }, comes: async t => {
+    await t.cancels()
+    await t.readsAgain()
+  }, goes: t => t.readsAgain() },
+  'a Cancel whose place cannot be read': { engines: fileEngines, words: { 'a Stop before it': incomplete, 'a Stop under it': incomplete, 'a Cancel before it': incomplete },
+    comes: async t => {
+      t.writes('{')
+      await t.cancels()
+      await settled(t)
+      t.writes('}\n')
+    }, goes: t => t.readsAgain() },
+  'a Stop admitted late': { store: { 'a Cancel before it': unmatched }, comes: t => expect(t.attach.holdAdmissionStop(t.row, true)).toBe(true), goes: t => t.readsAgain() },
+}
+it.each(Object.keys(causes).flatMap(cause => (causes[cause].engines ?? stopEngines).flatMap(engine => (Object.keys(unresolved) as Unresolved[])
+  // A Cancel kept holds the row before its reader is asked.
+  .filter(control => !(cause === 'its reader, gone as it was asked' && control === 'a Cancel before it' && engine !== 'devin'))
+  .map(control => [engine, cause, control] as const))))('%s: a row held by %s is held as it was once it recovers, with %s', async (engine, cause, control) => {
+  const t = await ownRow(engine), { comes, goes } = causes[cause], left: { before?(t: OwnRow): unknown; under?(t: OwnRow): unknown } = unresolved[control]
+  await left.before?.(t)
+  await comes(t)
+  expect(t.held()).toBeTruthy()
+  await left.under?.(t)
+  await goes(t)
+  await settled(t)
+  const kept = engine === 'devin' ? 'store' : 'words', own = causes[cause][kept]?.[control]
+  expect(t.held()).toBe(own === undefined ? unresolved[control][kept] : own ?? undefined)
 })

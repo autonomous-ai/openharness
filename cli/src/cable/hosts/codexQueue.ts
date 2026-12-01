@@ -2,8 +2,14 @@
  * Puts the dial's words in a Codex thread's queue with `codex queue`: Codex runs them as the thread's next turn when it is
  * free, and they never touch its terminal, where a `y` or an Enter could answer an approval. The thread id came from a
  * hook and the text from the dial, so both are checked here, and `codex` runs with no shell: the text is one argument,
- * never a command line. Codex's output is never read, and this file logs nothing: Codex's own error text names the thread
- * and the home. A failure's reason travels in the result, for the one line the observed source writes.
+ * never a command line. Codex's output is dropped: its own error text names the thread and the home. A failure's reason
+ * travels in the result, for the one line the observed source writes; this file logs two lines alone, below.
+ *
+ * No signal of Harness's ends a `codex queue`: Codex renews a login that is due before it queues. No real login has been
+ * seen lost by any of this. So it is started by lib/engineProcess.ts, and one that is past its 10 s goes on. Its caller is
+ * told `timeout` then, as what became of the words is unknown, and its thread stays busy until it has ended: nothing
+ * spoken meanwhile is queued twice or overtakes them. One that is there 60 s after its start is named in the log, as is
+ * its end, and with 4 of those no other is started. All of it is in memory: a restart forgets it, the process goes on.
  *
  * It runs the `codex` a launch would, under the environment a launch has: the daemon runs under launchd (or is started by
  * an app) and never read the person's shell profile, while a launch takes its PATH from the person's interactive shell.
@@ -24,19 +30,23 @@
  * of Windows (lib/windows/storePackage.ts), in the background, and the `codex` on PATH answers until it has. A signed-in
  * `codex queue` into a thread of the app, end to end, is not verified on Windows.
  */
-import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { binaryOnPath, resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import { engineBin } from '../../lib/engineBin.js'
+import { startEngine, type EngineProcess } from '../../lib/engineProcess.js'
 import { loginShellEnvironment, oneShotParentEnv, warmLoginShellEnvironment } from '../../lib/loginShellEnv.js'
-import { windowsProgram } from '../../lib/windows/program.js'
+import { awakeTimeout } from '../../lib/sleepAware.js'
 import { storePackageLook, type StorePackageLook } from '../../lib/windows/storePackage.js'
 import { MAX_TEXT } from './orca.js'
 
 // `--thread` also takes a session's name: only a thread id may reach it.
 export const CODEX_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const QUEUE_TIMEOUT_MS = 10_000
+/** Still running so long after its start, awake time after its 10 s, one is left. With MAX_LEFT of them every send is
+ *  busy, so they do not add up with each word. */
+const LEFT_MS = 60_000
+const MAX_LEFT = 4
 /** How long one look for codex holds. The dial's list asks can() for each queue-able Codex row on every 1 s tick while a
  *  dial is connected, and a walk of a 63-folder PATH took 0.24 to 0.36 ms with codex on it and 0.7 ms without (this Mac,
  *  2026-11-15). A look is at most two walks, the login shell's PATH then the daemon's, after the app's two places for a
@@ -51,8 +61,8 @@ const APP_CODEX = join('ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'Cod
 export const APP_PACKAGE = 'OpenAI.Codex'
 const PACKAGE_CODEX = join('app', 'resources', 'codex.exe')
 
-/** Why a send failed, as the log line names it: codex's exit code; 'no binary' when it is not there or could not
- *  start; 'refused' for a thread id, a text or a home the queue will not run. */
+/** Why a send failed, as the log line names it: codex's exit code; 'no binary' when it is not there or nothing was
+ *  started; 'refused' for a thread id, a text or a home the queue will not run. */
 export type CodexQueueFailure = `exit ${number}` | 'no binary' | 'refused'
 /** Which codex a send chose, as the log names it: the ChatGPT app's own, or the one a launch would run. */
 export type CodexRan = 'app' | 'path'
@@ -61,8 +71,11 @@ export type CodexQueueResult =
   // Refused before any codex was chosen.
   | { outcome: 'failed'; reason: 'refused' }
   | { outcome: 'failed'; reason: Exclude<CodexQueueFailure, 'refused'>; ran: CodexRan }
-/** Its exit code; 'not-started' when the binary could not start; 'unknown' for every other ending. */
-export type CodexRunEnd = number | 'not-started' | 'unknown'
+/** Past its deadline it still runs, and nothing ends it: what became of the words is not known. `ended` never rejects. */
+export interface CodexRunning { pid: number | null; ended: Promise<unknown> }
+/** Its exit code; 'not-started' when nothing was started; 'unknown' for every other ending, on Windows also a binary that
+ *  could not start; at its deadline, the process itself. */
+export type CodexRunEnd = number | 'not-started' | 'unknown' | CodexRunning
 
 export interface CodexQueueDeps {
   /** [env] is the run's whole environment: `parentEnv()` already holds the daemon's. */
@@ -98,7 +111,7 @@ export function appCodexCandidates(named: string | undefined, home: string): str
 }
 
 /** [look]: where the ChatGPT app's Store package is installed for this user, on Windows. */
-export function codexQueueDeps(look: StorePackageLook = storePackageLook(APP_PACKAGE)): Omit<CodexQueueDeps, 'cwd'> {
+export function codexQueueDeps(look: StorePackageLook = storePackageLook(APP_PACKAGE), start: typeof startEngine = startEngine): Omit<CodexQueueDeps, 'cwd'> {
   // The last look of each, on the monotonic clock: a wall clock set back would keep an old answer for as long.
   const looks = new Map<CodexRan, { at: number; path: string | null }>()
   const held = (which: CodexRan, look: () => string | null): string | null => {
@@ -123,29 +136,23 @@ export function codexQueueDeps(look: StorePackageLook = storePackageLook(APP_PAC
     ? packageCodex
     : () => appCodexCandidates(process.env.HARNESS_CODEX_APP_BIN, homedir()).find((path) => binaryOnPath(path)) ?? null
   return {
-    run: (file, args, { cwd, env, timeoutMs }) => new Promise((resolve) => {
-      // The timeout's kill waits for the process to exit, and one stuck where even SIGKILL waits would keep its thread
-      // busy for good: the deadline answers by itself.
-      const deadline = setTimeout(() => resolve('unknown'), timeoutMs)
-      const end = (how: CodexRunEnd) => { clearTimeout(deadline); resolve(how) }
-      try {
-        // Unchanged off Windows. A program it refuses throws here, as one that never started.
-        const program = windowsProgram(file, args, { environment: env })
-        const how = { cwd, env: program.env ?? env, timeout: timeoutMs, killSignal: 'SIGKILL' as const, windowsHide: true }
-        const child = execFile(program.file, program.args, how, (error) => {
-          if (error === null) end(0)
-          else if (typeof error.code === 'number') end(error.code)
-          // No pid: it never started (ENOENT, EACCES). With one, a signal or too much output ended it, maybe after it
-          // queued: no definite failure.
-          else end(child.pid === undefined ? 'not-started' : 'unknown')
+    run: async (file, args, { cwd, env, timeoutMs }) => {
+      let codex: EngineProcess
+      // Nothing is piped to codex: one that read its stdin would wait. It throws only with nothing started: no such
+      // program, a batch file it does not start, an argument spawn refuses (a NUL).
+      try { codex = start({ file, args, cwd, env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }) } catch { return 'not-started' }
+      const { pid, ended } = codex
+      return new Promise((resolve) => {
+        // It keeps this process until then: nothing of the engine's does.
+        const deadline = setTimeout(() => resolve({ pid, ended }), timeoutMs)
+        void ended.then((code) => {
+          clearTimeout(deadline)
+          // No pid: it never started (EMFILE). With one and no code, a signal ended it, maybe after it queued, or Windows'
+          // small Node, which says as much of one it could not start: no definite failure.
+          resolve(code ?? (pid === null ? 'not-started' : 'unknown'))
         })
-        // Nothing is piped to codex: one that read its stdin would wait out the deadline.
-        child.stdin?.end()
-      } catch {
-        // An argument execFile refuses (a NUL) throws before any child, and so does a Windows program refused above.
-        end('not-started')
-      }
-    }),
+      })
+    },
     // As a launch finds it: CODEX_PATH, else codex, on the login shell's PATH, then on the daemon's. A CODEX_PATH that
     // names a path is that path in both looks, so one that is gone finds nothing, as a launch would. A path that went
     // since its look does not start: a definite failure, so today's route answers.
@@ -173,7 +180,21 @@ export function codexQueueDeps(look: StorePackageLook = storePackageLook(APP_PAC
 export function createCodexQueue(deps: CodexQueueDeps): CodexQueue {
   // Per thread, the words being queued: two transcripts queued at once could land out of order.
   const queueing = new Set<string>()
+  const left = new Set<CodexRunning>()
   let loginShellAsked = false
+  /** Holds the thread until [running] has ended, and says when it is left, and when one left has ended. */
+  const holdUntilEnded = (threadId: string, running: CodexRunning): void => {
+    const { pid, ended } = running
+    const leaving = awakeTimeout(() => {
+      left.add(running)
+      console.log(`[device] codex queue left running · pid ${pid}`)
+    }, LEFT_MS - QUEUE_TIMEOUT_MS, { tickMs: 1_000 })
+    void ended.then(() => {
+      leaving.cancel()
+      queueing.delete(threadId)
+      if (left.delete(running)) console.log(`[device] codex queue ended · pid ${pid}`)
+    })
+  }
   const choose = (isApp: boolean): { file: string; ran: CodexRan } | null => {
     // On first use, never at start: the interactive shell can take its 5 s, and a computer whose dial never meets a
     // Codex session never pays for it. Until it is read, the daemon's environment is used. Windows has none to read.
@@ -197,25 +218,27 @@ export function createCodexQueue(deps: CodexQueueDeps): CodexQueue {
         return { outcome: 'failed', reason: 'refused' }
       }
       // Busy queues nothing: the dial asks again, never stacked behind.
-      if (queueing.has(threadId)) return { outcome: 'busy' }
+      if (queueing.has(threadId) || left.size >= MAX_LEFT) return { outcome: 'busy' }
       const codex = choose(isApp)
       // The look for the other codex, the last one taken, found nothing.
       if (!codex) return { outcome: 'failed', reason: 'no binary', ran: 'path' }
       queueing.add(threadId)
+      let end: CodexRunEnd | undefined
       try {
         // The home folder, so no project's .codex/ config is read. Joined to its flag: a text that starts with -- is
         // never read as a flag. One run a send: an app codex that fails is never followed by the other, so the words
         // never run twice.
-        const end = await deps.run(codex.file, ['queue', '--thread', threadId, `--message=${text}`],
+        end = await deps.run(codex.file, ['queue', '--thread', threadId, `--message=${text}`],
           { cwd: deps.cwd, env: { ...deps.parentEnv(), CODEX_HOME: home }, timeoutMs: QUEUE_TIMEOUT_MS })
-        if (end === 0) return { outcome: 'queued' }
-        if (typeof end === 'number') return { outcome: 'failed', reason: `exit ${end}`, ran: codex.ran }
-        if (end === 'not-started') return { outcome: 'failed', reason: 'no binary', ran: codex.ran }
-        // It may have queued: never a definite failure, so nothing is typed after it.
-        return { outcome: 'timeout' }
       } finally {
-        queueing.delete(threadId)
+        if (typeof end === 'object') holdUntilEnded(threadId, end)
+        else queueing.delete(threadId)
       }
+      if (end === 0) return { outcome: 'queued' }
+      if (typeof end === 'number') return { outcome: 'failed', reason: `exit ${end}`, ran: codex.ran }
+      if (end === 'not-started') return { outcome: 'failed', reason: 'no binary', ran: codex.ran }
+      // It may have queued, or may still: never a definite failure, so nothing is typed after it.
+      return { outcome: 'timeout' }
     },
   }
 }

@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { daemonRecordPath } from '../lib/daemonRecord.js'
 import { SERVICE_REGISTERED_NOT_RUNNING, SERVICE_STARTED_NOT_UP } from '../lib/serviceCommand.js'
 import { DAEMON_TOKEN_FILE } from '../lib/windows/pipeAuth.js'
+import { removeRoot } from '../testing/removeRoot.js'
 import { type PowerShellRun, windowsPowerShell } from '../testing/windowsPowerShell.js'
 
 // vitest runs from cli/, so this is cli/scripts/install.ps1, the file published to the CDN.
@@ -245,10 +246,10 @@ afterAll(async () => {
   } finally {
     for (const key of subkeys) spawnSync('reg.exe', ['delete', `HKCU\\${key}`, '/f'], { encoding: 'utf8' })
     for (const dir of scratch) {
-      try { rmSync(dir, { recursive: true, force: true }) } catch { /* left in the temp folder */ }
+      try { await removeRoot(dir) } catch { /* left in the temp folder */ }
     }
   }
-})
+}, 60_000)
 
 /**
  * The PSModulePath Windows PowerShell 5.1 starts with:

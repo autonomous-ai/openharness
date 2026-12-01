@@ -69,6 +69,9 @@ export interface DialUsage {
    *  it after an unplug. */
   waitingShown(agent: DialWaitingAgent): void
   waitingEnded(agent: DialWaitingAgent, outcome: WaitingOutcome): void
+  /** A stop of that engine's agent the devices were told of, whatever they answered. [rang]: its agent ran `harness device
+   *  notify` in this turn, read before the answer; it counts for an ask alone. */
+  stopHeard(engine: DialSkillEngine, ask: boolean, rang: boolean): void
   /** The devices said yes to a stop of that engine's agent: it is asked to ring or end (Part 5's second look). */
   nudgeYes(engine: DialSkillEngine): void
   /** A notice of that agent rang in the continuation a yes started, at most once a yes. */
@@ -568,6 +571,14 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_waiting_${agent}_installation_days`)
       // Each pair waitingOutcome gives is a name of the contract; the type cannot tell them from those it never gives.
       add(`dial_notice_waiting_${agent}_${outcome}` as DialFileMetric)
+    },
+
+    stopHeard(engine, ask, rang) {
+      add(`dial_stop_${engine}_installation_days`)
+      add(`dial_stop_${engine}`)
+      if (!ask) return
+      add(`dial_stop_${engine}_ask`)
+      if (rang) add(`dial_stop_${engine}_ask_rang`)
     },
 
     nudgeYes(engine) {
