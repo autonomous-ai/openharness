@@ -130,7 +130,7 @@ export function noticeFolder(name: string): string {
 
 export interface NoticeAsk { text: string; engine?: 'claude' | 'codex'; sessionId?: string; folder?: string }
 
-const RESULTS = ['shown', 'no dial', 'limited'] as const
+const RESULTS = ['shown', 'no dial', 'limited', 'not needed'] as const
 export type NoticeResult = typeof RESULTS[number]
 export const isNoticeResult = (value: unknown): value is NoticeResult => (RESULTS as readonly unknown[]).includes(value)
 

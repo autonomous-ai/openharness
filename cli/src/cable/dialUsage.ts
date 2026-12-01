@@ -57,7 +57,8 @@ export interface DialUsage {
   answeredOnDial(key: string): void
   tapped(agentId: string): void
   waitEnded(key: string, end: 'answered' | 'gone'): void
-  /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`. */
+  /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`.
+   *  One answered `not needed` is no use: the log's tally has it alone, as the backend's list of answers does not. */
   noticed(engine: 'claude' | 'codex' | 'agent', result: NoticeResult, kind: NoticeKind): void
   /** A notice was shown now, under its wait's key (services/devices.ts noticeWait), which a newer one under the same key
    *  replaces. [present]: held quiet, as the person was with that agent. */
@@ -528,6 +529,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     },
 
     noticed(engine, result, kind) {
+      if (result === 'not needed') return
       const e = engine === 'agent' ? 'other' : engine
       add('dial_notice_installation_days')
       add(`dial_notice_${e}`)
