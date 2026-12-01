@@ -261,6 +261,43 @@ describe('dailyDialReview', () => {
     expect(review.limits.filter(limit => limit.startsWith('Answered is'))).toEqual([])
   })
 
+  it('shows the waiting cards of each kind of agent after the dial skill, against the computers with one', () => {
+    const answered = { answered_under_30s: 4, answered_30s_to_2m: 15, answered_2m_to_10m: 12, answered_10m_to_1h: 7, answered_over_1h: 3 }
+    const counts = (kind: string, computers: number, more: Record<string, number>) =>
+      Object.entries({ installation_days: computers, shown: 90, ...answered, ...more })
+        .map(([name, value]) => row(1, `dial_notice_waiting_${kind}_${name}`, value))
+    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_shown', 9),
+      row(1, 'dial_first_agent_first_under_1m_installations', 6), ...counts('claude', 6, { unprompted: 2, maybe: 18, none: 24 }),
+      ...counts('claude_pane', 7, { unknown: 28 }), ...counts('other', 5, { unknown: 1 })], [], now)
+    const same = (n: number) => ({ day: n, d7: n, d28: n })
+    const rows = (kind: string, computers: number, events: Array<[string, number]>) =>
+      events.map(([name, n]) => ({ name: `${kind}: ${name}`, computers: same(computers), events: same(n) }))
+    const first: Array<[string, number]> = [['shown', 90], ['answered, under 30 s', 4], ['answered, 30 s to 2 min', 15],
+      ['answered, 2 to 10 min', 12], ['answered, 10 min to 1 h', 7], ['answered, over 1 h', 3]]
+    expect(review.outsideTeam.find(s => s.name === 'Waiting cards')?.rows).toEqual([
+      ...rows('claude', 6, [...first, ['closed, no prompt', 2], ['maybe', 18], ['none', 24]]),
+      ...rows('claude_pane', 7, [...first, ['cannot tell', 28]]),
+      ...rows('other', 5, [...first, ['cannot tell', 1]]),
+    ])
+    expect(review.outsideTeam.map(s => s.name)).toEqual(['Dial skill', 'Waiting cards', expect.stringMatching(/^First agent on the dial/)])
+  })
+
+  it('hides a kind\'s waiting cards under five computers, the cards beside them too, and keeps the team\'s apart', () => {
+    const review = dailyDialReview([row(1, 'dial_notice_waiting_codex_installation_days', 4), row(1, 'dial_notice_waiting_codex_shown', 40),
+      row(1, 'staff:dial_notice_waiting_other_installation_days', 6), row(1, 'staff:dial_notice_waiting_other_unknown', 8)], [], now)
+    const hidden = { day: '<5', d7: '<5', d28: '<5' }
+    expect(rowOf(review.outsideTeam, 'Waiting cards', 'codex: shown')).toEqual({ name: 'codex: shown', computers: hidden, events: hidden })
+    expect(rowOf(review.team, 'Waiting cards', 'other: cannot tell')).toEqual({ name: 'other: cannot tell',
+      computers: { day: 6, d7: 6, d28: 6 }, events: { day: 8, d7: 8, d28: 8 } })
+    const kinds = (sections: Review['team']) =>
+      [...new Set(sections.find(s => s.name === 'Waiting cards')?.rows.map(r => r.name.split(':')[0]))]
+    expect([kinds(review.outsideTeam), kinds(review.team)]).toEqual([['codex'], ['other']])
+  })
+
+  it('states what a waiting card\'s rate divides by', () => {
+    expect(dailyDialReview([], [], now).limits).toContain('Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.')
+  })
+
   it('shows the second look per engine against the computers with the skill, hidden with no yes', () => {
     const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_present_roused', 3),
       row(1, 'dial_skill_claude_installation_days', 6), row(1, 'dial_nudge_claude', 9), row(1, 'dial_nudge_claude_rang', 4),
