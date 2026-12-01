@@ -6,12 +6,19 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { startEngine } from './engineProcess.js'
 import { errorKind } from './log.js'
 import { oneShotProgram, runGrokOneShot, runRouterOneShot } from './oneshot.js'
 import { spawnTied } from './tied.js'
 
+// A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
 vi.mock('./tied.js', () => ({
   spawnTied: vi.fn(() => { throw new Error('not started in this spec') }),
+}))
+vi.mock('./engineProcess.js', () => ({
+  startEngine: vi.fn(() => { throw new Error('not started in this spec') }),
 }))
 
 const roots: string[] = []
@@ -21,6 +28,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   vi.unstubAllEnvs()
   vi.mocked(spawnTied).mockClear()
+  vi.mocked(startEngine).mockClear()
 })
 
 function folder(): string {
@@ -86,11 +94,13 @@ describe('the warm worker on Windows', () => {
     return dir
   }
 
-  it('spawns the program the lookup found, not claude', async () => {
+  it.each<['claude' | 'codex', 'pipe' | 'ignore']>([['claude', 'pipe'], ['codex', 'ignore']])('spawns the program the lookup found, not %s', async (engine, stdout) => {
     const dir = asWindows()
-    const exe = file(join(dir, 'claude.exe'))
-    await expect(runRouterOneShot('claude', { prompt: 'p', cwd: dir })).rejects.toThrow()
-    expect(vi.mocked(spawnTied).mock.calls[0]?.[0]).toBe(exe)
+    const exe = file(join(dir, `${engine}.exe`))
+    await expect(runRouterOneShot(engine, { prompt: 'p', cwd: dir })).rejects.toThrow()
+    expect(vi.mocked(spawnTied).mock.calls.map(([program, , options]) => [program, options]))
+      .toEqual([[exe, { cwd: dir, env: expect.any(Object), windowsHide: true, stdio: ['pipe', stdout, 'ignore'] }]])
+    expect(startEngine).not.toHaveBeenCalled()
   })
 
   // Without SystemRoot a Windows program cannot open a socket, so the warm worker spawned but failed its first prompt.
@@ -116,8 +126,11 @@ describe('the warm worker on Windows', () => {
 
 describe.skipIf(process.platform === 'win32')('the warm worker off Windows', () => {
   it('gives Claude no Windows variable', async () => {
+    const dir = folder()
+    vi.stubEnv('PATH', dir)
     vi.stubEnv('SystemRoot', 'C:\\Windows')
-    await expect(runRouterOneShot('claude', { prompt: 'p', cwd: folder() })).rejects.toThrow()
-    expect(vi.mocked(spawnTied).mock.calls[0]?.[2]?.env).not.toHaveProperty('SystemRoot')
+    await expect(runRouterOneShot('claude', { prompt: 'p', cwd: dir })).rejects.toThrow()
+    expect(startEngine).toHaveBeenCalledOnce()
+    expect(vi.mocked(startEngine).mock.calls[0]![0].env).not.toHaveProperty('SystemRoot')
   })
 })
