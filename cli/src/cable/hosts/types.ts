@@ -128,6 +128,8 @@ export interface HostSource {
   /** Whether a route takes a card's words for that agent: asked each second for each card that stands, so no file is read
    *  and no sentence chosen. A source without it takes none. */
   takesCard?(agent: HostAgent): boolean
+  /** Whether Clarify's turn can be told for that agent. A source without it: no. */
+  takesClarify?(agent: HostAgent): boolean
   /** A sentence that refuses the dial's words at every dictation's start, for an agent with `v` too (cableSession.ts),
    *  said in place of the generic one: so a source gives one only for an agent no route reaches; none lets them go. */
   voiceRefusal?(agent: HostAgent): string | undefined
