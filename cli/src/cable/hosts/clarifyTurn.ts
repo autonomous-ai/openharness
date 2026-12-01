@@ -6,39 +6,34 @@
  * words: a start is known to be Clarify's by its place alone, and any doubt is no, which rings.
  */
 
-/** How long after its route answered, or after the stop it waited for, a start may still be Clarify's. Longer, as when
- *  `/compact` or a long Stop hook stood between, it may be anyone's. */
+/** How long a press waits for its agent to rest. Queued behind a turn its start could not be told from a cron's round, a
+ *  message of the person's or a turn another plugin's hook goes on with, and one of those would be swallowed. */
+export const CLARIFY_REST_MS = 20_000
+/** How long after its route answered a start may still be Clarify's. Longer, as when `/compact` or a long Stop hook stood
+ *  between, it may be anyone's. */
 export const CLARIFY_START_MS = 15_000
 /** How long a turn is quiet at most: its stop and an Esc may both be lost. */
 export const CLARIFY_TURN_MS = 600_000
 export const CLARIFY_TURNS_MAX = 20
 
-/** What tells Clarify's start from any other, read as it is sent. */
+/** What the dial says of a Clarify whose agent does not rest. */
+export const clarifyBusy = (name: string): string => `${name} is busy. Try again when it is done.`
+
+/** What tells Clarify's start from any other, read as it is sent, its agent at rest. */
 export interface ClarifySent {
-  /** Its hooks are heard, nothing of the dial's is ahead of it, and every start of its turn was heard. */
+  /** Its rest is known, its hooks and its plugin are heard, and nothing of the dial's is ahead of it. */
   readonly sure: boolean
-  /** The agent was at its prompt. */
-  readonly rest: boolean
-  /** The session's last start then (Entry.begun). */
-  readonly begun: number
-  /** The stops heard then. */
-  readonly stops: number
+  /** What was heard of the session by then, counted (Entry.heard): nothing more until its own start. */
+  readonly heard: number
   /** When its route answered; none yet. */
   answeredAt?: number
 }
 
-/** Whether [now] is within Clarify's 15 s of [at], either way: a clock that went back further tells nothing. */
-function near(now: number, at: number): boolean {
-  return Math.abs(now - at) <= CLARIFY_START_MS
-}
-
-/** Whether the start heard at [now] is Clarify's. Any doubt is no. */
-export function isClarifyStart(
-  sent: ClarifySent, { begun, stops, stoppedAt, now }: { begun: number; stops: number; stoppedAt: number; now: number },
-): boolean {
-  if (!sent.sure || begun !== sent.begun) return false
-  if (sent.rest) return stops === sent.stops && (sent.answeredAt === undefined || near(now, sent.answeredAt))
-  return stops > sent.stops && near(now, stoppedAt)
+/** Whether the start heard at [now], with that much heard of its session before it, is Clarify's. Any doubt is no; a clock
+ *  that went back more than its 15 s tells nothing. */
+export function isClarifyStart(sent: ClarifySent, { heard, now }: { heard: number; now: number }): boolean {
+  return sent.sure && heard === sent.heard
+    && (sent.answeredAt === undefined || Math.abs(now - sent.answeredAt) <= CLARIFY_START_MS)
 }
 
 /** Each agent's Clarify turn: quiet from its start, its end told silent, and nothing after. In memory alone: a restart of
