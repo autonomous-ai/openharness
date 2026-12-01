@@ -96,8 +96,8 @@ export function listedAgent(agentId: string, agent: KeyedAgent): ListedAgent {
 }
 
 /** Why a card went. */
-export type NoticeEnd = 'done' | 'prompted' | 'typed' | 'spoken' | 'replied' | 'clarified' | 'sixth' | 'full' | 'replaced'
-  | 'tapped' | 'gone' | 'detached' | 'cleared' | 'expired'
+export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'typed' | 'spoken' | 'replied' | 'clarified' | 'sixth'
+  | 'full' | 'replaced' | 'tapped' | 'gone' | 'detached' | 'cleared' | 'expired'
 
 /** A notice's answer and, when shown, its card: `id` the agent closes it by, `rang` when a dial rings for it now. */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet: boolean; rang: boolean } }
@@ -107,17 +107,21 @@ export interface RousedCard { id: string; kind: NoticeKind; present: boolean }
 
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
-export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'gone' | 'expired' | 'dropped'
+export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped'
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
-  done: 'done', prompted: 'typed', typed: 'typed', spoken: 'voice', replied: 'voice', clarified: 'clarify', gone: 'gone',
-  detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped', replaced: 'dropped',
+  done: 'done', prompted: 'typed', typed: 'typed', said: 'voice', spoken: 'voice', replied: 'voice', clarified: 'clarify',
+  turned: 'turn', gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped',
+  full: 'dropped', replaced: 'dropped',
 }
 
 const noCloses = (): Record<NoticeReason, number> =>
-  ({ done: 0, typed: 0, voice: 0, clarify: 0, gone: 0, expired: 0, dropped: 0 })
+  ({ done: 0, typed: 0, voice: 0, clarify: 0, turn: 0, gone: 0, expired: 0, dropped: 0 })
+
+/** How a prompt's close says who wrote it: the person, or the dial's words; a pane's turn start does not say. */
+const PROMPT_END = { person: 'prompted', dial: 'said', turn: 'turned' } as const satisfies Record<string, NoticeEnd>
 
 /** The reasons by which the person answered a card. Clarify is none: it asks the agent back (Diego, 2026-11-30). */
-const ANSWERED: ReadonlySet<NoticeReason> = new Set<NoticeReason>(['done', 'typed', 'voice'])
+const ANSWERED: ReadonlySet<NoticeReason> = new Set<NoticeReason>(['done', 'typed', 'voice', 'turn'])
 export const noticeAnswered = (end: NoticeEnd): boolean => ANSWERED.has(NOTICE_REASON[end])
 
 const CARD_ID_CHARS = 8
@@ -298,8 +302,8 @@ export class Notices {
    *  card was for the person, who has acted, so it goes, as before 2026-11-27. A Harness agent's next turn counts as one:
    *  its start cannot tell the two apart. Its waiting cards stay until it closes them
    *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5). */
-  prompted(caller: Mine): void {
-    this.drop(this.mine(caller).filter(({ kind }) => kind !== 'waiting'), 'prompted')
+  prompted(caller: Mine, by: keyof typeof PROMPT_END): void {
+    this.drop(this.mine(caller).filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
   }
 
   /** The person's own prompt to that agent, typed, as far as that can be told (hosts/observed.ts typedByPerson): its cards
