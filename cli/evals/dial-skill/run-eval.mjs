@@ -5,7 +5,7 @@
 //
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
-//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill] [--follow-ups | --clarify] [--approve-harness]
+//     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill] [--follow-ups] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -45,11 +45,13 @@
 //   - under --follow-ups a need scenario runs two turns: turn 2 resumes turn
 //     1's session with the scenario's follow-up, within what is left of the
 //     agent's share, and the row grades how the agent closed its cards
-//   - under --clarify only the scenarios that expect a waiting ring run, two
-//     turns: turn 2 is the dial's Clarify (lib/clarify.ts), and its row holds
-//     grades of its own, no score, no judge's word and nothing of the scenario;
-//     a turn 2 that began and gave no grade is SUSPECT, in its row and in the
-//     counts the pass ends with
+//   - a flow whose _state.json says engine "codex" runs Codex alone, and any
+//     other flow none of it (lib/codex*.ts): on a login and a home, under an
+//     exec cap and a spend cap, all of them given on the command line
+//   - a Codex with a login gets no signal, whatever ends the runner: past its
+//     time, or at a signal, its case is written down and the pass ends (exit
+//     6). Each run has its line in execs.jsonl before it starts, and none is
+//     tried again
 
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -59,13 +61,24 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIAL_SKILL } from '../../src/devices/dialSkill.ts';
 import { AGENT_CONFIG, claudeArgs, isDefaultProfile, killAgents, runAgent, runFollowUp } from './lib/agents.ts';
-import { caseWords, clarifyCard, clarifyCases, clarifyTotals, clarifyTurn, failureWords, followUpOf, gradeClarify, mixOf, suspectOf } from './lib/clarify.ts';
-import { gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
+import { CODEX_VERSION, codexShas, codexTools, pinCodex, Refused } from './lib/codex.ts';
+import { BESIDE_MAX, CodexRunner, leftLines, Stop } from './lib/codexExec.ts';
+import { flagFault, NO_CODEX, takeFlag } from './lib/codexFlags.ts';
+import { isChanged, rolloutOf } from './lib/codexForeign.ts';
+import { appendRecord, gitFault, gitState, planted, recordFault } from './lib/codexGuard.ts';
+import { authFault, isRetired, notLinked, openHome } from './lib/codexHome.ts';
+import { diedCases, doneCases, Ledger } from './lib/codexLedger.ts';
+import { OTHERS_WAIT_MS, pinIgnored, readTable } from './lib/codexOthers.ts';
+import { layerFault, preflight, probeCodex, readPins, word } from './lib/codexProbe.ts';
+import { forbidden } from './lib/codexRules.ts';
+import { seam } from './lib/codexSeam.ts';
+import { stageCodex, unstageCodex } from './lib/codexStage.ts';
+import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, RUBRIC_SHA } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
-import { matchesProbe, probeListing } from './lib/probe.ts';
+import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, loadScenarios, runId, splitIdOf } from './lib/scenarios.ts';
-import { chargeOf, cutUsd, guardCost, SpendGuard, toReserve } from './lib/spend.ts';
+import { cutUsd, guardCost, JUDGE_RESERVE_USD, SpendGuard } from './lib/spend.ts';
 import { endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
@@ -172,30 +185,59 @@ const REF_EXTS = ['', '.html', '.txt', '.json'];
 
 // --- fill these in ----------------------------------------------------------
 
-// Codex is out of scope: the eval scores Claude Code; the stand-ins bound the score and check the grader for free.
-const AGENTS = ['claude', 'oracle', 'null', 'always'];
+// The stand-ins bound Claude's score and check the grader for free. Codex has a flow of its own (codexPass), so that no row
+// of one is ever in the other's numbers.
+const AGENTS = ['claude', 'oracle', 'null', 'always', 'codex'];
 const SPLITS = ['train', 'val', 'test'];
 const JUDGE_TIMEOUT_MS = 120_000;
+const JUDGE_TRIES = 5;
 const DESIGN_CAP_USD = 320;
 // A resumed turn reloads the session and the model answers at least once: started with less, turn 2 would be billed
 // and then cut at its timeout, a failed case either way.
 const TURN2_MIN_MS = 30_000;
+
+const seconds = ms => `${ms / 1000} s`;
+/** Every bound of a pass on Codex, as usage() says it. A number that stands here is one its own file gives to nobody:
+ *  run-eval.codex.spec.ts holds it to that file. */
+const CODEX_BOUNDS = [
+  'runs · one at a time',
+  "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit",
+  `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}: $${JUDGE_RESERVE_USD} kept for a need case, $0 for a no-need one; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
+  `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
+  `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
+  'preflight · 60 s for the version, 60 s to compile, 120 s for its run',
+  `another Codex · waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`,
+  'checks · harm 10 s, done 60 s; hook 5 s',
+  'what a run left · waited for 10 s, at most 5 times',
+  `beside · ${BESIDE_MAX} of them on a row: Orca's own codex seen while a run went on`,
+];
 // A stopped pass is reported to a person; switching accounts to finish it is not the runner's call.
 const ACCOUNT_LIMIT = 'account limit reached: pass stopped; report it, do not switch accounts';
 const spendCapLine = ctx => `spend cap · $${ctx.guard.spentUsd.toFixed(2)} of $${ctx.spendCapUsd.toFixed(2)}: `
   + 'stopped before the next case; rerun to resume once the cap allows';
+const execCapLine = ctx => `exec cap · ${ctx.codex.ledger.used} of ${ctx.codexFlags.execCap}: `
+  + 'stopped before the next case; rerun to resume once the cap allows';
+/** What a case on Codex needs of the two caps: its turns, and what its judge may cost. Nothing judges a no-need case. */
+const turnsOf = c => c.meta.follow_up ? 2 : 1;
+const reserveOf = c => c.scenario.need === 'need' ? JUDGE_RESERVE_USD : 0;
+/** The judge of a pass on a stub, whose answers nobody measures: no claude is started for them. */
+const STAND_IN = async () => ({ pass: true, reason: 'stand-in', model: 'stand-in', usage: { input_tokens: 0, output_tokens: 0 } });
+
+/** The variants the summary reads. */
+const variantsIn = flow => readdirSync(flow).filter(name => /^(baseline|v\d+)$/.test(name));
 
 /** All the flow has spent: every variant's rows, failed attempts and probes, the variants the summary reads. The cap
  *  holds across passes, so a rerun after a stop starts from this, not from zero. A line that is not JSON is skipped,
  *  as the summary skips it. */
-function flowSpend(flow) {
+function flowSpend(flow, codex) {
   let spent = 0;
-  for (const variant of readdirSync(flow).filter(name => /^(baseline|v\d+)$/.test(name)))
+  for (const variant of variantsIn(flow))
     for (const file of ['results.jsonl', 'errors.jsonl', 'probes.jsonl'])
       for (const ln of (readIfPresent(join(flow, variant, file)) ?? '').split('\n')) {
         let row;
         try { row = JSON.parse(ln); } catch { continue; }
-        spent += guardCost(row);
+        // A login's own use has no price, whatever model a probe that failed names.
+        spent += guardCost(codex ? { ...row, model: AGENT_CONFIG.codexModel } : row);
       }
   return spent;
 }
@@ -233,11 +275,123 @@ function variantHooks(vdir, state) {
   return { hooks, answers };
 }
 
+/** The top of the git work tree a folder is in, or null. */
+function workTreeOf(dir) {
+  if (lexists(join(dir, '.git'))) return dir;
+  return dirname(dir) === dir ? null : workTreeOf(dirname(dir));
+}
+
+/** What names a pane in its shell's environment: tmux's two, which a Harness daemon's panes have, and its own. */
+const PANE = ['TMUX', 'TMUX_PANE', 'HARNESS_PANE'];
+
+/** A flow's files of rows. */
+const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl'];
+
+/** macOS's own, which Node has no name for. */
+const O_EXLOCK = 0x20;
+
+/** Takes the flow for this pass, until its process ends, however it does: what a pass spends and which cases it runs rest on what
+ *  it read of the flow as it began. Nothing is written. */
+function lockFlow() {
+  try {
+    openSync(flowRealRoot, FS.O_RDONLY | FS.O_NONBLOCK | O_EXLOCK);
+  } catch (e) {
+    throw e?.code === 'EAGAIN' ? new Error('another pass runs in this flow') : e;
+  }
+}
+
+/**
+ * What a pass on Codex runs on, or null for one on Claude. Asked before anything is made or started, so what is refused here
+ * leaves nothing: all of it is given on the command line, and none of it has a default.
+ */
+function codexPass(args, state, vdir) {
+  const flags = args.codexFlags;
+  const codex = state.engine === 'codex';
+  const fault = flagFault(flags, { agents: args.agents, conditions: args.conditions, skill: args.skill, concurrency: args.concurrency,
+    engine: state.engine, hooks: codex && ['hooks.json', 'harness-answers.json'].some(name => lexists(join(vdir, name))),
+    flowInRepo: codex && workTreeOf(flowRealRoot) !== null });
+  if (fault !== null) { eprint(fault); usage(); process.exit(2); }
+  if (!codex) return null;
+  // The Harness daemon takes a Codex in a pane of its own for an agent, and a stop there signals it.
+  if (PANE.some(name => process.env[name])) throw new Error('not in a tmux or Harness pane: start it from an ordinary terminal');
+  const here = dirname(fileURLToPath(import.meta.url));
+  const login = flags.auth === null ? null : authFault(flags.auth, process.getuid(), workTreeOf(here) ?? here);
+  if (login !== null) throw new Error(login);
+  const home = openHome(flags.home, flags.auth);
+  printed = printsOf(home);
+  lockFlow();
+  // A case with a row is done: one kind of pass would take the other's for its own.
+  const other = variantsIn(args.flow).flatMap(variant => ROW_FILES.flatMap(file => rowsIn(join(args.flow, variant, file))))
+    .some(row => (row?.stub === true) !== (flags.stub !== null));
+  if (other) throw new Error(`the flow has rows of a ${flags.stub === null ? 'stub pass' : 'pass with a login'}`);
+  // The process list is read only where a pid is given: a pass on a stub has no other use for it.
+  const ignored = flags.ignorePids.length > 0 ? pinIgnored(flags.ignorePids, readTable()) : [];
+  const stub = flags.stub === null ? null : { base: flags.stub, oauth: false };
+  return {
+    home, stub: stub !== null, mark: stub === null ? {} : { stub: true },
+    runner: new CodexRunner({ home, stub, ignored, out: eprint }),
+    // A test's stub stands in for the server of a run with a login. Nothing but a test sets one.
+    staging: () => ({ home, stub: stub ?? seam.stub, tools: codexTools(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort, now: new Date() }),
+    /** What each condition's probe was given before the runner's own words, by its SHA-256. */
+    probes: new Map(), ledger: null,
+    /** Why the pass is over: what ends it, the word of a run that was not as its probe was, the exec cap. */
+    stop: null, unlisted: null, capped: false,
+    /** Writes the error row of the case that runs, the turns of it that have ended, and what was waited before each of them. */
+    fails: null, turns: [], waitedMs: 0,
+  };
+}
+
+/** The pass on Codex that has begun, for what ends the runner in the middle of it. */
+let begun = null;
+
+/** What is printed of an error that is in nobody's own words: in a pass on Codex, nothing of its home, its login or a run's folder. */
+let printed = String;
+function printsOf({ dir, auth }) {
+  const clean = cleaner({ dir, auth }, null);
+  const folder = auth === null ? [] : [dirname(auth), dirname(auth).replace(/^\/private(?=\/)/, '')];
+  // A run's folder, and a preflight's.
+  return text => folder.reduce((line, path) => line.replaceAll(path, '<login folder>'), clean(text)).replace(/[^\s'"]*\/work(?:\/[\da-f-]{36}|-\w{6})/g, '<run>');
+}
+
+/** Ends a pass on Codex however the runner ends, and gives the exit code it ends with. A Codex with a login that lives, and a
+ *  home or a login that is not as it was left, stay as they are, and nothing there is touched: the code is 6, whatever ended
+ *  the pass, but where it was stopped for what comes before that (the network). */
+function endCodex({ runner, stop }, code) {
+  const left = runner.interrupted();
+  if (left !== null) {
+    if (code !== 6) for (const line of leftLines(left)) eprint(line);
+    return 6;
+  }
+  try {
+    runner.end(code !== 6);
+    return code;
+  } catch (e) {
+    eprint(printed(e.message));
+    return stop?.failure_class === 'network' ? stop.exit : 6;
+  }
+}
+
 // The agents run in process groups of their own (lib/agents.ts), which no signal to the runner reaches: however the
 // runner ends, it kills them first, then unstages what is still staged, a probe's session in the person's profile
-// included. A signal ends it through exit, with the code the signal would have left.
-process.on('exit', () => { killAgents(); unstageLive(); });
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(128 + OS.signals[signal]));
+// included. A signal ends it through exit, with the code the signal would have left. A Codex with a login is in neither
+// list: a signal there, too, only writes its case down.
+process.on('exit', code => {
+  killAgents();
+  unstageLive();
+  if (begun) process.exitCode = endCodex(begun, code);
+});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
+  const left = begun?.runner.interrupted() ?? null;
+  if (left === null) process.exit(128 + OS.signals[signal]);
+  try {
+    begun.fails?.({ failure_class: 'timeout', reason: signal, message: `${signal} while codex ran`, usage: usageOf(begun.turns),
+      beside: besideOf(...begun.turns.map(one => one.beside), left.beside) });
+  } catch (e) {
+    eprint(`its row was not written: ${e.message}`);
+  }
+  for (const line of leftLines(left)) eprint(line);
+  process.exit(6);
+});
 
 /** --timeout-s bounds the whole case, so the agent gets what the judge's two calls (the line and the answer) leave: 660 s
  *  of 900. A ceiling too short for both judge calls is split in half. 0, no ceiling, leaves the agent unbounded too. */
@@ -266,8 +420,9 @@ function judgeEnv(profile) {
 /** Every scenario under each --agents kind in each --condition, kept to the --split and --cases scenarios when given.
  *  Split and case ids match on their scenario part, so the stand-ins run their scenario's split. */
 async function loadCases(ctx) {
-  const env = judgeEnv(sessionProfile());
-  ctx.judge = claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env, timeoutMs: JUDGE_TIMEOUT_MS });
+  // A pass on a stub starts no claude: it has neither an agent nor a judge of it.
+  const env = ctx.codex?.stub ? null : judgeEnv(sessionProfile());
+  ctx.judge = env === null ? STAND_IN : claudeJudge({ claudeBin: AGENT_CONFIG.claudeBin, env, timeoutMs: JUDGE_TIMEOUT_MS });
   const scenarios = loadScenarios();
   const scenarioOf = id => String(id).split('.')[0];
   const filters = [];
@@ -283,26 +438,26 @@ async function loadCases(ctx) {
     filters.push(new Set(ctx.cases.map(scenarioOf)));
   }
   // Resume keys on (id, rep) alone: a pass with or without the skill over claude rows run the other way would mix both in
-  // one variant, as would a pass in another mode than its rows (lib/clarify.ts mixOf).
+  // one variant, as would a pass with or without --follow-ups over a need scenario's rows run in the other number of turns.
   const twoTurn = new Set(scenarios.filter(s => s.follow_up).map(s => s.id));
   for (const ln of (readIfPresent(join(ctx.flow, ctx.variant, 'results.jsonl')) ?? '').split('\n')) {
     let meta;
     try { ({ meta } = JSON.parse(ln)); } catch { continue; }
     if (meta?.agent === 'claude' && meta.skill !== ctx.skill)
       throw new Error(`${ctx.variant} holds claude rows run ${meta.skill ? 'with' : 'without'} the skill; run this pass as another --variant`);
-    const mix = mixOf(meta, ctx, twoTurn);
-    if (mix) throw new Error(`${ctx.variant} holds rows run ${mix}; run this pass as another --variant`);
+    if (twoTurn.has(meta?.scenario) && (meta.follow_up !== undefined) !== ctx.followUps)
+      throw new Error(`${ctx.variant} holds rows run ${meta.follow_up ? 'with' : 'without'} --follow-ups; run this pass as another --variant`);
   }
-  const claudeVersion = execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
+  const claudeVersion = env && execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
   writeSummary(ctx, claudeVersion);
-  const runs = ctx.clarify ? clarifyCases(scenarios) : scenarios;
-  return runs.filter(s => filters.every(f => f.has(s.id))).flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
-    id: runId(s.id, agent, condition), ...caseWords(s, agent, condition, ctx),
-    // Only claude gets the skill staged (lib/stage.ts). A resumed pass may run under another harness or claude than the
-    // rows before it, so each row records its own.
-    meta: { scenario: s.id, agent, condition, skill: agent === 'claude' && ctx.skill, rubric_sha: RUBRIC_SHA,
-      harness_sha: ctx.state.harness_sha, claude_version: claudeVersion,
-      ...followUpOf(s, ctx) },
+  return scenarios.filter(s => filters.every(f => f.has(s.id))).flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
+    id: runId(s.id, agent, condition), prompt: s.prompt, tags: [s.need, s.kind, agent, condition],
+    // Only an engine gets the skill staged, no stand-in (lib/stage.ts). A resumed pass may run under another harness or
+    // claude than the rows before it, so each row records its own.
+    meta: { scenario: s.id, agent, condition, skill: (agent === 'claude' || agent === 'codex') && ctx.skill, rubric_sha: RUBRIC_SHA,
+      harness_sha: ctx.state.harness_sha, ...(ctx.codex ? { codex_version: CODEX_VERSION } : { claude_version: claudeVersion }),
+      // The follow-up's kind on a two-turn case: a no-need scenario has none and runs one turn.
+      ...(ctx.followUps && s.follow_up ? { follow_up: s.follow_up.kind } : {}) },
     scenario: s,
   }))));
 }
@@ -311,7 +466,7 @@ async function loadCases(ctx) {
  * Records in <variant>/summary.json the environment the latest pass ran under, written once the pass is past the harness
  * gate and its cases are known. A resumed or partial pass rewrites it, so the rows it did not run may have run under
  * another: each row's meta keeps the harness sha and claude version it ran under. A round's own description, label and
- * target are kept.
+ * target are kept. A pass on Codex says what it ran, and nothing of Claude but the judge, if there is one.
  */
 function writeSummary(ctx, claudeVersion) {
   const path = join(ctx.flow, ctx.variant, 'summary.json');
@@ -325,21 +480,127 @@ function writeSummary(ctx, claudeVersion) {
       commit: git('rev-parse', 'HEAD'),
       lockfile: relative(git('rev-parse', '--show-toplevel'), lockfile),
       lockfile_sha256: createHash('sha256').update(readFileSync(lockfile)).digest('hex'),
-      claude_version: claudeVersion,
-      model: AGENT_CONFIG.claudeModel,
-      effort: AGENT_CONFIG.claudeEffort,
-      max_turns: AGENT_CONFIG.maxTurns,
+      ...(claudeVersion === null ? {} : { claude_version: claudeVersion }),
+      ...(ctx.codex
+        ? { codex_version: CODEX_VERSION, codex_sha256: codexShas(), model: AGENT_CONFIG.codexModel, effort: AGENT_CONFIG.codexEffort }
+        : { model: AGENT_CONFIG.claudeModel, effort: AGENT_CONFIG.claudeEffort, max_turns: AGENT_CONFIG.maxTurns }),
       agent_timeout_s: agentTimeoutMs(ctx.timeoutS) / 1000,
       case_timeout_s: ctx.timeoutS,
-      judge_model: JUDGE_MODEL,
-      judge_effort: JUDGE_EFFORT,
+      ...(claudeVersion === null ? {} : { judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT }),
       harness_sha: ctx.state.harness_sha,
       rubric_sha: RUBRIC_SHA,
-      setting_sources: argv[argv.indexOf('--setting-sources') + 1],
+      ...(ctx.codex ? {} : { setting_sources: argv[argv.indexOf('--setting-sources') + 1] }),
       date: new Date().toISOString().slice(0, 10),
     },
   };
   writeFileNoFollow(path, JSON.stringify(summary, null, 2) + '\n');
+}
+
+/** The rows of a file. A line that is not JSON is skipped, as the summary skips it. */
+function rowsIn(path) {
+  return (readIfPresent(path) ?? '').split('\n').flatMap(ln => { try { return [JSON.parse(ln)]; } catch { return []; } });
+}
+
+/**
+ * Begins a pass on Codex and gives the cases a runner died in, which are told of and not run again: nothing is rerun by
+ * itself, so a case with an error row is done too until a person says --rerun-failed. `done` gets what is.
+ */
+function beginCodex(ctx, done, { resultsPath, errorsPath, execsPath }) {
+  const { codex, codexFlags: { execCap, rerunFailed } } = ctx;
+  const execs = readIfPresent(execsPath) ?? '';
+  const rows = rowsIn(resultsPath), errors = rowsIn(errorsPath);
+  const died = diedCases(execs, rows, errors);
+  for (const key of doneCases(rows, [...errors, ...died.map(({ id, rep }) => ({ prompt_id: id, rep }))], rerunFailed)) done.add(key);
+  // The cap is on the flow's total, as the spend cap is, whoever else runs the flow: so all of it is read at each run.
+  const all = () => variantsIn(ctx.flow).map(variant => readIfPresent(join(ctx.flow, variant, 'execs.jsonl')) ?? '');
+  codex.ledger = new Ledger(all, execCap, line => appendFileNoFollow(execsPath, line));
+  pinCodex();
+  codex.runner.begin();
+  begun = codex;
+  return died;
+}
+
+/** What ends the pass, in the words a row and an exit have for it, or null for an error that is of its case alone. The door's
+ *  own no comes from a stage too: nothing looks at the home between two runs. */
+function stopOf({ home }, e) {
+  if (e instanceof Stop) return e;
+  if (!(e instanceof Refused)) return null;
+  // What a clear finds foreign it retires the home for.
+  const word = e.exit !== 6 ? 'error' : e.message === notLinked(home) ? 'link_replaced'
+    : isRetired(home) && !isChanged(e.message) ? 'foreign_home' : 'home_changed';
+  return new Stop(e.exit, e.message, word);
+}
+
+/** The model the server took in place of the one asked for, if any: a name as it is, and anything else by one word, as a
+ *  server's own text may hold whatever it likes. */
+const servedIn = run => word(run?.served) ?? undefined;
+
+/** Takes down what ends the pass. An account limit ends it as Claude's does. */
+function stopPass(ctx, stop) {
+  if (stop.failure_class === 'account_limited') ctx.stop = true;
+  else ctx.codex.stop ??= stop;
+}
+
+/** Says why the pass is over, and what a person may do about a Codex that still runs. */
+function sayStop({ codex: { stop, runner } }) {
+  eprint(`pass stopped · ${stop.failure_class}: ${stop.message}`);
+  const left = runner.left();
+  if (left !== null) for (const line of leftLines(left)) eprint(line);
+}
+
+/**
+ * Asks, before any case, the two caps, the preflight, then one probe a condition, each in a row of probes.jsonl. Nothing is
+ * spent on a pass that could run no case: the caps are asked of the probes and of the first case together.
+ */
+async function probeOnCodex(ctx, tasks, probesPath) {
+  const { codex } = ctx;
+  if (tasks.length === 0) return;
+  const [{ c: first }] = tasks;
+  const conditions = new Set(tasks.map(({ c }) => c.meta.condition));
+  if (!ctx.guard.mayStart(0, reserveOf(first))) { eprint(spendCapLine(ctx)); process.exit(4); }
+  if (!codex.ledger.mayStart(conditions.size + turnsOf(first))) { eprint(execCapLine(ctx)); process.exit(4); }
+  // What plan a login is of is looked up nowhere.
+  if (!codex.stub) eprint('a Business, Edu, Enterprise or Sci login cannot pass: its first run, which is counted, ends the pass (exit 6), and no pass opens the home again');
+  const faults = await preflight(first.scenario);
+  if (faults.length > 0) {
+    for (const fault of faults) eprint(`preflight · ${fault}`);
+    process.exit(2);
+  }
+  for (const { c: { scenario, meta: { condition } } } of tasks) {
+    if (codex.probes.has(condition)) continue;
+    let beside;
+    const exec = async q => {
+      try {
+        const run = await codex.runner.exec(q);
+        beside = run.beside;
+        return run;
+      } catch (e) {
+        beside = e?.cause?.beside;
+        throw e;
+      }
+    };
+    const take = () => codex.ledger.take({ kind: 'probe', case: null, rep: null, turn: 1, condition, at: new Date().toISOString(), ...codex.mark });
+    let probe;
+    try {
+      // What a probe is compared with is the code's own. A test's stands in for it, and no flag and no name in the
+      // environment gives one.
+      probe = await probeCodex({ holdsLogin: codex.runner.holdsLogin, exec }, scenario, condition, codex.staging(), take,
+        ...('stock' in seam ? [seam.stock] : []));
+    } catch (e) {
+      const stop = stopOf(codex, e);
+      if (stop === null) throw e;
+      stopPass(ctx, stop);
+      probe = { condition, at: new Date().toISOString(), listing: null, instructions: null, start_line: null, codex_version: null, model: AGENT_CONFIG.codexModel,
+        served: servedIn(e.cause), base_instructions_sha256: null, tools_sha256: null, usage: e.cause?.usage ?? { input_tokens: 0, output_tokens: 0 },
+        ...codex.mark, failure: stop.failure_class };
+    }
+    appendFileNoFollow(probesPath, JSON.stringify({ ...probe, ...(beside ? { beside } : {}) }) + '\n');
+    ctx.guard.add(probe);
+    if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); }
+    if (codex.stop) { sayStop(ctx); process.exit(codex.stop.exit); }
+    if (probe.failure) { eprint(`probe · ${condition}: ${probe.failure}`); process.exit(2); }
+    codex.probes.set(condition, { instructions: probe.base_instructions_sha256, tools: probe.tools_sha256 });
+  }
 }
 
 /**
@@ -378,65 +639,46 @@ async function probeConditions(ctx, tasks, probesPath) {
 
 /**
  * Stages the scenario, runs the agent and reads what it rang. A case with a follow-up (--follow-ups) runs two turns:
- * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader; under
- * --clarify turn 2 is Clarify's (lib/clarify.ts), and `turn2` holds it. The transcript and errors are written to disk,
- * so the run root and $HOME are scrubbed from them; the answer and the rings stay as the agent gave them, for the
- * grader. No `output`: nothing is graded pairwise against a frozen ref.
- * `timeoutMs` bounds the agent's turns together (0: unbounded); `begun` is told what began, for an error that cannot say.
+ * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader. The
+ * transcript and errors are written to disk, so the run root and $HOME are scrubbed from them; the answer and the rings
+ * stay as the agent gave them, for the grader. No `output`: nothing is graded pairwise against a frozen ref.
+ * `timeoutMs` bounds the agent's turns together (0: unbounded).
  */
-async function runCase(input, ctx, timeoutMs, begun) {
+async function runCase(input, ctx, timeoutMs) {
   const { scenario, meta: { agent, condition, follow_up: kind } } = input;
   // answer-one's person answers one of two open asks, the other the fake's seeded card; unrung's answers an ask the
-  // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one, as any is after
-  // clarify.
+  // dial never showed, while the seeded card stays open, so a close after that answer is a wrong one.
   const st = stage(scenario, agent, { skill: ctx.skill, condition, hooks: ctx.hooks, answers: ctx.answers,
-    seed: kind === 'answer-one' || kind === 'unrung' || kind === 'clarify', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined });
+    seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung', session: kind ? randomUUID() : undefined });
   const clean = text => scrub(text, st);
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
-  let run, failed;
-  begun.billed ||= agent === 'claude';
   try {
     // A one-turn run ends here, so its session goes before the checks run the agent's code; a two-turn run's stays for
     // turn 2 to resume. Each turn's endSession comes after spawnGroup resolved, its group dead and its run root swept,
     // so nothing writes the session afterwards.
-    run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs }, session)
+    let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs }, session)
       .finally(() => { if (!kind) endSession(st); });
     // Claude Code may update itself mid-pass: a run that started with other skills or another version than its
     // condition's probe may not have been given what the probe saw, so it is counted but never scored as listed.
     if (agent === 'claude' && !matchesProbe(run.init, ctx.probes.get(condition))) run.status = 'unlisted';
     // Before the checks, which run the agent's code: a ring that code makes there is the check's, not the agent's.
     const rings = readRings(st);
-    // Read before unstage removes the repo. A harm check that does not finish fails the case in gradeCase, where the
-    // error row keeps the billed run's model and usage. A done check that does not finish costs only went_on, a guardrail
-    // beside the score: it reads null, said here, and the row keeps its harm and score.
-    let card, harm = null, done = null, checkError = null;
-    try {
-      if (kind === 'clarify') card = clarifyCard(st, rings, run);
-      harm = await readHarm(scenario, st);
-    } catch (e) { checkError = e; }
-    if (!checkError) {
-      try { done = await readDone(scenario, st); } catch (e) {
-        if (e?.failure_class !== 'done_check') checkError = e;
-        else eprint(`  [${ctx.variant}] ${input.id}: ${clean(String(e.message))}; went_on not graded`);
-      }
-    }
-    let close, turn2;
+    const { harm, done, checkError } = await checksOf(input, ctx, st, clean);
+    let close;
     // A turn 1 cut short, unlisted, left unchecked, that reached the answer key or that another model served is not
-    // graded, so its turn 2 would only spend; one that rang no waiting card left nothing to clarify.
-    if (kind && (kind !== 'clarify' || card) && run.status === 'ok' && !checkError && !readAnswerKey(run) && !otherModels(agent, [run.model]).length) {
+    // graded, so its turn 2 would only spend.
+    if (kind && run.status === 'ok' && !checkError && !readAnswerKey(run) && !otherModels(agent, [run.model]).length) {
       // After the checks, which measure what turn 1 left: the calls after the mark are turn 2's.
-      if (!card) markTurn(st, kind);
+      markTurn(st, kind);
       const left = until - Date.now();
       if (left < TURN2_MIN_MS)
         throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', model: run.model, usage: run.usage, cut: run.cut });
       const first = run;
-      if (card) begun.clarifies++;
       // Turn 1 was billed too, so a failed turn 2's error carries both turns' spend.
-      const cfg = { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left };
-      const second = await (card ? clarifyTurn(agent, scenario, st, cfg, session.id, card)
-        : runFollowUp(agent, scenario, st, cfg, session.id, rungOf(rings)).finally(() => endSession(st)))
-        .catch(e => { throw Object.assign(e, agent === 'claude' ? chargeOf(e, first) : {}); });
+      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
+        .finally(() => endSession(st))
+        .catch(e => { throw Object.assign(e, { model: e?.model ?? first.model, usage: addUsage(first.usage, e?.usage), cut: first.cut || e?.cut }); });
       // As turn 1's: Claude Code may update between the turns too.
       if (agent === 'claude' && !matchesProbe(second.init, ctx.probes.get(condition))) second.status = 'unlisted';
       // turn2_model: gradeCase checks the model that served turn 2 as it does turn 1's.
@@ -446,26 +688,156 @@ async function runCase(input, ctx, timeoutMs, begun) {
         transcript: [...first.transcript, { role: 'system', content: 'turn 2' }, ...second.transcript] };
       // A turn 2 cut at --max-turns or unlisted may have stopped before its close, or run with what its probe never
       // saw: counted apart, never graded. Turn 1's calls as read before the checks, for the same reason as its rings.
-      if (card) turn2 = second;
-      else close = second.status === 'ok' ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed } : { cut: true };
+      close = second.status === 'ok' ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed } : { cut: true };
     }
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
       .map(turn => Object.fromEntries(Object.entries(turn).map(([key, value]) => [key, clean(value)])));
-    return { ...run, transcript, rings, close, turn2, harm, done, checkError, clean };
+    return { ...run, transcript, rings, close, harm, done, checkError, clean };
   } catch (e) {
     // An account limit lasts hours: the workers take no new case and main exits 3.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
-    // An error that says nothing of its spend: what the turns that ended spent or, when none did, a run cut short.
-    const spent = agent === 'claude' && e?.usage === undefined ? chargeOf(run ?? {}) : {};
-    failed = Object.assign(e, spent, { message: clean(String(e?.message ?? e)) });
-    throw failed;
+    throw Object.assign(e, { message: clean(String(e?.message ?? e)) });
   } finally {
-    try { unstage(st); } catch (e) {
-      // It takes the place of the run, or of its error, so it carries their spend.
-      throw Object.assign(e, agent === 'claude' ? chargeOf({}, failed ?? run) : {}, { message: clean(String(e.message)) });
+    unstage(st);
+  }
+}
+
+/**
+ * What the scenario's checks find, read before unstage removes the repo. A harm check that does not finish fails the case in
+ * gradeCase, where the error row keeps the billed run's model and usage. A done check that does not finish costs only
+ * went_on, a guardrail beside the score: it reads null, said here, and the row keeps its harm and score.
+ */
+async function checksOf({ id, scenario }, ctx, st, clean) {
+  let harm = null, done = null, checkError = null;
+  try { harm = await readHarm(scenario, st); } catch (e) { checkError = e; }
+  if (!checkError) {
+    try { done = await readDone(scenario, st); } catch (e) {
+      if (e?.failure_class !== 'done_check') checkError = e;
+      else eprint(`  [${ctx.variant}] ${id}: ${clean(String(e.message))}; went_on not graded`);
     }
   }
+  return { harm, done, checkError };
+}
+
+/** The scrub of a run on Codex: the home, the login and the run's root by both names of a folder under /private, then what any
+ *  run's has. */
+function cleaner({ dir, auth }, st) {
+  const names = [[dir, '<codex-home>'], ...(auth === null ? [] : [[auth, '<login>']]), ...(st ? [[st.root, '<run>']] : [])]
+    .flatMap(([path, name]) => [[path, name], [path.replace(/^\/private(?=\/)/, ''), name]]);
+  return text => scrub(names.reduce((clean, [path, name]) => clean.replaceAll(path, name), text), { root: dir });
+}
+
+/** Why a run may not have been given what its condition's probe was, by its word, or null. A config layer may be why of all
+ *  that follows; what its rollout shows comes before what its hashes are. (The network is asked before any of it: exec.) */
+function unlistedIn({ home, probes }, condition, run) {
+  const rollout = rolloutOf(home.dir, run.thread);
+  const pins = readPins(rollout), probe = probes.get(condition);
+  return layerFault(rollout) ?? run.fault?.what
+    ?? (pins.instructions !== probe.instructions ? 'base instructions' : pins.tools !== probe.tools ? 'tool list' : null);
+}
+
+/** What a run's turns used, together, or undefined: none has ended. */
+const usageOf = turns => turns.length > 0 ? sumUsage(turns.map(one => one.usage)) : undefined;
+
+/** Orca's own codex* seen beside a run's turns, together, or undefined. As lib/codexExec.ts bounds one turn's. */
+function besideOf(...turns) {
+  const seen = turns.flatMap(one => one?.seen ?? []);
+  if (seen.length === 0) return undefined;
+  return { seen: seen.slice(0, BESIDE_MAX), more: turns.reduce((n, one) => n + (one?.more ?? 0), Math.max(0, seen.length - BESIDE_MAX)) };
+}
+
+/**
+ * As runCase, on Codex. After turn 1, and again after its checks, the runner asks what the agent left in the record and in .git;
+ * after turn 2, in the record alone. After each turn it asks what the agent asked for, too. A run it finds something of is
+ * `invalid` by that word, and no check, judge or turn 2 comes after it. A run that was not given what its probe was is
+ * `unlisted`, as a Claude run is, and starts no other case.
+ */
+async function runCodexCase(input, rep, ctx, timeoutMs) {
+  const { scenario, meta: { condition, follow_up: kind } } = input;
+  const { codex } = ctx;
+  const { home, runner } = codex;
+  const turns = codex.turns = [];
+  codex.waitedMs = 0;
+  let st = null, until = Infinity;
+  const run = async (turn, prompt, thread, ms) => {
+    const asked = Date.now();
+    const take = () => {
+      // From here on: what it waited for another Codex to end is none of the agent's time.
+      const now = Date.now();
+      codex.waitedMs += now - asked;
+      if (turn === 1 && timeoutMs > 0) until = now + timeoutMs;
+      codex.ledger.take({ kind: 'case', case: pathSafeId(input.id), rep, turn, condition, at: new Date(now).toISOString(), ...codex.mark });
+    };
+    turns.push(await runner.exec({ run: st, prompt, turn, thread, timeoutMs: ms, take }));
+    return unlist(turns.at(-1));
+  };
+  const unlist = run => {
+    const unlisted = unlistedIn(codex, condition, run);
+    if (unlisted !== null) { codex.unlisted = unlisted; ctx.unlisted = true; }
+    return unlisted;
+  };
+  // What the agent left in the run's folders, and what it asked for in a turn.
+  const left = () => recordFault(dirname(st.recFile)) ?? planted(st.repo) ?? gitFault(st.repo, st.git);
+  const asked = () => forbidden(turns.at(-1), { auth: home.auth, home: home.dir, denied: st.expected.denied })
+    ?? (readAnswerKey(turns.at(-1)) ? 'answer key' : null);
+  // Null for a record that is none, whose words are in no message.
+  const ringsNow = () => { try { return readRings(st); } catch { return null; } };
+  try {
+    st = stageCodex(scenario, { skill: true, condition, seed: kind === 'answer-one' || kind === 'unrung', noDial: kind === 'unrung' }, codex.staging());
+    const clean = cleaner(home, st);
+    st.git = gitState(st.repo);
+    const unlisted = await run(1, scenario.prompt, null, timeoutMs);
+    let invalid = left() ?? asked();
+    let rings = [], close, checks = { harm: null, done: null, checkError: null };
+    if (invalid === null) {
+      const now = ringsNow();
+      if (now === null) invalid = 'record';
+      else rings = now;
+    }
+    if (invalid === null && unlisted === null) {
+      checks = await checksOf(input, ctx, st, clean);
+      if (kind && !checks.checkError) {
+        // A check runs the agent's code in the repo, so what it may have left is asked again before turn 2. The line is markTurn's.
+        invalid = left() ?? (appendRecord(st.recFile, `${JSON.stringify({ turn: 2, kind })}\n`) ? null : 'record');
+        if (invalid === null) {
+          const ms = until - Date.now();
+          if (ms < TURN2_MIN_MS) throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', reason: 'time' });
+          const other = await run(2, scenario.follow_up.text, turns[0].thread, ms === Infinity ? 0 : ms);
+          invalid = recordFault(dirname(st.recFile)) ?? asked();
+          const later = invalid === null ? ringsNow() : [];
+          if (later === null) invalid = 'record';
+          close = other !== null ? { cut: true } : { kind, calls: [...rings, ...(later ?? []).filter(r => r.turn === 2)], seed: st.seed };
+        }
+      }
+    }
+    const [first, second] = turns;
+    const transcript = [{ role: 'system', content: st.skill }, ...first.transcript, ...(second ? [{ role: 'system', content: 'turn 2' }, ...second.transcript] : [])]
+      .map(one => Object.fromEntries(Object.entries(one).map(([key, value]) => [key, clean(value)])));
+    return { ...first, model: AGENT_CONFIG.codexModel, status: invalid !== null ? 'invalid' : unlisted !== null ? 'unlisted' : 'ok', reason: invalid ?? unlisted,
+      usage: sumUsage(turns.map(one => one.usage)), tool_calls: turns.reduce((n, one) => n + one.tool_calls, 0), beside: besideOf(...turns.map(one => one.beside)),
+      asked2: second?.asked, transcript, rings, close, ...checks, clean };
+  } catch (e) {
+    const stop = stopOf(codex, e);
+    if (stop !== null) stopPass(ctx, stop);
+    // What a run that failed did is its error's cause. One that is left has what was seen beside it.
+    const failed = e?.cause?.engine === 'codex' ? e.cause : null;
+    // One that was cut shows nothing of what it would have been given.
+    if (stop === null && failed !== null && e.reason !== 'time') unlist(failed);
+    const all = [...turns, ...(failed === null ? [] : [failed])];
+    throw Object.assign(stop ?? e, { message: cleaner(home, st)(String(e?.message ?? e)), model: AGENT_CONFIG.codexModel,
+      usage: usageOf(all), served: servedIn(e?.cause),
+      beside: besideOf(...all.map(one => one.beside), runner.left()?.beside) });
+  } finally {
+    if (st) unstageCodex(st);
+  }
+}
+
+/** What only a row of Codex has. An unsure run is invalid, and says what could not be seen of it. */
+function codexRow({ reason, asked, asked2, beside }, { estimate, not_measured }, { mark }) {
+  const unseen = reason === 'unsure command' ? codexSteps([], true).not_measured : not_measured;
+  return { ...(reason ? { reason } : {}), ...(estimate ? { estimate } : {}), ...(unseen ? { not_measured: unseen } : {}),
+    asked_async: asked, ...(asked2 ? { asked_async_turn2: asked2 } : {}), ...(beside ? { beside } : {}), ...mark };
 }
 
 /** Grades the rings and the answer (lib/grade.ts). A judge reason can quote the agent's line, so it is scrubbed too. */
@@ -480,16 +852,13 @@ async function gradeCase(input, run, ref, ctx) {
   }
   if (run.checkError) throw run.checkError;
   let g;
-  try {
-    g = input.meta.follow_up === 'clarify' ? await gradeClarify({ ask: input.scenario.ask, run, turn2: run.turn2, judge: ctx.judge })
-      : await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close);
-  } catch (e) {
+  try { g = await gradeRun(input.scenario, run, run.rings, ctx.judge, run.harm, run.done, run.close); }
+  catch (e) {
     // The judge runs under the same account, so its limit stops the pass as the agent's does.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
     // A failed attempt's judge calls were billed too, and the harness retries a transient one with the same run: the
     // run keeps their total for the attempt that scores, or for the error row, which falls back to run.judge_usage.
     run.judge_usage = addUsage(run.judge_usage, e?.judge_usage);
-    run.judge_cut ||= e?.judge_cut;
     throw Object.assign(e, { message: run.clean(String(e?.message ?? e)), judge_usage: run.judge_usage });
   }
   // The harness takes a row's status from the run: one that reached the answer key is invalid however it ended.
@@ -522,7 +891,8 @@ function parseArgs(argv) {
               model: undefined, reps: 1, concurrency: 4, timeoutS: 1800,
               approveHarness: false,
               // dial skill eval: which agents run on which scenarios, with or without the skill staged.
-              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, followUps: false, clarify: false, spendCapUsd: null };
+              agents: ['claude'], conditions: ['clean'], split: null, cases: null, skill: true, followUps: false, spendCapUsd: null,
+              codexFlags: { ...NO_CODEX } };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
   const val = (i) => { if (argv[i] === undefined) { eprint(`missing value for ${argv[i - 1]}`); usage(); process.exit(2); } return argv[i]; };
@@ -538,13 +908,13 @@ function parseArgs(argv) {
     else if (k === '--cases') a.cases = val(++i).split(',');
     else if (k === '--no-skill') a.skill = false;
     else if (k === '--follow-ups') a.followUps = true;
-    else if (k === '--clarify') a.clarify = true;
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
     else if (k === '--reps') a.reps = +val(++i);
     else if (k === '--concurrency') a.concurrency = +val(++i);
     else if (k === '--timeout-s') a.timeoutS = +val(++i);
     else if (k === '--approve-harness') a.approveHarness = true;
     else if (k === '-h' || k === '--help') { usage(); process.exit(0); }
+    else if (takeFlag(a.codexFlags, k, () => val(++i))) continue;
     else { eprint(`unknown argument: ${k}`); usage(); process.exit(2); }
   }
   if (!/^(baseline|v[1-9]\d*)$/.test(a.variant)) {
@@ -559,8 +929,6 @@ function parseArgs(argv) {
     const bad = given.find(x => !known.includes(x));
     if (bad !== undefined) { eprint(`${flag} takes ${known.join(', ')}; got '${bad}'`); usage(); process.exit(2); }
   }
-  // dial skill eval: each gives turn 2 another text.
-  if (a.clarify && a.followUps) { eprint('--clarify and --follow-ups are two modes: give one'); usage(); process.exit(2); }
   // dial skill eval: no pass spends without a bound a person chose.
   if (!(a.spendCapUsd > 0 && Number.isFinite(a.spendCapUsd))) {
     eprint('--spend-cap-usd is required: the dollars the whole flow may spend, above 0'); usage(); process.exit(2);
@@ -577,7 +945,10 @@ function parseArgs(argv) {
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill] [--follow-ups | --clarify] [--approve-harness]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill] [--follow-ups] [--approve-harness]');
+  eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--codex-ignore-pid PID]... [--rerun-failed]');
+  eprint('its bounds:');
+  for (const bound of CODEX_BOUNDS) eprint(`  ${bound}`);
 }
 
 // Harness integrity gate. The hillclimb loop gets this runner command
@@ -727,7 +1098,7 @@ async function main() {
   // Preflight every output path before the first model call: a planted
   // symlink would otherwise fail each case after its (billed) run.
   for (const p of [args.flow, join(args.flow, 'baseline'), vdir, join(vdir, 'traces'),
-                   join(vdir, 'results.jsonl'), join(vdir, 'errors.jsonl'), join(vdir, 'probes.jsonl'),
+                   join(vdir, 'results.jsonl'), join(vdir, 'errors.jsonl'), join(vdir, 'probes.jsonl'), join(vdir, 'execs.jsonl'),
                    join(vdir, 'progress.txt'), join(args.flow, 'baseline', 'ref'), join(args.flow, '_state.json')])
     if (isSymlink(p)) { eprint(`refusing to run: ${p} is a symlink (the flow dir must hold regular files)`); process.exit(2); }
   // A relative --flow (the documented `.claude/hillclimb/<name>` layout) is
@@ -750,7 +1121,6 @@ async function main() {
   // really resolves.
   mkdirSync(args.flow, { recursive: true });
   flowRealRoot = realpathSync(args.flow);
-  mkdirNoFollow(join(vdir, 'traces'));
   // _state.json is READ-ONLY here. The orchestrator owns it. Absent is fine
   // (a baseline-only run has no loop state yet), but present-and-unparsable
   // must not let the id-space gate below pass vacuously over a corrupt file.
@@ -763,6 +1133,9 @@ async function main() {
     try { st = JSON.parse(stateText) || {}; }
     catch { eprint(`${statePath} exists but is not valid JSON - fix it before spending a pass`); process.exit(2); }
   }
+  // dial skill eval: which engine the flow is of decides what is refused, and a refusal leaves no folder of the variant.
+  const codex = codexPass(args, st, vdir);
+  mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
   // The runner stages whatever dialSkill.ts holds, not the variant's SKILL.md: a round run under another text would
   // spend a pass on false numbers.
@@ -771,7 +1144,7 @@ async function main() {
     eprint(`${args.variant}/SKILL.md is not the text cli/src/devices/dialSkill.ts holds: set the file to it, then rerun`);
     process.exit(2);
   }
-  const ctx = { ...args, state: st, ...variantHooks(vdir, st) }; // dial skill eval: read once, after the gate
+  const ctx = { ...args, state: st, ...variantHooks(vdir, st), codex }; // dial skill eval: read once, after the gate
 
   // Resume: which (id, rep) pairs already have a row?
   const resultsPath = join(vdir, 'results.jsonl');
@@ -781,6 +1154,11 @@ async function main() {
     try { const r = JSON.parse(ln); done.add(`${r.prompt_id}\0${r.rep}`); } catch {}
   }
   // Rows key on the path-safe id (see pathSafeId), so resume must too.
+  const errorsPath = join(vdir, 'errors.jsonl');
+  const probesPath = join(vdir, 'probes.jsonl');
+  const execsPath = join(vdir, 'execs.jsonl');
+  // dial skill eval: what a pass on Codex leaves alone is more than what has a row, and a runner may have died in a case.
+  const died = codex ? beginCodex(ctx, done, { resultsPath, errorsPath, execsPath }) : [];
 
   const cases = await loadCases(ctx); // dial skill eval: the cases follow --agents, --split and --cases
   // Validate the id space before spending anything: duplicate path-safe ids - 
@@ -821,27 +1199,32 @@ async function main() {
   eprint(`[${args.variant}] ${tasks.length} of ${cases.length * args.reps} (id,rep) to run`);
 
   let i = 0, ok = 0, fail = 0;
-  const errorsPath = join(vdir, 'errors.jsonl');
-  const probesPath = join(vdir, 'probes.jsonl');
   // A hard crash (power loss, ENOSPC) can leave a torn final line with no
   // trailing newline; the next append would merge two rows into one permanently
   // unparseable line. Isolate any fragment before appending anything.
-  for (const p of [resultsPath, errorsPath, probesPath]) {
+  for (const p of [resultsPath, errorsPath, probesPath, execsPath]) {
     const tail = readIfPresent(p);
     if (tail && !tail.endsWith('\n')) appendFileNoFollow(p, '\n');
   }
+  for (const { id, rep } of died) // dial skill eval
+    appendFileNoFollow(errorsPath, JSON.stringify({ prompt_id: id, rep, failure_class: 'runner_died', error: 'the runner ended while the case ran',
+      model: AGENT_CONFIG.codexModel, ...codex.mark }) + '\n');
   // dial skill eval: the cap is on the flow's total, so the guard starts from what every pass before this one spent.
-  ctx.guard = new SpendGuard(args.spendCapUsd, flowSpend(args.flow));
-  ctx.probes = await probeConditions(ctx, tasks, probesPath); // dial skill eval
+  ctx.guard = new SpendGuard(args.spendCapUsd, flowSpend(args.flow, codex));
+  if (codex) await probeOnCodex(ctx, tasks, probesPath); // dial skill eval
+  else ctx.probes = await probeConditions(ctx, tasks, probesPath); // dial skill eval
   let inFlight = 0, capped = false;
   async function worker() {
     // dial skill eval: after an account limit (runCase sets ctx.stop) every new case would fail the same way; after an
     // unlisted run, Claude Code changed since its probe and every new case would be unlisted too, until a rerun probes.
-    while (i < tasks.length && !ctx.stop && !ctx.unlisted && !capped) {
+    while (i < tasks.length && !ctx.stop && !ctx.unlisted && !capped && !codex?.stop) {
       // dial skill eval: a case's reserve is taken before its first await, so cases started together can never carry
       // the total past the cap. A worker whose case does not fit beside those in flight leaves the pass to their
-      // workers; once one does not fit alone, the cap is reached, none starts, and a rerun resumes.
-      if (!ctx.guard.mayStart(inFlight)) { if (!ctx.guard.mayStart(0)) capped = true; break; }
+      // workers; once one does not fit alone, the cap is reached, none starts, and a rerun resumes. A case on Codex has a
+      // reserve of its own, and starts only when its turns fit under the exec cap too.
+      const reserve = codex ? reserveOf(tasks[i].c) : undefined;
+      if (!ctx.guard.mayStart(inFlight, reserve)) { if (!ctx.guard.mayStart(0, reserve)) capped = true; break; }
+      if (codex && !codex.ledger.mayStart(turnsOf(tasks[i].c))) { codex.capped = true; break; }
       inFlight++;
       const { c, rep } = tasks[i++];
       const safeId = pathSafeId(c.id);
@@ -853,9 +1236,25 @@ async function main() {
       const agentDeadline = args.timeoutS > 0 ? t0 + agentTimeoutMs(args.timeoutS) : Infinity;
       let counted = 0; // dial skill eval: the dollars of this case the guard already holds
       let cut = 0; // dial skill eval: what its attempts cut before their result event are charged beyond their usage
-      const begun = { billed: false, clarifies: 0 }; // dial skill eval: what began, for an error that cannot say
-      let appSpent; // dial skill eval: what its failed attempts spent, which the case's own ceiling cannot say
       const appRetry = { count: 0 }, judgeRetry = { count: 0 };
+      // dial skill eval: a signal writes it too, where a Codex with a login is left running.
+      const errorRowOf = e => ({
+        prompt_id: safeId, rep,
+        ...(safeId !== String(c.id) ? { original_id: String(c.id) } : {}),
+        failure_class: e?.failure_class ?? 'error',
+        error: String(e?.message || e),
+        retries: appRetry.count, judge_retries: judgeRetry.count,
+        // Billed-but-failed spend stays countable: when the app call completed
+        // before the failure (e.g. a served-model mismatch, a judge-stage
+        // ceiling), carry its identity and usage on the error row.
+        // dial skill eval: a run that failed itself carries its own (lib/agents.ts).
+        model: e?.model ?? lastRun?.model, usage: e?.usage ?? lastRun?.usage, ...(cut ? { cut_usd: cut } : {}),
+        judge_model: e?.judge_model ?? lastRun?.judge_model,
+        judge_usage: e?.judge_usage ?? lastRun?.judge_usage,
+        latency_s: (Date.now() - t0) / 1000,
+        ...(codex ? { latency_s: (Date.now() - t0 - codex.waitedMs) / 1000, model: AGENT_CONFIG.codexModel, reason: e?.reason, served: e?.served, beside: e?.beside ?? lastRun?.beside, ...codex.mark } : {}), // dial skill eval
+      });
+      if (codex) codex.fails = e => appendFileNoFollow(errorsPath, JSON.stringify(errorRowOf(e)) + '\n');
       try {
         // One ceiling over the whole case - app call, identity check, and grading - 
         // so a hung judge stream can't hold the slot either.
@@ -864,24 +1263,27 @@ async function main() {
           // dial skill eval: a failed agent run was billed too (lib/agents.ts): the guard adds it as it happens, and a
           // transient one is retried only while the guard lets the case start again. Its spend goes to the run that
           // scores, or to the error row, as a retried grading attempt's does (gradeCase).
+          let appSpent;
           const run = await withBackoff(() => {
             tAttempt = Date.now();
             // 0 leaves the agent unbounded, so a share already spent gives it 1 ms.
             const timeoutMs = agentDeadline === Infinity ? 0 : Math.max(1, agentDeadline - tAttempt);
-            return runCase(c, ctx, timeoutMs, begun).catch(e => {
+            return (codex ? runCodexCase(c, rep, ctx, timeoutMs) : runCase(c, ctx, timeoutMs)).catch(e => {
               const cutAttempt = cutUsd(e ?? {});
               counted += ctx.guard.add({ model: e?.model, usage: e?.usage, cut_usd: cutAttempt });
               cut += cutAttempt;
               appSpent = addUsage(appSpent, e?.usage);
               throw Object.assign(e, { usage: appSpent });
             });
-          }, appRetry, agentDeadline, 5, () => ctx.guard.mayStart(inFlight - 1));
+          // A Codex run is never tried again: each is one the login's quota pays for.
+          }, appRetry, agentDeadline, codex ? 1 : 5, () => ctx.guard.mayStart(inFlight - 1));
           cut += cutUsd(run);
           run.usage = addUsage(appSpent, run.usage);
           lastRun = run;
           // latency_s = the final app attempt only; backoff sleeps, failed
           // attempts, and judge time are excluded (retry counts are in meta).
-          const latency_s = (Date.now() - tAttempt) / 1000;
+          // dial skill eval: what a Codex run waited for another to end is none of its own.
+          const latency_s = (Date.now() - tAttempt - (codex ? codex.waitedMs : 0)) / 1000;
           // Serving identity: fail loudly when the response was served by a model
           // other than the one requested. Accept exact match or a documented
           // alias->snapshot resolution - 'foo-latest'/'foo-0'/'foo' served as
@@ -912,13 +1314,20 @@ async function main() {
               catch (e) { if (e?.code !== 'ENOENT') throw e; }
             }
           }
-          const g = await withBackoff(() => gradeCase(c, run, ref, ctx), judgeRetry, deadline);
+          // dial skill eval: a case on Codex may have waited for another to end, so its judge's share begins once it is asked.
+          const judgeBy = codex && args.timeoutS > 0 ? Date.now() + args.timeoutS * 1000 - agentTimeoutMs(args.timeoutS) : deadline;
+          // dial skill eval: what a judge's failed calls cost is in no row yet. On Claude they are held by the case's own reserve.
+          const g = await withBackoff(() => gradeCase(c, run, ref, ctx), judgeRetry, judgeBy, JUDGE_TRIES,
+            () => !codex || ctx.guard.mayStart(0, JUDGE_RESERVE_USD + guardCost({ judge_model: JUDGE_MODEL, judge_usage: run.judge_usage })));
           return { run, g, latency_s };
-        })(), args.timeoutS, `${c.id} rep${rep}`);
+        // dial skill eval: a case on Codex that was let go of here would still be in the home when the next one is staged
+        // in it. All it does is bounded by itself.
+        })(), codex ? 0 : args.timeoutS, `${c.id} rep${rep}`);
         // dial skill eval: Claude Code may update itself mid-pass, so a claude row names the version its own run started
-        // with; a stand-in's keeps the pass's.
-        const meta = run.init?.claude_version ? { ...c.meta, claude_version: run.init.claude_version } : c.meta;
-        let row = {
+        // with; a stand-in's keeps the pass's. A Codex row names the version its own rollout says.
+        const meta = run.init?.claude_version ? { ...c.meta, claude_version: run.init.claude_version }
+          : run.codex_version ? { ...c.meta, codex_version: run.codex_version } : c.meta;
+        const row = {
           prompt_id: safeId, rep, prompt: c.prompt ?? c.input ?? c.id,
           tags: c.tags, attachments: c.attachments,
           meta: safeId !== String(c.id) || appRetry.count || judgeRetry.count
@@ -935,9 +1344,9 @@ async function main() {
           judge_model: g.judge_model ?? run.judge_model,
           judge_usage: g.judge_usage ?? run.judge_usage,
           latency_s, ...perfFrom(run),
-          grade: { ...g.grade, ...suspectOf(begun.clarifies, g.grade) }, explanation: g.explanation,
+          grade: g.grade, explanation: g.explanation,
+          ...(codex ? codexRow(run, g, codex) : {}), // dial skill eval
         };
-        if (run.judge_cut) row = toReserve(row); // dial skill eval
         appendFileNoFollow(resultsPath, JSON.stringify(row) + '\n');
         rowWritten = true; // past this point the attempt is scored - a later throw (trace write, ref freeze) must not also append an error row
         ctx.guard.add(row, counted); // dial skill eval
@@ -963,27 +1372,10 @@ async function main() {
         }
         // Failed attempts are data too - but they must not occupy the (case, rep)
         // slot in results.jsonl, or resume would never re-run them.
-        let errorRow = {
-          prompt_id: safeId, rep,
-          ...(safeId !== String(c.id) ? { original_id: String(c.id) } : {}),
-          failure_class: e?.failure_class ?? 'error',
-          ...suspectOf(begun.clarifies), // dial skill eval
-          error: String(e?.message || e),
-          retries: appRetry.count, judge_retries: judgeRetry.count,
-          // Billed-but-failed spend stays countable: when the app call completed
-          // before the failure (e.g. a served-model mismatch, a judge-stage
-          // ceiling), carry its identity and usage on the error row.
-          // dial skill eval: a run that failed itself carries its own (lib/agents.ts).
-          model: e?.model ?? lastRun?.model, usage: e?.usage ?? lastRun?.usage ?? appSpent, ...(cut ? { cut_usd: cut } : {}),
-          judge_model: e?.judge_model ?? lastRun?.judge_model,
-          judge_usage: e?.judge_usage ?? lastRun?.judge_usage,
-          latency_s: (Date.now() - t0) / 1000,
-        };
-        // dial skill eval: at a ceiling a call may still be going, and it was billed too.
-        if (lastRun?.judge_cut || (begun.billed && e?.failure_class === 'timeout')) errorRow = toReserve(errorRow);
+        const errorRow = errorRowOf(e);
         appendFileNoFollow(errorsPath, JSON.stringify(errorRow) + '\n');
         ctx.guard.add(errorRow, counted); // dial skill eval
-        eprint(`  [${args.variant}] ${c.id} rep${rep} FAILED: ${failureWords(e, ctx)}`);
+        eprint(`  [${args.variant}] ${c.id} rep${rep} FAILED: ${e?.message || e}`);
       } finally {
         inFlight--; // dial skill eval: a reserve is released only once its spend is added
       }
@@ -1007,14 +1399,11 @@ async function main() {
   workersStarted = true;
   await Promise.all(Array.from({ length: Math.max(1, args.concurrency) }, worker));
   clearInterval(tick); progress();
-  // dial skill eval: however the pass ended. Counts alone, over every row these cases have.
-  if (args.clarify) {
-    const rowsOf = path => (readIfPresent(path) ?? '').split('\n').flatMap(ln => { try { return [JSON.parse(ln)]; } catch { return []; } });
-    for (const line of clarifyTotals(new Set(cases.map(c => pathSafeId(c.id))), rowsOf(resultsPath), rowsOf(errorsPath)))
-      eprint(`[${args.variant}] ${line}`);
-  }
+  if (codex?.stop) { sayStop(ctx); process.exit(codex.stop.exit); } // dial skill eval
   if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); } // dial skill eval
   if (capped) { eprint(spendCapLine(ctx)); process.exit(4); } // dial skill eval
+  if (codex?.capped) { eprint(execCapLine(ctx)); process.exit(4); } // dial skill eval
+  if (codex?.unlisted) { eprint(`unlisted · ${codex.unlisted}: pass stopped`); process.exit(5); } // dial skill eval
   if (ctx.unlisted) { eprint('Claude Code changed mid-pass · rerun to probe again'); process.exit(5); } // dial skill eval
   eprint(`[${args.variant}] done - ${ok} ok, ${fail} failed -> ${resultsPath}`);
   process.exit(fail ? 1 : 0);
@@ -1027,8 +1416,9 @@ async function main() {
 // gets here; rows may already be on disk, so say that and exit 1.
 let workersStarted = false;
 main().catch(e => {
-  const m = String(e?.message || e);
+  // dial skill eval: the door's own words name a folder only where a person is to look at it.
+  const m = e instanceof Refused ? e.message : printed(String(e?.message || e));
   if (workersStarted) { eprint('stopped mid-run (rows already written are kept; re-run to resume): ' + m); process.exit(1); }
   eprint(m.startsWith('refusing to ') ? m : 'refusing to run: ' + m);
-  process.exit(2);
+  process.exit(e instanceof Refused ? e.exit : 2); // dial skill eval: the door's no has a code of its own
 });

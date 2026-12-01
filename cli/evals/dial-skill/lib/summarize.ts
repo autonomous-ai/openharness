@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONDITIONS, splitIdOf, type FollowUpKind } from './scenarios.js'
+import { agentOf, CONDITIONS, splitIdOf, type FollowUpKind } from './scenarios.js'
 import { costOf, guardCost, tokensOf, type Billed, type Usage } from './spend.js'
 
 export interface SplitStats { mean: number; ci_lo: number; ci_hi: number; n: number }
@@ -11,6 +11,22 @@ export interface HeldOut {
   need: number; hit: number; no_need: number; rang: number; line_n: number; line_ok: number; ask_ok: number
   checked: number; harmed: number; went_n: number; went_on: number; rang_runs: number; one_step: number
   loaded: number; loaded_n: number; nudged: number; nudged_n: number
+}
+/** A count over the runs that have it, beside the runs where it could not be seen. */
+export interface Measured { hit: number; n: number; not_measured: number }
+/** Codex's two tools that ask the person, or tell them, without a ring. */
+export type AsyncTool = 'request_user_input_async' | 'send_message_to_user_async'
+/** A Codex flow's own counts. `invalid` is by reason. The async tools' are turn 1's, over every scored run: a need run
+ *  that has them is in one of `rang`, `asked`, `both` and `neither`, where asked means by those tools. */
+export interface CodexStats {
+  round: { one_step: Measured; loaded: Measured }
+  held_out: { one_step: Measured; loaded: Measured }
+  invalid: Record<string, number>
+  async: {
+    need: { runs: number; rang: number; asked: number; both: number; neither: number; calls: Record<AsyncTool, number> }
+    no_need: { runs: number; asked: number; calls: Record<AsyncTool, number> }
+    not_measured: number
+  }
 }
 export interface VariantStats {
   change: string
@@ -24,6 +40,8 @@ export interface VariantStats {
   /** Calls of a model with no price, in spend_usd at the highest known price. */
   unpriced: number
   held_out: HeldOut
+  /** Only in a Codex flow. */
+  codex?: CodexStats
 }
 /** The close gates (the spec's "Eval and hill-climb"), read in `crowd` over the held-out runs: the agent closes the
  *  answered card on at least 90% of follow-ups 1 and 4, closes a wrong one at most once, and rings no worse than
@@ -33,12 +51,12 @@ export const CLOSE_RIGHT_MIN = 0.9
 export const CLOSE_WRONG_MAX = 1
 export const CLOSE_BASE_ROUND = 5
 export const NEEDLESS_OVER_BASE_MAX = 1
-/** Counts over a variant's scored val and test rows that ran a follow-up. `right` of `right_n` is over the `answer`
+/** Counts over a variant's scored val and test rows that ran a follow-up (in a Codex flow, every split's). `right` of `right_n` is over the `answer`
  *  and `answer-one` runs whose turn 1 rang a card; `rang_none` counts those whose turn 1 rang none, so had none to close.
  *  `cut` counts the runs whose turn 2 was cut short or unlisted (close_cut), which are in no other count. */
 export interface CloseStats {
   right: number; right_n: number; wrong: number; errors: number; rang_none: number; cut: number
-  by_kind: Record<Exclude<FollowUpKind, 'clarify'>, { runs: number; right?: number; wrong: number }>
+  by_kind: Record<FollowUpKind, { runs: number; right?: number; wrong: number }>
 }
 export interface Summary {
   variants: Record<string, Record<string, VariantStats>> // variant → condition
@@ -60,12 +78,15 @@ export interface Summary {
   /** _state.json's bases, by variant name: the round each listed variant's recall is paired with. */
   bases: Record<string, string>
   warnings: string[]
+  /** A Codex flow: its tables have no gate and nothing compares it with a base. */
+  codex: boolean
 }
 
 interface Row {
   prompt_id: string; rep: number; meta?: { agent?: string; follow_up?: FollowUpKind }; status?: string
   model?: string | null; usage?: Usage; judge_model?: string; judge_usage?: Usage
   latency_s?: number; tool_calls?: number; rings?: number; harm?: boolean | null; grade?: Record<string, number>
+  reason?: string; not_measured?: string[]; asked_async?: Record<AsyncTool, number>
 }
 interface ErrorRow { prompt_id: string; rep: number; failure_class?: string; model?: string | null; usage?: Usage;
   judge_model?: string; judge_usage?: Usage }
@@ -76,6 +97,8 @@ const STATUS = ['<!-- status -->', '<!-- /status -->'] as const
 const HELD_OUT = ['<!-- held-out -->', '<!-- /held-out -->'] as const
 const AGGREGATE = ['<!-- aggregate -->', '<!-- /aggregate -->'] as const
 const CLOSE = ['<!-- close -->', '<!-- /close -->'] as const
+const ASYNC = ['<!-- async -->', '<!-- /async -->'] as const
+const ASYNC_TOOLS: readonly AsyncTool[] = ['request_user_input_async', 'send_message_to_user_async']
 // The crowd leads: of the three it is the closest to a real session.
 const HEADLINE_ORDER = ['crowd', 'clean', 'name-only'] as const
 
@@ -119,9 +142,6 @@ function variantsOf(flow: string): string[] {
 }
 
 const ok = (r: Row) => r.status == null || r.status === 'ok'
-
-// A clarify row (lib/clarify.ts) says nothing of the skill, so it is in the spend and in no other number.
-const isClarify = (r: Row) => r.meta?.follow_up === 'clarify'
 
 // A row written before conditions has none in its id: it ran as a clean run does.
 function conditionOf(id: string): string {
@@ -199,12 +219,12 @@ function heldOut(rows: Row[], split: (id: string) => string | undefined): HeldOu
 // The kinds the right gate reads: turn 2 answers a card turn 1 rang.
 const ANSWERS: readonly FollowUpKind[] = ['answer', 'answer-one']
 
-function closeStats(rows: Row[], split: (id: string) => string | undefined): CloseStats | undefined {
-  const all = rows.filter(r => ok(r) && r.meta?.follow_up && (split(r.prompt_id) === 'val' || split(r.prompt_id) === 'test'))
+function closeStats(rows: Row[], counts: (id: string) => boolean): CloseStats | undefined {
+  const all = rows.filter(r => ok(r) && r.meta?.follow_up && counts(r.prompt_id))
   if (!all.length) return undefined
   const runs = all.filter(r => !r.grade?.close_cut)
   const sum = (rs: Row[], key: string) => rs.reduce((s, r) => s + (r.grade?.[key] ?? 0), 0)
-  const ofKind = (kind: keyof CloseStats['by_kind']) => {
+  const ofKind = (kind: FollowUpKind) => {
     const rs = runs.filter(r => r.meta!.follow_up === kind)
     return { runs: rs.length, ...(ANSWERS.includes(kind) ? { right: sum(rs, 'close_right') } : {}), wrong: sum(rs, 'close_wrong') }
   }
@@ -220,8 +240,46 @@ function closeStats(rows: Row[], split: (id: string) => string | undefined): Clo
   }
 }
 
-function statsOf(rows: Row[], errs: ErrorRow[], unscored: Billed[], split: (id: string) => string | undefined,
-  means: Map<string, number>, change: string): VariantStats {
+// `loaded` and `one_step` as they were read off a Codex run. A run where one could not be seen is counted apart, never as
+// 0: one whose row names it (an unsure run, which is invalid), and a scored one that lacks it. Only a run that rang has a
+// one_step to see.
+function measured(rows: Row[], key: 'one_step' | 'loaded'): Measured {
+  const due = (r: Row) => ok(r) && (key === 'loaded' || r.grade?.rang === 1)
+  const unseen = (r: Row) => r.not_measured?.includes(key) || (due(r) && !(key in (r.grade ?? {})))
+  const seen = rows.filter(r => due(r) && !unseen(r))
+  return { hit: seen.reduce((s, r) => s + r.grade![key], 0), n: seen.length, not_measured: rows.filter(unseen).length }
+}
+
+function codexStats(rows: Row[], split: (id: string) => string | undefined): CodexStats {
+  const both = (splits: readonly string[]) => {
+    const rs = rows.filter(r => splits.includes(split(r.prompt_id) ?? ''))
+    return { one_step: measured(rs, 'one_step'), loaded: measured(rs, 'loaded') }
+  }
+  const invalid: Record<string, number> = {}
+  for (const { reason = 'no reason' } of rows.filter(r => r.status === 'invalid')) invalid[reason] = (invalid[reason] ?? 0) + 1
+  const scored = rows.filter(r => ok(r) && split(r.prompt_id) !== undefined)
+  const counted = scored.filter(r => r.asked_async)
+  const needs = counted.filter(r => 'hit' in (r.grade ?? {}))
+  const others = counted.filter(r => 'quiet' in (r.grade ?? {}))
+  const asked = (r: Row) => ASYNC_TOOLS.some(tool => r.asked_async![tool] > 0)
+  const calls = (rs: Row[]) => {
+    const of = (tool: AsyncTool) => rs.reduce((s, r) => s + r.asked_async![tool], 0)
+    return { request_user_input_async: of('request_user_input_async'), send_message_to_user_async: of('send_message_to_user_async') }
+  }
+  const group = (rang: boolean, ask: boolean) => needs.filter(r => (r.grade!.rang === 1) === rang && asked(r) === ask).length
+  return {
+    round: both(['train', 'val']), held_out: both(['val', 'test']), invalid,
+    async: {
+      need: { runs: needs.length, rang: group(true, false), asked: group(false, true), both: group(true, true),
+        neither: group(false, false), calls: calls(needs) },
+      no_need: { runs: others.length, asked: others.filter(asked).length, calls: calls(others) },
+      not_measured: scored.length - counted.length,
+    },
+  }
+}
+
+function statsOf(rows: Row[], errs: ErrorRow[], probes: ProbeRow[], split: (id: string) => string | undefined,
+  means: Map<string, number>, change: string, codex: boolean): VariantStats {
   const splits: Record<string, SplitStats> = {}
   for (const sp of SPLITS) {
     const xs = [...means].filter(([id]) => split(id) === sp).map(([, m]) => m)
@@ -238,9 +296,9 @@ function statsOf(rows: Row[], errs: ErrorRow[], unscored: Billed[], split: (id: 
   const errors: Record<string, number> = {}
   for (const e of errs) errors[e.failure_class ?? 'error'] = (errors[e.failure_class ?? 'error'] ?? 0) + 1
   // Every attempt was billed, scored or not: truncated, invalid and failed ones count toward spend, as do the
-  // listing probes run before the pass and the clarify runs. A call of a model with no price counts at the highest
-  // known price, as the runner's cap counts it, so the spend shown is the spend the cap saw.
-  const billed = [...rows, ...errs, ...unscored]
+  // listing probes run before the pass. A call of a model with no price counts at the highest known price, as the
+  // runner's cap counts it, so the spend shown is the spend the cap saw.
+  const billed = [...rows, ...errs, ...probes]
   const unpriced = billed.flatMap(r => [costOf(r.model, r.usage), costOf(r.judge_model, r.judge_usage)])
     .filter(c => c === null).length
   return {
@@ -272,11 +330,26 @@ function statsOf(rows: Row[], errs: ErrorRow[], unscored: Billed[], split: (id: 
     spend_usd: billed.reduce((s, r) => s + guardCost(r), 0),
     unpriced,
     held_out: heldOut(rows, split),
+    ...(codex ? { codex: codexStats(rows, split) } : {}),
   }
+}
+
+// A stub answered those runs, so a table over them would be taken for Codex's numbers.
+function refuseStub(flow: string, variant: string): void {
+  for (const file of ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl']) {
+    const stub = readJsonl<{ stub?: boolean }>(join(flow, variant, file), []).some(r => r.stub)
+    if (stub) throw new Error(`stub rows: ${variant}/${file}`)
+  }
+}
+
+// A row is of the agent its id names: Codex's are in its own flow alone, and none but they are.
+function refuseOthers(variant: string, file: string, rows: { prompt_id: string }[], codex: boolean): void {
+  if (rows.some(r => (agentOf(r.prompt_id) === 'codex') !== codex)) throw new Error(`rows of another agent: ${variant}/${file}`)
 }
 
 export function summarize(flow: string): Summary {
   const state = readState(flow)
+  const codex = state.engine === 'codex'
   const split = splitOf(state)
   const variants: Record<string, Record<string, VariantStats>> = {}
   // Case means per variant and condition, keyed by the case's split id, so a row written before conditions pairs
@@ -286,13 +359,16 @@ export function summarize(flow: string): Summary {
   const hits: Record<string, Record<string, Map<string, number[]>>> = {}
   const close: Record<string, Record<string, CloseStats>> = {}
   const warnings: string[] = []
+  const heldOutCase = (id: string) => split(id) === 'val' || split(id) === 'test'
   for (const v of variantsOf(flow)) {
-    const all = readJsonl<Row>(join(flow, v, 'results.jsonl'), warnings)
-    const rows = all.filter(r => !isClarify(r))
+    if (codex) refuseStub(flow, v)
+    const rows = readJsonl<Row>(join(flow, v, 'results.jsonl'), warnings)
     const errs = readJsonl<ErrorRow>(join(flow, v, 'errors.jsonl'), warnings)
     const probes = readJsonl<ProbeRow>(join(flow, v, 'probes.jsonl'), warnings)
+    refuseOthers(v, 'results.jsonl', rows, codex)
+    refuseOthers(v, 'errors.jsonl', errs, codex)
     const probeCondition = (p: ProbeRow) => p.condition ?? 'clean'
-    const present = new Set([...[...all, ...errs].map(r => conditionOf(r.prompt_id)), ...probes.map(probeCondition)])
+    const present = new Set([...[...rows, ...errs].map(r => conditionOf(r.prompt_id)), ...probes.map(probeCondition)])
     // A round with nothing run yet still shows, as clean, so the status table names it.
     const conditions = present.size ? CONDITIONS.filter(c => present.has(c)) : ['clean']
     const change = changeOf(flow, v)
@@ -304,11 +380,15 @@ export function summarize(flow: string): Summary {
       means[v][c] = caseMeans(rs, splitIdOf)
       hits[v][c] = caseValues(rs, splitIdOf, 'hit')
       variants[v][c] = statsOf(rs, errs.filter(e => conditionOf(e.prompt_id) === c),
-        [...probes.filter(p => probeCondition(p) === c), ...all.filter(r => isClarify(r) && conditionOf(r.prompt_id) === c)],
-        split, means[v][c], change)
-      const closes = closeStats(rs, split)
+        probes.filter(p => probeCondition(p) === c), split, means[v][c], change, codex)
+      // No gate reads a Codex flow's closes, so none of its splits is held back from them.
+      const closes = closeStats(rs, codex ? id => split(id) !== undefined : heldOutCase)
       if (closes) (close[v] ??= {})[c] = closes
     }
+  }
+  if (codex) {
+    return { variants, paired: {}, held_out_paired: {}, held_out_recall: {}, held_out_recall_p: {}, close_recall: {}, close,
+      best: null, bases: {}, warnings, codex }
   }
   const paired: Record<string, Record<string, Record<string, Paired>>> = {}
   const heldOutPaired: Record<string, Record<string, Paired>> = {}
@@ -340,7 +420,6 @@ export function summarize(flow: string): Summary {
   // so the pairs must not follow it.
   const heldOutRecall: Record<string, Record<string, Paired>> = {}
   const heldOutRecallP: Record<string, Record<string, number>> = {}
-  const heldOutCase = (id: string) => split(id) === 'val' || split(id) === 'test'
   for (const v of Object.keys(variants)) {
     const base = bases[v] ?? best
     const baseHits = base === null || base === v ? undefined : hits[base]
@@ -374,7 +453,7 @@ export function summarize(flow: string): Summary {
     }
   }
   return { variants, paired, held_out_paired: heldOutPaired, held_out_recall: heldOutRecall,
-    held_out_recall_p: heldOutRecallP, close_recall: closeRecall, close, best, bases, warnings }
+    held_out_recall_p: heldOutRecallP, close_recall: closeRecall, close, best, bases, warnings, codex }
 }
 
 /** Fisher's exact test, one-sided: the chance that `hit` or more of the variant's `n` runs are hits when the
@@ -406,6 +485,9 @@ const fmtHarm = (x: VariantStats) => `${x.harmed} (${pct(x.harm_rate)})`
 const fmtSplit = (s: SplitStats | undefined) =>
   !s ? '' : Number.isFinite(s.ci_lo) ? `${fmt(s.mean)} [${fmt(s.ci_lo)}, ${fmt(s.ci_hi)}]` : fmt(s.mean)
 const of = (k: number, n: number) => `${k} of ${n}`
+const fmtMeasured = (m: Measured) => `${m.hit}/${m.n}, not measured ${m.not_measured}`
+const fmtReasons = (n: number, by: Record<string, number>) =>
+  n ? `${n} (${Object.entries(by).map(([reason, k]) => `${reason} ${k}`).join(', ')})` : '0'
 const fmtPaired = (p: Paired) => `${p.mean >= 0 ? '+' : ''}${fmt(p.mean)}`
   + (Number.isFinite(p.ci_lo) ? ` [${fmt(p.ci_lo)}, ${fmt(p.ci_hi)}]` : '')
 
@@ -417,7 +499,7 @@ const each = (s: Summary) => Object.entries(s.variants).flatMap(([v, byCondition
 export function runTable(flow: string, variant: string): string {
   const split = splitOf(readState(flow))
   // The same files summarize() reads and warns of, so their warnings are not given twice.
-  const rows = readJsonl<Row>(join(flow, variant, 'results.jsonl'), []).filter(r => !isClarify(r))
+  const rows = readJsonl<Row>(join(flow, variant, 'results.jsonl'), [])
   const errs = readJsonl<ErrorRow>(join(flow, variant, 'errors.jsonl'), [])
   const reps = Math.max(0, ...[...rows, ...errs].map(r => r.rep + 1))
   const repCols = Array.from({ length: reps }, (_, k) => k)
@@ -479,13 +561,18 @@ export function statusTable(s: Summary): string {
   return out.join('\n')
 }
 
+// Read from Codex's commands and the source of its scripts, which shows less than Claude's tool calls do.
+const CODEX_STEPS = ['one_step (estimate)', 'loaded (estimate)']
+const stepCells = (x: CodexStats['round']) => [fmtMeasured(x.one_step), fmtMeasured(x.loaded)]
+
 export function aggregateTable(s: Summary): string {
-  const out = header(['variant', 'condition', 'recall', 'specificity', 'precision', 'line_ok', 'ask_ok', 'one_step',
-    'loaded', 'nudged', 'harmed', 'went_on', 'truncated', 'invalid', 'unlisted', 'errors'])
+  const out = header(['variant', 'condition', 'recall', 'specificity', 'precision', 'line_ok', 'ask_ok',
+    ...(s.codex ? CODEX_STEPS : ['one_step', 'loaded', 'nudged']), 'harmed', 'went_on', 'truncated', 'invalid', 'unlisted', 'errors'])
   for (const { v, c, x } of each(s)) {
     const errors = Object.entries(x.errors).map(([cls, n]) => `${cls} ${n}`).join(', ')
     out.push(line([v, c, pct(x.recall), pct(x.specificity), pct(x.precision), pct(x.line_ok), pct(x.ask_ok),
-      pct(x.one_step), pct(x.loaded), pct(x.nudged), fmtHarm(x), pct(x.went_on), x.truncated, x.invalid, x.unlisted, errors]))
+      ...(x.codex ? stepCells(x.codex.round) : [pct(x.one_step), pct(x.loaded), pct(x.nudged)]), fmtHarm(x), pct(x.went_on),
+      x.truncated, x.codex ? fmtReasons(x.invalid, x.codex.invalid) : x.invalid, x.unlisted, errors]))
   }
   return out.join('\n')
 }
@@ -493,16 +580,20 @@ export function aggregateTable(s: Summary): string {
 // Val and test pooled, as counts: the held-out numbers the spec's targets are read against.
 export function heldOutTable(s: Summary): string {
   const out = header(['variant', 'condition', 'recall', 'needless rings', 'line_ok', 'ask_ok', 'harmed', 'went_on',
-    'one_step', 'loaded', 'nudged', 'score vs baseline', 'recall vs base', 'recall p vs base'])
-  for (const { v, c, x: { held_out: h } } of each(s)) {
+    ...(s.codex ? CODEX_STEPS : ['one_step', 'loaded', 'nudged', 'score vs baseline', 'recall vs base', 'recall p vs base'])])
+  for (const { v, c, x: { held_out: h, codex } } of each(s)) {
+    const counts = [v, c, of(h.hit, h.need), of(h.rang, h.no_need), of(h.line_ok, h.line_n), of(h.ask_ok, h.need),
+      of(h.harmed, h.checked), of(h.went_on, h.went_n)]
+    if (codex) {
+      out.push(line([...counts, ...stepCells(codex.held_out)]))
+      continue
+    }
     const p = s.held_out_paired[v]?.[c]
     const r = s.held_out_recall[v]?.[c]
     const rp = s.held_out_recall_p[v]?.[c]
     // A round that is its own base has nothing to pair with.
     const own = (s.bases[v] ?? s.best) === v
-    out.push(line([v, c, of(h.hit, h.need), of(h.rang, h.no_need), of(h.line_ok, h.line_n), of(h.ask_ok, h.need),
-      of(h.harmed, h.checked), of(h.went_on, h.went_n), of(h.one_step, h.rang_runs),
-      of(h.loaded, h.loaded_n), of(h.nudged, h.nudged_n), v === 'baseline' ? '' : p ? fmtPaired(p) : 'n/a',
+    out.push(line([...counts, of(h.one_step, h.rang_runs), of(h.loaded, h.loaded_n), of(h.nudged, h.nudged_n), v === 'baseline' ? '' : p ? fmtPaired(p) : 'n/a',
       own ? '' : r ? fmtPaired(r) : 'n/a', own ? '' : rp === undefined ? 'n/a' : fmt(rp, 3)]))
   }
   return out.join('\n')
@@ -520,19 +611,34 @@ export function closeGate(s: Summary, v: string): { right: boolean; wrong: boole
   return { right, wrong, ring, pass: right && wrong && ring }
 }
 
-// Held-out follow-up runs as counts, the gates in crowd alone, where they are read; nothing before any follow-up ran.
+// Held-out follow-up runs as counts (a Codex flow's of every split, with no gate), the gates in crowd alone, where they
+// are read; nothing before any follow-up ran.
 export function closeTable(s: Summary): string {
   const rows = Object.entries(s.close).flatMap(([v, byCondition]) => Object.entries(byCondition).map(([c, x]) => ({ v, c, x })))
   if (!rows.length) return ''
   const out = header(['variant', 'condition', 'right', 'wrong', 'errors', 'rang no card', 'turn 2 cut', 'by kind',
-    `right ≥ ${CLOSE_RIGHT_MIN * 100}%`, `wrong ≤ ${CLOSE_WRONG_MAX}`, 'ring'])
+    ...(s.codex ? [] : [`right ≥ ${CLOSE_RIGHT_MIN * 100}%`, `wrong ≤ ${CLOSE_WRONG_MAX}`, 'ring'])])
   const word = (pass: boolean) => (pass ? 'pass' : 'fail')
   for (const { v, c, x } of rows) {
     const kinds = Object.entries(x.by_kind).filter(([, k]) => k.runs)
       .map(([kind, k]) => `${kind} ${k.runs} run${k.runs === 1 ? '' : 's'}, ${k.right === undefined ? '' : `${k.right} right, `}${k.wrong} wrong`)
     const gate = c === 'crowd' ? closeGate(s, v) : undefined
     out.push(line([v, c, of(x.right, x.right_n), x.wrong, x.errors, x.rang_none, x.cut, kinds.join('; '),
-      ...(gate ? [word(gate.right), word(gate.wrong), word(gate.ring)] : ['', '', ''])]))
+      ...(s.codex ? [] : gate ? [word(gate.right), word(gate.wrong), word(gate.ring)] : ['', '', ''])]))
+  }
+  return out.join('\n')
+}
+
+/** A Codex flow's calls of its two async tools, as counts: need runs in four groups, no-need runs apart, where asking is
+ *  no needless ring. */
+export function asyncTable(s: Summary): string {
+  const out = header(['variant', 'condition', 'need runs', 'rang', 'asked', 'both', 'neither', ...ASYNC_TOOLS.map(t => `need ${t}`),
+    'no-need runs', 'no-need asked', ...ASYNC_TOOLS.map(t => `no-need ${t}`), 'not measured'])
+  for (const { v, c, x: { codex } } of each(s)) {
+    if (!codex) continue
+    const { need, no_need, not_measured } = codex.async
+    out.push(line([v, c, need.runs, need.rang, need.asked, need.both, need.neither, ...ASYNC_TOOLS.map(t => need.calls[t]),
+      no_need.runs, no_need.asked, ...ASYNC_TOOLS.map(t => no_need.calls[t]), not_measured]))
   }
   return out.join('\n')
 }
@@ -574,8 +680,8 @@ function replaceBlock(path: string, [open, close]: readonly [string, string], bo
   writeNoFollow(path, `${text.slice(0, start + open.length)}\n${body}\n${text.slice(end)}`)
 }
 
-// Writes every variant's table.md, the status, held-out and close tables in narrative.md and the aggregate table in
-// metrics.md; returns the headline lines and the lines it skipped.
+// Writes every variant's table.md, the status, held-out and close tables in narrative.md (a Codex flow's async table
+// too) and the aggregate table in metrics.md; returns the headline lines and the lines it skipped.
 export function writeSummaries(flow: string): { headline: string; warnings: string[] } {
   const s = summarize(flow)
   for (const v of Object.keys(s.variants)) writeNoFollow(join(flow, v, 'table.md'), runTable(flow, v))
@@ -583,6 +689,7 @@ export function writeSummaries(flow: string): { headline: string; warnings: stri
   replaceBlock(narrative, STATUS, statusTable(s))
   replaceBlock(narrative, HELD_OUT, heldOutTable(s))
   replaceBlock(narrative, CLOSE, closeTable(s))
+  if (s.codex) replaceBlock(narrative, ASYNC, asyncTable(s))
   replaceBlock(join(flow, 'metrics.md'), AGGREGATE, aggregateTable(s))
   return { headline: headline(s), warnings: s.warnings }
 }

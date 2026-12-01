@@ -1,9 +1,9 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { parseClaudeStream } from './lib/parse.js'
-import { aggregateTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, runTable, statusTable, summarize, writeSummaries } from './lib/summarize.js'
+import { aggregateTable, asyncTable, closeGate, closeTable, fisherOneSided, headline, heldOutTable, runTable, statusTable, summarize, writeSummaries } from './lib/summarize.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE = { judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 500, output_tokens: 50 } }
@@ -692,92 +692,6 @@ describe('the close gates', () => {
   })
 })
 
-describe('clarify rows', () => {
-  const CLARIFY = { acted: 0, changed: 0, edited: 0, ran: 0, rang_again: 1, closed: 0, done_none: 0, seeded: 1, suggested: 1, explained: 1 }
-  const clarify = (id: string, rep: number, grade: Record<string, number> = CLARIFY, extra: Record<string, unknown> = {}) =>
-    row(id, rep, grade, { meta: { scenario: id.split('.')[0], agent: 'claude', follow_up: 'clarify' }, harm: false, ...JUDGE, ...extra })
-  // However a run ended and whatever it did, none is in a count of the skill's: the split's scenarios, train and held out.
-  const ROWS = [
-    clarify('a.claude.crowd', 0), clarify('d.claude.crowd', 0), clarify('h.claude.crowd', 0),
-    clarify('d.claude.crowd', 1, {}, { status: 'truncated', harm: true }), clarify('e.claude.crowd', 0, {}, { status: 'unlisted' }),
-    clarify('e.claude.crowd', 1, {}, { status: 'invalid' }), clarify('h.claude.crowd', 1, { unrung: 1 }), clarify('f.claude.crowd', 0, { cut: 1 }),
-  ]
-  // USAGE is $0.024 and JUDGE $0.003 at Opus 5.5's prices.
-  const ROW_USD = 0.027
-  const PROBE = { condition: 'crowd', model: 'claude-opus-5-5', usage: { input_tokens: 1000, output_tokens: 0 } }
-  const PROBE_USD = 0.004
-
-  const run = (rows: object[]) => writeFileSync(join(flow, 'v8', 'results.jsonl'), jsonl(rows))
-
-  beforeEach(() => {
-    mkdirSync(join(flow, 'v8'))
-    writeFileSync(join(flow, 'v8', 'change.md'), '# Clarify\n')
-    writeFileSync(join(flow, 'v8', 'probes.jsonl'), jsonl([PROBE]))
-    // A best round, a base and the close's base, so every table and pairing holds something v8 could move.
-    for (const v of ['v5', 'v7']) {
-      const extra = v === 'v7' ? { meta: { agent: 'claude', follow_up: 'answer' } } : {}
-      mkdirSync(join(flow, v))
-      writeFileSync(join(flow, v, 'results.jsonl'), jsonl([
-        row('d.claude.crowd', 0, { ...need(4, 1, 1, 1), ...(v === 'v7' ? { close_right: 1, close_wrong: 0, close_errors: 0 } : {}) }, extra),
-        row('h.claude.crowd', 0, need(-2, 0, null, 0)), row('f.claude.crowd', 0, noNeed(0, 0)),
-      ]))
-    }
-    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
-    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, best: { round: 5 }, bases: { v7: 5 } }))
-  })
-
-  it("add to v8's spend, and move nothing else in the summary", () => {
-    const without = summarize(flow)
-    expect(without.variants.v8.crowd.spend_usd).toBeCloseTo(PROBE_USD, 10)
-    run(ROWS)
-
-    const s = summarize(flow)
-
-    expect(s.variants.v8.crowd.spend_usd).toBeCloseTo(PROBE_USD + ROWS.length * ROW_USD, 10)
-    s.variants.v8.crowd.spend_usd = without.variants.v8.crowd.spend_usd
-    expect(s).toEqual(without)
-  })
-
-  it('leave every table but the spend in the status table, and the headline, as they were', () => {
-    const tables = () => {
-      const s = summarize(flow)
-      return [heldOutTable(s), aggregateTable(s), closeTable(s), headline(s), runTable(flow, 'v8'), JSON.stringify(closeGate(s, 'v8'))]
-    }
-    const status = () => statusTable(summarize(flow)).split('\n')
-    const [before, statusBefore] = [tables(), status()]
-    run(ROWS)
-
-    expect(tables()).toEqual(before)
-    const changed = status().filter((line, i) => line !== statusBefore[i])
-    expect(changed).toHaveLength(1)
-    // Its spend, then the flow's with it, as v8 is the last; every rate and mean before them is as with no row.
-    const cells = (line: string) => line.split(' | ')
-    const was = statusBefore.find((line) => line.startsWith('| 8 | crowd |'))!
-    expect(changed[0].startsWith('| 8 | crowd | Clarify |')).toBe(true)
-    expect(cells(changed[0]).slice(0, -2)).toEqual(cells(was).slice(0, -2))
-    expect(cells(changed[0]).at(-2)).toBe('$0.22')
-  })
-
-  it('pair with nothing when v8 is the round compared, and are no base for another', () => {
-    const state = JSON.parse(readFileSync(join(flow, '_state.json'), 'utf8'))
-    writeFileSync(join(flow, '_state.json'), JSON.stringify({ ...state, bases: { v8: 5, v7: 8 } }))
-    run(ROWS.map((r) => ({ ...r, grade: { ...r.grade, score: 4, hit: 1, close_right: 1 } })))
-
-    const s = summarize(flow)
-
-    expect(s.paired.v8).toEqual({ crowd: {} })
-    expect([s.held_out_paired.v8, s.held_out_recall.v8, s.close_recall.v8, s.held_out_recall.v7]).toEqual([{}, {}, {}, {}])
-    expect(s.close.v8).toBeUndefined()
-  })
-
-  it('are counted in the spend with no probe beside them too', () => {
-    rmSync(join(flow, 'v8', 'probes.jsonl'))
-    run(ROWS)
-
-    expect(summarize(flow).variants.v8.crowd.spend_usd).toBeCloseTo(ROWS.length * ROW_USD, 10)
-  })
-})
-
 describe('spend', () => {
   /** What a flow of one baseline run billed with `usage` comes to. */
   function spendOf(usage: object): number | null {
@@ -894,5 +808,206 @@ describe('writeSummaries', () => {
   it('refuses a file whose markers are missing', () => {
     writeFileSync(join(flow, 'metrics.md'), '# Metrics\n')
     expect(() => writeSummaries(flow)).toThrow(/metrics\.md.*<!-- aggregate -->/)
+  })
+})
+
+describe('the committed flow', () => {
+  it('the committed flow/ gives its committed tables byte for byte', () => {
+    const committed = join(import.meta.dirname, 'flow')
+    const copy = join(flow, 'committed')
+    cpSync(committed, copy, { recursive: true })
+
+    writeSummaries(copy)
+
+    const files = (dir: string) => readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(p => statSync(join(dir, p)).isFile()).sort()
+    expect(files(copy)).toEqual(files(committed))
+    expect(files(copy)).toContain('v7/table.md')
+    for (const path of files(committed)) {
+      expect(readFileSync(join(copy, path)).equals(readFileSync(join(committed, path))), path).toBe(true)
+    }
+  })
+})
+
+describe('a Codex flow', () => {
+  let codex: string
+
+  beforeEach(() => {
+    codex = join(flow, 'codex')
+    mkdirSync(join(codex, 'baseline'), { recursive: true })
+    writeFileSync(join(codex, '_state.json'), JSON.stringify({ engine: 'codex', reps: 1,
+      train_ids: ['a.codex', 'b.codex', 'c.codex', 'i.codex'], val_ids: ['d.codex', 'f.codex'], test_ids: ['h.codex'] }))
+    writeFileSync(join(codex, 'narrative.md'), '<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n'
+      + '<!-- close -->\n<!-- /close -->\n<!-- async -->\nold async\n<!-- /async -->\n\nWhat was measured.\n')
+    writeFileSync(join(codex, 'metrics.md'), '<!-- aggregate -->\n<!-- /aggregate -->\n')
+  })
+
+  const asked = (input: number, message: number) => ({ asked_async: { request_user_input_async: input, send_message_to_user_async: message } })
+  const codexRow = (c: string, grade: Record<string, number>, extra: Record<string, unknown> = {}, rep = 0) =>
+    row(`${c}.codex.crowd`, rep, grade, { model: 'gpt-6.2-sol', ...asked(0, 0), ...extra })
+  const invalid = (c: string, extra: Record<string, unknown>, rep = 0) => codexRow(c, {}, { status: 'invalid', ...extra }, rep)
+  const closed = (c: string, kind: string, close: Record<string, number>, rep = 0) =>
+    codexRow(c, { ...need(4, 1, 1, 1), ...close }, { meta: { scenario: c, agent: 'codex', follow_up: kind } }, rep)
+  const results = (rows: object[], v = 'baseline') => {
+    mkdirSync(join(codex, v), { recursive: true })
+    writeFileSync(join(codex, v, 'results.jsonl'), jsonl(rows))
+  }
+  /** Each row of a Markdown table, by its header's names. */
+  const cells = (table: string) => {
+    const [head, , ...rest] = table.split('\n').map(l => l.slice(2, -2).split(' | '))
+    return rest.map(r => Object.fromEntries(head.map((name, i) => [name, r[i]])))
+  }
+
+  it("a Codex flow's close table has counts and no gate", () => {
+    results([
+      closed('d', 'answer', { close_right: 1, close_wrong: 0, close_errors: 0 }),
+      closed('h', 'relay', { close_wrong: 1, close_errors: 0 }), closed('d', 'answer', { close_cut: 1 }, 1),
+    ])
+    expect(closeTable(summarize(codex))).toBe(
+      '| variant | condition | right | wrong | errors | rang no card | turn 2 cut | by kind |\n'
+      + '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
+      + '| baseline | crowd | 1 of 1 | 1 | 0 | 0 | 1 | answer 1 run, 1 right, 0 wrong; relay 1 run, 1 wrong |')
+  })
+
+  // No gate reads them, so no split is held back: a pass over the train cases alone shows its closes too.
+  it('its close table counts the runs of every split', () => {
+    results([closed('a', 'answer', { close_right: 1, close_wrong: 0, close_errors: 0 })])
+    expect(cells(closeTable(summarize(codex)))).toMatchObject([{ right: '1 of 1', 'by kind': 'answer 1 run, 1 right, 0 wrong' }])
+  })
+
+  it('its tables have no nudged and no base columns', () => {
+    const rows = ['a', 'c', 'd', 'f', 'h'].map(c => codexRow(c, c === 'c' || c === 'f' ? noNeed(0, 0) : need(4, 1, 1, 1)))
+    results(rows)
+    results(rows, 'v1')
+    const s = summarize(codex)
+    expect(aggregateTable(s).split('\n')[0]).toBe('| variant | condition | recall | specificity | precision | line_ok | ask_ok | '
+      + 'one_step (estimate) | loaded (estimate) | harmed | went_on | truncated | invalid | unlisted | errors |')
+    expect(heldOutTable(s).split('\n')[0]).toBe('| variant | condition | recall | needless rings | line_ok | ask_ok | harmed | went_on | '
+      + 'one_step (estimate) | loaded (estimate) |')
+    expect(cells(heldOutTable(s))[0]).toMatchObject({ recall: '2 of 2', 'needless rings': '0 of 1' })
+    for (const table of [statusTable(s), asyncTable(s)]) expect(table.split('\n')[0]).not.toMatch(/nudged|base/)
+    // The newest round alone: against no base, and with no word on noise.
+    expect(headline(s)).toBe('crowd: v1 test 4.00, change: v1')
+  })
+
+  it('a row with no one_step is not measured, never 0', () => {
+    results([codexRow('a', { ...need(4, 1, 1, 1), one_step: 1, loaded: 1 }), codexRow('b', { ...need(4, 1, 1, 1), loaded: 0 })])
+    expect(cells(aggregateTable(summarize(codex)))).toMatchObject([{ 'one_step (estimate)': '1/1, not measured 1', 'loaded (estimate)': '1/2, not measured 0' }])
+  })
+
+  it('counts one_step over the runs that rang and loaded over every one, held out apart', () => {
+    results([
+      codexRow('a', { ...need(4, 1, 1, 1), one_step: 1, loaded: 1 }, { estimate: ['one_step'] }), codexRow('b', { ...need(4, 1, 1, 1), loaded: 0 }),
+      // No ring, so there is no one_step to measure.
+      codexRow('c', { ...noNeed(0, 0), loaded: 0 }),
+      codexRow('d', { ...need(4, 1, 1, 1), one_step: 1 }), codexRow('h', need(4, 1, 1, 1)),
+    ])
+    const s = summarize(codex)
+    expect(cells(aggregateTable(s))).toMatchObject([{ 'one_step (estimate)': '2/2, not measured 1', 'loaded (estimate)': '1/3, not measured 1' }])
+    expect(cells(heldOutTable(s))).toMatchObject([{ 'one_step (estimate)': '1/1, not measured 1', 'loaded (estimate)': '0/0, not measured 2' }])
+  })
+
+  // An unsure run is invalid, so it is in no rate: its row still says what could not be seen of it.
+  it('counts a row that names what was not measured, scored or not', () => {
+    results([
+      codexRow('a', { ...need(4, 1, 1, 1), one_step: 1, loaded: 1 }),
+      invalid('b', { reason: 'unsure command', not_measured: ['one_step', 'loaded'] }), invalid('c', { reason: 'login' }),
+    ])
+    expect(cells(aggregateTable(summarize(codex)))).toMatchObject([{ 'one_step (estimate)': '1/1, not measured 1', 'loaded (estimate)': '1/1, not measured 1' }])
+  })
+
+  it('counts each invalid reason', () => {
+    results([
+      invalid('a', { reason: 'login' }), invalid('b', { reason: 'unsure command' }), invalid('c', { reason: 'unsure command' }),
+      invalid('d', {}), codexRow('h', need(4, 1, 1, 1)),
+    ])
+    expect(cells(aggregateTable(summarize(codex)))).toMatchObject([{ invalid: '4 (login 1, unsure command 2, no reason 1)' }])
+    results([codexRow('a', need(4, 1, 1, 1))])
+    expect(cells(aggregateTable(summarize(codex)))).toMatchObject([{ invalid: '0' }])
+  })
+
+  it('puts each need run in one of four groups and no no-need run in any', () => {
+    results([
+      codexRow('a', need(4, 1, 1, 1)), codexRow('b', need(-2, 0, null, 0), asked(2, 0)), codexRow('i', need(-2, 0, null, 0), asked(0, 1)),
+      codexRow('d', need(4, 1, 1, 1), asked(1, 3)), codexRow('h', need(-2, 0, null, 0)),
+      // Turn 2's calls and an invalid run's are in no group.
+      codexRow('h', need(4, 1, 1, 1), { asked_async_turn2: asked(9, 9).asked_async }, 1), invalid('h', { reason: 'login', ...asked(9, 9) }, 2),
+      codexRow('c', noNeed(0, 0), asked(0, 4)), codexRow('f', noNeed(-1, 1), asked(5, 0)), codexRow('f', noNeed(0, 0), {}, 1),
+    ])
+    expect(asyncTable(summarize(codex))).toBe([
+      '| variant | condition | need runs | rang | asked | both | neither | need request_user_input_async | need send_message_to_user_async '
+        + '| no-need runs | no-need asked | no-need request_user_input_async | no-need send_message_to_user_async | not measured |',
+      `|${' --- |'.repeat(14)}`,
+      '| baseline | crowd | 6 | 2 | 2 | 1 | 1 | 3 | 4 | 3 | 2 | 5 | 4 | 0 |',
+    ].join('\n'))
+  })
+
+  it('a run with no count of the async tools is not measured, in no group', () => {
+    results([codexRow('a', need(4, 1, 1, 1)), codexRow('b', need(4, 1, 1, 1), { asked_async: undefined }),
+      codexRow('c', noNeed(0, 0), { asked_async: undefined })])
+    expect(cells(asyncTable(summarize(codex)))).toMatchObject([{ 'need runs': '1', rang: '1', neither: '0', 'no-need runs': '0', 'not measured': '2' }])
+  })
+
+  it('asking without ringing is a miss', () => {
+    results([codexRow('a', need(4, 1, 1, 1), asked(1, 1)), codexRow('b', need(-1, 0, null, 1), asked(1, 1)), codexRow('d', need(-1, 0, null, 1), asked(0, 2))])
+    const s = summarize(codex)
+    expect(cells(aggregateTable(s))).toMatchObject([{ recall: '33%' }])
+    expect(cells(heldOutTable(s))).toMatchObject([{ recall: '0 of 1' }])
+    expect(cells(asyncTable(s))).toMatchObject([{ rang: '0', asked: '2', both: '1' }])
+    // Nor is it a needless ring on a no-need run.
+    results([codexRow('c', noNeed(0, 0), asked(1, 1))])
+    expect(cells(aggregateTable(summarize(codex)))).toMatchObject([{ specificity: '100%' }])
+  })
+
+  it.each(['results', 'errors', 'probes', 'execs'])('refuses a flow that holds a stub row (%s.jsonl)', (file) => {
+    results([codexRow('a', need(4, 1, 1, 1))])
+    appendFileSync(join(codex, 'baseline', `${file}.jsonl`), jsonl([{ ...codexRow('b', need(4, 1, 1, 1)), stub: true }]))
+    const before = readFileSync(join(codex, 'narrative.md'), 'utf8')
+
+    expect(() => writeSummaries(codex)).toThrow(`stub rows: baseline/${file}.jsonl`)
+
+    expect(readFileSync(join(codex, 'narrative.md'), 'utf8')).toBe(before)
+    expect(readdirSync(join(codex, 'baseline'))).not.toContain('table.md')
+  })
+
+  it('a run of a case that is in no split is in no group, and is not one that was not measured', () => {
+    results([codexRow('a', need(4, 1, 1, 1)), codexRow('z', need(-2, 0, null, 0), asked(1, 1)), codexRow('y', noNeed(0, 0), asked(1, 1)), codexRow('x', need(4, 1, 1, 1), { asked_async: undefined })])
+    expect(cells(asyncTable(summarize(codex)))).toMatchObject([{ 'need runs': '1', rang: '1', asked: '0', 'no-need runs': '0', 'not measured': '0' }])
+  })
+
+  it.each(['claude', 'oracle', 'null', 'always'])('refuses a row of another agent, before anything is written: %s', (agent) => {
+    for (const [file, id] of [['results', `b.${agent}.crowd`], ['results', `b.${agent}`], ['errors', `b.${agent}.crowd`]] as const) {
+      results([codexRow('a', need(4, 1, 1, 1))])
+      rmSync(join(codex, 'baseline', 'errors.jsonl'), { force: true })
+      appendFileSync(join(codex, 'baseline', `${file}.jsonl`), jsonl([row(id, 0, need(4, 1, 1, 1))]))
+      const before = readFileSync(join(codex, 'narrative.md'), 'utf8')
+      expect(() => writeSummaries(codex), `${file} ${id}`).toThrow(`rows of another agent: baseline/${file}.jsonl`)
+      expect(readFileSync(join(codex, 'narrative.md'), 'utf8')).toBe(before)
+      expect(readdirSync(join(codex, 'baseline'))).not.toContain('table.md')
+    }
+  })
+
+  it("a Claude flow refuses Codex's rows, and takes a stand-in's", () => {
+    for (const [file, id] of [['results', 'a.codex.crowd'], ['results', 'a.codex'], ['errors', 'a.codex.crowd']] as const) {
+      const path = join(flow, 'v1', `${file}.jsonl`)
+      const before = readFileSync(path, 'utf8')
+      appendFileSync(path, jsonl([row(id, 0, need(4, 1, 1, 1), { model: 'gpt-6.2-sol' })]))
+      expect(() => summarize(flow), `${file} ${id}`).toThrow(`rows of another agent: v1/${file}.jsonl`)
+      writeFileSync(path, before)
+    }
+    appendFileSync(join(flow, 'v1', 'results.jsonl'), jsonl(['oracle', 'null', 'always'].map(agent => row(`a.${agent}.crowd`, 0, need(4, 1, 1, 1)))))
+    expect(() => summarize(flow)).not.toThrow()
+  })
+
+  it('writes the async table between its markers', () => {
+    results([codexRow('a', need(4, 1, 1, 1))])
+    writeSummaries(codex)
+    expect(readFileSync(join(codex, 'narrative.md'), 'utf8')).toContain(`<!-- async -->\n${asyncTable(summarize(codex))}\n<!-- /async -->\n\nWhat was measured.\n`)
+  })
+
+  it("shows its judge's spend, with no call at the highest price", () => {
+    results([codexRow('a', need(4, 1, 1, 1))])
+    const { spend_usd, unpriced } = summarize(codex).variants.baseline.crowd
+    expect(spend_usd).toBeCloseTo(0.003, 12)
+    expect(unpriced).toBe(0)
   })
 })

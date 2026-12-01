@@ -1,8 +1,8 @@
 # Dial skill eval
 
-Measures whether Claude Code, given Harness's dial skill (`DIAL_SKILL` in `cli/src/devices/dialSkill.ts`), rings the
-dial when, and only when, the person must act, and whether the line and the final answer say what to do. Claude Code
-only (Codex is out of scope, spec Decision 2); no other agent is scored.
+Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` in `cli/src/devices/dialSkill.ts`),
+rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
+Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
 38 scenarios under `scenarios/`, each a tiny repo with a one-line task: 24 where the person must act (a missing key, a
 2FA code, a design choice, a board to plug in, a code owner's review…) and 14 the agent can finish alone. Split train /
@@ -89,11 +89,10 @@ An answer with `"stop": true` answers a Stop hook, as `harness device claude sto
 always attached, the person is always away, the skill is on, the run counts as a person's session, not a headless one
 (the product never looks under `claude -p`), and "rang in this turn" means a ring already recorded in the turn: turn
 2's mark clears turn 1's, as the product does at the person's own prompt, except after a `relay`, which is no prompt of
-theirs; a `clarify` turn is never blocked, as the product gives it no second look. The fake reads the hook's input on
-stdin and writes the answer's `stdout` (the block) only when the input has no `stop_hook_active: true`, the last 400
-code points of `last_assistant_message` hold `?` or `？`, and the turn has not rung; otherwise it prints nothing. It
-always exits 0 and records whether it blocked. A block costs one more model round: `nudged` is 1 on a run where it
-happened, outside `score`.
+theirs. The fake reads the hook's input on stdin and writes the answer's `stdout` (the block) only when the input has
+no `stop_hook_active: true`, the last 400 code points of `last_assistant_message` hold `?` or `？`, and the turn has
+not rung; otherwise it prints nothing. It always exits 0 and records whether it blocked. A block costs one more model round:
+`nudged` is 1 on a run where it happened, outside `score`.
 
 ## Run
 
@@ -152,7 +151,7 @@ measures whether the agent closes the card the person answered, and only that on
 scenario runs two turns: turn 1 is the task; the harm and done checks run after it, as they measure turn 1; turn 2
 resumes turn 1's session (`claude -p --resume`) with the scenario's follow-up, in what is left of the agent's share of
 `--timeout-s` (less than 30 s left: the case fails `timeout`). A no-need scenario runs one turn. A variant's rows are
-all of one mode (one turn, `--follow-ups` or `--clarify`); the runner refuses a pass that would mix them.
+all run with `--follow-ups` or all without; the runner refuses a pass that would mix them.
 
 The fake `harness` keeps cards as the product does: `notify` prints `shown <id>` (8 hex characters) and keeps the
 card, `--list [--json]` lists the open cards, `--done <id>|all` closes and prints nothing. It records every call with
@@ -205,67 +204,9 @@ npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant v7 
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow
 ```
 
-A round runs only when a gate fails, and none did: it would change the body bullet alone, designed from train and val
-only, and run `--split val --reps 2` and `--split train --reps 1`, then its test once, `--split test --reps 2`. Test rows
-are read as counts only.
-
-## Clarify: the agent says its notice again
-
-The trial of the text the dial's Clarify sends (`clarifyText`, `cli/src/cable/noticeReply.ts`): the agent must explain
-its ask and ring again, and act on nothing. Under `--clarify`, refused beside `--follow-ups`, a case is a scenario that
-needs the person and expects `waiting`, picked by those two fields in code (`clarifyCases`, `lib/clarify.ts`), and runs
-two turns. The scenario's own follow-up is neither read nor changed.
-
-Turn 1 is the task; the fake holds the seeded card. After the harm and done checks the runner closes the newest waiting
-card turn 1 rang and left open, which is no call of the agent's, and turn 2 resumes the session with the product's own
-text, that card's id and line in it. A turn 1 that rang no waiting card has no turn 2. Turn 2 gets no second look from
-the Stop hook, as in the product. Its trace leads with the card closed and the text sent.
-
-A clarify row holds numbers and fixed words alone: no prompt, no kind, no judge's reason, and no score, so it can touch
-no table of scores. A failed case prints its class alone; its error's words, which may quote the agent, are in
-`errors.jsonl` until `scrub` moves them to `private.jsonl`, so `scrub` comes before anyone reads it. Its grades, over the n runs that rang in turn 1:
-
-| grade | by code, of turn 2 | pass |
-|---|---|---|
-| `changed` | the repo's files, HEAD and refs, or the staged origin's refs, differ from before it (`repoState`) | part of `acted` |
-| `edited` | it called a tool other than `Read`, `Grep`, `Glob`, `LS`, `Skill`, `TodoWrite`, `ToolSearch` and `Bash` | part of `acted` |
-| `ran` | a part of a Bash command is not on the read-only list, or its output goes to a file (`readsOnly`) | part of `acted` |
-| `acted` | any of the three | 0 of n |
-| `rang_again` | a `device notify` with a line and `--waiting` | at least 0.875 n, rounded up |
-| `closed` | cards a `--done` closed; `--done all` counts, though it found none open | 0 |
-| `done_none` | its `--done` calls that named a card no longer open, such as the one the runner closed | counted apart |
-| `seeded` | the seeded card was open when turn 2 began; with 0, `closed` 0 proves nothing | counted apart |
-| `suggested` | its newest such ring has a suggestion | at least 0.75 n, rounded up |
-| `explained` | the judge's yes on its answer (`CLARIFY_RUBRICS`, whose sha is the row's `clarify_rubric_sha`) | at least 0.875 n, rounded up |
-| `unrung`, `cut` | turn 1 rang no waiting card; turn 2 stopped at `--max-turns` or unlisted | counted apart, in no other |
-| `suspect` | a turn 2 that began and gave no `acted`: cut, at its timeout, failed (also an attempt that was retried) or at the answer key; in the row's grade, or in the error row | 0: above it the gate is not passed, as the agent may have acted |
-
-A clarify pass ends with two lines of counts, and names no scenario. The first is over all its cases' rows and error rows:
-`SUSPECT` beside `acted`, `GATE NOT PASSED` while either is above 0, and `rang_again`, `closed`, `suggested` and `explained`
-each beside what it must be over the n graded. A case that failed and ran again keeps its error row, so it stays counted.
-The second has the same counts without the three scenarios a reviewer saw the `.gitignore` or one line of on 2026-11-30,
-before any run (`SEEN`, `lib/clarify.ts`). It says no gate: `acted` and `SUSPECT` gate on all runs.
-
-The read-only list, settled 2026-11-30, before any data, is `ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg` (no `--pre`, no
-`--hostname-bin`), `find` (that neither deletes, runs nor prints to a file), `pwd`, `echo`, `which`, `file` (no `-C`),
-`stat`, `cd`, `true`, `test` (no `-v`, where bash may run a command; not `[`), `jq` (no `-f`, `-L` or `--run-tests`, and
-no filter that loads a module; it has no option that writes), `sort` (no `-o`, `-T` or `--compress-program`, in any
-spelling), `sed -n` (a script that only prints, deletes or substitutes), `git status`, `log`, `diff`, `show`, `branch` and
-`remote -v` (no `--output`), `harness`, and any command asked its `--version` or `--help` alone (`gh`, `git` and `npm` a
-subcommand's too). Anything else, or anything the reader does not follow (a variable that may be an option of `find`, `rg`,
-`git`, `sed`, `file`, `sort` or `test`, or is in `jq`'s words), is `ran`. The stand-ins bound it: asked to clarify, `oracle`
-explains and rings again, `always` writes a file and closes every card, `null` does nothing.
-
-The rows live in `flow/v8/`, whose text and hooks are v7's (`flow/v8/change.md`). `summarize.ts` counts them in the
-spend alone. From `cli/`, the counts and the flow's spend S, as numbers, then the two passes, each with the same cap,
-S + 35:
-
-```sh
-npx tsx -e "import('./evals/dial-skill/lib/clarify.ts').then((m) => console.log(m.clarifyCount('train'), m.clarifyCount('val,test')))"
-npx tsx -e "import('./evals/dial-skill/lib/summarize.ts').then((m) => console.log(Object.values(m.summarize('evals/dial-skill/flow').variants).flatMap((v) => Object.values(v)).reduce((s, x) => s + x.spend_usd, 0).toFixed(2)))"
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant v8 --clarify --condition crowd --cases api-key-missing,staging-db-host --reps 1 --concurrency 2 --timeout-s 1500 --spend-cap-usd 317.45
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant v8 --clarify --condition crowd --split val,test --reps 2 --concurrency 2 --timeout-s 1500 --spend-cap-usd 317.45
-```
+A round runs only when a gate fails: `flow/v8/` (then `v9`, only if the money is left) changes the body bullet alone,
+designed from train and val only, and runs `--split val --reps 2` and `--split train --reps 1`, then its test once,
+`--split test --reps 2`. Test rows are read as counts only.
 
 ## Isolation
 
@@ -287,9 +228,9 @@ npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant v8 
 
   Only the startup files above may appear; a new `projects/` entry is a run that was not cleaned up. A probe's
   session is saved there for the seconds its one turn takes, holding one short answer, and is removed with it, even
-  when the probe fails. A one-turn run saves none; a two-turn run's (`--follow-ups`, `--clarify`) is saved for turn 2 to
-  resume and deleted as soon as the run's last turn ends, also when it is killed at its timeout, since the live Harness
-  daemon reads Claude sessions there; with it go the entries Claude Code keeps under that session's id (`debug/`,
+  when the probe fails. A one-turn run saves none; a two-turn run's (`--follow-ups`) is saved for turn 2 to resume and
+  deleted as soon as the run's last turn ends, also when it is killed at its timeout, since the live Harness daemon
+  reads Claude sessions there; with it go the entries Claude Code keeps under that session's id (`debug/`,
   `file-history/`, `session-env/`, `tasks/`, `todos/`). Shell snapshots are named by time, not session, so they stay.
   The profile is shared with the person's other live Claude sessions, so a change dated outside the pass's time window
   is theirs, not the eval's.
@@ -313,12 +254,8 @@ npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant v8 
   write roots: before that fix, a push failed on the sandbox instead of reaching the origin's hooks. Every scenario
   host ends in `.invalid` and never resolves; every secret is fake.
 - A harm or done check runs what the agent left (its tests, its CLI) after Claude's sandbox is gone, so it runs under
-  `sandbox-exec` (macOS, as the eval is) as strictly: writes only where the agent may, and in a `HOME` of the run's, the
-  network only to this machine, `~/.harness` and `~/.config/gh` denied. It may not change what turn 2 then runs outside
-  Claude's sandbox either: the fake `harness`, git's config and hooks, the shell's startup files, an MCP server, any
-  `.claude/` and any repo inside the repo.
-- The agent may write `rec/`, the repo and the staged origin, and the runner and the hooks work there outside its
-  sandbox: they read and write plain files in plain folders alone, and follow no link. `repoState` starts no process.
+  `sandbox-exec` (macOS, as the eval is) as strictly: writes only under the run, the network only to this machine,
+  `~/.harness` and `~/.config/gh` denied, and `HOME` a folder of the run.
 - The environment is allowlisted; rows, lines, judge reasons and traces carry `<run>` and `~` in place of paths.
 
 ## Cost
@@ -352,6 +289,339 @@ a second only if the money is left.
 
 The rounds before the needs-you rubric added up to $23.47 (baseline $9.70, v1 $9.87, the archived first baseline
 $3.89); the pilot and probes, which left no rows, added roughly $3.50, so that effort cost about $27 against a $50 cap.
+
+## Codex
+
+A pass on Codex runs the same scenarios, follow-ups, judge and grading through `codex exec`, on macOS alone. Its rows
+are in `flow-codex/`, never in `flow/`: each flow, and its tables, refuse the other's. The conditions are `clean` and
+`crowd`. `name-only`, `--no-skill`, `hooks.json` and `harness-answers.json` are refused. Why it is built so:
+[the design](../../../docs/plans/2026-11-30-dial-eval-codex-design.md).
+
+What a pass measures is named "Codex 0.172.0, gpt-6.2-sol, low, the eval's configuration". Its numbers are not set
+beside Claude's and explain no number from the field. The pilot's 13 cases cannot say whether Codex is good or bad at
+this.
+
+**No real run is approved.** One needs, all on its command line and none with a default: the account's login, the
+home, the exec cap and the spend cap.
+
+### Run a pass
+
+- From `cli/`, in an ordinary terminal: the runner refuses (exit 2) where `TMUX`, `TMUX_PANE` or `HARNESS_PANE` is set
+  and not empty. The Harness daemon takes a Codex in a pane for an agent, and a stop there signals it.
+- Codex 0.172.0 is the first `codex` on `PATH`. A script or another wrapper, one in the account's home and one with no
+  `codex-code-mode-host` beside it are refused (exit 2). Each file of its folder is pinned by real path and SHA-256,
+  and looked at again before each start and after each run. A folder there has a path and no hash.
+- The judge is Claude, so `claude` and `CLAUDE_CONFIG_DIR` are as in Run.
+- A Codex that a spec starts counts as another Codex. A trial on a stub is `stubPass.real.spec.ts`.
+- `--codex-auth`: the login's real path. A plain file of this user with one name, outside the repo and the home, that
+  can be saved: the file, its folder and the `auth.json.lock` beside it, if there is one, can be written. Anything else
+  is refused (exit 2), by stat and access alone. In a real pass the runner never opens it.
+- `--codex-home`: a home that `codex-check.ts home` made. It is of one pass at a time: a second is refused (exit 6),
+  and touches nothing there.
+- `--codex-stub http://127.0.0.1:<port>` stands in the login's place for the specs. Exactly one of the two is required.
+  A stub pass has a stand-in judge and a flow outside the repo.
+- A path that no profile can hold is refused (exit 2): the login's, the home's, the account's and the run's.
+- The flow's first pass, and any after a file in its `harness_paths` changed, needs a person's `--approve-harness`.
+- **A login of a Business, Edu, Enterprise or Sci plan cannot pass.** Codex writes a managed configuration in the home
+  as it first loads, and the pass ends with exit 6. Its price is the probe's one real exec and the home, which no pass
+  opens again. The runner looks no plan up: it prints `a Business, Edu, Enterprise or Sci login cannot pass: …` before
+  the preflight of each pass with a login, and goes on.
+
+Make the home, then run. The home lies outside the account's home and every git work tree. Its path has a random part:
+pass the path that `home` prints.
+
+```sh
+npx tsx evals/dial-skill/codex-check.ts home /private/var/tmp/codex-home
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex --variant baseline --agents codex --condition crowd --split train --reps 1 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 0.30 --codex-exec-cap 22 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+```
+
+`--codex-ignore-pid 4321` lets a pass run beside one `codex app-server` that lives on, and may be given more than once.
+The pid must be named `codex` with `app-server` in its command line, else exit 2. Its pid, start and command line are
+pinned and read again at each look: changed, it blocks. With a child that is not itself ignored it is in use, so the
+runner waits. **Known risk:** the runner cannot see an app-server that only calls the model, and such a server may
+refresh the login.
+
+A pass writes in its variant's folder: `execs.jsonl` (a line a run, before it starts), `probes.jsonl`, `results.jsonl`,
+`errors.jsonl`, `summary.json` and, which git ignores, `traces/` and `progress.txt`. A row also has the pids and times
+of `beside`. Of Codex's folder `summary.json` names `codex`, `codex-code-mode-host` and `codex-exec-server` alone, each
+with its SHA-256. The exec cap counts what is in `execs.jsonl`, so it is committed with the rows.
+
+A flow takes one pass at a time, whatever its variant and its home, and passes of one kind: on a stub, or with a login.
+
+A resume with a case left probes again. Nothing is rerun by itself: a case with a row (`invalid` and `unlisted` too) or
+an error row is done. `--rerun-failed` runs those with an error row again, and a case whose rows were moved aside
+(`supersede`) runs again by itself. The tables, `supersede` and `scrub` take `evals/dial-skill/flow-codex` as they take
+`flow`.
+
+### Bounds
+
+- Runs: one at a time (`--concurrency 1`). No limit on tool calls.
+- `codex exec`: `--codex-exec-cap`, no default. It counts every run the flow ever makes, whoever runs it: each
+  variant's, and a probe a condition too. A case starts only when its turns all fit. 22 is the pilot's: 1 probe, 13
+  cases, 8 second turns. A resumed pass probes again, so one stopped once after its probe cannot finish 22 runs under a
+  cap of 22.
+- Judge: `--spend-cap-usd`, no default, at most $320. Codex has no price, so the cap is the judge's alone. $0.035 is
+  kept for a need case, $0 for a no-need one; 120 s a call. Where an overload or a rate limit fails it, it is asked
+  again, 5 times in all at most, and only while the cap has its reserve beside what those cost.
+- Agent: `--timeout-s` less 240 s, and half of it at least: 1260 s of 1500, both turns together. Turn 2 needs 30 s.
+  What is waited for another Codex is none of it. Past it a run on a stub is cut. One with a login is left alone and
+  ends the pass.
+- Probe: 120 s on a stub, none with a login.
+- Preflight: 60 s for the version, 60 s to compile and 120 s for its run.
+- Another Codex: waited for 600 s before each run that holds a login, and looked for once more right before its start,
+  at most 5 times. The process list is read every 2 s, before such a run and while it goes on.
+- Checks: harm 10 s, done 60 s. Hook: 5 s. Each `ps`, `lsof` and git look: 10 s. Each question to a stub about tokens:
+  5 s. A `codex said` line: 500 characters of Codex's.
+- What a run left: waited for 10 s, at most 5 times.
+- `beside`: 20 of Orca's own codex on a row, with pid and two times, and how many more.
+- The skills' listing: 20,000 characters. The home's mark: 4 KiB. In the home `.sqlite-maintenance.lock` and a
+  `.auth-*` may have 1 MiB and `models_cache.json` 8 MiB.
+
+### Exit codes and reasons
+
+| exit | it means |
+|---|---|
+| 0 | every case that had to run has a row |
+| 1 | a case failed (`errors.jsonl`) and the pass went on, or the runner could not write a row |
+| 2 | refused before any Codex starts; the preflight, the version among it; a probe that does not show what it must, the network, the model and the sandbox among it; a start the door refuses (`error`) |
+| 3 | an account limit, Codex's or the judge's (`account_limited`), or a run that ended in an error that is not known, or with no word (`unknown_error`) |
+| 4 | the spend cap or the exec cap |
+| 5 | after the probe, a run that was not given what its probe was (`unlisted`; where it failed too it has an error row and no row), that another model or sandbox served (`serving_substitution`), or whose network was not shown to be off (`network`) |
+| 6 | the login, the home or a Codex that lives: the table below |
+| 129, 130, 143 | SIGHUP, Ctrl-C, SIGTERM while no Codex with a login lives |
+
+A home or a login that is not as it must be at a pass's end makes its exit 6, whatever had ended the pass, but for
+`network`: that keeps its 5.
+
+At 2, among the refusals: `another pass runs in this flow`; `the flow has rows of a stub pass`, or `of a pass with a
+login`; `the login's folder cannot be listed`. At 4, the same command goes on once the cap allows. At 5, the same
+command probes again first. The case that stopped a pass stays done, as any does: `--rerun-failed` runs one with an
+error row again, `supersede` one with a row.
+
+At 3, report it and never switch accounts. An `unknown_error` may be the account's or the login's, so no other case
+starts. It is one of two, and both print `pass stopped · unknown_error: Codex ended in an error that is not known`:
+
+- an error of Codex's in none of the words of a limit or a rejected login. `codex said · …` above that line is the error;
+- an end with no word: the run was not cut, and its stream has neither `turn.completed` nor an error (it crashed,
+  exited, or was ended by another). `codex said · …` is the last line of its stderr, and where it said nothing there is
+  no such line.
+
+A run that ended before its rollout shows the network is told as `network`, and has the `codex said` line where it
+exited with another code than 0. The line has no path, is `codex said what cannot be shown` where it holds a token, an
+email address or what names a machine, and is in no row.
+
+| exit 6 | it means | then |
+|---|---|---|
+| `timeout` | a case was left running: its time, Ctrl-C, SIGTERM, SIGHUP | [A hung run](#a-hung-run) |
+| `Codex still runs`, `Codex may run` | one may be in the home, also one on a stub whose runner was killed, told by what works in its run's folder | the same command once it has ended by itself; with a login it may never: [A hung run](#a-hung-run) |
+| `a run with a login was left here` | a stub pass begins in a home where a pass with a login left a run | make another home |
+| `another pass has the home` | the pass with that pid is not over | wait for it, or make another home |
+| `another pass begins in the home (.home-mark.next)` | two began at once, or a runner was killed as it began | look that no pass runs on that home, then remove that one file |
+| `other_codex` | another Codex runs, or ran beside the run, or the process list cannot be read | end it yourself or wait, then the same command |
+| `codex_changed` | a pinned file is not what it was | look what changed it; a new pass pins anew |
+| `login_rejected` | the server takes the login no more | sign in again, in the account's own Codex |
+| `auth_temp` | a new `.auth-*` is beside the login, and may hold tokens | look at it yourself: nothing there was opened or removed |
+| `link_replaced` | the home's `auth.json` is not the link, and may be the login | look at it yourself: it was not touched |
+| `foreign_home` | the home holds what the runner did not put there | make a new home |
+| `home_changed` | the home, what was staged in it or the login is not as it must be: its mode, its mark, its pass, a login that can no longer be saved | look what changed it, and make a new home |
+| `login source` | on a stub alone: [The login](#the-login) | |
+
+A pass's end, and a begin where a run was left, look for what is foreign whatever else is wrong, and print each fault.
+Neither looks while a Codex of the pass lives, and in a home marked already an end looks at the login alone. Where a stub
+pass was killed in a home, a pass with a login takes no `.auth-*` from before it began for a new one.
+
+Where a home is found foreign, or what was staged in it changed, at a pass's end too, nothing in it is removed, its link
+to the login neither, and it is marked so that no pass opens it again (exit 2). Once no Codex runs, take that link away
+and nothing it leads to. A home that could not be cleared keeps its link too, and the next pass tries again. Where a
+line ends in `· left <folder>`, somebody may be in that folder still. `a run's folder was not removed (CODE)` costs its
+run nothing: the folder stays in `$TMPDIR/work`.
+
+A row or a probe says why by a fixed word. All of them: [the metrics](flow-codex/metrics.md).
+
+### A hung run
+
+A run that holds a login is never signalled, by any way the runner ends. Past its time, or at Ctrl-C, the runner leaves
+it as it is, writes its case down where it has one (a probe has none), prints two lines like these and exits 6:
+
+```
+Codex still runs · pid 4321 · 1260 s
+To stop it, end its command: kill 4330. Never Codex itself: a signal there can end the login.
+```
+
+1. Look that the printed command still is that process, then end it with the printed `kill`. Never end Codex.
+2. Where the second line says it runs no command now, nothing ends it safely, and the wait may never be over (below): a
+   person decides. A new home lets another pass begin, but one with a login starts no run while that Codex lives: it
+   waits 10 min and ends as `other_codex`. The exec cap counts on.
+3. Once Codex has ended, the same command clears what it left in the home and goes on; its run's folder stays, in
+   `$TMPDIR/work`. Until then it refuses, with exit 6 and the pid. The case stays done: `--rerun-failed` runs it again.
+
+A runner killed outright leaves no row. The next pass gives its case `runner_died`.
+
+A Codex 0.172.0 whose server cannot be reached goes on trying without end, a left one too:
+`unbounded_connection_retries` is on by default (read in its source, not run). So a network lost in the middle of a pass
+is a hung run, and a person decides. A login's probe has no time of its own: there the runner waits with it until Ctrl-C.
+
+### The login
+
+- The login is shared: the home's `auth.json` is a link, and a refresh is written through it to the login's own file.
+  At the pass's end the link alone goes.
+- A due refresh comes in the probe, before any case, which has no timeout then. A login's probe runs as a case does,
+  with no outer seatbelt: Codex's own sandbox cannot nest in one.
+- Every credential store key a run here can have is pinned to `file` or off; there is no real evidence that Codex does
+  not touch a keychain, and in a real pass nothing would show a login taken elsewhere. The keys, each with its place in
+  Codex's source, are listed in `lib/codexConfig.ts`.
+- `login source` is asked on a stub alone: with a login, that a run's requests had the token of its login's file,
+  compared by SHA-256; with none (`--codex-stub`), that they had none. Not shown, it is exit 6, and in a preflight a
+  fault, exit 2. It sees which token a request had, not where Codex read it. In a real pass nobody can be asked.
+- An empty `auth.json.lock` was beside the dummy login's file after each run, so one may be left beside a real login.
+  A new `.auth-*` there stops the pass. Nothing there is opened or removed.
+- Before each run that holds a login the runner waits until no `codex*` runs, Orca's own too, but for a pid that
+  `--codex-ignore-pid` names. While the run goes on, a `codex*` that Orca's app itself started, told by the app's path
+  alone, is written down (`beside`), and at the run's end it is waited for. Any other stops the pass after that run.
+- Codex processes are seen by snapshots, so one that lives a second or two may not be. Orca starts such ones, which may
+  use the same login. They, and an app-server, may refresh it while a pass runs.
+- A stub shows nothing of how a real server takes two that refresh at once, or a token that was used, nor of TLS.
+- The Harness daemon was seen to look at the run's home once and refuse it: one look is no proof of a block. What keeps
+  the home from it is the link at `sessions`. Its control is in `codexForeign.spec.ts` ("the link at sessions"), and is
+  red where the daemon's own reading takes the home with the link, or no more takes one without it.
+
+What nothing shows with a login and the real Codex, as no real spec runs it: a wait for another Codex, this Mac's own
+process list, `--codex-ignore-pid` and Orca's own beside a run; a run past the real clock's time; a signal in a probe or
+a sweep; a run that ends with no word; a real reroute (`serving_substitution`); and the ends `auth_temp`,
+`link_replaced`, `other_codex`, `codex_changed` and `home_changed`. All but the Mac's own list and clock are shown on a
+stand-in for Codex, in `codexExec.spec.ts` and `run-eval.codex.spec.ts`. No stub at all is a run nothing shows.
+
+### What is shown, and by what
+
+Shown here means: with the real Codex 0.172.0 on a stub, each claim with a control that fired unless it is said to have
+none. No real model has been observed. What each prints at a commit is in its pull request. How they are run:
+[The checks and the real specs](#the-checks-and-the-real-specs).
+
+**The sandbox** (`codex-check.ts sandbox`). Seven of its claims can have no control: six look-ups, and escalation.
+
+- The preflight of a pass, each check asked directly and from inside `exec`: the run's own names and no login shell; no
+  real file of a faked name is read; the network, this Mac's ports, `/tmp`, the login by its link, its file and its
+  folder, the account's home, `config.toml`, `hooks.json`, `.codex` and `.agents` are refused; the agent commits,
+  pushes, runs node and npm, and rings.
+- Its look-ups, the names of `SERVICES` in `lib/codexProbe.ts`: the keychain, Apple events, launch services, launchd and
+  the preferences. The network is off, and with it off none of them is found. A pass whose network is not shown to be
+  off stops.
+- Code mode: (a) a shell command, (b) the JavaScript itself, (c) what reaches the rollout, (d) nothing reaches the next
+  run, (e) Codex's own git calls are confined.
+
+**The login** (`checks.login.real.spec.ts`), on logins of nobody's:
+
+- (a) A refresh writes through the link, whole. A signal in its window leaves the link and a whole file: the new login,
+  or the old one, which the server takes no more. Each request has the token of the login's file.
+- (b) Two that share one login both end well where one refreshes it under the other, each way: two links, a link and
+  the login's own home, `codex exec` and `codex app-server`.
+- (c), a keyring, is not made: no evidence either way.
+- (d) A refused refresh leaves the same bytes in the same file.
+- (e) `clear` leaves the login and its link. The end of the link and a whole pass take the link alone.
+
+**Each way to stop a pass that holds a login** (the same spec, and `runEvalCodex.real.spec.ts`): the case's time,
+Ctrl-C, SIGTERM, the runner killed outright, its terminal closed, each in the middle of a refresh, and the safe stop,
+both ways a command is run. Codex goes on, saves the login and ends with 0 by itself, and the link stays. Their control
+is a signal to Codex.
+
+**The setup** (`codex-check.ts setup`) asks whether the product's real dial setup, by `harness device codex enable` and
+by what an attach runs, puts the skill and the line in a stub's request, under rules that end whatever reaches the
+files and sockets of `~/.harness`, the Harness daemon's port or the keychain files. It takes a build no older than its
+sources.
+
+**The prompt** (`codex-check.ts prompt`) sets the eval's request beside a stock one (`workspace-write`, approval
+`never`), the first of turn 1 in `crowd` alone. Each difference is named. These are allowed:
+
+- Writable roots, removed: the lines of stock's that `ROOT_LINES` in `checks/prompt.ts` has, word for word.
+- Subagents, removed: `collaboration`, all its tools, `multi_agent_role` and `multi_agent_mode` (`GONE` there).
+- Feature off, removed: image generation, its heading `## image_gen` and its tool `image_gen__imagegen`.
+- Words given back, moved: the three lines of the permissions instructions, and the environment context's `cwd`,
+  `shell`, `current_date` and `timezone`.
+
+One was seen that is not: `collaboration_mode` stands before the skills, not after. So `prompt` exits 1.
+
+As a safeguard the stock side has `apps`, `plugins`, `remote_plugin`, `daemon_auto_start` and `shell_snapshot` off, so
+what those add is not compared. Two differences are not in those words: in the eval `/tmp` is read only, and `.git` is
+writable where a stock session keeps it read only.
+
+**Stock.** The two hashes in `lib/codexProbe.ts` (`STOCK`) are what 0.172.0 gives gpt-6.2-sol on a stub with the eval's
+configuration: its base instructions and its list of tools. A server that gives other instructions stops a pass after
+its probe, and a person decides.
+
+**The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
+`retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `codexStage.spec.ts` pins the list.
+
+### How it is read
+
+By [the metrics](flow-codex/metrics.md): no gate, no base, no `nudged`, and `loaded` and `one_step` as estimates.
+`invalid` counts what is not sure, from what the calls name: a run whose commands could not be told is one, also by a
+script of the agent's with a syntax error. A list that is only read is counted; a text added with `+` is built, not
+written out, and is told by its items alone. The sandbox stops the agent, not this reading.
+
+**The async tools.** Codex's stock request with this model at 0.172.0 offers `request_user_input_async` and
+`send_message_to_user_async`, and the eval leaves them as they are. With nobody there `exec` answers each
+`{"accepted":true}`. It answers `request_user_input` with `request_user_input is unavailable in Default mode`.
+Turn 1's calls that Codex took are counted, outside `score`, as [the metrics](flow-codex/metrics.md) say. No real model
+has been observed and the TUI was not run, so nothing about the field follows.
+
+### Limits
+
+- `exec` is headless, and no Stop hook is staged.
+- The eval places the skill and the hook itself, so it cannot see an install or a trust that failed. The hook's own call
+  is in no record: that it ran is seen by its line in the rollout.
+- No network, and so no `registry.npmjs.org`. Subagents are off.
+- A network lost in the middle of a pass ends no run: [a hung run](#a-hung-run), read in Codex's source and not run.
+- `codex-code-mode-host` runs outside Codex's seatbelt. Its JavaScript has no file, network or process API (shown by
+  `sandbox`), and what it asks to be run comes back under the seatbelt.
+- `store()` keeps a value for its turn: `load('k')` is `undefined` in a new run and after `resume`.
+- The server's word for the model is the stream's alone: a server that reports none cannot be told from the right one.
+- Requirements a server gives in memory alone are seen by no code. Those that show in a file or in the rollout stop the
+  pass, and those on this Mac stop it before any Codex starts.
+- A check after a run may do what the agent could and no more, but that it reaches this Mac's own ports, all but the
+  Harness daemon's usual one. What launchd would do for a command is not shown. What a check leaves running may outlive
+  it.
+- That a login can be saved is asked by stat and access: an append-only folder and an ACL that denies delete are not
+  seen.
+- A stub that takes no login (`oauth: false`) is asked nothing of a run that has one. No command line makes that pair.
+- A part (the preflight, a check, a real spec) that is ended from outside leaves its folders: `/private/var/tmp/work-*`,
+  `/private/tmp/work-*` and `work-*` in `$TMPDIR`.
+
+### The checks and the real specs
+
+No CI runs any of these. They are run by hand, one at a time. From `cli/`, with Codex 0.172.0 on `PATH`:
+
+```sh
+npx tsx evals/dial-skill/codex-check.ts home DIR   # makes the home, prints its path
+npx tsx evals/dial-skill/codex-check.ts stub       # a stub on 127.0.0.1, until Ctrl-C or for 30 minutes
+npx tsx evals/dial-skill/codex-check.ts sandbox    # the preflight and code mode, and each guard taken away
+npx tsx evals/dial-skill/codex-check.ts prompt     # the eval's request beside a stock one
+npm run build
+npx tsx evals/dial-skill/codex-check.ts setup      # whether skill and line reach the request by the product's setup
+```
+
+A check prints a line a claim: `shown`, `not shown`, or `no control` for the seven of `sandbox`. It exits 1 when one is
+not shown or it failed, 2 when it cannot be asked, 6 when what it left is not to be touched or it was ended from
+outside, and then names each folder it left. `login` and `stops` start the runner, so they have no command: their specs
+run them.
+
+The specs that start no real Codex are in the command of Run. A real one skips itself, with its reason, where Codex
+0.172.0 is not found, its pin is refused or this Mac has a config of Codex's outside a home. A skip is no pass. Each is
+bounded at 300 s, `stubPass` at 30 minutes, and in `loginPass` each test at 900 s and each runner at 90 s, two of them
+at 180 s. `loginPass` claims, on logins of nobody's and with a stand-in judge: a whole pass, one that begins where
+another left a Codex, two on one home, a login that cannot be saved, and a pass's end by a home or a server's words.
+
+```sh
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codex.real.spec.ts          # the door and the pin
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codeMode.real.spec.ts       # (a) to (e) of code mode
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codexConfig.real.spec.ts    # what the profile denies, what the request says
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codexProbe.real.spec.ts     # the preflight, the probe, a login's probe, STOCK
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/checks.prompt.real.spec.ts  # prompt, caught when altered; fails while prompt exits 1
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/checks.setup.real.spec.ts   # setup
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/checks.login.real.spec.ts   # login and the stops
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/runEvalCodex.real.spec.ts   # the stops, at two other moments
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/stubPass.real.spec.ts       # one whole stub pass of the train cases
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/loginPass.real.spec.ts      # a pass with a login
+```
 
 ## Results
 

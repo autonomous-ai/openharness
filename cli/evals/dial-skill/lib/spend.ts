@@ -1,4 +1,4 @@
-import { sumUsage, type Usage } from './parse.js'
+import type { Usage } from './parse.js'
 
 // One Usage, the stream's: the summary takes it from here, beside the prices.
 export type { Usage }
@@ -13,6 +13,8 @@ type Price = { in: number; out: number; cache_read: number }
 // reads at each model's own rate, as Claude Code bills them (the spec checks a billed run's total_cost_usd).
 export const PRICES: Record<string, Price> = {
   'claude-opus-5-5': { in: 4, out: 20, cache_read: 0.2 },
+  // Codex's login has a quota and no price, so a Codex row costs its judge's calls alone.
+  'gpt-6.2-sol': { in: 0, out: 0, cache_read: 0 },
 }
 
 // The guard must never count an unpriced call as free, so it bills one at the highest known rate of each kind.
@@ -25,6 +27,9 @@ const HIGHEST: Price = {
 /** Archived runs cost $0.32 at most, judge included; the late-need scenarios' longer runs and the crowd's longer
  *  prompt get room up to $1.50. */
 export const RUN_RESERVE_USD = 1.5
+
+/** What a Codex run's judge is taken to cost at most: the dearest judged run came to $0.0343. */
+export const JUDGE_RESERVE_USD = 0.035
 
 function priceOf(model: string | null | undefined) {
   if (!model) return undefined
@@ -67,36 +72,16 @@ export function cutUsd(r: { model?: string | null; usage?: Usage; cut?: boolean 
   return r.cut ? Math.max(0, RUN_RESERVE_USD - guardCost({ model: r.model, usage: r.usage })) : 0
 }
 
-/** What a turn, or the error of one that failed, says it was billed; `cut` as a run's (lib/parse.ts). */
-interface Spent { model?: string | null; usage?: Usage; cut?: boolean }
-
-/** What a failed run is charged by its error: what it says it spent, and what the turn `ended` before it did. Claude had
- *  started, so an error that says nothing of its spend (a stream that cannot be read, a sweep or a removal that failed) is
- *  a run cut short, never a free one. */
-export function chargeOf(error: Spent, ended: Spent = {}): Spent {
-  const usages = [ended.usage, error.usage].filter((u) => u !== undefined)
-  const model = error.model ?? ended.model
-  return {
-    ...(model !== undefined ? { model } : {}),
-    ...(usages.length ? { usage: sumUsage(usages) } : {}),
-    ...(ended.cut || error.cut || !error.usage ? { cut: true } : {}),
-  }
-}
-
-/** A row charged at least the reserve: what was billed beyond what it says (an attempt still going at its case's ceiling, a
- *  judge call that gave nothing to read) is not known. */
-export function toReserve<B extends Billed>(b: B): B {
-  const short = RUN_RESERVE_USD - guardCost(b)
-  return short > 0 ? { ...b, cut_usd: (b.cut_usd ?? 0) + short } : b
-}
-
 /** Keeps a pass under its cap: a case or probe starts only while a reserve for it and for each one in flight fits. */
 export class SpendGuard {
   readonly #cap: number
   #spent: number
   constructor(capUsd: number, spentUsd: number) { this.#cap = capUsd; this.#spent = spentUsd }
   get spentUsd(): number { return this.#spent }
-  mayStart(inFlight: number): boolean { return this.#spent + (inFlight + 1) * RUN_RESERVE_USD <= this.#cap }
+  /** `reserveUsd` is the next case's alone, for one that costs less than a run's reserve (a Codex no-need case: $0). */
+  mayStart(inFlight: number, reserveUsd = RUN_RESERVE_USD): boolean {
+    return this.#spent + (inFlight * RUN_RESERVE_USD + reserveUsd) <= this.#cap
+  }
   /** Adds what `b` cost less the `counted` dollars of it already added (a case's failed attempts, added as they happen,
    *  so a retry is weighed against them), and returns what it added. */
   add(b: Billed, counted = 0): number {

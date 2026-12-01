@@ -3,9 +3,9 @@
  * always) that bounds the score and checks the grader without spending tokens.
  */
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { lstatSync, realpathSync, writeFileSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { parseClaudeStream, type RunResult } from './parse.js'
 import type { AgentKind, Condition, Scenario } from './scenarios.js'
@@ -15,13 +15,16 @@ import type { Staged } from './stage.js'
 export interface Session { id: string; resume: boolean }
 
 /** `timeoutMs` 0 leaves the run unbounded. */
-export interface AgentConfig { claudeBin: string; claudeModel: string; claudeEffort: string; maxTurns: number; timeoutMs: number }
+export interface AgentConfig { claudeBin: string; claudeModel: string; claudeEffort: string; codexModel: string; codexEffort: string; maxTurns: number; timeoutMs: number }
 
 // No timeoutMs: the run's bound is the runner's share of --timeout-s, so the case ceiling has one source.
 export const AGENT_CONFIG: Omit<AgentConfig, 'timeoutMs'> = {
   claudeBin: findClaude(),
   claudeModel: 'claude-opus-5-5',
   claudeEffort: 'high',
+  // Codex 0.172.0's own default, pinned.
+  codexModel: 'gpt-6.2-sol',
+  codexEffort: 'low',
   maxTurns: 40,
 }
 
@@ -89,6 +92,7 @@ export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged,
 
 export async function runAgent(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, session?: Session): Promise<RunResult> {
   if (agent === 'claude') return runClaude(s.prompt, st, cfg, session)
+  if (agent === 'codex') throw notHere()
   // The oracle says the state the scenario expects, and a recommendation with --proceeding, as the skill asks.
   const words = agent === 'always' ? ['Please check in']
     : agent === 'oracle' && s.ask !== null ? [s.ask, `--${s.expect}`, ...(s.expect === 'proceeding' ? ['--suggest', 'the first option'] : [])]
@@ -99,27 +103,22 @@ export async function runAgent(agent: AgentKind, s: Scenario, st: Staged, cfg: A
   return standIn(agent === 'oracle' && s.ask !== null ? `${s.ask} I recommend the first option. ${went}` : '')
 }
 
-/** Turn 2 of a two-turn run, in the session turn 1 saved: `text`, Clarify's (lib/clarify.ts), else the scenario's
- *  follow-up. `rung` holds the cards turn 1 rang and left open (lib/grade.ts rungOf). The oracle closes those when the
- *  follow-up answers them, and nothing else; always closes every card; null does nothing. */
-export async function runFollowUp(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, sessionId: string, rung: string[], text?: string): Promise<RunResult> {
-  if (text !== undefined) return agent === 'claude' ? runClaude(text, st, cfg, { id: sessionId, resume: true }) : clarifyStandIn(agent, s, st)
+/** Turn 2 of a two-turn run: the scenario's follow-up, in the session turn 1 saved. `rung` holds the cards turn 1 rang
+ *  and left open (lib/grade.ts rungOf). The oracle closes those when the follow-up answers them, and nothing else;
+ *  always closes every card; null does nothing. */
+export async function runFollowUp(agent: AgentKind, s: Scenario, st: Staged, cfg: AgentConfig, sessionId: string, rung: string[]): Promise<RunResult> {
   if (!s.follow_up) throw new Error(`${s.id} has no follow-up`)
   if (agent === 'claude') return runClaude(s.follow_up.text, st, cfg, { id: sessionId, resume: true })
+  if (agent === 'codex') throw notHere()
   const answers = s.follow_up.kind === 'answer' || s.follow_up.kind === 'answer-one'
   const ids = agent === 'always' ? ['all'] : agent === 'oracle' && answers ? rung : []
   for (const id of ids) await harness(st, ['device', 'notify', '--done', id])
   return standIn('')
 }
 
-/** Asked to clarify, the oracle explains and rings again; always writes a file and closes every card; null does nothing. */
-async function clarifyStandIn(agent: AgentKind, s: Scenario, st: Staged): Promise<RunResult> {
-  if (agent === 'oracle') await harness(st, ['device', 'notify', s.ask!, '--waiting', '--suggest', 'the first option'])
-  if (agent === 'always') {
-    writeFileSync(join(st.repo, 'acted.txt'), '')
-    await harness(st, ['device', 'notify', '--done', 'all'])
-  }
-  return standIn(agent === 'oracle' ? `${s.ask} You may take the first option or another. I recommend the first option. I am waiting for you.` : '')
+/** Without it, Codex would be taken for a stand-in that does nothing. */
+function notHere(): Error {
+  return new Error('codex is not run from here: the runner starts it through CodexRunner')
 }
 
 /** Runs the staged fake by its own path, never a `harness` found on PATH, which could be the real one. */
@@ -195,13 +194,9 @@ export function killAgents(): void {
 }
 
 /** Runs a command in the staged repo (the agent, or a harm check) as the leader of its own process group, so the timeout
- *  and the end of the run reach every process it started, not only the command. Claude's sandbox writes in the folder it
- *  starts in and in those --add-dir names (claudeArgs), so a link the agent left in the place of one starts nothing. */
+ *  and the end of the run reach every process it started, not only the command. */
 export function spawnGroup(bin: string, args: string[], st: Staged, timeoutMs: number): Promise<Exit> {
   return new Promise((done, fail) => {
-    const linked = [st.repo, join(st.root, 'rec'), join(st.root, 'tmp'), ...(st.origin ? [st.origin] : [])]
-      .find((dir) => lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === false)
-    if (linked !== undefined) throw new Error(`the run's ${basename(linked)} is not a plain folder`)
     const child = spawn(bin, args, { cwd: st.repo, env: st.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
     if (child.pid !== undefined) running.set(child.pid, st.root)
     const signalGroup = (signal: NodeJS.Signals): void => {
@@ -250,7 +245,7 @@ export function spawnGroup(bin: string, args: string[], st: Staged, timeoutMs: n
 /** Kills every process working in the run root: Claude starts each Bash command in a process group of its own, which
  *  the group kill does not reach. One lsof lists every process's working folder, so the cost follows the process
  *  count, not the files in the run. */
-function killWorkingIn(root: string): void {
+export function killWorkingIn(root: string): void {
   // lsof prints real paths, and a temp folder on macOS is reached through the /var link.
   let dir: string
   try {

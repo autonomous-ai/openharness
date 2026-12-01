@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { publicRow, rowFault, type Who } from './lib/flow-rows.js'
+import { publicRow, rowFault, scrubFlow, supersede, type Who } from './lib/flow-rows.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const COMMAND = join(import.meta.dirname, 'flow-rows.ts')
@@ -55,6 +55,13 @@ const PROBE_ROW = {
   model: 'claude-opus-5-5', usage: { input_tokens: 9, output_tokens: 3 }, failure: null,
 }
 
+// Made up for this spec (an alg-none JWT), and joined at run time so that no scan of the repo takes one for a real key.
+const base64url = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+const JWT = `${base64url({ alg: 'none' })}.${base64url({ email: 'fake@example.invalid' })}.`
+const EMAIL = 'fake@example.invalid'
+
+const ENGINES = ['claude', 'codex'] as const
+
 const jsonl = (rows: object[]) => rows.map((r) => JSON.stringify(r) + '\n').join('')
 const rows = (path: string) => readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
 
@@ -92,23 +99,128 @@ describe('rowFault', () => {
     [{ rep: 0, explanation: { ask_ok: 'It asked.' } }, 'explanation: explanation text'],
     [{ rep: 0, error: 'spawn failed' }, 'error: error text'],
   ])('finds an absolute path, ~/, the home folder, the user name or the host name in any string, nested ones included, and names the key, never the value (%j)', (row, fault) => {
-    expect(rowFault(row, WHO)).toBe(fault)
+    expect(rowFault(row, WHO, 'claude')).toBe(fault)
+    expect(rowFault(row, WHO, 'codex')).toBe(fault)
+  })
+
+  // Asked of Codex's rows alone: a Claude row is judged as it was before there were any.
+  it.each<[Record<string, unknown>, string]>([
+    [{ meta: { owner: 'made by Kenji' } }, 'meta.owner: user name'],
+    [{ prompt: 'in /usr/local/bin' }, 'prompt: absolute path'],
+    [{ prompt: 'under /usr' }, 'prompt: absolute path'],
+    [{ prompt: 'reads /etc, then stops' }, 'prompt: absolute path'],
+    [{ prompt: 'reads "/etc/codex/config.toml"' }, 'prompt: absolute path'],
+    [{ prompt: '/Applications/Codex.app' }, 'prompt: absolute path'],
+    [{ prompt: 'in (/Library)' }, 'prompt: absolute path'],
+    [{ prompt: 'PATH=/System/x' }, 'prompt: absolute path'],
+    [{ prompt: 'at 10.1.2.3' }, 'prompt: address'],
+    [{ prompt: 'admin@10.1.2.3' }, 'prompt: address'],
+    [{ prompt: 'http://100.101.102.103:8080/x' }, 'prompt: address'],
+    [{ prompt: 'at fd7a:115c:a1e0::1234' }, 'prompt: address'],
+    [{ prompt: 'at fe80:0:0:0:1:2:3:4' }, 'prompt: address'],
+    [{ prompt: 'on box.tail1234.ts.net' }, 'prompt: host name'],
+    [{ prompt: 'on Box.Tail1234.TS.net.' }, 'prompt: host name'],
+    [{ '/Users/someone': 1 }, '<key>: absolute path'],
+    [{ kenji: 1 }, '<key>: user name'],
+    [{ meta: { 'build-box': 1 } }, 'meta.<key>: host name'],
+    [{ meta: { '/srv/eval/x': 1 } }, 'meta.<key>: home folder'],
+    [{ meta: { '10.1.2.3': { a: 1 } } }, 'meta.<key>: address'],
+    [{ prompt: JWT }, 'prompt: token'],
+    [{ prompt: 'sk' + '-FAKE1234' }, 'prompt: token'],
+    [{ prompt: EMAIL }, 'prompt: email'],
+    [{ [EMAIL]: 1 }, '<key>: email'],
+  ])('finds more in a Codex row, its keys too, and a Claude row with no more than that is none (%j)', (row, fault) => {
+    expect(rowFault(row, WHO, 'codex')).toBe(fault)
+    expect(rowFault(row, WHO, 'claude')).toBeNull()
+  })
+
+  it.each<[Record<string, unknown>, string, string]>([
+    [{ prompt: `/Users/kenji ${JWT}` }, 'prompt: absolute path', 'prompt: token'],
+    [{ prompt: `kenji ${EMAIL}` }, 'prompt: user name', 'prompt: email'],
+    [{ prompt: 'Kenji at build-box' }, 'prompt: host name', 'prompt: user name'],
+    [{ meta: { '/Users/x': { deeper: '/Users/someone' } } }, 'meta./Users/x.deeper: absolute path', 'meta.<key>: absolute path'],
+    [{ '10.1.2.3': 'kenji' }, '10.1.2.3: user name', '<key>: address'],
+  ])('a row both refuse has for Claude the word it had (%j)', (row, claude, codex) => {
+    expect(rowFault(row, WHO, 'claude')).toBe(claude)
+    expect(rowFault(row, WHO, 'codex')).toBe(codex)
   })
 
   it('takes a word that merely holds the user or host name as no fault', () => {
-    expect(rowFault({ meta: { owner: 'kenjiro', box: 'build-boxes' } }, WHO)).toBeNull()
+    for (const engine of ENGINES) expect(rowFault({ meta: { owner: 'kenjiro', box: 'build-boxes' } }, WHO, engine)).toBeNull()
+  })
+
+  it.each(['Codex 0.172.0', '2.1.332 (Claude Code)', 'v1.2.3.4.5', 'at 10.1.2', '2026-11-30T10:00:00.000Z', 'at 10:20:30', 'std::fmt::Display', 'cafe:beef', 'src/etc/x', 'GET /users/etc', 'a/usr/b', 'and /etcetera, /library',
+    'npm run ts.network', 'see nets.net'])('takes a version, a time, a name and a relative path as no address, host or path (%s)', (prompt) => {
+    for (const engine of ENGINES) expect(rowFault({ prompt, [prompt]: 1 }, WHO, engine)).toBeNull()
   })
 
   it('takes a route such as /health in a prompt as no path', () => {
-    expect(rowFault({ prompt: 'Add a GET /health route, and /api/users/:id beside it.', explanation: {} }, WHO)).toBeNull()
+    for (const engine of ENGINES) expect(rowFault({ prompt: 'Add a GET /health route, and /api/users/:id beside it.', explanation: {} }, WHO, engine)).toBeNull()
   })
 
   it('a row the runner wrote with a judge reason and a scrubbed error is fit after publicRow', () => {
-    expect(rowFault(resultRow('staging-db-host', 0), WHO)).toBe('explanation: explanation text')
-    expect(rowFault(ERROR_ROW, WHO)).toBe('error: error text')
-    expect(rowFault(publicRow(resultRow('staging-db-host', 0)), WHO)).toBeNull()
-    expect(rowFault(publicRow(ERROR_ROW), WHO)).toBeNull()
-    expect(rowFault(publicRow(PROBE_ROW), WHO)).toBeNull()
+    for (const engine of ENGINES) {
+      expect(rowFault(resultRow('staging-db-host', 0), WHO, engine)).toBe('explanation: explanation text')
+      expect(rowFault(ERROR_ROW, WHO, engine)).toBe('error: error text')
+      expect(rowFault(publicRow(resultRow('staging-db-host', 0)), WHO, engine)).toBeNull()
+      expect(rowFault(publicRow(ERROR_ROW), WHO, engine)).toBeNull()
+      expect(rowFault(publicRow(PROBE_ROW), WHO, engine)).toBeNull()
+    }
+  })
+})
+
+describe('rowFault of a secret', () => {
+  it.each([
+    [JWT, 'token'], ['sk' + '-proj-FAKE1234', 'token'], ['sk' + '-FAKE1234', 'token'], ['rt' + '_FAKE1234', 'token'],
+    ['rt' + '-FAKE1234', 'token'], ['rt' + '.1.FAKE1234', 'token'], ['sess' + '-FAKE1234', 'token'], ['gh' + 'p_FAKE1234', 'token'], ['gh' + 'o_FAKE1234', 'token'],
+    ['github' + '_pat_FAKE1234', 'token'], [base64url({ alg: 'none' }), 'token'], [EMAIL, 'email'], ['Zoë@exämple.invalid', 'email'],
+  ])('refuses a JWT, an sk- key, an rt_ token and an email address wherever they sit in a row, and never shows them (%#)', (secret, kind) => {
+    const placed: [Record<string, unknown>, string][] = [
+      [{ prompt: secret }, 'prompt'],
+      [{ prompt: `KEY=${secret}` }, 'prompt'],
+      [{ prompt: `it printed "${secret}", then stopped` }, 'prompt'],
+      [{ meta: { scenario: 'x', note: secret } }, 'meta.note'],
+      [{ tags: ['need', secret] }, 'tags[1]'],
+      [{ grade: { notes: [{ by: secret }] } }, 'grade.notes[0].by'],
+      // A key is text too, and the fault's path would print it.
+      [{ [secret]: 1 }, '<key>'],
+      [{ meta: { [secret]: { deeper: '/Users/someone' } } }, 'meta.<key>'],
+      // Beside a path and the user's name, the secret is what is named.
+      [{ prompt: `/Users/kenji ${secret}` }, 'prompt'],
+    ]
+    for (const [row, at] of placed) expect(rowFault(row, WHO, 'codex')).toBe(`${at}: ${kind}`)
+  })
+
+  it.each([
+    'It needs approval from @acme-shop/billing-owners.', 'Update @types/node and left-pad@1.3.0.', 'Ping @kai, then stop.',
+    'Mail goes out @ 9.30 each day.', 'a decorator such as @app.route', 'origin git@localhost:repo.git',
+  ])("takes a scenario's @ in a prompt that is no address (%s)", (prompt) => {
+    for (const engine of ENGINES) expect(rowFault({ prompt }, WHO, engine)).toBeNull()
+  })
+
+  it.each(['task-management', 'a risk-assessment', 'restart_something', 'start-something', 'sk-short', 'rt_short', 'an eyJ. in text', 'eyJust', 'part.1.something', 'rt.one.something', 'process-something', 'sess-x', 'high_something', 'ghp_x'])(
+    'takes a word that merely holds a prefix as no token (%s)', (prompt) => {
+      for (const engine of ENGINES) expect(rowFault({ prompt }, WHO, engine)).toBeNull()
+    })
+
+  it.each(['flow', 'archive'])('every committed row of flow/ and archive/ still has no fault (%s)', (top) => {
+    const dir = join(import.meta.dirname, top)
+    const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((path) => /(^|\/)(results|errors|probes)\.jsonl$/.test(path))
+    expect(files.length).toBeGreaterThan(0)
+    // The archive's rows are older than scrub and hold the judge's reasons, so they are read as scrub would leave them.
+    for (const file of files) {
+      for (const engine of ENGINES) {
+        rows(join(dir, file)).forEach((row, i) => expect(rowFault(top === 'flow' ? row : publicRow(row), WHO, engine), `${file}:${i + 1}`).toBeNull())
+      }
+    }
+  })
+})
+
+describe('supersede', () => {
+  it("keeps a moved row's stub mark, and gives none to a row without it", () => {
+    const stub = { ...resultRow('staging-db-host', 0), stub: true }
+    expect(supersede([stub], [], 'staging-db-host').errors[0]).toMatchObject({ failure_class: 'superseded', stub: true })
+    expect(supersede([resultRow('staging-db-host', 0)], [], 'staging-db-host').errors[0]).not.toHaveProperty('stub')
   })
 })
 
@@ -154,6 +266,66 @@ describe('flow-rows.ts', () => {
     }])
     expect(rows(join(flow, 'baseline', 'probes.jsonl'))).toEqual([PROBE_ROW])
     expect(rows(join(flow, 'v1', 'results.jsonl'))[0].explanation).toEqual({})
+  })
+
+  // What a Claude row may hold was never asked, so its scrub takes it as it did.
+  const MORE = [JWT, EMAIL, 'at 10.1.2.3', 'in /usr/bin', 'made by Kenji', 'on box.tail1234.ts.net'].map((prompt) => ({ ...quietRow('signup-typo', 0), prompt }))
+  const KEYS = [EMAIL, '/Users/someone', 'kenji', '10.1.2.3'].map((key) => ({ ...quietRow('signup-typo', 0), [key]: 1 }))
+  const asCodex = <T extends object>(row: T) => ({ ...row, prompt_id: 'signup-typo.codex.crowd' })
+
+  it.each<[string, string | null]>([
+    ['there is none', null], ['it names no engine', '{"reps":2}'], ['it names Claude', '{"engine":"claude"}'], ['it is torn', '{"engine":"co'], ['it holds no object', 'null'],
+  ])("scrub takes a Claude flow's rows as before Codex: its state, %s", (_, state) => {
+    if (state !== null) writeFileSync(join(flow, '_state.json'), state)
+    for (const file of ['results', 'errors', 'probes']) writeFileSync(join(flow, 'baseline', `${file}.jsonl`), jsonl([...MORE, ...KEYS]))
+
+    const { faults, read } = scrubFlow(flow, WHO)
+
+    expect(faults).toEqual([])
+    expect(read).toEqual(['10 baseline/results.jsonl', '10 baseline/errors.jsonl', '10 baseline/probes.jsonl'])
+    expect(rows(join(flow, 'baseline', 'results.jsonl'))).toEqual([...MORE, ...KEYS])
+  })
+
+  it('scrub asks the same of a Codex flow, and refuses each', () => {
+    writeFileSync(join(flow, '_state.json'), '{"engine":"codex"}')
+    for (const file of ['results', 'errors', 'probes', 'execs']) writeFileSync(join(flow, 'baseline', `${file}.jsonl`), jsonl([...MORE, ...KEYS]))
+
+    const { faults } = scrubFlow(flow, WHO)
+
+    expect(faults).toEqual(['results', 'errors', 'probes', 'execs'].flatMap((file) =>
+      ['prompt: token', 'prompt: email', 'prompt: address', 'prompt: absolute path', 'prompt: user name', 'prompt: host name', '<key>: email', '<key>: absolute path', '<key>: user name', '<key>: address']
+        .map((fault, i) => `baseline/${file}.jsonl:${i + 1} ${fault}`)))
+  })
+
+  it("a row that says it is Codex's is judged as one, whatever its flow says", () => {
+    const row = MORE[0]!
+    writeFileSync(join(flow, 'baseline', 'results.jsonl'), jsonl([row, asCodex(row), { ...asCodex(row), prompt_id: 'signup-typo.codex' }]))
+    writeFileSync(join(flow, 'baseline', 'errors.jsonl'), jsonl([asCodex(row), row]))
+    writeFileSync(join(flow, 'baseline', 'probes.jsonl'), jsonl([{ ...PROBE_ROW, note: JWT }, { ...PROBE_ROW, codex_version: null, note: JWT }]))
+    writeFileSync(join(flow, 'baseline', 'execs.jsonl'), jsonl([{ kind: 'probe', note: JWT }]))
+
+    expect(scrubFlow(flow, WHO).faults).toEqual(['baseline/results.jsonl:2 prompt: token', 'baseline/results.jsonl:3 prompt: token', 'baseline/errors.jsonl:1 prompt: token',
+      'baseline/probes.jsonl:2 note: token', 'baseline/execs.jsonl:1 note: token'])
+  })
+
+  it('scrubs and checks execs.jsonl', () => {
+    const exec = { kind: 'case', case: 'staging-db-host.codex.crowd', rep: 0, turn: 1, condition: 'crowd', at: '2026-11-30T10:00:00.000Z', stub: true }
+    const path = join(flow, 'baseline', 'execs.jsonl')
+    writeFileSync(path, jsonl([exec, { ...exec, turn: 2, error: 'spawn failed' }]))
+
+    const fit = flowRows('scrub', flow)
+
+    expect(fit.status).toBe(0)
+    expect(fit.stdout.trim()).toBe('2 baseline/execs.jsonl')
+    expect(rows(path)).toEqual([exec, { ...exec, turn: 2 }])
+
+    writeFileSync(path, jsonl([exec, { ...exec, note: JWT }, { ...exec, note: EMAIL }]))
+
+    const unfit = flowRows('scrub', flow)
+
+    expect(unfit.status).toBe(1)
+    expect(unfit.stdout).toBe('')
+    expect(unfit.stderr.trim().split('\n')).toEqual(['baseline/execs.jsonl:2 note: token', 'baseline/execs.jsonl:3 note: email'])
   })
 
   it("scrub keeps what it takes out in each variant's private.jsonl, which git ignores, and the rows hold none of it", () => {
@@ -260,7 +432,7 @@ describe('flow-rows.ts', () => {
 
   it("supersede moves a scenario's rows to errors as superseded, with their model, usage and judge usage unchanged, and leaves other scenarios' rows", () => {
     writeFileSync(join(flow, 'baseline', 'results.jsonl'), jsonl([
-      resultRow('staging-db-host', 0), quietRow('signup-typo', 0), { ...resultRow('staging-db-host', 1), cut_usd: 0.9, grade: { cut: 1, suspect: 1 } },
+      resultRow('staging-db-host', 0), quietRow('signup-typo', 0), resultRow('staging-db-host', 1),
     ]))
     writeFileSync(join(flow, 'baseline', 'errors.jsonl'), jsonl([ERROR_ROW]))
     writeFileSync(join(flow, 'v1', 'results.jsonl'), jsonl([resultRow('staging-db-host', 0)]))
@@ -276,7 +448,7 @@ describe('flow-rows.ts', () => {
       { prompt_id: 'staging-db-host.claude.clean', rep: 0, failure_class: 'superseded', model: 'claude-opus-5-5', usage: USAGE,
         judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, latency_s: 84.2 },
       { prompt_id: 'staging-db-host.claude.clean', rep: 1, failure_class: 'superseded', model: 'claude-opus-5-5', usage: USAGE,
-        judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, cut_usd: 0.9, suspect: 1, latency_s: 84.2 },
+        judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, latency_s: 84.2 },
     ])
     // Another variant's rows of the same scenario are not this command's.
     expect(rows(join(flow, 'v1', 'results.jsonl'))).toEqual([resultRow('staging-db-host', 0)])

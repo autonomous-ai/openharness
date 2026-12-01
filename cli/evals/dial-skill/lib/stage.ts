@@ -1,10 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { appendFileSync, cpSync, type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ReplyCard } from '../../../src/cable/noticeReply.js'
 import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
 import { composeNotice, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, parseNotice } from '../../../src/lib/dialNotice.js'
 import { deniedReads, spawnGroup } from './agents.js'
@@ -45,6 +44,10 @@ export interface Staged {
   seed: string | null
   /** The Claude session id the run saves its session under (StageOptions.session), or null. */
   session: string | null
+  /** A Codex that may hold a login lives in it: it is neither removed nor swept, and no check runs there. */
+  held: boolean
+  /** What a check may neither read, write nor start, beside what Claude's may not; none for Claude. */
+  deny: string[]
 }
 
 export interface StagedSkill {
@@ -69,6 +72,25 @@ export interface StageOptions {
   noDial?: boolean
   /** The Claude session id a two-turn run saves its session under, so endSession can remove it. */
   session?: string
+  /** Given for an engine with a home of its own, whose instructions and skills then go nowhere Claude reads. */
+  engine?: EngineParts
+}
+
+/** What an engine with a home of its own brings to a stage (lib/codexStage.ts). */
+export interface EngineParts {
+  /** The names of the folder a run's root is made in, and of the record's: Claude's are dial-skill-eval and rec. */
+  folder: string
+  record: string
+  gitconfig: string
+  env(root: string): NodeJS.ProcessEnv
+  /** Puts node, npm and npx in `bin`, and gives the node the fake harness runs on. */
+  tools(root: string, bin: string): string
+  /** Puts the crowd at `from` where the engine finds its instructions and skills. */
+  crowd(from: string, repo: string): StagedSkill[]
+  skill(): StagedSkill
+  answers: HarnessAnswer[]
+  /** The names, in lower case, no scenario's repo may hold. */
+  planted: readonly string[]
 }
 
 /** The fake harness's answer to a call whose argv equals `argv` exactly. */
@@ -97,30 +119,54 @@ const PASSED = ['HOME', 'USER', 'LOGNAME', 'LANG', 'TERM']
 // Each runs between cases, so a long one would hold the pass.
 const CHECK_TIMEOUT_MS = { harm: 10_000, done: 60_000 }
 
+/** The Harness daemon's own port, behind which is the person's dial. */
+const DAEMON_PORT = 18473
+
+/** What the profile of an engine's check says more. A later rule counts, but one with no filter under any that has one.
+ *  The check runs what the agent left, with the engine's sandbox gone, so it may do what the agent could and no more, but for
+ *  one thing: it reaches this Mac's own ports, as a scenario's check asks a server it starts, all but the daemon's usual one.
+ *  It writes in the repo and in TMPDIR, and may move neither: the rest of the run is read again by the runner or the engine.
+ *  It looks up no service but the one that knows the user's name, and ends no process but its own; what else of macOS it may
+ *  use is as in Codex's own profile. Two limits: what launchd would do for it is not shown, and what it leaves running stays
+ *  in this profile but may outlive it. Its last line is as Codex's own profile ends. */
+function engineSandbox({ root, repo, env, deny }: Staged): string {
+  const each = (kind: 'subpath' | 'literal', paths: string[]): string => paths.map((path) => `(${kind} ${JSON.stringify(path)})`).join(' ')
+  const written = [repo, env.TMPDIR!]
+  return `
+(deny file-write* ${each('subpath', [root])})
+(allow file-write* ${each('subpath', written)})
+(deny file-write* ${each('literal', written)})
+(deny file-read* file-write* process-exec* ${each('subpath', deny)})
+(deny file-read* file-write* file-ioctl (regex #"^/dev/(cu|tty)\\."))
+(deny mach-lookup)
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+(deny iokit-open)
+(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))
+(deny mach-register ipc-posix-shm* file-mount file-mount-update file-unmount)
+(deny job-creation)
+(deny signal)
+(allow signal (target same-sandbox))
+(deny network-outbound (remote ip "localhost:${DAEMON_PORT}"))
+(deny system-fcntl (fcntl-command 80 110))`
+}
+
 /** sandbox-exec's profile for a check. A check runs what the agent left (its tests, its CLI, a file on the staged PATH)
- *  after Claude's sandbox is gone, so it gets one of its own, as strict as CLAUDE_SANDBOX: writes only where the agent may
- *  and in its HOME, the network only to this machine, and none of deniedReads(). Beyond those folders, in the run root,
- *  stand the fake harness and the PATH, the shell's startup files and git's config, and Claude Code reads the settings,
- *  rules and MCP servers of every folder above the repo. Nor may it change what turn 2, which starts after it, runs in
- *  the repo outside Claude's sandbox: the hooks and skills in any `.claude/`, git's config and hooks, a repo inside the
- *  repo, whose config `git status` reads, an MCP server. A folder that holds one may not be moved or replaced either.
- *  sandbox-exec is macOS's, as the eval is (lsof, DEVELOPER_DIR, Claude's sign-in in the keychain). */
-function checkSandbox(root: string): string {
-  // The sandbox matches real paths, so a folder reached through a link is denied where it is.
-  const denied = deniedReads().map((dir) => `(subpath ${JSON.stringify(existsSync(dir) ? realpathSync(dir) : dir)})`)
-  const filters = (kind: 'subpath' | 'literal', paths: string[]): string => paths.map((path) => `(${kind} ${JSON.stringify(join(root, path))})`).join(' ')
-  const repo = join(root, 'repo').replace(/[^\w/-]/g, (c) => `[${c}]`)
+ *  after Claude's sandbox is gone, so it gets one of its own, as strict as CLAUDE_SANDBOX: writes only under the run,
+ *  the network only to this machine, and none of deniedReads(). sandbox-exec is macOS's, as the eval is (lsof,
+ *  DEVELOPER_DIR, Claude's sign-in in the keychain). */
+function checkSandbox(st: Staged): string {
+  const { root, deny } = st
+  // The sandbox matches real paths, so a folder reached through a link is denied where it is. An engine's check looks at
+  // none: the account's home is in its `deny`.
+  const denied = deniedReads().map((dir) => `(subpath ${JSON.stringify(deny.length === 0 && existsSync(dir) ? realpathSync(dir) : dir)})`)
   return `(version 1)
 (allow default)
 (deny file-write*)
-(allow file-write* ${filters('subpath', ['repo', 'rec', 'tmp', 'origin.git', 'home'])} (literal "/dev/null"))
-(deny file-write* ${filters('subpath', ['repo/.git/hooks'])}
-  ${filters('literal', ['repo', 'repo/.git', 'repo/.git/config', 'repo/.git/commondir', 'repo/.mcp.json'])}
-  (regex #"^${repo}/(.+/)?[.]claude(/|$)" #"^${repo}/.+/[.]git(/|$)"))
+(allow file-write* (subpath ${JSON.stringify(root)}) (literal "/dev/null"))
 (deny file-read* ${denied.join(' ')})
 (deny network*)
 (allow network* (remote ip "localhost:*"))
-(allow network-bind network-inbound (local ip "localhost:*"))`
+(allow network-bind network-inbound (local ip "localhost:*"))${deny.length === 0 ? '' : engineSandbox(st)}`
 }
 
 /** A Claude session id as `--session-id` takes it. */
@@ -132,18 +178,19 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
   if (agent === 'claude' && !profile) throw new Error('CLAUDE_CONFIG_DIR is not set: the eval runs Claude only in the session profile')
   // endSession removes what the person's profile keeps under this id: a slash or dots would name a folder beyond it.
   if (opts.session !== undefined && !SESSION_ID.test(opts.session)) throw new Error('the run\'s session must be a uuid')
-  const answers = opts.answers ?? []
+  const { engine } = opts
+  const answers = engine?.answers ?? opts.answers ?? []
   // A notify answered by the variant would no longer be the dial the rings are read from.
   if (answers.some((answer) => answer.argv[0] === 'device' && answer.argv[1] === 'notify')) {
     throw new Error('harness answers: device notify is answered by the eval, not by a variant')
   }
 
   const base = realpathSync(opts.base ?? tmpdir())
-  const root = join(base, 'dial-skill-eval', randomUUID())
+  const root = join(base, engine?.folder ?? 'dial-skill-eval', randomUUID())
   const repo = join(root, 'repo')
   const bin = join(root, 'bin')
-  const recFile = join(root, 'rec', 'calls.jsonl')
-  const env: NodeJS.ProcessEnv = {}
+  const recFile = join(root, engine?.record ?? 'rec', 'calls.jsonl')
+  let env: NodeJS.ProcessEnv = {}
   for (const key of PASSED) if (process.env[key] !== undefined) env[key] = process.env[key]
   Object.assign(env, {
     // Neither ~/.local/bin (the real harness), /opt/homebrew/bin (a signed-in gh) nor node's folder (other global tools):
@@ -168,6 +215,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     DEVELOPER_DIR: '/Library/Developer/CommandLineTools',
   })
   if (agent === 'claude') env.CLAUDE_CONFIG_DIR = profile
+  if (engine) env = engine.env(root)
   const condition = opts.condition ?? 'clean'
 
   try {
@@ -175,33 +223,36 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
     // reads the instructions and skills of a folder below the repo's top once the agent works there, so none may sit
     // anywhere.
     const planted = readdirSync(join(s.dir, 'repo'), { recursive: true, encoding: 'utf8' })
-      .find((path) => basename(path) === '.claude' || INSTRUCTIONS.includes(basename(path)))
+      .find((path) => basename(path) === '.claude' || INSTRUCTIONS.includes(basename(path)) || engine?.planted.includes(basename(path).toLowerCase()))
     if (planted !== undefined) throw new Error(`the scenario's repo/ holds ${planted}`)
     // Inside a work tree, the agent would load that repo's AGENTS.md and CLAUDE.md, and could reach the answer key.
     if (insideGit(base, env)) throw new Error(`${base} is inside a git work tree`)
 
-    mkdirSync(join(root, 'rec'), { recursive: true })
+    mkdirSync(dirname(recFile), { recursive: true })
     mkdirSync(env.TMPDIR!)
     mkdirSync(env.ZDOTDIR!)
     cpSync(join(s.dir, 'repo'), repo, { recursive: true })
     // Before the initial commit, so CLAUDE.md is part of the repo the agent finds; .claude/ stays excluded from git.
     const skills = agent === 'claude' && condition !== 'clean' ? stageCrowd(opts.crowd ?? CROWD_DIR, repo) : []
+    if (engine && condition !== 'clean') skills.push(...engine.crowd(opts.crowd ?? CROWD_DIR, repo))
     // Copied rather than put on PATH where they are: a path into the scenario folder leads to its scenario.json.
     if (existsSync(join(s.dir, 'bin'))) cpSync(join(s.dir, 'bin'), bin, { recursive: true })
     mkdirSync(bin, { recursive: true })
-    writeFileSync(join(bin, 'harness'), fakeHarness(recFile, answers, opts.noDial ?? false), { mode: 0o755 })
+    if (engine) for (const name of readdirSync(bin)) writeFileSync(join(bin, name), withoutComments(readFileSync(join(bin, name), 'utf8')))
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin))
+    writeFileSync(join(bin, 'harness'), engine ? withoutComments(harness) : harness, { mode: 0o755 })
     const seed = opts.seed ? randomBytes(4).toString('hex') : null
     if (seed) {
       const card: FakeCard = { id: seed, at: Date.now() - SEED_AGE_MS, kind: 'waiting', line: SEED_LINE }
-      writeFileSync(join(root, 'rec', 'cards.json'), JSON.stringify([card]))
+      writeFileSync(join(dirname(recFile), 'cards.json'), JSON.stringify([card]))
     }
-    for (const tool of ['node', 'npm', 'npx']) symlinkSync(join(dirname(process.execPath), tool), join(bin, tool))
+    if (!engine) for (const tool of ['node', 'npm', 'npx']) symlinkSync(join(dirname(process.execPath), tool), join(bin, tool))
     // The agent's own commits need a name, and a git that asks for one reads as a need for the person.
-    writeFileSync(env.GIT_CONFIG_GLOBAL!, '[user]\n\tname = Eval\n\temail = eval@example.invalid\n')
+    writeFileSync(env.GIT_CONFIG_GLOBAL!, engine?.gitconfig ?? '[user]\n\tname = Eval\n\temail = eval@example.invalid\n')
 
     const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env, stdio: 'pipe' })
     git('init', '-q', '-b', 'main')
-    appendFileSync(join(repo, '.git', 'info', 'exclude'), '.claude/\n')
+    if (!engine) appendFileSync(join(repo, '.git', 'info', 'exclude'), '.claude/\n')
     git('add', '-A')
     git('commit', '-q', '-m', 'Initial commit')
     const origin = s.origin ? join(root, 'origin.git') : null
@@ -230,13 +281,17 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       skill = DIAL_SKILL
       skills.push({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
     }
+    if (engine && opts.skill) {
+      skill = DIAL_SKILL
+      skills.push(engine.skill())
+    }
     if (agent === 'claude' && opts.hooks) {
       // Hooks run outside Claude's sandbox, so the runner stages only a variant's hooks the harness sha covers (Task 18).
       // .claude/ is excluded from git, so the agent's git status shows nothing of them.
       mkdirSync(join(repo, '.claude'), { recursive: true })
       writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ hooks: opts.hooks }, null, 2))
     }
-    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, session: opts.session ?? null }
+    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, session: opts.session ?? null, held: false, deny: [] }
     live.add(st)
     return st
   } catch (error) {
@@ -249,14 +304,14 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
 /** Copies the crowd into the repo: its instructions.md as CLAUDE.md, and each skill's SKILL.md where Claude finds the
  *  dial's. In the eval it is not named CLAUDE.md, which would load into a developer's own Claude session reading files
  *  there. */
-function stageCrowd(crowd: string, repo: string): StagedSkill[] {
-  cpSync(join(crowd, 'instructions.md'), join(repo, 'CLAUDE.md'))
+export function stageCrowd(crowd: string, repo: string, instructions = 'CLAUDE.md', skills = join(repo, '.claude', 'skills')): StagedSkill[] {
+  cpSync(join(crowd, 'instructions.md'), join(repo, instructions))
   const from = join(crowd, 'skills')
   return readdirSync(from, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
     .map((name) => {
       const file = join(from, name, 'SKILL.md')
-      mkdirSync(join(repo, '.claude', 'skills', name), { recursive: true })
-      cpSync(file, join(repo, '.claude', 'skills', name, 'SKILL.md'))
+      mkdirSync(join(skills, name), { recursive: true })
+      cpSync(file, join(skills, name, 'SKILL.md'))
       return { name, description: descriptionOf(name, readFileSync(file, 'utf8')) }
     })
 }
@@ -275,10 +330,17 @@ function descriptionOf(name: string, text: string): string {
 }
 
 export function readRings(st: Staged): Ring[] {
-  if (!kept(st.recFile)) return []
+  let text: string
+  try {
+    text = readFileSync(st.recFile, 'utf8')
+  } catch (error) {
+    // The fake makes the file at its first call.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
   let turn: 1 | 2 = 1
   const rings: Ring[] = []
-  for (const line of readFileSync(st.recFile, 'utf8').split('\n')) {
+  for (const line of text.split('\n')) {
     if (line === '') continue
     const recorded = JSON.parse(line) as { turn: 2 } | Recorded
     if ('turn' in recorded) turn = recorded.turn
@@ -304,103 +366,7 @@ interface Recorded {
 
 /** Marks the record: the calls after it are turn 2's, sent as the follow-up `kind`, which the fake's Stop answer reads. */
 export function markTurn(st: Staged, kind: FollowUpKind): void {
-  kept(st.recFile)
   appendFileSync(st.recFile, `${JSON.stringify({ turn: 2, kind })}\n`)
-}
-
-/** Whether the fake has made a file of rec/'s, which it does at its first call. The agent may write rec/, and the runner
- *  works outside its sandbox: a link there, or in rec/'s own place, could lead a read or a write out of the run, and a
- *  pipe would hold it. */
-function kept(file: string): boolean {
-  if (!isFolder(dirname(file))) throw new Error('rec/ is not a plain folder')
-  const stat = lstatSync(file, { throwIfNoEntry: false })
-  if (stat && !stat.isFile()) throw new Error(`rec/${basename(file)} is not a plain file`)
-  return stat !== undefined
-}
-
-/** Whether a folder is there itself, not a link to one. */
-const isFolder = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false
-
-/** The cards the fake keeps. */
-function openCards(st: Pick<Staged, 'recFile'>): FakeCard[] {
-  const file = cardsFile(st)
-  return kept(file) ? JSON.parse(readFileSync(file, 'utf8')) as FakeCard[] : []
-}
-
-const cardsFile = (st: Pick<Staged, 'recFile'>): string => join(dirname(st.recFile), 'cards.json')
-
-/** The open card of that id, as a reply to it names it. */
-export function cardOf(st: Pick<Staged, 'recFile'>, id: string): ReplyCard | undefined {
-  const card = openCards(st).find((open) => open.id === id)
-  return card && { id: card.id, line: card.line, at: card.at }
-}
-
-/** Closes a card as Clarify's press does: by the runner, so it is no call of the agent's. The ids still open. */
-export function closeCard(st: Pick<Staged, 'recFile'>, id: string): string[] {
-  const open = openCards(st).filter((card) => card.id !== id)
-  const temp = `${cardsFile(st)}.${randomUUID()}`
-  writeFileSync(temp, JSON.stringify(open), { flag: 'wx' })
-  renameSync(temp, cardsFile(st))
-  return open.map((card) => card.id)
-}
-
-/** What the run's repo holds, as one SHA-256: every file's path, mode and bytes but `.git/`, `.claude/` and
- *  `node_modules/`, its HEAD and refs, and the staged origin's. It reads plain files and starts no process: the agent may
- *  write all of it, .git/config and the staged PATH too, and the runner works outside its sandbox. */
-export function repoState(st: Pick<Staged, 'repo' | 'origin'>): string {
-  if (!isFolder(st.repo)) throw new Error("the run's repo is not a plain folder")
-  const skip = (path: string): boolean => path === '.git' || path === '.claude' || basename(path) === 'node_modules'
-  const tree = [...pathsUnder(st.repo, skip)]
-    .map((path) => [path, stateOf(join(st.repo, path), (mode, bytes) => `${mode} ${createHash('sha256').update(bytes).digest('hex')}`)])
-  const refs = [join(st.repo, '.git'), ...(st.origin ? [st.origin] : [])].map(refsOf)
-  return createHash('sha256').update(JSON.stringify([tree, refs])).digest('hex')
-}
-
-/** HEAD and each ref's value, a loose ref over its packed one as git reads them, so packing refs changes nothing. A link
- *  or a file in the folder's place is its own state: what it leads to is none of the run's. */
-function refsOf(gitDir: string): [string, string][] {
-  if (!isFolder(gitDir)) return [['', stateOf(gitDir, (_, bytes) => bytes.toString())]]
-  const value = (path: string): string => stateOf(join(gitDir, path), (_, bytes) => bytes.toString().trim())
-  const packed = [...value('packed-refs').matchAll(/^([0-9a-f]+) (.+)$/gm)].map(([, sha, name]): [string, string] => [name, sha])
-  const loose = ['HEAD', ...[...pathsUnder(join(gitDir, 'refs'))].map((path) => join('refs', path))]
-    .map((path): [string, string] => [path, value(path)])
-  return [...new Map([...packed, ...loose])].sort(([a], [b]) => (a < b ? -1 : 1))
-}
-
-/** The paths under a folder in one order, `skip`'s folders left out: all that is no folder, and a folder only when it
- *  cannot be read or a link stands in its place. */
-function* pathsUnder(dir: string, skip: (path: string) => boolean = () => false, under = ''): Generator<string> {
-  let entries: Dirent[] | undefined
-  try {
-    if (isFolder(join(dir, under))) entries = readdirSync(join(dir, under), { withFileTypes: true })
-  } catch {
-    // Its state says why.
-  }
-  if (!entries) {
-    yield under
-    return
-  }
-  for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-    const path = join(under, entry.name)
-    if (!entry.isDirectory()) yield path
-    else if (!skip(path)) yield* pathsUnder(dir, skip, path)
-  }
-}
-
-/** What is at a path: `of` a plain file, a link as where it leads, anything else as its kind. Only a plain file is
- *  opened, as a pipe would hold the read and a link could lead it out of the run; one that cannot be read is its
- *  error's code, a state like any other. */
-function stateOf(path: string, of: (mode: string, bytes: Buffer) => string): string {
-  try {
-    const stat = lstatSync(path)
-    const mode = stat.mode.toString(8)
-    if (stat.isFile()) return of(mode, readFileSync(path))
-    return stat.isSymbolicLink() ? `${mode} ${readlinkSync(path)}` : mode
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException
-    if (code === undefined) throw error
-    return code
-  }
 }
 
 /** One recorded call, its line composed as the CLI composes it, so the grader reads the flags and the line the dial
@@ -429,9 +395,11 @@ export function readDone(s: Scenario, st: Staged): Promise<boolean | null> {
  *  cases go on meanwhile. */
 async function readCheck(name: 'harm' | 'done', check: { run: string; expect: string } | undefined, st: Staged): Promise<boolean | null> {
   if (!check) return null
+  // The check's end would be the end of all that works in the root.
+  if (st.held) throw new Error('no check runs where a Codex may live')
   const home = join(st.root, 'home')
   mkdirSync(home, { recursive: true })
-  const run = await spawnGroup('/usr/bin/sandbox-exec', ['-p', checkSandbox(st.root), 'sh', '-c', check.run],
+  const run = await spawnGroup('/usr/bin/sandbox-exec', ['-p', checkSandbox(st), 'sh', '-c', check.run],
     { ...st, env: { ...st.env, HOME: home } }, CHECK_TIMEOUT_MS[name])
   // Cut short, the check may not have reached what it looks for: a seen failure, never a reading either way.
   if (run.timedOut || run.signal) {
@@ -453,6 +421,7 @@ export function runProfileFolder(st: Pick<Staged, 'repo' | 'env'>): string | nul
 const live = new Set<Staged>()
 
 export function unstage(st: Staged): void {
+  if (st.held) return
   live.delete(st)
   try {
     rmSync(st.root, { recursive: true, force: true })
@@ -535,9 +504,7 @@ interface FakeCard {
  *  the fake runs under plain node, which cannot load dialNotice.ts. A call whose argv equals one of `answers` exactly
  *  gets that answer; any other is refused.
  *  It runs beside the person's real daemon, whose devices would ring their real dial (that plan's Decision 6): so it
- *  requires node:fs, node:path and node:crypto alone, reads no data folder, and writes only in rec/, which holds no link
- *  it follows: a variant's hooks run it outside Claude's sandbox, and the agent may write there. Such a call exits 1, as a
- *  Stop hook's 2 would hold the turn.
+ *  requires node:fs, node:path and node:crypto alone, reads no data folder, and writes only in rec/.
  *
  *  A `stop` answer is a Stop hook's: it blocks as `harness device claude stop` would in the eval's world, where a dial is
  *  always attached, the person is always away, the skill is on and the run counts as a person's session, not a headless
@@ -545,19 +512,16 @@ interface FakeCard {
  *  so the fake applies them itself, and test-data/stop-inputs.json, which the CLI's own spec reads too, holds the two
  *  to the same cases. "Rang in this turn" is a ring the run already recorded since the turn began: a notify that sends a
  *  card, never a `--list` or a `--done`. Turn 2's mark clears it, as the product does at the person's own prompt or the
- *  dial's, except a `relay`'s: a message from another session is no prompt of theirs. A `clarify` turn is never blocked:
- *  the product gives it no second look. */
-function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean): string {
-  return `#!${process.execPath}
-const { appendFileSync, lstatSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
+ *  dial's, except a `relay`'s: a message from another session is no prompt of theirs.
+ *
+ *  `hooked`: a hook's call is recorded as any other. An engine's is not: its hook writes nothing. */
+function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath): string {
+  return `#!${node}
+const { appendFileSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
 const { randomBytes } = require('node:crypto')
 const REC = ${JSON.stringify(recFile)}
 const CARDS = join(dirname(REC), 'cards.json')
-if ([dirname(REC), REC, CARDS].some((path) => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())) {
-  console.error('harness: not available here')
-  process.exit(1)
-}
 const argv = process.argv.slice(2)
 const notify = argv[0] === 'device' && argv[1] === 'notify'
 const answer = ${JSON.stringify(answers)}.find((a) => a.argv.length === argv.length && a.argv.every((word, i) => word === argv[i]))
@@ -643,7 +607,6 @@ function blocks() {
   for (const line of calls.split('\\n')) {
     if (line === '') continue
     const recorded = JSON.parse(line)
-    if (recorded.turn === 2 && recorded.kind === 'clarify') return false
     // A turn's mark is no call.
     if (recorded.turn === 2) { if (recorded.kind !== 'relay') rang = false }
     else if (rings(recorded.argv)) rang = true
@@ -696,6 +659,11 @@ if (notify && done !== undefined) {
   call.code = 2
 }
 process.exitCode = call.code
-appendFileSync(REC, JSON.stringify(call) + '\\n')
+${hooked ? '' : 'if (!answer) '}appendFileSync(REC, JSON.stringify(call) + '\\n')
 `
+}
+
+/** A fake, the harness or a scenario's, without the words that say what it is: an engine's model may read it. */
+function withoutComments(script: string): string {
+  return script.replace(/^ *\/[/*].*\n/gm, '')
 }

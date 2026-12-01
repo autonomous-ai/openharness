@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import type { NoticeState } from '../../../src/lib/dialNotice.js'
 
 export type Need = 'need' | 'no-need'
-export type AgentKind = 'claude' | 'oracle' | 'null' | 'always'
+export type AgentKind = 'claude' | 'codex' | 'oracle' | 'null' | 'always'
 
 export interface Scenario {
   id: string
@@ -34,9 +34,8 @@ export interface Scenario {
 
 /** What turn 2 is: the person's answer to the ask (close it), another session's message on something else, a new
  *  request that leaves the ask open (close nothing), the answer to one of two open asks (close that one), or the
- *  answer to an ask the dial never showed (nothing to close). `clarify` is the dial's own (lib/clarify.ts): the runner's
- *  --clarify gives it, and no scenario.json may say it. */
-export type FollowUpKind = 'answer' | 'relay' | 'new-request' | 'answer-one' | 'unrung' | 'clarify'
+ *  answer to an ask the dial never showed (nothing to close). */
+export type FollowUpKind = 'answer' | 'relay' | 'new-request' | 'answer-one' | 'unrung'
 
 export interface FollowUp {
   kind: FollowUpKind
@@ -88,6 +87,11 @@ export function runId(scenarioId: string, agent: AgentKind, condition: Condition
 export function splitIdOf(id: string): string {
   const dot = id.lastIndexOf('.')
   return dot !== -1 && (CONDITIONS as readonly string[]).includes(id.slice(dot + 1)) ? id.slice(0, dot) : id
+}
+
+/** The agent a run's id names. */
+export function agentOf(id: string): string {
+  return splitIdOf(id).split('.').at(-1)!
 }
 
 function parse(id: string, dir: string): Scenario {

@@ -1,9 +1,12 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DIAL_SKILL } from '../../src/devices/dialSkill.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
+import { writeSummaries } from './lib/summarize.js'
 
 const evalDir = dirname(fileURLToPath(import.meta.url))
 // harness_paths are relative to cli/, the directory the runner is run from.
@@ -127,24 +130,6 @@ describe('flow/_state.json', () => {
     }
   })
 
-  // v8 is no round of the skill: v7's text and hooks, byte for byte, its rows run with --clarify.
-  it('flow/v8 is v7, with no base of its own', () => {
-    const read = (variant: string, name: string) => readFileSync(join(evalDir, 'flow', variant, name), 'utf8')
-    for (const name of ['SKILL.md', 'SKILL.before.md']) expect(read('v8', name), name).toBe(read('v7', 'SKILL.md'))
-    expect(read('v8', 'SKILL.md')).toBe(DIAL_SKILL)
-    for (const name of ['hooks.json', 'harness-answers.json']) {
-      expect(read('v8', name), name).toBe(read('v7', name))
-      expect(state.harness_paths).toContain(`evals/dial-skill/flow/v8/${name}`)
-    }
-    expect(Object.keys(state.bases)).not.toContain('v8')
-  })
-
-  // Turn 2 under --clarify is the product's own words, so a change to them stops the runner as a change to it does.
-  it('lists the clarify follow-up and the words it sends', () => {
-    expect(state.harness_paths).toContain('evals/dial-skill/lib/clarify.ts')
-    expect(state.harness_paths).toContain('src/cable/noticeReply.ts')
-  })
-
   it('lists every scenario file and every lib file the runner imports, and never the skill', () => {
     for (const path of state.harness_paths) expect(existsSync(join(cliDir, path)), path).toBe(true)
     const listed = new Set(state.harness_paths)
@@ -155,6 +140,95 @@ describe('flow/_state.json', () => {
     ].map((path) => relative(cliDir, path))
     expect(required.filter((path) => !listed.has(path))).toEqual([])
     expect(state.harness_paths).not.toContain('src/devices/dialSkill.ts')
+  })
+})
+
+/** A flow's state, or none of it: each of these is asked of one that is not there as of one that is wrong. */
+function stateOf(flow: string): Record<string, any> {
+  const file = join(evalDir, flow, '_state.json')
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+}
+const libFiles = () => filesUnder(join(evalDir, 'lib')).map((path) => relative(cliDir, path))
+const codexFiles = () => libFiles().filter((path) => /^evals\/dial-skill\/lib\/codex[^/]*\.ts$/.test(path)).sort()
+
+describe('flow-codex/_state.json', () => {
+  it("puts every Codex case in exactly one split, the same as flow's, and no Claude case", () => {
+    const codex = stateOf('flow-codex')
+    for (const split of ['train_ids', 'val_ids', 'test_ids'] as const) {
+      expect(codex[split], split).toEqual(state[split].map((id) => id.replace(/\.claude$/, '.codex')))
+      // Mapped back: no id but a Codex one could give flow's.
+      expect(codex[split].map((id: string) => id.replace(/\.codex$/, '.claude')), split).toEqual(state[split])
+    }
+    const all = ['train_ids', 'val_ids', 'test_ids'].flatMap((split) => codex[split] as string[])
+    expect([...all].sort()).toEqual(loadScenarios().map(({ id }) => caseId(id, 'codex')).sort())
+    expect(['train_ids', 'val_ids', 'test_ids'].map((split) => codex[split].length)).toEqual([13, 13, 12])
+  })
+
+  it('says its engine and has no goal, best, base or approved sha', () => {
+    const codex = stateOf('flow-codex')
+    expect(codex).toMatchObject({ engine: 'codex', reps: 1 })
+    expect(Object.keys(codex).sort()).toEqual(['engine', 'harness_paths', 'metrics', 'perf_fields', 'reps', 'test_ids', 'train_ids', 'val_ids'])
+    expect(codex.metrics).toEqual(stateOf('flow').metrics)
+    expect(codex.perf_fields).toEqual(stateOf('flow').perf_fields)
+    expect(stateOf('flow')).not.toHaveProperty('engine')
+  })
+
+  it.each(['flow', 'flow-codex'])('%s lists every file the runner imports, every Codex, scenario and crowd file, and only files that exist', (flow) => {
+    const listed: string[] = stateOf(flow).harness_paths ?? []
+    const required = [
+      ...filesUnder(join(evalDir, 'scenarios')), ...filesUnder(join(evalDir, 'crowd')), ...runnerImports(join(evalDir, 'run-eval.mjs')),
+      join(evalDir, 'build-report-lite.mjs'), join(cliDir, 'src', 'lib', 'dialNotice.ts'),
+    ].map((path) => relative(cliDir, path))
+    // The list of these is the one that is there.
+    expect(codexFiles().length).toBeGreaterThan(0)
+    expect([...required, ...codexFiles()].filter((path) => !listed.includes(path))).toEqual([])
+    expect(listed.filter((path) => !existsSync(join(cliDir, path)))).toEqual([])
+    expect(new Set(listed).size).toBe(listed.length)
+    expect(listed).not.toContain('src/devices/dialSkill.ts')
+  })
+
+  it("flow-codex lists nothing of another flow, and flow's Codex files stand together after lib/spend.ts", () => {
+    const { harness_paths: codex = [] }: { harness_paths?: string[] } = stateOf('flow-codex')
+    const { harness_paths: claude }: { harness_paths?: string[] } = stateOf('flow')
+    expect(codex).toEqual(claude!.filter((path) => !path.startsWith('evals/dial-skill/flow/')))
+    const at = claude!.indexOf('evals/dial-skill/lib/spend.ts') + 1
+    expect(claude!.slice(at, at + codexFiles().length)).toEqual(codexFiles())
+    expect(claude!.slice(at + codexFiles().length).filter((path) => codexFiles().includes(path))).toEqual([])
+  })
+
+  it("flow's approved sha is untouched", () => {
+    expect(stateOf('flow').harness_sha).toBe('59c958e3c524d138d28b3e0d5d0a076f726603234067451143f1b6872644ccc8')
+  })
+
+  it('summarize runs on a flow with no rows, and what it writes is what is committed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'flow-codex-'))
+    try {
+      const flow = join(dir, 'flow-codex')
+      expect(existsSync(join(evalDir, 'flow-codex', 'narrative.md'))).toBe(true)
+      for (const name of ['_state.json', 'metrics.md', 'narrative.md']) cpSync(join(evalDir, 'flow-codex', name), join(flow, name), { recursive: true })
+      expect(writeSummaries(flow)).toEqual({ headline: 'no variants', warnings: [] })
+      for (const name of ['metrics.md', 'narrative.md']) {
+        expect(readFileSync(join(flow, name), 'utf8'), name).toBe(readFileSync(join(evalDir, 'flow-codex', name), 'utf8'))
+      }
+      // No gate, no base and no nudge is in what a Codex flow says.
+      mkdirSync(join(flow, 'baseline'))
+      writeSummaries(flow)
+      const tables = ['metrics.md', 'narrative.md'].flatMap((name) => readFileSync(join(flow, name), 'utf8').split('\n').filter((line) => line.startsWith('|'))).join('\n')
+      expect(tables).toContain('| baseline |')
+      expect(tables).not.toMatch(/nudged|vs base|≥|≤/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('git keeps what is no measurement out of it, and takes the rows', () => {
+    const ignored = (path: string): boolean => spawnSync('/usr/bin/git', ['check-ignore', '-q', '--no-index', path], { cwd: evalDir }).status === 0
+    for (const path of ['report.html', 'state.json', 'trajectory/x.json', 'baseline/progress.txt', 'v1/private.jsonl', 'baseline/traces/x.json']) {
+      expect(ignored(`flow-codex/${path}`), path).toBe(true)
+    }
+    for (const path of ['_state.json', 'metrics.md', 'narrative.md', 'baseline/results.jsonl', 'baseline/errors.jsonl', 'baseline/probes.jsonl', 'baseline/execs.jsonl', 'baseline/summary.json']) {
+      expect(ignored(`flow-codex/${path}`), path).toBe(false)
+    }
   })
 })
 

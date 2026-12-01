@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chargeOf, costOf, cutUsd, guardCost, RUN_RESERVE_USD, SpendGuard, toReserve } from './lib/spend.js'
+import { costOf, cutUsd, guardCost, JUDGE_RESERVE_USD, RUN_RESERVE_USD, SpendGuard } from './lib/spend.js'
 
 const USAGE = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2000 }
 const JUDGE_USAGE = { input_tokens: 500, output_tokens: 50 }
@@ -24,6 +24,18 @@ describe('guardCost', () => {
   })
 })
 
+describe('guardCost beside Codex', () => {
+  it("a Codex row costs its judge's calls alone", () => {
+    expect(costOf('gpt-6.2-sol', USAGE)).toBe(0)
+    expect(guardCost({ model: 'gpt-6.2-sol', usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE })).toBeCloseTo(0.003, 12)
+  })
+
+  it('an unpriced Claude call is still priced at the highest known price', () => {
+    expect(costOf('claude-sonnet-5', USAGE)).toBeNull()
+    expect(guardCost({ model: 'claude-sonnet-5', usage: USAGE })).toBeCloseTo(costOf('claude-opus-5-5', USAGE)!, 12)
+  })
+})
+
 describe('cutUsd', () => {
   it("charges a run cut before its result event up to its reserve, as its output is a floor", () => {
     // $0.024 printed: the rest of the $1.50 reserve is charged beside it.
@@ -34,53 +46,6 @@ describe('cutUsd', () => {
 
   it('charges nothing beside a run that printed its result event', () => {
     expect(cutUsd({ model: 'claude-opus-5-5', usage: USAGE })).toBe(0)
-  })
-})
-
-describe('chargeOf', () => {
-  const ENDED = { model: 'claude-opus-5-5', usage: USAGE }
-  const usd = (charge: ReturnType<typeof chargeOf>) => guardCost(charge) + cutUsd(charge)
-
-  it("is what a failed run's error says it spent", () => {
-    expect(chargeOf({ model: 'claude-opus-5-5', usage: USAGE })).toEqual(ENDED)
-    expect(usd(chargeOf({ model: 'claude-opus-5-5', usage: USAGE }))).toBeCloseTo(0.024, 12)
-  })
-
-  it('adds what the turn before it spent, as both were billed', () => {
-    const charge = chargeOf({ model: 'claude-opus-5-5', usage: JUDGE_USAGE }, ENDED)
-
-    expect(charge).toEqual({ model: 'claude-opus-5-5', usage: { ...USAGE, input_tokens: 1500, output_tokens: 150 } })
-    expect(usd(charge)).toBeCloseTo(0.027, 12)
-  })
-
-  // Claude had started: a stream that cannot be read, or a sweep that failed, was billed as any run is.
-  it('charges an error that says nothing of its spend as a run cut short, so the cap never counts it free', () => {
-    expect(chargeOf({})).toEqual({ cut: true })
-    expect(usd(chargeOf({}))).toBe(RUN_RESERVE_USD)
-    expect(chargeOf({}, ENDED)).toEqual({ ...ENDED, cut: true })
-    expect(usd(chargeOf({}, ENDED))).toBeCloseTo(RUN_RESERVE_USD, 12)
-  })
-
-  it('keeps that either turn was cut', () => {
-    expect(chargeOf({ ...ENDED, cut: true })).toEqual({ ...ENDED, cut: true })
-    expect(chargeOf(ENDED, { ...ENDED, cut: true })).toMatchObject({ cut: true })
-  })
-})
-
-// A case stopped at its ceiling, or a judge call that gave nothing to read, was billed for more than the row can say.
-describe('toReserve', () => {
-  const ROW = { model: 'claude-opus-5-5', usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: JUDGE_USAGE, rep: 1 }
-
-  it('charges a row that says less than its reserve the reserve, what is there kept', () => {
-    expect(toReserve(ROW)).toMatchObject(ROW)
-    expect(guardCost(toReserve(ROW))).toBeCloseTo(RUN_RESERVE_USD, 12)
-    expect(guardCost(toReserve({ ...ROW, cut_usd: 0.5 }))).toBeCloseTo(RUN_RESERVE_USD, 12)
-    expect(guardCost(toReserve({}))).toBe(RUN_RESERVE_USD)
-  })
-
-  it('leaves a row charged the reserve or more as it is', () => {
-    const charged = { ...ROW, cut_usd: RUN_RESERVE_USD }
-    expect(toReserve(charged)).toBe(charged)
   })
 })
 
@@ -97,6 +62,26 @@ describe('SpendGuard', () => {
     const guard = new SpendGuard(10, 5.5)
     expect(guard.mayStart(3)).toBe(false)
     expect(new SpendGuard(10, 9).mayStart(0)).toBe(false)
+  })
+
+  it('lets 8 judged cases of $0.0343 fit in $0.30', () => {
+    expect(JUDGE_RESERVE_USD).toBe(0.035)
+    const guard = new SpendGuard(0.3, 0)
+    const judged = { model: 'gpt-6.2-sol', usage: USAGE, judge_model: 'claude-opus-5-5', judge_usage: { input_tokens: 8575, output_tokens: 0 } }
+    for (let n = 1; n <= 8; n++) {
+      expect(guard.mayStart(0, JUDGE_RESERVE_USD), `case ${n}`).toBe(true)
+      expect(guard.add(judged)).toBeCloseTo(0.0343, 12)
+    }
+    expect(guard.mayStart(0, JUDGE_RESERVE_USD)).toBe(false)
+    // Nothing judges a no-need case, so it reserves nothing.
+    for (let n = 1; n <= 5; n++) expect(guard.mayStart(0, 0), `no-need case ${n}`).toBe(true)
+  })
+
+  it("keeps a run's reserve for each case in flight, whatever the next one reserves", () => {
+    const guard = new SpendGuard(3, 0)
+    expect(guard.mayStart(2, 0)).toBe(true)
+    expect(guard.mayStart(2)).toBe(false)
+    expect(guard.mayStart(3, 0)).toBe(false)
   })
 
   it('adds what each finished case or probe cost', () => {

@@ -309,13 +309,6 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: rules, usage
     expect(JSON.stringify(probe)).not.toContain('secret-project')
   })
 
-  it('charges a probe whose stream cannot be read its reserve, as it was billed for what it did', async () => {
-    const probe = await probeListing(scenario(), 'crowd', { skill: true, crowd, base: join(root, 'runs') }, config(fakeClaude(`process.stdout.write('torn\\n')\n${ANSWER}`)))
-
-    expect(probe).toMatchObject({ failure: 'error', cut_usd: RUN_RESERVE_USD })
-    expect(sessionFolders()).toEqual([])
-  })
-
   it('removes the session folder when it times out, and records timeout, never the message', async () => {
     const tail = `emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: ${JSON.stringify(LEAK)} }] } })
 setTimeout(() => {}, 600_000)`
