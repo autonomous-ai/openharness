@@ -9,7 +9,7 @@
  * seen lost by any of this. So it is started by lib/engineProcess.ts, and one that is past its 10 s goes on. Its caller is
  * told `timeout` then, as what became of the words is unknown, and its thread stays busy until it has ended: nothing
  * spoken meanwhile is queued twice or overtakes them. One that is there 60 s after its start is named in the log, as is
- * its end, and with 4 of those no other is started.
+ * its end, and with 4 of those no other is started. All of it is in memory: a restart forgets it, the process goes on.
  *
  * It runs the `codex` a launch would, under the environment a launch has: the daemon runs under launchd (or is started by
  * an app) and never read the person's shell profile, while a launch takes its PATH from the person's interactive shell.
@@ -61,8 +61,8 @@ const APP_CODEX = join('ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'Cod
 export const APP_PACKAGE = 'OpenAI.Codex'
 const PACKAGE_CODEX = join('app', 'resources', 'codex.exe')
 
-/** Why a send failed, as the log line names it: codex's exit code; 'no binary' when it is not there or could not
- *  start; 'refused' for a thread id, a text or a home the queue will not run. */
+/** Why a send failed, as the log line names it: codex's exit code; 'no binary' when it is not there or nothing was
+ *  started; 'refused' for a thread id, a text or a home the queue will not run. */
 export type CodexQueueFailure = `exit ${number}` | 'no binary' | 'refused'
 /** Which codex a send chose, as the log names it: the ChatGPT app's own, or the one a launch would run. */
 export type CodexRan = 'app' | 'path'
@@ -73,8 +73,8 @@ export type CodexQueueResult =
   | { outcome: 'failed'; reason: Exclude<CodexQueueFailure, 'refused'>; ran: CodexRan }
 /** Past its deadline it still runs, and nothing ends it: what became of the words is not known. `ended` never rejects. */
 export interface CodexRunning { pid: number | null; ended: Promise<unknown> }
-/** Its exit code; 'not-started' when the binary could not start; 'unknown' for every other ending; at its deadline, the
- *  process itself. */
+/** Its exit code; 'not-started' when nothing was started; 'unknown' for every other ending, on Windows also a binary that
+ *  could not start; at its deadline, the process itself. */
 export type CodexRunEnd = number | 'not-started' | 'unknown' | CodexRunning
 
 export interface CodexQueueDeps {
