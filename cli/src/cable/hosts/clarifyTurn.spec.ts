@@ -121,7 +121,17 @@ describe('ClarifyTurns', () => {
     if (name === 'end') turns.ended('a')
     expect(phase('a')).toBe(name)
     turns.reported('a')
-    expect([turns.turn('a'), turns.end('a'), turns.look('a')]).toEqual([name === 'turn', name === 'end', false])
+    expect([turns.turn('a'), turns.end('a'), turns.look('a')]).toEqual([false, name === 'end', false])
+  })
+
+  // It says that its Stop came, though that hook is slow or lost.
+  it('is quiet no more from its report, and forgotten once it goes on from that', () => {
+    turns.begin('a')
+    turns.reported('a')
+    turns.wentOn('a')
+    turns.stopped('a')
+    turns.ended('a')
+    expect(phase('a')).toBe('none')
   })
 
   it('looks at the next report though its Stop and its end come after the first', () => {
