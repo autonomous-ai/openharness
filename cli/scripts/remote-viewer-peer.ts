@@ -93,6 +93,8 @@ if(process.argv.includes('--version')){console.log('2.1.0 (Claude Code)');proces
 if(process.argv.includes('status'))process.exit(0)
 process.title='claude';process.stdin.setRawMode?.(true);console.log('VIEWER_REMOTE_READY');
 process.stdin.on('data',c=>process.stdout.write('ECHO:'+c+'\\r\\n'));setInterval(()=>{},1000);
+// Asked for its lists, which nothing of Harness's ends (engines/claude/lists.ts).
+process.stdin.on('end',()=>process.exit(0));
 `, { mode: 0o700 })
   const probe = createServer().listen(0, '127.0.0.1')
   await once(probe, 'listening')
