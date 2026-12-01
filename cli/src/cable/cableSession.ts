@@ -4063,7 +4063,18 @@ export class CableSession {
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
    *  restarted rang before it (cable/notices.ts). */
   async hold(agentId: string, id: string, questions: unknown): Promise<void> {
+    const open = this.questionInbox.read(agentId)
+    // A quiet prompt of Clarify's turn (Diego, 2026-12-01) takes the place of a card with no frame of its own, and that
+    // card's close is dropped from here on: an older round dial kept its screen up. Never a pane question's: a card held
+    // over a stale one closes nothing.
+    const closed = open.ok && open.id !== id && open.id.startsWith(SHOWN_ONLY_PREFIX) && this.shows(agentId, open.id)
     this.questionInbox.set(agentId, id, questions, true)
+    if (closed) await this.sendClose(agentId, open.id)
+  }
+  /** Whether the dial has that open question as a frame or a drawer row. `refile` says whether one it was told is off it,
+   *  and marks it: for a question on its way out alone. */
+  private shows(agentId: string, id: string): boolean {
+    return !this.isRow(id) && this.questionInbox.told(agentId, id) && !this.questionInbox.refile(agentId, id)
   }
   /** What this dial would be asked again had it lost its questions, by the same rule: for a dial plugged in beside this
    *  one, which nothing else asks. */
@@ -4086,9 +4097,12 @@ export class CableSession {
     if (!this.questionInbox.close(agentId, id)) return
     // Answered: the turn goes on (its end clears it).
     if (this.liveTurns.get(agentId) === 'question') this.liveTurns.set(agentId, 'working')
-    // A close of an id the dial cannot keep, or one that does not fit a frame, names a question no frame carried
-    // (giveQuestion; a question's frame is the larger): the dial never had it, and send would drop an over-cap one as
-    // this side's bug. The inbox keeps no id past 6500 bytes; the close came anyway.
+    await this.sendClose(agentId, id)
+  }
+  /** Its close's frame. A close of an id the dial cannot keep, or one that does not fit a frame, names a question no frame
+   *  carried (giveQuestion; a question's frame is the larger): the dial never had it, and send would drop an over-cap one
+   *  as this side's bug. The inbox keeps no id past 6500 bytes; the close came anyway. */
+  private async sendClose(agentId: string, id: string): Promise<void> {
     const close = { t: 'question.close', agentId, id }
     if (this.dialKeeps(agentId, id) && fitsFrame(close)) await this.send(close)
   }
