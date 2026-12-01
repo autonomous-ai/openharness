@@ -23132,6 +23132,16 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           expect(open(all, 'claude_pane')).toEqual([ASK])
           expect(await waiting(all.port)).toEqual(said('claude_pane', { shown: 1 }))
         })
+
+        // Its session rang it outside the pane before a restart: in the pane nothing says whether the words reached it.
+        it('claude_pane: close no card back from a restart that its agent took over as it rang', async () => {
+          fileHolds(aged(1, { at: T - 60_000, keys: ['claude:s-h1'] }))
+          const all = await four()
+          await rings(all, 'claude_pane', LATER)
+          seen.host.spoke!('h1')
+          expect(open(all, 'claude_pane')).toEqual([ASK, LATER])
+          expect(await waiting(all.port)).toEqual(said('claude_pane', { shown: 1 }))
+        })
       })
 
       // As in the table of 2026-12-01: what the person said to it before is all that is known.
