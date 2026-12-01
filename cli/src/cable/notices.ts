@@ -234,10 +234,12 @@ export class Notices {
   /** The person's own next prompt to that agent, typed or by the dial's words, never another session's message: its other
    *  card was for the person, who has acted, so it goes, as before 2026-11-27. A Harness agent's next turn counts as one:
    *  its start cannot tell the two apart. Its waiting cards stay until it closes them
-   *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5), and keep that the person prompted. */
+   *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5), and keep that the person prompted: only those
+   *  of the session prompted, as a card back from a restart can be taken over by a Harness agent, whose turn names none, or
+   *  found by its pane, where another session runs now. A card with no key is its session's by its agent's id. */
   prompted(caller: Mine): void {
     const mine = this.mine(caller)
-    const heard = mine.filter((card) => card.prompted === false)
+    const heard = mine.filter(({ prompted, keys }) => prompted === false && (keys.length === 0 || keys[0] === caller.keys[0]))
     for (const card of heard) card.prompted = true
     if (heard.length > 0) this.deps.changed()
     this.drop(mine.filter(({ kind }) => kind !== 'waiting'), 'prompted')
