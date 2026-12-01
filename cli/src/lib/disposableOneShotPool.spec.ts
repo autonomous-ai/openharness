@@ -259,4 +259,270 @@ describe('DisposableOneShotPool', () => {
     expect(created.length).toBeGreaterThan(1)
     pool.shutdown()
   })
+
+  describe('a warm one that exits at once', () => {
+    const SECOND = 1_000, MINUTE = 60 * SECOND
+    const claude = (active: number) => ({ claude: active, codex: 0, cursor: 0, opencode: 0, pi: 0, commandcode: 0, kilo: 0 })
+    const READY = '[one-shot-pool] claude warm ready=1/1'
+    const failed = (n: number, then = `retry in ${SECOND * 2 ** (n - 1)}ms`) =>
+      `[one-shot-pool] claude warm spawn failed (${n}): exited at once · ${then}`
+    const failedTo = (last: number) => Array.from({ length: last }, (_, i) => failed(i + 1))
+
+    /** Its run ends as the case says: with an answer, or with its exit. */
+    class Asked extends FakeWorker {
+      answer: () => void = () => {}
+      override run(): Promise<Result> {
+        return new Promise((resolve, reject) => {
+          this.answer = () => resolve({ workerId: this.id, engine: this.engine })
+          this.onExit(() => reject(new Error('exited')))
+        })
+      }
+    }
+
+    /** A pool for [active] sessions, whose nth worker exits [lives](n) ms after its start. [starts] has when each started. */
+    async function pooled(lives: (n: number) => number, { active = 1, maxIdleMs = 10 * MINUTE } = {}) {
+      vi.useFakeTimers()
+      const began = Date.now()
+      const workers: Asked[] = [], starts: number[] = [], lines: string[] = []
+      const pool = new DisposableOneShotPool<string, Result>(async (engine) => {
+        const worker = new Asked(engine, workers.length + 1)
+        starts.push(Date.now() - began)
+        const ms = lives(workers.push(worker))
+        if (ms !== Infinity) setTimeout(() => worker.crash(), ms)
+        return worker
+      }, 300_000, (line) => lines.push(line), maxIdleMs)
+      pool.setActiveCounts(claude(active))
+      pool.setDeviceConnected(true)
+      await settle()
+      return {
+        pool, workers, starts, lines,
+        failures: () => lines.filter((line) => line.includes('warm spawn failed')),
+        readied: () => lines.filter((line) => line === READY).length,
+        /** Until [ms] after the pool began. */
+        until: (ms: number) => vi.advanceTimersByTimeAsync(ms - (Date.now() - began)),
+        /** A word asked now, and what it has come to so far. */
+        word: async () => {
+          const come: { by?: number; failed?: boolean } = {}
+          pool.run('claude', 'word').then(({ workerId }) => { come.by = workerId }, () => { come.failed = true })
+          await settle()
+          return come
+        },
+      }
+    }
+    type Rig = Awaited<ReturnType<typeof pooled>>
+
+    it('is started as one whose spawn fails: 15 times in ten minutes, and the log goes quiet', async () => {
+      const { pool, starts, lines, until } = await pooled(() => 500)
+      await until(MINUTE)
+      expect(starts).toEqual([0, 1_500, 4_000, 8_500, 17_000, 33_500])
+      await until(10 * MINUTE)
+      expect(starts).toHaveLength(15)
+      expect(starts.slice(6)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => 66_000 + n * 60_500))
+      expect(lines).toEqual([
+        '[one-shot-pool] claude target 0→1 · active=1',
+        READY,
+        ...failedTo(6),
+        failed(7, 'backing off to 60s and staying quiet'),
+      ])
+      pool.shutdown()
+    })
+
+    it('one gone before it is ready counts too', async () => {
+      vi.useFakeTimers()
+      const lines: string[] = []
+      let starts = 0
+      const pool = new DisposableOneShotPool<string, Result>(async (engine) => {
+        const worker = new FakeWorker(engine, ++starts)
+        worker.crash()
+        return worker
+      }, 300_000, (line) => lines.push(line))
+      pool.setActiveCounts(claude(1))
+      pool.setDeviceConnected(true)
+      await vi.advanceTimersByTimeAsync(MINUTE)
+      expect(starts).toBe(6)
+      expect(lines.slice(1)).toEqual(failedTo(6))
+      pool.shutdown()
+    })
+
+    it('one that lives 10 s ends the streak: it is said to be ready then, and its exit is retried after 1 s', async () => {
+      const { pool, workers, starts, failures, readied, until } = await pooled((n) => (n <= 3 ? 500 : Infinity))
+      await until(18_499)
+      expect(starts).toEqual([0, 1_500, 4_000, 8_500])
+      expect(readied()).toBe(1)
+      await until(18_500)
+      expect(readied()).toBe(2)
+      workers[3]!.crash()
+      await until(19_499)
+      expect(starts).toHaveLength(4)
+      await until(19_500)
+      expect(starts).toHaveLength(5)
+      expect(readied()).toBe(3)
+      expect(failures()).toEqual(failedTo(3))
+      // The next streak begins at 1.
+      workers[4]!.crash()
+      expect(failures()).toEqual([...failedTo(3), failed(1)])
+      pool.shutdown()
+    })
+
+    it('10 s is what it has to live', async () => {
+      const { pool, starts, failures, until } = await pooled((n) => (n === 1 ? 9_999 : 10_000))
+      await until(9_999)
+      expect(failures()).toEqual(failedTo(1))
+      await until(33 * SECOND)
+      expect(starts).toEqual([0, 10_999, 21_999, 32_999])
+      expect(failures()).toEqual(failedTo(1))
+      pool.shutdown()
+    })
+
+    it('one that exited has not lived, though its exit is not heard yet', async () => {
+      const { pool, workers, readied, until } = await pooled((n) => (n === 1 ? 500 : Infinity))
+      await until(1_500)
+      // As a process whose output another one holds open.
+      workers[1]!.dispose()
+      await until(12 * SECOND)
+      expect(readied()).toBe(1)
+      pool.shutdown()
+    })
+
+    it('one that lived, beside those that do not, is retried after 1 s', async () => {
+      const { pool, workers, starts, until } = await pooled((n) => (n === 1 || n > 4 ? Infinity : 500), { active: 4 })
+      await until(10 * SECOND)
+      expect(starts).toEqual([0, 0, 1_500, 4_000, 8_500])
+      workers[0]!.crash()
+      await until(11 * SECOND)
+      expect(starts).toEqual([0, 0, 1_500, 4_000, 8_500, 11_000])
+      pool.shutdown()
+    })
+
+    it.each<[string, number, (rig: Rig) => unknown]>([
+      ['dropped for its age', MINUTE, ({ until }) => until(MINUTE)],
+      ['dropped young, by a recycle', 10 * MINUTE, ({ pool }) => pool.recycleReady()],
+    ])('one %s is replaced at once, and its end counts for nothing', async (_, maxIdleMs, drop) => {
+      const rig = await pooled(() => Infinity, { maxIdleMs })
+      await drop(rig)
+      await settle()
+      rig.workers[0]!.crash()
+      expect(rig.starts).toHaveLength(2)
+      expect(rig.readied()).toBe(2)
+      expect(rig.failures()).toEqual([])
+      rig.pool.shutdown()
+    })
+
+    it('handed out and gone at once: a word\'s refill is the next of the streak', async () => {
+      const { pool, starts, word, failures, until } = await pooled(() => 500)
+      await until(100)
+      const first = await word()
+      await until(4_200)
+      expect(first).toEqual({ failed: true })
+      const second = await word()
+      await until(17 * SECOND)
+      expect(second).toEqual({ failed: true })
+      expect(starts).toEqual([0, 100, 1_600, 4_100, 4_200, 8_700])
+      expect(failures()).toEqual(failedTo(4))
+      pool.shutdown()
+    })
+
+    it('handed out and answered ends the streak', async () => {
+      const { pool, workers, starts, word, failures, until } = await pooled(() => 500)
+      await until(4_100)
+      const asked = await word()
+      workers[2]!.answer()
+      await until(4_600)
+      expect(asked).toEqual({ by: 3 })
+      expect(failures()).toEqual([...failedTo(2), failed(1)])
+      await until(5_600)
+      expect(starts).toEqual([0, 1_500, 4_000, 4_100, 5_600])
+      pool.shutdown()
+    })
+
+    it.each([true, false])('a cold one says nothing of the warm ones, answered: %s', async (answered) => {
+      const { pool, workers, starts, word, failures, until } = await pooled(() => 500)
+      await until(5 * SECOND)
+      const asked = await word()
+      if (answered) workers[3]!.answer()
+      await until(9 * SECOND)
+      expect(asked).toEqual(answered ? { by: 4 } : { failed: true })
+      expect(starts).toEqual([0, 1_500, 4_000, 5_000, 8_500])
+      expect(failures()).toEqual(failedTo(4))
+      pool.shutdown()
+    })
+
+    it('an engine with no session any more ends the streak', async () => {
+      const { pool, starts, failures, until } = await pooled(() => 500)
+      await until(MINUTE)
+      pool.setActiveCounts(claude(0))
+      await until(2 * MINUTE)
+      expect(starts).toHaveLength(6)
+      pool.setActiveCounts(claude(1))
+      await until(2 * MINUTE + 1_500)
+      expect(starts.slice(6)).toEqual([120_000, 121_500])
+      expect(failures()).toEqual([...failedTo(6), failed(1)])
+      pool.shutdown()
+    })
+
+    it('a start that fails once the engine has no session is in no streak of the next one', async () => {
+      const lines: string[] = []
+      let refuse = (_: Error): void => {}, starts = 0
+      const pool = new DisposableOneShotPool<string, Result>((engine) => ++starts === 1
+        ? new Promise((_, reject) => { refuse = reject })
+        : Promise.resolve(new FakeWorker(engine, starts)), 300_000, (line) => lines.push(line))
+      pool.setDeviceConnected(true)
+      pool.setActiveCounts(claude(1))
+      pool.setActiveCounts(claude(0))
+      refuse(new Error('spawn claude ENOENT'))
+      await settle()
+      pool.setActiveCounts(claude(1))
+      await settle()
+      expect(lines.filter((line) => line === READY)).toHaveLength(1)
+      pool.shutdown()
+    })
+
+    it.each<[string, (rig: Rig) => void, number[]]>([
+      ['a recycle', ({ pool }) => pool.recycleReady(), [0, 0, 1_000]],
+      ['no session', ({ pool }) => pool.setActiveCounts(claude(0)), [0, 0]],
+    ])('one dropped while it starts counts for nothing: %s', async (_, drop, starts) => {
+      const rig = await pooled(() => Infinity)
+      // Its refill starts in this turn.
+      const asked = rig.word()
+      drop(rig)
+      await asked
+      await settle()
+      expect(rig.readied()).toBe(1)
+      await rig.until(SECOND)
+      expect(rig.starts).toEqual(starts)
+      expect(rig.failures()).toEqual([])
+      rig.pool.shutdown()
+    })
+
+    it.each<[string, number, (rig: Rig) => unknown]>([
+      // Beside the sweep's: the retry's, or the replacement's own.
+      ['its exit', 2, ({ workers }) => workers[1]!.crash()],
+      ['a word', 2, ({ word }) => word()],
+      ['a recycle', 2, ({ pool }) => pool.recycleReady()],
+      ['no session', 1, ({ pool }) => pool.setActiveCounts(claude(0))],
+      ['shutdown', 0, ({ pool }) => pool.shutdown()],
+    ])('in a streak the ready one\'s timer keeps no process, and goes with it: %s', async (_, left, go) => {
+      const rig = await pooled((n) => (n === 1 ? 500 : Infinity))
+      const set = vi.spyOn(globalThis, 'setTimeout')
+      await rig.until(1_500)
+      const its = set.mock.results.at(-1)!.value as NodeJS.Timeout
+      set.mockRestore()
+      expect(its.hasRef()).toBe(false)
+      // With the sweep's.
+      expect(vi.getTimerCount()).toBe(2)
+      await go(rig)
+      await settle()
+      expect(vi.getTimerCount()).toBe(left)
+      rig.pool.shutdown()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('shut down between two starts, it leaves no timer', async () => {
+      const { pool, failures, until } = await pooled(() => 500)
+      await until(MINUTE)
+      expect(failures()).toEqual(failedTo(6))
+      pool.shutdown()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  })
 })
