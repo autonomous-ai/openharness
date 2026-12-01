@@ -899,7 +899,9 @@ static bool message_over(void)
 static void needs_follow(void)
 {
     int by = ht_tab_carousel_index(&needs_carousel) - needs.index;
-    if (by) ht_needs_turn(&needs, by);
+    if (!by) return;
+    ht_needs_turn(&needs, by);
+    s.clarify_shut = false;   // by a contact older than the last list, or on its way since
 }
 // To the page beside; past the last row's is the news.
 static void needs_step(int by, uint32_t now)
