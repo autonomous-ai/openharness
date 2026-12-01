@@ -9618,10 +9618,12 @@ describe('ObservedSource and Clarify\'s turn', () => {
     engine: 'codex' as const, sessionId: THREAD, hostHints: { TERM_PROGRAM: 'ghostty' },
     transcriptPath: `/home/u/.codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-${THREAD}.jsonl`,
   }
-  /** What is told of an agent in no turn of Clarify's, in one, in one that waits on a prompt, and after one. */
+  /** What is told of an agent in no turn of Clarify's, in one, in one that waits on a prompt, from its stop on (a turn another
+   *  plugin's Stop hook goes on with is work, and what stops while it waits was answered), and after one. */
   const NONE = { turn: false, end: false, look: false, asked: false }
   const QUIET = { turn: true, end: false, look: true, asked: false }
-  const WAITS = { turn: false, end: false, look: true, asked: true }
+  const WAITS = { turn: false, end: false, look: false, asked: true }
+  const STOPPED = { turn: false, end: false, look: true, asked: false }
   const ENDED = { turn: false, end: true, look: true, asked: false }
   const SENT = { ok: true }
 
@@ -10391,15 +10393,15 @@ describe('ObservedSource and Clarify\'s turn', () => {
     r.gens.delete(100)
   }
   const ENDS: End[] = [
-    { why: 'its stop, at its grace\'s end', told: true, given: async (r) => { r.hook('turn-stop'); await r.advance(1_499) },
+    { why: 'its stop, at its grace\'s end', told: true, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(1_499) },
       ends: (r) => r.advance(1) },
-    { why: 'its stop, by the report\'s no', told: true, reported: true, given: async (r) => { r.hook('turn-stop'); await r.advance(3_000) },
+    { why: 'its stop, by the report\'s no', told: true, reported: true, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(3_000) },
       ends: (r) => r.report() },
-    { why: 'its stop, its report early', told: true, reported: true,
+    { why: 'its stop, its report early', told: true, reported: true, from: STOPPED,
       given: async (r) => { r.report(); r.hook('turn-stop'); await r.advance(1_499) }, ends: (r) => r.advance(1) },
-    { why: 'its stop, its report in the grace', told: true, reported: true,
+    { why: 'its stop, its report in the grace', told: true, reported: true, from: STOPPED,
       given: async (r) => { r.hook('turn-stop'); await r.advance(1_000); r.report(); await r.advance(499) }, ends: (r) => r.advance(1) },
-    { why: 'its stop, with no report', told: true, reported: true, given: async (r) => { r.hook('turn-stop'); await r.advance(5_999) },
+    { why: 'its stop, with no report', told: true, reported: true, from: STOPPED, given: async (r) => { r.hook('turn-stop'); await r.advance(5_999) },
       ends: (r) => r.advance(1) },
     { why: 'its stop after its subagents\'', told: true,
       given: async (r) => {
@@ -10411,11 +10413,11 @@ describe('ObservedSource and Clarify\'s turn', () => {
       },
       ends: (r) => r.stopped() },
     { why: 'a failure', told: true, ends: (r) => r.hook('turn-error') },
-    { why: 'a failure while its stop is held', told: true, given: (r) => r.hook('turn-stop'), ends: (r) => r.hook('turn-error') },
+    { why: 'a failure while its stop is held', told: true, from: STOPPED, given: (r) => r.hook('turn-stop'), ends: (r) => r.hook('turn-error') },
     { why: 'Esc, by its owner\'s record', ends: (r) => r.escaped() },
     { why: 'an abort', ends: (r) => r.hook('turn-aborted') },
     { why: 'the person\'s next prompt', ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
-    { why: 'the person\'s next prompt, while its stop is held', given: (r) => r.hook('turn-stop'),
+    { why: 'the person\'s next prompt, while its stop is held', from: STOPPED, given: (r) => r.hook('turn-stop'),
       ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
     { why: 'the person\'s next prompt, its end told', from: ENDED, given: (r) => r.stopped(),
       ends: (r) => { expect(r.hook('turn-start')).toBe('person') } },
@@ -10433,8 +10435,8 @@ describe('ObservedSource and Clarify\'s turn', () => {
     // Claude Code says a Notification 6 s after its prompt opened, and the plugin's hook of that prompt is over by then.
     { why: 'a prompt after one its Notification alone told of', from: { ...WAITS, asked: false }, given: (r) => r.hook('needs-input'),
       ends: (r) => r.asks() },
-    { why: 'a prompt after its stop, which was blocked', given: (r) => r.hook('turn-stop'), ends: (r) => r.asks() },
-    { why: 'a Notification after its stop, which was blocked', given: (r) => r.hook('turn-stop'),
+    { why: 'a prompt after its stop, which was blocked', from: STOPPED, given: (r) => r.hook('turn-stop'), ends: (r) => r.asks() },
+    { why: 'a Notification after its stop, which was blocked', from: STOPPED, given: (r) => r.hook('turn-stop'),
       ends: async (r) => {
         r.hook('needs-input')
         expect(r.quiet()).toEqual({ ...WAITS, asked: false })
@@ -10443,7 +10445,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
     { why: 'a stop heard while it waits', from: WAITS, given: (r) => r.asks(),
       ends: async (r) => {
         r.hook('turn-stop')
-        expect(r.quiet()).toEqual({ ...WAITS, look: false })
+        expect(r.quiet()).toEqual(WAITS)
         await r.advance(1_500)
       } },
     { why: 'a failure while it waits', from: WAITS, given: (r) => r.asks(), ends: (r) => r.hook('turn-error') },
@@ -10451,7 +10453,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
     { why: 'a session-start while it waits', from: WAITS, given: (r) => r.asks(),
       ends: async (r) => {
         r.hook('session-start')
-        expect(r.quiet()).toEqual({ ...WAITS, look: false })
+        expect(r.quiet()).toEqual(WAITS)
         await r.answered()
       } },
     { why: 'its session\'s end', ends: (r) => r.hook('session-end') },
@@ -10533,7 +10535,7 @@ describe('ObservedSource and Clarify\'s turn', () => {
   })
 
   describe('a prompt it waits on', () => {
-    it('is asked quietly, and while it waits a notice is not quiet', async () => {
+    it('is asked quietly, and while it waits a notice is not quiet, nor a stop that is reported before it is heard', async () => {
       const r = await inTurn()
       r.asks()
       expect(r.quiet()).toEqual(WAITS)
