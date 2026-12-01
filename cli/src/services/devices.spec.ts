@@ -256,6 +256,12 @@ const readers = vi.hoisted(() => ({
   // Each Codex daemon lookup the devices made, with what it was given: its answer is never a server.
   servedLookup: vi.fn((_platform: NodeJS.Platform, _nesting?: unknown) => async (asks: readonly unknown[]) => asks.map(() => undefined)),
 }))
+/** sess-1 is Claude Code's process 4242, and what its own record says of a turn. */
+const recorded = (says: 'idle' | 'busy'): void => {
+  readers.known.set('sess-1', 'terminal')
+  readers.owners.set('sess-1', { engine: 'claude', pid: 4242 })
+  readers.working.set('sess-1', says === 'busy')
+}
 vi.mock('../lib/sessionSearch/external.js', async (real) => ({
   ...await real<typeof import('../lib/sessionSearch/external.js')>(),
   OpenSessions: class {
@@ -10963,7 +10969,10 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       'leaves the person where they were: 100 s after their prompt, the ring after it is %s %i ms later', async (_, after, rung) => {
         const { port, listener } = listed()
         there(port)
-        await vi.advanceTimersByTimeAsync(100_000)
+        // Clarify goes to an agent at rest alone, its record idle.
+        await stop(port)
+        recorded('idle')
+        await vi.advanceTimersByTimeAsync(100_000 - STOP_HOOK_GRACE_MS)
         await clarified(port)
         await vi.advanceTimersByTimeAsync(after)
         notify(listener)
@@ -11040,8 +11049,11 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.observed(hook('turn-start'))
       expect(asks(listener)).toEqual(YES)
       notify(listener)
+      // Its turn ends with that report.
       expect(asks(listener)).toEqual(NOTICE)
-      await vi.advanceTimersByTimeAsync(599_000)
+      await stop(port)
+      recorded('idle')
+      await vi.advanceTimersByTimeAsync(599_000 - STOP_HOOK_GRACE_MS)
       await clarified(port)
       await vi.advanceTimersByTimeAsync(1_000)
       expect(asks(listener)).toEqual(NUDGED)
@@ -11212,7 +11224,13 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     const NOT_SENT = { ok: false, message: 'Not sent. Try again.' }
 
     /** `voice`: a whole recording, begun as given. */
-    interface Dial { say(message: Record<string, unknown>): void; voice(begin: Record<string, unknown>): void; heard: Array<Record<string, unknown>> }
+    interface Dial {
+      say(message: Record<string, unknown>): void
+      voice(begin: Record<string, unknown>): void
+      heard: Array<Record<string, unknown>>
+      /** Its cable is pulled. */
+      pull(): Promise<void>
+    }
     const ROUND = { product: 'harness', proto: 3, fw: '0.1.6', appFilter: 'v1', questionTier: 'v1' }
     const NEEDS = { ...ROUND, needs: 'v1' }
     const POD = { product: 'harness', proto: 3, fw: '0.1.16', board: 'pro', swarms: 'members-v1', appFilter: 'v1' }
@@ -11270,7 +11288,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             for (const pcm of heardClip()) feed(Buffer.from(encodeCableFrame(CableType.Pcm, pcm)))
             say({ t: 'voice.end', uploadId })
           }
-          dials.push({ say, voice, heard })
+          dials.push({ say, voice, heard, pull: () => session.stop() })
         }
         await vi.advanceTimersByTimeAsync(0)
         await run(dials)
@@ -12154,7 +12172,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await vi.waitFor(() => expect(items(framed(dial, 'needs').at(-1))).toContainEqual(expect.objectContaining({ id, act: 'vc' })))
           const route = vi.spyOn(host(), 'sendTurn')
           dial.say({ t: 'clarify', id, requestId: 'press-1' })
-          // In the frame's own tick: whose session it is was just checked.
+          await vi.advanceTimersByTimeAsync(0)
           expect(route.mock.calls).toEqual([[ID, clarify(id, ASK), 'clarify']])
           await vi.waitFor(() => expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })]))
           expect(await poll).toEqual({ text: clarify(id, ASK) })
@@ -12247,6 +12265,219 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
+      // A press right after the ring comes while the agent writes its last words, most often. Queued behind that turn, its
+      // start could not be told from another's, and that one would be held quiet (Diego, 2026-12-01).
+      describe('on, pressed while its agent works', () => {
+        beforeEach(clarifyOn)
+        /** sess-1 in the person's turn, which rang: the card's id. */
+        const working = ({ port, listener }: ReturnType<typeof listed>): string => {
+          port.observed(hook('turn-start'))
+          recorded('busy')
+          return ring(listener, ASK)
+        }
+        const rests = async (port: DevicesPort) => {
+          recorded('idle')
+          await stop(port)
+        }
+        /** What the mod's poll was given, nothing yet. */
+        const given = (port: DevicesPort) => {
+          const took: { text?: string } = {}
+          void polls(port).then((answer) => Object.assign(took, answer))
+          return took
+        }
+
+        it('waits, its card claimed and its row there, and goes once it rests, in a turn of its own', async () => {
+          const all = listed()
+          const { port, listener } = all
+          await plugged([NEEDS], async ([dial]) => {
+            const id = working(all)
+            const took = given(port)
+            const route = vi.spyOn(host(), 'sendTurn')
+            await press(dial, id, 'press-1')
+            await vi.advanceTimersByTimeAsync(10_000)
+            expect([framed(dial, 'clarify.result'), took, route.mock.calls]).toEqual([[], {}, []])
+            expect(rows().map((row) => row.id)).toEqual([id])
+            await rests(port)
+            expect(route.mock.calls).toEqual([[ID, clarify(id, ASK), 'clarify']])
+            expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })])
+            expect([took, left(listener), rows()]).toEqual([{ text: clarify(id, ASK) }, [], []])
+            expect(ends()).toEqual(['[device] notice · clarify'])
+            // Its start is told from any other.
+            port.observed(hook('turn-start'))
+            expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true })).toEqual({ nudge: false })
+          })
+        })
+
+        it('is refused in its name 20 s later, and nothing is sent, closed or quiet', async () => {
+          const all = listed()
+          const { port, listener } = all
+          await plugged([NEEDS], async ([dial]) => {
+            const id = working(all)
+            const took = given(port)
+            await press(dial, id, 'press-1')
+            await vi.advanceTimersByTimeAsync(19_999)
+            expect(framed(dial, 'clarify.result')).toEqual([])
+            await vi.advanceTimersByTimeAsync(1)
+            expect(framed(dial, 'clarify.result'))
+              .toEqual([answer(id, 'press-1', { ok: false, message: 'api is busy. Try again when it is done.' })])
+            expect([took, left(listener), rows().map((row) => row.id), ends()]).toEqual([{}, [ASK], [id], []])
+            expect(logs.filter((line) => line.startsWith('[cable] cable: clarify'))).toEqual(['[cable] cable: clarify → refused'])
+            // The turn it waited for, and the next, are the person's.
+            expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true })).toEqual({ nudge: false })
+            await rests(port)
+            port.observed(hook('turn-start'))
+            expect(listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: true })).toEqual({ nudge: true })
+          })
+        })
+
+        // The person's, a cron's round, another session's: nothing says which. The wait goes on, and none is Clarify's.
+        it.each([['the person\'s or a cron\'s', {}], ['another session\'s', { relayed: true }]])(
+          'goes on over a start meanwhile: %s', async (_, over) => {
+            const all = listed()
+            const { port, listener } = all
+            await plugged([NEEDS], async ([dial]) => {
+              const id = working(all)
+              const took = given(port)
+              await press(dial, id, 'press-1')
+              await stop(port)
+              port.observed(hook('turn-start', over))
+              await vi.advanceTimersByTimeAsync(10_000)
+              expect([framed(dial, 'clarify.result'), took, left(listener)]).toEqual([[], {}, [ASK]])
+              await rests(port)
+              expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: true })])
+              expect(took).toEqual({ text: clarify(id, ASK) })
+            })
+          })
+
+        it.each<[string, string, (all: ReturnType<typeof listed>, id: string) => unknown, number?]>([
+          ['its session ended', 'Not sent. Its session changed.', ({ port }) => port.observed(hook('session-end'))],
+          ['it was cleared', 'Not sent. Its session changed.', ({ port }) => {
+            port.observed(hook('session-end'))
+            port.observed(hook('session-start', { sessionId: 'sess-2' }))
+          }],
+          // Before the wait is over: the devices look at the processes every 30 s.
+          ['it left the list', 'Answered elsewhere.', async () => {
+            readers.ended.add(4242)
+            await vi.advanceTimersByTimeAsync(15_000)
+          }, 16_000],
+          ['its agent closed the card', 'Answered elsewhere.', async ({ port, listener }, id) => {
+            expect(listener.noticeDone({ engine: 'claude', sessionId: 'sess-1' }, id)).toEqual({ closed: 1 })
+            await rests(port)
+          }],
+        ])('is sent to nobody when %s meanwhile', async (_, message, happens, after = 0) => {
+          const all = listed()
+          await plugged([NEEDS], async ([dial]) => {
+            await vi.advanceTimersByTimeAsync(after)
+            const id = working(all)
+            const took = given(all.port)
+            await press(dial, id, 'press-1')
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(framed(dial, 'clarify.result')).toEqual([])
+            await happens(all, id)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1', { ok: false, message })])
+            await vi.advanceTimersByTimeAsync(20_000)
+            expect(took).toEqual({})
+            expect(framed(dial, 'clarify.result')).toHaveLength(1)
+          })
+        })
+
+        it('goes all the same with its cable pulled, which is told nothing', async () => {
+          const all = listed()
+          const { port, listener } = all
+          await plugged([NEEDS], async ([dial]) => {
+            const id = working(all)
+            const took = given(port)
+            await press(dial, id, 'press-1')
+            await vi.advanceTimersByTimeAsync(5_000)
+            await dial.pull()
+            await rests(port)
+            expect([took, left(listener), framed(dial, 'clarify.result')]).toEqual([{ text: clarify(id, ASK) }, [], []])
+            expect(logs).toContain('[cable] cable: clarify open → not opened')
+          })
+        })
+
+        it('is told it is on its way at a second press, the other dial\'s and a Voice on that card', async () => {
+          const all = listed()
+          const { port } = all
+          await plugged([NEEDS, NEEDS], async ([dial, other]) => {
+            const id = working(all)
+            const took = given(port)
+            const route = vi.spyOn(host(), 'sendTurn')
+            await press(dial, id, 'press-1')
+            await vi.advanceTimersByTimeAsync(1_000)
+            // The same request again is the same press.
+            await press(dial, id, 'press-1')
+            await press(dial, id, 'press-2')
+            await press(other, id, 'press-1')
+            const sending = { ok: false, message: 'Still sending.' }
+            expect([framed(dial, 'clarify.result'), framed(other, 'clarify.result')])
+              .toEqual([[answer(id, 'press-2', sending)], [answer(id, 'press-1', sending)]])
+            expect(host().replyPin(id, ID)).toEqual(sending)
+            await rests(port)
+            expect(framed(dial, 'clarify.result').slice(1)).toEqual([answer(id, 'press-1', { ok: true }), answer(id, 'press-1', { ok: true })])
+            expect(route).toHaveBeenCalledTimes(1)
+            expect(took).toEqual({ text: clarify(id, ASK) })
+          })
+        })
+
+        // It rests at the end of the wait, and its mod, gone by then, is waited for too.
+        it('is answered long before the dial\'s 80 s, at the longest', async () => {
+          const all = listed()
+          const { port, listener } = all
+          await plugged([NEEDS], async ([dial]) => {
+            const id = working(all)
+            const took = given(port)
+            await press(dial, id, 'press-1')
+            await vi.advanceTimersByTimeAsync(20_000 - STOP_HOOK_GRACE_MS - 1)
+            port.inboxGone('p1')
+            await rests(port)
+            await vi.advanceTimersByTimeAsync(6_000)
+            expect(framed(dial, 'clarify.result'))
+              .toEqual([answer(id, 'press-1', { ok: false, message: 'api is not listening yet. Try again in a moment.' })])
+            expect([took, left(listener)]).toEqual([{}, [ASK]])
+          })
+        })
+
+        // No button is there for one; a press from an old list goes as its route says.
+        it('waits for no agent of another source, whose turn is not told', async () => {
+          const rests = vi.spyOn(ObservedSource.prototype, 'rests')
+          const prompt = vi.fn(async () => ({ outcome: 'sent' as const }))
+          const subs: HerdrSubscriber[] = []
+          let list: Promise<HerdrAnswer> | undefined
+          const agent = { pane_id: 'w1:p1', agent: 'claude', agent_status: 'working', cwd: '/work/api',
+            agent_session: { kind: 'id', agent: 'claude', value: 'sess-h' } }
+          const { listener } = devices({ orca: { ...orca, platform: 'darwin', onPath: (name) => `/opt/${name}/bin/${name}` }, tty: async () => undefined,
+            herdr: {
+              request: () => (list = Promise.resolve<HerdrAnswer>({ ok: true, result: { type: 'agent_list', agents: [agent] } })),
+              subscribe: (_entries, to) => { subs.push(to); return { close: () => {} } },
+              prompt, socketStamp: () => '1:1', binary: () => undefined,
+            } })
+          await plugged([NEEDS], async ([dial]) => {
+            seen.host.watching!(true)
+            subs[0].started()
+            await list
+            const id = ring(listener, ASK, 'sess-h')
+            await press(dial, id, 'press-1')
+            expect(framed(dial, 'clarify.result')).toHaveLength(1)
+            expect(rests).not.toHaveBeenCalled()
+          })
+        })
+      })
+
+      it('off, pressed while its agent works is refused at once, and waits for nothing', async () => {
+        const rests = vi.spyOn(ObservedSource.prototype, 'rests')
+        const all = listed()
+        await plugged([NEEDS], async ([dial]) => {
+          all.port.observed(hook('turn-start'))
+          recorded('busy')
+          const id = ring(all.listener, ASK)
+          await press(dial, id, 'press-1')
+          expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1')])
+          expect(rests).not.toHaveBeenCalled()
+        })
+      })
+
       // A person told that it did not reach would press again, and the agent would be asked twice.
       it('on, that reached its agent says so, though the desk throws at clarified', async () => {
         clarifyOn()
@@ -12277,7 +12508,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await vi.waitFor(() => expect(framed(dial, 'clarify.result')).toHaveLength(2))
           expect(ends()).toEqual(['[device] notice · clarify'])
           expect(logs.filter((line) => line.startsWith('[cable] cable: clarify'))).toEqual(
-            ['[cable] cable: clarify → refused', '[cable] cable: clarify → sent'])
+            ['[cable] cable: clarify → refused', '[cable] cable: clarify → sent', '[cable] cable: clarify open → not opened'])
           expect(logs.filter((line) => [LINE, 'Your dial notice', id, 'ffffffff', 'sess-1', 'press-'].some((word) => line.includes(word)))).toEqual([])
         })
       })
@@ -12498,7 +12729,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const { port, listener } = attached()
         const poll = polls(port)
         const id = ring(listener, ASK)
-        expect(await host().clarify(id)).toEqual({ ok: true })
+        expect(await host().clarify(id)).toEqual({ ok: true, agentId: ID })
         expect(await poll).toEqual({ text: clarify(id, ASK) })
         const counts = await counted(port)
         expect(moved(counts)).toEqual(['dial_used_installation_days', 'dial_wait_none'])
@@ -19858,6 +20089,7 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       port.observed(hook('turn-start'))
       port.observed(hook('turn-stop'))
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      recorded('idle')
       const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
       expect(await host().sendTurn(ID, 'Say more.', 'clarify')).toEqual({ ok: true })
       expect(await poll).toEqual({ text: 'Say more.' })
@@ -20289,6 +20521,11 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
     it('Clarify\'s turn counts no yes for a stop that asks, and no rang for its notice', async () => {
       const { port, listener } = withNotices()
       await heldYes(port, listener)
+      // The turn that yes kept going ends, as reported: Clarify goes to an agent at rest alone, its record idle.
+      port.observed(hook('turn-stop'))
+      expect(nudge(listener, 'sess-1', false)).toEqual({ nudge: false })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
+      recorded('idle')
       const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
       expect(await host().sendTurn(ID, 'Say more.', 'clarify')).toEqual({ ok: true })
       expect(await poll).toEqual({ text: 'Say more.' })

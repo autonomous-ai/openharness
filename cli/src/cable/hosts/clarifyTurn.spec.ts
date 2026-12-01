@@ -1,48 +1,39 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX, ClarifyTurns, isClarifyStart, type ClarifySent } from './clarifyTurn.js'
+import { clarifyBusy, CLARIFY_REST_MS, CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX, ClarifyTurns, isClarifyStart, type ClarifySent }
+  from './clarifyTurn.js'
 
 const NOW = 1_700_000_000_000
 
-/** Sent at the agent's prompt, after its 3rd start and 2 stops; not answered yet. */
-const REST: ClarifySent = { sure: true, rest: true, begun: 3, stops: 2 }
-/** Sent into the turn of its 3rd start. */
-const WORK: ClarifySent = { ...REST, rest: false }
-/** What was heard at rest, and at work with one stop since. */
-const AT_REST = { begun: 3, stops: 2, stoppedAt: NOW - 60_000, now: NOW }
-const AT_WORK = { begun: 3, stops: 3, stoppedAt: NOW, now: NOW }
+/** Sent at the agent's prompt, 7 things heard of it by then; not answered yet. */
+const SENT: ClarifySent = { sure: true, heard: 7 }
+const HEARD = { heard: 7, now: NOW }
 
-it('gives a start 15 s, a turn 10 minutes, and keeps 20 agents', () => {
-  expect([CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX]).toEqual([15_000, 600_000, 20])
+it('waits 20 s for an agent to rest, gives a start 15 s, a turn 10 minutes, and keeps 20 agents', () => {
+  expect([CLARIFY_REST_MS, CLARIFY_START_MS, CLARIFY_TURN_MS, CLARIFY_TURNS_MAX]).toEqual([20_000, 15_000, 600_000, 20])
+})
+
+it('is refused in these words where its agent does not rest', () => {
+  expect(clarifyBusy('api')).toBe('api is busy. Try again when it is done.')
 })
 
 describe('isClarifyStart', () => {
   it.each([
-    ['at rest, before its route answered', REST, AT_REST],
-    ['at rest, as its route answered', { ...REST, answeredAt: NOW }, AT_REST],
-    ['at rest, 15,000 ms after', { ...REST, answeredAt: NOW - 15_000 }, AT_REST],
-    ['at rest, by a clock that went back 15,000 ms', { ...REST, answeredAt: NOW + 15_000 }, AT_REST],
-    ['at work, at a stop since', WORK, AT_WORK],
-    ['at work, 15,000 ms after it', WORK, { ...AT_WORK, stoppedAt: NOW - 15_000 }],
-    ['at work, after two stops since', WORK, { ...AT_WORK, stops: 4 }],
-    ['at work, long after its route answered', { ...WORK, answeredAt: NOW - 600_000 }, AT_WORK],
-    ['at work, by a clock that went back 15,000 ms', WORK, { ...AT_WORK, stoppedAt: NOW + 15_000 }],
+    ['before its route answered', SENT, HEARD],
+    ['as its route answered', { ...SENT, answeredAt: NOW }, HEARD],
+    ['15,000 ms after', { ...SENT, answeredAt: NOW - 15_000 }, HEARD],
+    ['by a clock that went back 15,000 ms', { ...SENT, answeredAt: NOW + 15_000 }, HEARD],
   ])('is it: %s', (_, sent, heard) => {
     expect(isClarifyStart(sent, heard)).toBe(true)
   })
 
   it.each([
-    ['not sure, at rest', { ...REST, sure: false }, AT_REST],
-    ['not sure, at work', { ...WORK, sure: false }, AT_WORK],
-    ['another start since, at rest', REST, { ...AT_REST, begun: 4 }],
-    ['another start since, at work', WORK, { ...AT_WORK, begun: 4 }],
-    ['at rest, 15,001 ms after its route answered', { ...REST, answeredAt: NOW - 15_001 }, AT_REST],
-    ['at rest, a stop since', REST, { ...AT_REST, stops: 3, stoppedAt: NOW }],
-    ['at rest, a stop since and its route answered', { ...REST, answeredAt: NOW }, { ...AT_REST, stops: 3, stoppedAt: NOW }],
-    ['at work, no stop since', WORK, { ...AT_WORK, stops: 2 }],
-    ['at work, 15,001 ms after the stop', WORK, { ...AT_WORK, stoppedAt: NOW - 15_001 }],
+    ['not sure', { ...SENT, sure: false }, HEARD],
+    ['not sure, as its route answered', { ...SENT, sure: false, answeredAt: NOW }, HEARD],
+    ['anything heard of it since', SENT, { ...HEARD, heard: 8 }],
+    ['anything heard of it since, as its route answered', { ...SENT, answeredAt: NOW }, { ...HEARD, heard: 8 }],
+    ['15,001 ms after its route answered', { ...SENT, answeredAt: NOW - 15_001 }, HEARD],
     // How long ago is not known then, and any doubt rings.
-    ['at rest, by a clock that went back 15,001 ms', { ...REST, answeredAt: NOW + 15_001 }, AT_REST],
-    ['at work, by a clock that went back 15,001 ms', WORK, { ...AT_WORK, stoppedAt: NOW + 15_001 }],
+    ['by a clock that went back 15,001 ms', { ...SENT, answeredAt: NOW + 15_001 }, HEARD],
   ])('is not it: %s', (_, sent, heard) => {
     expect(isClarifyStart(sent, heard)).toBe(false)
   })
