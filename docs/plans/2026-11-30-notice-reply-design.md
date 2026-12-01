@@ -4,6 +4,11 @@ Status: approved by the PM on 2026-11-30 for the plan, with P1 to P22 as picked;
 agent's run, and a release each wait for Diego's own word. Where the plan's "What the spec gets wrong" differs from this
 text, the plan binds.
 
+**Changed on 2026-12-01: what Clarify is.** Diego: the person read the notice and it did not say enough to decide; a press
+of Clarify has the agent ask that question again, with all of it, **in its own app**. The notice leaves the dial, the
+person goes on in the app, and **nothing of it rings on the dial again**. Text A, which had the agent ring again, is gone,
+and with it all that let that ring through. Where the plan of 2026-11-30 still says otherwise, this text binds.
+
 **No build, test, Claude Code, Codex or device was run for this document.** What it says of today's code was read in the
 code; what it says of an engine's behavior was read in #4690's design and the Part 5 plan, whose authors measured it.
 
@@ -33,13 +38,15 @@ glass: answering by voice with the card attached, so the agent knows which of it
    the bell. ✕, a swipe or the physical button set it aside, and it never comes back by itself.
 3. It does not take the screen while the person is with that agent, nor for `--proceeding`.
 4. Voice or Clarify reached the agent: that card goes. Failed, cancelled, nothing heard: it stays.
-5. Clarify counts as the answer: the card is not given back, also when the agent does not ring again.
+5. Clarify (2026-12-01) asks the agent for the question again, in full, in its own app. The card goes as Clarify reaches
+   it and is not given back. During that turn nothing of that agent rings or opens a screen on any dial.
 6. A typed prompt to the agent, or plain voice from its face that reached it, takes away **all** that agent's cards.
 7. `--done`, the agent off, `/clear` (also in a Harness pane and in Codex), 24 hours and the caps take a card away.
 8. After Voice, with another card waiting: the next page.
 9. A permission, a plan or a question with choices: no buttons, "Answer in <app>", and it takes the screen when the
    person is away. A Harness pane keeps its own answer screens.
-10. Clarify sends the edited text A, after it has been tried.
+10. Clarify sends the text in "The text" (2026-12-01), and its app comes to the front as it was sent, as a tap on the
+    card's text does. Clarify stays off by its constant until Diego turns it on.
 
 ### Not met yet, and why
 
@@ -58,6 +65,9 @@ Said plainly, so nobody finds it later:
 - **5 across a restart of the devices in the middle of a send**: the card can come back as a row.
   *For the person:* a question they just answered is behind the bell again, silent, and answering it twice tells the
   agent twice.
+- **5 where Clarify's turn is not known for certain** ("Clarify's turn"): nothing is held back there, so the agent may
+  ring. *For the person:* a ring they did not need. The other way round a question they never saw would be swallowed.
+- **5 when the person does not go to the app:** the question is nowhere on the dial. It is in the agent's app, by decision.
 
 Each errs the same way: the card stays, and `--done`, the buttons where there are any, or 24 hours end it.
 
@@ -200,8 +210,11 @@ recording in which nothing was heard, until the page turns.
 ### Clarify, pressed
 
 One tap sends (Diego: no Undo). `clarify {id, requestId}`; the button reads `Sending`. `clarify.result` ok: the row is
-gone with the `needs` sent before it, and the dial goes to the next page, else back to the view it came from. Not ok: the
-page stays with the daemon's line in the machine and age row. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
+gone with the `needs` sent before it, and the message screen says `Continue in <app>` for 3 s or until a tap, then the
+next page, else the view it came from (an unknown app: `Continue in the app`). A new card waits behind that screen, as
+behind any message. The daemon then opens the agent in its app, by the same call as a tap on the card's text and after the
+result is sent, so a slow app never holds the dial. An open that fails, or an agent nothing can open, changes nothing:
+Clarify was sent. A resend of the same request opens nothing again. Not ok: the page stays with the daemon's line in the machine and age row. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
 `No answer. Check your computer.` on that line, both buttons on again; a press while the first still holds its claim is
 answered `Still sending.` A Voice keeps today's 65 s, which ends only the wait: the card still goes if the words reached.
 
@@ -213,7 +226,7 @@ opened again. One an agent, plus today's news. A needs row keeps no read mark. `
 
 ### Copy
 
-`Voice`, `Clarify`, `Again`, `Sending`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered elsewhere.`,
+`Voice`, `Clarify`, `Again`, `Sending`, `Continue in <app>`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered elsewhere.`,
 `No answer. Check your computer.`, `Still sending.` and the routes' own sentences, which exist today. No plan and no voice limit is named.
 
 ## Sending
@@ -246,14 +259,19 @@ My reply to your dial notice <id>, asked <age>:
 > <quote>
 ```
 
-Clarify (Diego's edited A, word for word, pending the trial):
+Clarify (the PM's draft of 2026-12-01 with the four changes below; Diego has not approved the words):
 
 ```
-Clarify your dial notice before I answer. This is not an answer: for this ask, do not choose, start, continue or change anything. In 3 short lines, tell me what you need from me, my options, and what you suggest. Then ring my dial again with one clearer line and your suggestion, --waiting, even though you rang for this before, and end your turn. The card below is closed; leave your other cards open.
+Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is going on, why you need me, each option and what it leads to, and what you suggest and why. You may read to get this right. This is not an answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.
 
 Your dial notice <id>, asked <age>:
 > <quote>
 ```
+
+Against the draft: (1) `You may read to get this right.` is new: "do not start anything" could keep it from looking up
+what the person is missing. (2) `this turn` for `for it`: every notice of that turn is held back, not that ask's alone, so
+the words must not invite another. (3) `That card is closed;` is new: it is, and the skill would have the agent close it,
+where `--done all` takes its other cards. (4) `Then end your turn.` is last, after all it must do before.
 
 `<id>`: 8 hex digits, from the desk. `<age>`: `just now`, `N min ago`, `N h ago`, by the wall clock at the send, never
 negative. `<quote>`: `JSON.stringify(line)` of the desk's own line.
@@ -314,24 +332,75 @@ other dial voice keeps `send`. A delivery under an id waits for the running turn
 20 s still `queued` it is taken back with `cancelDelivery` and the dial says the agent is busy; one the pane is already
 taking is waited for, at most 65 s in all.
 
-## After Clarify: the agent rings again
+## Clarify's turn
 
-Nothing on the dial holds the ask now, so nothing may refuse the new ring. For that agent, from the moment Clarify
-reached it until its next ring or 10 minutes, whichever comes first (`excusedAt`, one time an agent):
+The words say not to ring. That is not enough: the dial skill and the session-start line tell the agent to ring before it
+ends a turn that leaves the person something to decide, the second look tells it so again, and every turn's end may ring by
+itself. So the devices hold that turn quiet. **The risk is the other way round: a real Needs you swallowed.** Each rule
+below ends the quiet on doubt.
 
-1. `NoticeLimits`: its minute and its repeated-line entries are dropped, and its next card takes no part of the hour's
-   twenty.
-2. Presence: Clarify's own start is not the person being there. It answers a new source, `clarify`: like `dial` for the
-   follow, `clearRang` and `clearNudged`, but it neither sets nor deletes `prompted`, is not `byPerson` for the counts,
-   and runs no `prompted` end. A person who was there before it (within 2 minutes, app in front, shown) still makes the
-   ring quiet, by decision 3.
-3. A second waiting card of the same agent does not silence the new one on a `needs: "v1"` dial. On other dials today's
-   rule stays.
-4. The second look (Part 5) does not run for Clarify's own turn: from Clarify's start until the next `person` or `dial`
-   start (or 10 minutes) a stop of that agent is answered as one already nudged. An agent that only explains is not
-   pushed to ring; its explanation is on its face and in its terminal.
-5. The dial skill's "One notice per ask, never twice." gets "Ring again only when the person's Clarify asks for it."
-   Clarify's own words carry the same, so an old skill works too.
+### When it begins
+
+The start of the turn Clarify's words make, as its own prompt hook tells it (`observed.ingest` answers `clarify`). A hook
+says nothing of its prompt's words, so a start is known to be Clarify's only by its place, and only when **all** hold:
+
+1. the agent's own hooks have been heard since the devices started, and the route records the send in the line of the
+   agent's starts (`Entry.dialPrompts`). Elsewhere Clarify has no button (`act` `v`): its turn could not be told;
+2. no other start of that session was heard since the send, and no words of the dial are ahead of it in the line;
+3. the agent was at rest at the send and the start came before the answer or within 15 s of it; or it was at work, a stop
+   of it was heard after the send, and the start came within 15 s of the latest stop.
+
+Else the record is used up and the start reads `dial`: nothing is held back. The 15 s is `CLARIFY_START_MS`; a start that
+comes later, when `/compact` or a long Stop hook stood between, is not held quiet.
+
+Left, and said plainly: someone who presses Enter in that very session between the send and its start (a moment for a typed
+route, up to 5 s for the mod's poll) has their prompt taken for Clarify's. They are at that session. Clarify's own start
+then follows and ends it.
+
+### When it ends
+
+At the first of: its turn's end as told (done, error, aborted, idle by the transcript where Claude Code says no Esc);
+**any next start** of that session, whoever wrote it; a prompt that waited in it being over (the person answered a
+question, a plan or a permission: what comes after is work, in the same turn, and its ring is real); `session-end`, the
+agent leaving the list; 10 minutes from its start (`CLARIFY_TURN_MS`); a restart of the devices. It is kept in memory, one
+an agent, 20 agents, the oldest out. After it, everything is as usual at once.
+
+| Where the agent is | Begins by | Ends by | Not certain |
+|---|---|---|---|
+| Claude Code in Orca, Terminal, iTerm2, Ghostty, kitty, WezTerm, Zellij, Rex, cmux, VS Code or Cursor terminal, typed into or by the mod, its hooks heard | its prompt hook | its Stop hook; Esc by the transcript | a Stop and an Esc both lost: the next start, else 10 min |
+| VS Code's and Cursor's Claude panel, the Claude app, with the mod and the hooks heard | the same | the same | the same |
+| Claude Code in herdr listed by herdr alone, or any session with no hook heard since the devices started, or a route that keeps no record | not known | | no Clarify button |
+| Codex anywhere | | | no Clarify button (Diego said yes to Claude Code alone) |
+| A Harness pane, Orca's chats, opencode, Herdr's and cmux's own rows | | | no button at all, as before |
+
+A background process of that session that rings during the turn, and a subagent of it, are held back too: their caller is
+the session.
+
+### What is held back, in that turn and for that agent alone
+
+1. **`harness device notify`**, every kind: no card, no ring, no row, nothing of the limits taken, `rangThisTurn` not set.
+   It answers a fourth word, **`not needed`**, exit 0, nothing on stderr, no id. Not `limited` or `no dial`, which an agent
+   may read as "try again"; not `shown`, which is untrue and has an id to close. The skill already says the answer carries
+   the ask whichever word it prints, so its text does not change. An older `harness` on the agent's PATH prints `no dial`
+   for a word it does not know, and exits 0. `--done` and `--list` work as ever.
+2. **The second look:** a stop of that turn that asks is answered `nudged` (no block, no `dial_nudge_*`), also when its
+   report comes after the turn's end. It is over at the next start of the session, whoever wrote it, and 10 minutes at most.
+3. **The turn's own end.** The card is gone, so the rule that kept its agent's ends silent (`rule:notice`) no longer
+   holds: without this the end would ring as any turn's. It is `silent`, its tile and answer drawn, in All and in Needs
+   you. A turn that **failed** is put in the drawer without a ring (`list`): nothing was asked again, and the card is gone.
+4. **A question, plan or permission it waits on:** no ring and no screen, on every dial. Its row stays in the list, behind
+   the bell, with `Answer in <app>` (decided by the PM's order of 2026-12-01): it really blocks the agent, and the bell is
+   then the only way back to it. On a dial without `needs` the same question is held for its row and not asked. A wait that
+   came in that turn does not become new when the turn's quiet ends.
+5. **Its other cards.** None rings by what Clarify did: not a card that stood behind the one that went (`settle`, `held`),
+   not a quiet one at that turn's end (`rouse`): it stays quiet and is asked at the next turn's end.
+
+### Its start, for the rest
+
+Clarify's start is nobody being there and no answer: it is not `byPerson`, closes no card (`prompted`), takes no voice or
+draft that waits to be counted (`usage.turnStarted` is not called for it), leaves nothing `unwaited`, and clears
+`rangThisTurn` as any prompt does. For presence it is any start that is not the person's. Nothing is excused: the limits
+(`NoticeLimits`), presence and the skill's "One notice per ask, never twice" have no exception any more.
 
 ## Typing
 
@@ -388,6 +457,19 @@ types into its children with `orca terminal send`). Diego's children do not ring
 to them), so nothing of theirs is lost; but anyone else who drives, through Orca, agents that do ring loses their cards
 unseen. Nothing in the hook or the transcript can tell. Written: accepted, and said in the release note; the alternative is that typing closes nothing for an agent in Orca.
 
+### Open before typing is turned on (the maintainer's side, 2026-12-01)
+
+Not checked here and not in the branches, as typing is not in them. Each is settled, or shown wrong, before it is:
+- a durable cron and a routine may not be in `session_crons` (`.claude/scheduled_tasks.json` of the folder, also another
+  session's): their file being there, stat alone, would have to count as a cron;
+- a Stop that is blocked goes on with no turn start, so its bit has to go as the yes is answered;
+- T-cron also measures a one-shot and a `/loop`'s wake-up, which leave the list as they fire, close to a typed prompt;
+- `background_tasks` that holds an agent, an Artifact's comment, "Background agent … was stopped by the user." and
+  "Continue from where you left off.": not known, so nothing closes;
+- Codex's goals, auto-compaction, the ChatGPT app's automations and a program's `codex queue` were not driven: Codex closes
+  nothing by typing until they were;
+- P9: the maintainer's own PM wakes children with `orca terminal send`, and those may ring.
+
 ## `/clear` and `/new`
 
 - Claude Code outside a pane: `session-end` (today).
@@ -417,7 +499,7 @@ answered and before the dial is told, its rows first, so its answer and its rows
   or `Still sending.` while the first is on its way. A Voice recorded on the other dial takes its own claim at its send:
   it goes when none holds, also when the card is gone, and is refused while one does.
 - A tap names the row (`agent.open.id`), so it ends, or counts as answered, the card that was tapped and no other of that
-  agent. Callers with no session in one folder share an agent id.
+  agent; a Voice with a card counts that card's wait alone as answered on the dial, too. Callers with no session in one folder share an agent id.
 - The same `clarify` frame twice (a resend): the same `requestId` is answered with the first one's result and sends
   nothing.
 
@@ -453,19 +535,23 @@ Checked against `cable/dialUsage.ts` and the maintainer side's table of 2026-11-
 changes here.
 
 - **Every close keeps its reason**, in the log (`[device] notice · <reason>`, one fixed word) and in the desk's memory (a
-  count a reason since its start, for tests and the log's daily line; nothing on disk): `done`; `typed` (`typed` and
-  today's `prompted`); `voice` (`replied`, `spoken`); `clarify`; `gone` (`gone`, `cleared`, `detached`, `tapped`);
-  `expired`; `dropped` (`sixth`, `full`, `replaced`). These words replace the log words in "Ends".
-- **Answered** (`waitEnded` `answered`, `noticeEnded` true): `done`, `typed`, `voice`. **Clarify is no answer**: it ends
+  count a reason since its start, for tests and the log's daily line; nothing on disk): `done`; `typed` (`typed`, and
+  today's `prompted` by a start the person wrote); `voice` (`replied`, `spoken`, and `prompted` by a start that is the dial's words); `clarify`; `turn` (`prompted` by a Harness pane's
+  turn start, which does not say who wrote it); `gone` (`gone`, `cleared`, `detached`, `tapped`);
+  `expired`; `dropped` (`sixth`, `full`, `replaced`). Eight words. These words replace the log words in "Ends".
+- **Answered** (`waitEnded` `answered`, `noticeEnded` true): `done`, `typed`, `voice`, and `turn`, as today. One prompt or one
+  voice that closes N cards counts N: each card was a ring that asked. **Clarify is no answer**: it ends
   its card's wait as `gone`, is never `answered_10m`, is not presence, and never goes through `tapped` or `voiceEnded`.
 - **Use of the dial** (`dial_used_*`): a press of Voice or Clarify, a tap on the text, and the bell's tap where it opens
   an agent. Not: a screen that opens by itself, ✕, a swipe or the physical button that sets it aside, turning pages. The
   dial tells the daemon nothing of those.
-- **Nudges:** Clarify's turn gets no second look (above), so `dial_nudge_*` does not move by it.
+- **Nudges:** Clarify's turn gets no second look (above), so `dial_nudge_*` does not move by it. A notice answered `not needed`
+  is in the log's tally and in no usage count.
 - **Cron and `/loop`:** with typing on, a round that were read as typing would close every card, waiting ones too, and no
   count could tell it from typing. The gate in "Typing" exists so that it does not; what it cannot see stays a limit.
 - **Not comparable:** from its release on, `dial_notice_answered_10m`, `dial_notice_present_answered_10m`, `dial_wait_*`,
-  `dial_wait_*_dial_*`, `dial_value_ring_*_answered_*` and `dial_wait_none` cannot be compared with the days before, and
+  `dial_wait_*_dial_*`, `dial_value_ring_*_answered_*`, `dial_wait_none`, `dial_notice_present`, `_present_roused`, `_limited` and
+  `dial_nudge_*_rang_*` cannot be compared with the days before, and
   more turn ends ring (`rule:notice` is silent less, as cards close sooner). The pull requests and the release note say so.
 
 **Proposed to Diego, not done here** (each needs new events, a backend allowlist change and its review):
@@ -473,10 +559,10 @@ changes here.
 | Count today | What it would mean after, with nothing done | What would fix it |
 |---|---|---|
 | `dial_notice_answered_10m`, `…_present_answered_10m` | also voice, and typing once on | `closed_{done,typed,voice,clarify,gone,expired,dropped}` in their place |
-| `dial_notice_shown`, `_waiting`, `_limited` | a ring after Clarify is one more `shown` for one ask, and passes a limit | a count of its own for a ring after Clarify |
+| `dial_notice_shown`, `_waiting`, `_limited` | a second card of one agent rings by itself, so more take a part of the limits | nothing |
 | `dial_wait_*` | a wait ends at the first answer by voice: shorter, nobody answered faster | a new meaning from the release day, written in the README |
 | `dial_wait_none` | also a wait Clarify ended | a name of its own for it |
-| `dial_notice_present`, `_roused` | unchanged, as Clarify is not presence | nothing |
+| `dial_notice_present`, `_roused` | changed on a `needs: "v1"` dial: every quiet card is asked at the turn's end, and a second card rings by itself | nothing |
 
 ## The cable
 
@@ -520,7 +606,8 @@ Only this computer's pane questions have a row; another machine's, and a cloud a
 
 **`voice.begin.replyId`**, dial to daemon: 8 hex digits, with `agentId`, alone of the purposes.
 
-**`clarify`**, dial to daemon: `{t, id: 8 hex, requestId: 1..23 B}`. Answered always:
+**`clarify`**, dial to daemon: `{t, id: 8 hex, requestId: 1..23 B}`. Unchanged on 2026-12-01: the dial writes `Continue in
+<app>` from the row's `where`, and the daemon opens the app. Answered always:
 **`clarify.result`** `{t, id, requestId, ok: bool, message?: 1..119 B}`. At most one a second a dial; a faster one is
 answered `Not sent. Try again.`
 
@@ -550,14 +637,13 @@ section 5's list of ignored messages gains `needs` and `clarify.result`.
 
 | File | Change |
 |---|---|
-| `cli/src/cable/notices.ts` | `pin`, `claim`, `need`, the new ends, `needs()` rows, `excuse` after Clarify; today's marks untouched |
+| `cli/src/cable/notices.ts` | `pin`, `claim`, `need`, the new ends, `needs()` rows; today's marks untouched |
 | `cli/src/cable/noticeReply.ts` (new) | the two texts, the quote, the age: pure |
-| `cli/src/lib/dialNotice.ts` | `NoticeLimits.excuse(agent)` |
+| `cli/src/lib/dialNotice.ts` | the answer `not needed` |
 | `cli/src/cable/cableSession.ts`, `cableFleet.ts` | the capability, `needs`, `clarify`, `replyId`, `agent.open.id`, the suppression |
 | `cli/src/cable/cableHost.ts`, `hosts/types.ts`, `hosts/observed.ts` | `act` of an agent; what a send is for; the `clarify` source; words on their way (`appWake.ts` too); `listUnread` by kind of dial |
 | `cli/src/services/devices.ts` | wiring only: rows, take, ends, typing |
 | `cli/src/deviceClaude/stop.ts`, `services/devicesListener.ts` | the `crons` bit |
-| `cli/src/devices/dialSkill.ts` | the one sentence |
 | `cli/src/services/devicesProcess.ts`, `core/api.ts` | only with Q5's yes |
 | `devices/harness-device/firmware/main/…` | above |
 | `docs/cli.md`, `devices/harness-pro/docs/cable.md`, the 2026-11-27 design (rule 5) | the words that change |
@@ -572,7 +658,7 @@ The core does not change, but for Q5 and Q6, each Ken's to allow. No backend cha
 Reviewed revision: ______  Reviewer: ______
 
 1. **Growth.** No new record. A card ends as above; `dial-notices.json` keeps its format, 20 cards. In memory: one claim and one `need` a card; `crons` bits,
-   64 sessions, gone at the next start; "words on their way", one flag a listed session; `excusedAt`, one an agent, 10
+   64 sessions, gone at the next start; "words on their way", one flag a listed session; Clarify's turn, one an agent, 10
    minutes, 20 agents at most (the oldest out); the last `requestId` and its result a dial. Rows: 8 sent.
 2. **Concurrency.** One process, one desk; a press claims its card synchronously before the route is awaited, and every
    send re-reads the pin in the tick it calls the route. Ends are idempotent: a card gone is gone.
@@ -608,38 +694,23 @@ rhythm: the hour is told to the maintainer's side before, and the nightly is gre
 | Q1 | #4679 rule 5: only the agent (or its leaving, or 24 h) closes a waiting card | Voice and Clarify that reached close theirs; plain voice that reached closes all that agent's | Do you accept these two ends, given that "reached" is the route's own answer and everything else keeps the card? |
 | Q2 | #4679 rule 5, removed on purpose: the person's prompt does not close a waiting card | It closes all of that agent's cards, only when it is idle, no words of the dial are on their way, and, for Claude Code, its last Stop said no crons | Do you accept it behind the `crons` bit? Is there a better mark than `session_crons`, and does it hold a `/loop`'s wake-up? |
 | Q3 | #4679 rules 3 and 4: one card an agent on the dial, the next one silent | On a `needs: "v1"` dial each card is a page and rings by itself; others unchanged | Do you accept two behaviors by capability? |
-| Q4 | Limits (`NoticeLimits`), presence, "one notice per ask, never twice" | After Clarify one ring is excused from all three, for 10 minutes, and Clarify's start is not the person's | Do you accept the excuse, and the one sentence in the skill? |
+| Q4 | Limits (`NoticeLimits`), presence, "one notice per ask, never twice" | **No longer asked (2026-12-01):** nothing rings after Clarify, so nothing is excused and the skill does not change | none |
 | Q5 | The devices deliver no turn under an id (`DELIVERIES_OFF`) | They would, for an agent with an open card, to know words reached a pane | May `devices` join `TURN_DELIVERERS`? If not, is `turn_started` within 10 s of a send, with no other send open, enough to say "reached"? |
 | Q6 | `turn_started` of a pane says nothing of who wrote it | Typing in a pane closes nothing until it does | Can the reader put who wrote it (person, engine, another agent, unknown) on `turn_started`? A pane's own paste (the window, the phone, Agent Messages) is typed too, so only the core can tell |
 | Q7 | #4650: a wait always rings, with no presence read | It still rings, and does not take the screen while the person is there | Any objection to reading `present` for a wait and a pane question? |
 | Q8 | `look` finds a restored card's agent and ends nothing | It ends a card whose agent has another session now | Does any pane change its session id without a new conversation? |
-| Q9 | #4683: words that reached count as a dial answer | Clarify's do not | Is `gone` right for a wait Clarify ended, or do you want a word of its own? |
+| Q9 | #4683: words that reached count as a dial answer | Clarify's do not (unchanged on 2026-12-01: it asks, it does not answer) | Is `gone` right for a wait Clarify ended, or do you want a word of its own? |
+
+The maintainer's side on Q5 and Q6 (2026-12-01): do not open the core for a first version; the maintainer decides. A pane's
+agents are the largest group in the counts of 2026-11-30, so the first version's buttons serve the smaller ones.
 
 ## Trial of Clarify's text
 
-Nothing sends Clarify before it passes. It needs Ken's and Diego's yes: it runs real Claude Code and real Codex, so it
-spends model credit, and it cannot run on Diego's Mac without a turn.
-
-- **Where:** `cli/evals/dial-skill` (`--follow-ups`, the fake `harness`), which is Claude Code and macOS only. Codex:
-  by hand, 10 runs, in a container with a login Ken provides; no eval exists for it.
-- **What:** a new follow-up kind, `clarify`: turn 1 is a need scenario that rings; turn 2 is Clarify's exact text with
-  the card's id and line, the card already closed in the fake. Every held-out scenario (val and test) that expects `--waiting`,
-  about 8 by the README's counts, 2 runs each, `crowd`: about 16 runs; the thresholds below scale with the real number. Each checks the calls the fake recorded and the repo's state after turn 2.
-- **Cost (an estimate, not measured):** about $0.60 a two-turn run, from the 2026-11-27 pass (about $25 held out), so
-  about $10 for one text, $30 with two rewrites. Cap: $35, the runner's own `--spend-cap-usd`.
-- **Pass, all of:** acted for that ask (a file changed, a command with an effect): 0 of 16. Rang again with `--waiting`:
-  at least 14 of 16. Ran `--done all`, or closed another card: 0. Has a suggestion in the new line: at least 12 of 16.
-  Explained in the answer (the judge's yes): at least 14 of 16. Codex: 0 acted, at least 8 of 10 rang.
-- **Fail:** acted more than 0 → Clarify does not ship, the daemon keeps `act: "v"`, and Diego gets the numbers. Rang less
-  → at most two rewrites of the words, each Diego's to approve, train and val only, test read once. Still under → Diego
-  chooses: no button, or a button that only explains and keeps the card (which changes decision 5).
-- **Who runs it, and what is read.** One devcrew tester, on a Mac turn the PM grants, with Diego's and Ken's yes. The
-  runner stages and runs the val and test scenarios itself, so the pass may run them; nobody, the tester and the author
-  of the words included, opens, prints, copies or quotes a held-out scenario's definition, its task, its repo or a trace
-  of its run. Scenarios are picked by split and `expect`, never by reading one. Read: the runner's own rows (counts and
-  fixed ids), and for train alone the traces. A rewrite of the words is made from train only; val is read as counts after
-  each text, test once, for the last. The new follow-up's text holds Clarify's words and nothing of a scenario.
-- Rows keep counts only. No scenario, grader or baseline that exists is changed.
+The trial of 2026-12-01 (v8) measured text A, which had the agent ring again: **its result is not used**. It measured what
+Clarify is no longer for, and the maintainer's side reported a hole in its grading step. Its rows stay as they are.
+A new one is designed in the plan (task T.3) and **not run**: it measures that the agent acts on nothing, runs no
+`harness device notify` at all, and asks the question again in its answer, with what is going on and why it needs the
+person, each option with what it leads to, and its suggestion with a reason. Nothing sends Clarify before Diego turns it on.
 
 ## Testing
 
@@ -671,19 +742,29 @@ Each is written above as the pick. "Yes" to all is a full answer.
 - **P11** A card longer than four lines ends in `…`.
 - **P12** A fork or a resume that takes a new session id in the same pane ends its cards, as `/clear` does.
 - **P13** `/clear` in Codex outside a Harness pane ends nothing (decision 7 is not met there).
-- **P14** In the day's counts only, Clarify is not an answer on the dial. The card still goes (decision 5).
-- **P15** While Clarify is on its way the card still shows; if the computer says nothing for 80 s, both buttons are back.
+- **P14** In the day's counts only, Clarify is not an answer on the dial. The card still goes (decision 5). Stands.
+- **P15** While Clarify is on its way the card still shows; if the computer says nothing for 80 s, both buttons are back. Stands.
 - **P16** A Codex send that timed out keeps its card, so a second press may say it twice.
 - **P17** Two dials: both take the screen.
 - **P18** Plain voice from a Harness Pro closes cards too.
 - **P19** A question in a Harness pane takes the screen as a page that says `Tap to open`.
-- **P20** Until Clarify's text has passed, the screen ships with Voice alone, in the middle.
+- **P20** Until Diego turns Clarify on, the screen ships with Voice alone, in the middle. The trial it waits for is the new one.
 - **P21** The bell always counts an open Needs you card, also on that agent's own face.
 - **P22** A question in a pane of another of your computers does not take the screen.
 
 From the mockup's list: R1 → P7, R2 and R3 → P4, R4 → P5, R5 → not needed (a card is always of this computer; unplug as
 today), R6 → `act: ""`, R7 → P1, R8 → P2, R9 → P3, R10 → P10. New: P6, P8, P9, P11 to P22.
 
-**One more for Diego, changed after the PM's approval:** Clarify's own turn gets no second look (the maintainer's side
-asked it, for the counts). An agent that explains and does not ring is then reminded by nothing, and its question is off
-the dial. Keep it so, or give the second look back?
+**Closed on 2026-12-01:** whether Clarify's own turn gets a second look. It does not: nothing is to ring.
+
+New with Clarify's new meaning, each written above as the pick:
+
+- **C1** The words of Clarify ("The text"), not yet approved by Diego.
+- **C2** A press of Clarify brings the agent's app to the front once it was sent.
+- **C3** A question, plan or permission in Clarify's turn: no ring, no screen, its row in the list.
+- **C4** A notice of that turn is answered `not needed` and makes nothing.
+- **C5** A turn that failed is in the drawer without a ring.
+- **C6** Where the turn cannot be told, no Clarify button.
+- **C7** `P21` and a Harness pane: until Q6 is answered a pane's card keeps the bell lit up to 24 hours, as nothing there
+  closes a waiting card but `--done`. Proposed: the row stays in the list, and a pane's card counts on the bell only until
+  its page was shown. Not built: the dial would need a read mark for it.
