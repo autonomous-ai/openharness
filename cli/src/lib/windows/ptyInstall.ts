@@ -3,7 +3,8 @@
  * installed" and "Rollback"). The layout is installLayout.ts's:
  *
  *   <root>\bin\harness.exe, harness-launch.exe     copies out of the version folder in use
- *   <root>\runtime\pty\<version>\                  the six payload files, never replaced once complete
+ *   <root>\bin\hn.exe                              a second copy of its harness.exe, which by this name is `harness tui`
+ *   <root>\runtime\pty\<version>\                  the payload files, never replaced once complete
  *   <root>\runtime\pty\current-pty                 the version in use (ptyHost/launch.ts currentPtyVersion)
  *   <root>\runtime\pty\pty-pending.json            { version, previous } while the new version is on probation
  *   <root>\runtime\pty\pty-rejected.json           versions rolled back on this machine, never tried again
@@ -23,7 +24,10 @@ export const PTY_POINTER = 'current-pty'
 export const PTY_PENDING = 'pty-pending.json'
 export const PTY_REJECTED = 'pty-rejected.json'
 /** The bin files that come out of the payload, in the order they are replaced. */
-export const BIN_FILES = ['harness.exe', 'harness-launch.exe'] as const
+export const BIN_FILES = ['harness.exe', 'harness-launch.exe', 'hn.exe'] as const
+/** The payload file a bin file is a copy of. The payload has no hn.exe of its own: older CLIs refuse one with a file
+ *  they do not know. */
+const payloadNameOf = (name: (typeof BIN_FILES)[number]) => (name === 'hn.exe' ? 'harness.exe' : name)
 /** What a sweep of bin\ removes: our aside files and install.ps1's (`.<name>.old-*`), our temporary copies, and the
  *  `<name>~RF<hex>.TMP` backups that File.Replace leaves when install.ps1 replaces a running program. */
 const SWEPT = [/\.old-/, /^\..+\.new-\d+-\d+$/, /~RF.*\.TMP$/i]
@@ -218,9 +222,9 @@ function undoAll(steps: Array<() => void>): void {
 
 /**
  * Put [prepared] in use. The caller holds the daemon spawn lock. In order: the staging folder becomes
- * `<runtime>\pty\<version>\`; `bin\harness.exe` then `bin\harness-launch.exe` are replaced; `pty-pending.json`
- * records `{ version, previous }`; `current-pty` names the new version. A failure at any step undoes the steps
- * before it (the old bin files go back, the marker goes, the pointer is never moved) and is rethrown as it was.
+ * `<runtime>\pty\<version>\`; the [BIN_FILES] are replaced in order; `pty-pending.json` records
+ * `{ version, previous }`; `current-pty` names the new version. A failure at any step undoes the steps before it (the
+ * old bin files go back, the marker goes, the pointer is never moved) and is rethrown as it was.
  * Only content is refused ([PtyPayloadRefused]): a version launch.ts cannot read, or an existing version folder
  * with other files. Returns false, having done nothing, when `current-pty` already names the version (another
  * installer got there first). The staging folder is gone afterwards, whatever happened.
@@ -252,7 +256,7 @@ export function installPreparedPty(prepared: PreparedPty, rootDir: string, fs: P
     // 2. The bin files.
     const replaced: Replaced[] = []
     undo.push(() => { undoAll(replaced.map((entry) => () => undoReplaced(fs, entry))) })
-    for (const name of BIN_FILES) replaceBinFile(fs, join(versionDir, name), bin, name, replaced)
+    for (const name of BIN_FILES) replaceBinFile(fs, join(versionDir, payloadNameOf(name)), bin, name, replaced)
 
     // 3. The probation marker.
     const marker = join(ptyRoot, PTY_PENDING)
@@ -328,10 +332,10 @@ export function restorePty(rootDir: string, fs: PtyInstallFs = defaultPtyInstall
   }
   const bin = join(rootDir, 'bin')
   for (const name of BIN_FILES) {
-    if (!has(name)) { result.kept.push(name); continue }
+    if (!has(payloadNameOf(name))) { result.kept.push(name); continue }
     const done: Replaced[] = []
     try {
-      replaceBinFile(fs, join(previousDir, name), bin, name, done)
+      replaceBinFile(fs, join(previousDir, payloadNameOf(name)), bin, name, done)
       result.restored.push(name)
     } catch {
       // Swallowed so a restore never sticks, but only once the current file is back where it was, if it can be.

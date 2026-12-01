@@ -1,5 +1,5 @@
 /**
- * Delivery of a promoted PTY payload (six files in one zip): decide whether one is wanted, download and
+ * Delivery of a promoted PTY payload ([PTY_PAYLOAD_FILES] in one zip): decide whether one is wanted, download and
  * verify it, unpack it beside the live install, check that every file is signed (./ptySignatures.ts) and prove it runs:
  * each binary says its version, and the host serves one pane (`serveCanary`). Nothing here calls a Windows API, so it
  * is tested on every OS; only the default unzip tool, the signature check (PowerShell, Windows only) and the canary

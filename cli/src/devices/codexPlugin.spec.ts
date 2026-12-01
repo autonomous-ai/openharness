@@ -2,11 +2,11 @@
  * The Codex plugin set up, brought current and removed through `codex plugin`, from Harness's marketplace folder,
  * against a fake `codex`: a recording run that answers as codex-cli 0.172.0 does and writes what it writes into a
  * throwaway Codex home. One real script on a throwaway PATH and HOME stands in for the binary `codexFound` and
- * `codexRunIn` find. The real `codex` and ~/.codex are never touched.
+ * `codexRunIn` find, and on Windows a fake behind npm's own shim. The real `codex` and ~/.codex are never touched.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { delimiter, join, relative, sep } from 'node:path'
+import { delimiter, dirname, join, relative, sep } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
@@ -18,10 +18,11 @@ import { filesContentHash, pluginContentHash, pluginTrustRecords } from './codex
 import * as pluginFolder from './pluginFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { fakeEngineProgram, type FakeEngineProgram } from '../testing/fakeEngineProgram.js'
+import { removeRoot } from '../testing/removeRoot.js'
 import { alive } from '../testing/spawnedRuns.js'
 import {
-  carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexMarketplace, codexMarketplaceRemove, codexPluginState, codexPointed,
-  codexRemove, codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
+  carriedCodexHash, codexFailureWords, codexFound, codexHomeState, codexInstalled, codexMarketplace, codexMarketplaceRemove, codexPluginState,
+  codexPointed, codexRemove, codexRunIn, codexSetUp, codexUpdate, installedRoot, MIN_CODEX, type CodexFailure, type CodexInstallDeps, type CodexRun,
 } from './codexPlugin.js'
 
 // A copy of the module, so a test can watch whether the marketplace folder was written.
@@ -814,6 +815,17 @@ describe('the codex binary', () => {
     expect(await at(codexPointed(script, home, dir))).toBe(realpathSync(dir))
   })
 
+  // No file is spelled `codex` there: npm's shim is `codex.cmd`, an installer's program `codex.exe`.
+  it.each(['codex.cmd', 'codex.exe'])('codexInstalled finds %s on Windows, and nothing when PATH has none', (name) => {
+    const dir = temp()
+    for (const key of ['PATH', 'HOME', 'USERPROFILE', 'LOCALAPPDATA']) vi.stubEnv(key, dir)
+    vi.stubEnv('CODEX_PATH', '')
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    expect(codexInstalled()).toBeNull()
+    writeFileSync(join(dir, name), '')
+    expect(codexInstalled()).toBe(join(dir, name))
+  })
+
   it('both are null when no codex is found', async () => {
     const dir = temp()
     vi.stubEnv('PATH', dir)
@@ -925,6 +937,77 @@ describe.skipIf(onWindows)('a codex past its time', () => {
         [`[engine] codex plugin add left running after 0 s · pid ${pid}`], [`[engine] codex plugin add ended after 1 minute · pid ${pid}`],
       ])
     }
+  })
+})
+
+describe.runIf(onWindows)('an npm-installed Codex on Windows', { timeout: 60_000 }, () => {
+  // Answers as fakeCodex does. Each call is noted with the Codex home it was handed.
+  const FAKE = String.raw`
+const { appendFileSync, cpSync, realpathSync } = require('node:fs')
+const { join } = require('node:path')
+const note = (name, line) => appendFileSync(join(DIR, name), line + '\n')
+process.on('exit', () => note('exited', process.pid))
+note('started', process.pid)
+const args = process.argv.slice(2)
+const home = process.env.CODEX_HOME
+note('calls', JSON.stringify({ args, home }))
+const config = (text) => appendFileSync(join(home, 'config.toml'), text)
+if (args[0] === '--version') {
+  console.log('codex-cli ' + VERSION)
+} else if (args.slice(0, 3).join(' ') === 'plugin marketplace add') {
+  config('[marketplaces.openharness]\nsource_type = "local"\nsource = ' + JSON.stringify(realpathSync(args[3])) + '\n')
+} else if (args.join(' ') === ADD) {
+  cpSync(join(DIR, 'claude-marketplace', 'plugins', 'harness-device'), ROOT, { recursive: true })
+  config(ON)
+  console.log(JSON.stringify({ pluginId: PLUGIN, version: 'local', installedPath: ROOT }))
+} else {
+  process.exitCode = 2
+}
+`
+
+  /** Codex in a throwaway folder as npm installs it. That folder is first on PATH, and the home: Node's own comes after
+   *  it, as a real Codex can be there. */
+  function npmCodex() {
+    const dir = temp()
+    const lines = (name: string): string[] => existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8').trim().split('\n') : []
+    cleanup.push(async () => {
+      // Never one that noted its end: its pid may be another process's by now.
+      const left = (): string[] => lines('started').filter((pid) => !lines('exited').includes(pid) && alive(Number(pid)))
+      await vi.waitFor(() => expect(left()).toEqual([]), { timeout: 20_000 })
+      await removeRoot(dir)
+    })
+    for (const key of ['HOME', 'USERPROFILE', 'LOCALAPPDATA']) vi.stubEnv(key, dir)
+    vi.stubEnv('CODEX_PATH', '')
+    vi.stubEnv('PATH', [dir, dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')].join(delimiter))
+    const bin = join(dir, 'codex.cmd')
+    const home = join(dir, '.codex')
+    const script = join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
+    const values = { DIR: dir, VERSION: MIN_CODEX, ADD, PLUGIN, ON, ROOT: installedRoot(home) }
+    mkdirSync(home)
+    mkdirSync(dirname(script), { recursive: true })
+    writeFileSync(script, `const { ${Object.keys(values).join(', ')} } = ${JSON.stringify(values)}\n${FAKE}`)
+    copyFileSync(join(import.meta.dirname, '..', 'lib', 'windows', 'fixtures', 'npm-codex.cmd'), bin)
+    const calls = () => lines('calls').map((line) => JSON.parse(line) as { args: string[]; home: string })
+    return { bin, home, folder: join(dir, 'claude-marketplace'), calls }
+  }
+
+  it('is found, run through its shim in the home it is pointed at, and the plugin set up', async () => {
+    const { bin, home, folder, calls } = npmCodex()
+    expect(codexInstalled()).toBe(bin)
+    expect(await codexSetUp(deps(codexRunIn(home), home, folder))).toEqual({ ok: true, outcome: 'installed', trusted: true })
+    expect(calls()).toEqual([['--version'], ['plugin', 'marketplace', 'add', folder], ADD.split(' ')].map((args) => ({ args, home })))
+    expect(codexHomeState(home, folder)).toEqual({ marketplace: 'harness', plugin: 'on', shared: false })
+    expect(pluginContentHash(installedRoot(home))).toBe(carriedCodexHash(FILES, process.platform))
+  })
+
+  it('whose codex.cmd is not the shim is step launcher, and nothing is installed', async () => {
+    const { bin, home, folder, calls } = npmCodex()
+    writeFileSync(bin, '@echo off\r\necho codex-cli 999.0.0\r\n')
+    expect(codexInstalled()).toBe(bin)
+    expect(await codexSetUp(deps(codexRunIn(home), home, folder))).toMatchObject({ ok: false, step: 'launcher' })
+    expect(calls()).toEqual([])
+    expect(readdirSync(home)).toEqual([])
+    expect(existsSync(folder)).toBe(false)
   })
 })
 
