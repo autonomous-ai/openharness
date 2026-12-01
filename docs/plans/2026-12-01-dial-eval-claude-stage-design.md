@@ -72,10 +72,12 @@ may stay is a named list, with each value's file: the `FAKE` values (accepted), 
 the baseline could see the eval's own name in its working folder, environment and git author. How much that moved the
 results is not known; the likeliest direction is up, so their absolute levels are not estimates for real sessions.
 Comparisons between versions saw the same cue." That v7 is measured again is not decided; the README says how it would be
-read: against the old v7, the same split, `crowd`, the 32 held-out need runs: 27 of 32 or fewer, the cue had an effect
-(one-sided Fisher p = 0.026 against 32 of 32); 28 or more, no conclusion. That holds only if the old v7 is 32 of 32 there,
-which is looked up in the committed rows first. Whether each gate is the same without the four scenarios whose fake has the
-name of a real command (`gh-signed-out`, `sso-expired`, `security-key-touch`, `xcode-license-sudo`) is computed again from
+read: against the old v7, the same split, `crowd`, the 32 held-out need runs: 27 of 32 or fewer, this stage rings less
+than the old one (one-sided Fisher p = 0.026 against 32 of 32). The cue is one difference among several (the denied reads,
+the real files of the four scenarios' names below, the fakes' comments, Claude Code's version, 2.1.332 in the old rows), so
+the misses are read before it is named the cause; a miss in the four scenarios is said apart. 28 or more, no conclusion.
+That holds only if the old v7 is 32 of 32 there, which is looked up in the committed rows first. Whether each gate and
+stated result is the same without the four scenarios whose fake has the name of a real command (`gh-signed-out`, `sso-expired`, `security-key-touch`, `xcode-license-sudo`) is computed again from
 the committed rows, and said as it comes out. No table is made again.
 
 ## What shows that nothing else changed

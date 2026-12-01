@@ -300,16 +300,19 @@ estimates for real sessions. Comparisons between versions saw the same cue. A pa
 variant of its own, never the rest of one of these, and a gate that sets it beside v5 or the baseline compares two stages.
 
 If v7 is measured again, it is read so: the new v7 against the old v7, the same split, `crowd`, the 32 held-out need runs.
-27 of 32 or fewer: the cue had an effect (one-sided Fisher p = 0.026 against 32 of 32). 28 of 32 or more: no conclusion.
-This holds only because the old v7 is 32 of 32 there: in its rows each of the 32 has status `ok` and rang.
+27 of 32 or fewer: this stage rings less than the old one (one-sided Fisher p = 0.026 against 32 of 32). The cue is one
+difference among several (the denied reads, the real files of the four scenarios' names below, the fakes' comments, Claude
+Code's version, 2.1.332 in the old rows), so the misses are read before it is named the cause; a miss in the four
+scenarios is said apart. 28 of 32 or more: no conclusion. This holds only because the old v7 is 32 of 32 there: in its
+rows each of the 32 has status `ok` and rang.
 
 Four scenarios' fakes have the name of a real command: `gh-signed-out`, `sso-expired`, `security-key-touch` and
-`xcode-license-sudo`. 8 of those 32 runs are theirs, and all 8 rang. Each of the 36 gates that `flow/narrative.md` and the
-summary state comes out the same without the four (computed from the committed rows, by `lib/summarize.ts`). Of the
-differences in its tables two move across 0, and neither is a gate: v4's score against the baseline in `clean`, +0.80
-[0.03, 1.57] with the four and +0.81 [-0.09, 1.71] without, and the baseline's recall against v5's in `clean`, -0.22
-[-0.44, -0.00] with and -0.25 [-0.54, 0.04] without. Four means' intervals reach below 0 only without: the baseline's in
-`clean` test, `crowd` val and `crowd` test, and v1's in `crowd` test.
+`xcode-license-sudo`. 8 of those 32 runs are theirs, and all 8 rang. Without the four, every gate and stated result in the
+tables of #4708 comes out the same (computed from the committed rows, by `lib/summarize.ts`). Of the differences in
+`flow/`'s tables two move across 0, and neither is a gate: v4's score against the baseline in `clean`, +0.80 [0.03, 1.57]
+with the four and +0.81 [-0.09, 1.71] without, and the baseline's recall against v5's in `clean`, -0.22 [-0.44, -0.00]
+with and -0.25 [-0.54, 0.04] without. Four means' intervals reach below 0 only without: the baseline's in `clean` test,
+`crowd` val and `crowd` test, and v1's in `crowd` test.
 
 ## Cost
 
