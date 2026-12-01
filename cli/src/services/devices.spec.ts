@@ -13199,10 +13199,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       interface End { why: string; reported?: true; twice?: true; given?: (all: Rig) => unknown; held?: false; ends: (all: Rig) => unknown }
       const opens = (event: Parameters<DevicesPort['observed']>[0]) => ({ port }: Rig) => { port.observed(event) }
       const ENDS: End[] = [
-        { why: 'its stop, at its grace\'s end', given: async (all) => { opens(hook('turn-stop'))(all); await advance(STOP_HOOK_GRACE_MS - 1) },
-          ends: () => advance(1) },
-        { why: 'its stop, by the report\'s no', reported: true, given: async (all) => { opens(hook('turn-stop'))(all); await advance(3_000) }, ends: reports },
-        { why: 'its stop, with no report', reported: true, given: async (all) => { opens(hook('turn-stop'))(all); await advance(5_999) }, ends: () => advance(1) },
+        // From it on: a turn another plugin's Stop hook goes on with is work, and its end is told only later.
+        { why: 'its stop', ends: opens(hook('turn-stop')) },
+        { why: 'its stop, at its grace\'s end', ends },
+        { why: 'its stop, its report awaited', reported: true, ends: async (all) => { opens(hook('turn-stop'))(all); await advance(3_000) } },
+        { why: 'its stop, by the report\'s no', reported: true, ends: async (all) => { opens(hook('turn-stop'))(all); await advance(3_000); reports(all) } },
+        { why: 'its stop, with no report', reported: true, ends: async (all) => { opens(hook('turn-stop'))(all); await advance(6_000) } },
         { why: 'its stop after its subagents\'', given: async ({ port }) => {
           port.observed(hook('subagent-start'))
           await stop(port)
@@ -13210,7 +13212,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           port.observed(hook('subagent-stop'))
         }, ends },
         { why: 'a failure', ends: opens(hook('turn-error')) },
-        { why: 'a failure while its stop is held', given: opens(hook('turn-stop')), ends: opens(hook('turn-error')) },
+        { why: 'a failure while its stop is held', given: opens(hook('turn-stop')), held: false, ends: opens(hook('turn-error')) },
         { why: 'Esc, by its record', ends: escaped },
         { why: 'an abort', ends: opens(hook('turn-aborted')) },
         { why: 'the person\'s prompt at rest', given: ends, held: false, ends: opens(hook('turn-start')) },
@@ -13227,7 +13229,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           await stop(all.port)
           opens(hook('turn-start'))(all)
         } },
-        { why: 'the person\'s prompt sent in the grace of its stop', given: opens(hook('turn-stop')), ends: opens(hook('turn-start')) },
+        { why: 'the person\'s prompt sent in the grace of its stop', given: opens(hook('turn-stop')), held: false, ends: opens(hook('turn-start')) },
         { why: 'a relayed start', ends: opens(hook('turn-start', { relayed: true })) },
         { why: 'plain voice', given: (all) => sent(all, 'plain'), ends: opens(hook('turn-start')) },
         { why: 'a Voice on another card', given: (all) => sent(all, 'card'), ends: opens(hook('turn-start')) },
@@ -13945,6 +13947,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
               expect(asks(all)).toBe('nudged')
             })
           })
+
+          // An agent that stops waits on nothing: the person answered, what it did since is work, and the report of that stop can
+          // come before the stop and before the transcript is read.
+          it.each<[string, Parameters<typeof opens>[0]]>([['a permission', asked()], ['a prompt its Notification alone told of', hook('needs-input')]])(
+            'gets its second look while it still reads as waiting on %s', async (_, event) => {
+              await onThree(async (all) => {
+                await clarified(all)
+                opens(event)(all)
+                expect(asks(all)).toBe('yes')
+              })
+            })
         })
 
         describe('its end', () => {
