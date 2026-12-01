@@ -2256,18 +2256,22 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // is not stopped again until the once rule ends (nudgedAgents).
   const nudgeTally = createEngineTally('[device] nudge', ['claude', 'codex'], ['yes', 'no ask', 'no dial', 'notice', 'present', 'nudged'], log)
   /** Whether the agent that stopped gets a second look. A no lets the observed source tell its stop; a yes holds its
-   *  turn's end while the agent goes on. */
+   *  turn's end while the agent goes on. Each report is counted, an ask with whether its agent rang as the answer reads
+   *  it (docs/plans/2026-12-01-dial-stop-counts-design.md): the count changes no answer. */
   const nudged = ({ engine, sessionId, ask }: NudgeAsk): boolean => {
     const stopped = observedAgentId(engine, sessionId)
     if (!ask) {
       nudgeTally(engine, 'no ask')
+      count((usage) => usage.stopHeard(engine, false, false))
       observed?.stopReported(stopped, false)
       return false
     }
     const agentId = callerOf(engine, sessionId)
-    const answer = !cable.isConnected ? 'no dial' : rangThisTurn.has(agentId) ? 'notice' : presentAtStop(agentId) ? 'present'
+    const rang = rangThisTurn.has(agentId)
+    const answer = !cable.isConnected ? 'no dial' : rang ? 'notice' : presentAtStop(agentId) ? 'present'
       : nudgeOf(agentId) ? 'nudged' : 'yes'
     nudgeTally(engine, answer)
+    count((usage) => usage.stopHeard(engine, true, rang))
     if (answer === 'yes') {
       noteNudged(agentId, engine)
       count((usage) => usage.nudgeYes(engine))

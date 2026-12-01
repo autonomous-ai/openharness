@@ -321,6 +321,60 @@ describe('dailyDialReview', () => {
     expect(dailyDialReview([], [], now).limits.at(-1)).toBe("Second looks count only yeses the devices gave a stop that ended on a question, and a notice rung while that stop was held, once a yes: a yes on a session's first stop, told done before its report came, can never count as rang.")
   })
 
+  /** An engine's three rows of the stops heard, by their names. */
+  const stopRows = (engine: string) => ['stops heard', 'stops that ask', 'stops that ask, rang in that turn']
+    .map(name => `${engine}: ${name} (computer-days; stops)`)
+
+  it('shows the stops heard per engine, before its second look', () => {
+    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_present_roused', 3),
+      row(1, 'dial_stop_claude_installation_days', 6), row(1, 'dial_stop_claude', 40), row(1, 'dial_stop_claude_ask', 9),
+      row(1, 'dial_stop_claude_ask_rang', 4), row(1, 'dial_stop_codex_installation_days', 7), row(1, 'dial_stop_codex', 12),
+      row(1, 'dial_skill_claude_installation_days', 6), row(1, 'dial_nudge_claude', 3)], [], now)
+    const rows = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows
+    const roused = "Quiet, rung: the person had gone by its turn's end"
+    // Codex stopped and got no yes: it has no second look row.
+    expect(rows.slice(rows.findIndex(r => r.name === roused)).map(r => r.name)).toEqual([roused, ...stopRows('claude'),
+      'claude: second looks, yes (skill computer-days; yeses)', 'claude: second looks, rang after (skill computer-days; rings)',
+      ...stopRows('codex')])
+    const same = (n: number) => ({ day: n, d7: n, d28: n })
+    const shown = (engine: string) => rows.filter(r => stopRows(engine).includes(r.name)).map(r => [r.computers, r.events])
+    expect(shown('claude')).toEqual([40, 9, 4].map(n => [same(6), same(n)]))
+    // No ask and no ring of a computer that stops is the signal, so both rows show at 0.
+    expect(shown('codex')).toEqual([12, 0, 0].map(n => [same(7), same(n)]))
+  })
+
+  it('hides the stops heard under five computers, by the largest day', () => {
+    const review = dailyDialReview(Array.from({ length: 28 }, (_, i) => [row(i + 1, 'dial_stop_claude_installation_days', 4),
+      row(i + 1, 'dial_stop_claude', 40), row(i + 1, 'dial_stop_claude_ask', 20), row(i + 1, 'dial_stop_claude_ask_rang', 10)]).flat(), [], now)
+    const hidden = { day: '<5', d7: '<5', d28: '<5' }
+    expect(review.outsideTeam.find(s => s.name === 'Dial skill')?.rows)
+      .toEqual(stopRows('claude').map(name => ({ name, computers: hidden, events: hidden })))
+  })
+
+  // A report holds 64 names: the asks of one may reach the backend and its flag not.
+  it('an engine with stops and no flag has no row', () => {
+    const review = dailyDialReview([row(1, 'dial_stop_claude_installation_days', 6), row(1, 'dial_stop_claude', 4),
+      row(1, 'dial_stop_codex', 9), row(1, 'dial_stop_codex_ask', 3)], [], now)
+    const names = review.outsideTeam.find(s => s.name === 'Dial skill')?.rows.map(r => r.name)
+    expect(names).toEqual(stopRows('claude'))
+    expect(names?.filter(name => name.startsWith('codex: stops'))).toEqual([])
+  })
+
+  it('keeps the team\'s stops heard apart', () => {
+    const review = dailyDialReview([row(1, 'staff:dial_stop_codex_installation_days', 4), row(1, 'staff:dial_stop_codex', 20),
+      row(1, 'testing:dial_stop_codex_installation_days', 3), row(1, 'testing:dial_stop_codex', 5)], [], now)
+    const [heard] = stopRows('codex')
+    expect(rowOf(review.team, 'Dial skill', heard!)).toMatchObject({ computers: { day: 7 }, events: { day: 25 } })
+    expect(review.outsideTeam.flatMap(s => s.rows).filter(r => r.name.startsWith('codex: stops'))).toEqual([])
+  })
+
+  it('states the stops heard\'s limit', () => {
+    expect(dailyDialReview([], [], now).limits.at(-2)).toBe('Stops heard: no flag does not tell a Stop hook that is not trusted from a day with no turn, and stops that ask with no ring before them include those with the person at that agent and those with no dial attached.')
+    const names = ['dial_stop_claude_installation_days', 'dial_stop_claude', 'dial_stop_claude_ask', 'dial_stop_claude_ask_rang',
+      'dial_stop_codex_installation_days', 'dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang']
+    expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining(names.flatMap(name => [name, `staff:${name}`, `testing:${name}`])))
+  })
+
   it('keeps the team\'s dial skill apart', () => {
     const review = dailyDialReview([row(1, 'staff:dial_skill_codex_installation_days', 7)], [], now)
     expect(rowOf(review.team, 'Dial skill', 'codex: skill installed (computer-days)')?.computers.day).toBe(7)

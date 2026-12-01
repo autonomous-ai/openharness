@@ -1593,6 +1593,20 @@ describe('the dial skill\'s use', () => {
     expect(added).toEqual(['dial_nudge_claude', 'dial_nudge_claude', 'dial_nudge_codex', 'dial_nudge_claude_rang'])
   })
 
+  // The flag is added at each stop: the sink holds it at 1 a day.
+  it('counts each stop heard by engine, its ask and its ring, with no dial attached', () => {
+    const { usage, added } = rig()
+    usage.stopHeard('claude', false, false)
+    usage.stopHeard('claude', true, false)
+    usage.stopHeard('codex', true, true)
+    usage.stopHeard('codex', false, true)
+    expect(added).toEqual(['dial_stop_claude_installation_days', 'dial_stop_claude',
+      'dial_stop_claude_installation_days', 'dial_stop_claude', 'dial_stop_claude_ask',
+      'dial_stop_codex_installation_days', 'dial_stop_codex', 'dial_stop_codex_ask', 'dial_stop_codex_ask_rang',
+      'dial_stop_codex_installation_days', 'dial_stop_codex'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // A pass can settle after the devices stopped: a `claude` run it waited on was still going.
   it('nothing is armed after stop', () => {
     const { usage, prefixed, installed } = rig()
