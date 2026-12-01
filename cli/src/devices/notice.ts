@@ -5,7 +5,8 @@
  * `--suggest` and `--waiting|--proceeding` make that one line, `Waiting · <q> · Suggest: <s>`,
  * `Proceeding · <q> · Doing: <s>` or `<q> · Suggest: <s>` (docs/plans/2026-11-22-needs-you-notify-design.md).
  * A card stays until its agent closes it: `--list` shows the caller's open cards and `--done <id>|all` closes them
- * (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md).
+ * (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md). In Clarify's turn the agent asks in its own app, so a
+ * notice there rings nothing and answers `not needed` (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn").
  */
 import { basename } from 'node:path'
 import {
