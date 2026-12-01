@@ -2171,10 +2171,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (end === 'replaced') return
       const key = noticeWait(agentId, card)
       const answered = end === 'done' || end === 'prompted'
-      count((usage) => {
-        usage.waitEnded(key, answered ? 'answered' : 'gone')
-        usage.noticeEnded(key, answered)
-      })
+      count((usage) => usage.waitEnded(key, answered ? 'answered' : 'gone'))
     },
   })
   /** That agent left: its cards go, and with them their waits on the person, with no answer (closed). Only its leaving:
@@ -2187,7 +2184,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const noticeShown = (ask: NoticeAsk, card: NonNullable<NoticeOutcome['card']>): void => count((usage) => {
     const { agentId, host } = noticeCaller(ask)
     const key = noticeWait(agentId, card)
-    usage.noticeShown(key, card.quiet)
+    usage.noticeShown(card.quiet)
     // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts; a Harness
     // agent's while its continuation runs, till that one's done, as the devices hold no stop of its: its reader continues
     // the turn (rangInContinuation). A card that rang no dial, held quiet or queued behind its agent's waiting card, is
@@ -2195,7 +2192,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const rang = !card.rang ? undefined : host === 'harness' ? rangInContinuation(agentId) : observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
     if (card.kind === 'proceeding') usage.waitEnded(key, 'answered')
-    else if (card.rang) usage.waitOpened(key, agentId)
+    else if (card.rang) usage.waitOpened(key, agentId, true)
   })
   /** Its turn ended with the person gone: its quiet card is asked (cable/notices.ts `rouse`), counted, and from then a
    *  wait on the person as a rung notice is, unless it proceeds (docs/plans/2026-11-26-needs-you-right-design.md, Part 2b). */
@@ -2204,7 +2201,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!card) return
     count((usage) => {
       usage.noticeRoused()
-      if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId)
+      if (card.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, card), agentId, true)
     })
   })
   /** The caller's cards, oldest first, for `harness device notify --list`: found as its notice finds it, so it names its

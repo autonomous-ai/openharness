@@ -11,7 +11,6 @@ import {
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
-import { NOTICES_PENDING_MAX } from './notices.js'
 
 /** An agent as the dial sees it, by raw ids; held: every pane of it is held. */
 export interface DialAgent { engine: string; host: string; page: string; held: boolean }
@@ -49,19 +48,15 @@ export interface DialUsage {
   turnAnnounced(agentId: string): void
   turnAborted(agentId: string): void
   hooked(agentId: string, agent: HookedAgent): void
-  waitOpened(key: string, agentId: string): void
+  /** [notice]: the wait is a notice's, which words queued behind its agent's turn answer too. */
+  waitOpened(key: string, agentId: string, notice?: boolean): void
   answeredOnDial(key: string): void
   tapped(agentId: string): void
   waitEnded(key: string, end: 'answered' | 'gone'): void
   /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`. */
   noticed(engine: 'claude' | 'codex' | 'agent', result: NoticeResult, kind: NoticeKind): void
-  /** A notice was shown now, under its wait's key (services/devices.ts noticeWait), which a newer one under the same key
-   *  replaces. [present]: held quiet, as the person was with that agent. */
-  noticeShown(key: string, present: boolean): void
-  /** That notice's card went: [done], its agent closed it, or the person's own prompt to its agent, or a Harness agent's
-   *  next turn, closed an other card (services/devices.ts), which within 10 min of its showing answers it. Forgotten
-   *  either way. */
-  noticeEnded(key: string, done: boolean): void
+  /** A notice was shown now. [present]: held quiet, as the person was with that agent. */
+  noticeShown(present: boolean): void
   /** A notice held quiet was asked at its turn's end, the person gone (cable/notices.ts `rouse`). */
   noticeRoused(): void
   /** The devices said yes to a stop of that engine's agent: it is asked to ring or end (Part 5's second look). */
@@ -196,7 +191,6 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     return true
   }
 
-  interface ShownNotice { at: number; present: boolean }
   // spoken: when the person finished speaking, for a draft when they pressed Send: they knew of no wait opened after it.
   interface Words { agentId: string; since: number; spoken: number }
   interface SentWords extends Words { working: boolean; stop: () => void }
@@ -211,17 +205,6 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   // delivered, a typing adapter finishes late. That turn belongs to the voice whose send began at or before it, and so
   // does the announced turn end before it, whose prompt the voice then was.
   const unwaited = new Map<string, { at: number; announced?: number }>()
-  // a notice's wait key → when it was shown and whether it was held quiet, oldest first: at most the cards the desk
-  // keeps. Its agent's close answers it, or for an other card the person's own prompt, or a Harness agent's next turn,
-  // whose start cannot tell that prompt from another session's message. A waiting card only by its agent's close: Harness
-  // cannot tell from a turn's start whether the person answered (2026-11-27: another agent's message started the turn, and
-  // the card counted as answered went unseen). An unplug keeps it, as its agent closes its card with or without a dial.
-  const notices = new Map<string, ShownNotice>()
-  const noticeAnswered = (notice: ShownNotice | undefined, at: number) => {
-    if (notice === undefined || at - notice.at >= VALUE_MS) return
-    add('dial_notice_answered_10m')
-    if (notice.present) add('dial_notice_present_answered_10m')
-  }
   // agent → when the dial announced its turn end with its app not in front, oldest first; its next turn start spends it.
   const announced = new Map<string, number>()
   // The agents whose turn end's card came and whose next turn has not started, oldest first. A summary waits in its
@@ -282,8 +265,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     drafts.push(draft)
   }
 
-  // away: read at the ring, as the person saw it then. notice: read as it opens, as its card's end can forget the notice
-  // before queued words are told.
+  // away: read at the ring, as the person saw it then.
   interface Wait { agentId: string; at: number; onDial: boolean; away: boolean; notice: boolean }
   const waits = new Map<string, Wait>() // oldest first
   let waitDropped = false
@@ -473,7 +455,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       countAgent(`dial_other_app_${app}_agents`)
     },
 
-    waitOpened(key, agentId) {
+    waitOpened(key, agentId, notice = false) {
       if (attaches === 0 || waits.has(key)) return
       // The newest is the one the person is likeliest to answer: the oldest goes, and the first time is said.
       if (waits.size >= WAITS_MAX) {
@@ -481,7 +463,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         if (!waitDropped) deps.log(`[device] usage · wait dropped · over ${WAITS_MAX} open`)
         waitDropped = true
       }
-      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice: notices.has(key) })
+      waits.set(key, { agentId, at: now(), onDial: false, away: deps.away(agentId), notice })
     },
 
     answeredOnDial(key) {
@@ -527,19 +509,8 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_${kind}`)
     },
 
-    noticeShown(key, present) {
+    noticeShown(present) {
       if (present) add('dial_notice_present')
-      // A newer notice under the key replaces the older, which ends uncounted. Set after the delete, so the map stays
-      // oldest first.
-      notices.delete(key)
-      notices.set(key, { at: now(), present })
-      if (notices.size > NOTICES_PENDING_MAX) notices.delete(notices.keys().next().value as string)
-    },
-
-    noticeEnded(key, done) {
-      const notice = notices.get(key)
-      notices.delete(key)
-      if (done) noticeAnswered(notice, now())
     },
 
     noticeRoused() {
@@ -576,7 +547,6 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       delivered.clear()
       unwaited.clear()
       announced.clear()
-      notices.clear()
       ending.clear()
       waits.clear()
       shownToday.clear()
