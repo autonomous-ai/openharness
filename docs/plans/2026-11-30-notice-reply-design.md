@@ -353,27 +353,33 @@ says nothing of its prompt's words, so a start is known to be Clarify's only by 
    agent's starts (`Entry.dialPrompts`). Elsewhere Clarify has no button (`act` `v`): its turn could not be told;
 2. nothing at all was heard of that session since the send (a start, a stop, a prompt, a subagent, a second look's yes), and
    no other words of the dial are in the line;
-3. the agent was at rest at the send, by its hooks and, where it can be read, by Claude Code's own record, and the start
-   came before the answer or within 15 s of it.
+3. the agent was at rest at the send, 2 s after its last stop or change by its hooks (`TURN_SETTLE_MS`), and Claude Code's
+   own record says idle by then: one that is missing, half written, another process's or not read in 1 s tells nothing, and
+   then nothing is sure. And the start came within 15 s of the send, or of the route's answer once there is one.
 
 **Clarify goes only to an agent at rest.** Pressed while a turn is under way (the agent is writing its last words, most
 often), it waits up to 20 s with `Sending` on the button, then is refused with `<name> is busy. Try again when it is done.`
 and the card stays. Queued behind a turn, its start could not be told from a cron's round, a message of the person's or a
 turn another plugin's hook goes on with, and one of those would be swallowed.
 
-Else the record is used up and the start reads `dial`: nothing is held back. The 15 s is `CLARIFY_START_MS`; a start that
-comes later, when `/compact` or a long Stop hook stood between, is not held quiet.
+Else the record is used up and nothing is held back. The start reads `clarify` all the same: the words were the daemon's, so
+nobody is taken to be there by it and no ring is kept quiet ("Its start, for the rest"). The 15 s is `CLARIFY_START_MS`; a
+start that comes later, when `/compact` or a long Stop hook stood between, is not held quiet. A press from an old list, where
+no button was drawn, is refused with `Not sent. Try again.` and its card stays.
 
 Left, and said plainly: a prompt of someone, a cron's or a `/loop`'s round, that comes in that very session between the send
 and its start (a moment for a typed route, up to 5 s for the mod's poll; also one whose hook was in flight as the words went)
 is taken for Clarify's, and by the mod it can last that whole turn. Clarify's own start
 then follows and ends it. Also left: a question of an MCP server answered within 6 s, whose prompt is not seen; on Windows
-under load, a prompt seen after its answer; a start whose hook is lost while a subagent runs and the record cannot be read;
-and, after Clarify's end, a turn with no start heard (a background task wakes the agent) whose report beats its stop: its
-second look can be withheld for up to 10 minutes, while its notice rings. All of it is in the release note.
+under load, a prompt seen after its answer;
+and, after Clarify's end whose own report was lost, a turn with no start heard (a background task wakes the agent) whose
+report beats its stop: its second look can be withheld for up to 10 minutes, while its notice rings. And a Stop whose hook was
+lost, its report heard: the end the next Stop tells is silent. All of it is in the release note.
 
 The other way, never a swallow: a Claude Code found open whose own record says no state counts as busy
-(`OpenSessions.busy`), whatever its hooks say, so Clarify is refused there after 20 s.
+(`OpenSessions.busy`), whatever its hooks say, so Clarify is refused there after 20 s. And a report of the turn before that
+comes after Clarify's start (the first stop since the devices started, on Windows) is taken for Clarify's own: its turn may
+ring.
 
 ### When it ends
 
@@ -383,9 +389,11 @@ question, a plan or a permission: what comes after is work, in the same turn, an
 agent leaving the list; 10 minutes from its start (`CLARIFY_TURN_MS`); a restart of the devices. It is kept in memory, one
 an agent, 20 agents, the oldest out. After it, everything is as usual at once.
 
-**A notice rings from its Stop on,** before its end is told (the grace's 1.5 s, up to 6 s while the report is awaited): a
-turn another plugin's Stop hook goes on with is work. Its end is still silent and its second look still withheld. A notice
-also rings while the agent waits on a prompt of that turn: it may be the answered agent's.
+**A notice and a prompt ring from its first Stop on,** for good, its subagents running or not: a turn another plugin's Stop
+hook goes on with, or its lead after its subagents, is work. The Stop's own hook or the plugin's report of it says that it
+came, whichever is heard first. That Stop's one report is still withheld and its end still silent, until a subagent's start, a
+further Stop, a failure or a yes says that the turn went on: from there nothing of it is quiet. A notice also rings while the
+agent waits on a prompt of that turn: it may be the answered agent's.
 
 | Where the agent is | Begins by | Ends by | Not certain |
 |---|---|---|---|
@@ -406,7 +414,8 @@ the session.
    the ask whichever word it prints, so its text does not change. An older `harness` on the agent's PATH prints `no dial`
    for a word it does not know, and exits 0. `--done` and `--list` work as ever.
 2. **The second look:** a stop of that turn that asks is answered `nudged` (no block, no `dial_nudge_*`), also when its
-   report comes after the turn's end. It is over at the next start of the session, whoever wrote it, and 10 minutes at most.
+   report comes after the turn's end. One report alone, as the next is of a further Stop, and none for a turn that failed. It
+   is over at the next start of the session, whoever wrote it, and 10 minutes at most.
    Not while a prompt of the turn still reads as waiting: an agent that stops was answered, and what it did since is work.
    By the stop's caller, as the notice is: a session a Harness pane holds is nudged.
 3. **The turn's own end.** The card is gone, so the rule that kept its agent's ends silent (`rule:notice`) no longer
