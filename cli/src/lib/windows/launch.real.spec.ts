@@ -37,8 +37,8 @@ async function withBackend(run: (backend: PtyHostBackend, scratch: string) => Pr
     const discovery = listDiscoveries(home).findLast((found) => found.protocol === PTY_PROTOCOL)
     backend.dispose()
     if (discovery) try { process.kill(discovery.pid) } catch { /* gone */ }
-    removeTree(home)
-    removeTree(scratch)
+    await removeTree(home)
+    await removeTree(scratch)
   }
 }
 
