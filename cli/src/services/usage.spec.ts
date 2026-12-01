@@ -48,6 +48,28 @@ function usage(over: Partial<UsageDeps> = {}) {
   return { deps, requests: startUsage(fakeCore({ dataDir }), deps) }
 }
 
+const MINUTE = 60_000, HOUR = 60 * MINUTE
+const FAILED = 'Codex did not answer when asked for its allowance on this machine.'
+const LATE = 'Codex has not answered yet on this machine. Its allowance shows when it does.'
+const TRY_AGAIN = 'Codex is still running an earlier read on this machine. Try again in a minute.'
+const busyFor = (duration: string) => `Codex has been busy for ${duration} on this machine. If it does not end, restart this computer.`
+const answered = expect.objectContaining({ provider: 'codex', outcome: 'answered' })
+const saying = (message: string) => expect.objectContaining({ provider: 'codex', outcome: 'unreachable', message })
+
+/** What `usage_read` says of the default account's Codex. */
+async function codexSaid(requests: ReturnType<typeof startUsage>): Promise<unknown> {
+  const { providers } = await requests.usage_read!({ profile: { engine: 'codex', id: 'default' } }, ASKER) as { providers: unknown[] }
+  return providers[0]
+}
+
+/** A read that is late, and what it comes to once the test settles it. */
+function lateRead() {
+  let settle!: (read: CodexRateLimits) => void
+  const settled = new Promise<CodexRateLimits>(resolve => { settle = resolve })
+  const read: CodexRateLimits = { ok: false, reason: 'late', settled }
+  return { read, settle: async (result: CodexRateLimits) => { settle(result); await settled } }
+}
+
 describe('the usage service', () => {
   it('composes an explicit inline reader on the same bounded wire', async () => {
     const ports = emptyPorts()
@@ -137,6 +159,15 @@ describe('the usage service', () => {
       .toEqual({ provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message: 'Codex did not answer when asked for its allowance on this machine.' })
   })
 
+  it.each<[CodexRateLimits, string]>([
+    [{ ok: false, reason: 'late', settled: new Promise(() => {}) }, 'Codex has not answered yet on this machine. Its allowance shows when it does.'],
+    [{ ok: false, reason: 'busy', since: NOW - 60_000 }, 'Codex is still running an earlier read on this machine. Try again in a minute.'],
+  ])('usage_read: Codex late or still busy, each said', async (read, message) => {
+    const reply = await usage({ codex: async () => read }).requests.usage_read!({}, ASKER) as { providers: unknown[] }
+    // No key more: what an older app reads.
+    expect(reply.providers[1]).toEqual({ provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message })
+  })
+
   it('usage_read: Codex is asked at most once per home every 3 minutes', async () => {
     let now = NOW
     const codex = vi.fn(async () => CODEX)
@@ -148,6 +179,162 @@ describe('the usage service', () => {
     now += 1
     await requests.usage_read!({}, ASKER)
     expect(codex).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['failed', 'missing', 'signedOut'] as const)('usage_read: a Codex read that comes in time is kept 3 minutes, whatever it says (%s)', async (reason) => {
+    let now = NOW
+    const codex = vi.fn<UsageDeps['codex']>(async () => ({ ok: false, reason }))
+    const { requests } = usage({ codex, now: () => now })
+    const said = await codexSaid(requests)
+    now += 3 * MINUTE - 1
+    expect(await codexSaid(requests)).toEqual(said)
+    expect(codex).toHaveBeenCalledOnce()
+    now += 1
+    await codexSaid(requests)
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
+  it('usage_read: the clock set back keeps no Codex answer longer', async () => {
+    let now = NOW
+    const codex = vi.fn(async () => CODEX)
+    const { requests } = usage({ codex, now: () => now })
+    await codexSaid(requests)
+    now += 30 * MINUTE - HOUR
+    await codexSaid(requests)
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
+  it.each<[string, CodexRateLimits]>([
+    ['late', lateRead().read],
+    ['busy', { ok: false, reason: 'busy', since: NOW - MINUTE }],
+  ])('usage_read: a late or busy read is not kept (%s)', async (_, read) => {
+    const codex = vi.fn<UsageDeps['codex']>().mockResolvedValueOnce(read).mockResolvedValue(CODEX)
+    const { requests } = usage({ codex })
+    await codexSaid(requests)
+    await codexSaid(requests)
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
+  it.each<[string, CodexRateLimits, unknown]>([
+    ['answered', CODEX, answered],
+    ['signed out', { ok: false, reason: 'signedOut' }, { provider: 'codex', account: null, outcome: 'signedOut', source: 'cli' }],
+  ])('usage_read: a late answer is kept 6 minutes from when it came (%s)', async (_, answer, said) => {
+    let now = NOW
+    const late = lateRead()
+    const codex = vi.fn(async () => late.read)
+    const { requests } = usage({ codex, now: () => now })
+    expect(await codexSaid(requests)).toEqual(saying(LATE))
+    now += MINUTE
+    await late.settle(answer)
+    expect(await codexSaid(requests)).toEqual(said)
+    now += 6 * MINUTE - 1
+    expect(await codexSaid(requests)).toEqual(said)
+    expect(codex).toHaveBeenCalledOnce()
+    now += 1
+    await codexSaid(requests)
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
+  it('usage_read: a read that failed late is kept 3 minutes, as any failed one', async () => {
+    let now = NOW
+    const late = lateRead()
+    const codex = vi.fn(async () => late.read)
+    const { requests } = usage({ codex, now: () => now })
+    await codexSaid(requests)
+    now += MINUTE
+    await late.settle({ ok: false, reason: 'failed' })
+    expect(await codexSaid(requests)).toEqual(saying(FAILED))
+    now += 3 * MINUTE - 1
+    expect(await codexSaid(requests)).toEqual(saying(FAILED))
+    expect(codex).toHaveBeenCalledOnce()
+    now += 1
+    await codexSaid(requests)
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
+  it('usage_read: two asks while Codex is late', async () => {
+    report({ five_hour: { used_percentage: 23.5, resets_at: null } })
+    const claude = expect.objectContaining({ provider: 'claude', outcome: 'answered', body: { five_hour: { utilization: 23.5, resets_at: null } } })
+    const late = lateRead()
+    const codex = vi.fn(async () => late.read)
+    const { requests } = usage({ codex })
+    const ask = () => requests.usage_read!({}, ASKER)
+    expect(await ask()).toEqual({ providers: [claude, saying(LATE)] })
+    expect(await ask()).toEqual({ providers: [claude, saying(LATE)] })
+    expect(codex).toHaveBeenCalledTimes(2)
+    await late.settle(CODEX)
+    expect(await Promise.all([ask(), ask()])).toEqual([{ providers: [claude, answered] }, { providers: [claude, answered] }])
+    expect(codex).toHaveBeenCalledTimes(2)
+  })
+
+  it('usage_read: a late Codex in one home leaves another home\'s kept answer', async () => {
+    let home = '/fixture/codex-kept'
+    const late = lateRead()
+    const codex = vi.fn<UsageDeps['codex']>(async ({ codexHome }) => codexHome === '/fixture/codex-kept' ? CODEX : late.read)
+    const { requests } = usage({ codex, env: async () => ({ CODEX_HOME: home }) })
+    await codexSaid(requests)
+    home = '/fixture/codex-late'
+    expect(await codexSaid(requests)).toEqual(saying(LATE))
+    await late.settle({ ok: false, reason: 'failed' })
+    expect(await codexSaid(requests)).toEqual(saying(FAILED))
+    home = '/fixture/codex-kept'
+    expect(await codexSaid(requests)).toEqual(answered)
+    expect(codex.mock.calls).toEqual([[{ codexHome: '/fixture/codex-kept' }], [{ codexHome: '/fixture/codex-late' }]])
+  })
+
+  it.each<[number, string]>([
+    // The clock was set back.
+    [-MINUTE, TRY_AGAIN],
+    [10 * MINUTE - 1_000, TRY_AGAIN],
+    [10 * MINUTE, TRY_AGAIN],
+    [10 * MINUTE + 1, busyFor('10 minutes')],
+    [13 * MINUTE - 1_000, busyFor('12 minutes')],
+    [HOUR - 1_000, busyFor('59 minutes')],
+    [HOUR, busyFor('1 hour')],
+    [2 * HOUR - 1_000, busyFor('1 hour')],
+    [2 * HOUR, busyFor('2 hours')],
+    [4 * HOUR - MINUTE, busyFor('3 hours')],
+  ])('usage_read: a busy Codex says how long (%i ms)', async (ms, message) => {
+    const { requests } = usage({ codex: async () => ({ ok: false, reason: 'busy', since: NOW - ms }) })
+    expect(await codexSaid(requests)).toEqual({ provider: 'codex', account: null, outcome: 'unreachable', source: 'cli', message })
+  })
+
+  it('usage_read: nothing hides how long Codex has been busy', async () => {
+    let now = NOW
+    const codex = vi.fn<UsageDeps['codex']>(async () => ({ ok: false, reason: 'busy', since: NOW }))
+    const { requests } = usage({ codex, now: () => now })
+    const moments: Array<[number, string]> = [
+      [10 * MINUTE - 1_000, TRY_AGAIN], [10 * MINUTE, TRY_AGAIN], [10 * MINUTE + 1, busyFor('10 minutes')],
+      [HOUR, busyFor('1 hour')], [3 * HOUR, busyFor('3 hours')],
+    ]
+    for (const [index, [after, message]] of moments.entries()) {
+      now = NOW + after
+      expect(await codexSaid(requests)).toEqual(saying(message))
+      expect(codex).toHaveBeenCalledTimes(index + 1)
+    }
+  })
+
+  it('usage_read: a busy Codex is timed when it is said, not when it was asked', async () => {
+    let now = NOW
+    const codex = vi.fn<UsageDeps['codex']>(async () => { now += 2; return { ok: false, reason: 'busy', since: NOW - 10 * MINUTE + 1 } })
+    expect(await codexSaid(usage({ codex, now: () => now }).requests)).toEqual(saying(busyFor('10 minutes')))
+  })
+
+  it('usage_read: nothing hides how long Codex has been busy, after a read that was late and failed at 3 minutes', async () => {
+    let now = NOW
+    const late = lateRead()
+    const codex = vi.fn<UsageDeps['codex']>().mockResolvedValueOnce(late.read).mockResolvedValue({ ok: false, reason: 'busy', since: NOW })
+    const { requests } = usage({ codex, now: () => now })
+    expect(await codexSaid(requests)).toEqual(saying(LATE))
+    now = NOW + 3 * MINUTE
+    await late.settle({ ok: false, reason: 'failed' })
+    expect(await codexSaid(requests)).toEqual(saying(FAILED))
+    now = NOW + 6 * MINUTE - 1
+    expect(await codexSaid(requests)).toEqual(saying(FAILED))
+    now = NOW + 6 * MINUTE
+    expect(await codexSaid(requests)).toEqual(saying(TRY_AGAIN))
+    now = NOW + 10 * MINUTE + 1
+    expect(await codexSaid(requests)).toEqual(saying(busyFor('10 minutes')))
   })
 
   it('usage_read: a reading that fails is said, never thrown', async () => {

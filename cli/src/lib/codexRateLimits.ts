@@ -4,13 +4,17 @@
  *
  * The protocol is the one engines/codex/nativeControl.ts speaks over the proxy, framed here as the stdio transport
  * frames it: one JSON object per line, `{ id, method, params }` requests with no `jsonrpc` field (Codex 0.166).
+ *
+ * Nothing of Harness's ends a read. Codex may renew the login while it runs, and whatever Harness does, a renewal the
+ * server has answered must be saved. So a read is started by lib/engineProcess.ts and ends when Codex does, once its input
+ * is closed: when it has answered or refused, or 3 minutes after its start. Its output is a pipe, as it must be read, and
+ * breaks with this process: what that can still cut is in docs/plans/2026-11-30-engine-login-kill-design.md. One slower
+ * than 10 s is `late`, and still delivers its answer. One that never ends is named in the log, and they are bounded: two a
+ * home, one when it never answered, and once 8 are left none starts in any home.
  */
-import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { engineBin } from './engineBin.js'
-import { spawnTied } from './tied.js'
-import { ownProcessGroup } from './windows/noWindow.js'
-import { windowsEngineArgv } from './windows/launch.js'
+import { startEngine, type EngineProcess } from './engineProcess.js'
 import { VERSION } from '../version.js'
 
 /** One window as Codex reports it (`RateLimitWindow`): `resetsAt` in unix seconds. */
@@ -18,12 +22,15 @@ export interface CodexWindow { usedPercent: number; windowDurationMins: number |
 export type CodexRateLimits =
   | { ok: true; accountId: string | null; primary: CodexWindow | null; secondary: CodexWindow | null }
   | { ok: false; reason: 'missing' | 'signedOut' | 'failed' }
+  /** `since`: when the oldest reader in the way started, in ms (Date.now()). */
+  | { ok: false; reason: 'busy'; since: number }
+  /** Not answered 10 s after its start. `settled` is what it comes to: never rejects, never late or busy. */
+  | { ok: false; reason: 'late'; settled: Promise<CodexRateLimits> }
 
 export interface CodexRateLimitsOptions {
   /** A profile's CODEX_HOME; without it the child inherits the daemon's own environment unchanged. */
   codexHome?: string
-  spawn?: typeof spawnTied
-  timeoutMs?: number
+  start?: typeof startEngine
   codexPath?: string
 }
 
@@ -31,59 +38,142 @@ const INITIALIZE = 1, READ = 2
 /** Codex answering that the read needs a login, in the words its errors use. */
 const SIGNED_OUT = /auth|log ?in|sign(ed)? ?in|unauthori[sz]ed/i
 
-/** One read in flight per home: a second ask while one runs shares it, never a second app-server. */
-const reading = new Map<string, Promise<CodexRateLimits>>()
+const FAILED: CodexRateLimits = { ok: false, reason: 'failed' }
+
+/** Not answered by then, a read is late. */
+const OVERDUE_MS = 10_000
+/** Not answered by then, a read has failed, and its input is closed. */
+const UNANSWERED_MS = 3 * 60_000
+/** How long an answer serves its home: longer than the 5 s Codex lives past the end of its input. */
+const ANSWER_FRESH_MS = 60_000
+/** Still running so long after its input was closed, a reader is left. */
+const LEFT_MS = 60_000
+/** Past this much output with no answer it is read no more: one line without end would grow until the read has failed. */
+const MAX_UNANSWERED_BYTES = 1024 * 1024
+const MAX_LEFT = 8
+const MAX_IN_HOME = 2
+
+/** One `codex app-server`, from its start until it has settled and ended. */
+interface Reader {
+  readonly since: number
+  /** What every caller is given: what it settles to, or `late` from 10 s after its start. */
+  readonly reply: Promise<CodexRateLimits>
+  /** `asked` while its input is open. `unanswered`: it has settled with no answer, and may still be saving the login. */
+  state: 'asked' | 'answered' | 'unanswered'
+}
+/** When something was, on two clocks: `date` can be set back, and `steady` may stand still while the computer sleeps. */
+interface Moment { date: number; steady: number }
+const moment = (): Moment => ({ date: Date.now(), steady: performance.now() })
+const age = (at: Moment): number => Math.max(Date.now() - at.date, performance.now() - at.steady)
+interface Home { readers: Set<Reader>; answer?: { result: CodexRateLimits; at: Moment } }
+
+const homes = new Map<string, Home>()
+/** The readers left, of every home. */
+const left = new Set<Reader>()
 
 export function readCodexRateLimits(options: CodexRateLimitsOptions = {}): Promise<CodexRateLimits> {
   const key = options.codexHome ?? ''
-  const running = reading.get(key)
-  if (running) return running
-  const read = readOnce(options).finally(() => reading.delete(key))
-  reading.set(key, read)
-  return read
+  const home = homes.get(key) ?? { readers: new Set() }
+  homes.set(key, home)
+  if (home.answer && age(home.answer.at) < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
+  const readers = [...home.readers]
+  const asked = readers.find(({ state }) => state === 'asked')
+  if (asked) return asked.reply
+  if (readers.length >= MAX_IN_HOME || readers.some(({ state }) => state === 'unanswered')) return busy(readers)
+  if (left.size >= MAX_LEFT) return busy([...left])
+  return startReader(home, options)
 }
 
-function readOnce({ codexHome, spawn = spawnTied, timeoutMs = 10_000, codexPath = engineBin('codex') }: CodexRateLimitsOptions): Promise<CodexRateLimits> {
-  return new Promise(resolve => {
-    const env = codexHome ? { ...process.env, CODEX_HOME: codexHome } : process.env
-    let child: ChildProcess
-    try {
-      const argv = windowsEngineArgv('codex', [codexPath, 'app-server'], { environment: env })
-      child = spawn(argv[0]!, argv.slice(1), { env, stdio: ['pipe', 'pipe', 'ignore'], ...ownProcessGroup() })
-    } catch {
-      resolve({ ok: false, reason: 'failed' })
-      return
-    }
-    const lines = createInterface({ input: child.stdout! })
-    let done = false
-    const finish = (result: CodexRateLimits) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      lines.close()
-      killGroup(child)
-      resolve(result)
-    }
-    const timer = setTimeout(() => finish({ ok: false, reason: 'failed' }), timeoutMs)
-    const send = (message: Record<string, unknown>) => child.stdin!.write(JSON.stringify(message) + '\n')
-    child.on('error', (error: NodeJS.ErrnoException) => finish({ ok: false, reason: error.code === 'ENOENT' ? 'missing' : 'failed' }))
-    // Closed only once its output is read, so an answer written just before it exits still counts.
-    child.on('close', () => finish({ ok: false, reason: 'failed' }))
-    // A server gone before the request is written: its close says so.
-    child.stdin!.on('error', () => {})
-    lines.on('line', line => {
-      let message: { id?: unknown; result?: unknown; error?: { message?: unknown } }
-      try { message = JSON.parse(line) } catch { return }
-      if (message.id !== INITIALIZE && message.id !== READ) return
-      if (message.error) {
-        finish({ ok: false, reason: message.id === READ && SIGNED_OUT.test(String(message.error.message ?? '')) ? 'signedOut' : 'failed' })
-      } else if (message.id === INITIALIZE) {
-        send({ method: 'initialized' })
-        send({ id: READ, method: 'account/rateLimits/read', params: { excludeResetCreditDetails: true } })
-      } else finish(rateLimitsOf(message.result))
-    })
-    send({ id: INITIALIZE, method: 'initialize', params: { clientInfo: { name: 'harness', title: 'Harness', version: VERSION }, capabilities: null } })
+function busy(readers: Reader[]): Promise<CodexRateLimits> {
+  return Promise.resolve({ ok: false, reason: 'busy', since: Math.min(...readers.map(({ since }) => since)) })
+}
+
+function startReader(home: Home, { codexHome, start = startEngine, codexPath = engineBin('codex') }: CodexRateLimitsOptions): Promise<CodexRateLimits> {
+  const env = codexHome ? { ...process.env, CODEX_HOME: codexHome } : process.env
+  let engine: EngineProcess
+  try {
+    engine = start({ file: codexPath, args: ['app-server'], env, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore' })
+  } catch (error) {
+    return Promise.resolve({ ok: false, reason: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'failed' })
+  }
+  const { child, pid, ended } = engine
+  const { stdin, stdout } = child
+  // Out of fds, nothing started.
+  if (!stdin || !stdout) return ended.then(() => FAILED)
+
+  let settle: (result: CodexRateLimits) => void
+  const settled = new Promise<CodexRateLimits>(resolve => { settle = resolve })
+  const reader: Reader = {
+    since: Date.now(),
+    reply: new Promise(resolve => {
+      const overdue = setTimeout(() => resolve({ ok: false, reason: 'late', settled }), OVERDUE_MS).unref()
+      void settled.then(result => { clearTimeout(overdue); resolve(result) })
+    }),
+    state: 'asked',
+  }
+  home.readers.add(reader)
+  const lines = createInterface({ input: stdout })
+  // Whatever it still writes is read and dropped: a full pipe would hold its end.
+  const drop = () => {
+    stdout.off('data', count)
+    lines.close()
+    stdout.resume()
+  }
+  let received = 0
+  // After the lines, so an answer in the chunk that passes the bound still counts.
+  const count = (chunk: Buffer) => {
+    received += chunk.length
+    if (received > MAX_UNANSWERED_BYTES) drop()
+  }
+  stdout.on('data', count)
+  let running = true
+  let leaving: NodeJS.Timeout | undefined
+  const finish = (state: 'answered' | 'unanswered', result: CodexRateLimits) => {
+    if (reader.state !== 'asked') return
+    reader.state = state
+    if (state === 'answered') home.answer = { result, at: moment() }
+    clearTimeout(unanswered)
+    stdin.end()
+    drop()
+    if (running) leaving = setTimeout(leave, LEFT_MS).unref()
+    else home.readers.delete(reader)
+    settle(result)
+  }
+  const leave = () => {
+    left.add(reader)
+    console.log(`[usage] codex read left running 60 s after its input closed · pid ${pid}`)
+  }
+  const unanswered = setTimeout(() => finish('unanswered', FAILED), UNANSWERED_MS).unref()
+  void ended.then(() => {
+    running = false
+    clearTimeout(leaving)
+    if (left.delete(reader)) console.log(`[usage] codex read ended · pid ${pid}`)
+    if (reader.state !== 'asked') home.readers.delete(reader)
   })
+  // Only once its output is read, so an answer written just before it exits still counts.
+  child.once('close', () => finish('unanswered', FAILED))
+  // A server gone before the request is written, or an output that breaks: its close or the 3 minutes say so. The lines
+  // give the output's error again while they are read, and unheard it would end this process.
+  for (const pipe of [stdin, stdout, lines]) pipe.on('error', () => {})
+  const send = (message: Record<string, unknown>) => { stdin.write(JSON.stringify(message) + '\n') }
+  lines.on('line', line => {
+    // What is left of a chunk is given even once the lines are closed.
+    if (reader.state !== 'asked') return
+    let message: { id?: unknown; method?: unknown; result?: unknown; error?: { message?: unknown } }
+    try { message = JSON.parse(line) ?? {} } catch { return }
+    // With a method it is a request or a notification of Codex's own, whose ids are not this read's.
+    if (message.method !== undefined || (message.id !== INITIALIZE && message.id !== READ)) return
+    if (message.error) {
+      finish('answered', { ok: false, reason: message.id === READ && SIGNED_OUT.test(String(message.error.message ?? '')) ? 'signedOut' : 'failed' })
+    } else if (message.id === READ) {
+      finish('answered', rateLimitsOf(message.result))
+    } else if (running) {
+      send({ method: 'initialized' })
+      send({ id: READ, method: 'account/rateLimits/read', params: { excludeResetCreditDetails: true } })
+    }
+  })
+  send({ id: INITIALIZE, method: 'initialize', params: { clientInfo: { name: 'harness', title: 'Harness', version: VERSION }, capabilities: null } })
+  return reader.reply
 }
 
 function rateLimitsOf(result: unknown): CodexRateLimits {
@@ -100,12 +190,3 @@ function windowOf(raw: unknown): CodexWindow | null {
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const record = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null
-
-/** The app-server and anything it started: its group off Windows (ownProcessGroup), the child itself on Windows. */
-function killGroup(child: ChildProcess): void {
-  if (child.exitCode != null || child.signalCode != null) return
-  if (child.pid !== undefined && process.platform !== 'win32') {
-    try { process.kill(-child.pid, 'SIGKILL'); return } catch { /* fall back to the child alone */ }
-  }
-  child.kill('SIGKILL')
-}
