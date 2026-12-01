@@ -27,6 +27,8 @@ export interface NoticesDeps {
   /** Whether another question of that agent is open on the dials. A dial, and its cable session, hold one question an
    *  agent: a notice asked over it would hide it and drop its close, so the notice waits until it closes. */
   held(agentId: string): boolean
+  /** Whether that agent is in Clarify's turn: it was asked to ask in its own app, so a notice of it is held back. */
+  clarifying(agentId: string): boolean
   /** Whether the person is with that agent now (services/devices.ts `present`): read once the notice is its agent's,
    *  before the limits are taken. */
   present(agentId: string): boolean
@@ -255,6 +257,8 @@ export class Notices {
     if (!this.deps.connected()) return answer('no dial')
     this.expire()
     const caller = this.deps.resolve(ask)
+    // Before anything is read or taken, so that what comes after that turn rings (Diego, 2026-12-01).
+    if (this.deps.clarifying(caller.agentId)) return answer('not needed')
     // Its restored cards still waiting under another id are its own from now.
     const mine = this.mine(caller)
     // Behind a waiting card of its agent it waits, as the person was rung for that agent already: only a dial that says
