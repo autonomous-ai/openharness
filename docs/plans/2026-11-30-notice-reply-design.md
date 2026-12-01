@@ -316,11 +316,11 @@ Buttons that are there and refuse, each with the card kept: in a terminal typed 
 it runs and up to 40 s after; a Codex from before `codex queue`, each time ("Codex could not take it. Try again."); a
 resting Claude app session whose plugin is not on, after 30 s ("… did not open in Claude. Try again.").
 
-A Codex timeout may have queued the words. The card stays, and pressing again can send them twice. From the maintainer's
-side (2026-12-01, for their next change to the Codex queue, not merged and not checked here): the process is then not
-stopped at 10 s, so the words can go into the queue after that sentence. While it runs, that conversation answers `… has
-not taken your last words yet.`, and the late turn reads as typed by the person. Twice is then possible only until four
-such processes are left behind. Words and card do not change; read again at the rebase. That is the price of
+A Codex timeout may have queued the words, or may still: since #4702 nothing ends a `codex queue` that is past its 10 s. The
+card stays. Until that process has ended, the conversation answers `… has not taken your last words yet.`, and with four
+such processes left running every Codex conversation does. Pressed again once it has ended, the agent can get the words
+twice. A late one reads as the person's prompt: it closes that agent's plain or proceeding card, never a waiting one while
+typing is off, and it marks its waiting cards prompted. Read in `codexQueue.ts` at `bd659ca571`. That is the price of
 never closing on a guess (decision 4); the sentence says it did not answer, not that it failed.
 
 ### A Harness pane
@@ -597,6 +597,9 @@ changes here.
   dial tells the daemon nothing of those.
 - **Nudges:** Clarify's turn gets no second look (above), so `dial_nudge_*` does not move by it. A notice answered `not needed`
   is in the log's tally and in no usage count.
+- **The plugin's Stop reports (#4704):** counted as `main` counts them, whatever is answered. With Clarify on, its turn's
+  report is an ask that did not ring (`dial_stop_claude_ask`, no `_ask_rang`), as its notice is no ring. Whether that is to
+  be told apart is settled when Clarify is turned on (4.6); off, nothing differs.
 - **Cron and `/loop`:** with typing on, a round that were read as typing would close every card, waiting ones too, and no
   count could tell it from typing. The gate in "Typing" exists so that it does not; what it cannot see stays a limit.
 - **Not comparable:** from its release on, `dial_wait_*`,
