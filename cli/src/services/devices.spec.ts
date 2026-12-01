@@ -18356,6 +18356,18 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(readFileSync(usageFile(), 'utf8')).not.toMatch(/VPN|sess-1|orca-1|work/)
     })
 
+    // A sleep moves the wall clock alone, and it counts as time passing.
+    it('outside Claude Code: its time is the wall clock\'s, a sleep in it counted', async () => {
+      const { port, listener } = withNotices({ now: () => 0 })
+      port.observed(hook('session-start'))
+      await attach(port)
+      asks(listener)
+      port.observed(hook('turn-start'))
+      vi.setSystemTime(T + 5 * 60_000)
+      closes(listener)
+      expect(await waiting(port)).toEqual({ claude_shown: 1, claude_answered_2m_to_10m: 1, claude_installation_days: 1 })
+    })
+
     it('outside Claude Code: closed after another session\'s message alone is unprompted', async () => {
       const { port, listener } = await outside()
       asks(listener)
