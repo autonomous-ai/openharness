@@ -556,8 +556,8 @@ export class ObservedSource implements HostSource {
     return e.agent.engine === 'claude' && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
   }
 
-  /** Whether the agent is in Clarify's turn, before its first Stop: past that its turn may go on, and is work (ClarifyTurns).
-   *  Not while it reads as waiting on a prompt: the person may have answered, and its notice rings. */
+  /** Whether the agent is in Clarify's turn, before its first Stop, as that or its report tells: past it the turn may go on, and
+   *  is work (ClarifyTurns). Not while it reads as waiting on a prompt: the person may have answered, and its notice rings. */
   clarifyTurn(agentId: string): boolean {
     return this.entries.get(agentId)?.agent.state === 'working' && this.clarifyTurns.turn(agentId)
   }
@@ -1933,9 +1933,10 @@ export class ObservedSource implements HostSource {
     const look = entry.secondLook
     const now = this.deps.now()
     if (goesOn) {
-      // Its stop is blocked, and its turn goes on; a no says nothing.
+      // Its stop is blocked, and its turn goes on.
       entry.heard++
       this.clarifyTurns.over(agentId)
+      // A no is nothing heard of it: it may come late, of a stop before Clarify's words went.
     } else this.clarifyTurns.reported(agentId)
     look.reported = true
     // A stop in its grace or waiting for its report.

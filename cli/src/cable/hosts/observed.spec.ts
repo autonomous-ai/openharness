@@ -10536,7 +10536,6 @@ describe('ObservedSource and Clarify\'s turn', () => {
       { why: `its session's start after its stop, ${when}`, reported, from, given, ends: (r) => r.hook('session-start') },
     ]),
     // Its report says that its Stop came, though that hook is slow or lost: the engine runs the two side by side.
-    { why: 'its report, its stop lost', to: REPORTED(STOPPED), ends: (r) => r.report() },
     { why: 'a subagent\'s start after its report, its stop not heard', from: REPORTED(STOPPED), given: (r) => r.report(),
       ends: (r) => r.hook('subagent-start') },
     { why: 'a failure after its report, its stop not heard', from: REPORTED(STOPPED), given: (r) => r.report(), ends: (r) => r.hook('turn-error') },
@@ -10643,6 +10642,18 @@ describe('ObservedSource and Clarify\'s turn', () => {
       const told = (id: string) => [r.src.clarifyTurn(id), r.src.clarifyEnd(id), r.src.clarifyLook(id), r.src.askedQuietly(id)]
       expect(told(other)).toEqual([true, false, true, false])
       expect(told(observedAgentId('codex', SESSION))).toEqual([false, false, false, false])
+    })
+
+    // A stop heard after it is taken for that one: the hook is slow far more often than it is lost.
+    it('its report, its stop lost: nothing is quiet from it but the end that the next stop tells', async () => {
+      const r = await inTurn()
+      r.report()
+      expect(r.quiet()).toEqual(REPORTED(STOPPED))
+      await r.advance(MINUTE)
+      expect(r.quiet()).toEqual(REPORTED(STOPPED))
+      r.hook('turn-stop')
+      await r.advance(6_000)
+      expect(r.quiet()).toEqual(REPORTED(ENDED))
     })
 
     it('the devices\' restart', async () => {
