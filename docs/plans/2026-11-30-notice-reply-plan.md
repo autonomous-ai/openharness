@@ -1368,6 +1368,34 @@ were, in the order they went'` with Clarify alone first. **Off:** with no `clari
 
 - [ ] **Steps 2 to 6** (`Observed sessions: Clarify's turn, told from every other`).
 
+### Task R.6b: Clarify goes only to an agent at rest (added while R.6 was built)
+
+**Effort:** xhigh. **Depends on:** R.5, R.6, R.7. **Why:** R.6 found what it could not close, and nearly all of it is one
+case: Clarify taken while a turn is under way, its start told by the stop in between. A Stop another plugin blocks, a
+message typed during its hook, a cron's or a `/loop`'s round due as the turn ends: each can be taken for Clarify's start,
+and that turn's real Needs you would be swallowed. The rule is that doubt rings, so that case goes, and with it the code
+that told it. A press right after the ring, while the agent writes its last words, is the common one: it waits.
+
+**Files:** `observed.ts`, `clarifyTurn.ts`, `replySends.ts`, `services/devices.ts` (wiring alone), their specs; the two
+assertions R.7 moved in `devices.spec.ts`; the four R.6 turned red there.
+
+- **At rest, or not at all.** `ClarifySent.rest`, its stops and `alone` as far as only the work case used them, and
+  `isClarifyStart`'s second branch go. A send of Clarify's that is not at rest by R.6's reading types and queues nothing
+  and is refused: `<name> is busy. Try again when it is done.` A record not known and a state that is not `idle`: not
+  refused, sent, and not sure (its turn rings), as R.6 has it.
+- **It waits up to 20 s** (`CLARIFY_REST_MS`) for that rest, in `ReplySends.clarify` before the route and with the card
+  claimed: `rests(agentId): Promise<boolean>` of the source, woken by its changes, no poll faster than the source's own
+  pass. After it, in the tick of the route as ever: the card still open (`Answered elsewhere.`), its agent, its session.
+  The wait ends at once, refused, when the agent leaves or its session does. The route's own look (R.6, `recordBusy`) is
+  still the last one.
+- **C6 to the letter:** `takesClarify` also needs Harness's plugin heard in that session (R.6's difference 1), so a
+  terminal without it has Voice alone.
+- **Tests:** every R.6 row at work becomes a row of "waits, then sent at rest" and "waited 20 s, refused, card kept,
+  nothing sent, nothing quiet"; the person's prompt, a cron-like start and a relayed one while it waits: the wait goes on,
+  nothing of theirs is quiet; the agent gone, `/clear`, the card closed and the cable pulled while it waits; a second press
+  (`Still sending.`); a Voice on the card while it waits; the 80 s of the dial never reached; on and off. R.6's mutation
+  pass again over what is left.
+
 ### Task R.7: the app comes forward
 
 **Effort:** high. **Depends on:** R.2, R.3. **Rests on:** C2.

@@ -345,11 +345,16 @@ below ends the quiet on doubt.
 The start of the turn Clarify's words make, as its own prompt hook tells it (`observed.ingest` answers `clarify`). A hook
 says nothing of its prompt's words, so a start is known to be Clarify's only by its place, and only when **all** hold:
 
-1. the agent's own hooks have been heard since the devices started, and the route records the send in the line of the
+1. the agent's own hooks and Harness's plugin have been heard since the devices started, and the route records the send in the line of the
    agent's starts (`Entry.dialPrompts`). Elsewhere Clarify has no button (`act` `v`): its turn could not be told;
 2. no other start of that session was heard since the send, and no words of the dial are ahead of it in the line;
-3. the agent was at rest at the send and the start came before the answer or within 15 s of it; or it was at work, a stop
-   of it was heard after the send, and the start came within 15 s of the latest stop.
+3. the agent was at rest at the send, by its hooks and, where it can be read, by Claude Code's own record, and the start
+   came before the answer or within 15 s of it.
+
+**Clarify goes only to an agent at rest.** Pressed while a turn is under way (the agent is writing its last words, most
+often), it waits up to 20 s with `Sending` on the button, then is refused with `<name> is busy. Try again when it is done.`
+and the card stays. Queued behind a turn, its start could not be told from a cron's round, a message of the person's or a
+turn another plugin's hook goes on with, and one of those would be swallowed.
 
 Else the record is used up and the start reads `dial`: nothing is held back. The 15 s is `CLARIFY_START_MS`; a start that
 comes later, when `/compact` or a long Stop hook stood between, is not held quiet.
@@ -766,6 +771,8 @@ New with Clarify's new meaning, each written above as the pick:
 - **C4** A notice of that turn is answered `not needed` and makes nothing.
 - **C5** A turn that failed is in the drawer without a ring.
 - **C6** Where the turn cannot be told, no Clarify button.
+- **C8** Clarify waits up to 20 s for its agent to rest and is refused past that (the mockup of 2026-12-01 in the morning
+  showed it queued).
 - **C7** `P21` and a Harness pane: until Q6 is answered a pane's card keeps the bell lit up to 24 hours, as nothing there
   closes a waiting card but `--done`. Proposed: the row stays in the list, and a pane's card counts on the bell only until
   its page was shown. Not built: the dial would need a read mark for it.
