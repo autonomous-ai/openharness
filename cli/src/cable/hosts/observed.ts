@@ -570,10 +570,11 @@ export class ObservedSource implements HostSource {
     return e.agent.engine === 'claude' && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
   }
 
-  /** Whether the agent is in Clarify's turn. Not while it waits on a prompt: a notice then may be the answered agent's, and
-   *  rings. */
+  /** Whether the agent is in Clarify's turn. Not while it waits on a prompt, nor from its stop, whose end is told later: a
+   *  notice then may be the answered agent's, or of a turn another plugin's Stop hook goes on with, and rings. */
   clarifyTurn(agentId: string): boolean {
-    return this.entries.get(agentId)?.agent.state === 'working' && this.clarifyTurns.turn(agentId)
+    const e = this.entries.get(agentId)
+    return e?.agent.state === 'working' && e.heldStop === undefined && this.clarifyTurns.turn(agentId)
   }
 
   /** Whether the agent's last end told was that of Clarify's turn. */
@@ -581,9 +582,10 @@ export class ObservedSource implements HostSource {
     return this.clarifyTurns.end(agentId)
   }
 
-  /** Whether a stop of the agent is Clarify's turn's: its report may come after its end. */
+  /** Whether a stop of the agent is Clarify's turn's: its report may come after its end. Not while it waits on a prompt: one
+   *  that stops was answered, and what it did since is work. */
   clarifyLook(agentId: string): boolean {
-    return this.clarifyTurns.look(agentId)
+    return this.entries.get(agentId)?.agent.state !== 'needs-you' && this.clarifyTurns.look(agentId)
   }
 
   /** Whether the prompt the agent waits on was asked in Clarify's turn: until that prompt is over, whatever the turn does. */
