@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { computerSleeps } from '../testing/computerSleep.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { alive } from '../testing/spawnedRuns.js'
 import type { CodexRateLimits } from './codexRateLimits.js'
@@ -112,7 +113,7 @@ beforeEach(async () => {
   // Which readers run is the module's own state, so each case has a module of its own.
   vi.resetModules()
   ;({ readCodexRateLimits } = await import('./codexRateLimits.js'))
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'], now: T0 })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'], now: T0 })
   log = []
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { log.push(String(line)) })
 })
@@ -460,7 +461,7 @@ describe('how a read ends', () => {
   })
 
   it('its timers go once they no longer matter, and none keeps this process', async () => {
-    const timers = vi.spyOn(globalThis, 'setTimeout')
+    const timers = [vi.spyOn(globalThis, 'setTimeout'), vi.spyOn(globalThis, 'setInterval')]
     const codex = fakeStart(answering())
     await read(codex)
     // Until it ends, whether it is left.
@@ -476,8 +477,39 @@ describe('how a read ends', () => {
     expect(vi.getTimerCount()).toBe(1)
     await unanswered.end()
     expect(vi.getTimerCount()).toBe(0)
-    const started = timers.mock.results.map(({ value }) => (value as NodeJS.Timeout).hasRef())
+    const started = timers.flatMap(({ mock }) => mock.results).map(({ value }) => (value as NodeJS.Timeout).hasRef())
     expect(new Set(started)).toEqual(new Set([false]))
+  })
+})
+
+describe('a computer asleep', () => {
+  it.each<[string, number]>([
+    ['an hour', HOUR],
+    ['90 s', 90 * SECOND],
+    ['30 s, less than is left', 30 * SECOND],
+  ])('its 3 minutes are awake time (%s)', async (_, ms) => {
+    const codex = fakeStart()
+    const first = outcome(read(codex))
+    await advance(2 * MINUTE)
+    computerSleeps(ms)
+    await advance(0)
+    expect(codex.inputEnded()).toBe(false)
+    const settled = outcome(settledOf(first.value))
+    // The tick that comes at the wake counts 1 s.
+    await advance(59 * SECOND - 1)
+    expect(codex.inputEnded()).toBe(false)
+    expect(settled.value).toBeUndefined()
+    await advance(1)
+    expect(codex.inputEnded()).toBe(true)
+    expect(settled.value).toEqual(FAILED)
+  })
+
+  // So the cases above cannot pass by a sleep that runs nothing.
+  it('a timer that is plain is spent by it', () => {
+    const ran = vi.fn()
+    setTimeout(ran, 3 * MINUTE)
+    computerSleeps(HOUR)
+    expect(ran).toHaveBeenCalledOnce()
   })
 })
 
