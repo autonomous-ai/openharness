@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { basename, dirname, join, resolve } from 'node:path'
 // Types only: the devices process must not load core code.
 import type { ObservedAsked, ObservedEvent, ObservedHookEvent } from '../../core/observedHook.js'
+import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
 import type { DialOtherApp } from '../../lib/dialUsageContract.js'
@@ -2043,8 +2044,11 @@ export class ObservedSource implements HostSource {
   }
 
   /** A transcript's stamp, or none once `by` passed first: a stat can hang on a stalled network share, and a hold ends
-   *  by its cap and a turn pass goes on whatever the read does. */
+   *  by its cap and a turn pass goes on whatever the read does. On Windows a path that is neither on a drive nor on a
+   *  share has none, and is not looked up: a hook can name any path. */
   private stampBefore(path: string, by: number): Promise<{ mtime: number } | null> {
+    const shape = windowsShape(path, this.deps.platform)
+    if (shape && shape !== 'share') return Promise.resolve(null)
     let read = this.stamping.get(path)
     if (!read) {
       read = this.deps.fileStamp(path).finally(() => { this.stamping.delete(path) })

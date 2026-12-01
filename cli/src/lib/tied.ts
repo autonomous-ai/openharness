@@ -1,6 +1,7 @@
 /**
  * A command that ends when this process ends, however it ends. Every service starts this way each child that runs until
- * stopped or can run 30 s or more.
+ * stopped or can run 30 s or more, but an engine lib/engineProcess.ts starts, as it may hold the login. An engine's own
+ * commands (`codex plugin add`, `claude mcp list`) are among those, run by lib/engineCommand.ts.
  *
  * Why: each crash of a service's process (an uncaught error, SIGKILL, the OOM killer, the master's hung-heartbeat kill)
  * left the children it started running on the person's computer, one more per crash: a `podman events`, a headless
@@ -20,8 +21,8 @@
  *   command. It is written only while fd 3 is open, and an error on fd 3 (a watcher already gone) is heard and
  *   dropped: unheard, it would crash this process. A command that waits for all its children does not wait for the
  *   watcher, which it does not know as its own.
- * - A command that is not there, or a cwd that is not, is looked for first and left to the plain spawn: callers tell
- *   "not installed" from its `ENOENT` error (gridExec.ts, codexRateLimits.ts), and a person reads its message, which
+ * - A command that is not there, or a cwd that is not, is looked for first and left to the plain spawn: a caller tells
+ *   "not installed" from its `ENOENT` error (gridExec.ts), and a person reads its message, which
  *   names the command. Through the shell it would be exit 127 (126 from macOS's sh), or `spawn /bin/sh ENOENT`. The
  *   file is looked for as exec looks: on the PATH of the env given, or from the cwd given. So is the interpreter a
  *   script's `#!` names: exec fails with the same `ENOENT` when it is gone (a launcher whose venv Python an upgrade
@@ -178,7 +179,7 @@ export function execFileTied(
 
 /** Whether exec would find the file, the cwd, and a script's interpreter: a path is looked at from the cwd, as exec
  *  sees it after the chdir. */
-function startable(file: string, { cwd, env }: TiedOptions): boolean {
+export function startable(file: string, { cwd, env }: TiedOptions): boolean {
   if (cwd !== undefined && !isDirectory(cwd)) return false
   const found = resolveBinaryOnPath(file.includes('/') ? resolve(cwd ?? '', file) : file, env)
   if (found === null) return false

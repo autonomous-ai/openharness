@@ -41,7 +41,7 @@ const isWho = (who: unknown): boolean => {
 /** The reader's and the writer's one check, so a card written is a card read back. */
 const isStoredNotice = (card: unknown): card is StoredNotice => {
   if (typeof card !== 'object' || card === null) return false
-  const { agentId, keys, id, line, host, who, at } = card as Record<string, unknown>
+  const { agentId, keys, id, line, host, who, at, prompted } = card as Record<string, unknown>
   return sized(agentId, 1, 64)
     && Array.isArray(keys) && keys.length <= NOTICE_KEYS_MAX && keys.every((key) => sized(key, 1, NOTICE_KEY_MAX_CHARS))
     && sized(id, 0, 64) && id.startsWith(SHOWN_ONLY_PREFIX)
@@ -49,6 +49,7 @@ const isStoredNotice = (card: unknown): card is StoredNotice => {
     && sized(host, 0, 32)
     && (who === undefined || isWho(who))
     && typeof at === 'number' && Number.isSafeInteger(at) && at >= 0
+    && (prompted === undefined || typeof prompted === 'boolean')
 }
 
 /** The cards as the desk keeps them: an agent's NOTICE_WAITING_MAX waiting cards at most and one other, no two of one
@@ -63,10 +64,10 @@ const fitsDesk = (cards: readonly StoredNotice[]): boolean => {
 }
 
 /** A card of its known fields only: what another build added is not carried. */
-const known = ({ agentId, keys, id, line, host, who, at }: StoredNotice): StoredNotice => ({
+const known = ({ agentId, keys, id, line, host, who, at, prompted }: StoredNotice): StoredNotice => ({
   agentId, keys: [...keys], id, line, host,
   ...(who && { who: { name: who.name, engine: who.engine, machine: who.machine } }),
-  at,
+  at, ...(prompted !== undefined && { prompted }),
 })
 
 /** The file's cards; none when there is no file; or the word that says why it is dropped whole. */

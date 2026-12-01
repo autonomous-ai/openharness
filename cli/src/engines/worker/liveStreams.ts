@@ -1,7 +1,7 @@
 /** Engine-owned parsers with core-owned checkpoints. No stream progresses until core pulls it. */
-import { stat } from 'node:fs/promises'
 import type { EngineLive, LiveParser, LiveTurn } from '../facets/live.js'
 import type { LiveEvent } from '../kit/events.js'
+import { transcriptStat } from '../kit/transcriptOpen.js'
 import { isWholeRecord, locateAttachSpan, type AttachSpan } from '../../lib/attachTranscript.js'
 import type { RuntimeField, RuntimeRecord } from '../facets/runtime.js'
 import { streamRecords } from '../../lib/transcriptTail.js'
@@ -57,7 +57,7 @@ export class LiveStreams {
   /** The file as it is at `offset` now, or null when it cannot be read there. */
   private async at(file: string, offset: number): Promise<Rewrite | null> {
     try {
-      const { dev, ino } = await stat(file)
+      const { dev, ino } = await transcriptStat(file)
       return { offset, device: dev, inode: ino, stamp: await stampAt(file, offset) }
     } catch { return null }
   }
@@ -79,7 +79,7 @@ export class LiveStreams {
     const known = this.rewrites.get(ask.token)
     if (known && await this.unchangedSince(file, known)) return
     let size: number
-    try { size = (await stat(file)).size } catch { this.rewrites.delete(ask.token); return }
+    try { size = (await transcriptStat(file)).size } catch { this.rewrites.delete(ask.token); return }
     const rewrite = await this.at(file, size)
     this.rewrites.delete(ask.token)
     if (!rewrite) return
@@ -124,7 +124,7 @@ export class LiveStreams {
     const boundary = !ask.cursor && ask.rewritten ? await this.rewriteBoundary(ask) : undefined
     if (!ask.cursor && (ask.liveStart || ask.rewritten)) {
       let end = 0
-      try { if (file) end = (await stat(file)).size }
+      try { if (file) end = (await transcriptStat(file)).size }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
       if (boundary !== undefined) end = boundary
       if (ask.liveStart || end <= LIVE_HISTORY_BYTES) {
@@ -140,7 +140,7 @@ export class LiveStreams {
     try {
       stream.span = await locateAttachSpan(file, rules, { end, fromStart: ask.fromStart, closes: ask.closes })
         ?? changed()
-      if (ask.closes?.length) stream.span.end = Math.min(end ?? Infinity, (await stat(file)).size)
+      if (ask.closes?.length) stream.span.end = Math.min(end ?? Infinity, (await transcriptStat(file)).size)
     } catch (error) {
       // An announced path can precede its file. It is an empty stream only before any byte is accepted.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || (cursor && cursor.offset > 0)) throw error
@@ -207,7 +207,7 @@ export class LiveStreams {
     let end = preparing ? stream.span.end : start
     if (file) {
       if (ask.cursor && !sameStamp(ask.cursor.stamp, await stampAt(file, start, closeFileIdentity(ask.closes)))) changed()
-      try { if (!preparing) end = ask.cursor?.completeUntil ?? (await stat(file)).size }
+      try { if (!preparing) end = ask.cursor?.completeUntil ?? (await transcriptStat(file)).size }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || start > 0) throw error }
     }
     if (end < start) changed()

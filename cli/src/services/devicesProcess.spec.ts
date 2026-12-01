@@ -242,6 +242,34 @@ describe('the core\'s view, read in line by the dial', () => {
     await f.deps().refresh!()
     expect(f.deps().agentsRead!()).toBe(true)
   })
+
+  it('run what the devices registered as the first view lands, once', async () => {
+    const f = setup()
+    const runs: Array<{ signedIn: boolean; read: boolean }> = []
+    f.deps().onFirstView!(() => { runs.push({ signedIn: f.api().account.signedIn(), read: f.deps().agentsRead!() }) })
+    f.answer('view', new Error('the core went away'))
+    f.connect()
+    await f.deps().refresh!()
+    f.answer('view', { error: 'QUERY_FAILED' })
+    await f.deps().refresh!()
+    expect(runs).toEqual([])
+    // After the sign-in that view says is read.
+    f.answer('view', { agents: [], signedIn: true })
+    await f.deps().refresh!()
+    expect(runs).toEqual([{ signedIn: true, read: true }])
+    // Neither the next view nor one of the core's next connection is a first.
+    await f.deps().refresh!()
+    f.options().onDisconnected!()
+    f.connect()
+    await f.deps().refresh!()
+    expect(runs).toHaveLength(1)
+    // Devices that register nothing start, and their first view lands all the same.
+    const none = setup()
+    none.answer('view', { agents: [], signedIn: true })
+    none.connect()
+    await none.deps().refresh!()
+    expect(none.api().account.signedIn()).toBe(true)
+  })
 })
 
 describe('the core\'s doors, across the link', () => {

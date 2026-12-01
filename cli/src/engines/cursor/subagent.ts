@@ -1,6 +1,7 @@
-import { readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import type { LiveEvent, SessionEvent } from '../../lib/normalize.js'
+import { openTranscript } from '../kit/transcriptOpen.js'
 import {
   CursorNormalizer,
   cursorMessagesToEvents,
@@ -179,7 +180,10 @@ async function childCompletion(
   const transcript = await findCursorTranscript(cursorHome, meta.agentId)
   if (!transcript) return null
   let raw: string
-  try { raw = await readFile(transcript, 'utf8') } catch { return null }
+  try {
+    const handle = await openTranscript(transcript)
+    try { raw = await handle.readFile('utf8') } finally { await handle.close() }
+  } catch { return null }
   const lines = raw.split('\n').filter((line) => line.trim())
   const terminal = terminalStatus(lines)
   if (!terminal.complete) return null

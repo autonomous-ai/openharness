@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createHarnessStorageReader, parseProcessGpuMemory, parseProcessGpuUsage, parseProcessIo } from './harnessTelemetry.js'
 
@@ -73,4 +76,24 @@ it('invalidates disk totals after deletion without accepting a late pre-deletion
   pending[0](1000)
   await Promise.resolve()
   expect((await read(rows)).get('a')?.workspaceBytes).toBe(20)
+})
+// On POSIX each names a file that is there: with no size, it was not asked for.
+it.skipIf(process.platform === 'win32')('on Windows a transcript that is a device or a stream by its name has no size, and one on a share has', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'telemetry-')), host = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    const file = join(dir, 's.jsonl'), stream = join(dir, 'of:stream', 's.jsonl')
+    mkdirSync(join(dir, 'of:stream'))
+    for (const path of [file, stream]) writeFileSync(path, '{"a":1}\n')
+    const rows = [file, `/${file}`, `//.${file}`, stream, dir, join(dir, 'missing')].map((transcriptPath, n) => ({ agentId: `${n}`, transcriptPath }))
+    const sizes = async (platform: NodeJS.Platform) => {
+      Object.defineProperty(process, 'platform', { ...host, value: platform })
+      const read = await createHarnessStorageReader()(rows)
+      return rows.map(row => read.get(row.agentId)!.transcriptBytes)
+    }
+    expect(await sizes('linux')).toEqual([8, 8, 8, 8, null, null])
+    expect(await sizes('win32')).toEqual([8, 8, null, null, null, null])
+  } finally {
+    Object.defineProperty(process, 'platform', host)
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

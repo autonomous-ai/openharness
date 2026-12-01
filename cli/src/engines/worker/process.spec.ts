@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Asker } from '../../core/api.js'
 import type { EngineTranscript } from '../facets/transcript.js'
+import { TranscriptRefused } from '../kit/transcriptOpen.js'
 import { engineReaderRequests, runEngineReader } from './process.js'
 import { runClaudeReader } from '../claude/claudeReaderProcess.js'
 import { runCodexReader } from '../codex/codexReaderProcess.js'
@@ -104,6 +105,15 @@ describe('read-only engine worker', () => {
     await expect(t.read()).rejects.toThrow('bad file')
     await vi.advanceTimersByTimeAsync(READER_WAIT_MS)
     expect(t.recycle).not.toHaveBeenCalled()
+  })
+
+  it.each([READER_HISTORY, READER_LAST_TURN])('%s: a refused transcript is answered by its own code, and any other failure as before', async (type) => {
+    const t = setup()
+    const fails = (error: Error) => { t.adapter.historyPage.mockRejectedValue(error); t.adapter.lastTurnText.mockRejectedValue(error) }
+    fails(new TranscriptRefused('not-a-file'))
+    expect(await t.requests[type]({ version: 1, session, ask: {} }, asker)).toEqual(failed('ENGINE_TRANSCRIPT_REFUSED', false))
+    fails(new Error('disk'))
+    await expect(t.requests[type]({ version: 1, session, ask: {} }, asker)).rejects.toThrow('disk')
   })
 
   it('rejects oversized serialized replies before sending them to core', async () => {

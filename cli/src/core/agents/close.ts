@@ -58,13 +58,14 @@ export function createAgentClosing({
     try { await watcher.pollSession(s.sessionId) }
     catch (error) {
       const code = (error as { code?: unknown } | null)?.code
-      if (code === 'ENGINE_TRANSCRIPT_CHANGED') throw new IdentityReadUnavailable('the transcript changed while checking activity')
+      if (code === 'ENGINE_TRANSCRIPT_CHANGED' || code === 'ENGINE_TRANSCRIPT_REFUSED') throw new IdentityReadUnavailable('the transcript changed while checking activity')
       if (code !== 'ENGINE_STALE_REPLY' && code !== 'ENGINE_UNAVAILABLE') throw error
       console.log(`[close] ${sid(s.sessionId)} its ${s.engine} worker was replaced under the read (${code}); reading again once it is back`)
       await engineReady(s.engine, CLOSE_READ_RECONNECT_MS)
       try { await watcher.pollSession(s.sessionId) } catch (error) {
         const code = (error as { code?: unknown } | null)?.code
-        if (code === 'ENGINE_STALE_REPLY' || code === 'ENGINE_UNAVAILABLE' || code === 'ENGINE_TRANSCRIPT_CHANGED') {
+        if (code === 'ENGINE_STALE_REPLY' || code === 'ENGINE_UNAVAILABLE'
+          || code === 'ENGINE_TRANSCRIPT_CHANGED' || code === 'ENGINE_TRANSCRIPT_REFUSED') {
           throw new IdentityReadUnavailable('the current conversation could not be read completely')
         }
         throw error

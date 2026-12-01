@@ -3,10 +3,11 @@
  * are ended, and ending them.
  *
  * Why: the census of 2026-11-14 found 14 fake `codex app-server` pairs and a fake `podman events` outliving the
- * end-to-end tests that started them. The product starts those children in a process group of their own
- * (lib/codexRateLimits.ts, services/agentBrowser/podman.ts), so ending the daemon's groups never reached them, and
- * their parent died before ending them. Every engine, `podman` and `gh` a daemon under test can start lives under its
- * root, a unique `mkdtemp` folder, so a command line that names `<root>/` is that test's and no one else's.
+ * end-to-end tests that started them. The product starts a read in a session of its own (lib/engineProcess.ts) and
+ * nothing of it ends one, and starts `podman events` in a process group of its own (services/agentBrowser/podman.ts),
+ * whose parent died before ending it: ending the daemon's groups reached neither. Every engine, `podman` and `gh` a
+ * daemon under test can start lives under its root, a unique `mkdtemp` folder, so a command line that names `<root>/` is
+ * that test's and no one else's.
  *
  * And a process started by name in a pane names no root, and a real engine survives its pane's end: the audit of
  * 2026-11-15 found many real `claude`, and some `opencode` and `cursor-agent`, parented to pid 1 with their working

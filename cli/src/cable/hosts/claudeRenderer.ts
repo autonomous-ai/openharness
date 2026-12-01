@@ -21,6 +21,7 @@
 import { constants } from 'node:fs'
 import { open, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, normalize } from 'node:path'
+import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import { settingsText } from '../../lib/settingsText.js'
 
 /** A settings file is about 1–10 KiB; a larger file is not read. */
@@ -41,10 +42,13 @@ export interface RendererOptions {
 }
 
 /** `<home>` of a transcript path `<home>/projects/<slug>/<id>.jsonl`, from its shape alone. A path spelled any other
- *  way (relative, `..`, a doubled `/`) names none, so it never points the read at a folder it does not plainly name. */
-export function homeOf(transcriptPath: string | undefined): string | undefined {
+ *  way (relative, `..`, a doubled `/`; on Windows, one neither on a drive nor on a share) names none, so it never points
+ *  the read at a folder it does not plainly name. */
+export function homeOf(transcriptPath: string | undefined, platform: NodeJS.Platform = process.platform): string | undefined {
   if (!transcriptPath || !isAbsolute(transcriptPath) || normalize(transcriptPath) !== transcriptPath) return undefined
   if (extname(transcriptPath) !== '.jsonl') return undefined
+  const shape = windowsShape(transcriptPath, platform)
+  if (shape && shape !== 'share') return undefined
   const projects = dirname(dirname(transcriptPath))
   return basename(projects) === 'projects' ? dirname(projects) : undefined
 }

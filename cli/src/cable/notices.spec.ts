@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { composeNotice, NOTICE_HOUR_MS, type NoticeAsk } from '../lib/dialNotice.js'
 import { localDay } from '../lib/notifyTier.js'
 import {
-  type ListedAgent, listedAgent, NOTICE_REASON, noticeAnswered, type NoticeCaller, type NoticeEnd, noticeKeys,
+  type GoneCard, type ListedAgent, listedAgent, NOTICE_REASON, noticeAnswered, type NoticeCaller, type NoticeEnd, noticeKeys,
   type NoticeReason, Notices, NOTICE_WAITING_MAX, type StoredNotice,
 } from './notices.js'
 
@@ -47,6 +47,8 @@ function desk(opts: {
   const logs: string[] = []
   /** Each card that went: its agent, its id, its kind and why. */
   const ends: string[][] = []
+  /** The same, each with the whole card it was told with. */
+  const gone: Array<[string, GoneCard, NoticeEnd]> = []
   const notices = new Notices({
     connected: () => state.connected,
     needs: () => state.needs,
@@ -80,9 +82,12 @@ function desk(opts: {
       state.timers.push(timer)
       return () => { timer.live = false }
     },
-    closed: (agentId, { id, kind }, end) => { ends.push([agentId, id, kind, end]) },
+    closed: (agentId, card, end) => {
+      ends.push([agentId, card.id, card.kind, end])
+      gone.push([agentId, card, end])
+    },
   })
-  return { notices, state, calls, counted, logs, ends, asks: () => calls.filter((c) => c[0] === 'ask') }
+  return { notices, state, calls, counted, logs, ends, gone, asks: () => calls.filter((c) => c[0] === 'ask') }
 }
 
 const VPN = 'Connect the VPN so I can run the staging tests'
@@ -1560,6 +1565,160 @@ describe('closed is told once for each card that goes, with why', () => {
     rig.notices.done(by('new'), cid(1))
     expect(rig.ends).toEqual([['new', cid(1), 'waiting', 'done']])
   })
+
+  // docs/plans/2026-12-01-waiting-answered-counts-design.md: what a waiting card became is read from its end and from
+  // whether the person prompted its agent since it was shown.
+  describe('a waiting card keeps whether its agent\'s person prompted it', () => {
+    const NOW = 1_800_000_000_000
+    const DAY = 24 * 3_600_000
+    const WHO = { name: 'api', engine: 'codex', machine: 'Mac mini' }
+    const kept = (n: number, over: Partial<StoredNotice> = {}): StoredNotice =>
+      ({ agentId: 'a', keys: [], id: qid(n), line: W(n), host: 'orca', at: NOW - 60_000, ...over })
+    const marks = ({ notices }: Rig) => notices.stored().map(({ prompted }) => prompted)
+
+    it('a prompt marks every waiting card of its agent, once', () => {
+      const rig = desk()
+      for (let n = 1; n <= 3; n++) say(rig, W(n))
+      say(rig, W(4), 'b')
+      expect(marks(rig)).toEqual([false, false, false, false])
+      const changes = rig.state.changes
+      rig.calls.length = 0
+      rig.notices.prompted(by('a'), 'person')
+      expect(marks(rig)).toEqual([true, true, true, false])
+      expect(rig.state.changes).toBe(changes + 1)
+      rig.notices.prompted(by('a'), 'person')
+      expect(marks(rig)).toEqual([true, true, true, false])
+      expect(rig.state.changes).toBe(changes + 1)
+      expect(rig.calls).toEqual([])
+      expect(rig.gone).toEqual([])
+    })
+
+    it('one before the card, or another agent\'s, marks nothing', () => {
+      const rig = desk()
+      rig.notices.prompted(by('a'), 'person')
+      say(rig, W(1))
+      expect(marks(rig)).toEqual([false])
+      rig.notices.prompted(by('b'), 'person')
+      expect(marks(rig)).toEqual([false])
+    })
+
+    // A card can be found by an agent that is not its session's: one back from a restart by its pane, where another session
+    // runs now, or taken over by a Harness agent, whose turn start names no session and cannot tell who started it.
+    it.each<[string, string[], 'person' | 'turn', NoticeEnd]>([
+      ['a Harness agent\'s turn', [], 'turn', 'turned'],
+      ['another session\'s in its pane', ['claude:s2', 'herdr:w1:p1'], 'person', 'prompted'],
+    ])('%s marks nothing, and still closes the other card', (_, keys, who, end) => {
+      const shown = { agentId: 'old', keys: ['claude:s1', 'herdr:w1:p1'], prompted: false }
+      const rig = desk({ clock: NOW, restored: [kept(1, shown), kept(2, { ...shown, line: P(2), prompted: undefined })] })
+      rig.notices.prompted({ agentId: keys.length > 0 ? 'new' : 'old', keys }, who)
+      expect(marks(rig)).toEqual([false])
+      expect(rig.ends).toEqual([['old', cid(2), 'proceeding', end]])
+    })
+
+    it('a caller no list holds names no key: its session\'s prompt marks its card, whatever keys it has by then', () => {
+      const rig = desk({ who: WHO })
+      say(rig, W(1))
+      rig.notices.prompted({ agentId: 'a', keys: ['codex:s1', 'herdr:w1:p1'] }, 'person')
+      expect(marks(rig)).toEqual([true])
+    })
+
+    it.each([['proceeding', P(1)], ['plain', VPN]] as const)('a %s card carries none', (kind, line) => {
+      const rig = desk()
+      say(rig, line)
+      expect(rig.notices.stored()[0]).not.toHaveProperty('prompted')
+      rig.notices.prompted(by('a'), 'person')
+      const card = { kind, host: 'orca', keys: [], who: undefined, prompted: undefined }
+      expect(rig.gone).toEqual([['a', { ...card, id: cid(1), at: 0 }, 'prompted']])
+      // A file that says otherwise changes nothing, for a card back from it or one that aged out.
+      const back = desk({ clock: NOW, restored: [kept(1, { line, prompted: true, at: NOW - DAY }), kept(2, { line, prompted: true })] })
+      expect(back.notices.stored()).toHaveLength(1)
+      expect(back.notices.stored()[0]).not.toHaveProperty('prompted')
+      back.notices.done(by('a'), 'all')
+      expect(back.gone).toEqual([
+        ['a', { ...card, id: cid(1), at: NOW - DAY }, 'expired'],
+        ['a', { ...card, id: cid(2), at: NOW - 60_000 }, 'done'],
+      ])
+    })
+
+    it.each(Object.entries(ENDS).filter(([, [, kind]]) => kind === 'waiting'))('%s is told once, with what the card kept', (end, [line, , opts, ending]) => {
+      const { host = 'orca', who }: NonNullable<Parameters<typeof desk>[0]> = opts
+      for (const prompted of [false, true]) {
+        const rig = desk({ ...opts, keys: { a: ['claude:s1'] }, clock: 5_000 })
+        say(rig, line)
+        if (prompted) rig.notices.prompted({ agentId: 'a', keys: ['claude:s1'] }, 'person')
+        ending(rig)
+        rig.notices.ended('a')
+        expect(rig.gone.filter(([, { id }]) => id === cid(1))).toEqual([
+          ['a', { id: cid(1), kind: 'waiting', host, keys: ['claude:s1'], who, at: 5_000, prompted }, end],
+        ])
+      }
+    })
+
+    it('it is kept over a restore', () => {
+      const cards = [kept(1, { prompted: true }), kept(2, { prompted: false })]
+      const rig = desk({ clock: NOW, restored: cards })
+      expect(rig.notices.stored()).toStrictEqual(cards)
+      expect(rig.state.changes).toBe(0)
+      rig.notices.prompted(by('a'), 'person')
+      expect(marks(rig)).toEqual([true, true])
+      expect(rig.state.changes).toBe(1)
+    })
+
+    it('an older CLI\'s card keeps none', () => {
+      const rig = desk({ clock: NOW, restored: [kept(1)] })
+      rig.notices.prompted(by('a'), 'person')
+      expect(rig.notices.stored()).toStrictEqual([kept(1)])
+      expect(rig.state.changes).toBe(0)
+      rig.notices.done(by('a'), cid(1))
+      expect(rig.gone).toEqual([
+        ['a', { id: cid(1), kind: 'waiting', host: 'orca', keys: [], who: undefined, at: NOW - 60_000, prompted: undefined }, 'done'],
+      ])
+    })
+
+    it('one aged out at a restore is told, with what it kept', () => {
+      const at = NOW - DAY
+      const rig = desk({ clock: NOW, restored: [
+        kept(1, { agentId: 'h', keys: ['claude:s1'], host: 'harness', at, prompted: true }),
+        kept(2, { agentId: 'o', keys: ['codex:s2'], at, prompted: false }),
+        kept(3, { agentId: 'w', host: '', who: WHO, at }),
+        kept(4, { at: at + 1, prompted: true }),
+      ] })
+      expect(rig.gone).toEqual([
+        ['h', { id: cid(1), kind: 'waiting', host: 'harness', keys: ['claude:s1'], who: undefined, at, prompted: true }, 'expired'],
+        ['o', { id: cid(2), kind: 'waiting', host: 'orca', keys: ['codex:s2'], who: undefined, at, prompted: false }, 'expired'],
+        ['w', { id: cid(3), kind: 'waiting', host: '', keys: [], who: WHO, at, prompted: undefined }, 'expired'],
+      ])
+      expect(rig.notices.stored().map(({ id }) => id)).toEqual([qid(4)])
+      expect(rig.logs).toEqual(['[device] notices · restored 1 · aged out 3'])
+      expect(rig.state.changes).toBe(1)
+      expect(rig.calls).toEqual([])
+    })
+
+    it('a restored card is found by its keys under a new id', () => {
+      const rig = desk({ clock: NOW, restored: [kept(1, { agentId: 'old', keys: ['claude:s1'], prompted: false })] })
+      const caller = { agentId: 'new', keys: ['claude:s1'] }
+      rig.notices.prompted(caller, 'person')
+      expect(marks(rig)).toEqual([true])
+      rig.notices.done(caller, cid(1))
+      expect(rig.gone).toEqual([
+        ['old', { id: cid(1), kind: 'waiting', host: 'orca', keys: ['claude:s1'], who: undefined, at: NOW - 60_000, prompted: true }, 'done'],
+      ])
+    })
+
+    it('a rouse keeps it', () => {
+      const rig = desk({ clock: 5_000 })
+      rig.state.present.add('a')
+      say(rig, W(1))
+      rig.notices.prompted(by('a'), 'person')
+      rig.state.clock += 60_000
+      rig.notices.rouse('a')
+      expect(rig.notices.stored()[0]).toMatchObject({ id: qid(1, 2), prompted: true })
+      rig.notices.done(by('a'), cid(1))
+      expect(rig.gone).toEqual([
+        ['a', { id: cid(1), kind: 'waiting', host: 'orca', keys: [], who: undefined, at: 5_000, prompted: true }, 'done'],
+      ])
+    })
+  })
 })
 
 // Diego, 2026-11-30 (docs/plans/2026-11-30-notice-reply-design.md, "A card's life"): a dial that says `needs` shows every
@@ -1914,8 +2073,8 @@ describe('a card\'s own need, for a dial that says needs', () => {
       rig.state.present.add('a')
       say(rig, W(2))
       expect(rig.notices.stored()).toStrictEqual([
-        { agentId: 'a', keys: ['claude:S1'], id: qid(1), line: W(1), host: 'orca', at: 0 },
-        { agentId: 'a', keys: ['claude:S1'], id: qid(2), line: W(2), host: 'orca', at: 0 },
+        { agentId: 'a', keys: ['claude:S1'], id: qid(1), line: W(1), host: 'orca', at: 0, prompted: false },
+        { agentId: 'a', keys: ['claude:S1'], id: qid(2), line: W(2), host: 'orca', at: 0, prompted: false },
       ])
     })
   })

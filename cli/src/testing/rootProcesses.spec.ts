@@ -140,7 +140,7 @@ describe('endRootProcesses', () => {
 
   it('ends a group that left its parent and a process of the caller\'s own group, and nothing else', async () => {
     const dir = root = realpathSync(mkdtempSync(join(tmpdir(), 'htmux-'))), idle = 'setInterval(() => {}, 1 << 30)'
-    // A group of its own whose child names nothing of the root, as `codex app-server` is started (lib/codexRateLimits.ts).
+    // A group of its own whose child names nothing of the root, as `codex app-server` is started (lib/engineProcess.ts).
     const group = leader = spawn(process.execPath, ['-e', `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(idle)}], { stdio: 'ignore' }); ${idle}`, join(dir, 'bin', 'codex')], { stdio: 'ignore', detached: true })
     // In this spec's own group, as a test's `tmux -S <root>/…` call is; and one under a root whose path begins this one's.
     const own = spawn(process.execPath, ['-e', idle, join(dir, 'own')], { stdio: 'ignore' })

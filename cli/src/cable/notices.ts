@@ -54,8 +54,9 @@ export interface NoticesDeps {
   hold(agentId: string, id: string, questions: unknown): void
   /** A timer: [run] in [ms], and its cancel. */
   after(ms: number, run: () => void): () => void
-  /** Each card that went, once, with why: its wait on the person ends by it (services/devices.ts). */
-  closed(agentId: string, card: { id: string; kind: NoticeKind }, end: NoticeEnd): void
+  /** Each card that went, once, with why, one the file kept too long among them: its wait on the person ends by it
+   *  (services/devices.ts). */
+  closed(agentId: string, card: GoneCard, end: NoticeEnd): void
 }
 
 export const NOTICES_PENDING_MAX = 20
@@ -77,6 +78,13 @@ export interface StoredNotice {
   host: string
   who?: NoticeCaller['who']
   at: number
+  /** A waiting card's alone: whether the person prompted its agent since it was shown. None on one an older CLI showed. */
+  prompted?: boolean
+}
+
+/** A card that went. `prompted`: a waiting card's alone, and none of one an older CLI showed. */
+export interface GoneCard {
+  id: string; kind: NoticeKind; host: string; keys: readonly string[]; who?: NoticeCaller['who']; at: number; prompted?: boolean
 }
 
 type KeyedAgent = { engine: string; sessionId?: string; paneKeys?: readonly string[] }
@@ -146,6 +154,8 @@ const noticeQuestions = (line: string, host: string): unknown =>
 interface Pending {
   agentId: string
   id: string; line: string; kind: NoticeKind; host: string; who?: NoticeCaller['who']; keys: readonly string[]; at: number
+  /** As its file keeps it (StoredNotice). */
+  prompted?: boolean
   /** Back from the file: a drawer row whose question is held, never asked, for it rang before the restart. */
   restored?: true
   /** Its agent was present: a drawer row whose question is held, not asked, as the person is already there; its turn's end
@@ -237,10 +247,12 @@ export class Notices {
     this.limits = new NoticeLimits(deps.now)
     const now = deps.clock()
     let aged = 0
-    for (const { agentId, keys, id, line, host, who, at } of deps.restored) {
-      if (now - at >= NOTICE_MAX_AGE_MS) { aged += 1; continue }
-      this.cards.set(cardId(id),
-        { agentId, id, line, kind: noticeKind(line), host, who, keys, at, restored: true, ...(!who && { unfound: true as const }) })
+    for (const { agentId, keys, id, line, host, who, at, prompted } of deps.restored) {
+      const kind = noticeKind(line)
+      const card: Pending = { agentId, id, line, kind, host, who, keys, at, restored: true, ...(!who && { unfound: true as const }),
+        ...(kind === 'waiting' && { prompted }) }
+      if (now - at >= NOTICE_MAX_AGE_MS) { aged += 1; this.gone(card, 'expired'); continue }
+      this.cards.set(cardId(id), card)
     }
     if (deps.restored.length > 0) deps.log(`[device] notices · restored ${deps.restored.length - aged} · aged out ${aged}`)
     if (aged > 0) deps.changed()
@@ -273,9 +285,11 @@ export class Notices {
     let uuid = this.deps.uuid()
     while (this.cards.has(uuid.slice(0, CARD_ID_CHARS))) uuid = this.deps.uuid()
     const line = fitBytes(roundDrawable(ask.text))
+    const kind = noticeKind(line)
     const card: Pending = {
-      agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind: noticeKind(line), host: caller.host, who: caller.who,
-      keys: caller.keys, at: this.deps.clock(), ...(reaches && present && { quiet: true as const, present: true as const }), ...(!reaches && { silent: true as const }),
+      agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind, host: caller.host, who: caller.who,
+      keys: caller.keys, at: this.deps.clock(), ...(kind === 'waiting' && { prompted: false }),
+      ...(reaches && present && { quiet: true as const, present: true as const }), ...(!reaches && { silent: true as const }),
       ...(present && { needQuiet: true as const }), ...(rang && { rang: true as const }),
     }
     this.renew(card)
@@ -305,9 +319,15 @@ export class Notices {
   /** The person's own next prompt to that agent, typed or by the dial's words, never another session's message: its other
    *  card was for the person, who has acted, so it goes, as before 2026-11-27. A Harness agent's next turn counts as one:
    *  its start cannot tell the two apart. Its waiting cards stay until it closes them
-   *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5). */
+   *  (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md, rule 5), and keep that the person prompted: only those
+   *  of the session prompted, as a card back from a restart can be taken over by a Harness agent, whose turn names none, or
+   *  found by its pane, where another session runs now. A card with no key is its session's by its agent's id. */
   prompted(caller: Mine, by: keyof typeof PROMPT_END): void {
-    this.drop(this.mine(caller).filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
+    const mine = this.mine(caller)
+    const heard = mine.filter(({ prompted, keys }) => prompted === false && (keys.length === 0 || keys[0] === caller.keys[0]))
+    for (const card of heard) card.prompted = true
+    if (heard.length > 0) this.deps.changed()
+    this.drop(mine.filter(({ kind }) => kind !== 'waiting'), PROMPT_END[by])
   }
 
   /** The person's words from the dial reached that agent: its cards of every kind go, its waiting ones too. It turns rule
@@ -518,8 +538,8 @@ export class Notices {
 
   /** Every pending card as its file keeps it, oldest first. */
   stored(): StoredNotice[] {
-    return [...this.cards.values()].map(({ agentId, keys, id, line, host, who, at }) =>
-      ({ agentId, keys: [...keys], id, line, host, ...(who && { who }), at }))
+    return [...this.cards.values()].map(({ agentId, keys, id, line, host, who, at, prompted }) =>
+      ({ agentId, keys: [...keys], id, line, host, ...(who && { who }), at, ...(prompted !== undefined && { prompted }) }))
   }
 
   /** Who the caller of the card shown is, when no list holds it. */
@@ -602,7 +622,11 @@ export class Notices {
     this.deps.changed()
     this.deps.close(card.agentId, card.id)
     this.count(NOTICE_REASON[end])
-    this.deps.closed(card.agentId, { id: cardId(card.id), kind: card.kind }, end)
+    this.gone(card, end)
+  }
+
+  private gone({ agentId, id, kind, host, keys, who, at, prompted }: Pending, end: NoticeEnd): void {
+    this.deps.closed(agentId, { id: cardId(id), kind, host, keys, who, at, prompted }, end)
   }
 
   /** A close's reason, then its local day's counts, as createEngineTally (engineTally.ts) writes an event. */

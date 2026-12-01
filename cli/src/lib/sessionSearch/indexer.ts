@@ -11,9 +11,9 @@
  * 1 MB chunks, skip tool output unparsed, and yield to the event loop every few milliseconds.
  */
 
-import { stat } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 
+import { transcriptStat } from '../../engines/kit/transcriptOpen.js'
 import type { LiveEvent } from '../normalize.js'
 import { forEachLine, lineNormalizer, lineTime, skipPredicate } from '../transcriptReader.js'
 import { errorKind } from '../log.js'
@@ -466,11 +466,12 @@ export class SessionSearchIndex {
     const dirty = this.dirty.delete(source.sessionId)
     if (!source.transcriptPath && source.readHistory) return this.historyPass(source, existing, dirty)
     const normalize = source.transcriptPath ? lineNormalizer(source.engine, source.sessionId) : null
-    const file = source.transcriptPath && normalize ? await stat(source.transcriptPath).catch(() => null) : null
+    const file = source.transcriptPath && normalize ? await transcriptStat(source.transcriptPath).catch(() => null) : null
     const knownTitle = source.external ? source.external.title || existing?.title || '' : ''
     const heading = headingFor(source, knownTitle)
     if (!file || !source.transcriptPath || !normalize) {
-      // Nothing to read (a terminal, a database-backed engine, a missing file): its name is still findable.
+      // Nothing to read (a terminal, a database-backed engine, a file that is missing or not a regular one): its name is
+      // still findable.
       if (existing && headed(existing, heading, source.agentId)) return
       if (this.deletedSessions.has(source.sessionId)) return
       store.writeSession({

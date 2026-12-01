@@ -131,8 +131,8 @@ describe('closing agents no window shows', () => {
       expect(pollSession).toHaveBeenCalledTimes(2)
     })
 
-    it('holds changed transcript evidence before reading a screen or closing', async () => {
-      const pollSession = vi.fn().mockRejectedValue(Object.assign(new Error('changed'), { code: 'ENGINE_TRANSCRIPT_CHANGED' }))
+    it.each(['ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_TRANSCRIPT_REFUSED'])('holds %s before reading a screen or closing', async code => {
+      const pollSession = vi.fn().mockRejectedValue(Object.assign(new Error(code), { code }))
       const { deps, close } = setup({ watcher: { pollSession } as never })
       await expect(close.activity(row())).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
       expect(pollSession).toHaveBeenCalledOnce()
@@ -140,7 +140,7 @@ describe('closing agents no window shows', () => {
       expect(deps.stopAgent).not.toHaveBeenCalled()
     })
 
-    it.each(['ENGINE_UNAVAILABLE', 'ENGINE_TRANSCRIPT_CHANGED', 'DISK_UNREADABLE', undefined])(
+    it.each(['ENGINE_UNAVAILABLE', 'ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_TRANSCRIPT_REFUSED', 'DISK_UNREADABLE', undefined])(
       'retains a failed second activity read with its correct reason: %s', async code => {
         vi.spyOn(console, 'log').mockImplementation(() => {})
         const failure = code ? Object.assign(new Error(code), { code }) : null
@@ -148,7 +148,7 @@ describe('closing agents no window shows', () => {
           .mockRejectedValueOnce(failure)
         const { close } = setup({ watcher: { pollSession } as never })
         const result = expect(close.activity(row()))
-        if (code === 'ENGINE_UNAVAILABLE' || code === 'ENGINE_TRANSCRIPT_CHANGED') {
+        if (code === 'ENGINE_UNAVAILABLE' || code === 'ENGINE_TRANSCRIPT_CHANGED' || code === 'ENGINE_TRANSCRIPT_REFUSED') {
           await result.rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
         } else await result.rejects.toBe(failure)
         expect(pollSession).toHaveBeenCalledTimes(2)

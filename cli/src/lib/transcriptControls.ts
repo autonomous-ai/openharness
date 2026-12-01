@@ -1,5 +1,10 @@
 /** Explicit core decisions replay at their original byte boundary, before any later record. */
+import { rethrowRefused } from '../engines/kit/transcriptOpen.js'
 import { boundaryChanged, recoveryBoundary, type RecoveryBoundary } from './transcriptBoundary.js'
+
+/** What a row says from when its transcript, replaced, is one again until it is read (lib/registry.ts): its turn may have
+ *  ended meanwhile, with nobody told. */
+export const TRANSCRIPT_BACK = 'Waiting for the transcript to be read again.'
 
 export interface TranscriptClose {
   readonly offset: number
@@ -20,7 +25,7 @@ export function transcriptCloses(value: unknown): value is readonly TranscriptCl
 
 export function verifyCloses(file: string, closes: readonly TranscriptClose[]): void {
   try { for (const close of closes) if (close.boundary) recoveryBoundary(file, close.boundary) }
-  catch { throw boundaryChanged() }
+  catch (error) { rethrowRefused(error); throw boundaryChanged() }
 }
 
 export const closeFileIdentity = (closes: readonly TranscriptClose[] | undefined): RecoveryBoundary | undefined =>

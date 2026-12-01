@@ -6,7 +6,7 @@ import { ENGINES } from '../engines/types.js'
 import { composeNotice, isNoticeResult, noticeKind } from './dialNotice.js'
 import {
   DIAL_DERIVED_METRICS, DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_NOTICE_KINDS,
-  DIAL_NOTICE_RESULTS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS, DIAL_VOICE_SURFACE,
+  DIAL_NOTICE_RESULTS, DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS, DIAL_VOICE_SURFACE,
   DIAL_VOICE_SURFACE_HEADER, DIAL_WAIT_RAW_METRICS,
 } from './dialUsageContract.js'
 import { PRODUCT_USAGE_METRICS } from './productUsageContract.js'
@@ -61,19 +61,38 @@ describe('the dial usage vocabulary', () => {
   })
 
   // The names sent to the PM for the dial skill's use (docs/plans/2026-11-26-dial-skill-usage-design.md).
-  it('names the dial skill\'s use: nineteen names, six of them computer flags', () => {
-    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_(skill|notice)_/.test(m)).sort()).toEqual([
+  it('names the dial skill\'s use: seventeen names, six of them computer flags', () => {
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_(skill|notice)_(?!waiting_)/.test(m)).sort()).toEqual([
       'dial_skill_claude_installation_days', 'dial_skill_codex_installation_days', 'dial_notice_installation_days',
       'dial_notice_claude', 'dial_notice_codex', 'dial_notice_other', 'dial_notice_claude_installation_days',
       'dial_notice_codex_installation_days', 'dial_notice_other_installation_days', 'dial_notice_shown',
       'dial_notice_no_dial', 'dial_notice_limited', 'dial_notice_proceeding', 'dial_notice_waiting', 'dial_notice_plain',
-      'dial_notice_answered_10m', 'dial_notice_present', 'dial_notice_present_answered_10m',
-      'dial_notice_present_roused',
+      'dial_notice_present', 'dial_notice_present_roused',
     ].sort())
-    expect(DIAL_FLAG_METRICS.filter((m) => /^dial_(skill|notice)_/.test(m)).sort()).toEqual([
+    expect(DIAL_FLAG_METRICS.filter((m) => /^dial_(skill|notice)_(?!waiting_)/.test(m)).sort()).toEqual([
       'dial_skill_claude_installation_days', 'dial_skill_codex_installation_days', 'dial_notice_installation_days',
       'dial_notice_claude_installation_days', 'dial_notice_codex_installation_days', 'dial_notice_other_installation_days',
     ].sort())
+  })
+
+  // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Names": written out from it, not from the contract's lists.
+  it('names the waiting cards: forty-four names, five of them computer flags', () => {
+    const every = ['installation_days', 'shown', 'answered_under_30s', 'answered_30s_to_2m', 'answered_2m_to_10m',
+      'answered_10m_to_1h', 'answered_over_1h']
+    const named = (agents: string[], ends: string[]) => agents.flatMap((a) => ends.map((e) => `dial_notice_waiting_${a}_${e}`))
+    const names = [...named(['claude', 'codex'], [...every, 'unprompted', 'maybe', 'none']),
+      ...named(['claude_pane', 'codex_pane', 'other'], [...every, 'unknown'])]
+    expect(names).toHaveLength(44)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_notice_waiting_/.test(m)).sort()).toEqual([...names].sort())
+    expect(DIAL_FLAG_METRICS.filter((m) => /^dial_notice_waiting_/.test(m)).sort()).toEqual(
+      named(['claude', 'codex', 'claude_pane', 'codex_pane', 'other'], ['installation_days']).sort())
+  })
+
+  // Older CLIs send them, so the backend takes them; nothing this CLI writes, sends or counts as a flag may hold one.
+  it('two names are retired: in none of the device, file, usage and flag lists', () => {
+    expect(DIAL_RETIRED_METRICS).toEqual(['dial_notice_answered_10m', 'dial_notice_present_answered_10m'])
+    const lists = new Set<string>([...DIAL_DEVICE_METRICS, ...DIAL_FILE_METRICS, ...DIAL_USAGE_METRICS, ...DIAL_FLAG_METRICS])
+    expect(DIAL_RETIRED_METRICS.filter((m) => lists.has(m))).toEqual([])
   })
 
   // Part 5's counts (docs/plans/2026-11-26-needs-you-right-design.md, "Part 5's counts"): events, not computer flags.

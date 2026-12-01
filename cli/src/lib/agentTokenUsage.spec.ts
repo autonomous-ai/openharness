@@ -3,6 +3,8 @@ import { appendFile, mkdtemp, readFile, readdir, rename, rm, stat, utimes, write
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 import { AgentTokenUsageCache } from './agentTokenUsage.js'
 import { validUsage } from './agentUsageWire.js'
 import type { RegisteredSession } from './registry.js'
@@ -234,6 +236,15 @@ describe('owning-machine token cache', () => {
     await appendFile(target.transcriptPath!, '{"type":"assistant","message":{"usage":{}}}\n')
     expect(await read()).toBeNull()
   })
+
+  it.skipIf(process.platform === 'win32')('a transcript that is not a regular file gives no usage, and the next target is read', async () => {
+    notAFile(join(dir, 'other.jsonl'))
+    await writeFile(join(dir, 'next.jsonl'), claude('a'))
+    const run = inChild(`const { AgentTokenUsageCache } = await src('lib/agentTokenUsage.ts'), cache = new AgentTokenUsageCache(args[0] + '/usage')
+      const target = (id) => ({ agentId: id, sessionId: 'conversation', engine: 'claude', transcriptPath: args[0] + '/' + id + '.jsonl', registeredAt: 1 })
+      say({ other: await within(() => cache.read(target('other'))), next: await within(() => cache.read(target('next'))) })`, [dir])
+    expect(run).toMatchObject({ ended: true, said: { other: { code: 'Usage source is unavailable' }, next: { value: { totalTokens: 210 } } } })
+  }, 30_000)
 
   it('keeps a previously measured total when the original transcript is unavailable', async () => {
     await writeFile(target.transcriptPath!, claude('one'))

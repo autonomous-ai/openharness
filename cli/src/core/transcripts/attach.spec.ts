@@ -11,6 +11,8 @@ import { createCancel } from '../turns/cancel.js'
 import { createAttach, type AttachDeps } from './attach.js'
 import { loadEngine } from '../../engines/inProcess.js'
 import { createSessionNormalizers } from './normalizers.js'
+import { STREAM_VERSION } from '../../engines/worker/otherStreamProtocol.js'
+import { createOtherStreams } from '../engines/otherStreams.js'
 import { inProcessOtherStreams } from '../../testing/otherStreamsInProcess.js'
 import { createRelaunchMarks, type RelaunchMark } from './relaunch.js'
 import type { PreparedLive } from '../engines/liveSessions.js'
@@ -483,6 +485,44 @@ describe('attaching a session whose engine\'s code could not be loaded', () => {
     expect(warn).toHaveBeenCalledWith('[agent] opencode transcript held · engine=opencode · its live stream is unavailable')
     warn.mockRestore()
   })
+})
+
+it.each([
+  ['ENGINE_TRANSCRIPT_REFUSED', false], ['ENGINE_TRANSCRIPT_REFUSED', true], ['ENGINE_UNAVAILABLE', false], ['ENGINE_UNAVAILABLE', true],
+])('says each stream that was not opened, a Stop owning its row or not, but one whose refusal holds the row: %s, a Stop %s', async (error, stop) => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  let job: Promise<void> | undefined, settle = () => {}
+  const stopping = () => job
+  const s = session('grok', transcript([{ any: 'line' }]))
+  const refused = vi.fn(() => { s.identityHold = 'held' }), reattach = vi.fn()
+  const others = createOtherStreams({ stopping, refused, reattach, bySession: () => s, frame: vi.fn(), log: () => {},
+    // The Stop takes the row while the worker answers its open.
+    call: async () => { if (stop) job ??= new Promise(done => { settle = done }); return { version: STREAM_VERSION, error } } })
+  const run = setup({ others }), line = ['[agent] grok-age transcript held · engine=grok · its live stream is unavailable']
+  expect(await run.attach.attachSession(s)).toBe(true)
+  const deferred = stop
+  if (stop) {
+    expect(refused).not.toHaveBeenCalled()
+    expect(warn.mock.calls).toEqual([line])
+    stop = false; job = undefined; settle()
+    await vi.waitFor(() => expect(reattach).toHaveBeenCalledOnce())
+    expect(await run.attach.attachSession(s, true)).toBe(true)
+  }
+  const refuses = error === 'ENGINE_TRANSCRIPT_REFUSED'
+  expect(refused).toHaveBeenCalledTimes(refuses ? 1 : 0)
+  expect(warn.mock.calls).toEqual([...(deferred ? [line] : []), ...(refuses ? [] : [line])])
+  others.stop()
+  warn.mockRestore()
+})
+
+it.skipIf(process.platform === 'win32').each([true, false])('a refused read is told only for the row it was begun on: still current %s', async current => {
+  const row = session('claude', mkdtempSync(join(tmpdir(), 'core-attach-')))
+  dirs.push(row.transcriptPath!)
+  const refused = vi.fn<(told: RegisteredSession) => void>()
+  // The device is asked last before the read: the row has moved on when the read is refused.
+  const run = setup({ refused, device: () => { if (!current) row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; return undefined } })
+  await run.attach.attachSession(row)
+  expect(refused.mock.calls.map(([told]) => told.sessionId)).toEqual(current ? ['claude-s'] : [])
 })
 
 describe('attaching a session', () => {

@@ -4,12 +4,13 @@
  * home here would take the plugin out of the account's own ~/.claude or ~/.codex, and a wrong folder edit the settings
  * of the repository the person is in. The real engines and folders are never touched.
  */
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { delimiter, dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { harnessPath } from '../../config/harnessHome.js'
 import { readSetup, writeSetup } from '../../devices/dialSkillFiles.js'
+import { recordRunning } from '../../testing/engineRunRecord.js'
 import { writeExecutable } from '../../testing/executableFixture.js'
 
 const PLUGIN = 'harness-device@openharness'
@@ -68,18 +69,23 @@ function script(engine: 'claude' | 'codex', log: string): string {
   return shim
 }
 
-it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, Codex and Orca account, and reaches no other home (keepData %s)', async (keepData) => {
-  const at = (...names: string[]): string => join(home, ...names)
-  const [log, dataDir, claudeHome, codexHome, orca] = [at('calls.jsonl'), at('data'), at('.claude'), at('.codex'), at('orca')]
+/** The process's environment as this home's, which has both engines' scripts. */
+function stubHome(log: string, dataDir: string, claudeHome: string, codexHome: string): void {
   for (const [name, value] of Object.entries({
     HOME: home, USERPROFILE: home, ADAPTER_DATA_DIR: dataDir, CODEX_HOME: codexHome, CLAUDE_PROJECTS_DIR: join(claudeHome, 'projects'),
     CLAUDE_PATH: script('claude', log), CODEX_PATH: script('codex', log),
     // An Orca terminal's, where the command may be typed: not a home of the step's.
-    CLAUDE_CONFIG_DIR: at('terminal'),
+    CLAUDE_CONFIG_DIR: join(home, 'terminal'),
     // The system's alone, which hold no engine; on Windows the shim runs the node it finds there too.
     PATH: (onWindows ? [dirname(process.execPath), join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')] : ['/usr/bin', '/bin']).join(delimiter),
   })) vi.stubEnv(name, value)
   expect(homedir()).toBe(home)
+}
+
+it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, Codex and Orca account, and reaches no other home (keepData %s)', async (keepData) => {
+  const at = (...names: string[]): string => join(home, ...names)
+  const [log, dataDir, claudeHome, codexHome, orca] = [at('calls.jsonl'), at('data'), at('.claude'), at('.codex'), at('orca')]
+  stubHome(log, dataDir, claudeHome, codexHome)
 
   // Not recorded as Harness's in the default homes: the marketplace's folder is what says so.
   const folder = harnessPath('claude-marketplace', home)
@@ -121,7 +127,7 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
   expect(pointedAt('codex', ({ codex }) => codex)).toEqual(new Set([codexHome]))
   // Each in the home it was pointed at: `claude plugin marketplace remove` edits the project settings of where it runs.
   expect(calls.map(({ cwd }) => cwd)).toEqual(calls.map(({ engine, home: own, claude, codex }) => engine === 'codex' ? codex : claude ?? join(own, '.claude')))
-  // Each is run to its own end, its output in a file (devices/runToEnd.ts): the marketplaces' commands too.
+  // Each is run to its own end, its output in a file (lib/engineCommand.ts): the marketplaces' commands too.
   expect(calls.filter(({ out }) => !out).map(({ engine, args }) => `${engine} ${args}`)).toEqual([])
   // Each engine is looked for as the devices do to set it up, and once, whatever the homes. Windows has no login shell.
   expect(lookups).toBe(onWindows ? 0 : 2)
@@ -136,5 +142,38 @@ it.each([false, true])('takes the dial plugin out of this home\'s Claude Code, C
       expect(real === home || real.startsWith(home + sep), path).toBe(true)
       expect(theirs).not.toContain(real)
     }
+  }
+})
+
+it('asks the record in its own data folder: whose turn an engine\'s is before its first home, and what runs, of commands alone', async () => {
+  const [log, dataDir, claudeHome, codexHome] = ['calls.jsonl', 'data', '.claude', '.codex'].map((name) => join(home, name))
+  for (const dir of [dataDir, claudeHome, codexHome]) mkdirSync(dir, { recursive: true, mode: 0o700 })
+  stubHome(log, dataDir, claudeHome, codexHome)
+  const config = `[plugins."${PLUGIN}"]\nenabled = true\n[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(harnessPath('claude-marketplace', home))}\n`
+  writeFileSync(join(codexHome, 'config.toml'), config)
+  const record = join(dataDir, 'engine-runs.json')
+  // Begun now: deps.ts's own copy of the record reads Windows' process table, where this process has run less than a minute.
+  const undo = [recordRunning(dataDir, { engine: 'codex', words: 'plugin add', minutes: 0 })]
+  try {
+    // Another kind's, which another CLI can have written.
+    const entries = JSON.parse(readFileSync(record, 'utf8')) as Array<Record<string, unknown>>
+    writeFileSync(record, JSON.stringify([...entries, { ...entries[0], id: '0'.repeat(36), kind: 'read', engine: 'claude', words: 'another kind' }]))
+    vi.resetModules()
+    const { uninstallDeps } = await import('./deps.js')
+    const deps = await uninstallDeps({ tildify: (path) => path.replace(home, '~').replaceAll(sep, '/'), ask: async () => 'n' })
+    let started = 0
+    const removal = await deps.removeDialPlugin(true, () => { started++ })
+    expect(started).toBe(1)
+    expect(removal).toEqual({
+      done: [], notes: [], running: true,
+      problems: [`\`codex plugin add\` is still running: let it end, then run \`codex plugin remove ${PLUGIN}\` if the Harness Device plugin is still there in ~/.codex`],
+    })
+    expect(existsSync(log)).toBe(false)
+    expect(readFileSync(join(codexHome, 'config.toml'), 'utf8')).toBe(config)
+    // Before its time is up too.
+    undo.push(recordRunning(dataDir, { engine: 'claude', words: 'mcp list', minutes: 0, inTime: true }))
+    expect(await deps.runningCommands()).toMatchObject([{ engine: 'codex', words: 'plugin add', left: true }, { engine: 'claude', words: 'mcp list', left: false }])
+  } finally {
+    for (const each of undo) each()
   }
 })

@@ -3,7 +3,10 @@ import { appendFile, mkdir, mkdtemp, open, rm, symlink, writeFile } from 'fs/pro
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TranscriptRefused } from '../engines/kit/transcriptOpen.js'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
+import { inChild } from '../testing/inChild.js'
+import { notAFile } from '../testing/notAFile.js'
 import { Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent } from './watcher.js'
 
 /** Each path chokidar is given to watch, its own walk up to a missing file's folder too. */
@@ -25,7 +28,7 @@ vi.mock('chokidar', async (importOriginal) => {
 const toWatch = vi.hoisted(() => ({ deps: undefined as PathToWatchDeps | undefined }))
 vi.mock('../lib/pathToWatch.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/pathToWatch.js')>()
-  return { pathToWatch: (path: string) => actual.pathToWatch(path, toWatch.deps) }
+  return { ...actual, pathToWatch: (path: string) => actual.pathToWatch(path, toWatch.deps) }
 })
 
 const cleanup: string[] = []
@@ -748,6 +751,221 @@ describe('Watcher, reading a backlog', () => {
     await appendFile(transcriptPath, '{"n":1}\n{"n":2}\n')
     await watcher.pollSession('s1')
     expect(lines).toEqual(['{"n":1}'])
+    await watcher.stop()
+  })
+
+  const win = process.platform === 'win32'
+  const inFile = async (content: string) => {
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-refused-'))
+    cleanup.push(dir)
+    const transcriptPath = join(dir, 'session.jsonl')
+    await writeFile(transcriptPath, content)
+    return transcriptPath
+  }
+
+  it.skipIf(win)('a transcript that is not a regular file is said refused at each read, and read again once it is one', async () => {
+    const transcriptPath = await inFile('{"n":1}\n')
+    const run = inChild(`const { Watcher } = await src('watcher/watcher.ts'), { notAFile } = await src('testing/notAFile.ts'), fs = await import('node:fs')
+      const [path] = args, watcher = new Watcher(), refused = [], told = []
+      watcher.on('refused', (event) => refused.push(event)).on('line', (event) => told.push(event.text)).on('history', (event) => told.push(event.lines))
+      const poll = () => within(() => watcher.pollSession('s1'))
+      await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: path })
+      notAFile(path)
+      const reads = [await poll(), await within(() => watcher.pollAll())], first = { refused: [...refused], told: [...told] }
+      fs.rmSync(path); fs.writeFileSync(path, '{"n":1}\\n{"n":2}\\n'); reads.push(await poll())
+      fs.rmSync(path); reads.push(await poll())
+      say({ reads, first, refused: refused.length, told })`, [transcriptPath])
+    const refused = { sessionId: 's1', engine: 'codex', transcriptPath }
+    // Its cursor stays where it was while it is refused, and a missing one is not refused.
+    expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: {
+      reads: [{}, {}, {}, {}], first: { refused: [refused, refused], told: [] }, refused: 2, told: ['{"n":2}'],
+    } })
+  })
+
+  it.skipIf(win)('a folder at the transcript\'s path is refused, and a link to a regular file is tailed', async () => {
+    const { transcriptPath, watcher, lines } = await backlog({}, '{"n":1}\n')
+    const refused = vi.fn()
+    watcher.on('refused', refused)
+    await rm(transcriptPath)
+    await mkdir(transcriptPath)
+    await watcher.pollSession('s1')
+    expect(refused).toHaveBeenCalledOnce()
+    await rm(transcriptPath, { recursive: true })
+    await writeFile(`${transcriptPath}.real`, '{"n":1}\n{"n":2}\n')
+    await symlink(`${transcriptPath}.real`, transcriptPath)
+    await watcher.pollSession('s1')
+    expect(lines).toEqual(['{"n":2}'])
+    expect(refused).toHaveBeenCalledOnce()
+    await watcher.stop()
+  })
+
+  it.each([['tailed', 1], ['held', 0], ['removed', 0]] as const)('a transcript refused by its open, of a session %s by then, is said refused %i times, with no failed read', async (by, times) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const transcriptPath = await inFile('{"n":1}\n')
+      let refuse = true
+      let held = false
+      const watcher: Watcher = new Watcher({ openFile: async (path) => {
+        if (!refuse) return open(path, 'r')
+        held = by === 'held'
+        if (by === 'removed') await watcher.removeSession('s1')
+        throw new TranscriptRefused('not-a-file')
+      } })
+      const refused = vi.fn()
+      const lines: string[] = []
+      watcher.on('refused', refused)
+      watcher.on('line', (event: LineEvent) => lines.push(event.text))
+      await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath }, { deliveryAllowed: () => !held })
+      await appendFile(transcriptPath, '{"n":2}\n')
+      await watcher.pollSession('s1')
+      expect(refused.mock.calls).toEqual(Array(times).fill([{ sessionId: 's1', engine: 'codex', transcriptPath }]))
+      expect(error).not.toHaveBeenCalled()
+      refuse = held = false
+      await watcher.pollSession('s1')
+      expect(lines).toEqual(by === 'removed' ? [] : ['{"n":2}'])
+      await watcher.stop()
+    } finally { error.mockRestore() }
+  })
+
+  it.skipIf(win)('a Cursor transcript that is not a regular file is refused at its add, and not tailed', async () => {
+    const transcriptPath = await inFile('')
+    notAFile(transcriptPath)
+    const run = inChild(`const { Watcher } = await src('watcher/watcher.ts'), watcher = new Watcher(), refused = []
+      watcher.on('refused', (event) => refused.push(event))
+      const add = await within(() => watcher.addSession({ sessionId: 'c', engine: 'cursor', transcriptPath: args[0] }))
+      say({ add, tailed: watcher.tails('c', args[0]), read: await within(() => watcher.pollSession('c')), refused })`, [transcriptPath])
+    expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: {
+      add: { value: false }, tailed: false, read: {}, refused: [{ sessionId: 'c', engine: 'cursor', transcriptPath }],
+    } })
+  })
+
+  // Its size is no place to read it from once it is a regular file: all it holds would be new.
+  it.each(['codex', 'cursor'] as const)('%s: a transcript that is not a regular file gets no tail, and one added once it is has none of what it held then', async (engine) => {
+    const transcriptPath = await inFile('')
+    const watcher = new Watcher()
+    const lines: string[] = []
+    const refused = vi.fn()
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.on('refused', refused)
+    await rm(transcriptPath)
+    await mkdir(transcriptPath)
+    expect(await watcher.addSession({ sessionId: 's1', engine, transcriptPath }, { current: () => false })).toBeUndefined()
+    expect(refused).not.toHaveBeenCalled()
+    expect(await watcher.addSession({ sessionId: 's1', engine, transcriptPath }, { deliveryAllowed: () => false })).toBe(false)
+    expect(refused).toHaveBeenCalledExactlyOnceWith({ sessionId: 's1', engine, transcriptPath })
+    expect(watcher.tails('s1', transcriptPath)).toBe(false)
+    await rm(transcriptPath, { recursive: true })
+    await writeFile(transcriptPath, '{"n":1}\n')
+    expect(await watcher.addSession({ sessionId: 's1', engine, transcriptPath })).toBeUndefined()
+    await appendFile(transcriptPath, '{"n":2}\n')
+    await watcher.pollSession('s1')
+    expect(lines).toEqual(['{"n":2}'])
+    await watcher.stop()
+  })
+
+  it('a transcript refused as its session is added again keeps the tail it has, where it is', async () => {
+    const { transcriptPath, watcher, lines } = await backlog({}, '{"n":1}\n')
+    const refused = vi.fn()
+    watcher.on('refused', refused)
+    await rm(transcriptPath)
+    await mkdir(transcriptPath)
+    expect(await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath })).toBe(false)
+    expect(refused).toHaveBeenCalledOnce()
+    await rm(transcriptPath, { recursive: true })
+    await writeFile(transcriptPath, '{"n":1}\n{"n":2}\n')
+    await watcher.pollSession('s1')
+    expect(lines).toEqual(['{"n":2}'])
+    await watcher.stop()
+  })
+
+  it('a Cursor transcript refused between the two looks of its add gets no tail', async () => {
+    const transcriptPath = await inFile('{"n":1}\n')
+    const watcher = new Watcher({ openFile: async () => { throw new TranscriptRefused('not-a-file') } })
+    const refused = vi.fn()
+    watcher.on('refused', refused)
+    expect(await watcher.addSession({ sessionId: 'c', engine: 'cursor', transcriptPath })).toBe(false)
+    expect(refused).toHaveBeenCalledExactlyOnceWith({ sessionId: 'c', engine: 'cursor', transcriptPath })
+    expect(watcher.tails('c', transcriptPath)).toBe(false)
+    await watcher.stop()
+  })
+
+  // A folder stands for whatever is not a regular file. A watch tells of what is there as it starts, which is one more read.
+  it.skipIf(win).each([['can', 1], ['cannot', 0]] as const)('a transcript that %s be watched is read once it is a regular file again, and its reads watch it anew %i time', async (can, anew) => {
+    if (can === 'cannot') toWatch.deps = { platform: 'win32', realpath: () => { throw Object.assign(new Error('EISDIR'), { code: 'EISDIR' }) }, log: () => {} }
+    const transcriptPath = join(await inFile(''), '..', 'S~1.jsonl'), session = { sessionId: 's1', engine: 'codex' as const, transcriptPath }
+    await writeFile(transcriptPath, '{"n":1}\n')
+    const watcher = new Watcher()
+    const lines: string[] = []
+    const watches = () => added.filter((path) => path === transcriptPath).length
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.start()
+    await watcher.addSession(session)
+    await rm(transcriptPath)
+    await mkdir(transcriptPath)
+    await watcher.pollSession('s1')
+    await rm(transcriptPath, { recursive: true })
+    await writeFile(transcriptPath, '{"n":1}\n{"n":2}\n')
+    for (let reads = 0; reads < 3; reads++) await watcher.pollSession('s1')
+    expect(watches()).toBe(2 * anew)
+    expect(await watcher.addSession(session)).toBeUndefined()
+    expect(watches()).toBe(3 * anew)
+    expect(lines).toEqual(['{"n":2}'])
+    await watcher.stop()
+  })
+
+  // With chokidar as it is: a tailed transcript is heard, replaced until chokidar asks to watch it again, and put back.
+  it.skipIf(win).each(['read while it was not one', 'added again, and not read meanwhile'])('a transcript is heard again once it is a regular file, %s', async kind => {
+    const transcriptPath = await inFile('{"n":0}\n')
+    const run = inChild(`const fs = await import('node:fs'), [file, kind] = args, { default: chokidar } = await import('chokidar')
+      const { notAFile } = await src('testing/notAFile.ts'), { Watcher } = await src('watcher/watcher.ts')
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms)), watch = chokidar.watch, read = kind.startsWith('read')
+      const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await wait(50) }
+      let made, heard = 0, refused = 0, n = 0
+      chokidar.watch = (...given) => made = watch(...given)
+      const watcher = new Watcher(), session = { sessionId: 's1', engine: 'codex', transcriptPath: file }, line = () => '{"n":' + ++n + '}\\n'
+      watcher.on('refused', () => { refused++ })
+      watcher.start()
+      await watcher.addSession(session)
+      const handler = made._nodeFsHandler, next = handler._watchWithNodeFs.bind(handler), asked = []
+      handler._watchWithNodeFs = (path, listener) => { const closer = next(path, listener); if (path === file) asked.push(closer !== undefined); return closer }
+      made.on('change', () => { heard++ })
+      const hears = async () => { const before = heard; for (let i = 0; i < 30 && heard === before; i++) { fs.appendFileSync(file, line()); await wait(100) } return heard > before }
+      const first = await hears(), held = read ? null : await watcher.hold('s1', file)
+      asked.length = 0
+      const was = fs.readFileSync(file, 'utf8')
+      for (let i = 0; i < 5 && !asked.length; i++) {
+        notAFile(file)
+        for (let j = 0; j < 20 && !asked.length; j++) await wait(50)
+      }
+      const watched = asked[0]
+      if (read) await until(() => refused)
+      fs.writeFileSync(file + '.n', was); fs.renameSync(file + '.n', file)
+      if (read) await watcher.pollSession('s1')
+      else { held.release(); await watcher.addSession(session) }
+      say({ first, watched, refused: refused > 0, again: await hears() })
+      await watcher.stop()`, [transcriptPath, kind], 25_000)
+    expect(run).toMatchObject({ ended: true, said: { first: true, watched: false, refused: kind.startsWith('read'), again: true } })
+  })
+
+  // What is empty, just created or emptied, is not what is refused.
+  it.each(['codex', 'cursor'] as const)('%s: an empty transcript is tailed, never refused, and its first line is heard', async (engine) => {
+    const transcriptPath = await inFile('')
+    const watcher = new Watcher()
+    const lines: string[] = []
+    const refused = vi.fn()
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.on('refused', refused)
+    await watcher.addSession({ sessionId: 's1', engine, transcriptPath })
+    await watcher.pollSession('s1')
+    await watcher.pollAll()
+    await appendFile(transcriptPath, '{"n":1}\n')
+    await watcher.pollSession('s1')
+    await writeFile(transcriptPath, '')
+    await watcher.pollSession('s1')
+    await appendFile(transcriptPath, '{"n":2}\n')
+    await watcher.pollSession('s1')
+    expect(lines).toEqual(['{"n":1}', '{"n":2}'])
+    expect(refused).not.toHaveBeenCalled()
     await watcher.stop()
   })
 })

@@ -773,6 +773,8 @@ describe('the person\'s engines keeping their data elsewhere', () => {
     mkdirSync(profile)
     writeFileSync(join(profile, '.claude.json'), '{}')
     await d.start()
+    // Until the edge host's connected services reach the core, an agent starts with its config as it was: no fault needed.
+    await until('the connected services to reach the core', () => d.log().includes('[services] connectors connected'), 30_000, 100)
     const client = await LocalClient.connect(d)
     const created = await client.request('agent_create', { engine: 'claude', cwd: d.projectsDir, bypassPermission: true, claudeHome: profile }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()

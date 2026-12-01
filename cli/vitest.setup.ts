@@ -40,13 +40,23 @@ const home = process.env.HOME = mkdtempSync(join(tmpdir(), 'adapter-test-home-')
 // session sets some of these for its own children), which would outrank that home. Nor an engine's binary: the
 // daemon's own lookup (lib/engineBin.ts) takes CLAUDE_PATH and the rest first, so a spec that looks for `claude` there
 // would find, and run, the developer's. Nor the account's runtime folder, where Linux puts a socket too long for its
-// folder (lib/localSocket.ts): a spec's socket would land in the developer's, or CI's, and not where the spec looks.
+// folder (lib/localSocket.ts): a spec's socket would land in the developer's, or CI's, and not where the spec looks. Nor
+// the file config/loadEnv.ts reads as config/env loads: it would set any of these again after they are gone. Every variable
+// that can name a path is here, or in src/testing/vitestSetupVariables.spec.ts with why not.
 for (const name of [
+  'HARNESS_ENV_FILE', 'DOTENV_CONFIG_PATH',
   'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PROJECTS_DIR', 'GROK_HOME', 'COPILOT_HOME', 'CURSOR_HOME', 'CURSOR_CONFIG_DIR',
   'CURSOR_DATA_DIR', 'HERMES_HOME', 'PI_HOME', 'PI_CODING_AGENT_DIR', 'PI_CODING_AGENT_SESSION_DIR', 'COMMANDCODE_HOME',
   'AGY_HOME', 'AGY_CONFIG_DIR', 'OPENCODE_DB', 'KILO_DB', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
   'CLAUDE_PATH', 'CODEX_PATH', 'CURSOR_PATH', 'OPENCODE_PATH', 'PI_PATH', 'OMP_PATH', 'HERMES_PATH', 'COMMANDCODE_PATH',
   'DEVIN_PATH', 'MUSE_PATH', 'AMP_PATH', 'KILO_PATH', 'GROK_PATH', 'AGY_PATH', 'COPILOT_PATH', 'OPENCLAW_PATH',
+  'OPENCLAW_HOME', 'OPENCLAW_STATE_DIR', 'OPENCODE_DATA_DIR', 'OPENCODE_PLUGIN_DIR', 'KILO_DATA_DIR', 'KILO_PLUGIN_DIR',
+  'DEVIN_HOME', 'DEVIN_CONFIG_PATH', 'MUSE_HOME', 'MUSE_CONFIG_DIR', 'AMP_PLUGIN_DIR', 'AMP_SESSIONS_DIR', 'AMP_STATE_DIR',
+  'ORI_CREDENTIALS_PATH',
+  'HARNESS_CODEX_APP_BIN', 'HARNESS_CURSOR_BIN', 'HARNESS_VSCODE_BIN', 'HARNESS_ORCA_APP_BIN', 'HARNESS_OPEN_BIN',
+  'HARNESS_GRID_BIN', 'HARNESS_TUI_BIN',
+  'ADAPTER_CLI_DIR', 'ADAPTER_COMPUTER_ID_FILE', 'HARNESS_AGENT_MESSAGES_DIR', 'HARNESS_BIN_DIR', 'HARNESS_DEVICES_DIR',
+  'HARNESS_LOGS_DIR', 'HARNESS_PTY_DIR',
 ]) delete process.env[name]
 
 const data = process.env.ADAPTER_DATA_DIR = mkdtempSync(join(tmpdir(), 'adapter-test-data-'))

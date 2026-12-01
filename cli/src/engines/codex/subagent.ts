@@ -1,7 +1,8 @@
-import { readFileSync } from 'fs'
+import { closeSync, readFileSync } from 'fs'
 import { join } from 'path'
 import type { SessionEvent } from '../../lib/normalize.js'
 import { harnessWebTool, harnessWebToolKind, webReadUrl } from '../../lib/harnessWebTools.js'
+import { openTranscriptSync } from '../kit/transcriptOpen.js'
 import { resolveCodexRollout } from './rollout.js'
 
 type JsonObject = Record<string, unknown>
@@ -161,7 +162,10 @@ export const resolveChildRollout = resolveCodexRollout
 /** Read the child transcript only after it completed, matching the hosted runtime's aggregation semantics. */
 export function readChildRollout(file: string): CodexSubagentInfo | null {
   let raw: string
-  try { raw = readFileSync(file, 'utf8') } catch { return null }
+  try {
+    const fd = openTranscriptSync(file)
+    try { raw = readFileSync(fd, 'utf8') } finally { closeSync(fd) }
+  } catch { return null }
 
   const calls: Array<{ id: string; tool: string; input: unknown }> = []
   const outputs = new Map<string, { output: string; isError: boolean }>()

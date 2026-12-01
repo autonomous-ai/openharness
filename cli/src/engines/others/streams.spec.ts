@@ -18,6 +18,8 @@ import { stampAt } from '../worker/liveFiles.js'
 import { PENDING_TASKS_FILE } from '../cursor/contract.js'
 import { Watcher } from '../../watcher/watcher.js'
 import { env } from '../../config/env.js'
+import { inChild } from '../../testing/inChild.js'
+import { notAFile } from '../../testing/notAFile.js'
 import { forgetHermesHomes, hermesDbPath } from '../hermes/home.js'
 
 const started = (userMessage: string): LiveEvent => ({ type: 'turn_started', payload: { userMessage } })
@@ -220,6 +222,233 @@ describe('the other engines\' live streams, in their worker', () => {
         .rejects.toThrow('ENGINE_TRANSCRIPT_CHANGED')
       expect(watcher.tails('s', path)).toBe(false)
     } finally { streams.clear(); await watcher.stop() }
+  })
+
+  const win = process.platform === 'win32'
+  /** One session's streams over the real tailer: opened by token, and read to where its transcript is now. */
+  const tailing = (engine: string, path: string | null) => {
+    const watcher = new Watcher()
+    const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
+    const requests = otherStreamRequests({ streams })
+    const ask = async (type: string, payload: Record<string, unknown>) => await requests[type]({ version: STREAM_VERSION, ...payload }, { owner: true, local: true }) as Record<string, any>
+    const open = (token: string, from = path, held = false) => ask(STREAM_OPEN, { token, live: false, abandon: false, held,
+      session: { agentId: 'a', sessionId: 's', engine, transcriptPath: from, store: null } })
+    const drained = async (token: string) => { await streams.drain(streams.stream(token)!); return streams.stream(token)!.frames() }
+    return { watcher, streams, ask, open, drained, close: async () => { streams.clear(); await watcher.stop() } }
+  }
+  const written = (...messages: string[]): string => messages.map(message => `${JSON.stringify({ events: [started(message)], open: true })}\n`).join('')
+  const end = expect.objectContaining({ events: [], refused: true })
+
+  it.skipIf(win)('a transcript that is not a regular file refuses its open, and no tail starts', () => {
+    const path = file([])
+    notAFile(path)
+    const run = inChild(`const { createOtherStreams } = await src('engines/others/streams.ts'), { otherStreamRequests } = await src('engines/others/streamRequests.ts')
+      const { Watcher } = await src('watcher/watcher.ts'), p = await src('engines/worker/otherStreamProtocol.ts'), watcher = new Watcher()
+      const requests = otherStreamRequests({ streams: createOtherStreams({ watcher, log: () => {}, warn: () => {}, dataDir: '/no/such/data' }) })
+      const reply = await within(() => requests[p.STREAM_OPEN]({ version: p.STREAM_VERSION, token: 't', live: false, abandon: false, held: false,
+        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: args[0], store: null } }, { owner: true, local: true }), 5_000)
+      say({ reply, tailed: watcher.tails('s', args[0]) })`, [path])
+    expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: {
+      reply: { value: { version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' } }, tailed: false,
+    } })
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: a transcript refused between its fold and its tail refuses its open, and no tail starts', async engine => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const path = file([])
+    writeFileSync(path, written('old'))
+    const run = tailing(engine, path), add = run.watcher.addSession.bind(run.watcher)
+    vi.spyOn(run.watcher, 'addSession').mockImplementation(async (session, options) => {
+      rmSync(path)
+      mkdirSync(path)
+      await add(session, options)
+    })
+    try {
+      expect(await run.open('t')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' })
+      expect(run.watcher.tails('s', path)).toBe(false)
+      expect(run.streams.stream('t')).toBeUndefined()
+    } finally { await run.close() }
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: an empty transcript refused between its fold and its tail ends its stream, and none of what it holds is live', async engine => {
+    const path = file([]), run = tailing(engine, path), add = run.watcher.addSession.bind(run.watcher)
+    vi.spyOn(run.watcher, 'addSession').mockImplementationOnce(async (session, options) => {
+      rmSync(path)
+      mkdirSync(path)
+      await add(session, options)
+    })
+    try {
+      expect((await run.open('t1')).answer.frames).toEqual([end])
+      rmSync(path, { recursive: true })
+      writeFileSync(path, written('one'))
+      expect(await run.drained('t1')).toEqual([end])
+      await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+      expect((await run.open('t2')).answer).toMatchObject({ lines: 1, lastStarted: started('one'), frames: [] })
+    } finally { await run.close() }
+  })
+
+  it.skipIf(win)('a refused open says no line of its own: the hold it ends in does. Any other failed one is still said', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const path = file([]), run = tailing('pi', path)
+    rmSync(path)
+    mkdirSync(path)
+    try {
+      expect(await run.open('t1')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' })
+      expect(warn).not.toHaveBeenCalled()
+      expect(run.streams.stream('t1')).toBeUndefined()
+      vi.spyOn(run.streams, 'open').mockRejectedValueOnce(new Error('ENGINE_TRANSCRIPT_CHANGED'))
+      expect(await run.open('t2')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_CHANGED' })
+      expect(warn.mock.calls).toEqual([['[engine pi] LIVE_OPEN_FAILED']])
+    } finally { await run.close() }
+  })
+
+  // What is empty, or not there yet, is not what is refused.
+  it.each(['pi', 'cursor'])('%s: an empty transcript opens its stream and is tailed, never refused', async engine => {
+    const path = file([]), run = tailing(engine, path)
+    try {
+      expect((await run.open('t')).answer).toMatchObject({ lines: 0, offset: 0, historyTurnOpen: false, frames: [] })
+      expect(run.watcher.tails('s', path)).toBe(true)
+      expect(await run.drained('t')).toEqual([])
+      appendFileSync(path, written('one'))
+      const frames = await run.drained('t')
+      expect(frames).toEqual([expect.objectContaining({ events: [started('one')] })])
+      expect(frames[0]).not.toHaveProperty('refused')
+    } finally { await run.close() }
+  })
+
+  it.each([['pi', 'empty', true], ['pi', 'empty', false], ['pi', 'missing', true], ['pi', 'missing', false],
+    ['cursor', 'empty', true], ['cursor', 'missing', false]] as const)('%s: a transcript found later and %s is tailed, never refused (from its start: %s)', async (engine, is, fromStart) => {
+    const path = file([]), run = tailing(engine, null)
+    if (is === 'missing') rmSync(path)
+    try {
+      await run.open('t')
+      expect((await run.ask(STREAM_OP, { op: 'tail', token: 't', path, fromStart })).answer).toMatchObject({ frames: [] })
+      expect(await run.drained('t')).toEqual([])
+      appendFileSync(path, written('one'))
+      const frames = await run.drained('t')
+      expect(frames).toEqual([expect.objectContaining({ events: [started('one')] })])
+      expect(frames[0]).not.toHaveProperty('refused')
+    } finally { await run.close() }
+  })
+
+  it('a refused tail ends its stream in one frame, its last whatever it is told again, and the core ends the stream', async () => {
+    const run = setup(), path = file([])
+    await run.open('t1', 'pi', path)
+    const refused = { sessionId: 's-t1', engine: 'pi', transcriptPath: path }
+    run.listeners.get('refused')!({ ...refused, transcriptPath: '/another' })
+    run.listeners.get('refused')!({ ...refused, sessionId: 'nobody' })
+    expect(run.streams.stream('t1')!.frames()).toEqual([])
+    run.listeners.get('refused')!(refused)
+    run.listeners.get('refused')!(refused)
+    run.listeners.get('rewritten')!(refused)
+    run.line('s-t1', 'pi', { events: [started('after')] }, 10)
+    run.listeners.get('history')!({ sessionId: 's-t1', engine: 'pi', lines: [{ text: JSON.stringify({ events: [started('after')] }), next: 10 }] })
+    expect((await run.ask(STREAMS_WAIT, { acks: {} })).answer).toEqual({ pages: [{ token: 't1', frames: [end] }], lost: [] })
+    expect(run.streams.all().map(stream => stream.token)).toEqual(['t1'])
+    await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+    expect(run.streams.all()).toEqual([])
+  })
+
+  // An older core takes the last frame as one with nothing in it, and follows a stream that has ended.
+  it('a refused stream is lost once its last frame is taken, and a core that did not know opens it again', async () => {
+    const run = setup(), path = file([])
+    await run.open('t1', 'pi', path)
+    run.line('s-t1', 'pi', { events: [started('before')] }, 10)
+    run.listeners.get('refused')!({ sessionId: 's-t1', engine: 'pi', transcriptPath: path })
+    expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer).toEqual({ pages: [{ token: 't1', frames: [end] }], lost: [] })
+    expect((await run.ask(STREAMS_WAIT, { acks: { t1: 2 } })).answer).toEqual({ pages: [], lost: ['t1'] })
+    expect(run.streams.all()).toEqual([])
+    expect(await run.ask(STREAM_OP, { op: 'close', token: 't1' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
+  })
+
+  it.skipIf(win)('the stream it opens then is refused, and nothing is tailed', async () => {
+    const path = file([])
+    writeFileSync(path, written('one'))
+    const run = tailing('pi', path)
+    try {
+      await run.open('t1')
+      rmSync(path)
+      mkdirSync(path)
+      expect(await run.drained('t1')).toEqual([end])
+      expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1 } })).answer).toEqual({ pages: [], lost: ['t1'] })
+      expect(await run.open('t2')).toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' })
+      expect(run.streams.all()).toEqual([])
+      expect(run.watcher.tails('s', path)).toBe(false)
+    } finally { await run.close() }
+  })
+
+  it('a refused stream the core forgets is not lost to it', async () => {
+    const run = setup(), path = file([])
+    await run.open('t1', 'pi', path)
+    await run.open('t2', 'pi', path)
+    run.listeners.get('refused')!({ sessionId: 's-t1', engine: 'pi', transcriptPath: path })
+    run.line('s-t2', 'pi', { events: [started('two')] }, 10)
+    expect((await run.ask(STREAMS_WAIT, { acks: {} })).answer.pages.map((page: { token: string }) => page.token)).toEqual(['t1', 't2'])
+    await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+    expect((await run.ask(STREAMS_WAIT, { acks: { t1: 1, t2: 1 } })).answer).toEqual({ pages: [], lost: [] })
+    expect(run.streams.all().map(stream => stream.token)).toEqual(['t2'])
+  })
+
+  it('a refused stream is not tailed again, wherever its transcript is said to be', async () => {
+    const run = setup(), path = file([]), other = file([])
+    await run.open('t1', 'pi', path)
+    run.listeners.get('refused')!({ sessionId: 's-t1', engine: 'pi', transcriptPath: path })
+    run.watcher.addSession.mockClear()
+    for (const found of [path, other]) {
+      expect((await run.ask(STREAM_OP, { op: 'tail', token: 't1', path: found, fromStart: true })).answer.frames).toEqual([end])
+    }
+    expect(run.watcher.addSession).not.toHaveBeenCalled()
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: a held stream whose transcript is refused ends once it is let go', async engine => {
+    const path = file([])
+    writeFileSync(path, written('one'))
+    const run = tailing(engine, path)
+    try {
+      await run.open('t', path, true)
+      rmSync(path)
+      mkdirSync(path)
+      expect(await run.drained('t')).toEqual([])
+      expect((await run.ask(STREAM_OP, { op: 'release', token: 't' })).answer.frames).toEqual([end])
+    } finally { await run.close() }
+  })
+
+  it.skipIf(win).each(['pi', 'cursor'])('%s: once a refused transcript is a regular file again, what it holds is history to the stream opened next, and none of it live', async engine => {
+    const path = file([])
+    writeFileSync(path, written('one'))
+    const run = tailing(engine, path)
+    try {
+      await run.open('t1')
+      rmSync(path)
+      mkdirSync(path)
+      expect(await run.drained('t1')).toEqual([end])
+      expect(run.watcher.tails('s', path)).toBe(false)
+      rmSync(path, { recursive: true })
+      writeFileSync(path, written('one', 'two'))
+      expect(await run.drained('t1')).toEqual([end])
+      await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+      expect((await run.open('t2')).answer).toMatchObject({ lines: 2, lastStarted: started('two'), frames: [] })
+      expect(await run.drained('t2')).toEqual([])
+      appendFileSync(path, written('three'))
+      expect((await run.drained('t2')).map(frame => frame.events)).toEqual([[started('three')]])
+    } finally { await run.close() }
+  })
+
+  it.skipIf(win).each([['pi', true], ['pi', false], ['cursor', true], ['cursor', false]] as const)('%s: a transcript found later and refused ends its stream, and none of what it holds is live (from its start: %s)', async (engine, fromStart) => {
+    const path = file([]), run = tailing(engine, null)
+    rmSync(path)
+    mkdirSync(path)
+    try {
+      await run.open('t1')
+      expect((await run.ask(STREAM_OP, { op: 'tail', token: 't1', path, fromStart })).answer.frames).toEqual([end])
+      rmSync(path, { recursive: true })
+      writeFileSync(path, written('one'))
+      expect(await run.drained('t1')).toEqual([end])
+      await run.ask(STREAM_OP, { op: 'forget', token: 't1' })
+      expect((await run.open('t2', path)).answer).toMatchObject({ lines: 1, lastStarted: started('one'), frames: [] })
+      appendFileSync(path, written('two'))
+      expect((await run.drained('t2')).map(frame => frame.events)).toEqual([[started('two')]])
+    } finally { await run.close() }
   })
 
   it('logs named failures without parser, store, or task error content', async () => {

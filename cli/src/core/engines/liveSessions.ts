@@ -27,6 +27,8 @@ interface Tail {
   moves: number
   offset: number | null
   rewritten: boolean
+  /** Something else was at its path: what watched it may have ended with that (lib/pathToWatch.ts). */
+  unwatched: boolean
 }
 export interface PreparedLive {
   state: SessionState
@@ -46,6 +48,9 @@ export interface LiveSessionDeps {
   prepareFrames?(session: RegisteredSession, frames: readonly LiveFrame[]): Promise<() => boolean>
   reattach(session: RegisteredSession): Promise<unknown>
   hold?(session: RegisteredSession, reason: string): void
+  /** Its transcript is not one that is read. Whether the row is held now is the core's (core/transcripts/ingest.ts):
+   *  while it is not, the pull is tried again at its usual second. */
+  refused?(session: RegisteredSession): void
   watch(path: string): void
   unwatch(path: string): void
   log?(message: string): void
@@ -62,7 +67,10 @@ export function createLiveSessions(deps: LiveSessionDeps) {
   const errors = new Map<string, string>()
   let stopped = false
   const valid = (s: SessionState): boolean => !stopped && s.identity === transcriptReadIdentity(deps.bySession(s.ask.session.sessionId))
+  const refusal = (error: unknown): boolean => error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_REFUSED'
   const report = (id: string, error: unknown): void => {
+    // The line its hold writes is the one line a refused transcript has.
+    if (refusal(error)) return
     const kind = errorKind(error)
     if (errors.get(id) === kind) return
     errors.set(id, kind)
@@ -85,6 +93,13 @@ export function createLiveSessions(deps: LiveSessionDeps) {
     if (stopped) throw new EngineLiveError('ENGINE_UNAVAILABLE')
     return deps.transport.pull(ask)
   })
+  /** Heard again, and read once more: what was written before it was watched tells nothing. */
+  const rewatch = (tail: Tail): void => {
+    tail.unwatched = false
+    deps.unwatch(tail.path)
+    deps.watch(tail.path)
+    tail.dirty = true
+  }
   // Forget shares the worker's one request slot with pulls. Otherwise activating a replacement can
   // make its first read fail ENGINE_BUSY while the old parser is still being released.
   const forget = (engine: string, token: string): void => {
@@ -159,15 +174,18 @@ export function createLiveSessions(deps: LiveSessionDeps) {
         let page: LivePage
         try { page = await pull({ ...state.ask }) }
         catch (error) {
-          if (error instanceof EngineLiveError && error.code === 'ENGINE_CONTROL_BOUNDARY_CHANGED'
-            && valid(state) && states.get(id) === state && state.epoch === epoch) {
-            deps.hold?.(deps.bySession(id)!, 'The transcript no longer matches its cancellation boundary; interpretation is held.')
+          if (valid(state) && states.get(id) === state && state.epoch === epoch) {
+            if (error instanceof EngineLiveError && error.code === 'ENGINE_CONTROL_BOUNDARY_CHANGED') {
+              deps.hold?.(deps.bySession(id)!, 'The transcript no longer matches its cancellation boundary; interpretation is held.')
+            }
+            if (refusal(error)) deps.refused?.(deps.bySession(id)!)
           }
+          if (refusal(error)) tail.unwatched = true
           if (error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_CHANGED') {
             // No cursor from the changed file is accepted. Re-attach under a hold and a new identity.
             // Said once per rewrite, as the legacy tailer says it (core/transcripts/ingest.ts).
             if (!tail.rewritten) (deps.log ?? console.log)(`[engine] ${id} transcript rewritten in place — attaching it again from where it was rewritten`)
-            tail.rewritten = true
+            tail.rewritten = tail.unwatched = true
             const session = deps.bySession(id)
             if (session) retry(session)
           }
@@ -182,6 +200,7 @@ export function createLiveSessions(deps: LiveSessionDeps) {
         }
         state.ask.cursor = page.cursor
         errors.delete(id)
+        if (tail.unwatched) rewatch(tail)
         for (const frame of page.frames) {
           try { deps.frame(session, frame) } catch (error) { report(id, error) }
         }
@@ -235,6 +254,9 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       } catch (error) {
         forget(session.engine, state.ask.token)
         report(session.sessionId, error)
+        const tail = tails.get(session.sessionId)
+        if (tail && refusal(error)) tail.unwatched = true
+        if (refusal(error) && valid(state)) deps.refused?.(deps.bySession(session.sessionId)!)
         throw error
       }
     },
@@ -260,7 +282,7 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       const id = session.sessionId, path = session.transcriptPath
       if (!path || !states.has(id)) return
       const previous = tails.get(id)
-      if (previous?.path === path) { schedule(id); return }
+      if (previous?.path === path) { rewatch(previous); schedule(id); return }
       if (previous) {
         tails.delete(id)
         if (previous.timer) clearTimeout(previous.timer)
@@ -268,7 +290,7 @@ export function createLiveSessions(deps: LiveSessionDeps) {
         if (![...tails.values()].some(other => other.path === previous.path)) deps.unwatch(previous.path)
       }
       tails.set(id, { path, dirty: false, running: null, again: false, timer: null, holds: new Set(), unheld: null,
-        release: null, moves: 0, offset: null, rewritten: false })
+        release: null, moves: 0, offset: null, rewritten: false, unwatched: false })
       deps.watch(path)
       // First-turn delivery follows activation. It never builds one unbounded initialEvents array.
       await pollSession(id).catch(error => { report(id, error); schedule(id, 1_000) })

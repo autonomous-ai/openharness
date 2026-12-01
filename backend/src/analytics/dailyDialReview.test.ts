@@ -218,33 +218,84 @@ describe('dailyDialReview', () => {
     expect(names.indexOf(rang)).toBe(names.indexOf(installed) + 1)
   })
 
-  it('reach, rules and answered are events against computers with a notice, under five hidden', () => {
+  it('reach and rules are events against computers with a notice, under five hidden', () => {
     const reach = (computers: number) => rowOf(dailyDialReview([row(1, 'dial_notice_installation_days', computers),
       row(1, 'dial_notice_shown', 9)], [], now).outsideTeam, 'Dial skill', 'Reach: shown')
     expect(reach(4)).toMatchObject({ computers: { day: '<5' }, events: { day: '<5' } })
     expect(reach(6)).toMatchObject({ computers: { day: 6 }, events: { day: 9 } })
   })
 
-  it('shows notices held quiet and their answers after Answered', () => {
+  it('shows notices held quiet after the rules', () => {
     const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_shown', 9),
-      row(1, 'dial_notice_answered_10m', 4), row(1, 'dial_notice_present', 5), row(1, 'dial_notice_present_answered_10m', 2)], [], now)
-    const answered = "Answered: the person's prompt within 10 min", quiet = 'Quiet: the person was with that agent'
-    const quietAnswered = "Quiet, answered: the person's prompt within 10 min"
+      row(1, 'dial_notice_plain', 4), row(1, 'dial_notice_present', 5)], [], now)
+    const rule = 'Rule: plain', quiet = 'Quiet: the person was with that agent', roused = "Quiet, rung: the person had gone by its turn's end"
     expect(rowOf(review.outsideTeam, 'Dial skill', quiet)).toMatchObject({ computers: { day: 6 }, events: { day: 5 } })
-    expect(rowOf(review.outsideTeam, 'Dial skill', quietAnswered)).toMatchObject({ computers: { day: 6 }, events: { day: 2 } })
     const names = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name)
-    expect(names.slice(names.indexOf(answered), names.indexOf(answered) + 3)).toEqual([answered, quiet, quietAnswered])
-    expect(DIAL_REVIEW_METRICS).toEqual(expect.arrayContaining(['dial_notice_present', 'dial_notice_present_answered_10m']))
+    expect(names.slice(names.indexOf(rule))).toEqual([rule, quiet, roused])
+    expect(DIAL_REVIEW_METRICS).toContain('dial_notice_present')
   })
 
-  it('shows quiet notices rung at their turn\'s end after Quiet, answered', () => {
+  it('shows quiet notices rung at their turn\'s end after Quiet', () => {
     const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_shown', 9),
-      row(1, 'dial_notice_present', 5), row(1, 'dial_notice_present_answered_10m', 2), row(1, 'dial_notice_present_roused', 3)], [], now)
-    const quietAnswered = "Quiet, answered: the person's prompt within 10 min", roused = "Quiet, rung: the person had gone by its turn's end"
+      row(1, 'dial_notice_present', 5), row(1, 'dial_notice_present_roused', 3)], [], now)
+    const quiet = 'Quiet: the person was with that agent', roused = "Quiet, rung: the person had gone by its turn's end"
     expect(rowOf(review.outsideTeam, 'Dial skill', roused)).toMatchObject({ computers: { day: 6 }, events: { day: 3 } })
     const names = review.outsideTeam.find(s => s.name === 'Dial skill')!.rows.map(r => r.name)
-    expect(names.indexOf(roused)).toBe(names.indexOf(quietAnswered) + 1)
+    expect(names.slice(names.indexOf(quiet))).toEqual([quiet, roused])
     expect(DIAL_REVIEW_METRICS).toContain('dial_notice_present_roused')
+  })
+
+  // Counted by older CLIs alone, and kept until their TTL (DIAL_RETIRED_METRICS).
+  it('never reads a retired name', () => {
+    const retired = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m']
+      .flatMap(name => [name, `staff:${name}`, `testing:${name}`])
+    expect(DIAL_REVIEW_METRICS.filter(name => retired.includes(name))).toEqual([])
+    const kept = ['', 'staff:'].flatMap(team => [['installation_days', 6], ['shown', 9], ['plain', 4], ['present', 5], ['present_roused', 3]]
+      .map(([name, value]) => row(1, `${team}dial_notice_${name}`, value as number)))
+    const review = dailyDialReview([...kept, ...retired.flatMap(name => [row(1, name, 7), row(10, name, 8)])], [], now)
+    expect(review).toEqual(dailyDialReview(kept, [], now))
+    for (const sections of [review.outsideTeam, review.team]) {
+      const names = sections.find(s => s.name === 'Dial skill')!.rows.map(r => r.name)
+      expect(names.filter(name => /^(Answered|Quiet, answered)/.test(name))).toEqual([])
+    }
+    expect(review.limits.filter(limit => limit.startsWith('Answered is'))).toEqual([])
+  })
+
+  it('shows the waiting cards of each kind of agent after the dial skill, against the computers with one', () => {
+    const answered = { answered_under_30s: 4, answered_30s_to_2m: 15, answered_2m_to_10m: 12, answered_10m_to_1h: 7, answered_over_1h: 3 }
+    const counts = (kind: string, computers: number, more: Record<string, number>) =>
+      Object.entries({ installation_days: computers, shown: 90, ...answered, ...more })
+        .map(([name, value]) => row(1, `dial_notice_waiting_${kind}_${name}`, value))
+    const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_shown', 9),
+      row(1, 'dial_first_agent_first_under_1m_installations', 6), ...counts('claude', 6, { unprompted: 2, maybe: 18, none: 24 }),
+      ...counts('claude_pane', 7, { unknown: 28 }), ...counts('other', 5, { unknown: 1 })], [], now)
+    const same = (n: number) => ({ day: n, d7: n, d28: n })
+    const rows = (kind: string, computers: number, events: Array<[string, number]>) =>
+      events.map(([name, n]) => ({ name: `${kind}: ${name}`, computers: same(computers), events: same(n) }))
+    const first: Array<[string, number]> = [['shown', 90], ['answered, under 30 s', 4], ['answered, 30 s to 2 min', 15],
+      ['answered, 2 to 10 min', 12], ['answered, 10 min to 1 h', 7], ['answered, over 1 h', 3]]
+    expect(review.outsideTeam.find(s => s.name === 'Waiting cards')?.rows).toEqual([
+      ...rows('claude', 6, [...first, ['closed, no prompt', 2], ['maybe', 18], ['none', 24]]),
+      ...rows('claude_pane', 7, [...first, ['cannot tell', 28]]),
+      ...rows('other', 5, [...first, ['cannot tell', 1]]),
+    ])
+    expect(review.outsideTeam.map(s => s.name)).toEqual(['Dial skill', 'Waiting cards', expect.stringMatching(/^First agent on the dial/)])
+  })
+
+  it('hides a kind\'s waiting cards under five computers, the cards beside them too, and keeps the team\'s apart', () => {
+    const review = dailyDialReview([row(1, 'dial_notice_waiting_codex_installation_days', 4), row(1, 'dial_notice_waiting_codex_shown', 40),
+      row(1, 'staff:dial_notice_waiting_other_installation_days', 6), row(1, 'staff:dial_notice_waiting_other_unknown', 8)], [], now)
+    const hidden = { day: '<5', d7: '<5', d28: '<5' }
+    expect(rowOf(review.outsideTeam, 'Waiting cards', 'codex: shown')).toEqual({ name: 'codex: shown', computers: hidden, events: hidden })
+    expect(rowOf(review.team, 'Waiting cards', 'other: cannot tell')).toEqual({ name: 'other: cannot tell',
+      computers: { day: 6, d7: 6, d28: 6 }, events: { day: 8, d7: 8, d28: 8 } })
+    const kinds = (sections: Review['team']) =>
+      [...new Set(sections.find(s => s.name === 'Waiting cards')?.rows.map(r => r.name.split(':')[0]))]
+    expect([kinds(review.outsideTeam), kinds(review.team)]).toEqual([['codex'], ['other']])
+  })
+
+  it('states what a waiting card\'s rate divides by', () => {
+    expect(dailyDialReview([], [], now).limits).toContain('Waiting cards: shown counts on the day a card was shown, its outcome on the day it ended, so a rate divides by the ended, every outcome added, never by shown.')
   })
 
   it('shows the second look per engine against the computers with the skill, hidden with no yes', () => {
@@ -276,11 +327,8 @@ describe('dailyDialReview', () => {
     expect(rowOf(review.outsideTeam, 'Dial skill', 'codex: skill installed (computer-days)')).toBeUndefined()
   })
 
-  it('states the notice and answered limits', () => {
-    expect(dailyDialReview([], [], now).limits).toEqual(expect.arrayContaining([
-      "Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.",
-      "Answered is the person's prompt to that agent within 10 min of a shown notice where its source can be told (a prompt hook, or the dial's voice): a prompt typed in the Harness app, a tap, Codex words steered into a running turn, a caller with no session and a card restored after a restart are not counted.",
-    ]))
+  it('states the notice limit', () => {
+    expect(dailyDialReview([], [], now).limits).toContain("Dial skill notices count only what reached the devices: with them not running the command prints no dial and nothing is counted, nor what the listener's own rate refuses.")
   })
 
   it('reads every dial and voice name, the team\'s too', () => {

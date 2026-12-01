@@ -1,11 +1,11 @@
 /**
  * The dial skill in each home, from the devices' own process, in throwaway homes and a throwaway data folder each:
  * nothing before a dial attached on this computer once; then the daemon's own and adopted homes at the service's start
- * and at each attach, each Codex home the open scan finds a session in, and every copy it wrote taken out again once
- * `disable` removed that engine. The person's ~/.claude and ~/.codex are never touched.
+ * and at each attach, each Codex home the open scan finds a session in but a temporary one, and every copy it wrote
+ * taken out again once `disable` removed that engine. The person's ~/.claude and ~/.codex are never touched.
  */
 import * as fs from 'node:fs'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -108,6 +108,7 @@ function rig(over: Partial<DialHomeSetupDeps> = {}, dial = true) {
     log: (line) => lines.push(line),
     now: () => clock.at,
     count: (engine, kind, reason) => { counted.push(reason === undefined ? [engine, kind] : [engine, kind, reason]) },
+    temporary: { roots: [], ignoreCase: false },
     ...over,
     dataDir,
     removed: () => {
@@ -1714,5 +1715,281 @@ describe('the Codex homes Harness Device\'s plugin is set up in', () => {
     expect(r.writer.recordCodexPlugin(homes[MAX_HOMES], '0.6.95')).toBe(true)
     expect(readSetup(r.dataDir).codexPlugin?.[homes[MAX_HOMES]]).toBe('0.6.95')
     expect(Object.keys(r.writer.codexPlugin())).toHaveLength(MAX_HOMES)
+  })
+})
+
+const SKIPPED = '[device] dial setup · codex · skipped · temporary'
+/** A temporary root of the test's own, and a home in it, by their real paths as lsof names one. */
+function temporaryHome() {
+  const root = realpathSync(folder())
+  const home = join(root, 'codex')
+  mkdirSync(home)
+  return { home, temporary: { roots: [root], ignoreCase: false } }
+}
+
+describe('a temporary Codex home the scan finds', () => {
+  const said = (r: { lines: string[] }): number => r.lines.filter((line) => line === SKIPPED).length
+
+  it('gets nothing, and is said once, by a scan', () => {
+    const { home, temporary } = temporaryHome()
+    const r = rig({ temporary })
+    r.writer.started()
+    expect(said(r)).toBe(0)
+
+    r.writer.scanned([ownerIn(home)])
+    r.writer.scanned([ownerIn(home)])
+
+    expect(readdirSync(home)).toEqual([])
+    expect(r.writer.codexHomes()).toEqual([r.codexHome])
+    expect(readSetup(r.dataDir).homes.codex).toEqual([skillsOf(r.codexHome)])
+    expect(r.counted).toEqual([['codex', 'set up']])
+    expect(said(r)).toBe(1)
+  })
+
+  it('is read by nothing', () => {
+    const { home, temporary } = temporaryHome()
+    const [root] = temporary.roots
+    const r = rig({ temporary })
+    r.writer.started()
+    const calls = fileCalls()
+
+    // A home that is gone is judged by its path too, so it is not said refused either.
+    r.writer.scanned([ownerIn(home), ownerIn(join(root, 'gone'))])
+
+    // The scan's own stamps were seen, so none under the root is not a watch that saw nothing.
+    expect(calls).not.toEqual([])
+    expect(calls.filter(([, path]) => String(path).startsWith(root))).toEqual([])
+    expect(said(r)).toBe(1)
+    expect(r.lines.filter((line) => line.includes('path refused'))).toEqual([])
+  })
+
+  it('takes none of the 64 places', () => {
+    const { temporary } = temporaryHome()
+    const homes = Array.from({ length: MAX_HOMES + 1 }, (_, i) => join(temporary.roots[0], `h${i}`))
+    for (const home of homes) mkdirSync(home)
+    const last = folder()
+    const r = rig({ temporary })
+    r.writer.started()
+
+    r.writer.scanned([...homes, last].map((home) => ownerIn(home)))
+
+    expect(hasSkill(last)).toBe(true)
+    expect(r.writer.codexHomes()).toEqual([r.codexHome, last])
+  })
+
+  it('reached through a link is judged by where it is', () => {
+    const { home, temporary } = temporaryHome()
+    const link = join(folder(), 'codex')
+    symlinkSync(home, link)
+    const r = rig({ temporary })
+    r.writer.started()
+
+    r.writer.scanned([ownerIn(link)])
+
+    expect(readdirSync(home)).toEqual([])
+    expect(r.writer.codexHomes()).toEqual([r.codexHome])
+    expect(said(r)).toBe(1)
+  })
+
+  it('one outside the roots that is gone is refused as before', () => {
+    const { temporary } = temporaryHome()
+    const r = rig({ temporary })
+    r.writer.started()
+
+    r.writer.scanned([ownerIn(join(folder(), 'gone'))])
+
+    expect(r.lines).toContain('dial skill: path refused (missing)')
+    expect(said(r)).toBe(0)
+  })
+
+  it.each<[string, (link: string) => Partial<DialHomeSetupDeps>]>([
+    ['the default', (link) => ({ codexHome: link })],
+    ['adopted or Orca\'s', (link) => ({ adopted: () => ({ claude: [], codex: [link] }) })],
+  ])('the person\'s own is served: %s, through a link', (_, given) => {
+    const { home, temporary } = temporaryHome()
+    const link = join(folder(), 'codex')
+    symlinkSync(home, link)
+    const r = rig({ temporary, ...given(link) })
+    r.writer.started()
+
+    r.writer.scanned([ownerIn(home)])
+
+    expect(hasSkill(home)).toBe(true)
+    expect(r.writer.codexHomes()).toContain(home)
+    expect(said(r)).toBe(0)
+  })
+
+  it('the person\'s own is served: the default, in another case where the platform ignores it', () => {
+    const { home, temporary } = temporaryHome()
+    const r = rig({ temporary: { ...temporary, ignoreCase: true }, codexHome: home.toUpperCase() })
+    r.writer.started()
+
+    r.writer.scanned([ownerIn(home)])
+
+    expect(hasSkill(home)).toBe(true)
+    expect(r.writer.codexHomes()).toContain(home)
+    expect(said(r)).toBe(0)
+  })
+
+  it('the person\'s own homes are resolved once a scan, however many it finds temporary', () => {
+    const { home, temporary } = temporaryHome()
+    const second = join(temporary.roots[0], 'second')
+    mkdirSync(second)
+    const r = rig({ temporary })
+    r.writer.started()
+    const calls = fileCalls()
+    const resolved = (): number => calls.filter(([name, path]) => name === 'realpathSync' && path === r.codexHome).length
+
+    r.writer.scanned([])
+    expect(resolved()).toBe(0)
+
+    r.writer.scanned([ownerIn(home), ownerIn(second), ownerIn(home)])
+    expect(resolved()).toBe(1)
+  })
+
+  it('a link of the person\'s own moved between two scans is judged where it leads at each', () => {
+    const { home, temporary } = temporaryHome()
+    const link = join(folder(), 'codex')
+    symlinkSync(folder(), link)
+    const r = rig({ temporary, adopted: () => ({ claude: [], codex: [link] }) })
+    r.writer.started()
+    r.writer.scanned([ownerIn(home)])
+    expect(readdirSync(home)).toEqual([])
+
+    fs.unlinkSync(link)
+    symlinkSync(home, link)
+    r.writer.scanned([ownerIn(home)])
+
+    expect(hasSkill(home)).toBe(true)
+    expect(r.writer.codexHomes()).toContain(home)
+  })
+
+  it('a home adopted since waits for the next start pass', () => {
+    const { home, temporary } = temporaryHome()
+    let codex: string[] = []
+    const r = rig({ temporary, adopted: () => ({ claude: [], codex }) })
+    r.writer.started()
+    codex = [home]
+    r.writer.scanned([ownerIn(home)])
+    expect(readdirSync(home)).toEqual([])
+    expect(said(r)).toBe(1)
+
+    r.writer.started()
+    r.writer.scanned([ownerIn(home)])
+
+    expect(hasSkill(home)).toBe(true)
+    expect(r.writer.codexHomes()).toContain(home)
+  })
+
+  it('the scan gives Claude Code no home', () => {
+    const other = folder()
+    const r = rig()
+    pluginOn(r.claudeHome)
+    r.writer.started()
+
+    // Its own transcript's shape, then a Codex rollout's, which would give a home.
+    for (const record of [join(other, 'projects', '-w', 's.jsonl'), ownerIn(other).record]) {
+      r.writer.scanned([{ engine: 'claude', record, tty: '/dev/ttys003' }])
+    }
+
+    expect(readdirSync(other)).toEqual([])
+    expect(readSetup(r.dataDir).homes.claude).toEqual([skillsOf(r.claudeHome)])
+  })
+
+  /** A temporary home an earlier release set up: an older skill in it, its skills folder in [engine]'s record. */
+  function recorded(engine: 'claude' | 'codex' = 'codex') {
+    const { home, temporary } = temporaryHome()
+    const skills = skillsAt(home)
+    oldSkillIn(skills)
+    const dataDir = folder()
+    dialOnce(dataDir, { claude: [], codex: [], [engine]: [skills] })
+    return { home, temporary, skills, dataDir }
+  }
+  const skillIn = (home: string): string => readFileSync(skillFile(home), 'utf8')
+
+  it('recorded, is not brought current', () => {
+    const { home, temporary, skills, dataDir } = recorded()
+    const r = rig({ temporary, dataDir })
+
+    r.writer.started()
+    r.writer.attached()
+
+    expect(skillIn(home)).toBe(OLD_SKILL)
+    expect(readSetup(dataDir).homes.codex).toEqual([skills, skillsOf(r.codexHome)])
+    expect(said(r)).toBe(0)
+  })
+
+  it('recorded, disable still removes it', () => {
+    const { home, temporary, dataDir } = recorded()
+    const r = rig({ temporary, dataDir })
+    writeRemoved(dataDir, 'codex', true)
+
+    r.writer.started()
+
+    expect(existsSync(skillFile(home))).toBe(false)
+    expect(readSetup(dataDir).homes.codex).toEqual([])
+  })
+
+  it('recorded and gone, leaves the record', () => {
+    const { home, temporary, dataDir } = recorded()
+    const r = rig({ temporary, dataDir })
+    rmSync(home, { recursive: true })
+
+    r.writer.started()
+
+    expect(readSetup(dataDir).homes.codex).toEqual([skillsOf(r.codexHome)])
+  })
+
+  it('a Claude Code folder recorded there is still brought current', () => {
+    const { home, temporary, dataDir } = recorded('claude')
+    const r = rig({ temporary, dataDir })
+    pluginOn(r.claudeHome)
+
+    r.writer.started()
+
+    expect(skillIn(home)).toBe(DIAL_SKILL)
+  })
+
+  it.each<[string, string, (home: string) => Partial<DialHomeSetupDeps>]>([
+    ['the default', 's', (codexHome) => ({ codexHome })],
+    ['an adopted', 's', (home) => ({ adopted: () => ({ claude: [], codex: [home] }) })],
+    // Recorded in one case and linked in the other: one folder where the platform ignores case, as its roots say.
+    ['the default', 'S', (codexHome) => ({ codexHome })],
+  ])('%s home\'s skills linked there (%s) is still brought current', (_, named, given) => {
+    const { temporary } = temporaryHome()
+    const skills = join(temporary.roots[0], 's', 'skills')
+    const linked = join(temporary.roots[0], named, 'skills')
+    for (const path of [skills, linked]) mkdirSync(path, { recursive: true })
+    const home = folder()
+    symlinkSync(linked, join(home, 'skills'))
+    const r = rig({ temporary: { ...temporary, ignoreCase: named !== 's' }, ...given(home) })
+    // The home's own write fails and waits out its hour, so only the look at the record can bring the folder current.
+    chmodSync(linked, 0o500)
+    try {
+      r.writer.started()
+    } finally {
+      chmodSync(linked, 0o700)
+    }
+    expect(readdirSync(skills)).toEqual([])
+    oldSkillIn(skills)
+    dialOnce(r.dataDir, { claude: [], codex: [skills] })
+
+    r.writer.started()
+
+    expect(r.writer.codexHomes()).not.toContain(home)
+    expect(skillIn(join(temporary.roots[0], 's'))).toBe(DIAL_SKILL)
+  })
+
+  it('a scanned home\'s skills linked there is brought current at its scan', () => {
+    const { skills, temporary, dataDir } = recorded()
+    const home = folder()
+    symlinkSync(skills, join(home, 'skills'))
+    const r = rig({ temporary, dataDir })
+    r.writer.started()
+    expect(skillIn(home)).toBe(OLD_SKILL)
+
+    r.writer.scanned([ownerIn(home)])
+
+    expect(skillIn(home)).toBe(DIAL_SKILL)
   })
 })

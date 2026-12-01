@@ -248,6 +248,7 @@ engines/kit/submission.ts
 engines/kit/terminalRecord.ts
 engines/kit/transcriptDiscovery.ts
 engines/kit/transcriptFold.ts
+engines/kit/transcriptOpen.ts
 engines/kit/windowsFiles.ts
 engines/kit/windowsInstall.ts
 engines/kit/yamlSetting.ts

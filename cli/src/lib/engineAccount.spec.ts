@@ -1,11 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as childProcess from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { engineAccount, type EngineStatusRun } from './engineAccount.js'
+import type { EngineProcess, EngineStart } from './engineProcess.js'
 import { resetLoginShellEnvironmentCache } from './loginShellEnv.js'
+import { WindowsProgramRefused } from './windows/program.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+
+// A person's own engine is named by neither. Empty, so no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
 
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>()
@@ -225,5 +232,338 @@ describe('engineAccount', () => {
     } finally {
       resetLoginShellEnvironmentCache()
     }
+  })
+})
+
+/**
+ * A status command is never ended by Harness. Each one here is a fake whose output and end are in the case's hands; real
+ * processes are in engineAccount.real.spec.ts. The clock is faked: 5 s and a minute are moved past.
+ */
+describe('the status command', () => {
+  const YES = '{"loggedIn": true}', NO = '{"loggedIn": false}'
+  const KIB = 1024
+  let account: typeof engineAccount
+  let log: string[]
+  const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  /** What [promise] has come to so far. */
+  function outcome<T>(promise: Promise<T>): { value?: T } {
+    const come: { value?: T } = {}
+    void promise.then(value => { come.value = value })
+    return come
+  }
+
+  /** It prints, exits and closes its output only when the case says so. */
+  function fakeStart(pid = 4242) {
+    const stdout = new PassThrough()
+    const child = Object.assign(new EventEmitter(), { stdin: null, stdout, kill: vi.fn() })
+    const starts: EngineStart[] = []
+    let begun = () => {}, exited: (code: number | null) => void = () => {}
+    const started = new Promise<void>(resolve => { begun = resolve })
+    const ended = new Promise<number | null>(resolve => { exited = resolve })
+    const exit = async (code: number | null): Promise<void> => {
+      child.emit('exit', code, null)
+      exited(code)
+      await advance(0)
+    }
+    /** Node gives it after the exit, once what the process wrote has been read. */
+    const close = async (): Promise<void> => {
+      stdout.once('end', () => child.emit('close')).end()
+      await advance(0)
+    }
+    return {
+      child, stdout, starts, started, exit, close,
+      start: (options: EngineStart): EngineProcess => {
+        starts.push(options)
+        begun()
+        return { child: child as unknown as childProcess.ChildProcess, pid, ended }
+      },
+      say: async (output: string | Buffer): Promise<void> => {
+        stdout.write(output)
+        await advance(0)
+      },
+      end: async (code: number | null): Promise<void> => {
+        await exit(code)
+        await close()
+      },
+    }
+  }
+  type Fake = ReturnType<typeof fakeStart>
+
+  /** Whether [engine] is signed in, asked of [fake]: what that has come to once the fake has started, or at once when it does
+   *  not. The search path is an empty folder: nothing else can be started. */
+  async function ask(engine: 'claude' | 'codex', fake: Pick<Fake, 'start'> & { started?: Promise<void> }, env: NodeJS.ProcessEnv = { PATH: home() }) {
+    const asking = account(engine, { home: home(), env, lastUsed: false, start: fake.start }).then(({ signedIn }) => signedIn)
+    const asked = outcome(asking)
+    await Promise.race([fake.started ?? asking, asking])
+    return asked
+  }
+
+  /** Claude's whole answer after spaces, [bytes] together, in two chunks. */
+  async function padded({ say }: Fake, bytes: number): Promise<void> {
+    await say(' '.repeat(32 * KIB))
+    await say(YES.padStart(bytes - 32 * KIB))
+  }
+  /** Whatever it writes on is read, so its pipe is never full, and is not kept. */
+  async function dropped({ stdout, say }: Fake): Promise<void> {
+    expect(stdout.listenerCount('data')).toBe(0)
+    await say('x'.repeat(KIB * KIB))
+    expect(stdout.readableLength + stdout.writableLength).toBe(0)
+  }
+
+  beforeEach(async () => {
+    // How many run is the module's own state, so each case has a module of its own.
+    vi.resetModules()
+    ;({ engineAccount: account } = await import('./engineAccount.js'))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    log = []
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { log.push(String(line)) })
+  })
+  afterEach(() => {
+    // Before the clock: one case spies on the faked one.
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ['claude', ['auth', 'status', '--json']],
+    ['codex', ['login', 'status']],
+  ] as const)('starts each with startEngine: %s', async (engine, args) => {
+    const fake = fakeStart(), env = { PATH: home() }
+    await ask(engine, fake, env)
+    expect(fake.starts).toEqual([{ file: engine, args, env, stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' }])
+    expect(fake.starts[0]!.env).toBe(env)
+  })
+
+  it.each([true, false])('takes Claude\'s answer once its JSON is whole, the process still running: %s', async (signedIn) => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say('{"loggedIn": ')
+    expect(asked.value).toBeUndefined()
+    await claude.say(`${signedIn}}`)
+    expect(asked.value).toBe(signedIn)
+  })
+
+  it('a chunk that ends inside a character', async () => {
+    const whole = Buffer.from('{"loggedIn": true, "email": "é"}')
+    const inside = whole.indexOf('é') + 1
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say(whole.subarray(0, inside))
+    expect(asked.value).toBeUndefined()
+    await claude.say(whole.subarray(inside))
+    expect(asked.value).toBe(true)
+  })
+
+  it('what is read after a whole answer does not matter', async () => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say(`${YES}\n`)
+    await claude.say('a notice')
+    await claude.end(0)
+    expect(asked.value).toBe(true)
+  })
+
+  it('a line before the JSON is unknown', async () => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say(`a notice\n${YES}`)
+    expect(asked.value).toBeUndefined()
+    await claude.end(0)
+    expect(asked.value).toBeNull()
+  })
+
+  it.each(['{"authMethod":"none"}', '{"loggedIn":"yes"}', 'null', '[]', ''])('is no answer until it has a boolean loggedIn: %j', async (output) => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say(output)
+    expect(asked.value).toBeUndefined()
+    await claude.end(1)
+    expect(asked.value).toBeNull()
+  })
+
+  it('an answer written just before the exit, and read after it', async () => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.exit(0)
+    expect(asked.value).toBeUndefined()
+    await claude.say(YES)
+    await claude.close()
+    expect(asked.value).toBe(true)
+  })
+
+  it.each(['{"loggedIn": tr', ''])('at 5 s what is not whole is unknown: %j', async (output) => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say(output)
+    await advance(4_999)
+    expect(asked.value).toBeUndefined()
+    await advance(1)
+    expect(asked.value).toBeNull()
+    await claude.say('ue}')
+    expect(asked.value).toBeNull()
+    expect(claude.child.kill).not.toHaveBeenCalled()
+  })
+
+  it.each([[0, true], [1, false], [2, false], [null, null]])('Codex\'s answer is its exit code, at the close of its output: %s is %s', async (code, signedIn) => {
+    const codex = fakeStart(), asked = await ask('codex', codex)
+    await codex.exit(code)
+    expect(asked.value).toBeUndefined()
+    await codex.close()
+    expect(asked.value).toBe(signedIn)
+  })
+
+  it('Codex still running at 5 s is unknown', async () => {
+    const codex = fakeStart(), asked = await ask('codex', codex)
+    await codex.say(YES)
+    await advance(4_999)
+    expect(asked.value).toBeUndefined()
+    await advance(1)
+    expect(asked.value).toBeNull()
+    await codex.end(0)
+    expect(asked.value).toBeNull()
+    expect(codex.child.kill).not.toHaveBeenCalled()
+  })
+
+  it('Codex that ended, its output held open by what it started, is unknown at 5 s', async () => {
+    const codex = fakeStart(), asked = await ask('codex', codex)
+    await codex.exit(0)
+    await advance(4_999)
+    expect(asked.value).toBeUndefined()
+    await advance(1)
+    expect(asked.value).toBeNull()
+  })
+
+  it('64 KiB of output is read', async () => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await padded(claude, 64 * KIB)
+    expect(asked.value).toBe(true)
+  })
+
+  it('more is dropped', async () => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await padded(claude, 64 * KIB + 1)
+    expect(asked.value).toBeUndefined()
+    await dropped(claude)
+    await claude.end(0)
+    expect(asked.value).toBeNull()
+  })
+
+  it('what it writes after its answer is dropped', async () => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say(YES)
+    await dropped(claude)
+    await claude.end(0)
+    expect(asked.value).toBe(true)
+  })
+
+  it('what it writes after 5 s is dropped', async () => {
+    const codex = fakeStart(), asked = await ask('codex', codex)
+    await advance(5_000)
+    await dropped(codex)
+    expect(asked.value).toBeNull()
+  })
+
+  it('Codex\'s exit code counts past 64 KiB', async () => {
+    const codex = fakeStart(), asked = await ask('codex', codex)
+    await codex.say('x'.repeat(64 * KIB + 1))
+    await dropped(codex)
+    await codex.end(0)
+    expect(asked.value).toBe(true)
+  })
+
+  it.each<[string, () => EngineProcess]>([
+    ['there is none', () => { throw Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' }) }],
+    ['it is none Harness starts', () => { throw new WindowsProgramRefused('claude.cmd') }],
+    ['it may not be started', () => { throw Object.assign(new Error('spawn claude EACCES'), { code: 'EACCES' }) }],
+    ['this process is out of fds', () => ({ child: new childProcess.ChildProcess(), pid: null, ended: Promise.resolve(null) })],
+  ])('unknown when it cannot start: %s', async (_, start) => {
+    for (let n = 0; n < 5; n++) expect((await ask('claude', { start })).value).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+    // And nothing of them is in the way of the next.
+    const claude = fakeStart()
+    await ask('claude', claude)
+    expect(claude.starts).toHaveLength(1)
+  })
+
+  it.each([['claude', true], ['codex', null]] as const)('is left 60 s after its answer, and said: %s, told %s', async (engine, told) => {
+    const fake = fakeStart(), asked = await ask(engine, fake)
+    if (told) await fake.say(YES)
+    else await advance(5_000)
+    expect(asked.value).toBe(told)
+    await advance(59_999)
+    expect(log).toEqual([])
+    await advance(1)
+    const lines = [`[account] ${engine} status left running · pid 4242`]
+    expect(log).toEqual(lines)
+    await fake.end(0)
+    lines.push(`[account] ${engine} status ended · pid 4242`)
+    expect(log).toEqual(lines)
+    await advance(60 * 60_000)
+    expect(log).toEqual(lines)
+    expect(fake.child.kill).not.toHaveBeenCalled()
+  })
+
+  it('one that ends 59 999 ms after its answer says nothing', async () => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    await claude.say(YES)
+    expect(asked.value).toBe(true)
+    await advance(59_999)
+    await claude.end(0)
+    await advance(60_000)
+    expect(log).toEqual([])
+  })
+
+  it.each([['claude', true], ['claude', null], ['codex', null]] as const)('one whose exit came while its output is held open says nothing: %s, told %s', async (engine, told) => {
+    const fake = fakeStart(), asked = await ask(engine, fake)
+    expect(fake.starts).toHaveLength(1)
+    if (told) await fake.say(YES)
+    await fake.exit(0)
+    await advance(5_000)
+    expect(asked.value).toBe(told)
+    expect(vi.getTimerCount()).toBe(0)
+    await advance(60_000)
+    expect(log).toEqual([])
+  })
+
+  it('at most 4 unfinished an engine', async () => {
+    const four = Array.from({ length: 4 }, () => fakeStart())
+    const told = []
+    for (const claude of four) told.push(await ask('claude', claude))
+    await four[0]!.say(YES)
+    await four[1]!.say(NO)
+    expect(told.map(({ value }) => value)).toEqual([true, false, undefined, undefined])
+    const next = fakeStart(), codex = fakeStart()
+    expect((await ask('claude', next, { PATH: home(), CLAUDE_CONFIG_DIR: home() })).value).toBeNull()
+    expect(next.starts).toEqual([])
+    await ask('codex', codex)
+    expect(codex.starts).toHaveLength(1)
+    // Its output still open: something it started may hold that.
+    await four[2]!.exit(0)
+    await ask('claude', next)
+    expect(next.starts).toHaveLength(1)
+    // That freed one place, and it is taken.
+    const another = fakeStart()
+    expect((await ask('claude', another)).value).toBeNull()
+    expect(another.starts).toEqual([])
+  })
+
+  it('each ask is its own process and its own answer', async () => {
+    const first = fakeStart(), second = fakeStart()
+    const asked = [await ask('claude', first), await ask('claude', second)]
+    expect([first.starts.length, second.starts.length]).toEqual([1, 1])
+    await second.say(NO)
+    expect(asked.map(({ value }) => value)).toEqual([undefined, false])
+    await first.say(YES)
+    expect(asked.map(({ value }) => value)).toEqual([true, false])
+  })
+
+  it('its timers: the one before the answer keeps this process, the one after it does not', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    const started = () => timers.mock.results.map(({ value }) => (value as NodeJS.Timeout).hasRef())
+    const claude = fakeStart()
+    await ask('claude', claude)
+    expect([vi.getTimerCount(), started()]).toEqual([1, [true]])
+    await claude.say(YES)
+    expect([vi.getTimerCount(), started()]).toEqual([1, [true, false]])
+    await claude.end(0)
+    expect([vi.getTimerCount(), started()]).toEqual([0, [true, false]])
+    // Answered by its end, it is not watched.
+    const codex = fakeStart()
+    await ask('codex', codex)
+    await codex.end(0)
+    expect([vi.getTimerCount(), started()]).toEqual([0, [true, false, true]])
   })
 })
