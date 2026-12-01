@@ -467,6 +467,16 @@ export async function run(engine, config = {}, { native = false } = {}) {
     process.stdout.write('[]\n')
     return
   }
+  // Both are signed in, and say so and end. A sign-in status is no launch, so it is kept out of the launch-argv ledger,
+  // and nothing of Harness's ends it (lib/engineAccount.ts): taken for a launch, it would outlive its daemon.
+  if (engine === 'claude' && args.length === 3 && args[0] === 'auth' && args[1] === 'status' && args[2] === '--json') {
+    process.stdout.write(`${JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' })}\n`)
+    return
+  }
+  if (engine === 'codex' && args.length === 2 && args[0] === 'login' && args[1] === 'status') {
+    process.stderr.write('Logged in using ChatGPT\n')
+    return
+  }
   // `codex app-server [-c …]`, as a rate-limit read (lib/codexRateLimits.ts) or a provider move starts it. The real
   // server speaks JSON-RPC on stdio and exits when its stdin ends; this one answers nothing, so a read finds no limits,
   // but it ends with its stdin too. It used to draw its TUI instead and outlive its daemon: 14 pairs of the fake were
