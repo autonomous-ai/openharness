@@ -29,7 +29,7 @@ import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
 import { PLAYER_STATES, type PlayerSession } from './playerLibrary.js'
-import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
+import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
@@ -169,7 +169,7 @@ export interface CableHostWiring {
   /** Sends the words that answer a pinned card (cable/replySends.ts). */
   sendReply?: (pin: ReplyPin, words: string) => Promise<SendOutcome>
   /** Asks the agent that rang that card to say it again (cable/replySends.ts). */
-  clarify?: (id: string) => Promise<SendOutcome>
+  clarify?: (id: string) => Promise<ClarifyOutcome>
   /** How a person's tap ended, once a tap, for the same counts. A question screen that came up by itself is no tap. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
   /** The dial answered a Harness agent's question, told before the answer is routed, for the same counts: with the fleet
@@ -735,9 +735,9 @@ export class DaemonCableHost implements CableHost {
    *  latest (openAgent). */
   private taps = 0
 
-  /** The person's rests, picks and taps, in turn: an open of a rest or a pick on tmux's or herdr's page still reading its
-   *  client asks whether a later one came (openOnPage), so the last wins (spec §4), a rest that only shows a pane too. A
-   *  tap's open asks `taps` alone: no rest or pick stops a tap. */
+  /** The person's rests, picks, taps and Clarifys, in turn: an open of a rest or a pick on tmux's or herdr's page, or of a
+   *  Clarify, still reading its client asks whether a later one came (openOnPage), so the last wins (spec §4), a rest that
+   *  only shows a pane too. A tap's open asks `taps` alone: none of them stops a tap. */
   private brings = 0
 
   /** Each agent's open under way, a tap's, a rest's or a pick's, and the `latest` of each that asked for it: a second
@@ -843,6 +843,11 @@ export class DaemonCableHost implements CableHost {
    *  none, and its card still has Voice. No Harness agent's do: nothing says whether its words reached its pane (P6). */
   takesVoice(on: HostEntry | undefined): boolean {
     return on !== undefined && this.staysOutside(on) && on.source.takesCard?.(on.agent) === true
+  }
+
+  /** Whether Clarify's turn could be told for that agent, asked as its Voice is. */
+  takesClarify(on: HostEntry | undefined): boolean {
+    return on !== undefined && this.staysOutside(on) && on.source.takesClarify?.(on.agent) === true
   }
 
   hostOf(agentId: string, opts: { apps?: boolean } = {}): string | undefined {
@@ -1382,8 +1387,15 @@ export class DaemonCableHost implements CableHost {
     return this.wiring.sendReply?.(pin, words) ?? Promise.resolve({ ok: false })
   }
 
-  clarify(id: string): Promise<SendOutcome> {
+  clarify(id: string): Promise<ClarifyOutcome> {
     return this.wiring.clarify?.(id) ?? Promise.resolve({ ok: false })
+  }
+
+  /** The open a tap runs and nothing else of a tap (O15): Clarify answers no card, and nobody turned a dial. On `brings`,
+   *  as a rest's: a later rest, pick or tap wins over it, and it stops no tap. */
+  async bringAgent(agentId: string): Promise<boolean | 'superseded'> {
+    const entry = this.outsideEntry(agentId)
+    return entry ? this.openOnPage(entry, ++this.brings) : false
   }
 
   /** Who the last delivered turn went to, and how long ago — by any of the router's callers. */
