@@ -4,13 +4,14 @@
 
 import {
   DIAL_FIRST_AGENT_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS,
+  DIAL_WAIT_BUCKETS, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
   type DialFileMetric, type DialOpenEnd, type DialOtherApp, type DialRecognition, type DialSkillEngine,
   type DialUsageEngine, type DialUsageHost, type DialUsageSink, type DialValueCount, type DialVoiceEnd,
-  type DialVoiceFailure,
+  type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
+import type { NoticeCaller, NoticeEnd } from './notices.js'
 
 /** An agent as the dial sees it, by raw ids; held: every pane of it is held. */
 export interface DialAgent { engine: string; host: string; page: string; held: boolean }
@@ -59,6 +60,10 @@ export interface DialUsage {
   noticeShown(present: boolean): void
   /** A notice held quiet was asked at its turn's end, the person gone (cable/notices.ts `rouse`). */
   noticeRoused(): void
+  /** A waiting card was shown, and what one became (waitingOutcome). Neither asks for a dial attached: its agent may close
+   *  it after an unplug. */
+  waitingShown(agent: DialWaitingAgent): void
+  waitingEnded(agent: DialWaitingAgent, outcome: WaitingOutcome): void
   /** The devices said yes to a stop of that engine's agent: it is asked to ring or end (Part 5's second look). */
   nudgeYes(engine: DialSkillEngine): void
   /** A notice of that agent rang in the continuation a yes started, at most once a yes. */
@@ -70,6 +75,8 @@ export interface DialUsage {
 
 type FirstAgentBucket = typeof DIAL_FIRST_AGENT_BUCKETS[number]
 type VoiceOutcome = typeof DIAL_VOICE_OUTCOMES[number]
+/** What a waiting card became (docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes"). */
+export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown'
 
 const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, the wrong-agent proxies are 30 s and 10 s.
@@ -80,6 +87,7 @@ const FIRST_AGENT_NONE_MS = 3_600_000
 // The hour is an edge too, not only a timer: a sleep stops the timer but not the clock.
 const FIRST_AGENT_EDGES = [60_000, 180_000, 600_000, FIRST_AGENT_NONE_MS]
 const WAIT_EDGES = [30_000, 120_000, 600_000]
+const WAITING_EDGES = [...WAIT_EDGES, 3_600_000]
 // The value counts' windows: a ring answered within 2 or 10 min, a prompt within 10 min of an announced turn end.
 const VALUE_SHORT_MS = 120_000
 const VALUE_MS = 600_000
@@ -100,6 +108,24 @@ export function dialHost(id: string): DialUsageHost {
   if (id === UNKNOWN_APP) return 'other'
   const host = id.replaceAll('-', '_')
   return (DIAL_USAGE_HOSTS as readonly string[]).includes(host) ? host as DialUsageHost : 'other'
+}
+
+/** The kind of agent a card is, from what a caller and a card both hold, so a card's shown and its end agree: by the engine
+ *  its caller named, else by its first key's (`<engine>:<session>`). */
+export function waitingAgent({ host, keys, who }: Pick<NoticeCaller, 'host' | 'keys' | 'who'>): DialWaitingAgent {
+  const engine = who ? who.engine : keys[0]?.split(':')[0]
+  if (engine !== 'claude' && engine !== 'codex') return 'other'
+  return host === 'harness' ? `${engine}_pane` : engine
+}
+
+/** What a waiting card became, [ms] after it was shown. Where the devices hear the person's prompt, an agent's close with
+ *  none is no answer, and a card gone with none was answered by nobody; a tap is the person's, who may have answered. In a
+ *  Harness pane, or with no engine named, the close is the agent's word alone, and any other end cannot be told. */
+export function waitingOutcome(agent: DialWaitingAgent, end: NoticeEnd, prompted: boolean, ms: number): WaitingOutcome {
+  const heard = (DIAL_WAITING_HEARD as readonly string[]).includes(agent)
+  if (end === 'done') return prompted || !heard ? `answered_${bucket(ms, WAITING_EDGES, DIAL_WAITING_TIMES)}` : 'unprompted'
+  if (!heard) return 'unknown'
+  return prompted || end === 'tapped' ? 'maybe' : 'none'
 }
 
 /** A clock set back gives a time below 0, which lands under the first edge. */
@@ -515,6 +541,17 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
 
     noticeRoused() {
       add('dial_notice_present_roused')
+    },
+
+    waitingShown(agent) {
+      add(`dial_notice_waiting_${agent}_installation_days`)
+      add(`dial_notice_waiting_${agent}_shown`)
+    },
+
+    waitingEnded(agent, outcome) {
+      add(`dial_notice_waiting_${agent}_installation_days`)
+      // Each pair waitingOutcome gives is a name of the contract; the type cannot tell them from those it never gives.
+      add(`dial_notice_waiting_${agent}_${outcome}` as DialFileMetric)
     },
 
     nudgeYes(engine) {
