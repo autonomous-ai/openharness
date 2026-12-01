@@ -565,7 +565,7 @@ changes here.
 
 | Count today | What it would mean after, with nothing done | What would fix it |
 |---|---|---|
-| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice, and typing once on | `closed_{done,typed,voice,clarify,gone,expired,dropped}` in their place |
+| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice, and typing once on | nothing here: a counter of the maintainer's side, not joined (2026-12-01) |
 | `dial_notice_shown`, `_waiting`, `_limited` | a second card of one agent rings by itself, so more take a part of the limits | nothing |
 | `dial_wait_*` | a wait ends at the first answer by voice: shorter, nobody answered faster | a new meaning from the release day, written in the README |
 | `dial_wait_none` | also a wait Clarify ended | a name of its own for it |

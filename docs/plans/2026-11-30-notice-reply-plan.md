@@ -1625,7 +1625,7 @@ Nothing here adds a backend event, name or allowlist. What today's numbers come 
 
 | Count today | What it means after | What would fix it |
 |---|---|---|
-| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice (PR1, PR2), and typing once on | `closed_{done,typed,voice,clarify,turn,gone,expired,dropped}` in their place |
+| `dial_notice_answered_10m`, `…_present_answered_10m` | also voice (PR1, PR2), and typing once on | nothing here: a counter of the maintainer's side, not joined (2026-12-01) |
 | `dial_notice_shown`, `_waiting`, `_limited` | a second card of one agent rings by itself on a `needs` dial, so more take a part of the limits. Clarify adds none: what its turn rings is `not needed`, in no count | nothing |
 | `dial_wait_*`, `dial_wait_*_dial_*` | a wait ends at the first answer by voice: shorter, nobody answered faster | a new meaning from the release day, in the README |
 | `dial_wait_none` | also a wait `/clear` ended in a pane, and with Clarify on one it ended | a name of its own |
