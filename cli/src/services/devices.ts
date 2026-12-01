@@ -3838,11 +3838,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           clearNudged(caller)
         }
         // The person's own prompt to it, by the dial's words too, never another session's message (2026-11-27): its other
-        // card goes, as before; its waiting cards stay until it closes them (rule 5). Found as its notice found it; only
-        // Claude Code and Codex ring.
+        // card goes, as before; its waiting cards stay until it closes them (rule 5). Found as its notice found it, and by
+        // the session the hook names though no list holds it now; only Claude Code and Codex ring.
         if ((source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
-          part.call('notices', () => notices.prompted(found))
+          part.call('notices', () => notices.prompted(found.keys.length > 0 ? found : { ...found, keys: noticeKeys(event) }))
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(observedAgentId(event.engine, event.sessionId)))
