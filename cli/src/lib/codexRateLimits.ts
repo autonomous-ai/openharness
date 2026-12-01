@@ -7,14 +7,16 @@
  *
  * Nothing of Harness's ends a read. Codex may renew the login while it runs, and whatever Harness does, a renewal the
  * server has answered must be saved. So a read is started by lib/engineProcess.ts and ends when Codex does, once its input
- * is closed: when it has answered or refused, or 3 minutes after its start. Its output is a pipe, as it must be read, and
- * breaks with this process: what that can still cut is in docs/plans/2026-11-30-engine-login-kill-design.md. One slower
- * than 10 s is `late`, and still delivers its answer. One that never ends is named in the log, and they are bounded: two a
- * home, one when it never answered, and once 8 are left none starts in any home.
+ * is closed: when it has answered or refused, or 3 minutes of awake time after its start, as Codex too stands still while
+ * the computer sleeps. Its output is a pipe, as it must be read, and breaks with this process: what that can still cut is
+ * in docs/plans/2026-11-30-engine-login-kill-design.md. One slower than 10 s is `late`, and still delivers its answer. One
+ * that never ends is named in the log, and they are bounded: two a home, one when it never answered, and once 8 are left
+ * none starts in any home.
  */
 import { createInterface } from 'node:readline'
 import { engineBin } from './engineBin.js'
 import { startEngine, type EngineProcess } from './engineProcess.js'
+import { awakeTimeout } from './sleepAware.js'
 import { VERSION } from '../version.js'
 
 /** One window as Codex reports it (`RateLimitWindow`): `resetsAt` in unix seconds. */
@@ -42,7 +44,8 @@ const FAILED: CodexRateLimits = { ok: false, reason: 'failed' }
 
 /** Not answered by then, a read is late. */
 const OVERDUE_MS = 10_000
-/** Not answered by then, a read has failed, and its input is closed. */
+/** Not answered by then, a read has failed, and its input is closed. Awake time: a plain timer set before a sleep would close
+ *  it at the wake, on a Codex that has not had its 3 minutes. */
 const UNANSWERED_MS = 3 * 60_000
 /** How long an answer serves its home: longer than the 5 s Codex lives past the end of its input. */
 const ANSWER_FRESH_MS = 60_000
@@ -132,7 +135,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
     if (reader.state !== 'asked') return
     reader.state = state
     if (state === 'answered') home.answer = { result, at: moment() }
-    clearTimeout(unanswered)
+    unanswered.cancel()
     stdin.end()
     drop()
     if (running) leaving = setTimeout(leave, LEFT_MS).unref()
@@ -143,7 +146,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
     left.add(reader)
     console.log(`[usage] codex read left running 60 s after its input closed · pid ${pid}`)
   }
-  const unanswered = setTimeout(() => finish('unanswered', FAILED), UNANSWERED_MS).unref()
+  const unanswered = awakeTimeout(() => finish('unanswered', FAILED), UNANSWERED_MS, { tickMs: 1_000 })
   void ended.then(() => {
     running = false
     clearTimeout(leaving)
