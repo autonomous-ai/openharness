@@ -12,7 +12,7 @@ import { errorKind } from '../../lib/log.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
-import { type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
+import { clarifyBusy, CLARIFY_REST_MS, type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
 import { CODEX_THREAD, type CodexQueue, type CodexQueueFailure, type CodexRan } from './codexQueue.js'
 import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
@@ -62,6 +62,9 @@ const ASK_SETTLE_MS = 1_000
 /** How long a turn pass waits for its transcripts' stamps in all: a stat can hang on a stalled network share, and the
  *  pass runs every 3 s. And a Clarify for its agent's record, in all. */
 const STAMP_WAIT_MS = 1_000
+/** How often a Clarify that waits for its agent to rest reads that agent's record again: its hooks said it rests, and no
+ *  change tells when its record does. As often as the turns no hook moves are looked at (checkWorking). */
+const REST_LOOK_MS = 3_000
 /** Codex runs its PermissionRequest hook before it reads the session's "don't ask again" answers, and nothing it sends
  *  says the person gave one: the same tool and line asked again in the session rings no dial that opened no dialog
  *  (harness-pm, 2026-11-27). At most this many a session, the oldest forgotten first. */
@@ -425,9 +428,8 @@ interface Entry {
   /** When its latest start was heard, a session's or a turn's, in the order of all of the source's (replaced). None heard
    *  yet is before every one. */
   begun: number
-  /** The stops heard, and when the latest was. */
-  stops: number
-  stoppedAt: number
+  /** What was heard of it, counted: each hook, each prompt it asked and each yes to a stop of it. */
+  heard: number
   /** Its turn is the only one there is, as far as its hooks say; none before they say (onlyTurn). */
   alone?: boolean
   /** The prompt it waits on was asked in Clarify's turn. */
@@ -555,10 +557,17 @@ export class ObservedSource implements HostSource {
     return this.modReady(e, actions) || this.cardTyper(e) !== undefined
   }
 
-  /** Claude Code's alone (Diego said yes to no other), with a hook heard: its turn is told by its hooks. */
   takesClarify(agent: HostAgent): boolean {
     const e = this.entries.get(agent.id)
-    return e?.agent.engine === 'claude' && e.caller !== undefined && this.takesCard(agent)
+    const actions = this.deps.actions
+    return e !== undefined && actions !== undefined && this.tellsTurn(e, actions) && this.takesCard(agent)
+  }
+
+  /** Whether its hooks tell Clarify's turn: Claude Code's alone (Diego said yes to no other), with a hook heard and Harness's
+   *  plugin too, its mod or its Stop hook. With no plugin no hook tells of a prompt the person answered within 6 s, and what
+   *  its agent does next is work. */
+  private tellsTurn(e: Entry, actions: ObservedActions): boolean {
+    return e.agent.engine === 'claude' && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
   }
 
   /** Whether the agent is in Clarify's turn. Not while it waits on a prompt: a notice then may be the answered agent's, and
@@ -801,7 +810,8 @@ export class ObservedSource implements HostSource {
    * names the thread, and to Claude Code by its mod, or typed where cardTyper says.
    * [lost] is told of a refusal whose words may have reached it.
    *
-   * Clarify's words take what tells their start from any other with them (clarifySent): nothing rings in their turn.
+   * Clarify's words go only to an agent at rest, and take what tells their start from any other with them (clarifySent):
+   * nothing rings in their turn.
    */
   private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void): Promise<SendResult> {
     const e = this.entries.get(agent.id)
@@ -815,12 +825,13 @@ export class ObservedSource implements HostSource {
     const noAnswer = (): SendResult => refuse('no-answer', `${name} did not answer.`)
     // Its session ended: its terminal holds a shell now, where these words would run.
     if (!e || !actions || !this.live(e)) return noAnswer()
+    const busy = (): SendResult => refuse('busy', what === 'clarify' ? clarifyBusy(name) : `${name} is busy. Say it when it is done.`)
     // Clarify's words alone wait, for what their agent's record says; the rest is read after it, in the tick of their route.
     const inTurn = what === 'clarify' ? await this.recordBusy(e) : undefined
     if (!this.live(e)) return noAnswer()
+    if (what === 'clarify' && (inTurn || !this.atRest(e))) return busy()
     const clarify = what === 'clarify' ? this.clarifySent(e, actions, inTurn) : undefined
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
-    const busy = (): SendResult => refuse('busy', `${name} is busy. Say it when it is done.`)
     const notQueued = (): SendResult =>
       refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
     const typer = what === 'plain' ? this.first(e, words) : this.cardTyper(e)
@@ -966,25 +977,64 @@ export class ObservedSource implements HostSource {
     ]).finally(() => { clearTimeout(timer) })
   }
 
+  /** At its prompt, as far as its hooks say. */
+  private atRest(e: Entry): boolean {
+    return e.agent.state !== 'working' && e.agent.state !== 'needs-you' && e.heldStop === undefined
+  }
+
   /**
-   * What tells Clarify's start from any other, as its words go; [busy] is what its record says. A stop is no word that its
-   * turn is over (another plugin's Stop hook keeps one going), nor is a failure (Claude Code goes on with one its quota
-   * stopped): where the record does not say, it is at rest only as it opened, or as the record told that its turn was
-   * stopped. And only with Harness's plugin heard there, its mod or its Stop hook: with none, no hook tells of a prompt the
-   * person answered within 6 s, and what its agent does next is work.
+   * Waits for that agent to rest, by its hooks and by its record, for a Clarify (Diego, 2026-12-01), CLARIFY_REST_MS at most:
+   * whether it does. Over at once, and not at rest, as it leaves the list or its session ends. A record that says nothing
+   * holds nobody back: its turn is not sure then (clarifySent). Its record is read as its hooks come to say that it rests,
+   * and from then each REST_LOOK_MS.
+   */
+  rests(agentId: string): Promise<boolean> {
+    const e = this.entries.get(agentId)
+    if (!e) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      let read = false
+      const look = async (): Promise<void> => {
+        read = true
+        const busy = await this.recordBusy(e)
+        if (!busy && this.atRest(e)) end(true)
+      }
+      const changed = (): void => {
+        if (!this.live(e)) end(false)
+        else if (!this.atRest(e)) read = false
+        else if (!read) void look()
+      }
+      const end = (rests: boolean): void => {
+        unheard()
+        clearInterval(looks)
+        clearTimeout(over)
+        resolve(rests)
+      }
+      const unheard = this.onChange(changed)
+      const looks = setInterval(() => {
+        read = false
+        changed()
+      }, REST_LOOK_MS)
+      const over = setTimeout(() => end(false), CLARIFY_REST_MS)
+      looks.unref()
+      over.unref()
+      changed()
+    })
+  }
+
+  /**
+   * What tells Clarify's start from any other, as its words go to an agent at rest; [busy] is what its record says. A stop is
+   * no word that its turn is over (another plugin's Stop hook keeps one going), nor is a failure (Claude Code goes on with one
+   * its quota stopped): where the record does not say, its rest is known only as it opened, or as the record told that its
+   * turn was stopped.
    */
   private clarifySent(e: Entry, actions: ObservedActions, busy: boolean | undefined): ClarifySent {
-    const { state, engine } = e.agent
-    const works = state === 'working' || state === 'needs-you'
-    const alone = this.onlyTurn(e)
-    const rest = !works && e.heldStop === undefined && (busy === false || (busy === undefined && state === 'idle' && alone))
-    const heard = engine === 'claude' && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
-    return { sure: heard && !this.otherWords(e) && (rest || (works && alone)), rest, begun: e.begun, stops: e.stops }
+    const known = busy === false || (e.agent.state === 'idle' && this.onlyTurn(e))
+    return { sure: known && this.tellsTurn(e, actions) && !this.otherWords(e), heard: e.heard }
   }
 
   /** Whether its turn, or the one before its prompt, is the only one there is, as far as its hooks say: no message waits
    *  behind it. With no start of a turn heard yet, it is as it opened. A queued message's own turn has no start, and reads
-   *  as rest: so after one, a start at rest is no word that it is the only one, until Clarify's own or another session. */
+   *  as rest: so after one, a start at rest is no word that it is the only one, until another session. */
   private onlyTurn(e: Entry): boolean {
     return e.alone ?? e.startedAtPrompt === true
   }
@@ -1773,6 +1823,7 @@ export class ObservedSource implements HostSource {
       cwd: e.cwd, transcriptPath: e.transcriptPath, pid: e.callerPid,
     })
     if (!entry) return
+    const heard = entry.heard++
     const a = entry.agent
     a.lastActivityAt = now
     // Its own hook places it now, and with a caller it is never paired again. The pairing's Herdr is given back first:
@@ -1810,8 +1861,6 @@ export class ObservedSource implements HostSource {
       this.dropStop(entry)
       this.clearAsked(entry)
       this.clarifyTurns.over(a.id)
-      // The process they went to is gone: no start from here is theirs.
-      for (const record of entry.dialPrompts) record.clarify = undefined
       entry.codexAsks = undefined
       this.emit()
       return
@@ -1843,12 +1892,8 @@ export class ObservedSource implements HostSource {
         this.forgetCrons(entry.secondLook)
         // A start must not undo a state a faster event already set.
         break
-      case 'turn-start': {
-        const { begun } = entry
-        const atPrompt = a.state !== 'working' && a.state !== 'needs-you'
-        // Its last stop stands: no prompt, subagent or yes since says that the turn it ended goes on.
-        const over = atPrompt || (entry.heldStop !== undefined && !entry.secondLook.continuing)
-        const alone = atPrompt && this.onlyTurn(entry)
+      case 'turn-start':
+        entry.alone = a.state !== 'working' && a.state !== 'needs-you' && this.onlyTurn(entry)
         entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
         this.dropStop(entry)
@@ -1859,13 +1904,11 @@ export class ObservedSource implements HostSource {
         a.lastAnswer = undefined
         // A SubagentStop that was lost keeps the count no longer, as the core's pane turns (core/turns/turnHooks.ts).
         entry.subagents = 0
-        source = this.promptSource(entry, e, now, { begun, over })
+        source = this.promptSource(entry, e, now, heard)
         if (source !== 'relayed') this.wordsStarted(a.id)
         this.clarifyTurns.over(a.id)
         if (source === 'clarify') this.clarifyTurns.begin(a.id)
-        entry.alone = source === 'clarify' || alone
         break
-      }
       case 'needs-input':
         // In every state: the hook hears a prompt only (hook/notify.mjs, never the idle notice), and one can open in any.
         // An agent the open scan found reads idle until its next hook though its turn may run, the quota's resume asks
@@ -1885,8 +1928,6 @@ export class ObservedSource implements HostSource {
         break
       case 'turn-stop':
         entry.sentStop = true
-        entry.stops++
-        entry.stoppedAt = now
         // Of a turn whose start was not heard, or of one that waited on a prompt, which is over.
         if (a.state !== 'working') {
           entry.alone = false
@@ -1933,6 +1974,8 @@ export class ObservedSource implements HostSource {
     if (!entry || !this.live(entry) || (entry.agent.engine !== 'claude' && entry.agent.engine !== 'codex')) return false
     const look = entry.secondLook
     const now = this.deps.now()
+    // Its stop is blocked, and its turn goes on; a no says nothing.
+    if (goesOn) entry.heard++
     look.reported = true
     const owed = this.owedReport(look, now)
     const own = owed !== undefined && !owed.unsure && now - owed.at < REPORT_WAIT_MS
@@ -2119,10 +2162,8 @@ export class ObservedSource implements HostSource {
     this.entries.delete(entry.agent.id)
   }
 
-  /** [before] is what was heard of it ahead of this start: its last start, and whether its turn was over. */
-  private promptSource(
-    entry: Entry, e: ObservedHookEvent, now: number, before: { begun: number; over: boolean },
-  ): PromptSource | undefined {
+  /** [heard] is how much was heard of it ahead of this start. */
+  private promptSource(entry: Entry, e: ObservedHookEvent, now: number, heard: number): PromptSource | undefined {
     // Their turn starts on a model call or a tool call (hook/notify.mjs, observedEvent): no prompt at all.
     if (e.engine === 'agy' || e.engine === 'commandcode') return undefined
     // Another session's message is not the dial's words: their turn is still to come.
@@ -2130,9 +2171,7 @@ export class ObservedSource implements HostSource {
     entry.dialPrompts = entry.dialPrompts.filter((p) => now - p.at < DIAL_PROMPT_TTL_MS)
     const next = entry.dialPrompts.shift()
     if (!next) return 'person'
-    const { stops, stoppedAt } = entry
-    return next.clarify && before.over && !this.otherWords(entry)
-      && isClarifyStart(next.clarify, { begun: before.begun, stops, stoppedAt, now }) ? 'clarify' : 'dial'
+    return next.clarify && !this.otherWords(entry) && isClarifyStart(next.clarify, { heard, now }) ? 'clarify' : 'dial'
   }
 
   /**
@@ -2145,6 +2184,7 @@ export class ObservedSource implements HostSource {
     if (!entry || !this.live(entry)) return
     if (this.codexAskedBefore(entry, e)) return
     const now = this.deps.now()
+    entry.heard++
     // It waited on another, which may be answered (its Notification alone is another's: Claude Code says it 6 s after its
     // prompt opened, the plugin's hook of that one over), or its turn goes on past its stop: what came between is work.
     if (entry.agent.state === 'needs-you' || entry.heldStop !== undefined) this.clarifyTurns.over(entry.agent.id)
@@ -2230,8 +2270,7 @@ export class ObservedSource implements HostSource {
       hints: {},
       panes: [],
       begun: 0,
-      stops: 0,
-      stoppedAt: 0,
+      heard: 0,
       dialPrompts: [],
       subagents: 0,
       secondLook: {},

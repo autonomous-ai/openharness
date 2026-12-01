@@ -2251,8 +2251,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     listed: (agentId) => {
       if (!cableHost.isOutside(agentId)) return undefined
       const { agent } = outside(agentId)!
-      return { session: listedAgent(agentId, agent).session, live: !agent.ended }
+      return { session: listedAgent(agentId, agent).session, live: !agent.ended, name: agent.name }
     },
+    // Only the observed source tells Clarify's turn: the words another source takes wait for nothing.
+    rests: async (agentId) => outside(agentId)?.source === observed ? observed!.rests(agentId) : true,
     send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
     clock: Date.now,
   })
