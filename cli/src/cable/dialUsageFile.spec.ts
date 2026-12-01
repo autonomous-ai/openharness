@@ -332,6 +332,20 @@ describe("the devices' dial-usage.json", () => {
     })
   })
 
+  // An older CLI counted them (the contract's DIAL_RETIRED_METRICS).
+  it('a file with a retired name loads without it, its other names kept, and the next write has none', () => {
+    const file = aFile()
+    writeFileSync(file, goodWith({ days: {
+      [TODAY]: { dial_open_ok: 2, dial_notice_answered_10m: 3, dial_notice_present: 1, dial_notice_present_answered_10m: 1 },
+      [dayOf(NOW - DAY)]: { dial_notice_answered_10m: 1 },
+    } }))
+    const { usage, logs } = open(file)
+    usage.add('dial_open_ok')
+    usage.close()
+    expect(logs).toEqual([])
+    expect(saved(file)).toStrictEqual({ ...GOOD, days: { [TODAY]: { dial_open_ok: 3, dial_notice_present: 1 } } })
+  })
+
   // Nothing was read to judge (a folder there, EACCES, EMFILE, a Windows scanner's EBUSY): it may hold days the gateway
   // has not sent yet.
   it('never writes over an unreadable file', () => {

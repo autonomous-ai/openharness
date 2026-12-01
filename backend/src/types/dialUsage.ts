@@ -37,6 +37,16 @@ export const DIAL_NOTICE_ENGINES = ['claude', 'codex', 'other'] as const
 export const DIAL_NOTICE_RESULTS = ['shown', 'no_dial', 'limited'] as const
 /** A notice's kind (NoticeKind of lib/dialNotice.ts). */
 export const DIAL_NOTICE_KINDS = ['proceeding', 'waiting', 'plain'] as const
+/** The kinds of agent a waiting card is counted by (docs/plans/2026-12-01-waiting-answered-counts-design.md): those whose
+ * person's prompt the devices hear, then those in a Harness pane, where Harness cannot tell who wrote a prompt, and a
+ * caller that names no engine or session. */
+export const DIAL_WAITING_HEARD = ['claude', 'codex'] as const
+export const DIAL_WAITING_UNHEARD = ['claude_pane', 'codex_pane', 'other'] as const
+export const DIAL_WAITING_AGENTS = [...DIAL_WAITING_HEARD, ...DIAL_WAITING_UNHEARD] as const
+/** From a waiting card's showing to its agent's close. */
+export const DIAL_WAITING_TIMES = ['under_30s', '30s_to_2m', '2m_to_10m', '10m_to_1h', 'over_1h'] as const
+/** Counted by older CLIs alone: the backend's report route takes them; this CLI sends none, no review reads one. */
+export const DIAL_RETIRED_METRICS = ['dial_notice_answered_10m', 'dial_notice_present_answered_10m'] as const
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -57,6 +67,9 @@ export type DialVoiceFailure = typeof DIAL_VOICE_FAILURES[number]
 export type DialOpenFailure = typeof DIAL_OPEN_FAILURES[number]
 export type DialValueCount = typeof DIAL_VALUE_COUNTS[number]
 export type DialSkillEngine = typeof DIAL_SKILL_ENGINES[number]
+export type DialWaitingAgent = typeof DIAL_WAITING_AGENTS[number]
+export type DialWaitingTime = typeof DIAL_WAITING_TIMES[number]
+export type DialRetiredMetric = typeof DIAL_RETIRED_METRICS[number]
 
 /** What the devices count; the gateway sends them as they come. */
 export const DIAL_DEVICE_METRICS = [
@@ -88,7 +101,13 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_NOTICE_ENGINES.map(e => `dial_notice_${e}_installation_days` as const),
   ...DIAL_NOTICE_RESULTS.map(r => `dial_notice_${r}` as const),
   ...DIAL_NOTICE_KINDS.map(k => `dial_notice_${k}` as const),
-  'dial_notice_answered_10m', 'dial_notice_present', 'dial_notice_present_answered_10m', 'dial_notice_present_roused',
+  'dial_notice_present', 'dial_notice_present_roused',
+  // Each waiting card by its kind of agent: shown on its day, and on the day it ended what it became.
+  ...DIAL_WAITING_AGENTS.flatMap(a => [`dial_notice_waiting_${a}_installation_days`, `dial_notice_waiting_${a}_shown`,
+    ...DIAL_WAITING_TIMES.map(t => `dial_notice_waiting_${a}_answered_${t}` as const)] as const),
+  ...DIAL_WAITING_HEARD.flatMap(a => [`dial_notice_waiting_${a}_unprompted`, `dial_notice_waiting_${a}_maybe`,
+    `dial_notice_waiting_${a}_none`] as const),
+  ...DIAL_WAITING_UNHEARD.map(a => `dial_notice_waiting_${a}_unknown` as const),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),
