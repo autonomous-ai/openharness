@@ -36,6 +36,8 @@ two usage calls that keep no state, and holds what is told before the core's fir
 - Names and numbers only: no line, id, agent, session, folder or path in a name, a log line or an error. No new log line.
 - `prompted`: a live waiting card starts `false`; a restored one keeps the file's value; `undefined` (an older CLI's card)
   stays `undefined` and is never counted at its end. Other cards carry none. A wrong type drops the whole file as `shape`.
+  Only its own session's prompt sets it (final review): a restored card can be taken over by a Harness agent, or found by its
+  pane by another session.
 - The two new usage calls are not gated on a dial attached and keep no state.
 - Held before the first view: 20 counts at most (`NOTICES_PENDING_MAX`), dropped when the devices stop.
 - A test of the old counts is replaced by an equal guard on the waits (task 2) or on the new counts (task 3), never deleted.
@@ -443,19 +445,26 @@ Final head, after the review. Nothing here touches production, a real account, r
 > `none` for `claude` and `codex`; `unknown` for the other three. Two names stop: `dial_notice_answered_10m` and
 > `dial_notice_present_answered_10m`.
 >
-> - **Where they go:** `dial-usage.json` in the daemon's data folder (35 days, 128 KiB at most), then the gateway's existing
->   signed-in usage report to Harness's backend, added to that day's totals in `product_usage_totals` (day, name, number; the
->   team's and testers' apart; gone after 396 days). The totals hold no account, computer, dial or card. No new request, no new
->   recipient.
-> - **Who reads them:** the team's `usage:daily` review alone, where fewer than five computers shows `<5`.
-> - **Opt-out:** Settings → Experimental → Share product usage data, or `harness privacy off`: the counts stay on the computer.
->   Signed out, nothing is counted.
-> - **What never leaves:** the card's line, suggestion and id; the agent, session, folder, path, app, machine and dial; the prompt
->   or the answer; when a card was shown or answered (only one of five ranges and the UTC day). The new `prompted` mark of a card
->   stays in `dial-notices.json` on this computer.
+> - **Where they go:** `dial-usage.json` in the daemon's data folder (35 days, 128 KiB at most), then the gateway's queue
+>   file there (`product-usage/`), then the gateway's existing signed-in usage report to Harness's backend, which adds them
+>   to that day's totals in `product_usage_totals` (day, name, number; the team's and testers' under names of their own; gone
+>   after 396 days). The totals hold no account, computer, dial or card. The account is read for the permission and to tell
+>   the team, and is not stored with them. The report's random id is kept 4 days, so that one sent twice counts once; its
+>   release, platform and channel are the report's as today, and none of these names is split by them. No new kind of
+>   request, no new recipient.
+> - **Who reads them:** in the code, the team's `usage:daily` review alone, where fewer than five computers of a kind shows
+>   `<5`, the cards beside them too.
+> - **Opt-out:** the account's own "Share product usage data" (in the Desktop: Settings → Experimental), or `harness privacy
+>   off`: the counts go on in `dial-usage.json` and stay on the computer, and what it holds from before sharing is turned on
+>   again is never sent. From then the backend refuses the account's reports; what it had taken before stays in the totals,
+>   which name nobody. Signed out, nothing is counted.
+> - **What never leaves:** the card's line, suggestion and id; which agent it was (only its kind above), the session, folder,
+>   path, app, machine and dial; the prompt or the answer; the time of day a card was shown or ended, or the time between
+>   (only one of five ranges, for an answered one, and the UTC day of each count). A report goes at most every 5 minutes, and
+>   no total keeps when it came. The new `prompted` mark of a card stays in `dial-notices.json` on this computer.
 >
 > **Old rows, old CLIs:** nothing in the database changes; the two names' rows stay until their TTL and nothing reads them. The
 > backend goes on taking them from older CLIs, so their reports are whole and count no unknown name.
 >
 > **Platforms:** macOS, Linux, Windows, the same. **Rollout:** backend, then CLI; an older backend drops the new names and keeps
-> the rest of a report.
+> the rest of a report, and one with new names alone it refuses: that report is dropped, never sent again.
