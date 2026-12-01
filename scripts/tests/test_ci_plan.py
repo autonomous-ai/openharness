@@ -674,6 +674,12 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual([path for path in through if path not in planner.LINUX_E2E_ORCA_FILES
                           and path not in MACOS_ONLY_ORCA_E2E and not planner.dial_hosts_path(path)], [])
 
+    def test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout(self):
+        full_checkout(self, "cli/e2e/harness", "cli/hook", "cli/src/core/engines", "cli/src/engines", "cli/src/lib")
+        for path in (*planner.LINUX_E2E_HOOK_WAIT_FILES, *planner.LINUX_E2E_HOOK_WAIT_PATHS):
+            with self.subTest(path=path):
+                self.assertTrue((REPOSITORY / path).is_file())
+
     def test_the_planner_its_tables_and_every_suites_own_files_run_the_cross_read_scan(self):
         # process-checks' checkout is sparse, where the repository-wide scan skips: two undeclared reads slipped in so.
         for path in ("scripts/ci-plan.py", "scripts/tests/test_ci_plan.py", "scripts/record-ci-validation.py"):
@@ -1245,6 +1251,40 @@ class GitPlanTests(unittest.TestCase):
         (self.root / planner.LINUX_E2E_ORCA_FILES[0]).unlink()
         self.commit()
         with self.assertRaisesRegex(ValueError, re.escape(planner.LINUX_E2E_ORCA_FILES[0])):
+            self.plan()
+
+    def test_a_change_to_what_hook_wait_covers_runs_its_e2e_file(self):
+        hook = "cli/hook/notify.mjs"
+        covered = ("cli/src/lib/registry.ts", "cli/src/engines/transcriptBindings.ts",
+                   "cli/src/core/engines/sessionHookWait.ts", "cli/src/hookServer.ts", hook)
+        test = "cli/e2e/hookWait.e2e.ts"
+        for path in (planner.LINUX_E2E_CANARY, test, *APP_EVAL_FILES, *covered):
+            self.write(path)
+        self.hints({})
+        self.base = self.commit()
+        # The dial app eval covers the hook too.
+        evals = [path.removeprefix("cli/") for path in APP_EVAL_FILES]
+        cases = [(changed, deleted, sorted(["e2e/hookWait.e2e.ts", *(evals if path == hook else [])]))
+                 for path in covered for changed, deleted in (((path,), ()), ((), (path,)))]
+        # Beside the PR's own files.
+        cases += [((covered[0], "cli/e2e/a.e2e.ts"), (), ["e2e/a.e2e.ts", "e2e/hookWait.e2e.ts"])]
+        for changed, deleted, files in cases:
+            with self.subTest(changed=changed, deleted=deleted):
+                self.git("checkout", "-q", "--detach", self.base)
+                for path in changed:
+                    self.write(path, "changed")
+                for path in deleted:
+                    (self.root / path).unlink()
+                self.commit()
+                plan = self.plan()
+                self.assertIn("linux-e2e", plan["reasons"][(changed or deleted)[0]])
+                self.assertEqual(plan["e2e"]["linux_files"], files)
+        # A head without the file fails the plan, naming it: a PR that renames or deletes it updates the list.
+        self.git("checkout", "-q", "--detach", self.base)
+        self.write(covered[0], "changed")
+        (self.root / test).unlink()
+        self.commit()
+        with self.assertRaisesRegex(ValueError, re.escape(test)):
             self.plan()
 
     def test_a_change_the_app_eval_covers_runs_its_e2e_files(self):
@@ -2296,6 +2336,7 @@ class FullCheckoutTests(unittest.TestCase):
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_the_dial_host_files_are_the_ones_cli_e2e_leaves_out",
              "SelectionTests.test_the_orca_e2e_files_are_every_linux_one_through_the_stand_in",
+             "SelectionTests.test_the_hook_wait_e2e_file_and_what_it_covers_are_in_the_checkout",
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
@@ -2403,7 +2444,8 @@ class FakeGitHub:
     def __init__(self):
         self.runs, self.checks, self.receipts, self.reads = {}, {}, {}, []
 
-    def add_run(self, run_id, head, tree, suites, attempt=1, reused=None, event="pull_request", conclusion="success"):
+    def add_run(self, run_id, head, tree, suites, attempt=1, reused=None, event="pull_request", conclusion="success",
+                gate="ci/required"):
         required = sorted({"process-checks"} | set().union(*(planner.JOBS[s] for s in set(suites) - set(reused or {}))))
         self.runs[run_id] = dict(id=run_id, repository=dict(full_name=self.repository), path=".github/workflows/ci.yml",
                                  event=event, head_sha=head, run_attempt=attempt, status="completed",
@@ -2413,7 +2455,7 @@ class FakeGitHub:
                                      event=event, suites=sorted(suites), required_jobs=required, reused=reused or {},
                                      results={job: "success" for job in required + ["plan"]},
                                      run_id=run_id, run_attempt=attempt)
-        self.checks.setdefault(head, []).append(dict(id=run_id * 10, name="ci/required", head_sha=head, status="completed",
+        self.checks.setdefault(head, []).append(dict(id=run_id * 10, name=gate, head_sha=head, status="completed",
                                                      conclusion=conclusion, app=dict(slug="github-actions")))
 
     def archive(self, run_id):
@@ -2525,6 +2567,27 @@ class GitHubEvidenceTests(unittest.TestCase):
                 github.api = api
                 with self.assertRaises(ValueError):
                     planner.GitHubEvidence(github).passed_gate(self.head)
+
+    def test_a_later_run_by_hand_neither_replaces_nor_stands_for_the_pull_requests_pass(self):
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                self.github.add_run(12, self.head, self.tree, ["mobile"], event="workflow_dispatch",
+                                    conclusion=conclusion, gate="ci/by-hand")
+                self.assertEqual(self.evidence.passed_gate(self.head)["run_id"], 11)
+        self.github.checks[self.head] = [c for c in self.github.checks[self.head] if c["name"] == "ci/by-hand"]
+        with self.assertRaisesRegex(ValueError, "no ci/required"):
+            self.evidence.passed_gate(self.head)
+
+    def test_the_legacy_evidence_of_a_run_by_hand_reads_its_jobs_whatever_its_gate_is_called(self):
+        # merge-pr's --run and record-ci-validation.py require the scope's jobs, never the gate by its name.
+        run = dict(id=12, head_sha=self.head, run_attempt=1)
+        jobs = [dict(id=index, name=name, run_id=12, head_sha=self.head, run_attempt=1, status="completed",
+                     conclusion="success", steps=[])
+                for index, name in enumerate(("plan", "process-checks", "ci/by-hand"))]
+        planner.ci.check_jobs(run, jobs, "process")
+        jobs[2]["conclusion"] = "failure"
+        with self.assertRaisesRegex(ValueError, "did not pass: ci/by-hand"):
+            planner.ci.check_jobs(run, jobs, "process")
 
     def test_a_check_from_another_app_or_commit_is_ignored(self):
         self.github.checks[self.head] = [dict(c, app=dict(slug="someone-else")) for c in self.github.checks[self.head]]
