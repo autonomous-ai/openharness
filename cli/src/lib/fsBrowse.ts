@@ -40,6 +40,15 @@ function isAllowed(real: string): Promise<boolean> {
   return withinRoots(real, [homedir()])
 }
 
+/** The apps forget a project folder on NOT_FOUND (2026-12-02), so it must mean the folder is gone:
+ * a macOS privacy block answers EPERM on a folder that is still there. */
+function readError(e: unknown): ListDirError {
+  const code = (e as NodeJS.ErrnoException).code
+  if (code === 'ENOENT' || code === 'ENOTDIR') return { error: 'NOT_FOUND' }
+  if (code === 'EACCES' || code === 'EPERM') return { error: 'PERMISSION_DENIED' }
+  return { error: 'UNAVAILABLE' }
+}
+
 /** One-level directory listing (folders only). Filesystem providers and macOS
  * privacy checks may stall a read, so none may run on the daemon's event loop. */
 async function readDir(path: string): Promise<ListDirResult | ListDirError> {
@@ -52,7 +61,7 @@ async function readDir(path: string): Promise<ListDirResult | ListDirError> {
   try {
     resolved = await realpath(requested)
   } catch (e) {
-    return { error: (e as NodeJS.ErrnoException).code === 'EACCES' ? 'PERMISSION_DENIED' : 'NOT_FOUND' }
+    return readError(e)
   }
   if (!await isAllowed(resolved)) return { error: 'FORBIDDEN' }
 
@@ -60,7 +69,7 @@ async function readDir(path: string): Promise<ListDirResult | ListDirError> {
   try {
     st = await stat(resolved)
   } catch (e) {
-    return { error: (e as NodeJS.ErrnoException).code === 'EACCES' ? 'PERMISSION_DENIED' : 'NOT_FOUND' }
+    return readError(e)
   }
   if (!st.isDirectory()) return { error: 'NOT_A_DIRECTORY' }
 
@@ -68,7 +77,7 @@ async function readDir(path: string): Promise<ListDirResult | ListDirError> {
   try {
     raw = await readdir(resolved, { withFileTypes: true })
   } catch (e) {
-    return { error: (e as NodeJS.ErrnoException).code === 'EACCES' ? 'PERMISSION_DENIED' : 'NOT_FOUND' }
+    return readError(e)
   }
 
   const dirs: DirEntry[] = []
