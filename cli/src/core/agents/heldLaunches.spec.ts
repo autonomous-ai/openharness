@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { guardHeld, type AgentLaunch, type RegisteredSession } from '../../lib/registry.js'
 import { STARTING_AGAIN } from '../../lib/engineLaunch.js'
 import { DID_NOT_START, heldLaunch, type RestoreSummary } from '../../lib/restoreAgents.js'
+import { FOLDER_HELD } from '../../lib/workspaceCheck.js'
 import { createHeldLaunches, heldFor, heldPaneArgv, heldRetryMs } from './heldLaunches.js'
 
 const running: ReturnType<typeof createHeldLaunches>[] = []
@@ -200,6 +201,37 @@ describe('agents held until a service is ready', () => {
     await held.boot(async () => {})
     await held.restoreHeld('models')
     expect(log).toHaveBeenLastCalledWith('[restore] held · models · launched 0 of 2 · 2 still waiting')
+  })
+
+  describe('the rows held for their folder (the start\'s measure)', () => {
+    const FOLDER: AgentLaunch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+    const stillHeld = (only: ReadonlySet<string>) => summary({ held: [...only] })
+
+    it('the pass says how many rows wait for a folder', async () => {
+      const { held, log } = setup([row('a', FOLDER), row('b', FOLDER), row('c', HELD)], stillHeld)
+      await held.boot(async () => {})
+      await held.restoreHeld()
+      expect(log.mock.calls.map(([line]) => line)).toEqual(['[restore] held · every service · launched 0 of 3 · 3 still waiting · 2 for a folder'])
+    })
+
+    it('the same count is not said again at the next pass; a new one is', async () => {
+      const { held, log, registry } = setup([row('a', FOLDER), row('b', FOLDER), row('c', HELD)], stillHeld)
+      await held.boot(async () => {})
+      await held.restoreHeld(); await held.restoreHeld()
+      registry.get('b')!.launch = HELD
+      await held.restoreHeld()
+      expect(log.mock.calls.map(([line]) => line)).toEqual([
+        '[restore] held · every service · launched 0 of 3 · 3 still waiting · 2 for a folder',
+        '[restore] held · every service · launched 0 of 3 · 3 still waiting · 1 for a folder',
+      ])
+    })
+
+    it('no folder part when none waits for one', async () => {
+      const { held, log } = setup([row('a', HELD), row('b', HELD)], stillHeld)
+      await held.boot(async () => {})
+      await held.restoreHeld()
+      expect(log.mock.calls.map(([line]) => line)).toEqual(['[restore] held · every service · launched 0 of 2 · 2 still waiting'])
+    })
   })
 
   it.each(['prepared', 'restart'] as const)('retries transient core contention after the only %s notice, coalescing retries', async trigger => {
