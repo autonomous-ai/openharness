@@ -91,6 +91,7 @@ describe('the DSH viewers service', () => {
     const { attach, detach, viewers, core } = setup()
     const old = { ...agent(), frameEpoch: 'run-1' }, next = { ...agent(), frameEpoch: 'run-2' }
     attach(old)
+    await answered()
     let finish!: () => void
     viewers.stop.mockImplementationOnce(() => {
       viewers.deps.onUrl('a1', null)
@@ -100,6 +101,7 @@ describe('the DSH viewers service', () => {
     detach('a1')
     expect(core.agents.publishFrame).not.toHaveBeenCalled()
     attach(next)
+    await answered()
     expect(viewers.start).toHaveBeenCalledTimes(2)
     viewers.deps.onUrl('a1', 'http://127.0.0.1:8000')
     expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, expect.objectContaining({ viewerUrl: 'http://127.0.0.1:8000' }))
@@ -108,10 +110,11 @@ describe('the DSH viewers service', () => {
     detach('a1')
     await vi.waitFor(() => expect(console.warn).toHaveBeenCalledWith('[viewers] VIEWER_STOP_FAILED · Error'))
   })
-  it('a new core lease keeps the running viewer and republishes its URL under the new lease', () => {
+  it('a new core lease keeps the running viewer and republishes its URL under the new lease', async () => {
     const { attach, viewers, verdicts, core } = setup()
     const old = { ...agent(), frameEpoch: 'old-core:1' }, next = { ...agent(), frameEpoch: 'new-core:1' }
     attach(old)
+    await answered()
     viewers.deps.onUrl('a1', 'http://127.0.0.1:8000')
     vi.mocked(core.agents.publishFrame!).mockClear()
     attach(next)
@@ -124,6 +127,7 @@ describe('the DSH viewers service', () => {
     expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, expect.objectContaining({ viewerUrl: 'http://127.0.0.1:8001' }))
     // Another folder is the manager's to replace (dsh/viewer.ts): it is asked with the new one.
     attach({ ...next, cwd: '/work/other' })
+    await answered()
     expect(viewers.start).toHaveBeenLastCalledWith('a1', blender, '/work/other')
     expect(viewers.stop).not.toHaveBeenCalled()
   })
@@ -222,9 +226,10 @@ describe('the DSH viewers service', () => {
       expect(unfollow).toHaveBeenCalled()
     })
 
-    it('watches the verdict file in the agent\'s folder and starts its viewer', () => {
+    it('watches the verdict file in the agent\'s folder and starts its viewer', async () => {
       const { port, published, viewers, verdicts, attach, detach } = setup()
       attach(agent())
+      await answered()
       expect(verdicts.watch).toHaveBeenCalledWith('a1', join('/work/scene', '.harness/verdict.json'))
       expect(viewers.start).toHaveBeenCalledWith('a1', blender, '/work/scene')
     })
@@ -245,10 +250,20 @@ describe('the DSH viewers service', () => {
       expect(verdicts.watch).toHaveBeenCalledWith('a1', join('//192.0.2.1/x/p', '.harness/verdict.json'))
     })
 
-    it('watches only the verdict of a harness with no viewer', () => {
+    it('attaches nothing for an agent that ended while its folder was asked', async () => {
+      const { viewers, verdicts, attach, detach } = setup()
+      attach(agent())
+      detach('a1')
+      await answered()
+      expect(verdicts.watch).not.toHaveBeenCalled()
+      expect(viewers.start).not.toHaveBeenCalled()
+    })
+
+    it('watches only the verdict of a harness with no viewer', async () => {
       const { port, published, viewers, verdicts, attach, detach } = setup()
       vi.mocked(installedDsh).mockReturnValueOnce({ id: 'cad', manifest: { name: 'CAD' } } as never)
       attach(agent({ dsh: 'cad' }))
+      await answered()
       expect(verdicts.watch).toHaveBeenCalled()
       expect(viewers.start).not.toHaveBeenCalled()
     })
@@ -275,6 +290,7 @@ describe('the DSH viewers service', () => {
       const { port, viewers, attach, detach } = setup()
       viewers.start.mockRejectedValueOnce(new Error('port in use')).mockRejectedValueOnce('no python')
       attach(agent())
+      await answered()
       attach(agent())
       await vi.waitFor(() => expect(console.warn).toHaveBeenCalledTimes(2))
       expect(console.warn).toHaveBeenCalledWith('[dsh] blender viewer failed to start · Error')

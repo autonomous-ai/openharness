@@ -24,6 +24,7 @@ import { DshVerdictWatcher, type DshVerdict } from '../dsh/verdict.js'
 import { DshViewerManager } from '../dsh/viewer.js'
 import { ViewerLedger } from '../dsh/viewerLedger.js'
 import type { AgentDshContext } from '../lib/agentFrame.js'
+import { checkFolder } from '../lib/folderCheck.js'
 import { InteractiveViewers } from '../lib/interactiveViewer.js'
 import { errorKind, sid } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -135,12 +136,20 @@ export function startViewers(core: CoreApi, ports: CorePorts): void {
       }
       return
     }
-    dshVerdicts.watch(s.agentId, join(s.cwd, dshVerdictPath(installed.manifest)))
-    if (installed.manifest.viewer) {
-      void dshViewers.start(s.agentId, installed, s.cwd).catch((error) => {
-        console.warn(`[dsh] ${s.dsh} viewer failed to start · ${errorKind(error)}`)
-      })
-    }
+    const cwd = s.cwd
+    // Asked first: the watch makes the folder and reads it synchronously, and on Windows the viewers run in the core's
+    // process, where a call on a share whose computer does not answer holds it for 43 s (lib/folderCheck.ts). Such an
+    // agent has no viewer or verdict until a later look at it finds its folder.
+    void checkFolder(cwd).then((answer) => {
+      // A look the agent's end, or a newer look, overtook while its folder was asked is not attached.
+      if (answer === 'not-answering' || sessions.get(s.agentId) !== s) return
+      dshVerdicts.watch(s.agentId, join(cwd, dshVerdictPath(installed.manifest)))
+      if (installed.manifest.viewer) {
+        void dshViewers.start(s.agentId, installed, cwd).catch((error) => {
+          console.warn(`[dsh] ${s.dsh} viewer failed to start · ${errorKind(error)}`)
+        })
+      }
+    })
   }
   const detachDsh = (agentId: string): void => {
     dshVerdicts.unwatch(agentId)
