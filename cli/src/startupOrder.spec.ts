@@ -207,6 +207,9 @@ describe('the core\'s start-up order (core/main.ts)', () => {
       expect(teardown.indexOf('dataFolderClaim?.release()')).toBeGreaterThan(flushed)
       expect(teardown.indexOf('localSocket?.close()')).toBeGreaterThan(flushed)
     }
+    // A stop exits only once that flush settled (lib/registry.exitFlush.spec.ts: it does with the pool threads held).
+    expect(shutdown).toContain('await registry.flush({ exiting: true })')
+    expect(shutdown.lastIndexOf('leave()')).toBeGreaterThan(shutdown.indexOf('registry.flush({ exiting: true })'))
   })
 
   it('on Windows, claims the data folder once no daemon serves it, before reading or listening, and gives it up with the socket', () => {
