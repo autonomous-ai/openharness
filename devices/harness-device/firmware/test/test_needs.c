@@ -674,6 +674,60 @@ static void agents(void)
     ht_needs_replace(&n, rows, 3, 3, 24000);
     assert(ht_needs_of(&n, "x") == &n.row[0] && ht_needs_agents(&n) == 2);
 }
+// C7 (Diego, 2026-12-02): a `once` row counts on the bell until a person saw its page here, and stays a row. That mark is
+// of its id, as where it stands is: never the frame's, kept by every list that has the id, gone with the row or the session.
+static void once(void)
+{
+    ht_need_t rows[4] = {row("a", "x", false), row("b", "x", false), row("c", "y", false), row("d", "x", false)};
+    rows[0].once = rows[1].once = true;
+    rows[0].seen = rows[1].seen = rows[2].seen = rows[3].seen = true;   // whether it was seen is never the frame's to say
+    ht_needs_forget(&n);
+    ht_needs_saw(&n);   // no page, nothing seen
+    ht_needs_replace(&n, rows, 3, 3, 10000);
+    assert(n.row[0].once && n.row[1].once && !n.row[2].once);
+    assert(!n.row[0].seen && !n.row[1].seen && !n.row[2].seen);
+    assert(ht_needs_agents(&n) == 2 && ht_needs_counts(&n, "x") && ht_needs_counts(&n, "y"));
+    assert(!ht_needs_counts(&n, "z") && !ht_needs_counts(&n, ""));
+    // Open on the glass is not seen: the caller says when a person was behind the page.
+    ht_needs_open(&n, "a", false, 11000);
+    assert(!n.row[0].seen && ht_needs_agents(&n) == 2);
+    // Its agent's other unseen `once` row still counts.
+    ht_needs_saw(&n);
+    assert(n.row[0].seen && ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
+    assert(ht_needs_turn(&n, 1));
+    ht_needs_saw(&n);
+    assert(!ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 1);
+    // The rows stay, and so does what the face asks with.
+    assert(n.count == 3 && ht_needs_of(&n, "x") == &n.row[0]);
+    // A row without it counts, seen or not.
+    assert(ht_needs_turn(&n, 1));
+    ht_needs_saw(&n);
+    assert(n.row[2].seen && ht_needs_counts(&n, "y") && ht_needs_agents(&n) == 1);
+    // Kept by id through every list, whatever order; the frame's `seen` is not taken.
+    rows[0].seen = rows[1].seen = false;
+    ht_need_t moved[3] = {rows[2], rows[1], rows[0]};
+    ht_needs_replace(&n, moved, 3, 3, 12000);
+    assert(n.row[1].seen && n.row[2].seen && !ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 1);
+    // Its agent's row without `once`: it counts again.
+    ht_needs_replace(&n, rows, 4, 4, 13000);
+    assert(ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
+    ht_needs_replace(&n, rows, 3, 3, 14000);
+    assert(!ht_needs_counts(&n, "x"));
+    // The daemon sends it without `once` again: it counts as any row does.
+    rows[0].once = rows[1].once = false;
+    ht_needs_replace(&n, rows, 3, 3, 15000);
+    assert(ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
+    rows[0].once = rows[1].once = true;
+    ht_needs_replace(&n, rows, 3, 3, 16000);
+    assert(!ht_needs_counts(&n, "x"));
+    // Gone and back, it is new; so is every row after a replug or a reboot.
+    ht_needs_replace(&n, rows + 1, 2, 2, 17000);
+    ht_needs_replace(&n, rows, 3, 3, 18000);
+    assert(!n.row[0].seen && n.row[1].seen && ht_needs_counts(&n, "x"));
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, rows, 3, 3, 19000);
+    assert(!n.row[0].seen && !n.row[1].seen && !n.row[2].seen && ht_needs_agents(&n) == 2);
+}
 static void forgotten(void)
 {
     start("Ab");
@@ -773,6 +827,7 @@ int main(void)
     lines();
     ages();
     agents();
+    once();
     forgotten();
     anything();
     printf("needs: PASS (states by id, twelve guards, 2 s and 0.7 s, pages, one send at a time, 80 s, ages); "

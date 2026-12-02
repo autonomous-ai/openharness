@@ -2285,18 +2285,21 @@ static void apps_switch_checks(const char *dir) {
  * the ticks and the touches. A row is a letter, its id and its agent's ("a" and "b" are on the roster); a capital may
  * take the screen: "aBc" is a, b with `take`, c; p proceeds.
  */
-static bool needs_rows(const char *letters, uint32_t t) {
+// The rows whose letters are in `once` say it (C7).
+static bool needs_rows_once(const char *letters, const char *once, uint32_t t) {
     ht_need_t rows[HT_NEEDS_MAX]={0};
     int count=0;
     for(;letters[count];count++) {
         char id[2]={(char)(letters[count]|0x20),0};
         rows[count]=needs_card(); COPY(rows[count].id,id); COPY(rows[count].agent,id); COPY(rows[count].name,id);
         rows[count].take=letters[count]<'a';
+        rows[count].once=strchr(once,id[0])!=NULL;
         if(id[0]=='p') { rows[count].act=0; rows[count].where[0]=0; }
     }
     fake_ms=t;
     return ui_needs_replace(rows,count,count);
 }
+static bool needs_rows(const char *letters, uint32_t t) { return needs_rows_once(letters,"",t); }
 static int needs_state(const char *id) {
     for(int i=0;i<needs.count;i++) if(!strcmp(needs.row[i].id,id)) return needs.row[i].state;
     return -1;
@@ -3860,6 +3863,122 @@ static void needs_never_checks(void) {
     }
     reset();
     puts("needs: none, every view stays as it was PASS");
+}
+/*
+ * C7 (Diego, 2026-12-02; the PM's answers a and b): a `once` row, a waiting card in a Harness pane that only `--done`
+ * closes today, counts on the bell until a person saw its page, and stays a row the pull from the top opens. Seen: the
+ * person opened it, turned to it, or touched the glass or pressed the button while it was there, past its dead time.
+ * Whatever else took the page off the glass leaves it counted: on doubt, the bell rings.
+ */
+static unsigned bell(void) { return needs_bell(face_id()); }
+// The screen on that row over the face, by itself at 10,000 ms or from the bell.
+static void once_up(const char *letters, const char *once, bool by_itself) {
+    needs_at(HOME); needs_rows_once(letters,once,10000);
+    if(by_itself) needs_tick(10000); else ui_notif_open();
+    scene_take(); assert(s.view==NEEDS && needs.by_itself==by_itself);
+}
+// On the face, the bell as `count` says, and the pull from the top opens that row all the same.
+static void once_pulls(unsigned count, const char *id, uint32_t t) {
+    if(s.view!=HOME) view(HOME);
+    scene_take(); assert(bell()==count && (count ? status_is(HT_BELL " 1") : !blue_bell_drawn()));
+    pull(t); assert(needs_page_is(id) && !needs.by_itself);
+}
+static void needs_once_checks(void) {
+    // Unseen, it counts on its own face; and so does a row without `once`.
+    for(int once=0;once<2;once++) {
+        needs_at(HOME); needs_rows_once("a",once ? "a" : "",10000); scene_take();
+        assert(bell()==1 && status_is(HT_BELL " 1"));
+    }
+    // Each door the person opens it by: seen at once, and the row stays.
+    enum { BELL_TAP, PULL, CONTROLS, INBOX_ARROW, INBOX_SWIPE, DOORS };
+    for(int door=0;door<DOORS;door++) {
+        bool inbox=door>=INBOX_ARROW;
+        needs_at(inbox ? INBOX : HOME);
+        if(inbox) { s.offset=0; for(int i=0;i<s.notice_count;i++) s.notice[i].read_on_dial=true; }   // the news are no count
+        needs_rows_once("a","a",10000); needs_tick(10000); scene_take(); assert(bell()==1);
+        switch(door) {
+        case BELL_TAP: tap(11000,233,420); break;
+        case PULL: pull(11000); break;
+        case CONTROLS: view(SETTINGS); dispatch((action_t){.kind=A_INBOX}); break;
+        case INBOX_ARROW: needs_touch(11000,30,233); break;
+        case INBOX_SWIPE: needs_drag(11000,180,233,290,233); break;
+        }
+        scene_take(); assert(needs_page_is("a") && !needs.by_itself && bell()==0 && needs.count==1);
+        needs_put_aside(BY_CROSS,12000); assert(!needs_here()); once_pulls(0,"a",13000);
+    }
+    // Come by itself, then touched past its 0.7 s: the cross, a swipe away, the button, its text, its buttons, the glass.
+    // A row without `once` counts on whatever is done to it.
+    enum { CROSS, SWIPE_AWAY, BUTTON, TEXT, VOICE_PILL, CLARIFY_PILL, GLASS, TOUCHES };
+    for(int once=0;once<2;once++) for(int way=0;way<TOUCHES;way++) {
+        once_up("A",once ? "a" : "",true); assert(bell()==1);
+        uint32_t t=10000+HT_NEEDS_DEAD_MS;
+        switch(way) {
+        case CROSS: needs_touch(t,233,32); assert(s.view==HOME); break;
+        case SWIPE_AWAY: needs_drag(t,233,440,233,330); assert(s.view==HOME); break;
+        case BUTTON: fake_ms=t; boot_tap(); assert(s.view==HOME); break;
+        case TEXT: needs_touch(t,233,230); assert(desktop_opens==1); break;
+        case VOICE_PILL: needs_touch(t,160,386); assert(presses==1 && press.value==HT_NEED_VOICE); break;
+        case CLARIFY_PILL: needs_touch(t,300,386); assert(presses==1 && press.value==HT_NEED_CLARIFY); break;
+        case GLASS: needs_touch(t,40,233); assert(needs_page_is("a")); break;
+        }
+        assert(bell()==(unsigned)!once && needs.count==1);
+        once_pulls(!once,"a",t+5000);
+    }
+    // Turned to, by a swipe or an arrow.
+    for(int arrow=0;arrow<2;arrow++) {
+        once_up("xa","ax",false); assert(needs_page_is("x") && bell()==1);
+        if(arrow) { needs_touch(11000,436,233); for(uint32_t i=1;i<9;i++) { needs_tick(11075+i*30); scene_take(); } }
+        else needs_drag(11000,290,233,180,233);
+        assert(needs_page_is("a") && bell()==0);
+    }
+    // A touch or a press in its first 0.7 s was for what was there before: nobody saw it.
+    for(int way=0;way<4;way++) {
+        once_up("A","a",true); uint32_t t=10000+HT_NEEDS_DEAD_MS-1;
+        if(way==0) needs_touch(t,40,233);
+        else if(way==1) needs_touch(t,233,32);
+        else if(way==2) needs_drag(t,233,440,233,330);
+        else { fake_ms=t; boot_tap(); }
+        assert(needs_page_is("a") && bell()==1);
+    }
+    // Off the glass with nobody's touch: an update, the computer's move, the list's giving its page to another row, and the
+    // page that comes after a Clarify that reached.
+    for(int way=0;way<2;way++) {
+        once_up("A","a",true); view(way ? HOME : OTA); needs_tick(10500);
+        assert(needs_state("a")==HT_NEED_ASIDE); once_pulls(1,"a",20000);
+    }
+    once_up("AB","ab",true); assert(needs_page_is("a"));
+    needs_rows_once("B","b",10500); assert(needs_page_is("b") && needs.by_itself);
+    view(HOME); needs_tick(11000); once_pulls(1,"b",20000);
+    clarify_up("ab","a"); needs_rows_once("b","b",12000); assert(needs_page_is("b") && bell()==1);
+    clarify_said("a",true,NULL,12100); continued(12100); assert(needs_page_is("b"));
+    view(HOME); needs_tick(16000); assert(bell()==1);
+    // An agent's other `once` row it has not seen counts, and so does one without it.
+    for(int plain=0;plain<2;plain++) {
+        reset(); ht_need_t two[2]={need("0000000a","b","First?",false),need("0000000b","b","Second?",false)};
+        two[0].once=true; two[1].once=!plain;
+        ui_needs_replace(two,2,2); ui_notif_open(); scene_take(); assert(needs_page_is("0000000a") && bell()==1);
+        needs_drag(11000,290,233,180,233); assert(needs_page_is("0000000b") && bell()==(unsigned)plain);
+    }
+    // Seen, its agent's news counts as any agent's does: on another face, and not on its own.
+    static const cable_notif_t news[2]={{.agent_id="b",.name="Site",.summary="The site is up."},
+        {.agent_id="d",.name="Docs",.summary="The docs are up."}};
+    for(int own=0;own<2;own++) {
+        needs_at(HOME); s.active=own; ui_notif_replace(news,2); needs_rows_once("b","b",10000);
+        assert(notice_unread(NULL)==1 && bell()==2);
+        ui_notif_open(); scene_take(); assert(needs_page_is("b")); needs_touch(11000,233,32);
+        assert(s.view==HOME && notice_unread(NULL)==2 && bell()==(own ? 1u : 2u) && status_is(own ? HT_BELL " 1" : HT_BELL " 2"));
+    }
+    // Seen is of its id: kept by every list that has it, in whatever order. A new row counts; so does every row after a replug.
+    once_up("A","a",false); view(HOME);
+    needs_rows_once("cA","ac",11000); assert(bell()==1);
+    needs_rows_once("Ac","a",12000); assert(bell()==1);
+    needs_rows_once("A","a",13000); assert(bell()==0);
+    ui_needs_forget(); needs_rows_once("a","a",14000); assert(bell()==1);
+    // The pull with no row and no bell is today's: nothing.
+    ui_needs_replace(NULL,0,0); scene_take(); pull(15000); assert(s.view==HOME);
+    assert(!queued && !starts && !question_sends && !notice_reads_sent);
+    reset();
+    puts("needs: a once row counts until a person saw its page, and the pull still opens it PASS");
 }
 int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
@@ -5596,6 +5715,7 @@ int main(int argc, char **argv) {
     needs_clarify_checks(dir);
     needs_thumb_checks();
     needs_button_checks();
+    needs_once_checks();
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''

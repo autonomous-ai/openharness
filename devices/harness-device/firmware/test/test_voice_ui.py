@@ -310,6 +310,10 @@ static void needs_voice_checks(void) {
         if (strchr(reached[k].rows, 'p')) assert(needs_row("p")->state != HT_NEED_OPENED);
         if (reached[k].page) { dispatch((action_t){.kind = A_NEED_ASIDE}); assert(back_where_it_came_from()); }
     }
+    // C7: the page a Voice that reached brings by itself was seen by nobody, so a `once` row there still counts on the bell.
+    needs_up("Ab"); said("A");
+    ht_need_t next = *needs_row("b"); next.once = true; ui_needs_replace(&next, 1, 1);
+    now += 40; routed(true); assert(came_back("b") && ht_needs_agents(&needs) == 1);
     // A need of the host's own routing never comes of a card; if it did, nothing is asked.
     needs_up("a"); said("a"); ui_voice_routed(true, true, NULL, NULL, NULL, 1); assert(back_where_it_came_from() && !confirms);
 

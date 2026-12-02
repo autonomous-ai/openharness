@@ -108,11 +108,11 @@ static void say(const char *json) { assert(strlen(json) < sizeof wire); strcpy(w
 #define WELCOME_NEEDS "{\"t\":\"welcome\",\"features\":[\"form\",\"needs\"]}"
 #define WELCOME_OLD   "{\"t\":\"welcome\",\"features\":[\"form\"]}"
 
-enum { FIELDS = 12 };
+enum { FIELDS = 13 };
 static const char *const KEYS[FIELDS] = {"id", "agentId", "name", "machine", "engine", "text", "where",
-                                         "ageS", "kind", "act", "ring", "take"};
+                                         "ageS", "kind", "act", "ring", "take", "once"};
 static const char *const PLAIN[FIELDS] = {NULL, "\"agent\"", "\"Cody\"", "\"Mac\"", "\"claude\"", "\"Ship it?\"", "\"Orca\"",
-                                          "5", "\"card\"", "\"v\"", NULL, NULL};
+                                          "5", "\"card\"", "\"v\"", NULL, NULL, NULL};
 // A row with one field of the test's own JSON; "-" leaves that field out.
 static void row(const char *id, const char *key, const char *json) {
     size_t n = strlen(wire);
@@ -142,7 +142,7 @@ static bool kept(const char *key, const char *json) {
     for (int i = 0; i < 2; i++, a = z)
         assert(!strcmp(a->agent, "agent") && !strcmp(a->name, "Cody") && !strcmp(a->machine, "Mac") &&
                !strcmp(a->engine, "claude") && !strcmp(a->text, "Ship it?") && !strcmp(a->where, "Orca") &&
-               a->age_s == 5 && a->kind == HT_NEED_CARD && a->act == HT_NEED_VOICE && !a->ring && !a->take);
+               a->age_s == 5 && a->kind == HT_NEED_CARD && a->act == HT_NEED_VOICE && !a->ring && !a->take && !a->once);
     return row_count == 3;
 }
 static const char *drawn(const ht_need_t *r, int field) {
@@ -198,10 +198,14 @@ static void other_fields(void) {
         unsigned before = beeps;
         assert(kept("ring", not_true[i]) && !rows[1].ring && beeps == before);
         assert(kept("take", not_true[i]) && !rows[1].take);
+        assert(kept("once", not_true[i]) && !rows[1].once);
     }
     unsigned before = beeps;
-    assert(kept("ring", "true") && rows[1].ring && !rows[1].take && beeps == before + 1);
-    assert(kept("take", "true") && rows[1].take && !rows[1].ring && beeps == before + 1);
+    assert(kept("ring", "true") && rows[1].ring && !rows[1].take && !rows[1].once && beeps == before + 1);
+    assert(kept("take", "true") && rows[1].take && !rows[1].ring && !rows[1].once && beeps == before + 1);
+    // `once` (C7): a bell mark, never a ring, and never a `seen` of the frame's own.
+    assert(kept("once", "true,\"seen\":true") && rows[1].once && !rows[1].ring && !rows[1].take && beeps == before + 1);
+    assert(!needs.row[1].seen);
     // A row that rings and does not fit rings nothing: an id of 16, with its ring behind it.
     assert(!kept("id", "\"0123456789abcdef\",\"ring\":true") && beeps == before + 1);
 }
@@ -243,11 +247,11 @@ static void lists(void) {
         for (int c = 0; c < 239; c++) strcat(wire, "\\\"");
         n = strlen(wire);
         snprintf(wire + n, sizeof wire - n, "\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"where\":\"%023d\","
-            "\"ring\":true,\"take\":true}", i);
+            "\"ring\":true,\"take\":true,\"once\":true}", i);
     }
     assert(strlen(wire) + 2 <= 7936);
     before = beeps; end();
-    assert(row_count == 8 && row_total == 999 && beeps == before + 1 && strlen(rows[7].text) == 239);
+    assert(row_count == 8 && row_total == 999 && beeps == before + 1 && strlen(rows[7].text) == 239 && rows[7].once);
     // Out of memory at any point of the parse: no row of it is taken, and the ones there stay.
     begin("2"); row("one", NULL, NULL); strcat(wire, ","); row("two", "ring", "true"); strcat(wire, "]}");
     unsigned first = allocations; deliver(); unsigned count = allocations - first;
