@@ -104,7 +104,8 @@ export async function inspectWorktree(s: WorkspaceTarget, others: readonly strin
   }
   for (const block of worktrees) {
     const path = block.split('\0').find(line => line.startsWith('worktree '))?.slice(9)
-    if (path && path !== root && within(root, await realpath(path).catch(() => resolve(path)))) {
+    // A worktree on a computer that does not answer is compared as Git lists it, as another harness's folder is below.
+    if (path && path !== root && within(root, await checkFolder(path) === 'not-answering' ? resolve(path) : await realpath(path).catch(() => resolve(path)))) {
       throw new Error('Another Git worktree is inside this folder. It cannot be removed here.')
     }
   }
