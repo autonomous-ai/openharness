@@ -87,6 +87,19 @@ it('does not verify a close against another file of the same bytes whose id diff
   expect(errorKind(thrown)).toBe('ENGINE_CONTROL_BOUNDARY_CHANGED')
 })
 
+it.each(['mtimeNs', 'ctimeNs'] as const)('refuses a boundary whose transcript changed within the millisecond it was read (%s)', time => {
+  const file = transcript()
+  let bigints = 0
+  vi.spyOn(fs, 'fstatSync').mockImplementation(((...args: unknown[]) => {
+    const info = Reflect.apply(realFstat, fs, args) as fs.BigIntStats
+    if (typeof info.ino !== 'bigint' || ++bigints < 2) return info
+    // Its second read, 1 µs on in the same millisecond: a bigint stat's mtimeMs and ctimeMs drop that fraction.
+    const ns = info[time], within = (ns % 1_000_000n + 1_000n) % 1_000_000n
+    return Object.setPrototypeOf({ ...info, [time]: ns - ns % 1_000_000n + within }, Object.getPrototypeOf(info))
+  }) as typeof fs.fstatSync)
+  expect(() => recoveryBoundary(file)).toThrow('the transcript changed while its boundary was read')
+})
+
 it('takes boundary ids of up to 20 decimal digits, and refuses numbers, other text and 21 digits', () => {
   const at = (device: unknown, inode: unknown) =>
     transcriptCloses([{ offset: 1, reason: 'cancel', boundary: { offset: 1, device, inode, digest: 'a'.repeat(64) } }])
