@@ -361,6 +361,25 @@ it('does not acknowledge a Close plan discarded by peer ownership recovery', asy
   expect((await registry.setClosePlan(source, plan))?.closePlan).toEqual(plan)
 })
 
+// A Close after the task waits for the pass's commit (lib/closeAgentService.ts); its write can then wait on the writer behind
+// another one, a slow disk holding it, while the next pass opens its transaction and awaits its handlers.
+it('acknowledges a Close plan whose queued write comes due while a reconcile pass applies', async () => {
+  const slow = hold()
+  const ahead = registry.openPendingAgent({ engine: 'codex', runtimes: [{ backend: 'tmux', paneId: '%3' }] })
+  const plan = { id: 'cccccccc-3333-4333-8333-cccccccccccc', state: 'waiting' as const, identity: 'fixture-binding', requestedAt: Date.now() }
+  const acknowledged = registry.afterTransaction(() => registry.setClosePlan(source, plan)).catch((error: Error) => error.message)
+  await slow.entered
+  let applied!: () => void
+  const pass = registry.transaction(() => new Promise<void>(resolve => { applied = resolve }))
+  slow.release()
+  expect(await ahead).toBeTruthy()
+  // A pane the pass opens, queued behind the Close plan's write: its turn has come by then.
+  expect(await registry.openPendingAgent({ engine: 'codex', runtimes: [{ backend: 'tmux', paneId: '%4' }] })).toBeTruthy()
+  applied(); await pass
+  expect(await acknowledged).toMatchObject({ closePlan: plan })
+  expect(JSON.parse(readFileSync(file, 'utf8')).find((row: { agentId: string }) => row.agentId === source).closePlan).toEqual(plan)
+})
+
 it('does not authorize an external dispatch discarded by recovery of a staged batch', async () => {
   const external = (await registry.openPendingAgent({ engine: 'codex', runtimes: [{ backend: 'tmux', paneId: '%3' }],
     externalResume: { token: 'cccccccc-3333-4333-8333-cccccccccccc', request: { engine: 'codex', sessionId: B }, takeOver: null, phase: 'waiting' } }))!
