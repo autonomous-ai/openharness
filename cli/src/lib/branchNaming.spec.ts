@@ -14,10 +14,10 @@ vi.mock('node:fs/promises', async (real) => {
 })
 
 describe('a branch named after its session', () => {
-  it('is not asked of a folder on a computer that does not answer (Windows)', async () => {
+  it('is not asked of a folder on a computer that does not answer (Windows), and says so', async () => {
     // Asked for every named agent at once: on Windows each call on such a folder holds a pool thread of the core's
-    // for 43 s (lib/folderCheck.ts).
-    expect(await nameBranchAfterSession('//192.0.2.1/x/p', 'Fix the login page')).toBeNull()
+    // for 43 s (lib/folderCheck.ts). Not asked is no answer: the caller asks again later.
+    expect(await nameBranchAfterSession('//192.0.2.1/x/p', 'Fix the login page')).toBeUndefined()
     expect(asked).toEqual([])
   })
 })

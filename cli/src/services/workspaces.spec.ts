@@ -86,6 +86,15 @@ describe('the workspaces service', () => {
       expect(gone.core.agents.sync).not.toHaveBeenCalled()
     })
 
+    it('asks again at a later pass an agent whose folder did not answer, as nothing was asked there', async () => {
+      vi.mocked(nameBranchAfterSession).mockResolvedValueOnce(undefined)
+      const { port } = setup([agent({})])
+      port.nameBranches()
+      await settle()
+      port.nameBranches()
+      expect(nameBranchAfterSession).toHaveBeenCalledTimes(2)
+    })
+
     it('waits for a title and a folder, and survives a rename that fails', async () => {
       vi.mocked(nameBranchAfterSession).mockRejectedValueOnce(new Error('not a git repo'))
       const { port } = setup([agent({ agentId: 'untitled', title: undefined }), agent({ agentId: 'nowhere', cwd: undefined }), agent({})])
