@@ -198,14 +198,14 @@ it.each(cases)('%s, %s with its last turn %s: the whole history, the last turn o
   // One seen ending, or that died with its engine, is not recapped again.
   expect(rig.said('caught up a turn that ended unseen', log)).toBe(unseen ? 1 : 0)
 
-  // The new engine's own turn is live, once, and ends: the agent is idle after it. Before the fold stopped at the mark, a
-  // dead turn a later attach opened again ended at this prompt too, so only the last end is the new turn's.
+  // The new engine's own turn is live, once, and ends once: the agent is idle after it. Before the fold stopped at the
+  // mark, a later attach opened the dead turn again, and it ended at this prompt as well (aborted for grok).
   const next = rig.c.frames.length
   await rig.prompts('three')
   await rig.ends('three')
   await until('the agent idle', async () => (await rowOf(rig.c, rig.id))?.activity?.state === 'idle' || null, 15_000, 50)
   expect(rig.c.frames.slice(next).filter(isTurn('turn_started', rig.id)).map((f) => f.payload?.userMessage)).toEqual(['three'])
-  expect(rig.c.frames.slice(next).filter(isTurn('turn_ended', rig.id)).map((f) => !!f.payload?.aborted).at(-1)).toBe(false)
+  expect(rig.c.frames.slice(next).filter(isTurn('turn_ended', rig.id)).map((f) => !!f.payload?.aborted)).toEqual([false])
   const after = await rig.c.request('session_get', { sessionId: rig.id }, 30_000)
   expect((after.events as Frame[]).filter((event) => event.type === 'user_message').map((event) => event.payload?.content)).toEqual(['one', 'two', 'three'])
 })
