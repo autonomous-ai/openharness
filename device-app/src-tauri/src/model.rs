@@ -70,7 +70,7 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
             ],
         ));
     }
-    // None checked when the dial holds a code outside the six: a click on one sets it.
+    // None checked when the dial holds a code outside the seven: a click on one sets it.
     if let Some(held) = settable(state).and_then(|dial| dial.voice_lang) {
         items.push(MenuItem::Submenu(
             "Voice language".into(),
@@ -483,7 +483,7 @@ mod tests {
         for lang in VoiceLang::ALL {
             assert_eq!(with(Some(Some(lang)))[4], voices(Some(lang)), "{lang:?}");
         }
-        // A code outside the six: the six, none checked, and a click sets one.
+        // A code outside the seven: the seven, none checked, and a click sets one.
         assert_eq!(with(Some(None))[4], voices(None));
         let alone = DialStatus { muted: None, notify: None, ..voicing(Some(Some(VoiceLang::Vi))) };
         assert_eq!(menu(&AppState { dial: Some(alone), ..state() })[2], voices(Some(VoiceLang::Vi)));

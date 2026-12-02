@@ -330,14 +330,14 @@ describe('harness hardware watch', () => {
     expect(run.printed).toEqual(['{"attached":true,"fw":"0.0.95","muted":false,"voiceLang":"vi","notify":"you"}'])
     await stillRunning(run)
   })
-  it('a voiceLang prints without muted, and a code outside the six that keeps the pattern prints too', async () => {
+  it('a voiceLang prints without muted, and a code outside the seven that keeps the pattern prints too', async () => {
     const run = watch()
     await opened(run.socket)
     connected(run.socket, ['dial-watch'])
-    for (const voiceLang of ['ja', 'de', 'en-US']) dial(run.socket, { attached: true, id: 'usb-1', fw: '0.0.95', settings: { voiceLang } })
+    for (const voiceLang of ['ja', 'pt', 'en-US']) dial(run.socket, { attached: true, id: 'usb-1', fw: '0.0.95', settings: { voiceLang } })
     expect(run.printed).toEqual([
       '{"attached":true,"fw":"0.0.95","voiceLang":"ja"}',
-      '{"attached":true,"fw":"0.0.95","voiceLang":"de"}',
+      '{"attached":true,"fw":"0.0.95","voiceLang":"pt"}',
       '{"attached":true,"fw":"0.0.95","voiceLang":"en-US"}',
     ])
     await stillRunning(run)
@@ -1531,20 +1531,20 @@ describe('harness hardware watch: Voice language', () => {
     expect(run.printed).toEqual([USB_LINE])
     await stillRunning(run)
   })
-  it('lines that are not exactly one of the six languages send nothing', async () => {
+  it('lines that are not exactly one of the seven languages send nothing', async () => {
     const run = await attached()
-    for (const line of ['{"voiceLang":"de"}', '{"voiceLang":"EN"}', '{"voiceLang":"en-US"}', '{"voiceLang":""}', '{"voiceLang":1}',
+    for (const line of ['{"voiceLang":"pt"}', '{"voiceLang":"EN"}', '{"voiceLang":"en-US"}', '{"voiceLang":""}', '{"voiceLang":1}',
       '{"voiceLang":null}', '{"voiceLang":["vi"]}', '{"voiceLang":"vi","muted":true}', '{"voiceLang":"vi","id":"usb-9"}',
       '{"patch":{"voiceLang":"vi"}}', '[{"voiceLang":"vi"}]', '"voiceLang"', '{"voiceLang":"vi"']) run.stdin.emit('data', `${line}\n`)
     expect(settings(run)).toEqual([])
     expect(run.errors).toEqual([])
-    for (const [i, lang] of ['en', 'vi', 'es', 'fr', 'ja', 'it'].entries()) {
+    for (const [i, lang] of ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'].entries()) {
       voice(run, lang)
       expect(voices(run)).toHaveLength(i + 1)
       answer(run, voices(run)[i]!, { ok: true })
     }
     expect(voices(run).map(frame => frame.payload.patch)).toEqual([
-      { voiceLang: 'en' }, { voiceLang: 'vi' }, { voiceLang: 'es' }, { voiceLang: 'fr' }, { voiceLang: 'ja' }, { voiceLang: 'it' },
+      { voiceLang: 'en' }, { voiceLang: 'vi' }, { voiceLang: 'es' }, { voiceLang: 'fr' }, { voiceLang: 'ja' }, { voiceLang: 'it' }, { voiceLang: 'de' },
     ])
     expect(run.errors).toEqual([])
     await stillRunning(run)

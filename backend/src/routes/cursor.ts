@@ -125,7 +125,7 @@ async function cursorAuth(req: FastifyRequest, reply: FastifyReply): Promise<voi
  * Pin the language rather than auto-detect: on a short clip detection is worse than being told.
  *
  * Anything unrecognised falls back to 'vi' — this endpoint's callers are Vietnamese-first, and that was
- * the behaviour before the other five languages were accepted.
+ * the behaviour before the other languages were accepted.
  */
 function pickLang(value: unknown): string {
   const v = typeof value === 'string' ? value.toLowerCase() : ''

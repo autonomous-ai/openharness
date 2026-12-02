@@ -440,6 +440,7 @@ fn menu_id(action: MenuAction) -> &'static str {
         MenuAction::Voice(VoiceLang::Fr) => "voice_fr",
         MenuAction::Voice(VoiceLang::Ja) => "voice_ja",
         MenuAction::Voice(VoiceLang::It) => "voice_it",
+        MenuAction::Voice(VoiceLang::De) => "voice_de",
         MenuAction::Update => "update",
         MenuAction::OpenHarness => "open_harness",
         MenuAction::About => "about",
@@ -475,7 +476,7 @@ mod tests {
             assert_eq!(menu_action(menu_id(action)), Some(action));
         }
         let ids: std::collections::HashSet<_> = actions.into_iter().map(menu_id).collect();
-        assert_eq!(ids.len(), 17);
+        assert_eq!(ids.len(), 18);
         assert_eq!(menu_id(About), "about");
         assert_eq!(menu_id(ExportLogs), "export_logs");
         assert_eq!(menu_id(NotifyFull), "notify_full");
@@ -485,7 +486,8 @@ mod tests {
         assert_eq!(menu_id(Voice(VoiceLang::Vi)), "voice_vi");
         assert_eq!(menu_id(Voice(VoiceLang::Ja)), "voice_ja");
         assert_eq!(menu_action("voice"), None);
-        assert_eq!(menu_action("voice_de"), None);
+        assert_eq!(menu_action("voice_de").map(menu_id), Some("voice_de"));
+        assert_eq!(menu_action("voice_pt"), None);
     }
 
     #[test]

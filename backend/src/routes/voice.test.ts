@@ -195,6 +195,19 @@ describe('POST /api/voice/stt', () => {
     expect(usedSeconds('user-1')).toBe(3)
   })
 
+  it('transcribes a clip in German when the caller says lang=de', async () => {
+    const { payload, headers } = multipart(wav(2))
+    const res = await app.inject({
+      method: 'POST',
+      url: `${VOICE_STT_PATH}?lang=de`,
+      payload,
+      headers: { ...headers, authorization: 'Bearer token-of-user-1' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().data.lang).toBe('de')
+    expect(transcribeWavWithDeepgram).toHaveBeenCalledWith(expect.any(Buffer), 'audio/wav', 'de')
+  })
+
   describe('per-minute cap', () => {
     it('refuses a burst past the cap with 429 and never calls Deepgram for the refused clips', async () => {
       store.machines = [{ userId: 'user-1', planId: MAX.id }]

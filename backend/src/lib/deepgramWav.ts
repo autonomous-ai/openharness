@@ -11,10 +11,10 @@ import { STT_TIMEOUT_MS } from './sttTimeout.js'
  * A TWIN of VOICE_LANGS in lib/deepgram.ts, copied rather than imported.
  *
  * That module opens a network connection and owns the device's voice path; importing it here would put
- * this file's blast radius back onto the path it was written to stay clear of. Six short strings are a
+ * this file's blast radius back onto the path it was written to stay clear of. Seven short strings are a
  * cheaper price than that coupling — but they ARE a twin, so a language added there belongs here too.
  */
-export const VOICE_WAV_LANGS = new Set(['en', 'vi', 'es', 'fr', 'ja', 'it'])
+export const VOICE_WAV_LANGS = new Set(['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'])
 
 /**
  * Deepgram, called directly rather than through lib/deepgram.ts, because that module's `transcribe()`

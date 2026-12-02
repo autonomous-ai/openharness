@@ -6,7 +6,7 @@ use ratatui::text::Line;
 use serde_json::{Value, json};
 use crate::{app::App, daemon::RpcError, modal::{Modal, PickerKind}, picker::{Picker, Row}};
 
-const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("vi", "Tiếng Việt"), ("es", "Español"), ("fr", "Français"), ("ja", "日本語"), ("it", "Italiano")];
+const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("vi", "Tiếng Việt"), ("es", "Español"), ("fr", "Français"), ("ja", "日本語"), ("it", "Italiano"), ("de", "Deutsch")];
 fn text(value: &Value, key: &str) -> String { value[key].as_str().unwrap_or("").into() }
 fn clean(s: &str) -> String { s.chars().filter(|c| !c.is_control()).collect() }
 
@@ -461,13 +461,35 @@ mod tests {
         push(&mut app, "local", "dial_status", &value);
         let selected = select(&mut app, "local");
         assert!(!can_edit(&app, &selected));
-        let mut value = status(40); value["devices"][0]["settings"]["voiceLang"] = json!("de");
+        let mut value = status(40); value["devices"][0]["settings"]["voiceLang"] = json!("pt");
         push(&mut app, "local", "dial_status", &value);
         let mut picker = Picker::new("Devices", "Search");
         app.hardware.field = Some("voiceLang"); fill(&app, &mut picker);
-        assert!(picker.rows.iter().any(|r| r.id == "language-current" && r.label == "de (current)"));
-        assert_eq!(app.hardware.devices[&selected.key].settings.as_ref().unwrap()["voiceLang"], "de");
+        assert!(picker.rows.iter().any(|r| r.id == "language-current" && r.label == "pt (current)"));
+        assert_eq!(app.hardware.devices[&selected.key].settings.as_ref().unwrap()["voiceLang"], "pt");
         assert!(app.hardware.sent.is_empty());
+    }
+
+    #[test]
+    fn german_is_a_language_row_and_choosing_it_sends_de() {
+        let mut app = app(); push(&mut app, "local", "dial_status", &status(40));
+        select(&mut app, "local");
+        app.hardware.field = Some("voiceLang");
+        let mut picker = Picker::new("Devices", "Search"); fill(&app, &mut picker);
+        let last = picker.rows.iter().filter(|r| r.id.starts_with("language:")).last().unwrap();
+        assert_eq!((last.id.as_str(), last.label.as_str()), ("language:de", "Deutsch"));
+        choose(&mut app, picker, "language:de");
+        assert_eq!(app.hardware.sent.last(), Some(&("local".into(), "harness_device_settings".into(), json!({"id":"usb-1","patch":{"voiceLang":"de"}}))));
+    }
+
+    #[test]
+    fn a_dial_holding_de_marks_deutsch_current() {
+        let mut app = app(); let mut value = status(40); value["devices"][0]["settings"]["voiceLang"] = json!("de");
+        push(&mut app, "local", "dial_status", &value); select(&mut app, "local");
+        app.hardware.field = Some("voiceLang");
+        let mut picker = Picker::new("Devices", "Search"); fill(&app, &mut picker);
+        assert!(picker.rows.iter().any(|r| r.id == "language:de" && r.label == "Deutsch" && r.right == "Current"));
+        assert!(!picker.rows.iter().any(|r| r.id == "language-current"));
     }
 
     #[test]

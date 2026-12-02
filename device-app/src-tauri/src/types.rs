@@ -21,7 +21,7 @@ pub struct DialStatus {
     #[serde(default, deserialize_with = "notify_mode")]
     pub notify: Option<NotifyMode>,
     /// The language the dial listens in. None: no `voiceLang` (an older CLI or firmware), so no submenu. Some(None): a
-    /// code outside the six, shown with none checked. Some(Some(lang)): that one checked.
+    /// code outside the seven, shown with none checked. Some(Some(lang)): that one checked.
     #[serde(default, rename = "voiceLang", deserialize_with = "voice_lang")]
     pub voice_lang: Option<Option<VoiceLang>>,
 }
@@ -48,7 +48,7 @@ fn voice_lang<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Optio
     Ok(serde_json::Value::deserialize(value)?.as_str().map(VoiceLang::from_code))
 }
 
-/// The language the dial listens in, saved on the dial. The six Desktop offers, in its order.
+/// The language the dial listens in, saved on the dial. The seven Desktop offers, in its order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VoiceLang {
     En,
@@ -57,10 +57,11 @@ pub enum VoiceLang {
     Fr,
     Ja,
     It,
+    De,
 }
 
 impl VoiceLang {
-    pub const ALL: [VoiceLang; 6] = [Self::En, Self::Vi, Self::Es, Self::Fr, Self::Ja, Self::It];
+    pub const ALL: [VoiceLang; 7] = [Self::En, Self::Vi, Self::Es, Self::Fr, Self::Ja, Self::It, Self::De];
 
     /// The code the dial holds: static text, so a line built from it is fixed text.
     pub fn code(self) -> &'static str {
@@ -71,6 +72,7 @@ impl VoiceLang {
             Self::Fr => "fr",
             Self::Ja => "ja",
             Self::It => "it",
+            Self::De => "de",
         }
     }
 
@@ -83,10 +85,11 @@ impl VoiceLang {
             Self::Fr => "Français",
             Self::Ja => "日本語",
             Self::It => "Italiano",
+            Self::De => "Deutsch",
         }
     }
 
-    /// None for any text but the six codes, exactly.
+    /// None for any text but the seven codes, exactly.
     pub fn from_code(code: &str) -> Option<VoiceLang> {
         Self::ALL.into_iter().find(|lang| lang.code() == code)
     }
@@ -457,8 +460,8 @@ mod tests {
             let line = format!(r#"{{"attached":true,"voiceLang":"{}"}}"#, lang.code());
             assert_eq!(voice(&line).unwrap(), Some(Some(lang)), "{line}");
         }
-        // A code outside the six: the submenu shows, none checked.
-        for code in ["de", "en-US"] {
+        // A code outside the seven: the submenu shows, none checked.
+        for code in ["pt", "en-US"] {
             let line = format!(r#"{{"attached":true,"voiceLang":"{code}"}}"#);
             assert_eq!(voice(&line).unwrap(), Some(None), "{line}");
         }
@@ -475,16 +478,16 @@ mod tests {
     }
 
     #[test]
-    fn the_six_voice_languages() {
-        assert_eq!(VoiceLang::ALL.map(VoiceLang::code), ["en", "vi", "es", "fr", "ja", "it"]);
+    fn the_seven_voice_languages() {
+        assert_eq!(VoiceLang::ALL.map(VoiceLang::code), ["en", "vi", "es", "fr", "ja", "it", "de"]);
         assert_eq!(
             VoiceLang::ALL.map(VoiceLang::name),
-            ["English", "Tiếng Việt", "Español", "Français", "日本語", "Italiano"]
+            ["English", "Tiếng Việt", "Español", "Français", "日本語", "Italiano", "Deutsch"]
         );
         for lang in VoiceLang::ALL {
             assert_eq!(VoiceLang::from_code(lang.code()), Some(lang));
         }
-        for code in ["de", "EN", "en-US", "en ", ""] {
+        for code in ["pt", "EN", "en-US", "en ", ""] {
             assert_eq!(VoiceLang::from_code(code), None, "{code:?}");
         }
     }

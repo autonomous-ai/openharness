@@ -13,6 +13,7 @@ DialStatus deviceStatus(
   int brightness = 80,
   bool muted = true,
   String? updating,
+  String voiceLang = 'en',
 }) => DialStatus.fromJson({
   'id': id,
   'mac': mac ?? '00:11:22:33:$id',
@@ -29,7 +30,7 @@ DialStatus deviceStatus(
     'straightTitle': true,
     'focusFace': false,
     'scrollReversed': false,
-    'voiceLang': 'en',
+    'voiceLang': voiceLang,
   },
 });
 
