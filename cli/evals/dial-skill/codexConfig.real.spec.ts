@@ -13,7 +13,7 @@ import { parse, stringify } from 'smol-toml'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { codexTools, execArgs, Refused, runCut, type Place } from './lib/codex.js'
 import {
-  configText, deniedPaths, DIAL_LINE, fakedNames, FEATURES_OFF, GIT_CONFIG, hooksText, PROFILE, realFiles, RECORD_FOLDER, START_ANSWER, systemFolders,
+  configText, deniedPaths, DIAL_LINE, fakedNames, FEATURES_OFF, hooksText, PROFILE, realFiles, START_ANSWER, systemFolders,
   timezone, words, type RunShape,
 } from './lib/codexConfig.js'
 import { homeFiles, SESSIONS, THREADS, type HomeFiles } from './lib/codexForeign.js'
@@ -21,6 +21,7 @@ import { link, linkSessions, makeHome, openHome } from './lib/codexHome.js'
 import { exitOfControl, type Wrote } from './lib/codexProbe.js'
 import { startStub, type Step, type StubRequest } from './lib/codexStub.js'
 import { answers, ask, askJs, jsAnswers, WAYS, type JsCheck, type JsPlaces, type Way } from './lib/codexWays.js'
+import { GIT_CONFIG, RECORD_FOLDER } from './lib/stage.js'
 import { realCodex } from './testing/realCodex.js'
 
 const made = vi.hoisted(() => {

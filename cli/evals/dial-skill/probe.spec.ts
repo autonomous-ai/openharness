@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
@@ -169,7 +169,7 @@ describe('probeFailure', () => {
 
 describe('probeArgs', () => {
   it("saves the session and stops after one turn, and is otherwise a run's arguments", () => {
-    const st = { root, origin: null, condition: 'name-only' as Condition }
+    const st = { root, recFile: join(root, 'var', 'calls.jsonl'), origin: null, condition: 'name-only' as Condition, reads: [] }
     const run = claudeArgs(AGENT_CONFIG, st, PROBE_PROMPT)
 
     const probe = probeArgs(AGENT_CONFIG, st)
@@ -346,8 +346,9 @@ process.exitCode = 1`
     expect(sessionFolders()).toEqual([])
   })
 
-  it('refuses to probe in the default ~/.claude, running nothing', async () => {
-    vi.stubEnv('CLAUDE_CONFIG_DIR', join(homedir(), '.claude'))
+  it.each(['.claude', '.codex/profile'])('refuses to probe in the default ~/.claude, or in a folder no run may read, running nothing: %s', async (name) => {
+    vi.stubEnv('HOME', join(root, 'home'))
+    vi.stubEnv('CLAUDE_CONFIG_DIR', join(root, 'home', name))
     const bin = fakeClaude(ANSWER)
 
     await expect(probeListing(scenario(), 'clean', { skill: true, crowd, base: join(root, 'runs') }, config(bin))).rejects.toThrow(/CLAUDE_CONFIG_DIR/)

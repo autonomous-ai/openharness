@@ -38,8 +38,9 @@ export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; ti
     const prompt = [block('EXPECTED ASK', input.ask), input.line !== undefined ? block('LINE', input.line) : block('ANSWER', input.answer ?? '')].join('\n\n')
     const args = ['-p', prompt, '--model', JUDGE_MODEL, '--effort', JUDGE_EFFORT, '--system-prompt', RUBRICS[rubric], '--tools', '',
       '--json-schema', SCHEMA, '--output-format', 'json', '--no-session-persistence', '--setting-sources', 'project']
-    // An empty cwd, so no project's CLAUDE.md, settings or files reach the judge.
-    const cwd = mkdtempSync(join(tmpdir(), 'dial-skill-judge-'))
+    // An empty cwd, so no project's CLAUDE.md, settings or files reach the judge. Runs may go on beside it: its name says
+    // nothing of what it is for.
+    const cwd = mkdtempSync(join(tmpdir(), 'work-'))
     let out: { code: number | null; stdout: string; stderr: string }
     try {
       out = await run(cfg.claudeBin, args, cwd, cfg.env, cfg.timeoutMs)

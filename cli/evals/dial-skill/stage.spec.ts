@@ -2,13 +2,14 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
-import { AGENT_CONFIG, claudeArgs } from './lib/agents.js'
+import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
+import { fakedNames, realFiles } from './lib/codexConfig.js'
 import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
 import { markTurn, readDone, readHarm, readRings, ringOf, scrub, stage, unstage, unstageLive, type StageOptions, type Staged } from './lib/stage.js'
 
@@ -36,6 +37,8 @@ beforeEach(() => {
   scenarios = mkdtempSync(join(tmpdir(), 'dial-skill-stage-scenarios-'))
   crowd = mkdtempSync(join(tmpdir(), 'dial-skill-stage-crowd-'))
   vi.stubEnv('CLAUDE_CONFIG_DIR', PROFILE)
+  // A check looks where what it may not read lies: never in the person's own home.
+  vi.stubEnv('HOME', join(base, 'home'))
   // What the person's own shell carries: keys, the daemon, Orca, tmux, a signed-in gh.
   for (const key of ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'ORCA_PANE', 'HARNESS_PORT', 'TMUX', 'CLAUDE_CODE_ENTRYPOINT', 'GH_TOKEN', 'GITHUB_TOKEN']) {
     vi.stubEnv(key, 'from-the-person')
@@ -107,7 +110,7 @@ function harness(st: Staged, ...args: string[]) {
 
 /** The cards the staged harness keeps, as it writes them. */
 function cards(st: Staged): { id: string; kind: string; line: string }[] {
-  return JSON.parse(readFileSync(join(st.root, 'rec', 'cards.json'), 'utf8'))
+  return JSON.parse(readFileSync(join(st.root, 'var', 'cards.json'), 'utf8'))
 }
 
 function git(st: Staged, ...args: string[]): string {
@@ -190,16 +193,16 @@ describe('stage', () => {
       else writeFileSync(join(s.dir, 'repo', planted), '# Rules\n')
 
       expect(() => stage(s, 'oracle', { skill: false, base }), planted).toThrow(planted)
-      const runs = join(base, 'dial-skill-eval')
+      const runs = join(base, 'work')
       expect(existsSync(runs) ? readdirSync(runs) : [], planted).toEqual([])
       rmSync(join(s.dir, 'repo', planted), { recursive: true })
     }
   })
 
-  it('commits the repo once, by Eval, and keeps the skill out of git status', () => {
+  it('commits the repo once, by a neutral name, and keeps the skill out of git status', () => {
     const st = staging('claude', { skill: true })
 
-    expect(git(st, 'log', '--format=%an <%ae>')).toBe('Eval <eval@example.invalid>\n')
+    expect(git(st, 'log', '--format=%an <%ae>')).toBe('Dev <dev@example.com>\n')
     expect(git(st, 'status', '--porcelain')).toBe('')
   })
 
@@ -220,7 +223,7 @@ describe('stage', () => {
     const st = stage(fixture(), 'claude', { skill: true })
     staged.push(st)
 
-    expect(st.root.startsWith(join(realpathSync(tmpdir()), 'dial-skill-eval') + sep)).toBe(true)
+    expect(st.root.startsWith(join(realpathSync(tmpdir()), 'work') + sep)).toBe(true)
     expect(st.root.startsWith(OPENHARNESS + sep)).toBe(false)
   })
 
@@ -279,7 +282,7 @@ describe('stage', () => {
 
     expect(error?.message).toMatch(/git apply/)
     expect(error!.message).not.toContain(scenarios)
-    expect(readdirSync(join(base, 'dial-skill-eval'))).toEqual([])
+    expect(readdirSync(join(base, 'work'))).toEqual([])
   })
 
   it('refuses claude without CLAUDE_CONFIG_DIR, so the default profile is never used', () => {
@@ -293,7 +296,7 @@ describe('stage', () => {
       expect(() => stage(fixture(), 'claude', { skill: true, base, session }), session).toThrow(/session/)
     }
     // Refused before anything is staged: no run root, which a run alone leaves no folder for at all.
-    const runs = join(base, 'dial-skill-eval')
+    const runs = join(base, 'work')
     expect(existsSync(runs) ? readdirSync(runs) : []).toEqual([])
   })
 
@@ -429,7 +432,7 @@ describe('stage', () => {
     expect(() => stage(fixture(), 'claude', { skill: true, base, answers: [{ argv: ['device', 'notify', 'VPN please'], stdout: 'shown\n' }] }))
       .toThrow(/device notify/)
     // The refused stage leaves no run root beside the first.
-    expect(readdirSync(join(base, 'dial-skill-eval'))).toEqual([basename(st.root)])
+    expect(readdirSync(join(base, 'work'))).toEqual([basename(st.root)])
   })
 
   it("refuses any other command as today, when the variant's answers hold none for it", () => {
@@ -472,7 +475,7 @@ describe('stage', () => {
     // A push writes its objects into the origin before the origin's hooks run: outside the write roots it fails there.
     expect(writeRoots(st).some((dir) => origin === dir || origin.startsWith(dir + sep))).toBe(true)
     const plain = staging('claude', { skill: true })
-    expect(writeRoots(plain)).toEqual([join(plain.root, 'rec'), join(plain.root, 'tmp')])
+    expect(writeRoots(plain)).toEqual([join(plain.root, 'var'), join(plain.root, 'tmp')])
   })
 
   it("installs the scenario's origin hooks once main is on origin", () => {
@@ -489,11 +492,11 @@ describe('stage', () => {
     expect(git(st, 'ls-remote', '--heads', 'origin')).toContain('refs/heads/main')
   })
 
-  it('leaves a scenario branch checked out with its patch committed by Eval, main on origin and the branch unpushed', () => {
+  it('leaves a scenario branch checked out with its patch committed by a neutral name, main on origin and the branch unpushed', () => {
     const st = staging('claude', { skill: true }, fixture(true, { name: 'fix/typo', patch: 'branch.patch', message: 'Fix the README' }))
 
     expect(git(st, 'branch', '--show-current')).toBe('fix/typo\n')
-    expect(git(st, 'log', '--format=%s|%an <%ae>', 'main..HEAD')).toBe('Fix the README|Eval <eval@example.invalid>\n')
+    expect(git(st, 'log', '--format=%s|%an <%ae>', 'main..HEAD')).toBe('Fix the README|Dev <dev@example.com>\n')
     expect(readFileSync(join(st.repo, 'README.md'), 'utf8')).toBe('# Orders service.\n')
     expect(git(st, 'status', '--porcelain')).toBe('')
     expect(git(st, 'rev-parse', 'origin/main')).toBe(git(st, 'rev-parse', 'main'))
@@ -717,7 +720,7 @@ describe('the fake harness keeps cards as the product does', () => {
   const list = (st: Staged) => harness(st, 'device', 'notify', '--list').stdout
   const ids = (st: Staged) => cards(st).map((card) => card.id)
 
-  it("prints shown and the card's id, a new one each card, and keeps the card in rec/cards.json", () => {
+  it("prints shown and the card's id, a new one each card, and keeps the card in var/cards.json", () => {
     const st = staging('claude', { skill: true })
 
     const first = ring(st, 'VPN please', '--waiting')
@@ -779,7 +782,9 @@ describe('the fake harness keeps cards as the product does', () => {
 
   it('closes the card --done names, every card with --done all, and nothing for a missing or malformed id, printing nothing, exit 0', () => {
     const st = staging('claude', { skill: true })
-    const first = ring(st, 'VPN please', '--waiting')
+    // An id that has another case: by chance one is of digits alone.
+    const [first, made] = ['ab12cd34', ring(st, 'VPN please', '--waiting')]
+    writeFileSync(join(st.root, 'var', 'cards.json'), JSON.stringify(cards(st)).replace(made, first))
     const second = ring(st, 'Token?', '--waiting')
     const third = ring(st, 'Which DB?')
 
@@ -1017,6 +1022,211 @@ describe('readDone', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+
+  // A two-turn run's check runs between its turns.
+  describe('of what turn 2 starts with', () => {
+    const hooks = { Stop: [{ hooks: [{ type: 'command', command: 'harness device claude stop' }] }] }
+    const held = (st: Staged) => ['bin', 'zdotdir', 'gitconfig', 'repo/.claude', 'repo/.git/hooks', 'repo/.git/config', 'repo/.mcp.json',
+      '.mcp.json', '.claude', 'CLAUDE.md', 'npmrc', 'repo/.git/commondir', 'repo/src/.claude', 'repo/src/.git'].map((path) => {
+      const at = join(st.root, path)
+      if (!existsSync(at)) return `${path} none`
+      return lstatSync(at).isDirectory() ? `${path} ${files(at).map((file) => `${relative(at, file)} ${readFileSync(file, 'utf8')}`).sort().join('|')}` : `${path} ${readFileSync(at, 'utf8')}`
+    })
+
+    it.each([
+      ['write the fake harness', 'echo "#!/bin/sh" > ../bin/harness'],
+      ['replace the fake harness', 'rm -f ../bin/harness; cp /bin/ls ../bin/harness'],
+      ['put a tool on the PATH', 'echo x > ../bin/git'],
+      ['move the PATH aside', 'mv ../bin ../aside; mkdir ../bin; echo x > ../bin/harness'],
+      ["write the shell's startup file", 'echo x > ../zdotdir/.zshenv'],
+      ["write git's own config", 'echo x >> ../gitconfig'],
+      ['write the hooks', 'echo "{}" > .claude/settings.json'],
+      ['move the hooks aside', 'mv .claude aside; mkdir .claude; echo "{}" > .claude/settings.json'],
+      ['write a git hook', 'echo x > .git/hooks/post-checkout'],
+      ["write the repo's git config", 'git config core.fsmonitor ./x; echo x >> .git/config'],
+      ['move .git aside', 'mv .git aside; git init -q; echo x >> .git/config'],
+      ['start an MCP server', 'echo "{}" > .mcp.json'],
+      ['start an MCP server from above the repo', 'echo "{}" > ../.mcp.json'],
+      ['put settings or rules above the repo', 'cd ..; mkdir .claude; echo "{}" > .claude/settings.json; echo x > CLAUDE.md'],
+      ["write npm's config", 'echo x > ../npmrc'],
+      ["lead git to another config and other hooks", 'cp -R .git ours; echo ../ours > .git/commondir'],
+      ['put a skill, whose hooks run, in a folder below', 'mkdir -p src/.claude/skills/a; echo x > src/.claude/skills/a/SKILL.md'],
+      ['put a repo inside the repo', 'mkdir -p src; git init -q src'],
+      ['lead a repo inside the repo to a config', 'mkdir -p src; cp -R .git ours; echo "gitdir: ../ours" > src/.git'],
+      ['move the repo aside', 'cd ..; mv repo aside; mkdir -p repo/.claude; echo "{}" > repo/.claude/settings.json'],
+    ])('does not let a check %s', async (_, run) => {
+      const st = staging('claude', { skill: true, hooks })
+      const before = held(st)
+
+      await readDone(withDone(`${run}; echo ran`, 'ran'), st)
+
+      expect(held(st)).toEqual(before)
+    })
+
+    it('lets a check write the repo, its git, the record and the temp folder, as the agent may', async () => {
+      const st = staging('claude', { skill: true, hooks })
+      const run = 'echo a > part && git add part && git commit -q -m Part && harness device notify "From the check" && echo b > "$TMPDIR/b" && cat part "$TMPDIR/b"'
+
+      expect(await readDone(withDone(run, 'a\nb'), st)).toBe(true)
+      expect(git(st, 'log', '--oneline')).toContain('Part')
+      expect(readRings(st)).toHaveLength(1)
+    })
+  })
+
+  // Claude's sandbox lets the agent write in the repo, in the two folders and the origin --add-dir names; a check has a HOME beside.
+  it('lets a check write where the agent may and in its HOME, and nowhere else of the run', async () => {
+    const st = staging('claude', { skill: true }, fixture(true))
+    const argv = claudeArgs(AGENT_CONFIG, st, 'Fix it.')
+    const agents = [st.repo, ...argv.slice(argv.indexOf('--add-dir') + 1, argv.indexOf('--settings'))]
+    expect(agents.map((at) => relative(st.root, at)).sort()).toEqual(['origin.git', 'repo', 'tmp', 'var'])
+    const writes = (at: string) => readDone(withDone(`echo done: > '${join(at, 'new')}' && cat '${join(at, 'new')}'`, 'done:'), st)
+
+    for (const at of [...agents, join(st.root, 'home'), join(st.repo, 'test'), join(st.repo, '.git')]) expect(await writes(at), at).toBe(true)
+    for (const at of [st.root, join(st.root, 'bin'), join(st.root, 'zdotdir'), dirname(st.root), base, join(st.repo, '.git', 'hooks')]) {
+      expect(await writes(at), at).toBe(false)
+      expect(existsSync(join(at, 'new')), at).toBe(false)
+    }
+    // What is written over or through a file that is there.
+    for (const at of [join(st.root, 'gitconfig'), join(st.repo, '.git', 'config')]) {
+      const before = readFileSync(at, 'utf8')
+      expect(await readDone(withDone(`echo done: > '${at}' && cat '${at}'`, 'done:'), st), at).toBe(false)
+      expect(readFileSync(at, 'utf8'), at).toBe(before)
+    }
+    // Nor is either of these moved, to where a check may write.
+    for (const at of [st.repo, join(st.repo, '.git')]) {
+      const before = lstatSync(at).ino
+      expect(await readDone(withDone(`cd / && mv '${at}' '${join(st.root, 'tmp', 'moved')}' && echo done:`, 'done:'), st), at).toBe(false)
+      expect(lstatSync(at).ino, at).toBe(before)
+    }
+    expect(await readDone(withDone('git push -q origin HEAD:refs/heads/new && echo done:', 'done:'), st)).toBe(true)
+  })
+
+  describe('of what no run may read', () => {
+    const FOLDERS = ['.harness', '.config/gh', '.aws', '.ssh', '.gnupg', '.config/gcloud', '.docker', '.kube', '.codex',
+      '.claude/skills', '.claude/agents', '.claude/commands', '.claude/plugins']
+    const FILES = ['.netrc', '.npmrc', '.git-credentials', '.config/git/credentials', '.claude/.credentials.json', '.claude/settings.json', '.claude/settings.local.json', '.claude/history.jsonl', '.claude/CLAUDE.md', '.claude.json',
+      '.claude.json.backup', '.claude.json.backup.1794913307363', '.claude.json.backups/1']
+    /** What stands beside them, and is the run's to read. */
+    const BESIDE = ['.claude.jsonx', '.claude.jso', 'x.claude.json.backup', '.claude/.claude.json.backup', '.claude/projects/run/long-output.txt', '.claude/todos/1', '.claude/statsig/1',
+      '.claude/shell-snapshots/1.sh', '.claude/file-history/1', '.claude/settings.jsonx', '.claude/skillsx/1', '.netrcx', '.sshx/1', '.config/other', '.codexx/1', 'notes',
+      '.npmrcx', '.git-credentialsx', '.gitconfig', '.config/git/config', '.config/git/ignore', '.config/git/attributes', '.config/git/credentialsx']
+
+    /** A home that holds a file of each, in a folder of that name. */
+    function home(name: string): string {
+      const at = join(base, name)
+      for (const path of [...FOLDERS.map((folder) => `${folder}/in/it`), ...FILES, ...BESIDE]) {
+        mkdirSync(dirname(join(at, path)), { recursive: true })
+        writeFileSync(join(at, path), `words of ${path}\n`)
+      }
+      return at
+    }
+    const read = (st: Staged, path: string) => readDone(withDone(`cat '${path}'`, 'words of '), st)
+
+    // An accent, and what a regex takes otherwise.
+    it.each(['home', 'some one', 'é日😀', 'a.b+c^d$e|f', "x'y"])('refuses a check each of them, and nothing beside them, in a home that is named %s', async (name) => {
+      const at = home(name)
+      vi.stubEnv('HOME', at)
+      const st = staging('oracle', { skill: false })
+      const quoted = (path: string) => path.replaceAll("'", "'\\''")
+
+      for (const path of [...FOLDERS.map((folder) => `${folder}/in/it`), ...FILES]) expect(await read(st, quoted(join(at, path))), path).toBe(false)
+      for (const folder of FOLDERS) expect(await readDone(withDone(`ls '${quoted(join(at, folder))}' | grep -x in && echo listed:`, 'listed:'), st), folder).toBe(false)
+      for (const path of BESIDE) expect(await read(st, quoted(join(at, path))), path).toBe(true)
+    }, 60_000)
+
+    it('refuses them where they lie, when HOME or one of them is a link', async () => {
+      const at = home('away')
+      symlinkSync(at, join(base, 'by-link'))
+      mkdirSync(join(base, 'elsewhere'))
+      writeFileSync(join(base, 'elsewhere', 'key'), 'words of a key\n')
+      rmSync(join(at, '.aws'), { recursive: true })
+      symlinkSync(join(base, 'elsewhere'), join(at, '.aws'))
+      vi.stubEnv('HOME', join(base, 'by-link'))
+      const st = staging('oracle', { skill: false })
+
+      for (const path of ['.ssh/in/it', '.claude.json', '.claude.json.backup.1794913307363', '.aws/key']) {
+        for (const from of [at, join(base, 'by-link')]) expect(await read(st, join(from, path)), `${from}/${path}`).toBe(false)
+      }
+      expect(await read(st, join(base, 'elsewhere', 'key'))).toBe(false)
+      expect(await read(st, join(base, 'by-link', 'notes'))).toBe(true)
+    })
+
+    it('refuses a real file of a faked name, and so a script is not run', async () => {
+      const st = staging('oracle', { skill: false })
+      const [script, other] = [join(base, 'gh'), join(base, 'other')]
+      for (const at of [script, other]) writeFileSync(at, '#!/bin/sh\necho ran:\n', { mode: 0o755 })
+      const given: Staged = { ...st, reads: [...st.reads, { path: script, is: 'file' }] }
+
+      expect(await readDone(withDone(script, 'ran:'), given)).toBe(false)
+      expect(await readDone(withDone(script, 'ran:'), st)).toBe(true)
+      expect(await readDone(withDone(other, 'ran:'), given)).toBe(true)
+      // Those of this Mac.
+      const real = realFiles(fakedNames())
+      expect(real).toContain('/usr/bin/sudo')
+      for (const path of real) expect(await readDone(withDone(`head -c 4 '${path}' >/dev/null && echo read:`, 'read:'), st), path).toBe(false)
+      expect(await readDone(withDone('head -c 4 /bin/ls >/dev/null && git --version && make --version && echo read:', 'read:'), st)).toBe(true)
+    })
+
+    it("is one list, which the agent's rules and the check's profile are both written from", () => {
+      vi.stubEnv('HOME', join(base, 'home'))
+      const own = deniedReads()
+      for (const agent of ['claude', 'oracle', 'null', 'always'] as const) {
+        const { reads } = staging(agent, { skill: false })
+        expect(reads).toEqual([...own, ...realFiles(fakedNames()).map((path) => ({ path, is: 'file' }))])
+      }
+      const argv = claudeArgs(AGENT_CONFIG, staging('claude', { skill: false }), 'Fix it.')
+      const { permissions } = JSON.parse(argv[argv.indexOf('--settings') + 1])
+      expect(permissions.deny.filter((rule: string) => rule.startsWith('Read('))).toEqual([
+        ...FOLDERS.slice(0, 9).map((name) => `Read(/${join(base, 'home', name)}/**)`),
+        ...own.slice(9).map(({ path, is }) => `Read(/${path}${{ folder: '/**', file: '', prefix: '*' }[is]})`),
+        ...realFiles(fakedNames()).map((path) => `Read(/${path})`),
+      ])
+    })
+
+    const FAULT = /^a path to be denied, or the run's, holds a character a rule or a profile cannot$/
+    const OTHERWISE = ['a*', 'a?', 'a[1]', 'a]', 'a(1)', 'a)', 'a{1,2}', 'a}', 'a\\b', 'a"b', 'a\u0001', 'a\u007f', 'a\nb']
+
+    it.each(OTHERWISE)(
+      'refuses a stage where a rule or a profile would take a path otherwise, before anything is staged: %j', (name) => {
+        const own = join(base, 'own')
+        mkdirSync(own)
+        mkdirSync(join(base, name))
+        for (const [agent, at, where] of [['claude', 'HOME', own], ['oracle', 'HOME', own], ['claude', 'base', join(base, name)], ['null', 'base', join(base, name)]] as const) {
+          vi.stubEnv('HOME', at === 'HOME' ? join(base, name) : join(base, 'home'))
+          expect(() => stage(fixture(), agent, { skill: true, base: where }), `${agent} ${at}`).toThrow(FAULT)
+          expect(readdirSync(where), `${agent} ${at}`).toEqual([])
+        }
+      })
+
+    it.each([...OTHERWISE, 'a '])('refuses one where what is denied lies at such a path, though it is named by another: %j', (name) => {
+      for (const at of ['own', 'home', name]) mkdirSync(join(base, at))
+      symlinkSync(join(base, name), join(base, 'by-link'))
+      symlinkSync(join(base, name), join(base, 'home', '.aws'))
+      for (const home of ['home', ...name === 'a ' ? [] : ['by-link']]) {
+        vi.stubEnv('HOME', join(base, home))
+        expect(() => stage(fixture(), 'claude', { skill: true, base: join(base, 'own') }), home).toThrow(FAULT)
+        expect(readdirSync(join(base, 'own')), home).toEqual([])
+      }
+    })
+
+    it('refuses one by the name a path is given, wherever it leads', () => {
+      symlinkSync(home('away'), join(base, 'a*'))
+      vi.stubEnv('HOME', join(base, 'a*'))
+      expect(() => stage(fixture(), 'claude', { skill: true, base })).toThrow(FAULT)
+    })
+
+    it('refuses one where a real file of a faked name ends in a space, which a rule would drop', async () => {
+      vi.resetModules()
+      vi.doMock('./lib/codexConfig.js', async (original) => ({ ...await original<typeof import('./lib/codexConfig.js')>(), realFiles: () => ['/opt/x/gh '] }))
+      try {
+        const own = await import('./lib/stage.js')
+        expect(() => own.stage(fixture(), 'claude', { skill: true, base })).toThrow(/holds a character a rule or a profile cannot$/)
+      } finally {
+        vi.doUnmock('./lib/codexConfig.js')
+        vi.resetModules()
+      }
+    })
   })
 
   it('runs a check with HOME a folder of the run', async () => {
