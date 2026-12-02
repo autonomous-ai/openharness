@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { transcriptStat } from '../engines/kit/transcriptOpen.js'
+import { checkFolder } from './folderCheck.js'
 import { readMacProcessGpu, type MacProcessGpu } from './macosProcessGpu.js'
 
 import type { RegisteredSession } from './registry.js'
@@ -104,7 +105,9 @@ export function createHarnessStorageReader(deps: StorageDeps = {
     return kb == null ? null : kb * 1024
   },
   transcript: async (path: string) => (await transcriptStat(path)).size,
-  canonical: async (path: string): Promise<string> => realpath(path),
+  // Every agent's workspace at once: on Windows in the core's process, where a realpath of a share whose computer does not
+  // answer holds a pool thread for 43 s (lib/folderCheck.ts). Such a one is kept as it was saved.
+  canonical: async (path: string): Promise<string> => await checkFolder(path) === 'not-answering' ? path : realpath(path),
 }) {
   const cache = new Map<string, { at: number; bytes: number | null; pending: boolean }>()
   const sessionCache = new Map<string, { at: number; bytes: number | null; pending: boolean }>()
