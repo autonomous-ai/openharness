@@ -4,6 +4,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { checkFolder, type FolderAnswer } from './folderCheck.js'
 import { isGitHubHost, safeSshAlias } from './githubRepository.js'
 import { insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
@@ -157,6 +158,9 @@ async function repositoryPaths(cwd: string): Promise<{ root: string; common: str
   return root ? { root, common: await git(root, ['rev-parse', '--git-common-dir']) } : null
 }
 
+/** A folder with no Git facts: none there, or none that can be read now. */
+const plainFolder = (cwd: string): AgentProject => ({ name: basename(cwd) || cwd, cwd, root: null, remote: null, branch: null })
+
 // Only four folders run Git at once, including cache refreshes.
 let running = 0
 const waiting: Array<() => void> = []
@@ -165,7 +169,7 @@ async function inspect(cwd: string): Promise<AgentProject> {
   else running++
   try {
     const paths = await repositoryPaths(cwd)
-    if (!paths) return { name: basename(cwd) || cwd, cwd, root: null, remote: null, branch: null }
+    if (!paths) return plainFolder(cwd)
     const { root, common } = paths
     // A checkout on no branch still says where it is, as the desktop's own reader does.
     const branch = (paths.branch === undefined
@@ -248,7 +252,8 @@ async function metadataStamp(cwd: string, project: AgentProject): Promise<string
   } catch { return null }
 }
 
-export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentProject> = inspect) {
+export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentProject> = inspect,
+  check: (cwd: string) => Promise<FolderAnswer> = checkFolder) {
   type Entry = { at: number; gitAt: number; pending: boolean; stamp: string | null; value: Promise<AgentProject> }
   const cache = new Map<string, Entry>()
   const trim = () => {
@@ -271,6 +276,11 @@ export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentP
     const entry: Entry = { at: now, gitAt: found?.gitAt ?? now, pending: true, stamp: null, value: null! }
     entry.value = (async () => {
       const previous = found ? await found.value : null
+      // Asked before any call on the folder: on Windows the services read every agent's folder in the core's process,
+      // and a stat of a share whose computer does not answer holds one of libuv's four pool threads for 43 s
+      // (lib/folderCheck.ts). Three such agents and the start's look filled the pool, and the registry's writes timed
+      // out (Windows VM, 2026-12-02). Nothing can be read there now: what was read last stands.
+      if (await check(cwd) === 'not-answering') return previous ?? plainFolder(cwd)
       const before = previous ? await metadataStamp(cwd, previous) : null
       if (found?.stamp && before === found.stamp && now - found.gitAt < 60_000) {
         entry.stamp = before

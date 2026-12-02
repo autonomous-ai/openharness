@@ -253,13 +253,14 @@ describe('owning-machine project metadata', () => {
       calls++
       await gate
       return { name: 'folder', cwd, root: null, remote: null, branch: null } satisfies AgentProject
-    })
+    }, async () => 'folder')
     const first = reader.read('/missing/harness-project-0', 0)
     const rest = Array.from({ length: 1050 }, (_, i) => reader.read(`/missing/harness-project-${i + 1}`, 0))
     expect(reader.read('/missing/harness-project-0', 90_000)).toBe(first)
-    expect(calls).toBe(1051)
+    await vi.waitFor(() => expect(calls).toBe(1051))
     finish()
     await Promise.all([first, ...rest])
+    expect(calls).toBe(1051)
   })
 })
 

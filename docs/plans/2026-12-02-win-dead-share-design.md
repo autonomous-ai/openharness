@@ -59,6 +59,11 @@ named pipe.
    preflight and terminal open (`core/terminals/open.ts`), before any other check, even when no worktree job runs.
 7. **A harness's runtime** (`dsh/runtime.ts` `forkRuntimeKey`, `prepareHarnessLaunch`): `existsSync` and folder writes
    under the workspace, on fork and on a harness's launch; on Windows the services run in the core's process.
+8. **The workspaces, in the core's process on Windows** (`services/workspaceFrames.ts`, `services/workspaces.ts`):
+   every agent's Git facts for its frame (`lib/agentProject.ts`: a `stat`, `realpath`s and Git), the folders its work
+   named (`lib/sessionGitContext.ts`) and its branch's name (`lib/branchNaming.ts`), four agents at once, from the
+   service's start, beside the start's look, and again every 15 s. Missed at first: with three rows on such
+   computers, these reads and the look held five pool threads, and the registry's writes timed out (VM, 2026-12-02).
 
 After a check says the folder is there, the launch enters it in the pane's shell, in the pty host's process, not the
 core's. The transcript reads were made safe by #4691.
@@ -209,6 +214,9 @@ external-resume retry loop, which ask every few seconds, answer from memory (`ch
 - The worktree guard (`blocksFolder`) answers "not blocked" without touching the folder when no worktree job runs (its
   answer today in that case), and asks `checkFolder` first when one does.
 - Discovery's adoption asks `checkFolder` instead of `existsSync`.
+- The workspaces' reads (8) ask `checkFolder` before any call on the folder: one that does not answer is what was
+  read there last, or a folder with no Git facts, and its branch keeps its name. Off Windows the check is a `stat`,
+  and every answer is as today.
 
 ### What is seen and logged
 

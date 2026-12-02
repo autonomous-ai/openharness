@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { sessionBranchNames } from './branchNames.js'
+import { checkFolder } from './folderCheck.js'
 import { HARNESS_BRANCH_KEY, inRepositoryTurn, insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 
@@ -29,8 +30,10 @@ const RESERVED_BRANCHES = ['main', 'master', 'head', 'origin', 'upstream', 'deve
 export async function nameBranchAfterSession(cwd: string, title: string | null): Promise<string | null> {
   const names = sessionBranchNames(title)
   if (!names.length) return null
-  // Asked for every agent once it has a name, most of them in folders that are not checkouts at all
-  // (insideGitCheckout: no git runs there).
+  // Asked for every agent once it has a name, all at once: on Windows each call on a share whose computer does not
+  // answer holds a pool thread of the core's for 43 s (lib/folderCheck.ts).
+  if (await checkFolder(cwd) === 'not-answering') return null
+  // Most of them in folders that are not checkouts at all (insideGitCheckout: no git runs there).
   if (!(await insideGitCheckout(cwd))) return null
   const branch = await git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => null)
   if (!branch) return null
