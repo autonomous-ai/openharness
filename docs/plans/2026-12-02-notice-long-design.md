@@ -314,19 +314,65 @@ The core does not change. No new process, component, datastore or service.
 
 ## Design (docs/feature-design-rules.md)
 
-Reviewed revision: ______  Reviewer: ______
+Reviewed revision: `3be15fb755` (approved by the PM, 2026-12-02); `12798f010b`, after D1 to D3 (the devcrew final review).
+Reviewer: the PM; the devcrew reviewer. Each line: answered / N/A because …
 
-1. **Growth.** No new record. A card's `full` is at most 956 B, 20 cards in `dial-notices.json` (96 KiB cap). In memory:
-   one `full` a card (20), and a dial's last `needs` frame's cards, 8, id to text. On the dial: two 960 B slots.
-2. **Stored.** `full` is the agent's own words, as the line is, in the same file under the daemon's data folder, with the
-   same writer and the same end: it goes with its card.
-3. **Synced.** Nothing leaves the computer but over the dial's cable, as the line does today.
-4. **Exposed.** Only to the dial that holds its row and, quoted, to the agent that rang it. Never in a log, an error or a
-   count.
-5. **Access.** The listener keeps its checks: `full` must be what the command would have composed, or the message is
-   refused. The dial asks by id only for a row it was sent.
-6. **Limits.** 480 letters, 956 B; 4 answers a second a dial; 2 slots on the dial; 7 line runs on the glass.
-7. **Old and new.** Above: every pair shows a page, the short line where the whole text cannot come.
+**The long notice (`full`, `needs.text`)**
+
+1. **Growth.** No new record.
+   - A card's `full` (at most 956 B) is deleted with its card: answered, `--done`, its agent leaving, 24 hours, or the
+     last dial's unplug for a Harness agent.
+   - `dial-notices.json` holds at most 20 cards, under a 96 KiB cap (the worst case is about 88 KB).
+   - In the daemon's memory: one `full` a card, and each dial's last frame's card texts (8 at most), replaced at each
+     frame sent and emptied at each greeting.
+   - On the dial: two 960 B slots, freed when the screen closes, on a replug, or at a welcome without `needsText`.
+2. **Concurrency.** The daemon's devices process is single-threaded: the desk, the file's one atomic writer and the
+   dial's text map change in one turn of the loop. On the dial, the reader task and the UI touch the slots only under
+   `display_lock`.
+3. **Read cost.**
+   - A `needs.text` answer is one frame under 2.1 KB, from the map in memory, with no disk read.
+   - The `needs` frame does not grow: the worst case stays 7,921 B of 7,936 (test).
+   - The whole text is cleaned only when it is read.
+4. **Scale.** At 10x (200 cards) the file's cap and `NOTICES_PENDING_MAX` bound it first. The asks are bounded at
+   4 a second a dial; `cable: needs.text · fast` is the log that warns first.
+5. **Compatibility.** Above, "Old and new":
+   - every pair of dial and daemon shows a page, with the short line where the whole text cannot come;
+   - an old daemon ignores `full` on the listener;
+   - an old dial never asks;
+   - an old file reads as before.
+   - Every reader of the line keeps it: `--list`, the drawer, the question frames, the Pro, the face.
+6. **Migration and rollback.** No migration. A previous CLI reading a file with `full` drops the unknown field and keeps
+   the card. The previous firmware ignores `needsText`.
+7. **Audience.** `full` goes only to the dial that holds its row and, quoted, to the agent that rang it. It is never in
+   a log, an error or a count.
+8. **Identity.** N/A because nothing runs as anyone: the daemon answers its own dial over the cable.
+9. **Failure.**
+   - A lost or slow answer: the page draws the line; the dial asks once more after 1 s, then again at the next page
+     change, frame, answer or replug.
+   - A refused notice: `notify` exits non-zero, as today.
+   - A bad file: it is dropped as `shape`, logged by its word.
+10. **Platforms.** The CLI and daemon run on macOS, Linux and Windows with no OS-specific code here. The firmware is the
+    round dial (ESP32-S3).
+
+**D3: Clarify on, and `dial_notice_waiting_claude_clarified`**
+
+1. **Growth.** One more count name in the dial's day counts (`dial-usage.json`, 35 UTC days, 128 KiB) and in the
+   backend's dial usage rows, kept as long as those rows are (the 396-day TTL).
+2. **Concurrency.** N/A because the count is added where the other waiting outcomes are, in the same single-threaded
+   table.
+3. **Read cost.** N/A because one name more in the same report; the daily review adds one line.
+4. **Scale.** A count of cards: it grows with cards, at most 20 pending and 20 an hour a computer.
+5. **Compatibility.**
+   - An older backend refuses a report holding the new name, so **the backend is released before the CLI** (the PM).
+   - The contract is one file, byte for byte the same in the CLI and the backend (test).
+   - The review reads the name only for Claude Code.
+6. **Migration and rollback.** Clarify is turned off again by one line, `NOTICE_RULES.clarify`, in one CLI release.
+   With it off, the name is never sent, and the backend keeps accepting it.
+7. **Audience.** The counts are fixed names and numbers with no content or identifiers, under the dial usage rules that
+   are there.
+8. **Identity.** Clarify asks the agent through the route its session takes today, as the person.
+9. **Failure.** A Clarify that cannot reach the agent answers `Not sent. Try again.` on the dial, and the card stays.
+10. **Platforms.** As the dial's other routes: Claude Code outside a pane, on macOS, Linux and Windows.
 
 ## Testing
 
