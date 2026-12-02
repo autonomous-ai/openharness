@@ -24,12 +24,13 @@ vi.mock('node:fs/promises', async (real) => {
 
 it('saves nothing from a workspace on a computer that does not answer (Windows), with no call on it', async () => {
   // A worker's finish: on Windows in the core's process, where a call on a share whose computer does not answer holds a
-  // pool thread for 43 s.
+  // pool thread for 43 s. Refused with the code a workspace that cannot be read gets today (orchestrator/wire.ts): no
+  // client knows another.
   const destination = mkdtempSync(join(tmpdir(), 'artifacts-'))
   dead.add('192.0.2.1')
   try {
     await expect(snapshotArtifacts('//192.0.2.1/x/p', join(destination, 'staging'), ['render.png']))
-      .rejects.toMatchObject({ code: 'WORKSPACE_UNAVAILABLE', message: FOLDER_NOT_ANSWERING })
+      .rejects.toMatchObject({ code: 'ORCHESTRATOR_FAILED', message: FOLDER_NOT_ANSWERING })
     expect(asked.filter((path) => path.includes('192.0.2.1'))).toEqual([])
   } finally {
     dead.clear()
