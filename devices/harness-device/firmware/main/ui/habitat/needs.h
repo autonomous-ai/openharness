@@ -45,7 +45,7 @@ bool ht_need_proceeds(const ht_need_t *);
 // The whole list. The page of a row that went moves to another that is open or ahead, and after its Voice or Clarify to any
 // Needs you row: the next, else the nearest before; it came by itself. After a Voice it is not open yet: the caller opens
 // it once the words have reached. With none no page is open: the caller closes the screen. A row that is given `take` again (the person left again, a quiet row's turn ended) is ahead again, but for one
-// whose page was seen. True: some row rings.
+// whose page was on the glass. True: some row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
 // The row to open by itself now, or NULL.
 const ht_need_t *ht_needs_due(const ht_needs_t *, const ht_needs_guard_t *, bool showing, uint32_t now);

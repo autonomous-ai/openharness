@@ -733,10 +733,13 @@ static void once(void)
     ht_needs_saw(&n);
     assert(ht_needs_turn(&n, 1));
     ht_needs_saw(&n);
+    ht_needs_aside(&n);
     assert(!ht_needs_counts(&n, "x"));
-    rows[0].ring = true;
+    rows[0].ring = rows[0].take = true;
     assert(ht_needs_replace(&n, rows, 3, 3, 21000));
     assert(!n.row[0].seen && n.row[1].seen && ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
+    // Its page was on the glass, so it does not open by itself again, `take` or not: the bell is how it is found.
+    assert(state("a") == HT_NEED_ASIDE && !ht_needs_due(&n, &quiet, false, 30000));
     rows[0].ring = false;
     ht_needs_replace(&n, rows, 3, 3, 22000);
     assert(!n.row[0].seen && ht_needs_counts(&n, "x"));

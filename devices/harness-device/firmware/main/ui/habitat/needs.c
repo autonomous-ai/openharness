@@ -50,8 +50,8 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         row->received_ms = now;
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
         row->seen = false;
-        // Seen once, it is never ahead again, whatever the list says; and what a person saw stays seen, until it rings
-        // again: that is a new need under the same id (C7).
+        // Once on the glass, it is never ahead again, whatever the list says, a ring too; and what a person saw
+        // stays seen until it rings again: that is a new need under the same id, and the bell counts it (C7).
         for (int j = 0; j < old_count; j++) {
             if (strcmp(old_id[j], row->id)) continue;
             row->seen = old_seen[j] && !row->ring;
