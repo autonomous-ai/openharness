@@ -178,7 +178,9 @@ export class CloseAgentService {
     this.revisions.set(agentId, (this.revisions.get(agentId) ?? 0) + 1)
     this.idleSince.delete(agentId)
     if (!this.deps.registry.byAgent(agentId)?.closePlan) return
-    const updated = await this.deps.registry.setClosePlan(agentId, null)
+    // After the pass's commit, as every Close plan write: an app opens an agent while a pass applies too, and refused
+    // there, its queued Close went on.
+    const updated = await this.deps.registry.afterTransaction(() => this.deps.registry.setClosePlan(agentId, null))
     if (updated) this.deps.changed(updated)
     if (!this.pending().length && this.timer) { clearTimeout(this.timer); this.timer = null }
   }
@@ -431,10 +433,11 @@ export class CloseAgentService {
           const latest = this.deps.registry.byAgent(s.agentId)
           if (latest && currentPlan()) {
             // Native identity can be between writes. Preserve the queued intent and reason
-            // so the next idle tick retries before any checkpoint or process mutation.
-            const changed = await this.deps.registry.setClosePlan(s.agentId, { ...plan,
+            // so the next idle tick retries before any checkpoint or process mutation. After the pass's commit, as
+            // every Close plan write (`cancel`).
+            const changed = await this.deps.registry.afterTransaction(() => this.deps.registry.setClosePlan(s.agentId, { ...plan,
               state: result.error === 'IDENTITY_UNAVAILABLE' ? 'waiting' : 'failed',
-              detail: result.detail ?? 'Could not save and close this session. Open it to try again.' }, { current: currentPlan })
+              detail: result.detail ?? 'Could not save and close this session. Open it to try again.' }, { current: currentPlan }))
             if (changed && currentPlan()) this.deps.changed(changed)
           }
         }
@@ -445,8 +448,8 @@ export class CloseAgentService {
         const latest = this.deps.registry.byAgent(s.agentId)
         if (latest && currentPlan()) {
           try {
-            const changed = await this.deps.registry.setClosePlan(s.agentId, { ...plan, state: 'waiting',
-              detail: error instanceof Error ? error.message : 'The conversation activity could not be confirmed.' }, { current: currentPlan })
+            const changed = await this.deps.registry.afterTransaction(() => this.deps.registry.setClosePlan(s.agentId, { ...plan, state: 'waiting',
+              detail: error instanceof Error ? error.message : 'The conversation activity could not be confirmed.' }, { current: currentPlan }))
             if (changed && currentPlan()) this.deps.changed(changed)
           } catch { /* The preceding durable intent survives a failed reason update. Retry next tick. */ }
         }
