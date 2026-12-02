@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { NOTICE_HOUR_MAX, NOTICE_HOUR_MS } from '../lib/dialNotice.js'
+import { composeNotice, NOTICE_FULL, NOTICE_HOUR_MAX, NOTICE_HOUR_MS } from '../lib/dialNotice.js'
 import type { SendOutcome } from './cableSession.js'
 import type { SendKind } from './hosts/types.js'
+import { replyQuote } from './noticeReply.js'
 import type { NoticeRules } from './noticeRules.js'
 import { Notices, type ReplyPin, type StoredNotice } from './notices.js'
 import { ReplySends, type ReplySendsDeps } from './replySends.js'
@@ -104,13 +105,15 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
     },
     clock: () => state.clock,
   })
-  /** A notice of [agentId] now, and what the desk says of it. */
-  const again = (agentId = 'a', line = ASK) =>
-    notices.notify({ text: line, engine: agentId === 'b' ? 'codex' : 'claude', sessionId: agentId })
+  /** A notice of [agentId] now, with the whole text [full] when the line cut it, and what the desk says of it. */
+  const again = (agentId = 'a', line = ASK, full?: string) =>
+    notices.notify({
+      text: line, ...(full !== undefined && { full }), engine: agentId === 'b' ? 'codex' : 'claude', sessionId: agentId,
+    })
   /** A card of [agentId], a minute after the last one: its id. */
-  const ring = (agentId = 'a', line = ASK): string => {
+  const ring = (agentId = 'a', line = ASK, full?: string): string => {
     state.clock += MIN
-    return again(agentId, line).card!.id
+    return again(agentId, line, full).card!.id
   }
   return {
     notices, sends, state, steps, asked, ends, sent, listed, ring, again,
@@ -997,5 +1000,41 @@ describe('a Clarify on a card', () => {
         expect(all.again('b', 'Waiting · The last').result).toBe('shown')
       })
     })
+  })
+})
+
+// docs/plans/2026-12-02-notice-long-design.md, "The desk": a press quotes, through its pin, the whole text the person read
+// on the dial, and the line of a card that has none.
+describe('the notice a press quotes', () => {
+  const QUESTION = 'Merge the release branch now, or wait for the nightly tests to finish first? '.repeat(4)
+  /** What the command sends for that question: the line, and the whole text it cut. */
+  const LINE = composeNotice(QUESTION, 'merge', 'waiting')
+  const FULL = composeNotice(QUESTION, 'merge', 'waiting', NOTICE_FULL)
+  /** The last line of each text sent: its quote. */
+  const quotes = (sent: ReturnType<typeof rig>['sent']) => sent.map(([, text]) => text.split('\n').at(-1))
+
+  it('Reply quotes the card\'s whole text', async () => {
+    const { sends, ring, pin, sent, routed } = rig(ON)
+    routed(() => ({ ok: true }))
+    expect(await sends.voice(pin(ring('a', LINE, FULL)), 'Yes')).toEqual({ ok: true })
+    expect(sent).toEqual([['a', `Yes\n\nMy reply to your dial notice 00000001, asked just now:\n${replyQuote(FULL)}`, 'card']])
+  })
+
+  it('Clarify quotes it', async () => {
+    const { sends, ring, sent, routed } = rig(ON)
+    routed(() => ({ ok: true }))
+    expect(await sends.clarify(ring('a', LINE, FULL))).toEqual({ ok: true, agentId: 'a' })
+    expect(quotes(sent)).toEqual([replyQuote(FULL)])
+  })
+
+  // Review Focus 5: an older CLI sends no whole text, and an older daemon's file keeps none.
+  it('a card from an older CLI, or restored from an older file, quotes its line', async () => {
+    const { sends, ring, pin, notices, sent, routed } = rig(ON, [
+      { agentId: 'a', keys: ['claude:S1'], id: 'shown:0a1b2c3d-1111-4111-8111-111111111111', line: LINE, host: 'ghostty', at: NOW - MIN }])
+    routed(() => ({ ok: true }))
+    notices.look(false, () => [{ agentId: 'a', session: 'claude:S1', panes: [] }])
+    expect(await sends.clarify('0a1b2c3d')).toEqual({ ok: true, agentId: 'a' })
+    expect(await sends.voice(pin(ring('a', LINE)), 'Yes')).toEqual({ ok: true })
+    expect(quotes(sent)).toEqual([replyQuote(LINE), replyQuote(LINE)])
   })
 })
