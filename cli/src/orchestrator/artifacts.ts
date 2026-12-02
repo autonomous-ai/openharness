@@ -20,8 +20,9 @@ export async function hashFile(path: string): Promise<string> {
 export async function snapshotArtifacts(cwd: string, destination: string, paths: string[]): Promise<Artifact[]> {
   requireThat(paths.length <= 64, 'ARTIFACT_LIMIT', 'At most 64 artifacts per task.')
   // Asked with a call first (lib/folderCheck.ts): on Windows in the core's process, where a call on a share whose computer
-  // does not answer holds a pool thread for 43 s. The worker may finish again once it is back.
-  requireThat(await checkFolderAgain(cwd) !== 'not-answering', 'WORKSPACE_UNAVAILABLE', FOLDER_NOT_ANSWERING)
+  // does not answer holds a pool thread for 43 s. The worker may finish again once it is back. Its code is the one a
+  // workspace that cannot be read gets (orchestrator/wire.ts): no client knows another.
+  requireThat(await checkFolderAgain(cwd) !== 'not-answering', 'ORCHESTRATOR_FAILED', FOLDER_NOT_ANSWERING)
   const root = await realpath(cwd)
   const prepared: Array<{ source: string; path: string; size: number }> = []
   let bytes = 0
