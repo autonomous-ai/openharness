@@ -32,8 +32,9 @@ export interface NeedRow {
    *  counts these on its bell only until their page was shown, and keeps them on the list (C7, Diego 2026-12-02). Dropped
    *  once a pane's card can close by typing. */
   once?: true
-  /** A card's whole text, cleaned as `text`; none for a wait or a pane. The daemon's alone: no frame carries it, a dial
-   *  asks for it by `needs.text` (PM, 2026-12-02). */
+  /** A card's whole text as the desk keeps it; none for a wait or a pane. Cleaned as `text` only for the cards a frame
+   *  sends, as rows are made for every card on every look. The daemon's alone: no frame carries it, a dial asks for it by
+   *  `needs.text` (PM, 2026-12-02). */
   full?: string
 }
 
@@ -144,7 +145,7 @@ export class Needs {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
       act, where: proceeds ? '' : where, newAt, takes: !proceeds, ...(card.quiet && { quiet: card.quiet }),
       ...(card.host === 'harness' && !proceeds && { once: true as const }),
-      ...(card.full !== undefined && { full: dialText(card.full, NOTICE_FULL_MAX_BYTES) }),
+      ...(card.full !== undefined && { full: card.full }),
     }
   }
 
@@ -248,7 +249,8 @@ export class NeedsDial {
     const list = JSON.stringify([total, items.map(({ ageS: _age, ring: _ring, ...rest }) => rest)])
     if (!always && list === this.last && !shown.some((row) => this.rings(row))) return undefined
     this.last = list
-    this.texts = new Map(shown.filter(({ kind }) => kind === 'card').map((row) => [row.id, row.full ?? row.text]))
+    this.texts = new Map(shown.filter(({ kind }) => kind === 'card')
+      .map((row) => [row.id, row.full === undefined ? row.text : dialText(row.full, NOTICE_FULL_MAX_BYTES)]))
     this.leave(new Set(shown.map(({ id }) => id)))
     for (const row of shown) this.tell(row)
     return { t: 'needs', total, items }
