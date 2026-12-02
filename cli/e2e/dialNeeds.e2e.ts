@@ -16,7 +16,9 @@
  *   ring and takes no screen;
  * - after the devices restart the rows come back the same way, and Voice on one answers that card alone;
  * - `/clear` between a press of Voice and its send: the words reach neither session;
- * - a `clarify` frame, whose rule is written and off: it is refused, and nothing of its card moves.
+ * - a `clarify` frame, whose rule is written and off: it is refused, and nothing of its card moves;
+ * - a question the line cuts (docs/plans/2026-12-02-notice-long-design.md): the row and `--list` hold the line, a
+ *   `needs.text` ask is answered the whole text, Voice quotes it whole, and a dial that never asks is sent none of it.
  * No line of the daemon's log holds a card's line, its id, the words or an outside session's id.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
@@ -41,6 +43,10 @@ const LINE = 'Connect the VPN so I can run the staging tests'
 const WAITING = `Waiting · ${LINE}`
 /** Words no log line holds by chance. */
 const WORDS = 'quokka marmalade zeppelin'
+/** A question of 700 letters: the line cuts it at 120 letters, its whole text at 480. */
+const LONG = Array.from({ length: 8 }, (_, i) => `Step ${i + 1} of the staging migration rewrites the billing tables and halts there until you approve it.`)
+  .join(' ').slice(0, 700)
+const SUGGEST = 'Approve it after the backup'
 /** The machine a daemon signs in as, to hear its dial's words: the daemon asks its backend for each transcript. */
 const ME: FakeMachine = { machineId: 'c9'.repeat(16), computerId: 'e2e-dial-needs-computer', name: 'Fixture', token: 'e2e-dial-needs-token' }
 /** What a round dial says in its greeting, before the needs screen and with it. */
@@ -589,5 +595,55 @@ describe('the Needs you rows of a round dial', () => {
     expect(d.log()).not.toContain('[device] notice · ')
     for (const what of ['ring', 'take'] as const) expect(said(dial, id, what, since)).toEqual([])
     logHolds(d, id, engine.sessionId)
+  })
+
+  // A question the line cuts (docs/plans/2026-12-02-notice-long-design.md): its row, its --list and a dial that does not
+  // ask keep the line; the whole text goes only to the dial that asks for it, and Voice quotes it whole.
+  it('a notice of 480 letters: its row is the line, needs.text answers the whole text, Voice quotes it whole, --list prints the line, and a dial that never asks gets the line alone', async () => {
+    const { d, desk } = await freshHearing()
+    const dial = await plugged(desk)
+    const quiet = await plugged(desk, ROUND, 'E2E-B', 'e2:e0:00:00:00:0b')
+    for (const each of [dial, quiet]) expect(each.messages.find((m) => m.t === 'welcome')?.features).toContain('needsText')
+    const { engine, caller, cwd } = await startOutside(d, dial)
+    const listening = mod(d, engine.sessionId)
+
+    const shown = await notify(d, caller, cwd, [LONG, '--suggest', SUGGEST, '--waiting'])
+    expect(shown).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
+    const id = shown.out.slice('shown '.length)
+    /** The question as a text holds it, between its opening and its suggestion. */
+    const cut = (text: string): string => text.slice('Waiting · '.length, -`… · Suggest: ${SUGGEST}`.length)
+    const line = String((await row(dial, (each) => each.id === id, 'the row')).text)
+    expect(line).toMatch(new RegExp(`^Waiting · Step 1 .*… · Suggest: ${SUGGEST}$`))
+    expect([...line].length).toBeLessThanOrEqual(120)
+    expect(Buffer.byteLength(line)).toBeLessThanOrEqual(239)
+    expect(LONG.startsWith(cut(line))).toBe(true)
+
+    const since = dial.messages.length
+    dial.send({ t: 'needs.text', id })
+    const answer = await dial.next((m) => m.t === 'needs.text' && m.id === id, SEEN_MS, 'the whole text', since)
+    const full = String(answer.text)
+    expect(answer).toEqual({ t: 'needs.text', id, text: full })
+    expect([...full].length).toBe(480)
+    expect(full.endsWith(`… · Suggest: ${SUGGEST}`)).toBe(true)
+    expect(cut(full).startsWith(cut(line))).toBe(true)
+    expect(LONG.startsWith(cut(full))).toBe(true)
+
+    expect(await row(quiet, (each) => each.id === id, 'the row on the dial that never asks')).toMatchObject({ text: line })
+    const list = await notify(d, caller, cwd, ['--list'])
+    expect(list.code, list.err).toBe(0)
+    const [card, age, kind, ...words] = list.out.split(' ')
+    expect({ card, age, kind, line: words.join(' ') }).toEqual({ card: id, age: expect.stringMatching(/^\d+[smh]$/), kind: 'waiting', line })
+
+    await withVoice(dial, id)
+    expect(await reply(dial, engine.id, id, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
+    expect(ageless(await listening.words)).toBe(quoted(id, full))
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'voice')
+
+    // The list asked for now is the barrier: everything the quiet dial was sent is in by then.
+    expect(await listAgain(quiet)).toEqual([])
+    expect(dial.messages.filter((m) => m.t === 'needs.text')).toHaveLength(1)
+    expect(quiet.messages.filter((m) => m.t === 'needs.text')).toEqual([])
+    logHolds(d, id, line, full, LONG.slice(0, 40), engine.sessionId)
   })
 })
