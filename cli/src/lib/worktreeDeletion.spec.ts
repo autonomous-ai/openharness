@@ -88,6 +88,16 @@ describe('explicit worktree deletion', { timeout: 30_000 }, () => {
     expect(asked.filter((path) => path.includes(HOST))).toEqual([])
   })
 
+  it('asks nothing of another worktree of the project on a computer that does not answer (Windows)', async () => {
+    // Git lists every worktree of the project, and each is compared with this one. A folder of this computer stands for
+    // one on a share: the folder check is told it does not answer.
+    const HOST = '192.0.2.1'
+    await git(repo, 'worktree', 'add', '--quiet', '-b', 'away', join(root, `on ${HOST}`))
+    dead.add(HOST)
+    expect(await inspectWorktree(session, [])).toMatchObject({ path: tree, main: repo })
+    expect(asked.filter((path) => path.includes(HOST))).toEqual([])
+  })
+
   it('removes the reviewed linked checkout and ignored output, retaining main and its branch', async () => {
     await mkdir(join(tree, 'node_modules'))
     await writeFile(join(tree, 'node_modules', 'package'), 'temporary dependencies')
