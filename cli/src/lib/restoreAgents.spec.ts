@@ -7,6 +7,8 @@ import type { TerminalRuntimeRef, TmuxRuntimeRef } from './terminalTypes.js'
 import { STARTING_AGAIN } from './engineLaunch.js'
 import { DID_NOT_START, GRID_CREDENTIAL_REQUIRED, guardHold, heldLaunch, restoreAgents, terminalSurvey, type RestoreAgentsDeps, type RestoreLaunch, type RestoreLaunchResult } from './restoreAgents.js'
 import type { GridLaunchOverride } from './gridLaunch.js'
+import type { FolderAnswer } from './folderCheck.js'
+import { FOLDER_HELD } from './workspaceCheck.js'
 import { createStopAgentService, type StopAgentServiceDeps } from './stopAgentService.js'
 import { AgentRestartCoordinator } from './restartAgent.js'
 import { createHeldLaunches } from '../core/agents/heldLaunches.js'
@@ -847,7 +849,7 @@ describe('restoreAgents — which agents get a pane back', () => {
     // The core's restore launch (core/agents/restoreLaunch.ts) over a launch that throws for agent-a, as
     // buildEngineLaunchArgv does for a batch-file engine cmd.exe would misread. Thrown, it skipped the whole pass.
     h.deps.buildLaunch = createRestoreLaunch({
-      workspaceMissing: () => null,
+      checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
       prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
@@ -862,6 +864,52 @@ describe('restoreAgents — which agents get a pane back', () => {
     expect(summary.failed).toEqual([{ agentId: 'agent-a', code: 'ENGINE_LAUNCH_REFUSED', reason: expect.stringContaining('claude.cmd is a batch file') }])
     expect(h.calls).toContain('setLaunch:agent-a:failed:ENGINE_LAUNCH_REFUSED')
     await settled(h, 1, 1)
+  })
+
+  describe('a row whose folder\'s computer does not answer', () => {
+    const SHARE = '\\\\192.0.2.1\\x\\proj'
+    // The core's restore launch over a check that answers for the share only.
+    const restoreLaunch = () => createRestoreLaunch({
+      checkFolder: async (path): Promise<FolderAnswer> => path === SHARE ? 'not-answering' : 'folder',
+      relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
+      downgradedPermission: async () => ({ bypassPermission: false }),
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      receipts: { firstLaunchTask: () => null },
+      launch: (entry) => ({ argv: [entry.engine, '--resume', entry.sessionId] }),
+    })
+    const folderLines = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map(call => String(call[0])).filter(line => line.includes('waiting for folder'))
+
+    it('is held for its folder and holds no other row of the pass', async () => {
+      const h = harness([row({ cwd: SHARE }), row({ agentId: 'agent-b', sessionId: 'session-b', tmuxPane: '%1' })])
+      h.probes.set('%1', [identity(501)])
+      h.deps.buildLaunch = restoreLaunch()
+      const summary = await restoreAgents(h.deps)
+      expect(summary.held).toEqual(['agent-a'])
+      expect(summary.restored).toEqual(['agent-b'])
+      expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'held', service: 'folder', detail: FOLDER_HELD })
+      await settled(h, 1, 1)
+    })
+
+    it('a held pass logs nothing for a row held again for the same reason', async () => {
+      const h = harness([row({ cwd: SHARE })], { alivePanes: ['%0'] })
+      h.deps.buildLaunch = restoreLaunch()
+      const log = h.deps.log = vi.fn()
+      expect((await restoreAgents(h.deps)).held).toEqual(['agent-a'])
+      expect((await restoreAgents({ ...h.deps, only: new Set(['agent-a']) })).held).toEqual(['agent-a'])
+      expect(folderLines(log)).toEqual(['[restore] claude · agent agent-a · held in pane %0 · waiting for folder'])
+    })
+
+    it.each([
+      ['another service', heldLaunch('store')],
+      ['other words', { state: 'held', service: 'folder', detail: 'Waiting for folder.' } as const],
+    ])('a held pass logs a row whose reason changed: %s', async (_label, launch) => {
+      const h = harness([row({ cwd: SHARE, launch })], { alivePanes: ['%3'] })
+      h.deps.buildLaunch = restoreLaunch()
+      const log = h.deps.log = vi.fn()
+      expect((await restoreAgents({ ...h.deps, only: new Set(['agent-a']) })).held).toEqual(['agent-a'])
+      expect(folderLines(log)).toEqual(['[restore] claude · agent agent-a · held in pane %3 · waiting for folder'])
+      expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'held', service: 'folder', detail: FOLDER_HELD })
+    })
   })
 
   it('a Codex profile agent comes back under its own CODEX_HOME', async () => {
@@ -2124,7 +2172,7 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
     h.deps.waitingPane = vi.fn(async (_runtime, token) => token === 'original')
     // The core's restore launch, whose first-launch rule reads the row it is handed (core/agents/restoreLaunch.ts).
     h.deps.buildLaunch = createRestoreLaunch({
-      workspaceMissing: () => null,
+      checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
       prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},

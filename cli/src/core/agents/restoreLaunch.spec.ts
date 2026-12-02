@@ -8,12 +8,14 @@ import { createLaunchAuthority } from './launchAuthority.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { buildEngineCommandArgv } from '../../lib/engineLaunch.js'
 import { DID_NOT_START } from '../../lib/restoreAgents.js'
+import type { FolderAnswer } from '../../lib/folderCheck.js'
+import { FOLDER_HELD, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
 
 const entry = { agentId: 'agent', sessionId: 'conversation', cwd: '/workspace' } as RegisteredSession
 const built: Extract<LaunchOverridesResult, { ok: true }> = { ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }
 const setup = () => {
   const deps = {
-    workspaceMissing: vi.fn((): { error: string; detail: string } | null => null),
+    checkFolder: vi.fn(async (_path: string): Promise<FolderAnswer> => 'folder'),
     relaunchOverrides: vi.fn(async (): Promise<LaunchOverridesResult> => built),
     downgradedPermission: vi.fn(async () => ({ bypassPermission: false })),
     prepareSessionResume: vi.fn(async (_entry: RegisteredSession, _current: () => boolean) => {}), refreshGridWebSearch: vi.fn(),
@@ -28,7 +30,7 @@ describe('a guest\'s harness at boot', () => {
     const { deps, build } = setup()
     expect(await build({ ...entry, guest: 'kim@acme.io' } as RegisteredSession, { current: () => true }))
       .toEqual({ error: 'GUEST_HARNESS', detail: expect.stringContaining('shared with you') })
-    expect(deps.workspaceMissing).not.toHaveBeenCalled()
+    expect(deps.checkFolder).not.toHaveBeenCalled()
     expect(deps.launch).not.toHaveBeenCalled()
   })
 })
@@ -205,11 +207,36 @@ describe('restore preparation keeps session authority in core', () => {
     expect(deps.launch).not.toHaveBeenCalled()
   })
 
-  it('refuses a missing workspace before asking any service', async () => {
+  it('a missing folder fails with today\'s code and words, before asking any service', async () => {
     const { deps, build } = setup()
-    deps.workspaceMissing.mockReturnValue({ error: 'WORKSPACE_MISSING', detail: 'folder gone' })
-    expect(await build(entry, { current: () => true })).toEqual({ error: 'WORKSPACE_MISSING', detail: 'folder gone' })
+    deps.checkFolder.mockResolvedValue('missing')
+    expect(await build(entry, { current: () => true })).toEqual({ error: 'CWD_NOT_FOUND', detail: WORKSPACE_GONE })
+    expect(deps.checkFolder).toHaveBeenCalledWith('/workspace')
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+  })
+
+  it('a row whose folder\'s computer does not answer is held for its folder, with the words, before anything else is asked', async () => {
+    const { deps, build } = setup()
+    deps.checkFolder.mockResolvedValue('not-answering')
+    // Its own hold, never its pass's: the other rows' folders may answer.
+    expect(await build(heldCreate, { current: () => true })).toEqual({ held: 'folder', detail: FOLDER_HELD, holdScope: 'workspace' })
+    expect(deps.receipts.firstLaunchTask).not.toHaveBeenCalled()
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+    expect(deps.launch).not.toHaveBeenCalled()
+  })
+
+  it('a row stopped while its folder was asked is cancelled', async () => {
+    const { deps, build } = setup()
+    let current = true
+    deps.checkFolder.mockImplementationOnce(async () => { current = false; return 'folder' })
+    expect(await build(entry, { current: () => current })).toEqual({ cancelled: true })
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+  })
+
+  it.each([null, ''])('a row with no folder asks nothing: %j', async cwd => {
+    const { deps, build } = setup()
+    expect(await build({ ...entry, cwd } as RegisteredSession, { current: () => true })).toEqual({ argv: ['engine'], grid: null })
+    expect(deps.checkFolder).not.toHaveBeenCalled()
   })
 
   it.each([false, true])('preserves refusal or the specific held reason: held %s', async held => {
@@ -249,7 +276,7 @@ it('keeps unadmitted external work held before workspace checks, service prepara
       const { deps, build } = setup()
       const pending = { ...entry, sessionId: '', externalResume: { phase }, launch } as RegisteredSession
       expect(await build(pending, { current: () => true })).toMatchObject({ held: 'search', holdScope: 'workspace' })
-      expect(deps.workspaceMissing).not.toHaveBeenCalled()
+      expect(deps.checkFolder).not.toHaveBeenCalled()
       expect(deps.relaunchOverrides).not.toHaveBeenCalled()
       expect(deps.prepareSessionResume).not.toHaveBeenCalled()
     }
