@@ -583,10 +583,10 @@ class SelectionTests(unittest.TestCase):
         # selected by two.
         full_checkout(self, "cli/src/lib/windows")
         run = set().union(*windows_folder_spec_imports(REPOSITORY).values())
-        for path in planner.WINDOWS_REAL_SPEC_IMPORTS:
+        for path in planner.WINDOWS_SPEC_FOLDER_IMPORTS:
             with self.subTest(path=path):
                 self.assertIn(path, run)
-                with mock.patch.object(planner, "WINDOWS_REAL_SPEC_IMPORTS", ()):
+                with mock.patch.object(planner, "WINDOWS_SPEC_FOLDER_IMPORTS", ()):
                     self.assertFalse(planner.windows_e2e(path))
 
     def test_what_a_windows_folder_spec_runs_is_its_imports_but_types_and_what_it_loads(self):

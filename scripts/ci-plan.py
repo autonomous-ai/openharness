@@ -157,15 +157,26 @@ WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCo
 # WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
 WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
                         "cli/src/testing/fakeEngineProgram.ts")
-# windows-e2e: what a cli/src/lib/windows/*.windows.real.spec.ts runs from outside that folder (its imports but types,
-# and what it loads by new URL) that no other rule selects: the spec, run by windows.yml with the folder, proves it on
-# Windows. test_ci_plan walks the specs.
-WINDOWS_REAL_SPEC_IMPORTS = (
-    "cli/src/cloud/bridge.ts", "cli/src/engines/claude/lists.ts", "cli/src/engines/providerMoves.ts",
-    *(f"cli/src/lib/{name}.ts" for name in ("codexRateLimits", "connectors/agents", "connectors/bridge",
-                                             "connectors/mcpShimSource", "connectors/store", "daemonRecord",
-                                             "engineAccount", "localSocket", "localTransport", "oneshot", "peerAccount",
-                                             "sessionSearch/externals/support", "signOut")),
+# windows-e2e: what a test file windows.yml's 'src/lib/windows/' filter takes runs from outside that folder (its imports
+# but types, and what it loads by new URL) that no other rule selects: the spec, whatever its name and wherever else it
+# runs, proves it on Windows there. test_ci_plan walks the specs.
+WINDOWS_SPEC_FOLDER_IMPORTS = (
+    "cli/src/cloud/bridge.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
+    "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
+    "cli/src/testing/sourceFiles.ts",
+    *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
+                                                 "copilot/contract", "hooks", "kit/homeAdoption", "kit/nativeEvidence",
+                                                 "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
+                                                 "nativeLaunch", "providerMoves")),
+    *(f"cli/src/lib/{name}.ts" for name in ("agentCreationReceipt", "autonomous-device/resultJournal",
+                                             "codexRateLimits", "connectors/agents", "connectors/bridge",
+                                             "connectors/mcpShimSource", "connectors/store", "daemonEndpoint",
+                                             "daemonRecord", "daemonSpawnLock", "engineAccount", "guestAccounts",
+                                             "hookAuth", "localSocket", "localTransport", "log", "nativePaneHold",
+                                             "oneshot", "peerAccount", "processLiveness", "processSignals",
+                                             "processTable", "publishedGridConfig", "registry", "runtimeInstall",
+                                             "selfUpdate", "sessionSearch/externals/support", "signOut",
+                                             "terminalBackend.contract", "terminalRuntime")),
 )
 # A spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
 WINDOWS_SPEC_MODULES = {str(PurePosixPath(spec).with_name(PurePosixPath(spec).name.split(".")[0] + ".ts"))
@@ -577,8 +588,8 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, what its real specs in cli/src/lib/windows/ run from outside it, the
-    inbox follower its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
+    runs, its specs with the modules they test, what its specs in cli/src/lib/windows/ run from outside it, the inbox
+    follower its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
     return windows_only(path) or not windows_docs(path) and (
@@ -586,7 +597,7 @@ def windows_e2e(path):
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
-        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_REAL_SPEC_IMPORTS
+        or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_FOLDER_IMPORTS
         or any(covers(spec, path) for spec in WINDOWS_SPECS))
 
 
