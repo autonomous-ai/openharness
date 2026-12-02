@@ -567,6 +567,30 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(path, run)
 
+    def test_what_a_windows_real_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
+        # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
+        # `import { type A }` is erased with its names, as `import type` is.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            spec = "cli/src/lib/windows/a.windows.real.spec.ts"
+            lines = ["import { a,", "  b } from '../multi.js'", "import value, { type Named } from '../mixed.js'",
+                     "import '../effect.js'", "import type { OnlyType } from '../typeOnly.js'",
+                     "import { type A, type B as C } from '../inlineTypes.js'", "import { here } from './here.js'",
+                     "let typed: typeof import('../typed.js')", "const loaded = new URL('../../loaded.ts', import.meta.url)",
+                     "const cli = new URL('../../..', import.meta.url)", "const dynamic = await import('../dynamic.js')",
+                     "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')"]
+            modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
+                                                                "typed", "dynamic", "actual", "windows/here")),
+                       "cli/src/loaded.ts"]
+            for path, text in [(spec, "\n".join(lines) + "\n"), *((module, "export {}\n") for module in modules)]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            self.assertEqual(windows_real_spec_imports(root), {spec: {
+                "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
+                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts"}})
+
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
         # so 'src/lib/windows' also ran src/lib/windowSurfaces.spec.ts, which windows-e2e does not run on. A folder ends
