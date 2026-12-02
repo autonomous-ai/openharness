@@ -853,6 +853,7 @@ static void needs_return(void)
     ht_needs_open(&needs, ht_needs_page(&needs)->id, false, ms());
     needs.by_itself = true;
     ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    ht_needs_settled(&needs);   // at rest: a page it turned from by itself (a send that reached) is back at 0
     needs_texts_sync();   // the page may be the next row's by now
 }
 // What was over NEEDS is over, and no words reached an agent: the page, else where the screen came from. A row that is
