@@ -6,6 +6,7 @@ import { record, sessionEvent, subagentFinished } from './protocol.js'
 import type { RuntimeRecord } from '../facets/runtime.js'
 import { runtimeRecord } from './runtimeProtocol.js'
 import type { TranscriptClose } from '../../lib/transcriptControls.js'
+import { fileId, type FileId } from '../../lib/transcriptBoundary.js'
 
 export const LIVE_VERSION = 1
 export const LIVE_CAPABILITIES = 'engine_live_capabilities'
@@ -28,8 +29,9 @@ export const LIVE_IN_FLIGHT = 1
 export type LiveSession = Pick<RegisteredSession, 'agentId' | 'sessionId' | 'engine' | 'transcriptPath'
   | 'codexHome' | 'cwd' | 'model' | 'cliVersion'>
 
-/** Bytes at the cursor, including file identity. Appends do not change it; replacement/truncation does. */
-export interface LiveStamp { device: number; inode: number; bytes: number; digest: string }
+/** Bytes at the cursor, including file identity. Appends do not change it; replacement/truncation does. The device and
+ *  inode are exact decimal text: NTFS gives file ids above 2^53, which a Number rounds (lib/transcriptBoundary.ts `FileId`). */
+export interface LiveStamp { device: FileId; inode: FileId; bytes: number; digest: string }
 export interface LiveCursor {
   /** Changes even for empty polls: acknowledging an empty page permits observing later appends. */
   serial: number
@@ -84,7 +86,7 @@ export function liveTurn(value: unknown): value is LiveTurn {
     && (value.openedAt === undefined || Number.isSafeInteger(value.openedAt))
 }
 export function liveStamp(value: unknown): value is LiveStamp | null {
-  return value === null || (record(value) && Number.isSafeInteger(value.device) && Number.isSafeInteger(value.inode)
+  return value === null || (record(value) && fileId(value.device) && fileId(value.inode)
     && typeof value.bytes === 'number' && Number.isInteger(value.bytes) && value.bytes > 0 && value.bytes <= 512
     && typeof value.digest === 'string' && /^[a-f0-9]{64}$/.test(value.digest))
 }

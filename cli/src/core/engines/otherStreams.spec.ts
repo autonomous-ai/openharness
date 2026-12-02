@@ -545,7 +545,7 @@ describe('the other engines\' streams, as the core holds them', () => {
   it('retains the acknowledged file stamp and exposes a rewrite during reader recovery', async () => {
     vi.useFakeTimers()
     const run = setup({ held: vi.fn() })
-    const stamp = { device: 1, inode: 2, bytes: 5, digest: 'a'.repeat(64) }
+    const stamp = { device: '1', inode: '2', bytes: 5, digest: 'a'.repeat(64) }
     run.answers.open.mockResolvedValueOnce(ok(opened({ offset: 5, stamp })))
     await run.streams.open(row(), OPEN)
     run.streams.disconnected()
