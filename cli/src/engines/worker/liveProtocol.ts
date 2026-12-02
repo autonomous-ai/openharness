@@ -8,7 +8,12 @@ import { runtimeRecord } from './runtimeProtocol.js'
 import type { TranscriptClose } from '../../lib/transcriptControls.js'
 import { fileId, type FileId } from '../../lib/transcriptBoundary.js'
 
-export const LIVE_VERSION = 1
+/**
+ * 2: a stamp's and a close boundary's device and inode are exact decimal text. A core and a worker can be of two builds
+ * during an update on macOS and Linux (each process runs the bundle on disk as it starts, harnessd/master.ts); each
+ * refuses the other's version.
+ */
+export const LIVE_VERSION = 2
 export const LIVE_CAPABILITIES = 'engine_live_capabilities'
 export const LIVE_PREPARE = 'engine_live_prepare'
 export const LIVE_READ = 'engine_live_read'
