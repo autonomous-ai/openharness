@@ -1205,6 +1205,7 @@ static void handle_needs(const cJSON *p)
         }
         row->ring = bool_of(it, "ring");
         row->take = bool_of(it, "take");
+        row->once = bool_of(it, "once");
         n++;
     }
     if (ui_needs_replace(rows, n, count_of(p, "total"))) audio_notify_done();

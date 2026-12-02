@@ -20,7 +20,8 @@ typedef struct {
     char id[16], agent[48], name[40], engine[12], machine[40], text[240], where[24];
     uint32_t received_ms, age_s;
     uint8_t act, kind, state;
-    bool ring, take;
+    // once: the bell counts it only until `seen`, a person saw its page here (C7). `seen` is of its id, as `state` is.
+    bool ring, take, once, seen;
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
@@ -61,7 +62,11 @@ bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
 // What that agent waits with: its oldest row that does not proceed, else its oldest; NULL: it has none.
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
 bool ht_needs_pane(const ht_needs_t *, const char *agent);   // it has a pane question's row
-int ht_needs_agents(const ht_needs_t *);              // distinct agents, for the bell
+// A person is behind the page on the glass: they opened it, turned to it, or touched it past its dead time. Only the
+// caller knows, so nothing here marks it.
+void ht_needs_saw(ht_needs_t *);
+bool ht_needs_counts(const ht_needs_t *, const char *agent);   // the bell counts it: a row of its is not once and seen
+int ht_needs_agents(const ht_needs_t *);              // the agents it counts, for the bell
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
 // has none and ends at its result or with its row: a recording and its upload have limits of their own.
 bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *request, uint32_t now);

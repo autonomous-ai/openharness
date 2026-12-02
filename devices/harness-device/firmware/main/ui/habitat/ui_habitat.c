@@ -386,14 +386,15 @@ static void change(void)
  * people took the +1 for another agent's news). Nothing is marked read by this: look away from that agent
  * and its unanswered question counts again, until it is answered.
  *
- * An agent with a Needs you row is left out: needs_bell counts it.
+ * An agent the Needs you rows count is left out: needs_bell counts it. One whose rows are all `once` and seen counts its
+ * news as any agent does (C7).
  */
 static unsigned notice_unread(const char *except)
 {
     unsigned count = 0;
     for (int i = 0; i < s.notice_count; i++) {
         if (s.notice[i].read_on_dial || (except && !strcmp(s.notice[i].agent_id, except)) ||
-            ht_needs_of(&needs, s.notice[i].agent_id)) continue;
+            ht_needs_counts(&needs, s.notice[i].agent_id)) continue;
         // Counted at the agent's first unread row; NOTICES bounds this pairwise check.
         bool counted = false;
         for (int j = 0; j < i && !counted; j++)
@@ -435,7 +436,8 @@ static void notice_turn(int by)
     s.offset = pages ? notice_row((notice_page(s.offset) + by + pages) % pages) : 0;
 }
 // The bell of the face that shows `face`. Every agent with a Needs you row counts, read or not, on its own face too and
-// a proceeding one as well: with no bell, a row that was set aside could not be opened again (Diego, 2026-11-30).
+// a proceeding one as well: with no bell, a row that was set aside could not be opened again (Diego, 2026-11-30). But a
+// `once` row, which only `--done` closes today, counts until a person saw its page: then the pull opens it (C7).
 static unsigned needs_bell(const char *face)
 {
     return (unsigned)ht_needs_agents(&needs) + notice_unread(face);
@@ -521,7 +523,7 @@ static void needs_enter(const char *id, bool by_itself, uint32_t now)
     int offset = s.offset;
     view(NEEDS);
     if (s.view != NEEDS) return;
-    ht_needs_open(&needs, id, by_itself, now);
+    if (ht_needs_open(&needs, id, by_itself, now) && !by_itself) ht_needs_saw(&needs);   // the person asked for it
     ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
     if (from != NEEDS && (by_itself || !s.needs_news)) {
         s.needs_from = from;
@@ -900,7 +902,7 @@ static void needs_follow(void)
 {
     int by = ht_tab_carousel_index(&needs_carousel) - needs.index;
     if (!by) return;
-    ht_needs_turn(&needs, by);
+    if (ht_needs_turn(&needs, by)) ht_needs_saw(&needs);   // only a finger moves these pages
     s.clarify_shut = false;   // by a contact older than the last list, or on its way since
 }
 // To the page beside; past the last row's is the news.
@@ -3541,6 +3543,8 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         bool need_contact = s.view == NEEDS && needs_carousel.touching;
         bool need_tap = need_contact && ht_tab_carousel_end(&needs_carousel, x, gesture.axis == 2, now);
         bool dead = s.view == NEEDS && ht_needs_dead(&needs, s.touch_started, ms());
+        // A person touched the page (C7). A contact P2 leaves dead was for what was there before it.
+        if (s.view == NEEDS && !dead) ht_needs_saw(&needs);
         if (s.view == AGENTS) {
             // the pages own the contact (pane_contact, below)
         } else if (!s.touch_cancelled && (s.view == AGENTS || s.view == SETTINGS) && gesture.axis == 1)
@@ -3708,9 +3712,9 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
                 // Reading/choosing consumed this contact; motion cannot submit an answer.
             } else if (s.view == SELECTION) {
                 // Its bounded reading cursor already consumed this vertical drag.
-            } else if (surface && dy > 0 && needs_bell(face_id())) {
+            } else if (surface && dy > 0 && (needs_bell(face_id()) || needs.count)) {
                 // Pull down from the badge: it sits at the top edge and a pull is the gesture the rest of the
-                // world already means by it.
+                // world already means by it. With the bell at 0 it still opens the rows a person has seen (C7).
                 if (!needs_open()) view(INBOX);
             } else if (surface) {
                 // A congested scroll queue cannot turn a scroll into navigation or voice.
@@ -5489,8 +5493,10 @@ void ui_boot_released(void)
     s.boot_view = HOME;
     s.last_touch = ms();
     if (pressed_on == MESSAGE && s.view == MESSAGE) message_over();
-    else if (pressed_on == NEEDS && s.view == NEEDS && !ht_needs_dead(&needs, s.boot_began, ms()))
+    else if (pressed_on == NEEDS && s.view == NEEDS && !ht_needs_dead(&needs, s.boot_began, ms())) {
+        ht_needs_saw(&needs);   // C7: a person pressed it on the page
         dispatch((action_t){.kind = A_NEED_ASIDE});
+    }
     display_unlock();
 }
 

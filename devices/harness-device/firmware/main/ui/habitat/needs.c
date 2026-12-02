@@ -34,10 +34,12 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
     uint8_t old_state[HT_NEEDS_MAX] = {0};
+    bool old_seen[HT_NEEDS_MAX] = {false};
     int old_count = n->count, page = n->index;
     for (int i = 0; i < old_count; i++) {
         memcpy(old_id[i], n->row[i].id, sizeof old_id[i]);
         old_state[i] = n->row[i].state;
+        old_seen[i] = n->row[i].seen;
     }
     bool rings = false;
     n->count = 0;
@@ -47,10 +49,13 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         *row = rows[i];
         row->received_ms = now;
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
-        // Seen once, it is never ahead again, whatever the list says.
-        for (int j = 0; j < old_count; j++)
-            if (!strcmp(old_id[j], row->id) && (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE))
-                row->state = old_state[j];
+        row->seen = false;
+        // Seen once, it is never ahead again, whatever the list says; and what a person saw stays seen.
+        for (int j = 0; j < old_count; j++) {
+            if (strcmp(old_id[j], row->id)) continue;
+            row->seen = old_seen[j];
+            if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
+        }
         rings |= row->ring;
     }
     n->total = total > n->count ? total : n->count;
@@ -164,11 +169,30 @@ bool ht_needs_pane(const ht_needs_t *n, const char *agent)
         if (n->row[i].kind == HT_NEED_PANE && !strcmp(n->row[i].agent, agent)) return true;
     return false;
 }
+void ht_needs_saw(ht_needs_t *n)
+{
+    if (n->index < n->count) n->row[n->index].seen = true;
+}
+static bool counts(const ht_need_t *row)
+{
+    return !(row->once && row->seen);
+}
+// That agent's first row the bell counts, or -1.
+static int counted(const ht_needs_t *n, const char *agent)
+{
+    for (int i = 0; agent && i < n->count; i++)
+        if (counts(&n->row[i]) && !strcmp(n->row[i].agent, agent)) return i;
+    return -1;
+}
+bool ht_needs_counts(const ht_needs_t *n, const char *agent)
+{
+    return counted(n, agent) >= 0;
+}
 int ht_needs_agents(const ht_needs_t *n)
 {
     int agents = 0;
     for (int i = 0; i < n->count; i++)
-        agents += ht_needs_of(n, n->row[i].agent) == &n->row[i];
+        agents += counted(n, n->row[i].agent) == i;
     return agents;
 }
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
