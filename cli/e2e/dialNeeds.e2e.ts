@@ -16,7 +16,10 @@
  *   ring and takes no screen;
  * - after the devices restart the rows come back the same way, and Voice on one answers that card alone;
  * - `/clear` between a press of Voice and its send: the words reach neither session;
- * - a `clarify` frame, whose rule is written and off: it is refused, and nothing of its card moves;
+ * - Clarify, on for Claude Code alone (docs/plans/2026-12-02-notice-long-design.md, D3): its row offers it, its words reach
+ *   the agent's mod with the card's whole text quoted, the card is gone before the dial is told, a request sent again does
+ *   nothing more, and a notice of the turn its words start is answered `not needed` with no card; a Codex card offers
+ *   Voice alone;
  * - a question the line cuts (docs/plans/2026-12-02-notice-long-design.md): the row and `--list` hold the line, a
  *   `needs.text` ask is answered the whole text, Voice quotes it whole, and a dial that never asks is sent none of it.
  * No line of the daemon's log holds a card's line, its id, the words or an outside session's id.
@@ -47,6 +50,14 @@ const WORDS = 'quokka marmalade zeppelin'
 const LONG = Array.from({ length: 8 }, (_, i) => `Step ${i + 1} of the staging migration rewrites the billing tables and halts there until you approve it.`)
   .join(' ').slice(0, 700)
 const SUGGEST = 'Approve it after the backup'
+/** What an agent asks again in Clarify's turn, which no dial is to hear. */
+const AGAIN = 'Pick the region for the staging database'
+/** Clarify's words ("The text" of docs/plans/2026-11-30-notice-reply-design.md), as Diego took them on 2026-12-02 (C1):
+ *  written out here, so a change to them is a change to this case too. */
+const CLARIFY = 'Your dial notice below did not give me enough to decide. Ask me that question again here, in full: what is '
+  + 'going on, why you need me, each option and what it leads to, and what you suggest and why. You may read to get this '
+  + 'right. This is not an answer: for this ask, do not choose, start, continue or change anything. Do not ring my dial '
+  + 'this turn: I will answer here. That card is closed; leave your other cards open. Then end your turn.'
 /** The machine a daemon signs in as, to hear its dial's words: the daemon asks its backend for each transcript. */
 const ME: FakeMachine = { machineId: 'c9'.repeat(16), computerId: 'e2e-dial-needs-computer', name: 'Fixture', token: 'e2e-dial-needs-token' }
 /** What a round dial says in its greeting, before the needs screen and with it. */
@@ -113,6 +124,8 @@ const reply = (dial: FakeDial, agentId: string, replyId: string, uploadId: strin
 /** The words as an agent is given them: the person's, then the notice they answer. Its age is told by the minute, so a
  *  slow machine's is read as any. */
 const quoted = (id: string, line: string): string => `${WORDS}\n\nMy reply to your dial notice ${id}, asked AGO:\n> ${JSON.stringify(line)}`
+/** Clarify's words as an agent is given them, the notice they are of after them, its age read as `quoted`'s. */
+const clarified = (id: string, text: string): string => `${CLARIFY}\n\nYour dial notice ${id}, asked AGO:\n> ${JSON.stringify(text)}`
 const ageless = (text: string): string => text.replace(/, asked (just now|\d+ min ago):\n/, ', asked AGO:\n')
 
 describe('the Needs you rows of a round dial', () => {
@@ -568,33 +581,77 @@ describe('the Needs you rows of a round dial', () => {
     logHolds(d, id, engine.sessionId, next)
   })
 
-  // Clarify is off (Diego, 2026-11-30): no row offers it, and a dial that sends it all the same is told so, at once, also
-  // when it sends it again.
-  it('a Clarify is refused: its row and the agent\'s --list are as they were, and its mod is given nothing', async () => {
+  // Clarify is on for Claude Code alone (Diego, 2026-12-02, D3): its agent is asked to ask that question again, in full, in
+  // its own app, and the turn those words start rings nothing.
+  it('Clarify on a Claude Code card: its words reach the mod with the whole text quoted, the card closes before the dial is told, a request sent again goes once, and a notice of its turn is not needed', async () => {
     const { d, desk } = await fresh()
     const dial = await plugged(desk)
     const { engine, caller, cwd } = await startOutside(d, dial)
     const listening = mod(d, engine.sessionId)
-    const id = await rung(d, caller, cwd)
-    await withVoice(dial, id)
-    const rows = (await listAgain(dial)).map((each) => ({ ...each, ageS: expect.any(Number) }))
-    expect(rows).toMatchObject([{ id, act: 'v' }])
-    const cards = await open(d, caller, cwd)
-    expect(cards).toEqual([id])
-
+    const shown = await notify(d, caller, cwd, [LONG, '--suggest', SUGGEST, '--waiting'])
+    expect(shown).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
+    const id = shown.out.slice('shown '.length)
+    // Clarify is there once its mod's poll is held, as Voice is.
+    const line = String((await row(dial, (each) => each.id === id && each.act === 'vc', 'Clarify on the row')).text)
     const since = dial.messages.length
-    for (const requestId of ['clarify-1', 'clarify-1', 'clarify-2']) {
-      const pressed = dial.messages.length
-      dial.send({ t: 'clarify', id, requestId })
-      expect(await dial.next((m) => m.t === 'clarify.result', SEEN_MS, 'the answer to Clarify', pressed))
-        .toEqual({ t: 'clarify.result', id, requestId, ok: false, message: 'Not sent. Try again.' })
-    }
-    expect(await listAgain(dial)).toEqual(rows)
-    expect(await open(d, caller, cwd)).toEqual(cards)
-    expect(listening.taken).toEqual([])
-    expect(d.log()).not.toContain('[device] notice · ')
-    for (const what of ['ring', 'take'] as const) expect(said(dial, id, what, since)).toEqual([])
-    logHolds(d, id, engine.sessionId)
+    dial.send({ t: 'needs.text', id })
+    const full = String((await dial.next((m) => m.t === 'needs.text' && m.id === id, SEEN_MS, 'the whole text', since)).text)
+    expect(full).not.toBe(line)
+
+    const pressed = dial.messages.length
+    dial.send({ t: 'clarify', id, requestId: 'clarify-1' })
+    const answer = await dial.next((m) => m.t === 'clarify.result', SEEN_MS, 'the answer to Clarify', pressed)
+    expect(answer).toEqual({ t: 'clarify.result', id, requestId: 'clarify-1', ok: true })
+    expect(ageless(await listening.words)).toBe(clarified(id, full))
+    // The dial goes on as it hears the words were sent: by then its list is without the card they were of.
+    const before = needsFrames(dial, pressed).filter((frame) => dial.messages.indexOf(frame) < dial.messages.indexOf(answer))
+    expect(before.length).toBeGreaterThan(0)
+    expect(before.at(-1)).toMatchObject({ total: 0, items: [] })
+
+    // Claude Code's mod submits the words as its next prompt; the fake's turn is typed in their place, at once, as the mod
+    // does, and held open while the agent asks again.
+    engine.type('!until clarify-turn')
+    await dial.next((m) => m.t === 'turn.started' && m.agentId === engine.id, SEEN_MS, 'its turn started', pressed)
+    expect(await notify(d, caller, cwd, [AGAIN, '--waiting'])).toEqual({ code: 0, out: 'not needed', err: '' })
+    expect(await open(d, caller, cwd)).toEqual([])
+    await closed(d, 'clarify')
+    writeFileSync(join(d.engineConfig.root, 'clarify-turn.release'), '')
+    // Its card is gone, and the turn asked nobody: its end is drawn and rings nothing.
+    expect(await dial.next((m) => m.t === 'summary' && m.agentId === engine.id, SEEN_MS, 'its answer', pressed))
+      .toMatchObject({ tier: 'silent', silent: true })
+
+    // Sent again, as by a dial whose answer was lost: the first answer, and nothing goes again. A second send would be
+    // taken by this poll before its answer came.
+    const again = mod(d, engine.sessionId)
+    const resent = dial.messages.length
+    dial.send({ t: 'clarify', id, requestId: 'clarify-1' })
+    expect(await dial.next((m) => m.t === 'clarify.result', SEEN_MS, 'the answer sent again', resent)).toEqual(answer)
+    expect(again.taken).toEqual([])
+    expect(went(d, 'clarify')).toBe(1)
+
+    // The list asked for now is the barrier: no row came back of the card or came of the notice not needed, so nothing rang
+    // or took the screen.
+    expect(await listAgain(dial)).toEqual([])
+    expect(needsFrames(dial, dial.messages.indexOf(answer)).flatMap(rowsOf)).toEqual([])
+    for (const what of ['ring', 'take'] as const) expect(said(dial, id, what, pressed)).toEqual([])
+    expect(questions(dial, engine.id)).toEqual([])
+    expect(drawers(dial, engine.id)).toEqual([])
+    logHolds(d, id, line, full, LONG.slice(0, 40), AGAIN, engine.sessionId)
+  })
+
+  // Clarify is Claude Code's alone (C6): Diego said yes to no other engine.
+  it('a Codex session\'s card offers Voice and no Clarify', async () => {
+    const { d, desk } = await fresh()
+    const dial = await plugged(desk)
+    const codex = new CodexOutside(d, 'api', children, { TERM_PROGRAM: 'ghostty' })
+    await codex.hook('SessionStart', { source: 'startup' })
+    await listed(dial, codex.id)
+    const id = await rung(d, { CODEX_THREAD_ID: codex.sessionId }, codex.cwd)
+    await withVoice(dial, id)
+    // The list asked for now is the barrier: every frame of the row is in by then.
+    expect(await listAgain(dial)).toMatchObject([{ id, engine: 'codex', act: 'v' }])
+    expect(needsFrames(dial).flatMap(rowsOf).filter((each) => each.id === id && each.act === 'vc')).toEqual([])
+    logHolds(d, id, codex.sessionId)
   })
 
   // A question the line cuts (docs/plans/2026-12-02-notice-long-design.md): its row, its --list and a dial that does not
