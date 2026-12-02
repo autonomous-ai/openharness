@@ -119,6 +119,11 @@ describe("a card's row", () => {
     const { row } = desk([card({ line: `  one\n \ud83d two ${'x'.repeat(300)}` })])
     expect(row().text).toBe(`one ? two ${'x'.repeat(229)}`)
   })
+
+  it("a card's row carries its whole text, cleaned as its line", () => {
+    const { row } = desk([card({ full: `  one\n \ud83d two ${'x'.repeat(1_000)}` })])
+    expect(row().full).toBe(`one ? two ${'x'.repeat(946)}`)
+  })
 })
 
 describe("a card's button", () => {
@@ -531,6 +536,15 @@ describe("a pane question's row", () => {
   })
 })
 
+it("a wait's and a pane's rows carry none", () => {
+  const { needs, wait } = desk()
+  wait('Run it?')
+  needs.pane('a2', 'req-1', 'Which scope?')
+  const rows = needs.rows()
+  expect(rows.map(({ kind }) => kind)).toEqual(['wait', 'pane'])
+  for (const each of rows) expect(each).not.toHaveProperty('full')
+})
+
 it('the rows are every one of them, oldest first, whatever their kind', () => {
   const { needs, state, advance, wait } = desk()
   advance(1_000)
@@ -634,6 +648,40 @@ describe("a dial's frame", () => {
     const again = frame([row()], 61_000, true)
     expect(again?.items).toMatchObject([{ id: '0a1b2c3d', take: true, ageS: 61 }])
     expect(again?.items[0]).not.toHaveProperty('ring')
+  })
+})
+
+// What a dial's needs.text asks are answered from: the cards of the last frame it was sent.
+describe("the texts of a dial's cards", () => {
+  const WHOLE = 'Waiting · Merge it? It holds the release notes and both fixes · Suggest: merge'
+
+  it("a dial's frame keeps its cards' texts", () => {
+    const { of, frame } = dial()
+    const nine = Array.from({ length: 9 }, (_, n) => nth(n))
+    nine[2] = nth(2, { full: WHOLE })
+    nine[3] = nth(3, { kind: 'wait', act: '', text: 'Run it?' })
+    nine[4] = nth(4, { kind: 'pane', act: '', text: 'Which scope?' })
+    expect(frame(nine)?.items.map((item) => (item as Item).id)).toEqual(nine.slice(1).map(({ id }) => id))
+    expect(of.text(nth(2).id)).toBe(WHOLE)
+    expect(of.text(nth(1).id)).toBe('Waiting · Merge it?')
+    // A wait's, a pane's, the ninth row's that the frame did not hold, and one no row has.
+    for (const id of [nth(3).id, nth(4).id, nth(0).id, 'ffffffff']) expect(of.text(id)).toBeUndefined()
+  })
+
+  it("a frame not sent keeps the last one's", () => {
+    const { of, frame } = dial()
+    frame([row({ full: WHOLE })])
+    expect(frame([row({ full: `${WHOLE}, now` })], 61_000)).toBeUndefined()
+    expect(of.text(row().id)).toBe(WHOLE)
+    expect(frame([nth(1)], 62_000)).toBeDefined()
+    expect([of.text(row().id), of.text(nth(1).id)]).toEqual([undefined, 'Waiting · Merge it?'])
+  })
+
+  it('a greeting empties them', () => {
+    const { of, frame, greeted } = dial()
+    frame([row({ full: WHOLE })])
+    greeted(70_000)
+    expect(of.text(row().id)).toBeUndefined()
   })
 })
 
@@ -832,17 +880,27 @@ describe('the eight a frame holds', () => {
 })
 
 describe("a frame's bytes", () => {
+  /** Eight rows with every field as wide as it can be, in a frame. */
+  const widest = (over: Partial<NeedRow> = {}) => dial().frame(Array.from({ length: 8 }, (_, n) => row({
+    id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0, once: true,
+    newAt: 999_999_999_999, ...over,
+  })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))
+
   it('are within the cap with every field as wide as it can be, so no row is left out', () => {
-    const rows = Array.from({ length: 8 }, (_, n) => row({
-      id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0, once: true,
-      newAt: 999_999_999_999,
-    }))
-    const frame = dial().frame(rows, 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))
+    const frame = widest()
     expect(frame?.items).toHaveLength(8)
     expect(frame?.items).toMatchObject(Array(8).fill({
       ageS: 86_400, text: '"'.repeat(239), ring: true, take: true, once: 999_999_999_999,
     }))
     expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
+  })
+
+  // The whole text stays in the daemon: a dial asks for it by needs.text (PM, 2026-12-02).
+  it("are the same, byte for byte, with every card's whole text at its widest, and say none of it", () => {
+    const frame = widest({ full: '"'.repeat(956) })
+    expect(JSON.stringify(frame)).toBe(JSON.stringify(widest()))
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBe(7_921)
+    for (const item of frame!.items) expect(item).not.toHaveProperty('full')
   })
 
   it.each<[string, Partial<NeedRow>]>([
