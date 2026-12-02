@@ -99,15 +99,27 @@ def windows_yml_paths(root):
     return [re.findall(r"'([^']+)'", listed) for listed in re.findall(r"(?m)^ +\$paths = @\((.+)\)$", workflow)]
 
 
+def vitest_glob(pattern):
+    """A vitest include glob as a regex on a path from the config's folder: `**/` any folders, `*` within a name. Any
+    other glob syntax raises, as a pattern read in part would take no file and drop its specs silently."""
+    if re.search(r"[?{}\[\]!]|\*\*(?!/)", pattern):
+        raise ValueError(f"not a glob of **/ and * alone: {pattern}")
+    return re.compile("".join({"**/": "(?:[^/]+/)*", "*": "[^/]*"}.get(part, re.escape(part))
+                              for part in re.split(r"(\*\*/|\*)", pattern)) + r"\Z")
+
+
 def windows_folder_spec_imports(root):
     """Each tracked test file windows.yml's 'src/lib/windows/' filter takes, whatever its name, with the tracked files
     outside cli/src/lib/windows/ it runs. Vitest takes a filter as a case-insensitive substring of a test file's path
-    from cli/, among the files vitest.config.ts collects (*.spec.ts, *.test.ts)."""
-    tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0"))
+    from cli/, among the files cli/vitest.config.ts includes."""
+    tracked = {path for path in subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0")
+               if path}
+    include = [vitest_glob(glob) for glob in config_list((root / "cli/vitest.config.ts").read_text(), "include")]
     filters = [entry for listed in windows_yml_paths(root) for entry in listed if entry == "src/lib/windows/"]
     imports = {}
-    for spec in sorted(path for path in tracked if re.search(r"\.(spec|test)\.ts$", path)
-                       and any(entry.lower() in posixpath.relpath(path, "cli").lower() for entry in filters)):
+    for spec in sorted(path for path in tracked for relative in [posixpath.relpath(path, "cli")]
+                       if any(glob.match(relative) for glob in include)
+                       and any(entry.lower() in relative.lower() for entry in filters)):
         found = set()
         for groups in SPEC_IMPORT.findall((root / spec).read_text()):
             path = imported(root, spec, next(group for group in groups if group))
