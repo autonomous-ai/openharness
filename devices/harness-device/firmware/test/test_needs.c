@@ -646,6 +646,47 @@ static void agents(void)
     ht_needs_replace(&n, rows, 3, 3, 24000);
     assert(ht_needs_of(&n, "x") == &n.row[0] && ht_needs_agents(&n) == 2);
 }
+// D2 (Diego, 2026-12-02): at its agent's new turn, that agent's face lets its cards go. They stay rows, on the bell and on
+// their pages. The mark is of the id, as where a row stands is: kept by every list that has it until the row rings again.
+static void turn_started(void)
+{
+    ht_need_t rows[4] = {row("a", "x", false), row("b", "y", false), row("c", "x", false), row("d", "x", false)};
+    rows[1].kind = HT_NEED_WAIT; rows[1].act = 0; snprintf(rows[1].agent, sizeof rows[1].agent, "x");
+    rows[0].off = rows[2].off = true;   // whether its face shows it is never the frame's to say
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, rows, 1, 1, 10000);
+    assert(!n.row[0].off && ht_needs_of(&n, "x") == &n.row[0]);
+    // Its cards go, not another agent's.
+    ht_need_t other[2] = {rows[0], row("e", "y", false)};
+    ht_needs_replace(&n, other, 2, 2, 11000);
+    ht_needs_turn_started(&n, "x");
+    assert(n.row[0].off && !n.row[1].off && !ht_needs_of(&n, "x") && ht_needs_of(&n, "y") == &n.row[1]);
+    assert(n.count == 2 && ht_needs_agents(&n) == 2 && ht_needs_counts(&n, "x") && state("a") == HT_NEED_BEHIND);
+    ht_needs_turn_started(&n, "z");
+    ht_needs_turn_started(&n, NULL);
+    assert(n.row[0].off && !n.row[1].off);
+    // Kept by id in whatever order the list comes; a row new to it is on its face, and a wait is never let go.
+    ht_need_t moved[3] = {rows[2], rows[1], rows[0]};
+    moved[2].off = false;
+    ht_needs_replace(&n, moved, 3, 3, 12000);
+    assert(!n.row[0].off && !n.row[1].off && n.row[2].off && ht_needs_of(&n, "x") == &n.row[0]);
+    ht_needs_turn_started(&n, "x");
+    assert(n.row[0].off && !n.row[1].off && n.row[2].off && ht_needs_of(&n, "x") == &n.row[1]);
+    // It rings again (the rouse at a turn's end, its person gone): on its face again, and after the ring too.
+    moved[2].ring = true;
+    assert(ht_needs_replace(&n, moved, 3, 3, 13000) && !n.row[2].off && n.row[0].off);
+    moved[2].ring = false;
+    ht_needs_replace(&n, moved, 3, 3, 14000);
+    assert(!n.row[2].off && n.row[0].off);
+    // Gone from a list and back, it is new; and a forget lets go of every mark.
+    ht_needs_replace(&n, moved + 1, 2, 2, 15000);
+    ht_needs_replace(&n, moved, 3, 3, 16000);
+    assert(!n.row[0].off);
+    ht_needs_turn_started(&n, "x");
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, moved, 3, 3, 17000);
+    assert(!n.row[0].off && !n.row[2].off && ht_needs_of(&n, "x") == &n.row[0]);
+}
 // C7 (Diego, 2026-12-02): a `once` row counts on the bell until a person saw its page here, and stays a row. That mark is
 // of its id, as where it stands is: never the frame's, kept by every list that has the id, gone with the row or the session.
 static void once(void)
@@ -1062,6 +1103,7 @@ int main(void)
     sent_row_gone();
     lines();
     agents();
+    turn_started();
     once();
     stamps();
     forgotten();
