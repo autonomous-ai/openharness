@@ -20,7 +20,7 @@ const flush = (): Promise<void> => new Promise((resolve) => { setImmediate(resol
  * roots known to answer from the start; `realpath` gives `real <path>` and records each call, and throws for a path in
  * `unreadable`.
  */
-function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [] }: { stat?: FolderCheckDeps['stat']; known?: string[] } = {}) {
+function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [], realpath }: { stat?: FolderCheckDeps['stat']; known?: string[]; realpath?: FolderCheckDeps['realpath'] } = {}) {
   let time = 0
   const timers: { at: number; fire(): void }[] = []
   const calls: string[] = []
@@ -32,11 +32,11 @@ function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [] }
     platform,
     stat: realStat ?? ((path) => new Promise((resolve, reject) => { calls.push(path); pending.push({ path, resolve, reject }) })),
     known: () => known,
-    realpath: (path) => {
+    realpath: realpath ?? (async (path) => {
       realpaths.push(path)
       if (unreadable.has(path)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
       return `real ${path}`
-    },
+    }),
     now: () => time,
     after: (ms) => {
       const timer = { at: time + ms, fire: () => {} }
@@ -909,6 +909,20 @@ describe('folderCheck', () => {
     await mac.resolve('/work', 'dir')
     expect(mac.realpaths).toEqual([])
     expect(mac.canonical('/work')).toBeUndefined()
+  })
+
+  it('Windows: a real path still being taken holds no answer, and is kept once it settles', async () => {
+    // A share that answers within the bound still takes a network round trip per path component to give its real path:
+    // the check answers without it, and the Windows Store list reads it once it came.
+    let settle!: (real: string) => void
+    const folders = rig('win32', { realpath: () => new Promise((resolve) => { settle = resolve }) })
+    const found = await folders.ask('\\\\nas\\s\\p')
+    await folders.resolve('\\\\nas\\s\\p', 'dir')
+    expect(found.answer).toBe('folder')
+    expect(folders.canonical('\\\\nas\\s\\p')).toBeUndefined()
+    settle('\\\\nas\\s\\real')
+    await flush()
+    expect(folders.canonical('\\\\nas\\s\\p')).toBe('\\\\nas\\s\\real')
   })
 
   it('Windows: a folder that answers only past its bound keeps no real path, and none is taken', async () => {
