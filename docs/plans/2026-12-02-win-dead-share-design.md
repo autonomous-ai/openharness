@@ -116,29 +116,42 @@ core's. The transcript reads were made safe by #4691.
   call on a dead computer in 3 ms with `UNKNOWN`, from its own memory of the failure, and that is still a computer that
   does not answer. On any other root (a local drive) such an error is `missing`, as today (a test holds this). Which
   code a share that is gone on a computer that answers gives is checked on the VM (expected `ENOENT`: then `missing`,
-  as today).
+  as today). Stated limit: a mapped drive whose computer does not answer, asked after a core restart while Windows
+  still remembers the failure, gets a fast network error on a root this core never saw pass its bound, so it answers
+  `missing`, as today.
+
+The cwd repair alone asks `checkGone(path)`, which tells `gone` (a stat that failed with `ENOENT`, the one proof a
+folder is not there) apart from `missing`; every other caller gets `missing` for it.
 
 On Windows:
 
 - **Root.** `\\host\share` (also through `\\?\UNC\host\share`), compared without case; or the drive letter (`z:`).
   Anything else (a device path, which #4691 refuses as a transcript) is its own root.
 - **Bound.** A caller waits at most 2 s for its answer. The call itself goes on in the background until Windows ends
-  it, and its answer updates what is known about the root.
+  it, and its answer updates what is known about the root. A root is judged on the call's own 2 s, counted from its
+  stat's start: a call that began late in its caller's bound (after a slot, or behind another call) and answers within
+  its own 2 s is a root that answers.
 - **One call per root.** While a call on a root is pending, another check on the same root waits for that call (within
   its own bound) and is answered from it: an answer of any kind means the root answers, and its own stat is then made.
 - **At most two roots not known to answer.** A root is known to answer once a call on it settled within the bound
   with an answer that is not a network error. The drive of the core's own data folder and the system drive
-  (`%SystemDrive%`) are known to answer from the start: the core has just read its registry there. At most 2 calls on
-  roots not known to answer are pending at once; a third such check waits for a slot within its bound, and gets
-  `not-answering` when none frees. So at most 2 pool threads are ever held by computers that do not answer.
+  (taken from the file system, not `%SystemDrive%`) are known to answer from the start: the core has just read its
+  registry there. On those drives the memory is per folder, not per root: one folder under `C:` that is a link to a
+  share whose computer does not answer quiets that folder, not the drive. At most 2 calls on roots not known to answer
+  are pending at once; a third such check waits for a slot within its bound, and gets `not-answering` when none frees.
+  A call that missed its bound holds a slot until it settles, on any root, as it holds a pool thread until Windows
+  ends it. So at most 2 pool threads are held by computers that do not answer, but for one stated limit: several
+  shares that had answered and stop at once each make a call with no slot, so for their first 2 s they can hold more
+  than two.
   Known limit, from that rule: while two computers that do not answer are being asked (each for up to about 43 s, at
   most once per memory period), a third root never asked before (a second local disk, say) is not asked, and its check
   says `not-answering`; a held row on it starts at the next pass after a slot frees.
 - **Not answering, remembered.** A root whose call passed the bound (or failed with a network error, above) is not
   answering for a while from that moment: 1 minute the first time, doubling each time it is asked again and still does
-  not answer, at most 15 minutes. A check in that time answers `not-answering` at once, with no call. A call that
-  settles with an answer that is not a network error clears it (the computer answered, slowly), and the next time
-  starts at 1 minute again.
+  not answer, at most 15 minutes. A check in that time answers `not-answering` at once, with no call, but for a
+  person's request (Requests, below). A call that settles with an answer that is not a network error clears it (the
+  computer answered, slowly), and the next time starts at 1 minute again. The root is logged as answering again only
+  when a call answers within its bound: one that answers only past it misses again at its next call.
 
 On macOS and Linux the check is the same stat as today, awaited, with no bound and no grouping: the result is the
 same for every folder. (A test holds this.)
@@ -147,7 +160,8 @@ same for every folder. (A test holds this.)
 
 - Before the restore pass, the start checks each distinct root of the saved rows at once (one call per root, the two
   slot limit above), so the start waits at most one bound in all, not one per row. A root with no answer in that
-  check (past the bound, or no slot) is `not-answering` for the whole restore pass, so no row waits again.
+  check (past the bound, or no slot) is `not-answering` for the whole restore pass, so no row waits again. Until the
+  boot's restore ends, a check that finds no slot answers `not-answering` at once rather than wait a bound per row.
 - Restore asks `checkFolder` for each row it rebuilds (instead of `workspaceMissing`):
   - `folder`: launched as today.
   - `missing`: today's `CWD_NOT_FOUND`, today's words.
@@ -157,10 +171,15 @@ same for every folder. (A test holds this.)
     The held passes after ready check it again (no sooner than the memory above lets a new call go: 1 minute, growing
     to 15) and launch it the moment its root answers; `missing` then fails it as today. It stays held until its
     computer answers or the person closes it: it is never failed for waiting.
-- cwd repair: a row whose check is not `folder` is left as it is this start (the repair runs again next start), and
-  its `realpathSync` runs only after a `folder` answer.
-- A held row a person restarts goes through the held restart path as today (`heldLaunches.ts` `restartHeld`): it is
-  asked again at once (within the bound) and answers the held words if its computer still does not answer.
+- cwd repair: only `ENOENT` changes a cwd. A drifted row is moved to its transcript's folder only when its folder
+  answers `folder` (and does not resolve to the transcript's) or `gone`; any other error (`UNKNOWN` on a local drive,
+  `EACCES`, `EPERM`), a file, or `not-answering` never moves it or its forks, and it is left for a later start. A
+  transcript-less fork follows its source's move only when its own folder answers `folder` or `gone`. Its
+  `realpathSync` runs only after a `folder` answer.
+- A held row a person restarts goes through the held restart path as today (`heldLaunches.ts` `restartHeld`): its
+  folder is asked with a fresh call first (Requests, below), a held pass's launch of it already running is let end,
+  and if its computer still does not answer the restart is answered `SERVICE_UNAVAILABLE` with the held words by that
+  call, with no restore.
 
 ### Requests
 
@@ -173,12 +192,20 @@ on the folder (the worktree guard included), and a harness's runtime paths after
   `The computer this folder is on does not answer. Try again when it does.` (Clients already show this code; no client
   change.)
 
+Every person's request asks fresh (`again(path)`, `checkFolderAgain`): a call bounded at 2 s, one per root, within the
+two slots, never answered from the 1-15 minute memory or the start's look, as its computer may answer again within
+them. An adoption's request and the external-resume pass it starts ask fresh too. The held passes and the
+external-resume retry loop, which ask every few seconds, answer from memory (`checkFolder`).
+
 ### Lists and discovery
 
 - `storeAgents` on Windows: a row's canonical path is the one taken (`realpathSync`) when its folder last answered
   `folder` (kept in memory by the check, per folder); a row never checked is given as saved. No call on a folder is
-  made from a list, so a computer that stops answering after start never holds a list. On macOS and Linux the list
-  takes `realpathSync` as today.
+  made from a list, so a computer that stops answering after start never holds a list. After ready, on Windows, one
+  background pass checks each row's folder not kept yet, one at a time within the bound and slots
+  (`core/wifiAgents.ts` `checkListedFolders`), so a pane that outlived the core and a discovered agent get their real
+  path too. Stated limit: until that pass reaches a row, and for a row whose computer does not answer, the Store's
+  `WORKSPACE_IN_USE` guard compares the saved path. On macOS and Linux the list takes `realpathSync` as today.
 - The worktree guard (`blocksFolder`) answers "not blocked" without touching the folder when no worktree job runs (its
   answer today in that case), and asks `checkFolder` first when one does.
 - Discovery's adoption asks `checkFolder` instead of `existsSync`.
@@ -248,6 +275,12 @@ on the folder (the worktree guard included), and a harness's runtime paths after
 - A person's restart of a row held for its folder makes a fresh call bounded at 2 s, never answered from the 1-15 minute
   memory, still one pending call per root and two slots.
 - The cwd repair moves a drifted row to its transcript's folder as today only when its check answers `missing`; on
-  `not-answering` it never rewrites its cwd and never moves it.
+  `not-answering` it never rewrites its cwd and never moves it (narrowed after review: `ENOENT` only, below).
 - Adoption on a folder whose computer does not answer: `CWD_NOT_FOUND`, "The computer this folder is on does not answer.
   Try again when it does."
+- After review: every person's request (resume, restart, retarget, fork, create, terminal open, adoption) asks with a
+  fresh bounded call; held passes and the external-resume retry loop answer from memory.
+- After review: only `ENOENT` changes a cwd in the repair; any other error, a file or `not-answering` never moves a row
+  or its forks.
+- After review: on Windows, after ready, one background pass checks each row's folder once so the Store's list keeps its
+  real path; until then the `WORKSPACE_IN_USE` guard uses the saved path, a stated limit.

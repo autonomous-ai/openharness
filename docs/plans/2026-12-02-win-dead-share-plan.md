@@ -68,7 +68,11 @@ share a file.
   no slots, no canonical path, and the start's look asks nothing.
 - How the callers reach the check: a request imports `folderNotAnswering` from `lib/workspaceCheck.ts`, as it imports
   `workspaceMissing` today, and refuses only `not-answering`; its existing synchronous check stays after it, so `missing`
-  and `folder` give exactly today's answer. Restore, the cwd repair and the inspector take `checkFolder` as a dependency
+  and `folder` give exactly today's answer. `folderNotAnswering` asks with `checkFolderAgain` (`folders.again`) by
+  default: every person's request makes a fresh bounded call, never answered from memory (decision 6). The external
+  preflight and the inspector take a `fresh` flag: an adoption's request and the pass it starts ask fresh, the
+  external-resume retry loop's passes ask `checkFolder`, from memory, as do the held passes through restore.
+  Restore, the cwd repair and the inspector take `checkFolder` as a dependency
   (restore in place of `workspaceMissing`), the real one by default where a default is named. The worktree guard
   (`blocksFolder`) is reached only after its caller asked (all four do: create, terminal open, external preflight,
   resume's `resumeChecked`), so it asks nothing itself, and with no worktree job it touches nothing.
@@ -87,12 +91,14 @@ share a file.
 
 ## Review Focus
 
-1. A share that is gone on a computer that answers (`\\localhost\noshare\proj`): the design expects `ENOENT`, so `missing`.
+1. A share that is gone on a computer that answers: the design expects `ENOENT`, so `missing`.
    Were it a network code, such rows would be held for ever instead of failed. Verification 6f measures it on the VM; a
    network code there stops the merge and goes back to the orchestrator.
 2. A root known to answer that stops answering (a NAS mapped as `Z:` that answered at start): its first call after that
-   takes no slot, so several such roots at once hold more than two pool threads until Windows ends their calls. Task 2
-   pins that such a root needs a slot from its first missed bound on.
+   takes no slot; from its missed bound it holds one until it settles, and the root needs one again. Stated limit:
+   several such roots stopping at once can hold more than two pool threads for their first 2 s. And a mapped drive
+   asked after a core restart while Windows still remembers the failure gets a fast network error on a root this core
+   never saw miss a bound: `missing`, as today.
 3. A row held for days: a held pass every 30 s for ever (the existing backoff's cap), its check answered from memory.
    Task 8 prints the per-row hold line once a start, not every pass; Verification 6g measures the core's idle CPU.
 4. A slow root that answers (each stat 1-2 s) is known to answer, so restore's checks on it run one row after another,
@@ -111,6 +117,15 @@ share a file.
    check answers `missing`; on `not-answering` its cwd is never rewritten and it is never moved (task 9).
 5. Adoption on a folder whose computer does not answer: `CWD_NOT_FOUND` with `The computer this folder is on does not
    answer. Try again when it does.` (task 11).
+
+After review (the orchestrator, 2026-12-02):
+
+6. Every person's request (resume, restart, retarget, fork, create, terminal open, adoption) asks with a fresh bounded
+   call; held passes and the external-resume retry loop answer from memory (tasks 2 and 14).
+7. Only `ENOENT` changes a cwd in the repair: decision 4 narrowed; any other error, a file or `not-answering` never
+   moves a row or its forks (task 9).
+8. On Windows, after ready, one background pass checks each row's folder once so the Store's list keeps its real path;
+   until then the `WORKSPACE_IN_USE` guard uses the saved path, a stated limit (task 10).
 
 ---
 
@@ -238,9 +253,11 @@ export const SLOTS = 2, ROOTS_KEPT = 256, CANONICAL_KEPT = 1024
    *  A root it got no answer from (past the bound, or no slot) is not-answering, with no call, until endWarm. Windows only. */
   warm(paths: Iterable<string | null | undefined>): Promise<void>
   endWarm(): void
-  /** A person asked again (task 14): the next check on [path]'s root is not answered from its memory (its quiet period
-   *  or the start's look) but makes a call, bounded as any. Windows only; nothing kept off Windows. */
-  again(path: string): void
+  /** A person's request (decision 6): [path] asked with a call, bounded as any (one call a root, the two slots), never
+   *  answered from memory (its quiet period or the start's look). Off Windows, check. */
+  again(path: string): Promise<FolderAnswer>
+  /** check, with `gone` (a stat that failed with ENOENT) told apart from `missing`: the cwd repair's (task 9). */
+  checkGone(path: string): Promise<FolderAnswer | 'gone'>
   /** Windows: the real path taken when [path] last answered 'folder'; undefined when never, and always off Windows. */
   canonical(path: string): string | undefined
 ```
@@ -251,11 +268,18 @@ Rules added to task 1's:
 - A call on a root not known to answer first takes one of `SLOTS`, waiting for one until its caller's deadline. With none
   by then it is `not-answering`, with no call, no memory and no log; the checks waiting on that root get `not-answering`
   too, and one of them whose deadline passes while the root only waits for a slot sets no memory either.
-- A slot is given back when its stat settles, not at the bound, and goes to the oldest check still waiting for one.
-- `again(path)` marks the root once: its next check skips the quiet period and the start's look and goes on as task 1's
+- A slot is given back when its stat settles, not at the bound, and goes to the oldest check still waiting for one. A
+  call that missed its bound holds a slot until it settles, on any root (one on a known root takes it then).
+- A root is judged on the call's own bound, from its stat's start, not its caller's: a call that began late (after a
+  slot, or behind another call) and answers within its own 2 s is a root that answers. "Answers again" is logged only
+  for an answer within the bound; a later one clears the memory but not the log state.
+- On a root `known()` names, the memory is per folder, not per root: a folder there that links to a share whose
+  computer does not answer quiets that folder, not the drive.
+- From the start's look to `endWarm`, a check that finds no slot answers `not-answering` at once, as the look would.
+- `again(path)` is the check itself, made fresh: it skips the quiet period and the start's look and goes on as task 1's
   loop does with no memory. A call already pending on the root is waited for, not doubled (one call per root); a call of
-  its own still takes a slot. A missed bound then counts as any other (the period doubles); a root that answers clears.
-  Only that next check: the one after it is answered from memory again.
+  its own still takes a slot. A missed bound counts as any other (the period doubles); a root that answers clears. It
+  leaves no flag: the next plain check is answered from memory.
 - After a `folder` answer on Windows, `realpath(path)` is kept (a throw keeps nothing).
 - Past `ROOTS_KEPT` the oldest root with no pending call that `known()` does not name leaves; past `CANONICAL_KEPT` the
   oldest canonical path leaves.
@@ -274,12 +298,11 @@ Rules added to task 1's:
   - `warm: a root with no answer is not-answering for the pass, with no call, until endWarm`: the dead ones and the one
     with no slot; after `endWarm`, the one with no slot makes its call.
   - `warm asks nothing on macOS and Linux`.
-  - `again: a person's restart makes a fresh call within the bound`: `\\h\s\p` misses a bound; at 10_000 `again` then a
-    check makes a call, `not-answering` at 12_000, the next period 120_000; the check after it makes no call. A second
-    case: the fresh call settles `folder` at 500 ms, and the root is cleared ("answers again" logged).
-  - `again: one call per root and the slots still hold`: with the root's call pending, `again` and a check make no
-    second call; with two dead calls pending on other roots, `again` and a check make no call and answer `not-answering`
-    at the bound.
+  - `again: a person's request makes a fresh call within the bound`: `\\h\s\p` misses a bound; at 10_000 `again` makes a
+    call, `not-answering` at 12_000, the next period 120_000; a plain check after it makes no call. A second case: the
+    fresh call settles `folder` at 500 ms, and the root is cleared ("answers again" logged).
+  - `again: one call per root and the slots still hold`: with the root's call pending, `again` makes no second call;
+    with two dead calls pending on other roots, `again` makes no call and answers `not-answering` at the bound.
   - `again: a root the start's look got no answer from makes its call before endWarm`.
   - `canonical paths, on Windows only`: `folder` keeps `realpath` once; `missing` keeps nothing and leaves an earlier one;
     on `darwin` `realpath` is never called and `canonical` is undefined.
@@ -444,26 +467,27 @@ Test: `cli/src/core/terminals/open.spec.ts`.
 
 **Files:** Modify `cli/src/lib/cwdRepair.ts`. Test: `cli/src/lib/cwdRepair.spec.ts`.
 
-- `CwdRepairDeps` gains `checkFolder?: (path: string) => Promise<FolderAnswer>`, `checkFolder` by default (`main.ts`
-  unchanged).
+- `CwdRepairDeps` gains `checkFolder?: (path: string) => Promise<FolderAnswer | 'gone'>`, `folders.checkGone` by
+  default (`main.ts` unchanged). Decision 7: only `ENOENT` (`gone`) changes a cwd; any other error (`UNKNOWN` on a local
+  drive, `EACCES`, `EPERM`), a file or `not-answering` never moves a row or its forks.
 - Before the transaction, the rows (live and saved) whose transcript applies and whose folder name is not their
   transcript's project folder (`project.directoryOf(row.cwd) !== basename(dirname(row.transcriptPath))`, the test
   `belongs` makes first) have their distinct folders asked, all at once.
-- `repairedCwd(row, log, answers: ReadonlyMap<string, FolderAnswer>)`: a name match asks nothing (as today);
-  `not-answering` returns the row's cwd unchanged, never its transcript's folder; `missing` goes on as today's failed
-  `realpath` does (moved to its transcript's folder), with no call; `folder` asks `belongs` (its `realpathSync`) as today.
-  Decision 4: of the rows whose check is not `folder`, only `missing` moves.
+- `repairedCwd(row, log, answers)`: a name match asks nothing (as today); a folder not asked, `not-answering` and
+  `missing` leave the row as it is, never at its transcript's folder; `gone` goes on as today's failed `realpath` does
+  (moved to its transcript's folder), with no call; `folder` asks `belongs` (its `realpathSync`) as today.
 - A transcript-less fork (`inherit`) is asked too, in the same up-front batch (a fork of an engine that keeps
-  transcripts by folder, with a cwd): `not-answering` never inherits its source's folder; `folder` and `missing` inherit
-  as today.
+  transcripts by folder, with a cwd): it inherits its source's move only when its own folder answers `folder` or
+  `gone`.
 
 - [ ] **Step 1: the failing tests.**
   - `a drifted row whose folder's computer does not answer is never rewritten or moved` (live and saved; today it is
     moved): after the repair its `cwd` is exactly as saved, `registry.setCwd` and `stoppedAgents.patch` not called for
     it, no `[repair] … cwd repaired` line, and the summary's counts are 0.
-  - `a drifted row whose folder is missing is moved as today, its folder never resolved` (`realpathSync` not called).
+  - `a drifted row whose folder is gone (ENOENT) is moved as today, its folder never resolved` (`realpathSync` not
+    called); `UNKNOWN` on a local drive, `EACCES`, `EPERM` and a file move nothing.
   - `a fork whose folder's computer does not answer never inherits its source's move` (its source moved, its folder
-    `missing`); `a fork whose folder answers or is missing inherits as today`.
+    `gone`); `a fork whose folder answers or is gone inherits as today`.
   - `a row named as its transcript's folder asks nothing`.
   - `each folder is asked once, all at once` (two rows on one folder: one ask; every ask made before any answers).
 - [ ] **Step 2: red.** `npx vitest run src/lib/cwdRepair.spec.ts`.
@@ -475,14 +499,23 @@ Test: `cli/src/core/terminals/open.spec.ts`.
 
 **Effort:** medium. **Depends on:** 2.
 
-**Files:** Modify `cli/src/core/wifiAgents.ts` (`canonicalPath`, 20-23). Test: `cli/src/core/wifiAgents.spec.ts`.
+**Files:** Modify `cli/src/core/wifiAgents.ts` (`canonicalPath`, 20-23; `checkListedFolders`), `cli/src/core/main.ts`
+(after `[cli] ready`, wiring only). Test: `cli/src/core/wifiAgents.spec.ts`.
 
 `export function canonicalPath(path: string | null, platform = process.platform, kept = (p: string) => folders.canonical(p)): string | null`:
 off Windows `realpathSync` as today; on Windows `kept(path) ?? path`, no call on the folder.
 
+`export function checkListedFolders(paths, platform = process.platform, check = folders): Promise<void>` (decision 8):
+on Windows, once after ready, each distinct row folder with no canonical path kept is checked, one at a time, within the
+bound and slots, so a pane that outlived the core and a discovered agent get their real path; nothing elsewhere.
+`main.ts`: `void checkListedFolders(registry.list().map((row) => row.cwd))` right after `[cli] ready`. Stated limit:
+until the pass reaches a row, and for a row whose computer does not answer, `wifiCreate`'s `WORKSPACE_IN_USE` guard
+compares the saved path.
+
 - [ ] **Step 1: the failing tests.** `on Windows a row's folder is the one kept when it last answered, else as saved; a
   list touches no folder` (a temporary folder whose real path differs, `/var` → `/private/var`); `on macOS and Linux it
-  is resolved as today`.
+  is resolved as today`; `after ready a row never checked is listed by its real path on Windows` (each folder once, one
+  at a time, a kept one and null not asked; nothing asked on macOS and Linux).
 - [ ] **Step 2: red.** `npx vitest run src/core/wifiAgents.spec.ts`.
 - [ ] **Step 3: implement.**
 - [ ] **Step 4: green**, `npm run typecheck`.
@@ -569,16 +602,18 @@ before any synchronous call on it), and the tests (task 1's and 2's names).
 
 **Consumes:** `folders.again` (task 2).
 
-- `HeldLaunchesDeps` gains `folderAgain?: (path: string) => void` (optional: `lib/restoreAgents.spec.ts` builds it
-  without, and is task 8's); `main.ts` wires `folderAgain: (path) => folders.again(path)`.
-- `restartHeld`, after its `heldFor(before)` check and before `restoreOne`: a row held for `folder` with a cwd calls
-  `folderAgain(before.cwd)`, so the restore it runs makes a fresh call on that root, within the 2 s bound, with one call a
-  root and the two slots (decision 3). Every other held row's restart is as today. Its answer when still held is today's
-  `SERVICE_UNAVAILABLE` with the held words.
+- `HeldLaunchesDeps` gains `folderAgain?: (path: string) => Promise<FolderAnswer>` (optional:
+  `lib/restoreAgents.spec.ts` builds it without, and is task 8's); `main.ts` wires `folderAgain: (path) =>
+  folders.again(path)`.
+- `restartHeld`, first: a row held for `folder` with a cwd awaits `folderAgain(cwd)`, a fresh call on that root within
+  the 2 s bound, with one call a root and the two slots (decisions 3 and 6), then lets a held pass's launch of it already
+  running end. Asked again in turn: if it is still held for `folder` and the call said `not-answering`, it is answered
+  today's `SERVICE_UNAVAILABLE` with the held words by that call, with no restore; otherwise the restore runs as today,
+  answered from the call just made. Every other held row's restart is as today.
 
 - [ ] **Step 1: the failing tests**, in `heldLaunches.spec.ts`:
-  - `a person's restart of a row held for its folder asks its folder again before the restore`: `folderAgain` called once
-    with the row's cwd, before `restore`; the restore holds it again: `SERVICE_UNAVAILABLE` with `FOLDER_HELD`.
+  - `a person's restart of a row held for its folder asks its folder with a call first`: `folderAgain` called once with
+    the row's cwd, before `restore`; told `not-answering`, no restore: `SERVICE_UNAVAILABLE` with `FOLDER_HELD`.
   - `a restart of a row held for another service asks no folder again` (`models`).
 - [ ] **Step 2: red.** `npx vitest run src/core/agents/heldLaunches.spec.ts`.
 - [ ] **Step 3: implement**, and `main.ts`'s wiring.
