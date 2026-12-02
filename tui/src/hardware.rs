@@ -6,7 +6,7 @@ use ratatui::text::Line;
 use serde_json::{Value, json};
 use crate::{app::App, daemon::RpcError, modal::{Modal, PickerKind}, picker::{Picker, Row}};
 
-const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("vi", "Tiếng Việt"), ("es", "Español"), ("fr", "Français"), ("ja", "日本語"), ("it", "Italiano")];
+const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("vi", "Tiếng Việt"), ("es", "Español"), ("fr", "Français"), ("ja", "日本語"), ("it", "Italiano"), ("de", "Deutsch")];
 fn text(value: &Value, key: &str) -> String { value[key].as_str().unwrap_or("").into() }
 fn clean(s: &str) -> String { s.chars().filter(|c| !c.is_control()).collect() }
 
