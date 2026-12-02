@@ -177,6 +177,8 @@ WINDOWS_SPEC_FOLDER_IMPORTS = (
                                              "processTable", "publishedGridConfig", "registry", "runtimeInstall",
                                              "selfUpdate", "sessionSearch/externals/support", "signOut",
                                              "terminalBackend.contract", "terminalRuntime")),
+    # gitBashNode.spec.ts runs them in Git Bash.
+    "store/tools/runtimes.sh", "store/tools/local-ai/toolchain/node.sh",
 )
 # A spec tests the module beside it named up to its first dot: secureState.spec.ts tests secureState.ts.
 WINDOWS_SPEC_MODULES = {str(PurePosixPath(spec).with_name(PurePosixPath(spec).name.split(".")[0] + ".ts"))

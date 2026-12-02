@@ -103,7 +103,7 @@ def windows_folder_spec_imports(root):
     """Each tracked test file windows.yml's 'src/lib/windows/' filter takes, whatever its name, with the tracked files
     outside cli/src/lib/windows/ it runs. Vitest takes a filter as a case-insensitive substring of a test file's path
     from cli/, among the files vitest.config.ts collects (*.spec.ts, *.test.ts)."""
-    tracked = set(subprocess.check_output(["git", "ls-files", "-z", "--", "cli"], cwd=root, text=True).split("\0"))
+    tracked = set(subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0"))
     filters = [entry for listed in windows_yml_paths(root) for entry in listed if entry == "src/lib/windows/"]
     imports = {}
     for spec in sorted(path for path in tracked if re.search(r"\.(spec|test)\.ts$", path)
