@@ -437,7 +437,8 @@ static void notice_turn(int by)
 }
 // The bell of the face that shows `face`. Every agent with a Needs you row counts, read or not, on its own face too and
 // a proceeding one as well: with no bell, a row that was set aside could not be opened again (Diego, 2026-11-30). But a
-// `once` row, which only `--done` closes today, counts until a person saw its page: then the pull opens it (C7).
+// `once` row, a Harness pane's card (only `--done` closes a waiting one there today), counts until a person saw its page:
+// then the pull opens it (C7, Diego 2026-12-02).
 static unsigned needs_bell(const char *face)
 {
     return (unsigned)ht_needs_agents(&needs) + notice_unread(face);

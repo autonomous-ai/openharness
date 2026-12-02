@@ -3865,8 +3865,8 @@ static void needs_never_checks(void) {
     puts("needs: none, every view stays as it was PASS");
 }
 /*
- * C7 (Diego, 2026-12-02; the PM's answers a and b): a `once` row, a waiting card in a Harness pane that only `--done`
- * closes today, counts on the bell until a person saw its page, and stays a row the pull from the top opens. Seen: the
+ * C7 (Diego, 2026-12-02; the PM's answers a and b): a `once` row, a waiting or plain card in a Harness pane, counts on
+ * the bell until a person saw its page, and stays a row the pull from the top opens. Seen: the
  * person opened it, turned to it, or touched the glass or pressed the button while it was there, past its dead time.
  * Whatever else took the page off the glass leaves it counted: on doubt, the bell rings.
  */
