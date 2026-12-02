@@ -528,7 +528,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       const folded = after ? { history: upTo.history.concat(after.history), live: upTo.live.concat(after.live), turnOpen: after.turnOpen } : upTo
       // The dead turn is the history's last only while no turn began after it: a later open of a kept boundary finds the
       // new engine's own turns there, and the last of them, over, is history as any (the core recaps it, `settled`).
-      abandoned = closedThere && !folded.turnOpen && !after!.history.concat(after!.live).some(event => event.type === 'turn_started')
+      abandoned = closedThere && !folded.turnOpen && !after!.history.some(event => event.type === 'turn_started')
       historyTurnOpen = abandoned || folded.turnOpen
       initial = folded.live
       lastStarted = folded.history.findLast(event => event.type === 'turn_started') ?? null
