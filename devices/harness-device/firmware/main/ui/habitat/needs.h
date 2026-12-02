@@ -20,7 +20,8 @@ typedef struct {
     char id[16], agent[48], name[40], engine[12], machine[40], text[240], where[24];
     uint32_t received_ms, age_s;
     uint8_t act, kind, state;
-    // once: the bell counts it only until `seen`, a person saw its page here (C7). `seen` is of its id, as `state` is.
+    // once: the bell counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02). `seen` is of its id,
+    // as `state` is, and a ring clears it.
     bool ring, take, once, seen;
 } ht_need_t;
 typedef struct {
