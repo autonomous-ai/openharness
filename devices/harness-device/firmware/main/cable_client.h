@@ -223,7 +223,13 @@ void cable_client_send_focus(const char *agent_id);
 // came up on its own. The window opens a tab for a tap; for a question it only brings the agent forward
 // when it is already on screen, and otherwise leaves the desk alone (a reconnect re-shows every
 // unanswered question, and each used to open a tab).
-void cable_client_send_open(const char *agent_id, const char *reason);
+// `row` is the id of the Needs you row that was tapped, as an agent may have more than one card; NULL for every other
+// open.
+void cable_client_send_open(const char *agent_id, const char *reason, const char *row);
+
+// Clarify on a Needs you row, answered by one `clarify.result` with the same `request`. The dial names the card and the
+// button and never a text. False: nothing went.
+bool cable_client_clarify(const char *id, const char *request);
 
 // One report of a finger on the glass, on its way to the window on the computer.
 //

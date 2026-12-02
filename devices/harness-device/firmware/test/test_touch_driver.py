@@ -27,7 +27,7 @@ code=r'''
 #define pdMS_TO_TICKS(x) (x)
 typedef int esp_err_t;
 static void *controller=(void*)1, *io=(void*)1;
-static atomic_uint presses, failures, inferred, last_press;
+static atomic_uint presses, failures, inferred, last_press, last_down;
 static atomic_bool held, controller_ready;
 static struct {int touch;} b={9217};
 static const void *board_(void) { return &b; }
@@ -35,6 +35,7 @@ static const void *board_(void) { return &b; }
 typedef struct {uint32_t ms; int rc; bool down; uint16_t x,y;} sample_t;
 static sample_t *samples; static int count, at, forwarded_down, forwarded_up, canceled, woke;
 static bool asleep;
+static unsigned down_at[16];   // when touch_stats says a finger was last on the glass, after each sample
 static int power_off_at, power_on_at, sleep_on_lock, locks;
 /* What the UI behind the driver sees: the same events habitat_touch() gets, reduced to the gesture that a
    completed contact makes. A horizontal swipe, a vertical swipe or a tap — the three things Focus tells apart
@@ -43,7 +44,7 @@ static struct {bool active,booped;int x0,y0,x1,y1,creature,mood;} gallery;
 static jmp_buf stop;
 static int64_t esp_timer_get_time(void) { return samples[at].ms*1000ll; }
 static bool open_touch(void) {controller=(void*)1;return true;}
-static void ulTaskNotifyTake(int a,int t) { (void)a;(void)t;if(++at==count)longjmp(stop,1); }
+static void ulTaskNotifyTake(int a,int t) { (void)a;(void)t;down_at[at]=atomic_load(&last_down);if(++at==count)longjmp(stop,1); }
 static int esp_lcd_touch_read_data(void *c) {
  (void)c;if(at==power_off_at)asleep=true;if(at==power_on_at)asleep=false;return samples[at].rc;
 }
@@ -121,6 +122,13 @@ int main(void) {
  // Screen power may change after the initial wake check, while waiting for the UI lock.
  RUN_POWER(off_mid_swipe,-1,-1,2);
  assert(gallery.creature==0&&!gallery.booped&&canceled==1&&forwarded_up==0);
+ // A swallowed contact is still a finger on the glass: after a bad reading, and after the touch that woke it.
+ RUN(broken_contact,false);assert(down_at[0]==0&&down_at[2]==40&&down_at[3]==40&&down_at[4]==200&&down_at[5]==200);
+ RUN(read_error,false);assert(down_at[1]==0&&down_at[2]==40&&down_at[3]==40);
+ RUN(wake,true);assert(down_at[1]==20&&down_at[2]==20);
+ // Nothing but bad readings is none.
+ sample_t no_finger[]={ {300,2,0,0,0},{320,1,0,0,0},{340,0,1,900,220},{360,0,0,0,0} };
+ atomic_store(&last_down,0);RUN(no_finger,false);assert(down_at[3]==0);
  puts("touch driver: PASS (production task + a gesture recorder; ACK/error recovery, wake gestures, power off/on during contact and sleep at dispatch)");
 }
 '''

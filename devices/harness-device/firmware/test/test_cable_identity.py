@@ -24,6 +24,7 @@ code = r'''
 #include <limits.h>
 enum { native_name_max = NAME_MAX };
 #include "cable_client.h"
+#include "ui/habitat/needs.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -38,6 +39,10 @@ code += typedef('cable_agent_t',source)
 code += r'''
 _Static_assert(sizeof(((cable_agent_t *)0)->name) == 40, "roster names retain protocol capacity");
 _Static_assert(sizeof(((cable_agent_t *)0)->machine) == 40, "machine names retain protocol capacity");
+_Static_assert(sizeof(((ht_need_t *)0)->agent) == ID_MAX, "a needs row holds whole every agent the roster can");
+_Static_assert(sizeof(((ht_need_t *)0)->name) == CABLE_NAME_MAX, "needs names retain protocol capacity");
+_Static_assert(sizeof(((ht_need_t *)0)->machine) == CABLE_NAME_MAX, "needs machines retain protocol capacity");
+#define EXT_RAM_BSS_ATTR
 #define portMAX_DELAY 0
 static struct { uint64_t before; cable_agent_t rows[CABLE_MAX_AGENTS]; uint64_t after; } storage;
 static cable_agent_t *s_agents=storage.rows;
@@ -78,10 +83,17 @@ static bool ui_question_show(const char *id,const char *name,const char *machine
     snprintf(shown_request,sizeof shown_request,"%s",request?request:"");return !list;
 }
 static void audio_notify_done(void) { beeps++; }
+static unsigned need_calls;
+static int need_count;
+static ht_need_t need_rows[HT_NEEDS_MAX];
+static bool ui_needs_replace(const ht_need_t *rows,int n,int total) {
+    (void)total;assert(!held&&n>=0&&n<=HT_NEEDS_MAX);need_calls++;need_count=n;
+    memcpy(need_rows,rows,(size_t)n*sizeof *rows);return false;
+}
 static uint32_t welcome_features;
 bool cable_client_supports(uint32_t features) { return (welcome_features & features) == features; }
 '''
-for name in ['str_of','bool_of','caps_of','handle_agent','handle_swarms','handle_notifications','handle_models','count_of','handle_apps','handle_question']:
+for name in ['str_of','bool_of','caps_of','handle_agent','handle_swarms','handle_notifications','handle_models','count_of','handle_apps','handle_question','need_text','handle_needs']:
     code += function(name)
 code += r'''
 static cJSON *object(const char *key,const char *value) {
@@ -218,6 +230,23 @@ int main(void) {
         p=cJSON_Parse("{\"id\":\"q1\",\"tier\":\"list\",\"questions\":[]}");assert(p);handle_question(p,"a");cJSON_Delete(p);
         assert(shows==shows_before+1&&!shown_list&&beeps==beeps_before+1);
     }
+    // A needs row's agent and id are what a press names back: a whole agent of the roster's capacity is held, and one that
+    // is longer is no row at all, as is one whose id is longer than a row's.
+    welcome_features=CABLE_FEATURE_NEEDS;
+    p=cJSON_CreateObject();assert(p);items=cJSON_AddArrayToObject(p,"items");assert(items);
+    const char *agents[]={longer,exact,exact,"agent"},*ids[]={"0123abcd","0123abcde","0123456789abcdef","0123456789abcde"};
+    for(int i=0;i<4;i++) {
+        cJSON *row=object("id",ids[i]);assert(cJSON_AddItemToArray(items,row));
+        assert(cJSON_AddStringToObject(row,"agentId",agents[i])&&cJSON_AddStringToObject(row,"text","Ship it?")&&
+            cJSON_AddStringToObject(row,"kind","card")&&cJSON_AddNumberToObject(row,"ageS",0));
+    }
+    handle_needs(p);cJSON_Delete(p);bounds();
+    assert(need_calls==1&&need_count==2&&!strcmp(need_rows[0].agent,exact)&&!strcmp(need_rows[0].id,"0123abcde"));
+    assert(!strcmp(need_rows[1].agent,"agent")&&!strcmp(need_rows[1].id,"0123456789abcde"));
+    p=cJSON_CreateObject();assert(p);handle_needs(p);assert(need_calls==1);
+    assert(cJSON_AddItemToObject(p,"items",cJSON_CreateObject()));handle_needs(p);assert(need_calls==1);
+    assert(cJSON_ReplaceItemInObjectCaseSensitive(p,"items",cJSON_CreateArray()));handle_needs(p);assert(need_calls==2&&!need_count);
+    cJSON_Delete(p);
     printf("Protocol identities: exact %u-byte targets / %zu-byte profiles, overlong/duplicate rejection, malformed lists preserve state, fixed row bounds PASS\n",ID_MAX-1,sizeof profile-1);
 }
 '''

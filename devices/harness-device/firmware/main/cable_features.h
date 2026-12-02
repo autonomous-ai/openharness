@@ -20,6 +20,9 @@ enum {
     // The daemon sends a question the dial was already told back as a `tier: "list"` row. Without it
     // the dial treats such a frame as an alert, so an older daemon never mutes a ring.
     CABLE_FEATURE_QUESTION_TIER = 1u << 8,
+    // The daemon sends the Needs you rows (`needs`) and takes an answer to one: `replyId`, `clarify`, `agent.open`'s `id`.
+    // Without it the dial has today's screens, with no buttons.
+    CABLE_FEATURE_NEEDS = 1u << 9,
 };
 
 // Optional welcome field. Older daemons omit it and retain the core voice,
