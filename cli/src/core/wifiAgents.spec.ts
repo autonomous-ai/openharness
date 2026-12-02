@@ -90,7 +90,7 @@ describe('the agents as the Wi-Fi device lists them', () => {
           return path.startsWith('\\\\') ? new Promise(() => {}) : Promise.resolve({ isDirectory: () => true })
         },
         known: () => ['c:'],
-        realpath: (path) => (path === 'C:\\link' ? 'C:\\work' : path),
+        realpath: async (path) => (path === 'C:\\link' ? 'C:\\work' : path),
         now: () => Date.now(),
         after: (ms) => {
           let timer: NodeJS.Timeout | undefined

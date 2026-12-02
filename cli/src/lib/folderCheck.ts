@@ -1,5 +1,6 @@
-import { realpathSync } from 'node:fs'
+import { realpath } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import { promisify } from 'node:util'
 import { env } from '../config/env.js'
 import { systemRoot } from './windows/powershell.js'
 
@@ -58,8 +59,9 @@ export interface FolderCheckDeps {
   stat(path: string): Promise<{ isDirectory(): boolean }>
   /** Roots known to answer from the start, read at the first Windows check. */
   known(): readonly string[]
-  /** The real path of a folder, taken on Windows right after it answered `folder`. */
-  realpath(path: string): string
+  /** The real path of a folder, taken on Windows in the background once it answered `folder`: on a share it is a network
+   *  round trip per path component. */
+  realpath(path: string): Promise<string>
   /** Monotonic milliseconds. */
   now(): number
   after(ms: number): { promise: Promise<void>; cancel(): void }
@@ -79,7 +81,8 @@ export interface FolderCheck {
   /** A person's request: [path] asked with a call, bounded as any (one call a root, the two slots), never answered from
    *  memory (its quiet period or the start's look), as its computer may answer again within them. Off Windows, check. */
   again(path: string): Promise<FolderAnswer>
-  /** Windows: the real path taken when [path] last answered `folder`; undefined when never, and always off Windows. */
+  /** Windows: the real path taken once [path] answered `folder`; undefined until that settles or when never, and always
+   *  off Windows. */
   canonical(path: string): string | undefined
 }
 
@@ -119,6 +122,8 @@ interface Root {
 export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
   const roots = new Map<string, Root>()
   const canonicals = new Map<string, string>()
+  /** Folders whose real path is being taken: one call each, however often they answer meanwhile. */
+  const taking = new Set<string>()
   let known: ReadonlySet<string> | undefined
   /** Below zero while calls past their bound that took no slot still hold their pool threads. */
   let free = SLOTS
@@ -213,17 +218,20 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     next()
   }
 
-  const keep = (path: string): void => {
-    // Taken once: a realpath is a synchronous call, and a folder that answers is checked again and again.
-    let real = canonicals.get(path)
-    if (real === undefined) {
-      // Not readable now: nothing is kept, and its next answer tries again.
-      try { real = deps.realpath(path) } catch { return }
-    }
+  const store = (path: string, real: string): void => {
     // Moved to the end: the one that leaves is the one that answered least recently.
     canonicals.delete(path)
     canonicals.set(path, real)
     if (canonicals.size > CANONICAL_KEPT) canonicals.delete(canonicals.keys().next().value!)
+  }
+  const keep = (path: string): void => {
+    // Taken once: a folder that answers is checked again and again, and each realpath is a round trip on a share.
+    const real = canonicals.get(path)
+    if (real !== undefined) return store(path, real)
+    if (taking.has(path)) return
+    taking.add(path)
+    // Not readable now: nothing is kept, and its next answer tries again.
+    void deps.realpath(path).then((found) => store(path, found), () => {}).finally(() => taking.delete(path))
   }
 
   /** This check's own stat, the root's one call until it settles. Past its bound it goes on until Windows ends it,
@@ -352,7 +360,8 @@ export const folders: FolderCheck = createFolderCheck({
   stat: (path) => stat(path),
   // The core has just read its registry on its data folder's drive, and Windows runs from its own.
   known: () => [folderRoot(env.ADAPTER_DATA_DIR), folderRoot(systemRoot())],
-  realpath: (path) => realpathSync(path),
+  // Not fs.promises.realpath: its answers differ from realpathSync's, which the off-Windows readers use.
+  realpath: promisify(realpath),
   now: () => performance.now(),
   after,
   log: (line) => console.log(line),

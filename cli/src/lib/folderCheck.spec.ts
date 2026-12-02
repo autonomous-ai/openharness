@@ -219,7 +219,7 @@ describe('folderCheck', () => {
         platform: 'win32',
         stat: (path) => path === DEAD[0] ? new Promise(() => {}) : stat(path),
         known: () => [],
-        realpath: (path) => path,
+        realpath: async (path) => path,
         now: () => performance.now(),
         after,
         log: (line) => { lines.push(line) },

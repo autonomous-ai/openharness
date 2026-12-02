@@ -285,7 +285,7 @@ describe('a folder on a computer that does not answer (Windows)', () => {
     let most = 0
     const stat = (path: string) => new Promise<never>(() => { pending.push(path); most = Math.max(most, pending.length) })
     const folders = createFolderCheck({
-      platform: 'win32', stat, known: () => [], realpath: (path) => path, now: () => 0,
+      platform: 'win32', stat, known: () => [], realpath: async (path) => path, now: () => 0,
       after: () => ({ promise: new Promise(() => {}), cancel: () => {} }), log: () => {},
     })
     // The Git read stats its folder first (repositoryPaths).
