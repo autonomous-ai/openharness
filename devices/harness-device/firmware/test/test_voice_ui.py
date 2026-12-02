@@ -63,7 +63,6 @@ static struct {
     bool needs_under, needs_news; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
     char voice_need[16], selected_tab[64], stop_agent[64];
     char clarify_request[24], clarify_where[24]; uint32_t clarify_ms; bool clarify_shut;
-    char needs_off[HT_NEEDS_MAX][16];
     int boot_view; uint32_t boot_began;
     char title[80], message[256], voice_target[64], voice_engine[12], pending_focus[64], pending_machine[64], opening_notice[48], voice_upload[24];
     struct { bool valid, supported, loading, pending, uncertain; uint32_t revision, deadline; int index; char error[120],speech_error[96],agent[64],token[48],request[64]; struct { bool can_text; } item[4]; } q;

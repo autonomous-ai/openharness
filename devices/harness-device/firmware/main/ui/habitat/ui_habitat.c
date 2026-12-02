@@ -268,9 +268,6 @@ static EXT_RAM_BSS_ATTR struct {
     char clarify_request[24], clarify_where[24];
     uint32_t clarify_ms;
     bool clarify_shut;       // its page was up as the last list came, and nothing was touched or moved since
-    // The cards whose agent's turn started since they were new: off that face (D2), still on the bell and their pages.
-    // Ids of needs rows alone, "" = free: a mark goes with its row, so at most one a row.
-    char needs_off[HT_NEEDS_MAX][16];
     hit_t hits[24];
     int hit_count, pressed;
     bool touch_down, touch_cancelled;
@@ -1023,25 +1020,6 @@ static int working(void)
         n += s.agents[i].busy;
     return n;
 }
-// That row's mark off its agent's face, or -1.
-static int needs_off_at(const char *id)
-{
-    for (int i = 0; i < HT_NEEDS_MAX; i++)
-        if (s.needs_off[i][0] && !strcmp(s.needs_off[i], id)) return i;
-    return -1;
-}
-// The row that agent's face waits with, of those still on it: its oldest that does not proceed, else its oldest.
-static const ht_need_t *face_need(const char *agent)
-{
-    const ht_need_t *first = NULL;
-    for (int i = 0; i < needs.count; i++) {
-        const ht_need_t *row = &needs.row[i];
-        if (strcmp(row->agent, agent) || needs_off_at(row->id) >= 0) continue;
-        if (!ht_need_proceeds(row)) return row;
-        if (!first) first = row;
-    }
-    return first;
-}
 // The open question's prompt for this agent, as its notice carries it, else the words of the row it waits with; NULL when
 // it has neither. A pane question has both, and the notice is what its own screens answer.
 static const char *question_prompt(const char *id)
@@ -1049,7 +1027,7 @@ static const char *question_prompt(const char *id)
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return s.notice[i].summary[0] ? s.notice[i].summary : "Needs your answer";
-    const ht_need_t *row = face_need(id);
+    const ht_need_t *row = ht_needs_of(&needs, id);
     if (row) return row->text[0] ? row->text : "Needs your answer";
     return NULL;
 }
@@ -1058,18 +1036,7 @@ static bool is_question(const char *id)
     for (int i = 0; i < s.notice_count; i++)
         if (s.notice[i].question && !strcmp(id, s.notice[i].agent_id))
             return true;
-    return face_need(id) != NULL;
-}
-// D2 (Diego 2026-12-02): a new turn of that agent began, so its face lets go of the cards it has. Each mark has its row's
-// id, and the rows' ids are distinct: there is always a free slot.
-static void needs_turn_started(const char *agent)
-{
-    for (int i = 0; i < needs.count; i++) {
-        const ht_need_t *row = &needs.row[i];
-        if (row->kind != HT_NEED_CARD || strcmp(row->agent, agent) || needs_off_at(row->id) >= 0) continue;
-        for (int k = 0; k < HT_NEEDS_MAX; k++)
-            if (!s.needs_off[k][0]) { COPY(s.needs_off[k], row->id); break; }
-    }
+    return ht_needs_of(&needs, id) != NULL;
 }
 static uint16_t color(unsigned rgb)
 {
@@ -4461,8 +4428,9 @@ static void event(const char *id, const char *session, const char *kind, const c
     }
     if (kind && (!strcmp(kind, "processing") || !strcmp(kind, "summarizing"))) {
         if (!restore) {
-            // A new turn, as the face counts one: the daemon sends turn.started again all through a turn under way.
-            if (!m->busy || ms() - m->last_busy > BUSY_FUSE_MS) needs_turn_started(id);
+            // A new turn, as the face counts one, takes its agent's cards off the face (D2). Not every turn.started: the
+            // daemon sends it again all through a turn under way.
+            if (!m->busy || ms() - m->last_busy > BUSY_FUSE_MS) ht_needs_turn_started(&needs, id);
             if (!m->busy) {
                 m->busy_ms = ms();
                 m->activity[0] = 0;
@@ -4908,13 +4876,6 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
     for (int i = 0; i < count; i++) goes = goes && strcmp(rows[i].id, shown);
     if (goes) ht_needs_aside(&needs);
     bool rings = ht_needs_replace(&needs, rows, count, total, ms());
-    // A mark goes with its row, and a row that rings again (a rouse, its person gone) is on its face again (D2).
-    for (int k = 0; k < HT_NEEDS_MAX; k++) {
-        bool kept = false;
-        for (int i = 0; s.needs_off[k][0] && i < needs.count && !kept; i++)
-            kept = !strcmp(needs.row[i].id, s.needs_off[k]) && !needs.row[i].ring;
-        if (!kept) s.needs_off[k][0] = 0;
-    }
     for (int i = 0; i < needs.count; i++) {
         // Drawn as a notice's words are (notice_add).
         char text[sizeof needs.row[i].text];
@@ -4954,7 +4915,6 @@ void ui_needs_forget(void)
     uint32_t news = notice_paged_rows();
     ht_needs_forget(&needs);
     ht_need_texts_forget(&need_texts);
-    memset(s.needs_off, 0, sizeof s.needs_off);
     s.clarify_request[0] = 0;
     if (s.view == NEEDS) needs_back();
     notice_repage(news);
