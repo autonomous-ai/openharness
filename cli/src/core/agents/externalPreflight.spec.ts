@@ -3,6 +3,7 @@ import { loadEngine } from '../../engines/inProcess.js'
 import { engineHooks } from '../../engines/hooks.js'
 import { buildEngineCommandArgv, refusePermissionFlagIfUnsupported } from '../../lib/engineLaunch.js'
 import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
+import { checkFolder, checkFolderAgain } from '../../lib/folderCheck.js'
 import { createExternalPreflight } from './externalPreflight.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { WindowsBatchLaunchRefused } from '../../lib/windows/launch.js'
@@ -34,10 +35,20 @@ it('a conversation whose folder’s computer does not answer is refused with the
   const native = vi.fn()
   const run = setup({ native })
   expect(await run.prepare(row(), session)).toEqual(refusal)
-  expect(folderNotAnswering).toHaveBeenCalledWith('/fixture/work')
+  expect(folderNotAnswering).toHaveBeenCalledWith('/fixture/work', checkFolder)
   expect(run.deps.blocksFolder).not.toHaveBeenCalled()
   expect(native).not.toHaveBeenCalled()
   expect(workspaceMissing).not.toHaveBeenCalled()
+})
+// The retry loop asks every 2 s: from the memory of a computer that did not answer. The pass a person's adoption started
+// asks with a call, as the person's own request does.
+it('asks the folder from memory, or with a call for the pass a person started', async () => {
+  const run = setup()
+  await run.prepare(row(), session)
+  expect(folderNotAnswering).toHaveBeenLastCalledWith('/fixture/work', checkFolder)
+  await run.prepare(row(), session, () => true, true)
+  expect(folderNotAnswering).toHaveBeenLastCalledWith('/fixture/work', checkFolderAgain)
+  expect(checkFolderAgain).toBeTypeOf('function')
 })
 it('holds a takeover Windows would launch through cmd.exe, saying why, before any owner is stopped', async () => {
   vi.mocked(buildEngineCommandArgv).mockImplementationOnce(() => { throw new WindowsBatchLaunchRefused('claude', 'C:\\tools\\claude.cmd') })

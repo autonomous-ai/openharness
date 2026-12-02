@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { FolderAnswer } from './folderCheck.js'
+import { folders, type FolderAnswer } from './folderCheck.js'
 import { folderNotAnswering, workspaceMissing } from './workspaceCheck.js'
 
 describe('workspaceMissing', () => {
@@ -40,5 +40,16 @@ describe('folderNotAnswering', () => {
     const unasked = told('not-answering')
     for (const cwd of [null, undefined, '']) expect(await folderNotAnswering(cwd, unasked)).toBeNull()
     expect(unasked).not.toHaveBeenCalled()
+  })
+
+  // A person's request means now: its computer may answer again within the 1-15 minutes it is remembered not to.
+  it("asks as a person's request does: with a call, never from the memory of a computer that did not answer", async () => {
+    const again = vi.spyOn(folders, 'again').mockResolvedValue('folder')
+    const remembered = vi.spyOn(folders, 'check').mockResolvedValue('not-answering')
+    try {
+      expect(await folderNotAnswering('\\\\192.0.2.1\\x\\proj')).toBeNull()
+      expect(again).toHaveBeenCalledExactlyOnceWith('\\\\192.0.2.1\\x\\proj')
+      expect(remembered).not.toHaveBeenCalled()
+    } finally { vi.restoreAllMocks() }
   })
 })

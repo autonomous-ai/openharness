@@ -11,12 +11,12 @@ import { createExternalSessions } from '../../services/externalSessions.js'
 import { createExternalResumes, type ExternalResumeDeps } from './externalResume.js'
 import { stopExternalOwner } from './externalOwner.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
-import { checkFolder } from '../../lib/folderCheck.js'
+import { checkFolder, checkFolderAgain } from '../../lib/folderCheck.js'
 import { FOLDER_HELD, FOLDER_NOT_ANSWERING } from '../../lib/workspaceCheck.js'
 vi.mock('./externalOwner.js', () => ({ stopExternalOwner: vi.fn(async () => false) }))
 vi.mock('../../lib/folderCheck.js', async (real) => {
   const actual = await real<typeof import('../../lib/folderCheck.js')>()
-  return { ...actual, checkFolder: vi.fn(actual.checkFolder) }
+  return { ...actual, checkFolder: vi.fn(actual.checkFolder), checkFolderAgain: vi.fn(actual.checkFolderAgain) }
 })
 
 const cwd = mkdtempSync(join(tmpdir(), 'external-resume-'))
@@ -624,24 +624,57 @@ it('launches a conversation held behind a record-less Claude in its folder once 
 // held for `folder` in the restore's words, and counted with the start's rows held for a folder (heldLaunches.ts).
 it.each(['first read', 'preflight', 'final read'] as const)('holds an adoption for its folder when its computer does not answer at the %s', async (at) => {
   const test = setup()
-  if (at === 'first read') vi.mocked(checkFolder).mockResolvedValueOnce('folder').mockResolvedValue('not-answering')
+  // The request and the pass it starts are the person's: each read asks the folder with a call.
+  const asked = vi.mocked(checkFolderAgain)
+  if (at === 'first read') asked.mockResolvedValueOnce('folder').mockResolvedValue('not-answering')
   if (at === 'preflight') vi.mocked(test.deps.preflight).mockResolvedValue({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } as never)
-  if (at === 'final read') vi.mocked(checkFolder).mockResolvedValueOnce('folder').mockResolvedValueOnce('folder').mockResolvedValue('not-answering')
+  if (at === 'final read') asked.mockResolvedValueOnce('folder').mockResolvedValueOnce('folder').mockResolvedValue('not-answering')
   try {
     const id = await test.stage(); await test.controller.settled()
     expect(test.rows.get(id)).toMatchObject({ launch: { state: 'held', service: 'folder', detail: FOLDER_HELD }, externalResume: { phase: 'waiting' } })
     expect(test.deps.launch).not.toHaveBeenCalled()
-  } finally { vi.mocked(checkFolder).mockReset() }
+  } finally { asked.mockReset() }
 })
 
 // The folder can take its 2 s bound: asked after the final read, the owner and turn it admitted on were that old.
 it('asks the folder before the final read, of the folder the conversation was read in', async () => {
-  vi.mocked(checkFolder).mockClear()
+  vi.mocked(checkFolderAgain).mockClear()
   const test = setup()
   const id = await test.stage(); await test.controller.settled()
   expect(test.rows.get(id)?.externalResume?.phase).toBe('admitted')
   // The request's read, the first pass's read, then the final read: its folder is asked before it.
-  const asked = vi.mocked(checkFolder).mock, read = test.inspect.mock
+  const asked = vi.mocked(checkFolderAgain).mock, read = test.inspect.mock
   expect(asked.calls[2]).toEqual([cwd])
   expect(asked.invocationCallOrder[2]).toBeLessThan(read.invocationCallOrder[2]!)
+})
+
+// A person's adoption means now: its folder's computer may answer again within the 1-15 minutes it is remembered not to.
+// The retry loop's passes, every 2 s, ask from that memory.
+it("a person's adoption asks its folder with a call, in its request and the pass it starts; the retry loop from memory", async () => {
+  const again = vi.mocked(checkFolderAgain), remembered = vi.mocked(checkFolder)
+  again.mockClear(); remembered.mockClear()
+  const test = setup()
+  // Found in its request; the pass it starts finds its computer not answering, and holds it.
+  again.mockResolvedValueOnce('folder').mockResolvedValueOnce('not-answering')
+  try {
+    const id = await test.stage(); await test.controller.settled()
+    expect(test.rows.get(id)).toMatchObject({ launch: { state: 'held', service: 'folder', detail: FOLDER_HELD } })
+    expect(again.mock.calls).toEqual([[cwd], [cwd]])
+    expect(remembered).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2000); await test.controller.settled()
+    expect(test.rows.get(id)?.externalResume?.phase).toBe('admitted')
+    expect(again).toHaveBeenCalledTimes(2)
+    expect(remembered).toHaveBeenCalledWith(cwd)
+    expect(vi.mocked(test.deps.preflight).mock.calls.map((call) => call[3])).toEqual([false])
+  } finally { again.mockReset(); remembered.mockReset() }
+})
+
+it("the pass a person's adoption starts asks its preflight with a call; the retry loop's from memory", async () => {
+  const test = setup()
+  vi.mocked(test.deps.preflight).mockResolvedValueOnce({ detail: 'Waiting for the workspace operation to finish.' })
+  const id = await test.stage(); await test.controller.settled()
+  expect(test.rows.get(id)).toMatchObject({ launch: { state: 'held', detail: 'Waiting for the workspace operation to finish.' } })
+  await vi.advanceTimersByTimeAsync(2000); await test.controller.settled()
+  expect(test.rows.get(id)?.externalResume?.phase).toBe('admitted')
+  expect(vi.mocked(test.deps.preflight).mock.calls.map((call) => call[3])).toEqual([true, false])
 })

@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
-import { checkFolder } from '../../lib/folderCheck.js'
+import { checkFolderAgain } from '../../lib/folderCheck.js'
 import { FOLDER_NOT_ANSWERING } from '../../lib/workspaceCheck.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createTerminalOpener, type TerminalOpenerDeps } from './open.js'
 
 vi.mock('../../lib/createAgentPane.js', () => ({ createAndRegisterPane: vi.fn() }))
-vi.mock('../../lib/folderCheck.js', async original => ({ ...await original<object>(), checkFolder: vi.fn(async () => 'folder') }))
+// A person's request: its folder asked with a call, never from memory.
+vi.mock('../../lib/folderCheck.js', async original => ({ ...await original<object>(), checkFolderAgain: vi.fn(async () => 'folder') }))
 
 const row = { agentId: 'shell', engine: 'terminal', launch: { state: 'ready' } } as RegisteredSession
 function setup(over: Partial<TerminalOpenerDeps> = {}) {
@@ -45,16 +46,16 @@ describe('the core terminal launch call', () => {
     expect(createAndRegisterPane).not.toHaveBeenCalled()
   })
   it('refuses a folder whose computer does not answer with the words, before the worktree guard and any pane', async () => {
-    vi.mocked(checkFolder).mockResolvedValueOnce('not-answering')
+    vi.mocked(checkFolderAgain).mockResolvedValueOnce('not-answering')
     const { deps, open } = setup()
     expect(await open({ argv: ['/bin/sh'], cwd: '\\\\192.0.2.1\\x\\proj' }))
       .toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
-    expect(checkFolder).toHaveBeenCalledWith('\\\\192.0.2.1\\x\\proj')
+    expect(checkFolderAgain).toHaveBeenCalledWith('\\\\192.0.2.1\\x\\proj')
     expect(deps.blocksFolder).not.toHaveBeenCalled()
     expect(createAndRegisterPane).not.toHaveBeenCalled()
   })
   it('opens on a missing folder as today', async () => {
-    vi.mocked(checkFolder).mockResolvedValueOnce('missing')
+    vi.mocked(checkFolderAgain).mockResolvedValueOnce('missing')
     expect(await setup().open({ argv: ['/bin/sh'], cwd: '/gone' })).toEqual({ ok: true, agentId: 'shell' })
   })
   it('opens on a backend recovered after boot, as an agent\'s create does, and keeps refusing while there is none', async () => {

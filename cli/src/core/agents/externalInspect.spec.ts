@@ -87,3 +87,19 @@ it('a read given the folder it was read in before asks that folder first, and ag
   expect(await inspect(request, '/work/old')).toEqual({ ...free, session, folder: 'missing' })
   expect(checkFolder.mock.calls).toEqual([['/work/old'], ['/work/proj']])
 })
+
+// A person's own adoption means now: its folder's computer may answer again within the 1-15 minutes it is remembered not to.
+it("a person's read asks its folder with a call, never from memory; every other read from memory", async () => {
+  const session = { ...request, cwd: '/work/proj', title: '', origin: 'terminal' as const, mtime: 1, transcriptPath: null }
+  const call = vi.fn(async (): Promise<ExternalSessionAnswer> => ({ ...free, session }))
+  const checkFolder = vi.fn(async (_: string): Promise<FolderAnswer> => 'not-answering')
+  const checkFolderAgain = vi.fn(async (_: string): Promise<FolderAnswer> => 'folder')
+  const inspect = createExternalInspector({ call, generation: () => 1, checkFolder, checkFolderAgain })
+  expect(await inspect(request, undefined, true)).toEqual({ ...free, session, folder: 'folder' })
+  expect(await inspect(request, '/work/proj', true)).toEqual({ ...free, session, folder: 'folder' })
+  expect(checkFolderAgain.mock.calls).toEqual([['/work/proj'], ['/work/proj']])
+  expect(checkFolder).not.toHaveBeenCalled()
+  expect(await inspect(request)).toEqual({ ...free, session, folder: 'not-answering' })
+  expect(checkFolder).toHaveBeenCalledExactlyOnceWith('/work/proj')
+  expect(checkFolderAgain).toHaveBeenCalledTimes(2)
+})

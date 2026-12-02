@@ -51,6 +51,13 @@ function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [] }
     if (at < 0) throw new Error(`no pending stat of ${path}`)
     return pending.splice(at, 1)[0]!
   }
+  /** What [found] answered so far: undefined while it is pending. */
+  const started = async (found: () => Promise<FolderAnswer>): Promise<{ readonly answer: FolderAnswer | undefined }> => {
+    const seen: { answer: FolderAnswer | undefined } = { answer: undefined }
+    void found().then((answer) => { seen.answer = answer })
+    await flush()
+    return seen
+  }
   return {
     calls,
     lines,
@@ -61,15 +68,11 @@ function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [] }
     check: (path: string) => folders.check(path),
     warm: (paths: Iterable<string | null | undefined>) => folders.warm(paths),
     endWarm: () => folders.endWarm(),
-    again: (path: string) => folders.again(path),
     canonical: (path: string) => folders.canonical(path),
-    /** Starts a check; `answer` is undefined while it is pending. */
-    async ask(path: string): Promise<{ readonly answer: FolderAnswer | undefined }> {
-      const seen: { answer: FolderAnswer | undefined } = { answer: undefined }
-      void folders.check(path).then((answer) => { seen.answer = answer })
-      await flush()
-      return seen
-    },
+    /** Starts a check, as a held pass makes one; `answer` is undefined while it is pending. */
+    ask: (path: string) => started(() => folders.check(path)),
+    /** Starts a check as a person's request makes one: never answered from memory. */
+    askAgain: (path: string) => started(() => folders.again(path)),
     async resolve(path: string, kind: 'dir' | 'file'): Promise<void> {
       take(path).resolve({ isDirectory: () => kind === 'dir' })
       await flush()
@@ -614,20 +617,22 @@ describe('folderCheck', () => {
     }
   })
 
-  it('Windows: again: a person\'s restart makes a fresh call within the bound', async () => {
+  it('Windows: again: a person\'s request makes a call within the bound, never answered from memory', async () => {
     const path = DEAD[0]
     const folders = rig()
     await folders.ask(path)
     await folders.advance(2_000)
     await folders.reject(path, 'UNKNOWN')
     await folders.advance(8_000)
-    folders.again(path)
-    const fresh = await folders.ask(path)
+    // A held pass on the root is answered from memory, with no call.
+    expect((await folders.ask(path)).answer).toBe('not-answering')
+    expect(folders.calls).toHaveLength(1)
+    const fresh = await folders.askAgain(path)
     expect(folders.calls).toHaveLength(2)
     await folders.advance(2_000)
     expect(fresh.answer).toBe('not-answering')
     await folders.reject(path, 'UNKNOWN')
-    // Only that check: the next ones are answered from memory, whose period doubled at its missed bound.
+    // The passes after it are answered from memory, whose period doubled at its missed bound.
     expect((await folders.ask(path)).answer).toBe('not-answering')
     await folders.advance(119_999)
     expect((await folders.ask(path)).answer).toBe('not-answering')
@@ -636,12 +641,14 @@ describe('folderCheck', () => {
     await folders.ask(path)
     expect(folders.calls).toHaveLength(3)
 
+    // Its computer answers again: the person's request is answered by its call, and goes on.
     const back = rig()
     await back.ask(path)
     await back.advance(2_000)
     await back.reject(path, 'UNKNOWN')
-    back.again(path)
-    const answered = await back.ask(path)
+    expect((await back.ask(path)).answer).toBe('not-answering')
+    const answered = await back.askAgain(path)
+    expect(back.calls).toHaveLength(2)
     await back.advance(500)
     await back.resolve(path, 'dir')
     expect(answered.answer).toBe('folder')
@@ -655,8 +662,7 @@ describe('folderCheck', () => {
     const pending = rig()
     await pending.ask(path)
     await pending.advance(2_000)
-    pending.again(path)
-    const waiting = await pending.ask(path)
+    const waiting = await pending.askAgain(path)
     await pending.advance(2_000)
     expect(waiting.answer).toBe('not-answering')
     expect(pending.calls).toEqual([path])
@@ -675,8 +681,7 @@ describe('folderCheck', () => {
     await full.reject(path, 'UNKNOWN')
     await full.ask(DEAD[1])
     await full.ask(DEAD[2])
-    full.again(path)
-    const refused = await full.ask(path)
+    const refused = await full.askAgain(path)
     await full.advance(2_000)
     expect(refused.answer).toBe('not-answering')
     expect(full.calls).toEqual([path, DEAD[1], DEAD[2]])
@@ -690,26 +695,22 @@ describe('folderCheck', () => {
     expect(full.calls).toEqual([path, DEAD[1], DEAD[2], path])
   })
 
-  it('Windows: again: only the path asked again', async () => {
+  it('Windows: again: a held pass on another row of the same computer is still answered from memory', async () => {
     const folders = rig()
     const [row, other] = ['\\\\192.0.2.1\\x\\a', '\\\\192.0.2.1\\x\\b']
     await folders.ask(row)
     await folders.advance(2_000)
     await folders.reject(row, 'UNKNOWN')
     await folders.advance(8_000)
-    folders.again(row)
-    // A held pass checks another row on the same computer before the person's restart reaches its own check.
+    await folders.askAgain(row)
     expect((await folders.ask(other)).answer).toBe('not-answering')
-    expect(folders.calls).toEqual([row])
-    await folders.ask(row)
     expect(folders.calls).toEqual([row, row])
   })
 
-  it('again on a root never asked keeps nothing, on every platform', async () => {
+  it('again: a call as any check makes, on a root never asked and off Windows', async () => {
     for (const platform of ['win32', 'darwin'] as const) {
       const folders = rig(platform)
-      folders.again('\\\\h\\s\\p')
-      const seen = await folders.ask('\\\\h\\s\\p')
+      const seen = await folders.askAgain('\\\\h\\s\\p')
       await folders.resolve('\\\\h\\s\\p', 'dir')
       expect(seen.answer, platform).toBe('folder')
       expect(folders.calls, platform).toEqual(['\\\\h\\s\\p'])
@@ -727,8 +728,7 @@ describe('folderCheck', () => {
     await folders.reject(d1, 'UNKNOWN')
     expect((await folders.ask(nas)).answer).toBe('not-answering')
     expect(folders.calls).toEqual([d1, d2])
-    folders.again(nas)
-    const fresh = await folders.ask(nas)
+    const fresh = await folders.askAgain(nas)
     expect(folders.calls).toEqual([d1, d2, nas])
     await folders.resolve(nas, 'dir')
     expect(fresh.answer).toBe('folder')
