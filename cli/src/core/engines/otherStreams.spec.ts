@@ -213,6 +213,18 @@ describe('the other engines\' streams, as the core holds them', () => {
     run.streams.stop()
   })
 
+  it('keeps the boundary past a turn begun with no prompt: amp opens one when its prompt record is missing, which no fold without the boundary ends the dead turn at', async () => {
+    const run = setup()
+    run.sessions.set('s1', row('s1', 'amp'))
+    const sent = () => run.answers.open.mock.calls.at(-1)![0]
+    await run.streams.open(row('s1', 'amp'), { ...OPEN, end: 40, abandonAt: 40 })
+    run.answers.open.mockResolvedValueOnce(ok(opened({ frames: [frame(1, { events: [{ type: 'turn_started', payload: { userMessage: '' } }] })] })))
+    await run.streams.open(row('s1', 'amp'), OPEN)
+    await run.streams.open(row('s1', 'amp'), OPEN)
+    expect(sent()).toMatchObject({ abandonAt: 40 })
+    run.streams.stop()
+  })
+
   it('a stream moved to another transcript, by its tail or by its worker\'s reopen, keeps no boundary of the one it left', async () => {
     vi.useFakeTimers()
     const run = setup(), moved = { ...row(), transcriptPath: '/t/moved.jsonl' }
