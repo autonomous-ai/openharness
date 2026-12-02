@@ -148,6 +148,21 @@ describe('the core\'s start-up order (core/main.ts)', () => {
     expect(source).toContain('installedHooks?.close()')
   })
 
+  it('looks at the saved folders\' roots before the cwd repair, waits for that look after it, and ends it once the boot restored', () => {
+    // The repair's own asks join the look's calls; a root the look got no answer from is asked again only after
+    // `endWarm` (lib/folderCheck.ts): dropped, those roots would read not answering for good.
+    const source = code(SOURCE)
+    const at = (needle: string): number => {
+      const index = source.indexOf(needle)
+      expect(index, `core/main.ts still contains \`${needle}\``).toBeGreaterThan(-1)
+      return index
+    }
+    const repair = at('await repairProjectCwds({')
+    expect(at('const warmed = folders.warm(')).toBeLessThan(repair)
+    expect(at('\n  await warmed\n')).toBeGreaterThan(repair)
+    expect(at('\n  folders.endWarm()\n')).toBeGreaterThan(at('await heldLaunches.boot('))
+  })
+
   it('settles the installed copy\'s Node record, and leaves the launcher and the service to the master', () => {
     // A core on Node 24 has nothing left holding it back (lib/nodeMigration.ts `settleNodeMigration`). Pointing the
     // launcher and the service definition at the Node it runs on is the master's, once this core is up
