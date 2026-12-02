@@ -937,8 +937,10 @@ static void needs_follow(void)
     if (s.needs_turned && !needs_carousel.animating) {
         s.needs_turned = false;
         ht_needs_saw(&needs);
-        ht_needs_settled(&needs);   // the page left is back at 0; one settled back on keeps its place
     }
+    // At rest the page left is back at 0, and one settled back on keeps its place. Whether this rest turned a page or not:
+    // a contact on the slide takes the turn as its own, and its rest is no turn.
+    if (!needs_carousel.animating && !needs_carousel.touching) ht_needs_settled(&needs);
 }
 // To the page beside; past the last row's is the news.
 static void needs_step(int by, uint32_t now)
