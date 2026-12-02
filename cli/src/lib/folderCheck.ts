@@ -59,8 +59,8 @@ export interface FolderCheckDeps {
   stat(path: string): Promise<{ isDirectory(): boolean }>
   /** Roots known to answer from the start, read at the first Windows check. */
   known(): readonly string[]
-  /** The real path of a folder, taken on Windows in the background once it answered `folder`: on a share it is a network
-   *  round trip per path component. */
+  /** The real path of a folder, taken on Windows in the background once it answered `folder`, as a call on its root (one
+   *  a root, bounded and in the slots as a stat): on a share it is a network round trip per path component. */
   realpath(path: string): Promise<string>
   /** Monotonic milliseconds. */
   now(): number
@@ -87,10 +87,11 @@ export interface FolderCheck {
 }
 
 interface Call {
-  path: string
+  /** The folder it answers; none for a real path, after which a check waiting on it makes its own call. */
+  path?: string
   /** What it answered, for the checks waiting on it. */
   answer: Promise<FolderFinding>
-  /** When its stat began; undefined while it waits for a slot. */
+  /** When it began; undefined while it waits for a slot. */
   started?: number
 }
 
@@ -122,8 +123,6 @@ interface Root {
 export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
   const roots = new Map<string, Root>()
   const canonicals = new Map<string, string>()
-  /** Folders whose real path is being taken: one call each, however often they answer meanwhile. */
-  const taking = new Set<string>()
   let known: ReadonlySet<string> | undefined
   /** Below zero while calls past their bound that took no slot still hold their pool threads. */
   let free = SLOTS
@@ -206,7 +205,7 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
       })
     })
   }
-  /** Given back when the stat settles, not at the bound: until Windows ends the call it holds its pool thread. */
+  /** Given back when the call settles, not at the bound: until Windows ends the call it holds its pool thread. */
   const release = (): void => {
     free++
     // A call past its bound took a slot without waiting for one: handed over only once one is free.
@@ -224,23 +223,24 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     canonicals.set(path, real)
     if (canonicals.size > CANONICAL_KEPT) canonicals.delete(canonicals.keys().next().value!)
   }
-  const keep = (path: string): void => {
+  /** [root]'s call has just settled with [path] a folder. */
+  const keep = (root: Root, path: string): void => {
     // Taken once: a folder that answers is checked again and again, and each realpath is a round trip on a share.
     const real = canonicals.get(path)
     if (real !== undefined) return store(path, real)
-    if (taking.has(path)) return
-    taking.add(path)
-    // Not readable now: nothing is kept, and its next answer tries again.
-    void deps.realpath(path).then((found) => store(path, found), () => {}).finally(() => taking.delete(path))
+    // Its root's next call, bounded as a stat: on a computer that stops answering right after its folder answered, a
+    // realpath holds a pool thread for 43 s. Its root just answered within its bound, so it takes a slot only once it
+    // misses its own. Not readable now: nothing is kept, and its next answer tries again.
+    void call(root, path, deps.now(), false, 'realpath')
   }
 
-  /** This check's own stat, the root's one call until it settles. Past its bound it goes on until Windows ends it,
-   *  and what it then says is what the root is known by. [since]: when its check began, a bound before its deadline.
-   *  [wait]: for a slot, within that deadline. */
-  async function call(root: Root, path: string, since: number, wait: boolean): Promise<FolderFinding> {
+  /** This check's own stat, or a folder's realpath, the root's one call until it settles. Past its bound it goes on
+   *  until Windows ends it, and what it then says is what the root is known by. [since]: when its check began, a bound
+   *  before its deadline. [wait]: for a slot, within that deadline. */
+  async function call(root: Root, path: string, since: number, wait: boolean, take: 'stat' | 'realpath'): Promise<FolderFinding> {
     const deadline = since + FOLDER_BOUND_MS
     let answered!: (found: FolderFinding) => void
-    const pending: Call = { path, answer: new Promise((resolve) => { answered = resolve }) }
+    const pending: Call = { path: take === 'stat' ? path : undefined, answer: new Promise((resolve) => { answered = resolve }) }
     root.call = pending
     let slotted = root.drive === undefined ? !root.known : slowDrives.has(root.drive)
     if (slotted) {
@@ -254,8 +254,10 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     }
     const started = pending.started = deps.now()
     let late = false
-    const answer = deps.stat(path).then(
-      (found) => found.isDirectory() ? 'folder' as const : 'missing' as const,
+    const taken = take === 'stat'
+      ? deps.stat(path).then((found) => found.isDirectory() ? 'folder' as const : 'missing' as const)
+      : deps.realpath(path).then((real) => { store(path, real); return 'folder' as const })
+    const answer = taken.catch(
       (error: unknown) => NETWORK_ERRORS.has(codeOf(error)) ? 'network' as const : gone(error),
     ).then((kind): FolderFinding => {
       root.call = undefined
@@ -272,11 +274,11 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
       // was before: a folder that answers keeps today's answer.
       if (kind === 'network') return 'missing'
       clear(root, !late)
-      if (kind === 'folder' && !late) keep(path)
+      if (kind === 'folder' && !late && take === 'stat') keep(root, path)
       return kind
     })
     void answer.then(answered)
-    // The root is judged on the call's own bound, from its stat's start: one that began late in its caller's bound
+    // The root is judged on the call's own bound, from its start: one that began late in its caller's bound
     // (after a slot, or behind another call) and answers in time is a root that answers.
     void within(answer, started + FOLDER_BOUND_MS).then((found) => {
       if (found !== undefined) return
@@ -299,7 +301,7 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     for (;;) {
       if (!fresh && (root.missedLook || deps.now() < root.quietUntil)) return 'not-answering'
       const pending = root.call
-      if (!pending) return call(root, path, since, wait)
+      if (!pending) return call(root, path, since, wait, 'stat')
       const found = await within(pending.answer, deadline)
       if (found === undefined) {
         // A call is judged on its own bound: a check waiting on it counts a miss only once the call has run it.
