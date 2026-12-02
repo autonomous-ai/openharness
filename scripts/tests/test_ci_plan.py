@@ -88,7 +88,8 @@ TYPE_NAMES = r"\{\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?(?:\s*,\s*type\s+[\w$]+(?:\s
 REAL_SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
                               r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]"""
                               r"""|^\s*import\s+['"](\.{1,2}/[^'"]+)['"]"""
-                              r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*['"](\.{1,2}/[^'"]+)['"]"""
+                              r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\("""
+                              r"""\s*['"](\.{1,2}/[^'"]+)['"]"""
                               r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
 
 
@@ -588,8 +589,10 @@ class SelectionTests(unittest.TestCase):
             lines = ["import { a,", "  b } from '../multi.js'", "import value, { type Named } from '../mixed.js'",
                      "import '../effect.js'", "import type { OnlyType } from '../typeOnly.js'",
                      "import { type A, type B as C } from '../inlineTypes.js'", "import { here } from './here.js'",
-                     "let typed: typeof import('../typed.js')", "const loaded = new URL('../../loaded.ts', import.meta.url)",
-                     "const cli = new URL('../../..', import.meta.url)", "const dynamic = await import('../dynamic.js')",
+                     "let typed: typeof import('../typed.js')",
+                     "const loaded = new URL('../../loaded.ts', import.meta.url)",
+                     "const cli = new URL('../../..', import.meta.url)",
+                     "const dynamic = await import('../dynamic.js')",
                      "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')"]
             modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
                                                                 "typed", "dynamic", "actual", "windows/here")),
