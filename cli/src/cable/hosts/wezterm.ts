@@ -6,7 +6,7 @@
  * WezTerm's tab of an outer place (docs/plans/2026-11-21-dial-linux-followups-design.md, "The tab"): the WezTerm pane
  * holding a multiplexer's client, found by the client's tty in `wezterm cli list`, and activated after WezTerm is in front.
  */
-import type { HostAdapter, Pane, Place } from './adapter.js'
+import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import { clientTtyForm } from './tabs.js'
@@ -73,13 +73,14 @@ export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & {
       return ran(wezterm, ['activate-pane', '--pane-id', id])
     },
     canType: (pane) => WEZTERM_PANE.test(pane.id) && cli.binary() !== null,
-    async type(pane, text) {
+    async type(pane, text, _engine, atPrompt, session) {
       if (text === '' || text.length > MAX_TEXT || !WEZTERM_PANE.test(pane.id) || sending.has(pane.id)) return false
       const wezterm = cli.binary()
       if (!wezterm) return false
       // `--` keeps words that start with a dash from being read as flags; `--no-paste` types them as keys, so the agent
       // does not take them as a bracketed paste, and Enter, sent on its own, submits them.
-      const send = (words: string) => ran(wezterm, ['send-text', '--pane-id', pane.id, '--no-paste', '--', words])
+      const still = stillThere(session, atPrompt)
+      const send = async (words: string) => still() && ran(wezterm, ['send-text', '--pane-id', pane.id, '--no-paste', '--', words])
       sending.add(pane.id)
       try {
         return await send(text.replace(CONTROL, ' ')) && await send('\r')
@@ -87,6 +88,8 @@ export function createWeztermAdapter(deps: OrcaDeps): HostAdapter & {
         sending.delete(pane.id)
       }
     },
+    // WezTerm names no session: the source's hooks do.
+    pins: true,
     // `list`'s `is_active` is a pane's place in its own tab only, so it cannot say which tab or window has focus:
     // `list-clients` names the pane keyboard input goes to (docs/plans/2026-11-23-dial-wezterm-kitty-focus-follow-design.md).
     async focusedPane() {

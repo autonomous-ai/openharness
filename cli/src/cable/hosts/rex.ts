@@ -20,7 +20,7 @@ import { delimiter, isAbsolute, join } from 'node:path'
 import { binaryFinder } from '../../lib/binaryFinder.js'
 import { INJECT_PASTE_DELAY_BASE_MS, INJECT_PASTE_DELAY_MAX_MS } from '../../lib/submitTiming.js'
 import type { TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
-import type { HostAdapter, Pane, Place } from './adapter.js'
+import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
 import type { PaneSwitch } from './types.js'
@@ -285,10 +285,10 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
   // Per block, the words being typed: two sends at once would mix in its prompt, and a rest then shows nothing.
   const sending = new Set<string>()
 
-  /** One `rex …` where it was found; nothing when it was not. */
-  const rex = async (args: string[]): Promise<{ code: number | null; stdout: string } | undefined> => {
+  /** One `rex …` where it was found; nothing when it was not, or [still] said no once it was. */
+  const rex = async (args: string[], still: () => boolean = () => true): Promise<{ code: number | null; stdout: string } | undefined> => {
     const found = await deps.rex()
-    if (found.state !== 'adopted') return undefined
+    if (found.state !== 'adopted' || !still()) return undefined
     return deps.run(found.path, args, RUN_TIMEOUT_MS)
   }
 
@@ -483,25 +483,28 @@ export function createRexAdapter(deps: RexDeps): HostAdapter & Required<Pick<Hos
       if (!held.running && held.pages !== 0) void drain(pane.id, found[1], found[2])
     },
     canType: (pane) => OWN_PANE.test(pane.id),
-    async type(pane, text, _engine, atPrompt) {
+    async type(pane, text, _engine, atPrompt, agentSession) {
       const found = OWN_PANE.exec(pane.id)
       if (text === '' || text.length > MAX_TEXT || !found || sending.has(pane.id)) return false
       const [, session, block, pidText] = found
       const pid = Number(pidText)
+      const still = stillThere(agentSession, atPrompt)
       sending.add(pane.id)
       try {
         if (!(await foregroundIs(session, block, pid))) return false
         const line = text.replace(CONTROL, ' ')
         // `--` keeps words that start with a dash from being read as flags (the spike: `-n hello --flag` typed as it is).
-        if ((await rex(['send', '-s', session, '-b', block, '--', line]))?.code !== 0) return false
+        if ((await rex(['send', '-s', session, '-b', block, '--', line], still))?.code !== 0) return false
         await wait(rexSettle(line.length))
         // The same checks, asked again after the settle: a turn that started, a prompt that opened, or the agent gone
         // from the block meanwhile would take the Enter.
         if ((atPrompt && !atPrompt()) || !(await foregroundIs(session, block, pid))) return false
-        return (await rex(['send-key', '-s', session, '-b', block, 'enter']))?.code === 0
+        return (await rex(['send-key', '-s', session, '-b', block, 'enter'], still))?.code === 0
       } finally {
         sending.delete(pane.id)
       }
     },
+    // The block's process is the same past `/clear`, and Rex names no session: the source's hooks do.
+    pins: true,
   }
 }

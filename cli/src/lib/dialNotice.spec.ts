@@ -181,9 +181,9 @@ describe('noticeFolder', () => {
 })
 
 describe('isNoticeResult', () => {
-  it('takes the three words and nothing else', () => {
-    for (const word of ['shown', 'no dial', 'limited']) expect(isNoticeResult(word)).toBe(true)
-    for (const other of ['Shown', '', 1, null, undefined]) expect(isNoticeResult(other)).toBe(false)
+  it('takes the four words and nothing else', () => {
+    for (const word of ['shown', 'no dial', 'limited', 'not needed']) expect(isNoticeResult(word)).toBe(true)
+    for (const other of ['Shown', 'not_needed', '', 1, null, undefined]) expect(isNoticeResult(other)).toBe(false)
   })
 })
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Place } from './adapter.js'
+import type { Pane, Place } from './adapter.js'
 import type { HerdrPrompt } from './herdrClient.js'
 import { createHerdrAdapter, herdrPaneParts, type HerdrAdapterDeps } from './herdr.js'
 import { ptyMaker } from './scannedApp.js'
@@ -14,7 +14,7 @@ interface Call { file: string; args: string[]; timeoutMs: number }
  *  says otherwise. */
 function recorder(over: Partial<HerdrAdapterDeps> = {}, codes: Array<number | null> = []) {
   const calls: Call[] = []
-  const prompt = vi.fn(async (_paneId: string, _kind: string, _text: string): Promise<HerdrPrompt> => ({ outcome: 'sent' }))
+  const prompt = vi.fn(async (_paneId: string, _kind: string, _text: string, _session?: string): Promise<HerdrPrompt> => ({ outcome: 'sent' }))
   const socketStamp = vi.fn((): string | undefined => '1:1')
   // No herdr found running: herdr is on PATH or nowhere.
   const client = { prompt, socketStamp, binary: (): string | undefined => undefined }
@@ -28,6 +28,7 @@ function recorder(over: Partial<HerdrAdapterDeps> = {}, codes: Array<number | nu
     platform: 'darwin',
     client,
     front: () => 'terminal-app',
+    names: () => true,
     log: () => {},
     ...over,
   }
@@ -149,6 +150,23 @@ describe('the herdr adapter', () => {
       expect(await adapter.prompt('w1:p2', 'codex', 'run the tests')).toEqual(answer)
       expect(prompt.mock.calls).toEqual([['w1:p2', 'codex', 'run the tests']])
     }
+  })
+
+  // A card's words are for the session that rang it, which the client's read of the pane must name.
+  it('the session a card\'s words are for goes to the client, by the prompt and by type', async () => {
+    const { adapter, prompt } = recorder()
+    expect(await adapter.prompt('w1:p2', 'claude', 'yes', 'S1')).toEqual({ outcome: 'sent' })
+    expect(await adapter.type!(pane('w1:p2:terminal-app'), 'and this', 'claude', () => true, 'S1')).toBe(true)
+    expect(prompt.mock.calls).toEqual([['w1:p2', 'claude', 'yes', 'S1'], ['w1:p2', 'claude', 'and this', 'S1']])
+  })
+
+  // Its read names a session only where herdr's Claude Code integration is in: without it, every card's words would be
+  // refused, however often they are said.
+  it('it holds a card\'s words to their session only in a pane whose session herdr\'s list names', () => {
+    const { adapter } = recorder({ names: (paneId) => paneId === 'w1:p2' })
+    const pins = (id: string) => (adapter.pins as (at: Pane) => boolean)(pane(id))
+    expect(['w1:p2', 'w1:p2:terminal-app', 'w1:p3', 'w1:p3:terminal-app', 'held:w1:p2', 'w1'].map(pins))
+      .toEqual([true, true, false, false, false, false])
   })
 
   it('paneKey is herdr:<pane id>', () => {

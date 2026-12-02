@@ -36,7 +36,10 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
+import { NeedsDial, type NeedRow } from './needs.js'
+import type { ReplyPin } from './notices.js'
 import { QuestionInbox, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
+import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
 import { partitionTexts } from '../lib/questionController.js'
@@ -50,6 +53,10 @@ export const SHOWN_ONLY_PREFIX = 'shown:'
 /** The key of an agent's notice card's one question (cable/notices.ts), which tells it from a prompt an outside agent
  *  waits on: both are shown only, but only the card stays open as its agent moves on. */
 export const NOTICE_KEY = 'notice'
+/** What a dial's hello says of `needs` when it holds the Needs you rows (cable/needs.ts; Diego, 2026-11-30). */
+export const NEEDS_V1 = 'v1'
+/** Said of a press on a card that makes no sense. */
+const NOT_SENT = 'Not sent. Try again.'
 
 const PING_EVERY_MS = 5_000
 /** No bytes of any kind for this long → the handle is dead. Longer than the dial's own 15 s window, so a
@@ -207,6 +214,15 @@ export interface ActivitySnapshot {
 const ACTION_MAX_BYTES = 188
 /** An agent's name and machine on the device (CABLE_NAME_MAX, 40 B with its end). */
 const NAME_MAX = 39
+/** A Needs you row's id, in bytes: a longer one is none. */
+const ROW_ID_MAX = 15
+/** A `clarify` request's id, and the line of its answer, in bytes, as the dial keeps them (firmware ht_needs_t). */
+const CLARIFY_REQUEST_MAX = 23
+const CLARIFY_LINE_MAX = 119
+/** A dial's presses of Clarify reach the host at most this often. */
+const CLARIFY_EVERY_MS = 1_000
+/** The answers kept for a request sent again: a dial has one under way. */
+const CLARIFIES_MAX = 16
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
 const SWARMS_MAX = 24
@@ -404,6 +420,8 @@ export type OpenReason = 'question'
 export type FollowCause = 'prompt' | 'tab' | 'attach' | 'focus' | 'thread' | 'vscode' | 'pane'
 /** What a send answers. `message` is a sentence for the dial, shown in place of the generic one. */
 export type SendOutcome = { ok: true } | { ok: false; machine?: string; reason?: string; message?: string }
+/** What a Clarify answers: the agent it reached, whose app then comes forward. */
+export type ClarifyOutcome = SendOutcome & { agentId?: string }
 
 export type { WindowRoute } from './windowRoute.js'
 import type { WindowRoute } from './windowRoute.js'
@@ -413,7 +431,8 @@ import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
-import type { DialVoiceEnd, DialVoiceFailure } from '../lib/dialUsageContract.js'
+import type { VoiceEnd } from './dialUsage.js'
+import type { DialVoiceFailure } from '../lib/dialUsageContract.js'
 import { APP_IDS, appDisplayName, hostDisplayName } from './hosts/hostDetect.js'
 import { RING_PLACES } from './hosts/select.js'
 import type { AppList, AppPick } from './hosts/types.js'
@@ -519,7 +538,21 @@ export interface CableHost {
   /** How a voice turn ended, once a turn, for the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md):
    *  sent, failed by code, cancelled, or other (a draft, a form field, a search). A reviewed draft's send is told too,
    *  apart from its recording's `other`. */
-  voiceEnded?(end: DialVoiceEnd): void
+  voiceEnded?(end: VoiceEnd): void
+  /** The person's words from the dial reached that agent, by a send that answered ok or by the window's route: its notice
+   *  cards close. Never for a question's answer, a form, a search or a draft's edit. Told after the words' voiceEnded and
+   *  before the dial is told of them: one that says `needs` is sent its rows without those cards first. */
+  spoke?(agentId: string): void
+  /** The card a voice answers, pinned as the voice begins: whom its words go to, and that agent's name. Else the sentence
+   *  that refuses it. */
+  replyPin?(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string }
+  /** Sends the words that answer a pinned card. Ok once they reached its agent, the card gone by then. */
+  sendReply?(pin: ReplyPin, words: string): Promise<SendOutcome>
+  /** Clarify, pressed on that card: its agent is asked to say it again. Ok once that reached it, the card gone by then. */
+  clarify?(id: string): Promise<ClarifyOutcome>
+  /** Brings that agent's app forward and nothing else: no tap, no count, and no dial moves. False when it did not come,
+   *  `superseded` when a later open replaced it before it acted. */
+  bringAgent?(agentId: string): Promise<boolean | 'superseded'>
   focus(agentId: string): void
   /**
    * "Put this one in front of me" — a NOTIFICATION was tapped.
@@ -531,9 +564,10 @@ export interface CableHost {
    *
    * `reason` is why the dial sent it: absent for a person's tap; `'question'` when a question screen
    * came up on its own — the window then only brings the agent forward if it is already on screen,
-   * because a reconnect re-shows every unanswered question and each used to open a tab.
+   * because a reconnect re-shows every unanswered question and each used to open a tab. `rowId` is the Needs you
+   * row the person tapped.
    */
-  openAgent(agentId: string, reason?: OpenReason): void | Promise<void | 'superseded' | { ok: false; error: string }>
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string): void | Promise<void | 'superseded' | { ok: false; error: string }>
   readNotification?(agentId: string, readToken: string): void
   /** The dial asked for a fork of this agent — a second one with its history, opened in the window. */
   forkAgent(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
@@ -570,8 +604,11 @@ export interface CableHost {
   listModels(agentId: string): Promise<string[]>
   /** One agent's last turn summaries, newest first — what a reattached dial needs to redraw its tiles. */
   recentSummaries(agentId: string): Promise<Array<{ recap: string; text: string; fullText?: string }>>
-  /** What the window still has unread, newest first — replayed to a dial that has just attached. */
-  listUnread(): UnreadNotification[]
+  /** What the window still has unread, newest first — replayed to a dial that has just attached. With `needs` (a dial
+   *  that says it), without the cards and the waits, which are its Needs you rows. */
+  listUnread(opts?: { needs?: boolean }): UnreadNotification[]
+  /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
+  needRows?(): NeedRow[]
   /**
    * The custom pets kept on this computer, or null when there is no store (a host that never heard of pets).
    * Read by the session itself on every sync, so a mapping changed while a dial is attached is the one it sees.
@@ -772,6 +809,7 @@ const PET_TRANSIENT = new Set(['timeout', 'unreadable', 'memory', 'busy'])
 type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number;
   selectionId?: string; selection?: Promise<SelectionResult>;
   carry?: CarryRead;
+  reply?: { pin: ReplyPin; name: string };
   question?: { pin?: QuestionSpeech };
   draft?: { pin?: DraftPin };
   search?: { command?: SelectionCommand; pin: Promise<SelectionResult> };
@@ -842,6 +880,16 @@ export class CableSession {
   /** `appCards: 'v1'` (the Harness Pro, docs/plans/2026-11-20-pro-app-data-daemon-design.md): `working` on each `apps`
    *  row, and a change of it alone pushes `apps`. Any other device gets today's `apps` frame byte for byte. */
   private appCards = false
+  /** `needs: 'v1'` (the round dial, docs/plans/2026-11-30-notice-reply-design.md): it holds every card, wait and pane
+   *  question as a row with a ring and a screen of its own, so it is neither asked a card or a wait nor sent one as a
+   *  drawer row (isRow). Off with a host that has no rows: the dial then draws what it always did. */
+  private needs = false
+  private readonly needsDial = new NeedsDial()
+  /** Each press of Clarify's answer and the agent it reached, by its request, oldest first: one sent again gets the answer
+   *  and presses nothing. Kept past the port, as an answer lost with it is why a dial would ask again. */
+  private readonly clarifies = new Map<string, Promise<{ frame: Message; agentId?: string }>>()
+  /** When the host was last asked for one, by performance.now(). Never, at first. */
+  private clarifiedAt = -Infinity
   private playerOffset = 0
   private playerRequest = 0
   private playerLibraryKey = ''
@@ -863,14 +911,14 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.wholePick = false
+    this.questionTier = this.appCards = this.wholePick = this.needs = false
     this.seqOn = false
     this.seq = 0
     this.resyncAt = 0
@@ -1064,9 +1112,10 @@ export class CableSession {
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
   private voiceSegments?: VoiceSegments
   private voiceUploadId = ''
-  /** A recording refused at `voice.begin` (its agent has no `v`), said on `voice.end`: today's firmware drops a voice
-   *  error that arrives before the person lets go. Any later turn, abort or close moves the generation on and drops it. */
-  private voiceRefusal?: { generation: number; message: string; agentId: string }
+  /** A recording refused at `voice.begin` (its agent has no `v`, the card it answers is gone), said on `voice.end`: today's
+   *  firmware drops a voice error that arrives before the person lets go. Any later turn, abort or close moves the
+   *  generation on and drops it. `rows`: the desk did not pin its card, so the dial's rows are said first (rowsFirst). */
+  private voiceRefusal?: { generation: number; message: string; code: DialVoiceFailure; agentId?: string; rows?: boolean }
 
   constructor(
     private readonly host: CableHost,
@@ -1197,6 +1246,7 @@ export class CableSession {
       await this.syncSwarms()
       await this.syncAgents()
       await this.syncPlayerLibrary()
+      await this.syncNeeds()
       void this.refreshFocusedActivity()
     }
   }
@@ -1552,6 +1602,7 @@ export class CableSession {
         this.appFilter = str('appFilter') === 'v1'
         this.questionTier = str('questionTier') === 'v1'
         this.appCards = str('appCards') === 'v1'
+        this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.seqOn = str('board') === 'pro'
         this.seq = 0
         const mac = str('mac') ?? ''
@@ -1587,6 +1638,8 @@ export class CableSession {
             // The dial files a `tier: 'list'` question silently only when told, so a daemon that does not name it never
             // mutes a ring: such a frame stays an alert.
             ...(this.questionTier ? ['question.tier'] : []),
+            // The dial takes the rows, and leaves its own screens for them, only when told.
+            ...(this.needs ? ['needs'] : []),
             // The desktop will carry this device's preferences. A device that does not see this keeps
             // its own settings screens and never reports.
             'settings',
@@ -1632,13 +1685,14 @@ export class CableSession {
           // question): those wait for the push below. Its RAM held every question it was asked, and they went with it.
           this.greeting = true
           this.questionInbox.forget()
+          this.needsDial.greeted(performance.now())
           try {
             const reads = this.host.onDialAttached?.()
             if (reads) await this.awaitAttachReads(reads)
             // Both halves of the test above mean the same thing to this line: a dial with nothing on its
             // screen. A repeat greeting from the same dial on the same image is a keepalive and is skipped,
             // which is the whole reason the branch exists.
-            await this.pushAgents()
+            await this.pushAgents(true)
           } finally {
             // The push's drawer left its questions to here, after it; or the push failed before the drawer, and every
             // open question is asked now.
@@ -1664,6 +1718,9 @@ export class CableSession {
         // ring is re-asserted.
         this.lastRing = []
         this.splitAt = null
+        // Nor does it hold a row. One that rebooted with its port open greets as a keepalive, so this is what says them. Not
+        // while it greets: that push is yet to say them, and what came since the greeting must ring there.
+        if (!this.greeting) this.needsDial.greeted(performance.now())
         await this.pushAgents()
         return
       case 'agents.refresh':
@@ -1811,6 +1868,8 @@ export class CableSession {
         // Only the one reason the window knows; anything else reads as a tap, the older frame's meaning.
         const agentId = str('agentId'), reason = str('reason') === 'question' ? 'question' as const : undefined
         if (!agentId) return
+        const id = str('id')
+        const row: [rowId?: string] = id && Buffer.byteLength(id) <= ROW_ID_MAX ? [id] : []
         // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
         // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
         // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same.
@@ -1831,7 +1890,7 @@ export class CableSession {
           // The dial is on its face now: one the dial cannot bring forward would only add a toast.
           if (this.lacks(agentId, 'f')) return
         }
-        void Promise.resolve(this.host.openAgent(agentId, reason)).then((result) => {
+        void Promise.resolve(this.host.openAgent(agentId, reason, ...row)).then((result) => {
           // A later tap replaced this one before it acted: that tap toasts or moves the face for itself.
           if (result === 'superseded') return
           if (result && !result.ok) return this.toast(result.error)
@@ -2004,6 +2063,9 @@ export class CableSession {
       case 'agent.update':
         if (str('agentId')) this.host.updateAgent(str('agentId')!, str('model'), str('effort'))
         return
+      case 'clarify':
+        await this.clarify(str('id') ?? '', str('requestId') ?? '')
+        return
       case 'voice.begin': {
         this.dropRecording()
         this.abortVoiceSegments()
@@ -2020,6 +2082,21 @@ export class CableSession {
         const draftVoice = 'draftId' in msg || 'draftRevision' in msg || 'draftOp' in msg
         const questionVoice = 'questionToken' in msg || 'questionIndex' in msg
         const carryVoice = 'carryId' in msg
+        // A press of Voice on a card (Diego, 2026-11-30): it answers that card, pinned now, or nothing. Refused, it counts
+        // as carried text that was gone does: no agent was asked.
+        let reply: VoiceTurn['reply']
+        if ('replyId' in msg) {
+          const id = str('replyId'), to = str('agentId')
+          const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
+          const pinned = id && NOTICE_CARD_ID.test(id) && to && alone ? this.host.replyPin?.(id, to) : undefined
+          if (!pinned?.ok) {
+            this.voice = null
+            this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT,
+              rows: pinned !== undefined }
+            return
+          }
+          reply = { pin: pinned.pin, name: dialText(pinned.name, NAME_MAX) }
+        }
         const carry: CarryRead | undefined = !formVoice && !questionVoice && !draftVoice && !searchVoice && carryVoice
           ? (typeof msg.carryId === 'string' && str('agentId') && !('cmd' in msg) && !('selectionId' in msg)
             ? this.passageCarry.read(msg.carryId)
@@ -2068,11 +2145,11 @@ export class CableSession {
         }
         // The dial can still name the previous pane while a focus frame is in flight, or after the
         // devices process restarted. Ordinary dictation belongs to the window's selection at capture
-        // start. Quoted text, carried text, questions and edits already have their own pinned targets.
+        // start. Quoted text, carried text, questions, cards and edits already have their own pinned targets.
         // On an app's ring the host names no selection: the words go to the agent on the dial's face, as with no window.
-        const plain = str('agentId') && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
+        const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain ? this.host.appFocus?.(this.asItself) : undefined
-        const agentId = focused?.agentId ?? str('agentId')
+        const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
@@ -2080,7 +2157,7 @@ export class CableSession {
         const sentence = agentId && terminal ? this.host.voiceRefusal?.(agentId, this.asItself) : undefined
         if (agentId && terminal && (sentence || this.lacks(agentId, 'v'))) {
           this.voice = null
-          this.voiceRefusal = { generation: this.voiceGeneration, agentId,
+          this.voiceRefusal = { generation: this.voiceGeneration, agentId, code: 'refused',
             message: sentence ?? `This agent is in ${this.hostName(agentId)}. Type your reply in ${this.hostName(agentId)}.` }
           return
         }
@@ -2095,6 +2172,7 @@ export class CableSession {
           bytes: 0,
           form,
           carry,
+          reply,
           question,
           draft,
           search,
@@ -2551,8 +2629,70 @@ export class CableSession {
   }
 
   /** How a voice turn ended, for the dial's usage counts. A count never changes what the dial does or is told. */
-  private voiceEnded(end: DialVoiceEnd): void {
+  private voiceEnded(end: VoiceEnd): void {
     try { this.host.voiceEnded?.(end) } catch (error) { this.log(`cable: voice end not counted · ${errorKind(error)}`) }
+  }
+
+  /** The person's words reached that agent. What its cards do never changes what the dial is told. After voiceEnded: a
+   *  card's wait ends by its close, and the count must hold these words already to call it the dial's. */
+  private spoke(agentId: string): void {
+    try { this.host.spoke?.(agentId) } catch (error) { this.log(`cable: cards not closed · ${errorKind(error)}`) }
+  }
+
+  /** The words reached: the dial's rows, without the card they answered or all of that agent's, before its answer, so that
+   *  both agree. Before a refusal of a card's press too: a lost frame may have left it a card that is gone, its buttons on.
+   *  What the rows do never changes the answer: a person told that the words did not reach would say them again. Not
+   *  [always]: when they changed alone. */
+  private async rowsFirst(always = true): Promise<void> {
+    try { await this.syncNeeds(always) } catch (error) { this.log(`cable: needs not sent · ${errorKind(error)}`) }
+  }
+
+  /** Clarify, pressed on a Needs you card (Diego, 2026-11-30): answered whenever its request can be named, as the dial's
+   *  page waits for it. Whether one is sent at all is the host's to say. Then its agent asks again in its own app
+   *  (2026-12-01), which comes forward once, whether or not the dial could be told, and after it: a slow app holds no dial. */
+  private async clarify(id: string, requestId: string): Promise<void> {
+    if (!requestId || Buffer.byteLength(requestId) > CLARIFY_REQUEST_MAX) return
+    const link = this.link
+    let answer = this.clarifies.get(requestId)
+    const asks = !answer
+    if (!answer) {
+      answer = this.askClarify(id).then(({ agentId, ...result }) =>
+        ({ frame: { t: 'clarify.result', id: dialText(id, ROW_ID_MAX), requestId, ...result }, agentId }))
+      this.clarifies.set(requestId, answer)
+      if (this.clarifies.size > CLARIFIES_MAX) this.clarifies.delete(this.clarifies.keys().next().value!)
+    }
+    const { frame, agentId } = await answer
+    if (this.link === link) await this.send(frame)
+    if (asks && agentId) void this.bringClarified(agentId)
+  }
+
+  /** What came of it is the log's alone: Clarify was sent. */
+  private async bringClarified(agentId: string): Promise<void> {
+    try {
+      const opened = await this.host.bringAgent?.(agentId)
+      if (opened === undefined) return
+      this.log(`cable: clarify open → ${opened === true ? 'ok' : opened === false ? 'not opened' : 'superseded'}`)
+    } catch (error) {
+      this.log(`cable: clarify open → failed · ${errorKind(error)}`)
+    }
+  }
+
+  /** What became of it: never a throw. Its agent's own words for a refusal go to the dial and not to the log. */
+  private async askClarify(id: string): Promise<{ ok: boolean; message?: string; agentId?: string }> {
+    const now = performance.now()
+    if (!NOTICE_CARD_ID.test(id) || now - this.clarifiedAt < CLARIFY_EVERY_MS) return { ok: false, message: NOT_SENT }
+    this.clarifiedAt = now
+    let sent: ClarifyOutcome | undefined
+    try {
+      sent = await this.host.clarify?.(id)
+    } catch (error) {
+      // It may have reached its agent.
+      this.log(`cable: clarify → failed · ${errorKind(error)}`)
+      return { ok: false, message: 'Could not send. Check the terminal before trying again.' }
+    }
+    this.log(`cable: clarify → ${sent?.ok ? 'sent' : 'refused'}`)
+    await this.rowsFirst()
+    return sent?.ok ? { ok: true, agentId: sent.agentId } : { ok: false, message: dialText(sent?.message || NOT_SENT, CLARIFY_LINE_MAX) }
   }
 
   /** A recording whose voice.end never came ends here, its one end said: a newer recording, an abort, a cancelled
@@ -2575,7 +2715,7 @@ export class CableSession {
     let ended = !turn && this.voiceRefusal?.generation !== this.voiceGeneration
     const other = review || (!!turn && otherVoice(turn))
     // Said once, as soon as it is decided: the agent's turn the words start may come before the dial is answered.
-    const end = (decided: DialVoiceEnd) => {
+    const end = (decided: VoiceEnd) => {
       if (ended) return
       ended = true
       this.voiceEnded(other ? { outcome: 'other' } : decided)
@@ -2597,7 +2737,7 @@ export class CableSession {
   }
 
   private async answerVoice(segments: VoiceSegments | undefined, review: boolean,
-    decide: (end: DialVoiceEnd) => void): Promise<void> {
+    decide: (end: VoiceEnd) => void): Promise<void> {
     const arrived = performance.now()
     const spoken = Date.now()
     const turn = this.voice
@@ -2613,7 +2753,8 @@ export class CableSession {
     const refusal = this.voiceRefusal?.generation === generation ? this.voiceRefusal : undefined
     this.voiceRefusal = undefined
     if (refusal) {
-      decide({ outcome: 'failed', code: 'refused', agentId: refusal.agentId })
+      decide({ outcome: 'failed', code: refusal.code, agentId: refusal.agentId })
+      if (refusal.rows) await this.rowsFirst()
       await reply({ t: 'voice.error', message: refusal.message }); return
     }
     if (turn?.draft && (!turn.draft.pin || !this.voiceDraft.current(turn.draft.pin))) {
@@ -2748,10 +2889,10 @@ export class CableSession {
 
     // Named an agent: the dial was on a tile and there is nothing to decide.
     let agentId = turn.agentId
-    let agentName = ''
+    let agentName = turn.reply?.name ?? ''
     // The single ring, never the shown app's: who a voice turn may reach must not hang on the app in front, and the
     // backend routing over these candidates must not learn which app that is.
-    const agents = await this.host.listAgents()
+    const agents: CableAgent[] = turn.reply ? [] : await this.host.listAgents()
     if (!current()) return
     if (review && !agentId) {
       await reply({ t: 'voice.error', message: 'Choose a recipient before drafting.' }); return
@@ -2773,7 +2914,11 @@ export class CableSession {
         ? await this.host.routeInWindow(transcript, turn.cmd)
         : ({ t: 'unavailable' } as const)
       // Sent whatever happened here meanwhile: an abort or a newer recording does not take back what the window delivered.
-      if (inWindow.t === 'sent') decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken })
+      if (inWindow.t === 'sent') {
+        decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken })
+        this.spoke(inWindow.agentId)
+        if (this.wantsNeeds) await this.rowsFirst(false)
+      }
       if (!current()) return
       if (inWindow.t === 'sent') {
         this.log(`cable: the window routed the spoken task → ${inWindow.agentId.slice(0, 8)}`)
@@ -2816,7 +2961,7 @@ export class CableSession {
         return
       }
     }
-    agentName = agents.find((a) => a.id === agentId)?.name ?? ''
+    agentName = agents.find((a) => a.id === agentId)?.name ?? agentName
 
     if (!agentId) {
       decide({ outcome: 'failed', code: 'no_agent' })
@@ -2847,10 +2992,13 @@ export class CableSession {
             : selection?.ok && selection.text ? withSelectedPassage(edited, selection.text) : edited
           // Taken before, as a voice's is below.
           const since = Date.now()
-          const result = await this.host.sendTurn(recipient, text)
+          const result = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(recipient, text))
           if (result && !result.ok) return { ok: false, error: result.message ?? 'Could not reach that harness. Check its connection.' }
-          this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since })
+          this.voiceEnded({ outcome: 'draft_sent', agentId: recipient, since, ...(turn.reply && { card: true }) })
+          if (!turn.reply) this.spoke(recipient)
           if (carried) this.passageCarry.clear(carried.id)
+          if (turn.reply) await this.rowsFirst()
+          else if (this.wantsNeeds) await this.rowsFirst(false)
           return { ok: true }
         } })
       if (!state.ok) { await reply({ t: 'voice.error', message: state.error }); return }
@@ -2861,12 +3009,13 @@ export class CableSession {
       : selection?.ok && selection.text ? withSelectedPassage(instruction, selection.text) : instruction
     // Another app's words name its agent by the name the person gave its session or the folder it runs in, which no log
     // line carries: only the app is logged. Decided before the words go: a window that opens or an entry that drops
-    // while they are on their way leaves the list without the agent by the time it refuses.
-    const refusedIn = this.outsideHarness(agentId) ? `(refused in ${this.hostName(agentId)})` : undefined
+    // while they are on their way leaves the list without the agent by the time it refuses. A card's agent is another
+    // app's always, which a dial on a window's tab has no name of.
+    const refusedIn = this.outsideHarness(agentId) ? `(refused in ${this.hostName(agentId)})` : turn.reply && '(refused)'
     // Taken before: a send can return after its words started the turn (`codex queue` exits after an idle Codex began it).
     const since = Date.now()
     try {
-      const submitted = await this.host.sendTurn(agentId, text)
+      const submitted = await (turn.reply ? this.host.sendReply!(turn.reply.pin, text) : this.host.sendTurn(agentId, text))
       if (submitted && !submitted.ok) {
         decide({ outcome: 'failed', code: 'refused', agentId })
         await reply({ t: 'voice.error', message: submitted.message ?? (carried
@@ -2879,11 +3028,14 @@ export class CableSession {
       await reply({ t: 'voice.error', message: 'Could not send. Check the terminal before trying again.' })
       return
     }
-    decide({ outcome: 'sent', agentId, since, spoken })
+    decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }) })
+    if (!turn.reply) this.spoke(agentId)
     if (carried) {
       this.passageCarry.clear(carried.id)
       this.voiceCarryId = undefined
     }
+    if (turn.reply) await this.rowsFirst()
+    else if (this.wantsNeeds) await this.rowsFirst(false)
     await reply(this.withinCap({ t: 'voice.transcript', routeId: '', text: transcript, agentId, agentName, needsConfirm: false,
       ...(carried ? { carryId: carried.id } : {}) }))
   }
@@ -3271,8 +3423,9 @@ export class CableSession {
     }
   }
 
-  /** Attach: tell the dial everything, whether or not any of it looks unchanged from here. */
-  async pushAgents(): Promise<void> {
+  /** Attach: tell the dial everything, whether or not any of it looks unchanged from here. `greets`: the push a greeting
+   *  makes, which alone says the Needs you rows while the dial greets. */
+  async pushAgents(greets = false): Promise<void> {
     // A dial that has just greeted us has no history at all — it rebooted, or the cable was out. This is
     // the one place that says so; everywhere else, [restored] is what keeps the link quiet.
     this.restored.clear()
@@ -3293,7 +3446,22 @@ export class CableSession {
     // …and the drawer, which is the one thing a dial that has just greeted us is KNOWN to have lost:
     // its rows live in RAM. Last, because it names agents the pushes above put on the carousel. Its questions with it:
     // see replaceNotifications.
-    await this.replaceNotifications(this.host.listUnread())
+    await this.replaceNotifications()
+    await this.syncNeeds(true, greets)
+  }
+
+  /**
+   * The Needs you rows, to a dial that says `needs`: when they changed but for their ages (NeedsDial), or `always`. In the
+   * push chain's turn, so the rows are read as they are then, and their frame follows what was pushed before it. Not while
+   * the dial greets, but by its greeting's own push: the rows come after the lists and the drawer.
+   */
+  async syncNeeds(always = false, greets = false): Promise<void> {
+    if (!this.wantsNeeds) return
+    await this.queued(async () => {
+      if (!this.wantsNeeds || (this.greeting && !greets)) return
+      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), always)
+      if (frame) await this.send(frame)
+    })
   }
 
   /** Every open, owed question the dial does not hold, given to it by giveQuestion's rule: rung if it was never told,
@@ -3312,7 +3480,8 @@ export class CableSession {
    * to a dial that says questionTier, as the plain frame to a Pro (it mutes a question sent again by its id and words),
    * and not at all to an older round dial, which would beep, nor for an id the dial cannot keep. A held one is never
    * given to a Pro: it mutes a repeat only by a hash in its RAM, and the restart that held it may have cleared that too.
-   * Each mark is set before its frame is written, so two paths cannot both send it.
+   * Each mark is set before its frame is written, so two paths cannot both send it. A card or a wait of a dial that says
+   * `needs` is marked the same and written nowhere: it is one of its rows, and nothing rings it later.
    *
    * Every frame carries only what the firmware reads of it, the first question's words as its drawer row shows them: a
    * question with kilobytes in fields the dial never reads passed the frame cap and was dropped (2026-11-19). The words
@@ -3323,9 +3492,10 @@ export class CableSession {
     if (!this.dialKeeps(agentId, id)) return
     const inbox = this.questionInbox
     // Read only for a frame: every drawer change walks each open question here, and most send nothing.
-    const send = (tier: Record<string, unknown>) => {
+    const send = async (tier: Record<string, unknown>) => {
+      if (this.isRow(id)) return
       const { name, machine } = this.whoIs(agentId)
-      return this.send({ t: 'question', agentId, name, machine, id, ...tier,
+      await this.send({ t: 'question', agentId, name, machine, id, ...tier,
         questions: [{ key: '', q: noticeSummary(words), options: [] }] })
     }
     if (!inbox.told(agentId, id)) {
@@ -3333,6 +3503,13 @@ export class CableSession {
     } else if ((this.questionTier || (this.seqOn && !inbox.held(agentId, id))) && inbox.refile(agentId, id)) {
       await send(this.questionTier ? { tier: 'list' } : {})
     }
+  }
+
+  /** Whether a question is a Needs you row of this dial, in place of its frame and its drawer row: a card or a wait, on one
+   *  that says `needs`. A pane question is a row too and keeps both. The inbox holds every one whole: owedQuestions fills a
+   *  dial of any kind plugged in beside this one. */
+  private isRow(id: string): boolean {
+    return this.needs && id.startsWith(SHOWN_ONLY_PREFIX)
   }
 
   /** Whether this dial keeps a question: its agent's drawer row (dialKeepsId), and on a Pro its id, which the Pro
@@ -3364,7 +3541,7 @@ export class CableSession {
     await this.syncMachines(true)
     await this.syncSwarms(true)
     await this.syncAgents(true)
-    await this.replaceNotifications(this.host.listUnread())
+    await this.replaceNotifications()
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────
@@ -3677,6 +3854,8 @@ export class CableSession {
   get wantsStats(): boolean { return this.statsTurn && this.isConnected }
   /** A connected dial that says `appFilter`: only its reads should drive the app filter's choices. */
   get wantsApps(): boolean { return this.appFilter && this.isConnected }
+  /** A connected dial that says `needs`: the rows are read for one alone. */
+  get wantsNeeds(): boolean { return this.needs && this.isConnected }
   /** What this dial asks the host as, wherever the answer differs by dial: one that says `appFilter` can hold an app's
    *  ring while a window is open, any other holds the window's tab. */
   private get asItself(): { apps: boolean } { return { apps: this.appFilter } }
@@ -3722,7 +3901,7 @@ export class CableSession {
   private async reholdNotice(agentId: string): Promise<void> {
     const open = this.questionInbox.read(agentId)
     if (this.seqOn && open.ok && open.id.startsWith(SHOWN_ONLY_PREFIX) && open.questions[0].key === NOTICE_KEY
-      && this.questionInbox.rehold(agentId, open.id)) await this.replaceNotifications(this.host.listUnread())
+      && this.questionInbox.rehold(agentId, open.id)) await this.replaceNotifications()
   }
 
   /**
@@ -3775,9 +3954,11 @@ export class CableSession {
    *
    * The window sends ids and kinds; the name, machine and recap are filled in HERE, from what this
    * daemon already knows, so those never have a second source that can disagree.
+   *
+   * With no list given the dial asks for its own: one that says `needs` is told fewer rows than the dial beside it.
    */
   async replaceNotifications(
-    items: UnreadNotification[],
+    items: UnreadNotification[] = this.host.listUnread({ needs: this.needs }),
   ): Promise<void> {
     const replay = { seen: new Set<string>() }
     this.notificationReplay = replay
@@ -3811,7 +3992,7 @@ export class CableSession {
     const carried = new Set(listed.filter((row) => row.question).map((row) => row.agentId))
     // Owed is this dial's own rule here (dialKeeps); owedQuestions stays the same for any kind of dial beside it.
     const open = this.greeting ? []
-      : this.owedQuestions().filter(({ agentId, id }) => !carried.has(agentId) && this.dialKeeps(agentId, id))
+      : this.owedQuestions().filter(({ agentId, id }) => !carried.has(agentId) && this.dialKeeps(agentId, id) && !this.isRow(id))
     const back = new Set(open.map(({ agentId }) => agentId))
     const rest = listed.filter((row) => !back.has(row.agentId))
     // Questions before news within the eight: a question cut for a news row was asked again, a beep, at every change.
@@ -3882,7 +4063,18 @@ export class CableSession {
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
    *  restarted rang before it (cable/notices.ts). */
   async hold(agentId: string, id: string, questions: unknown): Promise<void> {
+    const open = this.questionInbox.read(agentId)
+    // A quiet prompt of Clarify's turn (Diego, 2026-12-01) takes the place of a card with no frame of its own, and that
+    // card's close is dropped from here on: an older round dial kept its screen up. Never a pane question's: a card held
+    // over a stale one closes nothing.
+    const closed = open.ok && open.id !== id && open.id.startsWith(SHOWN_ONLY_PREFIX) && this.shows(agentId, open.id)
     this.questionInbox.set(agentId, id, questions, true)
+    if (closed) await this.sendClose(agentId, open.id)
+  }
+  /** Whether the dial has that open question as a frame or a drawer row. `refile` says whether one it was told is off it,
+   *  and marks it: for a question on its way out alone. */
+  private shows(agentId: string, id: string): boolean {
+    return !this.isRow(id) && this.questionInbox.told(agentId, id) && !this.questionInbox.refile(agentId, id)
   }
   /** What this dial would be asked again had it lost its questions, by the same rule: for a dial plugged in beside this
    *  one, which nothing else asks. */
@@ -3905,9 +4097,12 @@ export class CableSession {
     if (!this.questionInbox.close(agentId, id)) return
     // Answered: the turn goes on (its end clears it).
     if (this.liveTurns.get(agentId) === 'question') this.liveTurns.set(agentId, 'working')
-    // A close of an id the dial cannot keep, or one that does not fit a frame, names a question no frame carried
-    // (giveQuestion; a question's frame is the larger): the dial never had it, and send would drop an over-cap one as
-    // this side's bug. The inbox keeps no id past 6500 bytes; the close came anyway.
+    await this.sendClose(agentId, id)
+  }
+  /** Its close's frame. A close of an id the dial cannot keep, or one that does not fit a frame, names a question no frame
+   *  carried (giveQuestion; a question's frame is the larger): the dial never had it, and send would drop an over-cap one
+   *  as this side's bug. The inbox keeps no id past 6500 bytes; the close came anyway. */
+  private async sendClose(agentId: string, id: string): Promise<void> {
     const close = { t: 'question.close', agentId, id }
     if (this.dialKeeps(agentId, id) && fitsFrame(close)) await this.send(close)
   }

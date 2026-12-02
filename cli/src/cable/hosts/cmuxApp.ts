@@ -12,7 +12,7 @@
  * Automation mode on works at once. Words do not wait for a tap, nor a tap for words: a paste goes to a surface by its
  * id, whatever cmux shows.
  */
-import type { HostAdapter, Pane, Place } from './adapter.js'
+import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { createAppLink, type AppLinkDeps } from './appLink.js'
 import {
   CMUX_AUTOMATION_OFF, cmuxPaneId, cmuxPaneKey, cmuxPaneOf, cmuxTakesWords, type CmuxClient, type CmuxPrompt,
@@ -40,10 +40,10 @@ export interface CmuxAppAdapter extends HostAdapter {
   canShow(pane: Pane): boolean
   show(pane: Pane, agentId: string): Promise<PaneSwitch>
   paneKey(pane: Pane): string
-  type(pane: Pane, text: string, engine: string): Promise<TypeResult>
+  type(pane: Pane, text: string, engine: string, atPrompt?: () => boolean, session?: string): Promise<TypeResult>
   canType(pane: Pane): boolean
-  /** The dial's words for that pane (`<workspace>/<surface>`): the cmux source's door too. */
-  prompt(pane: string, kind: string, text: string): Promise<CmuxPrompt>
+  /** The dial's words for that pane (`<workspace>/<surface>`): the cmux source's door too. [still] is asked last of all. */
+  prompt(pane: string, kind: string, text: string, still?: () => boolean): Promise<CmuxPrompt>
 }
 
 export function createCmuxAppAdapter(deps: CmuxAppDeps): CmuxAppAdapter {
@@ -53,7 +53,7 @@ export function createCmuxAppAdapter(deps: CmuxAppDeps): CmuxAppAdapter {
   const prompting = new Set<string>()
 
   // The four checks of the prompt, in order; the paste runs only once every one has said yes.
-  const ask = async (workspace: string, surface: string, kind: string, line: string): Promise<CmuxPrompt> => {
+  const ask = async (workspace: string, surface: string, kind: string, line: string, still: () => boolean): Promise<CmuxPrompt> => {
     const mode = await deps.client.mode()
     // A mode that could not be read is not known to be off: the dial does not say to turn it on.
     if (mode === undefined) return 'no-answer'
@@ -67,11 +67,12 @@ export function createCmuxAppAdapter(deps: CmuxAppDeps): CmuxAppAdapter {
     // Read last, just before the paste: the source may list another agent at that surface since the words were said.
     const listed = deps.kindAt(surface)
     if (listed !== undefined && listed !== kind) return 'no-answer'
+    if (!still()) return 'busy'
     // Once: a paste cmux refused may have left the words at the prompt already.
     return (await deps.client.paste(workspace, surface, line)) ? 'sent' : 'no-answer'
   }
 
-  const prompt = async (pane: string, kind: string, text: string): Promise<CmuxPrompt> => {
+  const prompt = async (pane: string, kind: string, text: string, still: () => boolean = () => true): Promise<CmuxPrompt> => {
     // A newline would submit part of the text and an escape would steer the agent's screen.
     const line = text.replace(CONTROL, ' ')
     const ids = cmuxPaneOf(pane)
@@ -82,7 +83,7 @@ export function createCmuxAppAdapter(deps: CmuxAppDeps): CmuxAppAdapter {
     if (prompting.has(key)) return 'busy'
     prompting.add(key)
     try {
-      return await ask(ids.workspace, ids.surface, kind, line)
+      return await ask(ids.workspace, ids.surface, kind, line, still)
     } finally {
       prompting.delete(key)
     }
@@ -115,8 +116,10 @@ export function createCmuxAppAdapter(deps: CmuxAppDeps): CmuxAppAdapter {
       const listed = ids && deps.kindAt(ids.surface)
       return mac && deps.found() && (listed === undefined || cmuxTakesWords(listed))
     },
-    async type(pane, text, engine) {
-      const answer = await prompt(pane.id, engine, text)
+    // cmux's reads name no session: the source's hooks do.
+    pins: true,
+    async type(pane, text, engine, atPrompt, session) {
+      const answer = await prompt(pane.id, engine, text, stillThere(session, atPrompt))
       if (answer === 'sent') return true
       if (answer === 'busy' || answer === 'waiting') return answer
       return answer === 'automation-off' ? { refused: CMUX_AUTOMATION_OFF } : false
