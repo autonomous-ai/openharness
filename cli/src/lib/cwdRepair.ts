@@ -15,9 +15,14 @@
  * so, once per boot. Cheap and idempotent — only mismatching rows read a transcript, and a repaired row
  * matches next time — so it runs on every start rather than behind a version marker the daemon does not
  * keep.
+ *
+ * A folder is asked whether it is there before anything resolves it, all at once (lib/folderCheck.ts): on Windows a
+ * `realpathSync` of a folder on a computer that does not answer holds the core's start for about 43 s.
  */
+import { basename, dirname } from 'node:path'
 import type { RegisteredSession } from './registry.js'
 import { transcriptProject } from '../engines/discoveries.js'
+import { checkFolder, type FolderAnswer } from './folderCheck.js'
 
 export interface CwdRepairDeps {
   registry: {
@@ -31,15 +36,31 @@ export interface CwdRepairDeps {
     patch(agentId: string, patch: { cwd: string }): boolean
   }
   log: (message: string) => void
+  checkFolder?: (path: string) => Promise<FolderAnswer>
 }
 
 export interface CwdRepairSummary { registry: number; archived: number }
 
-/** The folder a row should be in, or null when the row is fine or nothing can prove otherwise. */
-export function repairedCwd(row: RegisteredSession, log: (message: string) => void): string | null {
+/** Whether the repair needs to know if a row's folder is there: its folder's name is not its transcript's project
+ *  folder, or it is a transcript-less fork that may move with its source. */
+function asks(row: RegisteredSession): boolean {
+  const project = transcriptProject(row.engine)
+  if (!project || !row.cwd) return false
+  if (!row.transcriptPath) return Boolean(row.forkedFrom?.agentId)
+  return project.isProjectTranscript(row.transcriptPath) && project.directoryOf(row.cwd) !== basename(dirname(row.transcriptPath))
+}
+
+/** The folder a row should be in, or null when the row is fine or nothing can prove otherwise. A folder not in
+ *  [answers] (a row registered after they were asked) is resolved as before they were. */
+export function repairedCwd(row: RegisteredSession, log: (message: string) => void, answers: ReadonlyMap<string, FolderAnswer> = new Map()): string | null {
   const project = transcriptProject(row.engine)
   if (!project || !row.cwd || !row.transcriptPath || !project.isProjectTranscript(row.transcriptPath)) return null
-  if (project.belongs(row.cwd, row.transcriptPath)) return null
+  if (project.directoryOf(row.cwd) === basename(dirname(row.transcriptPath))) return null
+  const answer = answers.get(row.cwd) ?? 'folder'
+  // Until its computer answers, nothing tells its folder from a link to the transcript's: never moved on a guess.
+  if (answer === 'not-answering') return null
+  // Only a folder that answers is resolved: a gone one is moved, as its failed `realpathSync` was.
+  if (answer === 'folder' && project.belongs(row.cwd, row.transcriptPath)) return null
   const folder = project.cwdOf(row.transcriptPath)
   if (!folder) {
     log(`[repair] ${row.agentId.slice(0, 8)} cwd is not its transcript's project folder, and the transcript names no matching folder — left as is`)
@@ -50,6 +71,9 @@ export function repairedCwd(row: RegisteredSession, log: (message: string) => vo
 
 export async function repairProjectCwds(deps: CwdRepairDeps): Promise<CwdRepairSummary> {
   const summary: CwdRepairSummary = { registry: 0, archived: 0 }
+  const check = deps.checkFolder ?? checkFolder
+  const folders = new Set([...deps.registry.list(), ...deps.stoppedAgents.list()].filter(asks).map((row) => row.cwd!))
+  const answers = new Map(await Promise.all([...folders].map(async (folder) => [folder, await check(folder)] as const)))
   // Folders proved so far, by agent: what a transcript-less fork (its history lives in the source's
   // file, not one of its own) inherits from the row it was forked from.
   const proved = new Map<string, string>()
@@ -57,13 +81,15 @@ export async function repairProjectCwds(deps: CwdRepairDeps): Promise<CwdRepairS
   const inherit = (row: RegisteredSession): string | null => {
     const source = row.forkedFrom?.agentId
     if (!source || row.transcriptPath || !transcriptProject(row.engine) || !row.cwd) return null
+    // Its own folder may be where it belongs; that is known only once its computer answers.
+    if (answers.get(row.cwd) === 'not-answering') return null
     const folder = proved.get(source)
     return folder && folder !== row.cwd ? folder : null
   }
 
   await deps.registry.transaction(() => {
     for (const row of deps.registry.list()) {
-      const folder = repairedCwd(row, deps.log)
+      const folder = repairedCwd(row, deps.log, answers)
       if (!folder) { if (row.forkedFrom && !row.transcriptPath) forks.push(row); continue }
       if (deps.registry.setCwd(row.agentId, folder)) {
         summary.registry++
@@ -73,7 +99,7 @@ export async function repairProjectCwds(deps: CwdRepairDeps): Promise<CwdRepairS
     }
   })
   for (const row of deps.stoppedAgents.list()) {
-    const folder = repairedCwd(row, deps.log)
+    const folder = repairedCwd(row, deps.log, answers)
     if (!folder) { if (row.forkedFrom && !row.transcriptPath) forks.push(row); continue }
     if (deps.stoppedAgents.patch(row.agentId, { cwd: folder })) {
       summary.archived++
