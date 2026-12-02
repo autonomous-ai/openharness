@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } 
 import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CANONICAL_KEPT, ROOTS_KEPT, createFolderCheck, folderRoot, type FolderAnswer, type FolderCheckDeps } from './folderCheck.js'
+import { CANONICAL_KEPT, ROOTS_KEPT, createFolderCheck, folderRoot, type FolderAnswer, type FolderCheckDeps, type FolderFinding } from './folderCheck.js'
 
 const NETWORK_CODES = ['UNKNOWN', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNREFUSED', 'ECONNRESET']
 const DOES_NOT_ANSWER = '[folders] a folder root does not answer'
@@ -52,8 +52,8 @@ function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [] }
     return pending.splice(at, 1)[0]!
   }
   /** What [found] answered so far: undefined while it is pending. */
-  const started = async (found: () => Promise<FolderAnswer>): Promise<{ readonly answer: FolderAnswer | undefined }> => {
-    const seen: { answer: FolderAnswer | undefined } = { answer: undefined }
+  const started = async <T extends FolderFinding>(found: () => Promise<T>): Promise<{ readonly answer: T | undefined }> => {
+    const seen: { answer: T | undefined } = { answer: undefined }
     void found().then((answer) => { seen.answer = answer })
     await flush()
     return seen
@@ -66,6 +66,7 @@ function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [] }
     /** The stats not settled yet, oldest first. */
     open: () => pending.map((call) => call.path),
     check: (path: string) => folders.check(path),
+    checkGone: (path: string) => folders.checkGone(path),
     warm: (paths: Iterable<string | null | undefined>) => folders.warm(paths),
     endWarm: () => folders.endWarm(),
     canonical: (path: string) => folders.canonical(path),
@@ -73,6 +74,8 @@ function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [] }
     ask: (path: string) => started(() => folders.check(path)),
     /** Starts a check as a person's request makes one: never answered from memory. */
     askAgain: (path: string) => started(() => folders.again(path)),
+    /** Starts the cwd repair's check, which tells `gone` from `missing`. */
+    askGone: (path: string) => started(() => folders.checkGone(path)),
     async resolve(path: string, kind: 'dir' | 'file'): Promise<void> {
       take(path).resolve({ isDirectory: () => kind === 'dir' })
       await flush()
@@ -109,10 +112,16 @@ describe('folderCheck', () => {
       symlinkSync(join(dir, 'gone'), join(dir, 'dangling'))
       const paths = [folder, file, join(dir, 'missing'), join(dir, 'link'), join(dir, 'dangling'), join(file, 'under')]
       const today = (path: string): FolderAnswer => { try { return statSync(path).isDirectory() ? 'folder' : 'missing' } catch { return 'missing' } }
-      for (const platform of ['darwin', 'linux'] as const) {
-        const { check } = rig(platform, { stat: (path) => stat(path) })
-        for (const path of paths) expect(await check(path), `${platform} ${path}`).toBe(today(path))
+      // The cwd repair's: only a stat that failed with ENOENT is gone (`missing` dangles, `file/under` is ENOTDIR).
+      const proved = (path: string): FolderFinding => {
+        try { return statSync(path).isDirectory() ? 'folder' : 'missing' } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : 'missing' }
       }
+      for (const platform of ['darwin', 'linux'] as const) {
+        const { check, checkGone } = rig(platform, { stat: (path) => stat(path) })
+        for (const path of paths) expect(await check(path), `${platform} ${path}`).toBe(today(path))
+        for (const path of paths) expect(await checkGone(path), `${platform} ${path}`).toBe(proved(path))
+      }
+      expect(paths.map(proved)).toEqual(['folder', 'missing', 'gone', 'folder', 'gone', 'missing'])
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
@@ -145,6 +154,37 @@ describe('folderCheck', () => {
     const gone = await folders.ask('C:\\gone')
     await folders.reject('C:\\gone', 'ENOENT')
     expect([folder.answer, file.answer, gone.answer]).toEqual(['folder', 'missing', 'missing'])
+  })
+
+  // The cwd repair moves a row only on proof its folder is not there: UNKNOWN on a local drive, EACCES or a file is none.
+  it('the cwd repair\'s check tells a folder that is gone (ENOENT) from any other missing; every other check says missing', async () => {
+    for (const platform of ['win32', 'darwin'] as const) {
+      const folders = rig(platform)
+      const answers: Record<string, FolderFinding | undefined>[] = []
+      for (const [code, root] of [['ENOENT', 'C:'], ['ENOENT', '\\\\nas\\s'], ['EACCES', 'C:'], ['EPERM', 'C:'], ['ENOTDIR', 'C:'], ['UNKNOWN', 'C:']] as const) {
+        const path = `${root}\\${code}`
+        const gone = await folders.askGone(path)
+        await folders.reject(path, code)
+        const checked = await folders.ask(path)
+        await folders.reject(path, code)
+        const again = await folders.askAgain(path)
+        await folders.reject(path, code)
+        answers.push({ [code]: gone.answer, check: checked.answer, again: again.answer })
+      }
+      const file = await folders.askGone('C:\\file')
+      await folders.resolve('C:\\file', 'file')
+      const folder = await folders.askGone('C:\\work')
+      await folders.resolve('C:\\work', 'dir')
+      expect(answers, platform).toEqual([
+        { ENOENT: 'gone', check: 'missing', again: 'missing' },
+        { ENOENT: 'gone', check: 'missing', again: 'missing' },
+        { EACCES: 'missing', check: 'missing', again: 'missing' },
+        { EPERM: 'missing', check: 'missing', again: 'missing' },
+        { ENOTDIR: 'missing', check: 'missing', again: 'missing' },
+        { UNKNOWN: 'missing', check: 'missing', again: 'missing' },
+      ])
+      expect([file.answer, folder.answer], platform).toEqual(['missing', 'folder'])
+    }
   })
 
   it('Windows: a network error on a local drive is missing, as today', async () => {
