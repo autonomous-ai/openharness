@@ -340,12 +340,14 @@ export class Watcher extends EventEmitter {
 
   /** Deliver everything on disk now. A hold stops delivery where it is until its attach lets go —
    *  whether it landed before this drain or during its read — so the drain waits for it and reads on,
-   *  until nothing holds the tail and no read asked for is left undone. */
+   *  until nothing holds the tail and no read asked for is left undone. A tail whose delivery is off returns at once:
+   *  whoever turns delivery back on reads from where it stopped. */
   async pollSession(sessionId: string): Promise<void> {
     const filePath = this.bySession.get(sessionId)
     if (!filePath) return
     for (let state = this.files.get(filePath); state; state = this.files.get(filePath)) {
       if (state.unheld) { await state.unheld; continue }
+      if (state.deliveryAllowed?.() === false) return
       await this.readNew(filePath)
       while (state.reading) await new Promise((resolve) => setTimeout(resolve, 10))
       if (!state.holds.size && !state.pending) return
