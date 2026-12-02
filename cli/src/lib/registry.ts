@@ -591,8 +591,8 @@ const BINDING_RECOVERY_HOLD = 'Waiting for native evidence after a concurrent bi
 export class RegistryOwnershipChanged extends IdentityReadUnavailable {}
 /** Two reasons a binding's publication is held, each of which a log line names by its fixed label, never by its words: a
  *  restart's (core/agents/restart.ts) and a resume's admission (Registry.resumePendingAgent). */
-export const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
-export const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
+const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
+const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
 export const REGISTRY_HOLDS = [
   [OBSERVATION_BATCH_INCOMPLETE, 'registry batch incomplete'],
   [SAVED_BINDING_CHANGED, 'saved binding changed'],
