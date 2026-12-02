@@ -169,10 +169,19 @@ export function createAttach({
     supersededReads.delete(sessionId)
     forgetSupersededRetry(sessionId)
   }
+  // A held recovery retries each second, and announcing words that did not change sent about 52 agent_synced and
+  // agent_renamed a minute per held row to every window and, sealed, to the owner's devices. Only a change is told:
+  // a newcomer gets the row from agents_list and the reconnect's reconcile. The words are compared as the registry
+  // stored them, since it cuts them to 1024 characters.
+  const setHold = (session: RegisteredSession, reason: string | undefined, create = false): { taken: boolean; changed: boolean } => {
+    const before = resolve(session.agentId)?.interpretationHold
+    const taken = setInterpretationHold(session.agentId, session.evidenceRevision, reason, create)
+    return { taken, changed: taken && before !== resolve(session.agentId)?.interpretationHold }
+  }
   const explainRecovery = (session: RegisteredSession, reason?: string): boolean => {
-    if (!setInterpretationHold(session.agentId, session.evidenceRevision, reason)) return false
-    announceSession(resolve(session.agentId)!)
-    return true
+    const { taken, changed } = setHold(session, reason)
+    if (changed) announceSession(resolve(session.agentId)!)
+    return taken
   }
   const beforeCancel = (session: RegisteredSession): void => {
     admissionStops.delete(session.agentId)
@@ -184,11 +193,12 @@ export function createAttach({
   }
   const holdInterpretation = (session: RegisteredSession, reason: string): void => {
     turnReplacements.stage(session)
-    if (setInterpretationHold(session.agentId, session.evidenceRevision, reason, true)) {
+    const { taken, changed } = setHold(session, reason, true)
+    if (taken) {
       const latest = resolve(session.agentId)!
       // The control obligation already exists. A failed status notification must
       // never make its caller replay that Stop after a later explicit Cancel.
-      try { announceSession(latest) }
+      try { if (changed) announceSession(latest) }
       catch (error) { console.warn('[agent] interpretation hold notification failed', errorKind(error)) }
       void attachSession(latest, true).catch(error => console.warn(`[agent] recovery held: ${errorKind(error)}`))
     }
