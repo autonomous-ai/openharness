@@ -66,8 +66,9 @@ export function repairedCwd(row: RegisteredSession, log: (message: string) => vo
   const answer = answers ? answers.get(row.cwd) ?? 'not-answering' : 'folder'
   // Nothing tells its folder from a link to the transcript's: never moved on a guess.
   if (!proves(answer)) return null
-  // Only a folder that answers is resolved: a gone one is moved, as its failed `realpathSync` was.
-  if (answer === 'folder' && project.belongs(row.cwd, row.transcriptPath)) return null
+  // Only a folder that answers is resolved: a gone one is moved, as its failed `realpathSync` was. One that answers and
+  // cannot be resolved but for ENOENT may be the transcript's, through a link: not moved either.
+  if (answer === 'folder' && project.belongs(row.cwd, row.transcriptPath) !== false) return null
   const folder = project.cwdOf(row.transcriptPath)
   if (!folder) {
     log(`[repair] ${row.agentId.slice(0, 8)} cwd is not its transcript's project folder, and the transcript names no matching folder — left as is`)
