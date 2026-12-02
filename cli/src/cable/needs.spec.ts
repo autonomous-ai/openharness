@@ -127,9 +127,10 @@ describe("a card's row", () => {
     expect(row().text).toBe(`one ? two ${'x'.repeat(229)}`)
   })
 
-  it("a card's row carries its whole text, cleaned as its line", () => {
-    const { row } = desk([card({ full: `  one\n \ud83d two ${'x'.repeat(1_000)}` })])
-    expect(row().full).toBe(`one ? two ${'x'.repeat(946)}`)
+  // Cleaned only for the eight a frame sends: rows are made for every card on every look.
+  it("a card's row carries its whole text as the desk keeps it", () => {
+    const full = `  one\n \ud83d two ${'x'.repeat(1_000)}`
+    expect(desk([card({ full })]).row().full).toBe(full)
   })
 })
 
@@ -679,6 +680,12 @@ describe("the texts of a dial's cards", () => {
     expect(of.text(nth(1).id)).toBe('Waiting · Merge it?')
     // A wait's, a pane's, the ninth row's that the frame did not hold, and one no row has.
     for (const id of [nth(3).id, nth(4).id, nth(0).id, 'ffffffff']) expect(of.text(id)).toBeUndefined()
+  })
+
+  it("a dial's frame keeps a card's whole text cleaned as its line, half an emoji as ?", () => {
+    const { of, frame } = dial()
+    frame([row({ full: `  one\n \ud83d two ${'x'.repeat(1_000)}` })])
+    expect(of.text(row().id)).toBe(`one ? two ${'x'.repeat(946)}`)
   })
 
   it("a frame not sent keeps the last one's", () => {
