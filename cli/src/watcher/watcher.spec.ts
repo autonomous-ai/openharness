@@ -1,11 +1,13 @@
-import { chmodSync, realpathSync } from 'fs'
+import { chmodSync, realpathSync, statSync } from 'fs'
 import { appendFile, mkdir, mkdtemp, open, rm, symlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TranscriptRefused } from '../engines/kit/transcriptOpen.js'
+import { openTranscript, TranscriptRefused } from '../engines/kit/transcriptOpen.js'
+import { stampOf } from '../engines/worker/liveFiles.js'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
 import { inChild } from '../testing/inChild.js'
+import { inoHandle, LARGE_INO } from '../testing/largeFileId.js'
 import { notAFile } from '../testing/notAFile.js'
 import { Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent } from './watcher.js'
 
@@ -799,6 +801,24 @@ describe('Watcher, at its edges', () => {
     await rm(transcriptPath)
     await watcher.pollSession('s1')
     expect(lines).toHaveLength(3)
+    await watcher.stop()
+  })
+})
+
+describe('Watcher, stamping what it reads', () => {
+  it.each([['a tail', 'pi'], ["Cursor's whole read", 'cursor']] as const)('the stamp %s makes names the transcript by its exact id above 2^53', async (_, engine) => {
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-stamp-'))
+    cleanup.push(dir)
+    const file = join(dir, 'session.jsonl')
+    await writeFile(file, '{"n":1}\n')
+    const watcher = new Watcher({ openFile: async (path) => inoHandle(await openTranscript(path), LARGE_INO) })
+    const lines: LineEvent[] = []
+    watcher.on('line', (event: LineEvent) => lines.push(event))
+    await watcher.addSession({ sessionId: 's', engine, transcriptPath: file }, { stamp: stampOf })
+    await appendFile(file, '{"n":2}\n')
+    await watcher.pollSession('s')
+    expect(lines.at(-1)).toMatchObject({ text: '{"n":2}',
+      stamp: { device: String(statSync(file, { bigint: true }).dev), inode: '10414574138342295' } })
     await watcher.stop()
   })
 })

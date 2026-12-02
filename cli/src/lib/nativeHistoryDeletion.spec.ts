@@ -1,12 +1,15 @@
 import * as fs from 'node:fs'
+import * as promises from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { LARGE_INO, withIno } from '../testing/largeFileId.js'
 import type { RegisteredSession } from './registry.js'
 import type { PurgeDeps } from './purgeAgentService.js'
 
 vi.mock('node:fs', async original => ({ ...await original<object>() }))
+vi.mock('node:fs/promises', async original => ({ ...await original<object>() }))
 let root: string, cwd: string, path: string, catalog: string, row: RegisteredSession
 const ID = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', OTHER = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
 const codex = (id = ID) => JSON.stringify({ type: 'session_meta', payload: { id, cwd, source: 'cli' } }) + '\n'
@@ -102,7 +105,7 @@ it('keeps both files when the reviewed alias moves between final acquisition and
 it.each(['shared conversation', 'saved binding'])('keeps history when %s changes during the worktree await', async change => {
   const worktrees = await import('./worktreeDeletion.js')
   const tree = { path: join(root, 'tree'), main: cwd, branch: 'fixture', head: 'fixture', bytes: 1,
-    dirty: false, changes: [], signature: 'fixture', dev: 1, ino: 2 }
+    dirty: false, changes: [], signature: 'fixture', dev: '1', ino: '2' }
   vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
   const { registry } = await import('./registry.js')
   const ctx = await setup({ sessions: () => [...ctx.live.values(), ...ctx.saved.values(), ...registry.list()] })
@@ -173,6 +176,25 @@ it.each(['root', 'nested', 'alias'])('deletes real Pi history with its reviewed 
   expect(fs.readFileSync(join(cwd, 'source'), 'utf8')).toBe('keep main')
 })
 
+it('deletes real Pi history with its reviewed worktree whose file id is above 2^53', async () => {
+  const tree = piWorktree('root'), lstat = fs.lstatSync, lstatAsync = promises.lstat
+  // The review is made in workspaces (an async lstat), the proof in the core (a sync one): both read the folder's id.
+  vi.spyOn(fs, 'lstatSync').mockImplementation(((input: fs.PathLike, ...options: unknown[]) => {
+    const info = Reflect.apply(lstat, fs, [input, ...options])
+    return String(input) === tree ? withIno(info, LARGE_INO) : info
+  }) as typeof fs.lstatSync)
+  vi.spyOn(promises, 'lstat').mockImplementation((async (input: fs.PathLike, ...options: unknown[]) => {
+    const info = await Reflect.apply(lstatAsync, promises, [input, ...options])
+    return String(input) === tree ? withIno(info, LARGE_INO) : info
+  }) as typeof promises.lstat)
+  const ctx = await setup(), plan = await ctx.service.request({ ...ctx.request, mode: 'inspect', includeWorktree: true })
+  expect(plan).toMatchObject({ choices: { worktreeData: { available: true, path: tree } } })
+  const result = await ctx.service.request({ ...ctx.request, mode: 'delete', reviewId: String(plan.reviewId),
+    choices: { sessionData: true, worktreeData: true }, path: tree })
+  expect(result, String(result.detail)).toMatchObject({ deleted: true, sessionDeleted: true, worktreeDeleted: true })
+  expect(fs.existsSync(tree)).toBe(false); expect(fs.existsSync(path)).toBe(false)
+})
+
 it.each(['failed removal', 'unavailable header'])('keeps Pi history through %s and reports completed work truthfully', async failure => {
   const tree = piWorktree('alias'), originalHeader = fs.readFileSync(path, 'utf8')
   const worktrees = await import('./worktreeDeletion.js'), removeTree = worktrees.removeReviewedWorktree
@@ -199,9 +221,9 @@ it.each(['failed removal', 'unavailable header'])('keeps Pi history through %s a
 
 it('does not earn Pi absent-workspace authority before removal has completed', async () => {
   const { nativeHistoryEvidence } = await import('./nativeHistoryEvidence.js')
-  const tree = piWorktree('nested'), info = fs.statSync(tree)
+  const tree = piWorktree('nested'), info = fs.statSync(tree, { bigint: true })
   const proof = nativeHistoryEvidence('pi', ID, path, undefined, row.cwd)
-  proof.prepareWorkspaceRemoval!({ path: tree, dev: info.dev, ino: info.ino })
+  proof.prepareWorkspaceRemoval!({ path: tree, dev: String(info.dev), ino: String(info.ino) })
   fs.rmSync(tree, { recursive: true })
   expect(() => proof.verify()).toThrow(expect.objectContaining({ code: 'IDENTITY_UNAVAILABLE' }))
   expect(fs.existsSync(path)).toBe(true)
@@ -214,8 +236,8 @@ it.each(['recreated root', 'changed ancestor', 'changed alias', 'changed header'
   const piPath = join(root, 'PI_HOME', 'agent', 'sessions', 'fixture', `${ID}.jsonl`)
   const header = (folder: string) => JSON.stringify({ type: 'session', version: 3, id: ID, cwd: folder }) + '\n'
   write(piPath, header(workspace))
-  const proof = nativeHistoryEvidence('pi', ID, piPath, undefined, alias), info = fs.statSync(tree)
-  const removed = proof.prepareWorkspaceRemoval!({ path: tree, dev: info.dev, ino: info.ino })
+  const proof = nativeHistoryEvidence('pi', ID, piPath, undefined, alias), info = fs.statSync(tree, { bigint: true })
+  const removed = proof.prepareWorkspaceRemoval!({ path: tree, dev: String(info.dev), ino: String(info.ino) })
   fs.rmSync(tree, { recursive: true }); removed()
   if (change === 'recreated root') fs.mkdirSync(tree)
   if (change === 'changed ancestor') { fs.renameSync(dirname(tree), dirname(tree) + '.original'); fs.mkdirSync(dirname(tree)) }

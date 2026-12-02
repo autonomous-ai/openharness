@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { LivePage, LiveSession } from './liveProtocol.js'
-import { LIVE_PREPARE, LIVE_READ } from './liveProtocol.js'
+import { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } from './liveProtocol.js'
 import { engineLiveRequests } from './liveRequests.js'
 
 // A rewritten file past the history limit hydrates silently from the boundary instead of replaying. The
@@ -26,7 +26,7 @@ it.each(['claude', 'codex'] as const)('%s: a large rewritten file hydrates up to
   await writeFile(file, prompt(engine, `original ${'x'.repeat(400)}`) + done(engine))
   const session: LiveSession = { agentId: 'agent', sessionId: 'session', engine, transcriptPath: file, cwd: dir, model: null, cliVersion: null, codexHome: dir }
   const worker = engineLiveRequests(engine)
-  const ask = { version: 1, token: 'binding', session, cursor: null as LivePage['cursor'] | null, fromStart: false, replay: false }
+  const ask = { version: LIVE_VERSION, token: 'binding', session, cursor: null as LivePage['cursor'] | null, fromStart: false, replay: false }
   const page = async (extra: Record<string, unknown> = {}): Promise<LivePage> => {
     const reply = await worker[ask.cursor ? LIVE_READ : LIVE_PREPARE]({ ...ask, ...extra }, who) as { answer: LivePage }
     expect(reply.answer).toBeDefined()

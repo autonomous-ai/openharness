@@ -3,7 +3,7 @@
 
 import { EventEmitter } from 'events'
 import chokidar, { type FSWatcher } from 'chokidar'
-import type { Stats } from 'fs'
+import type { BigIntStats } from 'fs'
 import type { FileHandle } from 'fs/promises'
 import { basename, dirname } from 'path'
 import type { LiveStamp } from '../engines/worker/liveProtocol.js'
@@ -84,7 +84,8 @@ export const HISTORY_MAX_BYTES = 32 * 1024 * 1024
 export const HOLD_TIMEOUT_MS = 30_000
 
 interface FileState extends WatchedSession {
-  stamp?: (device: number, inode: number, first: Buffer, last: Buffer) => LiveStamp
+  /** Given the ids of a bigint stat: a Number one rounds NTFS's file ids above 2^53. */
+  stamp?: (device: bigint, inode: bigint, first: Buffer, last: Buffer) => LiveStamp
   /** The owner can hold delivery or refuse a whole-file snapshot before it is allocated. */
   deliveryAllowed?: (size?: number) => boolean
   offset: number
@@ -420,7 +421,7 @@ export class Watcher extends EventEmitter {
     try {
       const fh = await this.openFile(filePath)
       try {
-        const info = state.stamp ? await fh.stat() : null
+        const info = state.stamp ? await fh.stat({ bigint: true }) : null
         const first = Buffer.alloc(info ? Math.min(512, size) : 0)
         const prior = Buffer.alloc(info ? Math.min(512, state.offset) : 0)
         if (info) { await fh.read(first, 0, first.length, 0); await fh.read(prior, 0, prior.length, state.offset - prior.length) }
@@ -449,7 +450,7 @@ export class Watcher extends EventEmitter {
    * historical prefix of a read from its live rest: a file appended to between the cursor being placed
    * and this read has both. A line carried over from the last chunk began `partialBytes` before `start`.
    */
-  private takeChunk(filePath: string, state: FileState, chunk: Buffer, start: number, history: LineEvent[], stamp?: { device: number; inode: number; first: Buffer; last: Buffer }): void {
+  private takeChunk(filePath: string, state: FileState, chunk: Buffer, start: number, history: LineEvent[], stamp?: { device: bigint; inode: bigint; first: Buffer; last: Buffer }): void {
     let lineStart = 0
     for (let newline = chunk.indexOf(10); newline >= 0; newline = chunk.indexOf(10, lineStart)) {
       if (stamp) stamp.last = Buffer.concat([stamp.last, chunk.subarray(Math.max(lineStart, newline + 1 - 512), newline + 1)]).subarray(-512)
@@ -512,14 +513,15 @@ export class Watcher extends EventEmitter {
   }
 
   private async readCursor(filePath: string, state: FileState): Promise<void> {
-    let content: string, bytes: Buffer, info: Stats
+    let content: string, bytes: Buffer, info: BigIntStats
     try {
       const handle = await this.openFile(filePath)
       try {
-        info = await handle.stat()
-        if (state.deliveryAllowed?.(info.size) === false) return
+        info = await handle.stat({ bigint: true })
+        const size = Number(info.size)
+        if (state.deliveryAllowed?.(size) === false) return
         // Stay inside the admitted snapshot even if the writer appends while this read is pending.
-        bytes = Buffer.alloc(info.size)
+        bytes = Buffer.alloc(size)
         let offset = 0
         while (offset < bytes.length) {
           const { bytesRead } = await handle.read(bytes, offset, Math.min(this.readChunkBytes, bytes.length - offset), offset)

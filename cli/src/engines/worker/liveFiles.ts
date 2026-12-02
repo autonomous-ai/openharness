@@ -10,8 +10,8 @@ export async function stampAt(file: string, offset: number, expectedFile?: Trans
   const handle = await openTranscript(file)
   try {
     if (expectedFile) await verifyTranscriptHandle(handle, expectedFile)
-    const stat = await handle.stat()
-    if (stat.size < offset) throw new Error('ENGINE_TRANSCRIPT_CHANGED')
+    const stat = await handle.stat({ bigint: true })
+    if (stat.size < BigInt(offset)) throw new Error('ENGINE_TRANSCRIPT_CHANGED')
     const bytes = Math.min(offset, 512)
     const first = Buffer.alloc(bytes), last = Buffer.alloc(bytes)
     const head = await handle.read(first, 0, bytes, 0)
@@ -26,7 +26,9 @@ export function sameStamp(a: LiveStamp | null, b: LiveStamp | null): boolean {
     && a.bytes === b.bytes && a.digest === b.digest
 }
 
-/** The same bounded fingerprint when a tail already holds these bytes from its own read. */
-export function stampOf(device: number, inode: number, first: Buffer, last: Buffer): LiveStamp {
-  return { device, inode, bytes: first.length, digest: createHash('sha256').update(first).update(last).digest('hex') }
+/** The same bounded fingerprint when a tail already holds these bytes from its own read. The ids come from a bigint stat:
+ *  a Number one rounds NTFS's ids above 2^53. */
+export function stampOf(device: bigint, inode: bigint, first: Buffer, last: Buffer): LiveStamp {
+  return { device: String(device), inode: String(inode), bytes: first.length,
+    digest: createHash('sha256').update(first).update(last).digest('hex') }
 }

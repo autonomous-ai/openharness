@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto'
 import { env } from '../config/env.js'
 import { inRepositoryTurn, insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
+import type { FileId } from './transcriptBoundary.js'
 import type { WorkspacesPort } from '../core/api.js'
 
 const exec = promisify(execFile)
@@ -23,7 +24,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 export type WorktreeReview = {
   path: string; main: string; branch: string | null; head: string; bytes: number | null
-  dirty: boolean; changes: string[]; signature: string; dev: number; ino: number
+  dirty: boolean; changes: string[]; signature: string; dev: FileId; ino: FileId
 }
 
 export type WorkspaceInspection = {
@@ -80,7 +81,9 @@ export async function inspectWorktree(s: WorkspaceTarget, others: readonly strin
   if (!s.cwd) throw new Error('This harness has no working folder.')
   if (!(await insideGitCheckout(s.cwd))) throw new Error('No separate worktree. This folder is not a Git worktree.')
   const root = await realpath(await git(s.cwd, ['rev-parse', '--show-toplevel']))
-  const [folder, marker] = await Promise.all([lstat(root), lstat(join(root, '.git'))])
+  // The folder's ids from a bigint lstat, exact (FileId, lib/transcriptBoundary.ts): the core matches them to its own
+  // bigint lstat before a Pi purge (lib/nativeHistoryEvidence.ts), and a Number one rounds NTFS's ids above 2^53.
+  const [folder, marker] = await Promise.all([lstat(root, { bigint: true }), lstat(join(root, '.git'))])
   const gitDir = await realpath(resolve(root, await git(root, ['rev-parse', '--git-dir'])))
   const common = await realpath(resolve(root, await git(root, ['rev-parse', '--git-common-dir'])))
   if (!folder.isDirectory() || !marker.isFile() || gitDir === common || basename(common) !== '.git') {
@@ -122,7 +125,7 @@ export async function inspectWorktree(s: WorkspaceTarget, others: readonly strin
   return { path: root, main, branch, head, bytes: kb ? Number(kb) * 1024 : null,
     dirty: status.length > 0, changes: status.split('\n').filter(Boolean).slice(0, 12),
     signature: createHash('sha256').update(JSON.stringify([root, main, branch, head, status])).digest('hex'),
-    dev: folder.dev, ino: folder.ino }
+    dev: String(folder.dev), ino: String(folder.ino) }
 }
 
 export async function removeReviewedWorktree(review: WorktreeReview, s: WorkspaceTarget, others: readonly string[], discardChanges: boolean): Promise<void> {

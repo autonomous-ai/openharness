@@ -7,11 +7,12 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { open as openTranscript } from 'node:fs/promises'
+import * as fsp from 'node:fs/promises'
+import { open as openTranscript, type FileHandle } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LiveEvent } from '../kit/events.js'
-import { STREAM_OP, STREAM_OPEN, STREAM_STORE, STREAM_VERSION, STREAMS_WAIT } from '../worker/otherStreamProtocol.js'
+import { STREAM_OP, STREAM_OPEN, STREAM_STORE, STREAM_VERSION, STREAMS_WAIT, streamFrame, streamOpened } from '../worker/otherStreamProtocol.js'
 import { otherStreamRequests } from './streamRequests.js'
 import { createOtherStreams } from './streams.js'
 import { stampAt } from '../worker/liveFiles.js'
@@ -19,8 +20,20 @@ import { PENDING_TASKS_FILE } from '../cursor/contract.js'
 import { Watcher } from '../../watcher/watcher.js'
 import { env } from '../../config/env.js'
 import { inChild } from '../../testing/inChild.js'
+import { inoHandle, LARGE_INO, NEAR_INO } from '../../testing/largeFileId.js'
 import { notAFile } from '../../testing/notAFile.js'
 import { forgetHermesHomes, hermesDbPath } from '../hermes/home.js'
+
+// Spied below, so a transcript's handle answers a file id above 2^53 here too, where the system's own ids stay far below it.
+vi.mock('node:fs/promises', async original => ({ ...await original<object>() }))
+const realOpen = fsp.open
+/** Each handle on [path], whoever opens it, answers the inode [ino]. */
+const ids = (path: string, ino: bigint): void => {
+  vi.spyOn(fsp, 'open').mockImplementation((async (file: string, ...rest: unknown[]) => {
+    const handle = await Reflect.apply(realOpen, fsp, [file, ...rest]) as FileHandle
+    return file === path ? inoHandle(handle, ino) : handle
+  }) as typeof fsp.open)
+}
 
 const started = (userMessage: string): LiveEvent => ({ type: 'turn_started', payload: { userMessage } })
 /** A file engine's normalizer that reads JSON lines: `{"events":[…],"open":true|false}`. */
@@ -104,6 +117,15 @@ describe('the other engines\' live streams, in their worker', () => {
     expect(await run.ask(STREAM_OP, { op: 'drain' })).toEqual({ version: STREAM_VERSION, answer: { frames: [] } })
     expect(await run.ask(STREAM_OP, { op: 'close', token: 'nobody' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
     expect(await run.ask(STREAMS_WAIT, { acks: 'no' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+  })
+
+  it('refuses a core that asks in stream protocol 1', async () => {
+    const run = setup()
+    const session = { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }
+    expect(await run.ask(STREAM_OPEN, { version: 1, token: 't', session, live: false, abandon: false, held: false }))
+      .toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAM_OP, { version: 1, op: 'drain' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAMS_WAIT, { version: 1, acks: {} })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
   })
 
   it('folds a transcript silently, starts its tail after, and hands each later line to the core as a frame', async () => {
@@ -313,6 +335,34 @@ describe('the other engines\' live streams, in their worker', () => {
       const frames = await run.drained('t')
       expect(frames).toEqual([expect.objectContaining({ events: [started('one')] })])
       expect(frames[0]).not.toHaveProperty('refused')
+    } finally { await run.close() }
+  })
+
+  it('a fresh, empty transcript whose id is above 2^53 opens, and its first line is a frame the core takes, stamped exactly', async () => {
+    const path = file([]), run = tailing('pi', path)
+    ids(path, LARGE_INO)
+    try {
+      const { answer } = await run.open('t')
+      expect(answer).toMatchObject({ offset: 0 })
+      expect(streamOpened(JSON.parse(JSON.stringify(answer)))).toBe(true)
+      appendFileSync(path, written('one'))
+      const frames = await run.drained('t')
+      expect(frames.map(frame => frame.events)).toEqual([[started('one')]])
+      for (const frame of frames) expect(streamFrame(JSON.parse(JSON.stringify(frame)))).toBe(true)
+      expect(frames.at(-1)!.stamp).toMatchObject({ inode: '10414574138342295' })
+    } finally { await run.close() }
+  })
+
+  it('refuses a resume whose stamp names another file of the same bytes, whose id differs only past 2^53', async () => {
+    const path = file([{ events: [started('old')], open: true }]), run = tailing('pi', path)
+    ids(path, LARGE_INO)
+    try {
+      const { offset, stamp } = (await run.open('t1')).answer
+      run.streams.clear()
+      ids(path, NEAR_INO)
+      expect(await run.ask(STREAM_OPEN, { token: 't2', live: false, abandon: false, held: false, resume: { turnOpen: false, offset, stamp },
+        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null } }))
+        .toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_CHANGED' })
     } finally { await run.close() }
   })
 
