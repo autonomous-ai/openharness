@@ -54,6 +54,7 @@ code = r'''
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <time.h>
 '''
 # Keep real protocol capacities: a larger fake buffer can hide target truncation.
 code += defines('CABLE_READ_TOKEN_MAX','ID_MAX','CABLE_NAME_MAX','SWARM_ID_MAX','SWARMS_MAX','CABLE_MAX_AGENTS','MAX_PROJECTS')
@@ -1604,6 +1605,38 @@ static void needs_page_checks(const char *dir) {
     card=needs_card(); needs_show(&card,1,1); scene_take(); tap(60000,233,32); assert(s.view==HOME);
     reset();
     printf("needs: the page, %u states of %d runs PASS\n",states,runs);
+}
+static int us_order(const void *a, const void *b) { long x=*(const long *)a, y=*(const long *)b; return (x>y)-(x<y); }
+// Rule 4's numbers for the needs page, with no dial: what the dial does each frame, timed. It prints, never fails;
+// the harness builds at -O1 with UBSan, so a number is only compared with one from the same machine and flags.
+static void needs_timing(void) {
+    enum { PASSES=10, STEPS=(HT_TAB_PITCH+16)/17+1 };
+    static uint16_t patch[466*466];
+    static long frame_us[PASSES*STEPS];
+    static const char words[]="Keep the Safari 15 cookie fallback, or delete it? ";
+    ht_need_t rows[5]; ht_scene_t previous={0}; int frames=0;
+    // Today's line at its limit, 239 bytes: the opening and the suggestion around a grown question.
+    char question[209];
+    for(int i=0;i<208;i++) question[i]=words[i%(int)(sizeof words-1)];
+    question[208]=0;
+    for(int i=0;i<5;i++) {
+        rows[i]=needs_card(); snprintf(rows[i].id,sizeof rows[i].id,"0000000%d",i);
+        snprintf(rows[i].text,sizeof rows[i].text,"Waiting \xc2\xb7 %s \xc2\xb7 Suggest: keep it",question);
+    }
+    needs_show(rows,5,5); needs_carousel.touching=true;
+    for(int pass=0;pass<PASSES;pass++) for(int step=0;step<STEPS;step++) {
+        needs_carousel.position=step*17<HT_TAB_PITCH ? step*17 : HT_TAB_PITCH;
+        struct timespec start, end; clock_gettime(CLOCK_MONOTONIC,&start);
+        scene_take();
+        ht_damage_t damage; ht_damage(frames ? &previous : NULL,&scene,&damage);
+        for(int i=0;i<damage.count;i++) ht_raster(&scene,damage.rect[i],patch);
+        clock_gettime(CLOCK_MONOTONIC,&end);
+        frame_us[frames++]=(end.tv_sec-start.tv_sec)*1000000L+(end.tv_nsec-start.tv_nsec)/1000;
+        previous=scene;
+    }
+    qsort(frame_us,(size_t)frames,sizeof *frame_us,us_order);
+    printf("needs page: slide %ld us a frame, %ld us max, %d frames\n",frame_us[frames/2],frame_us[frames-1],frames);
+    reset();
 }
 static bool notice_has(const char *id, bool question) {
     for(int i=0;i<s.notice_count;i++)
@@ -4005,6 +4038,7 @@ int main(int argc, char **argv) {
     needs_face_checks(argc>1 ? argv[1] : NULL);
     needs_door_checks();
     needs_page_checks(argc>1 ? argv[1] : NULL);
+    needs_timing();
     inbox_full_checks();
     // The companion screen is gone: character, edge text and still-character are the app's now
     // (Settings > Autonomous robots). What the glass kept is actions, and Nap is the one that moved
