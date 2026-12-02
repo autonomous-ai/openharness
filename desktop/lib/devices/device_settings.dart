@@ -213,6 +213,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                       const SelectOption(value: 'fr', label: 'Français'),
                       const SelectOption(value: 'ja', label: '日本語'),
                       const SelectOption(value: 'it', label: 'Italiano'),
+                      const SelectOption(value: 'de', label: 'Deutsch'),
                       if (!const [
                         'en',
                         'vi',
@@ -220,6 +221,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                         'fr',
                         'ja',
                         'it',
+                        'de',
                       ].contains(settings.voiceLang))
                         SelectOption(
                           value: settings.voiceLang,
@@ -275,6 +277,7 @@ String _languageLabel(String code) =>
       'fr': 'Français',
       'ja': '日本語',
       'it': 'Italiano',
+      'de': 'Deutsch',
     }[code] ??
     code;
 
