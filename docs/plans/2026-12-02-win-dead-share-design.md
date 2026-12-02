@@ -175,7 +175,10 @@ same for every folder. (A test holds this.)
     `The computer this folder is on does not answer. This agent starts by itself when it does.`
     The held passes after ready check it again (no sooner than the memory above lets a new call go: 1 minute, growing
     to 15) and launch it the moment its root answers; `missing` then fails it as today. It stays held until its
-    computer answers or the person closes it: it is never failed for waiting.
+    computer answers or the person closes it: it is never failed for waiting. However many rows wait, the passes come
+    on the held passes' one timer (2 s, doubling to 30 s), and each tries every held row: the rows its four flights
+    turn away start as flights end. (Tried again every 500 ms, eight such rows ran a pass every 500 ms for good: VM,
+    2026-12-02.)
 - cwd repair: only `ENOENT` changes a cwd. A drifted row is moved to its transcript's folder only when its folder
   answers `folder` (and does not resolve to the transcript's) or `gone`; any other error (`UNKNOWN` on a local drive,
   `EACCES`, `EPERM`), a file, or `not-answering` never moves it or its forks, and it is left for a later start. A
@@ -225,7 +228,8 @@ external-resume retry loop, which ask every few seconds, answer from memory (`ch
 - Log, no path or host: one line per root when it stops answering and when it answers again
   (`[folders] a folder root does not answer (2 rows held)`, `[folders] a folder root answers again`), and the restore's
   existing `held · waiting for folder` line per row.
-- A measure for the start: how many rows were held for `folder` at start (a count, no content).
+- A measure for the start: how many rows were held for `folder` at start (a count, no content), on the held pass's
+  line, which counts the rows' state after the pass and is said only when it changes.
 
 ## Constraints
 

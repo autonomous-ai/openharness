@@ -509,7 +509,7 @@ it('more rows held for good than flights: the passes back off as for one, each t
     // were tried again every 500 ms, which never backed off, and each pass counted only the rows not in a flight when
     // it began: on Windows eight rows ran a pass every 500 ms for good, said 8 and 6 in turn (VM, 2026-12-02).
     expect(h.restore.mock.calls.length).toBeLessThanOrEqual(8 * 25)
-    for (let index = 0; index < 8; index++) expect(timesOf(h, String(index)).length).toBeGreaterThanOrEqual(15)
+    for (let index = 0; index < 8; index++) expect(h.restore.mock.calls.filter(([only]) => only.has(String(index))).length).toBeGreaterThanOrEqual(15)
     expect(lines(h, '[restore] held ·')).toEqual(['[restore] held · every service · launched 0 of 8 · 8 still waiting · 8 for a folder'])
   } finally { vi.useRealTimers() }
 })

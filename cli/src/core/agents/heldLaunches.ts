@@ -90,6 +90,9 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
   let lastPass = ''
   const lastCode = new Map<string, string>()
   const active = new Map<string, Promise<RestoreSummary>>()
+  // The rows the four full flights turned away, in turn: a flight's end starts the next. Tried again every 500 ms
+  // instead, more rows held for good than flights ran a pass every 500 ms for good (Windows VM, 2026-12-02).
+  const turnedAway = new Set<string>()
   let nextAgent = 0
   // Each launch the guard held, and the one timer for the earliest due of them.
   const attempts = new Map<string, Attempts>()
@@ -197,12 +200,12 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     // A launch the guard held met with no record (held before a core restart): this is its first attempt.
     const record = guardHeld(row) ? attempts.get(agentId) ?? begin(agentId, 0) : undefined
     if (active.size >= 4) {
-      // Turned away, a launch the guard held made no attempt: it stays due, and a flight's end tries it (`arm`).
-      if (record) return Promise.resolve({ ...empty(), held: [agentId] })
-      const summary: RestoreSummary = { ...empty(), held: [agentId], retry: true }
-      retryContention(summary)
-      return Promise.resolve(summary)
+      // Turned away, a launch the guard held made no attempt: it stays due, and a flight's end tries it (`arm`). Any
+      // other is started by a flight's end too (`startTurnedAway`).
+      if (!record) turnedAway.add(agentId)
+      return Promise.resolve({ ...empty(), held: [agentId] })
     }
+    turnedAway.delete(agentId)
     if (record) record.due = now() + heldRetryMs(++record.made)
     // A launch the guard held keeps its own schedule: neither its dispatch nor its hold moves the shared one.
     const flight = Promise.resolve().then(() => closed ? empty() : restore(new Set([agentId]), current)).then(summary => {
@@ -210,16 +213,26 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
       if (record) settle(agentId, record, summary)
       else retryContention(summary)
       arm()
+      startTurnedAway()
       return summary
     }, error => {
       active.delete(agentId)
       if (record) settle(agentId, record, empty())
       else retryContention({ ...empty(), retry: true })
       arm()
+      startTurnedAway()
       throw error
     })
     active.set(agentId, flight)
     return flight
+  }
+  /** A flight's end: the rows the full flights turned away, oldest first, while a flight is free. */
+  const startTurnedAway = (): void => {
+    for (const agentId of turnedAway) {
+      if (active.size >= 4) return
+      turnedAway.delete(agentId)
+      restoreOne(agentId).catch(error => because(agentId, errorKind(error)))
+    }
   }
   const restoreHeld = async (service?: string, joinRunning = true): Promise<RestoreSummary | null> => {
     await ready
@@ -254,14 +267,16 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     // Why one stays held, by its failure's code; one the pass failed the restore has said, once. A launch's own error
     // code is typed a string, so one that is not a code is said by its length.
     for (const { agentId, code } of summary.failed) if (heldFor(registry.byAgent(agentId))) because(agentId, codeOrLength(code))
-    // A pass runs every 500 ms while the flights are full: on Windows, 2026-11-04, that was two lines a second for good.
-    // The rows a folder's computer holds: the start's measure, said again only when it changes.
-    const forFolder = summary.held.filter(id => heldFor(registry.byAgent(id)) === 'folder').length
-    const folderPart = forFolder ? ` · ${forFolder} for a folder` : ''
-    const pass = `${service ?? 'every service'} · launched ${summary.restored.length} of ${held.length}`
-    if (pass + folderPart !== lastPass || summary.restored.length) {
-      lastPass = pass + folderPart
-      log(`[restore] held · ${pass}` + (summary.held.length ? ` · ${summary.held.length} still waiting` : '') + folderPart)
+    // Said when it changes: the rows' state after the pass, never which of them were in a flight when it began (counted
+    // from those, eight rows held said 8 and 6 in turn at every pass: Windows VM, 2026-12-02). The rows a folder's
+    // computer holds are the start's measure.
+    const waiting = registry.list().filter(row => { const holder = heldFor(row); return holder !== null && (service === undefined || holder === service) })
+    const forFolder = waiting.filter(row => heldFor(row) === 'folder').length
+    const pass = `${service ?? 'every service'} · launched ${summary.restored.length} of ${summary.restored.length + waiting.length}`
+      + (waiting.length ? ` · ${waiting.length} still waiting` : '') + (forFolder ? ` · ${forFolder} for a folder` : '')
+    if (pass !== lastPass || summary.restored.length) {
+      lastPass = pass
+      log(`[restore] held · ${pass}`)
     }
     return summary
   }
@@ -330,7 +345,7 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     restoreHeld,
     restartHeld,
     startAgain,
-    close: () => { closed = true; clearTimeout(retryTimer); clearTimeout(attemptTimer); opened() },
+    close: () => { closed = true; clearTimeout(retryTimer); clearTimeout(attemptTimer); turnedAway.clear(); opened() },
   }
 }
 
