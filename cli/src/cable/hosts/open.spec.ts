@@ -61,7 +61,7 @@ function recorder(over: Partial<Over> = {}, codes: Array<number | null> = [], mo
   }
   const claude = createClaudeAppAdapter({ ...deps, inFront: () => true })
   const adapters: HostAdapter[] = [
-    createHerdrAdapter({ ...deps, client: herdrClient, front: () => undefined }),
+    createHerdrAdapter({ ...deps, client: herdrClient, front: () => undefined, names: () => false }),
     createWeztermAdapter(deps),
     { ...createOrcaAdapter(deps), focus: (pane) => { switched.push(pane.id); return deps.orcaSwitch(pane.id) } },
     claude,
@@ -78,7 +78,7 @@ function recorder(over: Partial<Over> = {}, codes: Array<number | null> = [], mo
 
 /** The adapters whose pane a tap takes, in the order the observed source keeps them: each reads the hints alone. */
 const inert: OrcaDeps = { run: async () => ({ code: 0, stdout: '' }), onPath: () => null, exists: () => false, platform: 'darwin' }
-const tapped = [createHerdrAdapter({ ...inert, client: herdrClient, front: () => undefined, log: () => {} }), createWeztermAdapter(inert), createOrcaAdapter(inert), createClaudeAppAdapter({ ...inert, inFront: () => true })]
+const tapped = [createHerdrAdapter({ ...inert, client: herdrClient, front: () => undefined, names: () => false, log: () => {} }), createWeztermAdapter(inert), createOrcaAdapter(inert), createClaudeAppAdapter({ ...inert, inFront: () => true })]
 
 /** What an agent's hook hints let a tap open, as the observed source reads them: a herdr pane or an Orca terminal its
  *  hints name is the one herdr or Orca's terminal host made its terminal in. */

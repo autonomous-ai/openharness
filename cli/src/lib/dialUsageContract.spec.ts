@@ -119,6 +119,9 @@ describe('the dial usage vocabulary', () => {
 
   // The contract imports nothing, so this pins its words to the devices' own.
   it('names a notice\'s answers and kinds as lib/dialNotice.ts does', () => {
+    // `not needed` is an answer and no count.
+    expect(isNoticeResult('not needed')).toBe(true)
+    expect(DIAL_NOTICE_RESULTS).not.toContain('not_needed')
     expect(DIAL_NOTICE_RESULTS).toHaveLength(3)
     for (const result of DIAL_NOTICE_RESULTS) expect(isNoticeResult(result.replaceAll('_', ' ')), result).toBe(true)
     expect(DIAL_NOTICE_KINDS).toHaveLength(3)

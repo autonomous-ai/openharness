@@ -132,7 +132,7 @@ export async function herdrMarkerServer(path: string, rows: readonly MarkerRow[]
 export type HerdrFailure = { fault: Exclude<SocketFault, 'rejected'> } | { fault: 'rejected'; code: string }
 export type HerdrAnswer = { ok: true; result: Record<string, unknown> } | ({ ok: false } & HerdrFailure)
 /** A prompt not sent says why: as a request does, or that the client would not send it (`bad_request`), or that the pane
- *  holds another kind (`not_that_agent`). */
+ *  holds another kind, or not the session a card's words are for (`not_that_agent`). */
 export type HerdrPrompt = { outcome: 'sent' | 'busy' }
   | ({ outcome: 'failed' } & (HerdrFailure | { fault: 'bad_request' | 'not_that_agent' }))
 /** `pane.focused`'s event is `pane_focused`, its data `pane_id` and `workspace_id` (herdr 0.9.5: fakeHerdr.ts
@@ -147,7 +147,8 @@ export interface HerdrSubscriber {
 export interface HerdrClient {
   request(method: string, params: Record<string, unknown>): Promise<HerdrAnswer>
   subscribe(entries: readonly HerdrEntry[], to: HerdrSubscriber): { close(): void }
-  prompt(paneId: string, kind: string, text: string): Promise<HerdrPrompt>
+  /** [session]: the one a card's words are for, which the read of the pane must name; plain words name none. */
+  prompt(paneId: string, kind: string, text: string, session?: string): Promise<HerdrPrompt>
   /** The socket's inode and change time while it is a socket of this user's, on Windows the marker's (unixSocket.ts
    *  markerStampOf); else none. */
   socketStamp(): string | undefined
@@ -158,6 +159,14 @@ export interface HerdrClient {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A session id as herdr's own integrations report one; anything else is not taken for one. */
+const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+/** herdr's session id of an agent: only an id, of the pane's own agent, in its form. */
+export const herdrSessionOf = (session: unknown, kind: string): string | undefined =>
+  isObject(session) && session.kind === 'id' && session.agent === kind && typeof session.value === 'string'
+    && SESSION_ID.test(session.value) ? session.value : undefined
 
 /** A line's object, or none for a line that is no JSON object. */
 const parse = (text: string): Record<string, unknown> | undefined => {
@@ -299,7 +308,7 @@ export function createHerdrClient(deps: HerdrClientDeps): HerdrClient {
     return handle
   }
 
-  const prompt = async (paneId: string, kind: string, text: string): Promise<HerdrPrompt> => {
+  const prompt = async (paneId: string, kind: string, text: string, session?: string): Promise<HerdrPrompt> => {
     // A newline would submit part of the text and an escape would steer the agent's screen: herdr types the text as it is.
     const line = text.replace(CONTROL, ' ')
     // A text that is blank once its control characters are spaces (a transcript of newlines) has nothing to type.
@@ -312,6 +321,8 @@ export function createHerdrClient(deps: HerdrClientDeps): HerdrClient {
     // Only this pane's agent_info says what the pane holds now.
     if (read.result.type !== 'agent_info' || agent.pane_id !== paneId) return { outcome: 'failed', fault: 'bad_answer' }
     if (agent.agent !== kind) return { outcome: 'failed', fault: 'not_that_agent' }
+    // A card's words reach the session that rang, or none: the pane may hold another by now, which no status tells.
+    if (session !== undefined && herdrSessionOf(agent.agent_session, kind) !== session) return { outcome: 'failed', fault: 'not_that_agent' }
     if (agent.agent_status !== 'idle' && agent.agent_status !== 'done') return { outcome: 'busy' }
     const sent = await request('agent.prompt', { target: paneId, text: line })
     return sent.ok ? { outcome: 'sent' } : failed(sent)

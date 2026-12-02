@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Place } from './adapter.js'
 import type { CmuxInputState } from './cmuxCli.js'
 import { createCmuxAppAdapter, type CmuxAppDeps } from './cmuxApp.js'
@@ -289,6 +289,23 @@ describe('the cmux adapter', () => {
       const { asked, answers, adapter } = recorder()
       answers.input = { ...IDLE, ...input }
       expect(await adapter.prompt(PANE, 'claude', 'run the tests')).toBe(outcome)
+      expect(asked).toEqual([['mode'], ['inputState', S]])
+    })
+
+    // A card's words are for the session that rang: cmux's reads name none, so it is asked of after them, just before the paste.
+    it('a card\'s words are pasted only while its session is at its prompt after the reads; a plain voice\'s are asked nothing', async () => {
+      for (const [session, atPrompt, outcome, asks] of [
+        ['S1', true, true, 1], ['S1', false, 'busy', 1], [undefined, false, true, 0],
+      ] as const) {
+        const { asked, adapter } = recorder()
+        const at = vi.fn(() => atPrompt)
+        expect(await adapter.type(pane(PANE), 'yes', 'claude', at, ...(session === undefined ? [] : [session]))).toBe(outcome)
+        expect(at).toHaveBeenCalledTimes(asks)
+        expect(asked).toEqual([['mode'], ['inputState', S], ...(outcome === true ? [['paste', W, S, 'yes']] : [])])
+        expect(adapter.pins).toBe(true)
+      }
+      const { asked, adapter } = recorder()
+      expect(await adapter.type(pane(PANE), 'yes', 'claude', undefined, 'S1')).toBe('busy')
       expect(asked).toEqual([['mode'], ['inputState', S]])
     })
 

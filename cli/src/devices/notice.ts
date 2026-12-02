@@ -5,7 +5,8 @@
  * `--suggest` and `--waiting|--proceeding` make that one line, `Waiting · <q> · Suggest: <s>`,
  * `Proceeding · <q> · Doing: <s>` or `<q> · Suggest: <s>` (docs/plans/2026-11-22-needs-you-notify-design.md).
  * A card stays until its agent closes it: `--list` shows the caller's open cards and `--done <id>|all` closes them
- * (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md).
+ * (docs/plans/2026-11-27-dial-notice-cards-agent-closes-design.md). In Clarify's turn the agent asks in its own app, so a
+ * notice there rings nothing and answers `not needed` (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn").
  */
 import { basename } from 'node:path'
 import {
@@ -52,8 +53,9 @@ export function noticeCaller(env: NodeJS.ProcessEnv, cwd: string): Pick<NoticeAs
 }
 
 /** [words]: what follows `notify`. `--done` first, then `--list`, then the question, so closing or listing never rings.
- *  0 with `shown <id>`, `shown`, `no dial` or `limited` on stdout; 1 with the usage when there is no question: none,
- *  flags alone other than `--list` or `--done` (which exit 0), or only `--help` or `-h`. */
+ *  0 with `shown <id>`, `shown`, `no dial`, `limited` or `not needed` (nothing to ring for: no card) on stdout; 1 with
+ *  the usage when there is no question: none, flags alone other than `--list` or `--done` (which exit 0), or only
+ *  `--help` or `-h`. */
 export async function runNotice(words: string[], deps: NoticeDeps): Promise<number> {
   const { question, suggest, state, json, list, done } = parseNotice(words)
   const ask = deps.ask ?? ((message, options) => askDevices(deps.dataDir, message, options))

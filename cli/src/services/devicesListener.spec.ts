@@ -2677,6 +2677,10 @@ describe('notice', () => {
     expect(noticeHandler(() => ({ result: 'limited' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'limited' })
   })
 
+  it('notice hands on not needed as it came', () => {
+    expect(noticeHandler(() => ({ result: 'not needed' })).handle(notice({ text: 'Connect the VPN' }), gone)).toStrictEqual({ result: 'not needed' })
+  })
+
   it('notice refuses a line the command did not clean', () => {
     const notify = vi.fn((): { result: NoticeResult } => ({ result: 'shown' }))
     const handler = noticeHandler(notify)

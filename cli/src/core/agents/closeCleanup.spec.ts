@@ -103,9 +103,11 @@ function setup(physical = false) {
   }
 }
 
-it.each(['admissionHold', 'interpretationHold', 'identityHold', 'recovery'] as const)(
-  'automatic cleanup keeps old idle work while %s is unresolved; explicit now still closes', async hold => {
+it.each((['admissionHold', 'interpretationHold', 'identityHold', 'recovery'] as const)
+  .flatMap(hold => [['cursor', hold], ['claude', hold]] as const))(
+  'automatic cleanup keeps old idle %s work while %s is unresolved; explicit now still closes', async (engine, hold) => {
     const t = setup()
+    t.row().engine = engine
     if (hold === 'recovery') t.ready(false)
     else t.row()[hold] = 'Waiting for original native evidence.'
     await t.clean()

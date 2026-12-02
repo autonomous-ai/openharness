@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { binaryOnPath, resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import { binaryFinder } from '../../lib/binaryFinder.js'
 import { resolveViaLoginShell, tmuxInstallDirectories, type TmuxPathOutcome } from '../../lib/tmuxOnPath.js'
-import type { HostAdapter, Pane, Place } from './adapter.js'
+import { type HostAdapter, type Pane, type Place, stillThere } from './adapter.js'
 import { FOCUS_READ_MS } from './focusPoll.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { CONTROL, MAX_TEXT, RUN_TIMEOUT_MS, type OrcaDeps } from './orca.js'
@@ -103,10 +103,11 @@ async function kittenOf(deps: KittyDeps): Promise<string | undefined> {
   return found.state === 'absent' ? undefined : found.state === 'adopted' ? found.path : 'kitten'
 }
 
-/** One `@` command to the window's kitty where kitty was found; false when none was or it did not exit 0. */
-async function remote(deps: KittyDeps, listenOn: string, args: string[]): Promise<boolean> {
+/** One `@` command to the window's kitty where kitty was found; false when none was, [still] said no once it was found, or
+ *  it did not exit 0. */
+async function remote(deps: KittyDeps, listenOn: string, args: string[], still: () => boolean = () => true): Promise<boolean> {
   const file = await kittenOf(deps)
-  return file !== undefined && (await deps.run(file, ['@', '--to', listenOn, ...args], RUN_TIMEOUT_MS)).code === 0
+  return file !== undefined && still() && (await deps.run(file, ['@', '--to', listenOn, ...args], RUN_TIMEOUT_MS)).code === 0
 }
 
 export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick<HostAdapter, 'type' | 'canType'>> & {
@@ -213,7 +214,7 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
       return !!at && ours(deps, at.path) && await remote(deps, at.listenOn, ['focus-window', '--match', `id:${at.id}`])
     },
     canType: (pane) => typable(pane) !== undefined,
-    async type(pane, text) {
+    async type(pane, text, _engine, atPrompt, session) {
       const at = typable(pane)
       if (text === '' || text.length > MAX_TEXT || !at || sending.has(pane.id) || !ours(deps, at.path)) return false
       sending.add(pane.id)
@@ -223,12 +224,15 @@ export function createKittyAdapter(deps: KittyDeps): HostAdapter & Required<Pick
         // Enter is send-text's `\r` escape, not send-key, which goes to the active window whatever --match names
         // (RECORDED_KITTY.sendKeyOtherActive).
         const words = text.replace(CONTROL, ' ').replaceAll('\\', '\\\\')
-        const send = (typed: string) => remote(deps, at.listenOn, ['send-text', '--match', `id:${at.id}`, '--', typed])
+        const send = (typed: string) =>
+          remote(deps, at.listenOn, ['send-text', '--match', `id:${at.id}`, '--', typed], stillThere(session, atPrompt))
         return await send(words) && await send('\\r')
       } finally {
         sending.delete(pane.id)
       }
     },
+    // kitty names no session: the source's hooks do.
+    pins: true,
     async focusedWindows(panes, signal) {
       for (const [listenOn, id] of refused) {
         const path = PATH_SOCKET.exec(listenOn)?.[1]

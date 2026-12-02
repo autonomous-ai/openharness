@@ -614,6 +614,21 @@ describe.skipIf(process.platform === 'win32')('the hc source (docs/plans/2026-11
     })
   })
 
+  // hc's terminal names no session, and hc holds a send a minute behind a person's unfinished line: it may be `/clear`.
+  it('a card\'s words are for no terminal: hc names no session, and types when it will', async () => {
+    server.terminals = [agent('t7')]
+    const s = setup()
+    await live(s)
+    const listed = s.source.list()[0]
+    for (const what of ['card', 'clarify'] as const) {
+      expect(await s.source.send(listed, 'yes', what)).toEqual({ ok: false, reason: `${listed.name} did not answer.` })
+    }
+    expect(s.prompt).not.toHaveBeenCalled()
+    expect(s.counts).toEqual(['no-answer', 'no-answer'])
+    expect('takesCard' in s.source).toBe(false)
+    for (const what of [undefined, 'plain'] as const) expect(await s.source.send(listed, 'run the tests', what)).toEqual({ ok: true })
+  })
+
   it('voice', async () => {
     server.terminals = [agent('t7')]
     const s = setup()
