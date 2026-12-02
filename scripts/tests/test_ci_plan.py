@@ -102,7 +102,7 @@ def windows_yml_paths(root):
 def vitest_glob(pattern):
     """A vitest include glob as a regex on a path from the config's folder: `**/` any folders, `*` within a name. Any
     other glob syntax raises, as a pattern read in part would take no file and drop its specs silently."""
-    if re.search(r"[?{}\[\]!]|\*\*(?!/)", pattern):
+    if re.search(r"[?{}\[\]!()|\\]|\*\*(?!/)|[^/]\*\*", pattern):
         raise ValueError(f"not a glob of **/ and * alone: {pattern}")
     return re.compile("".join({"**/": "(?:[^/]+/)*", "*": "[^/]*"}.get(part, re.escape(part))
                               for part in re.split(r"(\*\*/|\*)", pattern)) + r"\Z")
