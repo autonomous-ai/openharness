@@ -6,7 +6,7 @@ import type { RegisteredSession } from '../lib/registry.js'
 
 const installed = vi.hoisted(() => new Map<string, { id: string }>())
 vi.mock('../dsh/installed.js', () => ({ installedDsh: (id: string) => installed.get(id) }))
-const { storeAgents, wifiCreate, wifiDoors, wifiView } = await import('./wifiAgents.js')
+const { canonicalPath, storeAgents, wifiCreate, wifiDoors, wifiView } = await import('./wifiAgents.js')
 
 let root: string
 beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'wifi-agents-'))); installed.clear() })
@@ -51,6 +51,28 @@ describe('the agents as the Wi-Fi device lists them', () => {
     expect(by('stopped')).toMatchObject({ state: 'inactive', runtime: 'unavailable' })
     expect(by('terminal').runtime).toBe('ready')
     expect(by('unbound')).toMatchObject({ workspace: null, runtime: 'starting' })
+  })
+
+  it('on Windows a row\'s folder is the one kept when it last answered, else as saved; a list touches no folder', () => {
+    // A folder whose real path differs from the saved one (a link): resolving it would show.
+    const work = join(root, 'work'); mkdirSync(work)
+    const link = join(root, 'link'); symlinkSync(work, link)
+    const kept = (path: string) => (path === link ? work : undefined)
+    expect(canonicalPath(link, 'win32', kept)).toBe(work)
+    expect(canonicalPath(join(root, 'never-answered'), 'win32', kept)).toBe(join(root, 'never-answered'))
+    expect(canonicalPath(link, 'win32', () => undefined)).toBe(link)
+    expect(canonicalPath(null, 'win32', kept)).toBeNull()
+  })
+
+  it('on macOS and Linux a row\'s folder is resolved as today', () => {
+    const work = join(root, 'work'); mkdirSync(work)
+    const link = join(root, 'link'); symlinkSync(work, link)
+    const kept = vi.fn(() => 'kept')
+    expect(canonicalPath(link, 'darwin', kept)).toBe(work)
+    expect(canonicalPath(link, 'linux', kept)).toBe(work)
+    expect(canonicalPath(join(root, 'gone'), 'linux', kept)).toBe(join(root, 'gone'))
+    expect(canonicalPath(null, 'darwin', kept)).toBeNull()
+    expect(kept).not.toHaveBeenCalled()
   })
 
   it('lists a guard-held launch to the Wi-Fi device as starting', () => {
