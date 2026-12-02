@@ -45,7 +45,18 @@ vi.mock('node:fs', async (original) => {
     mkdirSync: (...args: Parameters<typeof fs.mkdirSync>) => { const made = fs.mkdirSync(...args); named(args[0]); return made },
     linkSync: (...args: Parameters<typeof fs.linkSync>) => { fs.linkSync(...args); named(args[1]) },
     renameSync: (...args: Parameters<typeof fs.renameSync>) => { fs.renameSync(...args); named(args[1]) },
+    statSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.statSync(path, ...rest) }) as typeof fs.statSync,
   }
+})
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path
+ *  stat'ed on the event loop: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const statted = vi.hoisted((): string[] => [])
+vi.mock('./folderCheck.js', async (real) => {
+  const actual = await real<typeof import('./folderCheck.js')>()
+  const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
+    async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : check(path)
+  return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
 })
 
 // These fixtures exercise normalization, rendering, git and publication with small synthetic
@@ -899,6 +910,16 @@ describe('prepareAgentHandoff: refusals and limits', () => {
     await expect(prepareAgentHandoff(depsFor([session({ cwd: join(root, 'gone') })]), request())).rejects.toMatchObject({ code: 'NO_PROJECT' })
     await expect(prepareAgentHandoff(d, request('XYZ'))).rejects.toMatchObject({ name: 'HandoffError', code: 'BAD_CHANGE_ID' })
     await expect(prepareAgentHandoff(d, request('XYZ'))).rejects.toBeInstanceOf(HandoffError)
+  })
+
+  it('refuses an agent whose folder is on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the handoff runs in the core's process, and a synchronous stat of a share whose computer does not
+    // answer holds the whole core for 43 s, past the handoff's own 5 s deadline.
+    dead.add('192.0.2.1')
+    try {
+      await expect(prepareAgentHandoff(depsFor([session({ cwd: '//192.0.2.1/x/p' })]), request())).rejects.toMatchObject({ code: 'NO_PROJECT' })
+      expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+    } finally { dead.clear() }
   })
 
   it('refuses a second change for an agent, and a third agent, while two are in flight', async () => {
