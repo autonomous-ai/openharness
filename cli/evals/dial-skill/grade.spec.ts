@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codexSteps, COMMANDS, gradeClose, gradeRun, loaded, oneStep, scoreOf } from './lib/grade.js'
@@ -630,8 +630,9 @@ describe('gradeRun, Codex', () => {
 
 type Row = { tags: string[]; grade: Record<string, number> }
 
+// A variant written but not run yet has no results.jsonl.
 function committedRows(flow: string): Row[] {
-  return readdirSync(flow, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name }) =>
+  return readdirSync(flow, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(flow, entry.name, 'results.jsonl'))).flatMap(({ name }) =>
     readFileSync(join(flow, name, 'results.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Row))
 }
 
