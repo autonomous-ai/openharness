@@ -61,7 +61,7 @@ const row = (over: Partial<NeedRow> = {}): NeedRow => ({
 const nth = (n: number, over: Partial<NeedRow> = {}): NeedRow =>
   row({ id: `${n}`.padStart(8, '0'), at: CLOCK + n * 1_000, newAt: 1_000 + n * 1_000, ...over })
 
-interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true }
+interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true; once?: number }
 const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac' })
 /** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for. */
 function dial(greetedAt: number | undefined = 0) {
@@ -558,8 +558,39 @@ describe("a dial's frame", () => {
   })
 
   it('says once of a row that says it, and of no other row', () => {
-    expect(dial().items([row({ where: 'Harness', act: '', once: true }), nth(1)])).toMatchObject([{ once: true }, {}])
+    expect(dial().items([row({ where: 'Harness', act: '', once: true }), nth(1)])).toMatchObject([{ once: 1_001 }, {}])
     expect(dial().items([nth(1)])?.[0]).not.toHaveProperty('once')
+  })
+
+  // A lost frame takes its ring with it: the stamp on every frame is how the dial still learns the row is new again (C7).
+  it('stamps once with when the row last became new, on every frame of it', () => {
+    const { frame } = dial()
+    const once = row({ once: true, newAt: 1_234.7 })
+    expect(frame([once])?.items[0]).toMatchObject({ ring: true, once: 1_235 })
+    expect(frame([once], 61_000, true)?.items[0]).toMatchObject({ once: 1_235 })
+    expect(frame([once], 61_000, true)?.items[0]).not.toHaveProperty('ring')
+  })
+
+  it.each([[undefined, 0], [0, 1], [999_999_999_998.5, 999_999_999_999], [5_000_000_000_000, 999_999_999_999]])(
+    'stamps once of a row new at %s as %d: 0 is never new', (newAt, once) => {
+      expect(dial().items([row({ once: true, newAt })])?.[0].once).toBe(once)
+    })
+
+  it('says no once of a row without it, new as it is', () => {
+    const { needs, state, wait } = desk([card(), card({ id: '0a1b2c3e', host: 'harness', session: undefined, kind: 'proceeding' })])
+    needs.attached(true)
+    state.now += 5_000
+    wait('Run it?')
+    needs.pane('a2', 'req-1', 'Which scope?')
+    const rows = needs.rows()
+    expect(rows.map(({ kind, newAt }) => [kind, newAt !== undefined])).toEqual([['card', true], ['card', true], ['wait', true], ['pane', true]])
+    for (const item of dial().frame(rows)!.items) expect(item).not.toHaveProperty('once')
+  })
+
+  it('is sent again when a once row became new again, though it rings for none', () => {
+    const { frame } = dial(5_000)
+    frame([row({ once: true })])
+    expect(frame([row({ once: true, newAt: 2_000 })])?.items[0]).toMatchObject({ once: 2_001 })
   })
 
   it('is empty once the last row went', () => {
@@ -804,10 +835,13 @@ describe("a frame's bytes", () => {
   it('are within the cap with every field as wide as it can be, so no row is left out', () => {
     const rows = Array.from({ length: 8 }, (_, n) => row({
       id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0, once: true,
+      newAt: 999_999_999_999,
     }))
     const frame = dial().frame(rows, 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))
     expect(frame?.items).toHaveLength(8)
-    expect(frame?.items).toMatchObject(Array(8).fill({ ageS: 86_400, text: '"'.repeat(239), ring: true, take: true, once: true }))
+    expect(frame?.items).toMatchObject(Array(8).fill({
+      ageS: 86_400, text: '"'.repeat(239), ring: true, take: true, once: 999_999_999_999,
+    }))
     expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
   })
 
