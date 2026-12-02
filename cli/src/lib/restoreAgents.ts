@@ -723,7 +723,9 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
     }
     deps.registry.setLaunch(entry.agentId, launch)
     summary.held.push(entry.agentId)
-    if (!guard) deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · held in pane ${pane.paneId} · waiting for ${service}`)
+    // A held pass every 30 s would print a row held for days on every pass: it logs a row only when its reason changed.
+    const again = deps.only && entry.launch?.state === 'held' && entry.launch.service === service && entry.launch.detail === launch.detail
+    if (!guard && !again) deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · held in pane ${pane.paneId} · waiting for ${service}`)
     return true
   }, false)
   // Waiting panes already own their committed routes. No service or engine preparation holds saves.
