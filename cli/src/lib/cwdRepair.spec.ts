@@ -172,6 +172,27 @@ describe('repairProjectCwds on a folder whose computer may not answer', () => {
     expect(resolved).not.toContain(gone)
   })
 
+  // A folder that answers and cannot be resolved (EACCES on a folder above it, UNKNOWN through a link to a share) may be
+  // the very folder the transcript names: only ENOENT changes a cwd.
+  it('a drifted row whose folder answers but cannot be resolved otherwise than ENOENT is never moved', async () => {
+    const locked = join(directory, 'repo', 'locked')
+    vi.doMock('node:fs', async (original) => {
+      const fs = await original<typeof import('node:fs')>()
+      const realpathSync = Object.assign((path: Parameters<typeof fs.realpathSync>[0], options?: Parameters<typeof fs.realpathSync>[1]) => {
+        if (String(path) === locked) throw Object.assign(new Error('denied'), { code: 'EACCES' })
+        return fs.realpathSync(path, options)
+      }, { native: fs.realpathSync.native })
+      return { ...fs, realpathSync }
+    })
+    const { registry, store, repairClaudeCwd, project, open, bind, logs, log } = await fixture()
+    const row = await bind(await open('a', '%1', project), 'sess-a', [locked, project])
+    registry.setCwd(row.agentId, locked)
+
+    expect(await repairClaudeCwd({ registry, stoppedAgents: store, log, ...told({ [locked]: 'folder' }) })).toEqual({ registry: 0, archived: 0 })
+    expect(registry.byAgent(row.agentId)?.cwd).toBe(locked)
+    expect(logs.filter((l) => l.includes('cwd repaired'))).toEqual([])
+  })
+
   // The real check, as the start runs it: what tells ENOENT apart is its own.
   it.skipIf(process.platform === 'win32')('with the real check, a folder that is gone moves its row; one whose stat failed otherwise does not', async () => {
     const { registry, store, repairClaudeCwd, project, open, bind, logs, log } = await fixture()
