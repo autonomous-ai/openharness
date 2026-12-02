@@ -177,22 +177,24 @@ it closes.
 
 ## The screen
 
-Layout A of the mockup, the firmware's own inbox page with room made for the buttons: machine and age, mark and name,
-four lines of the card at Inter 30 in 340 px (its touch area ends at y 351, above the pills'), the two pills at y 362 (Voice x 97 w 128, Clarify x 241 w 128, h 48; touch
-165 × 78 each at x 60 and x 241, y 352), the page count under them at y 416; one line, when there is one, stands in the machine and age row (340 px, Inter 20). The text is the card's line,
-239 bytes at most, and past four lines it ends in `…` as today (`PROPOSED P11`: the whole 120 letters fit five lines at
-Inter 25; not drawn). Age: `just now`, `N min ago`, `N h ago`; the dial counts on from `ageS`.
+Changed on 2026-12-02 by `2026-12-02-notice-long-design.md` ("The page"), which this section follows: no machine and
+age row; the mark and name right under ✕ (row top y 54), fitted to the glass there; under them the text in six lines of
+Inter 30 in 340 px (y 94..352), scrolled with a vertical drag, faded at the edge that has more; the two pills at y 362
+(Reply x 97 w 128, Clarify x 241 w 128, h 48; touch 165 × 78 each at x 60 and x 241, y 352), the page count under them
+at y 416. The text is the card's whole text when the dial holds it, else its line; a short one starts at y 94. The tap
+area on the text is x 60..406, y 94..352. One line, when there is one, stands in the name row (Inter 20). The list
+behind the bell keeps the line, the machine and the age.
 
 | Row | Buttons | A tap on the text |
 |---|---|---|
-| Needs you card, `act: "vc"` | Voice, Clarify | opens the agent in its app, the card stays (`PROPOSED P1`, today's tap) |
-| Needs you card, `act: "v"` | Voice, centred | the same |
+| Needs you card, `act: "vc"` | Reply, Clarify | opens the agent in its app, the card stays (`PROPOSED P1`, today's tap) |
+| Needs you card, `act: "v"` | Reply, centred | the same |
 | Needs you card, `act: ""` | none; `Answer in <app>` | the same; a caller no list holds: the card goes, as today |
 | proceeding card | none; nothing in their place (`PROPOSED P3`) | the same |
 | wait | none; `Answer in <app>` | opens the agent in its app |
 | pane question | none; `Tap to open` | today's own answer screens, when the agent is on the roster (the dial moves to it first: `open_question` reads `active()`); else it opens the agent, as a notice does today |
 
-Voice and Clarify are both disabled, drawn dim, while either sends, and with no session. `Voice` reads `Again` after a
+Reply and Clarify are both disabled, drawn dim, while either sends, and with no session. `Reply` reads `Again` after a
 recording in which nothing was heard, until the page turns.
 
 ### Voice, pressed
@@ -216,7 +218,7 @@ gone with the `needs` sent before it, and the message screen says `Continue in <
 next page, else the view it came from (an unknown app: `Continue in the app`). A new card waits behind that screen, as
 behind any message. The daemon then opens the agent in its app, by the same call as a tap on the card's text and after the
 result is sent, so a slow app never holds the dial. An open that fails, or an agent nothing can open, changes nothing:
-Clarify was sent. A resend of the same request opens nothing again. Not ok: the page stays with the daemon's line in the machine and age row. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
+Clarify was sent. A resend of the same request opens nothing again. Not ok: the page stays with the daemon's line in the name row. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
 `No answer. Check your computer.` on that line, both buttons on again; a press while the first still holds its claim is
 answered `Still sending.` A Voice keeps today's 65 s, which ends only the wait: the card still goes if the words reached.
 
@@ -228,7 +230,7 @@ opened again. One an agent, plus today's news. A needs row keeps no read mark. `
 
 ### Copy
 
-`Voice`, `Clarify`, `Again`, `Sending`, `Continue in <app>`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered elsewhere.`,
+`Reply`, `Clarify`, `Again`, `Sending`, `Continue in <app>`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered elsewhere.`,
 `No answer. Check your computer.`, `Still sending.` and the routes' own sentences, which exist today. No plan and no voice limit is named.
 
 ## Sending
@@ -659,6 +661,11 @@ displace its agent's news and before the cut to eight, so a `needs` dial keeps t
 change. A pane question keeps its `question` frame (its ring, its face, its screens); its `needs` row adds the page, and
 the dial shows one page for the two. `questionsOpen` (an id alone today) keeps its first question's text and time too.
 Only this computer's pane questions have a row; another machine's, and a cloud agent's, stay as today (`PROPOSED P22`).
+
+**`needsText` and `needs.text`** (2026-12-02, `2026-12-02-notice-long-design.md`, "The cable"): `welcome.features`
+gains `needsText`, only beside `needs`. The dial then asks `{t: "needs.text", id}` for a card row's whole text, the page
+on the glass and the next, and the daemon answers `{t: "needs.text", id, text}`, the card's whole text (1..956 B) else
+its line. An unknown id gets nothing; at most 4 asks a second a session. The row's `text` stays the line.
 
 **`agent.open.id`**, dial to daemon: the row's id, optional.
 

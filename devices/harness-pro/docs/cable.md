@@ -65,7 +65,7 @@ daemon to dial. It is the whole list, replaced on arrival: sent at attach after 
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
-only once its welcome lists `needs`, beside at most 9 other names.
+only once its welcome lists `needs`, beside at most 10 other names (`needsText` among them).
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -92,11 +92,27 @@ question keeps its frame. A dial that does not say `needs` gets what it got befo
 several.
 
 **`voice.begin.replyId`** (dial to daemon): the card this voice answers, 8 hex digits, with `agentId` and no other purpose
-of a voice. The daemon pins the card then: the words go, with its line quoted, to the session that rang alone, and the
+of a voice. The daemon pins the card then: the words go, with its whole text quoted (else its line), to the session that rang alone, and the
 card goes once their route said they reached it, no other of that agent's with it. With no card to pin, no audio is kept
 and `voice.end` is answered with `voice.error`: `Answered elsewhere.` (none open to answer), `Still sending.` (an answer
 to it is on its way) or `Not sent. Try again.` (malformed). At the send, another session there is `Not sent. Its session
 changed.`; the card stays, as at every refused send.
+
+**`needs.text`: a card's whole text** (docs/plans/2026-12-02-notice-long-design.md; round dial alone, the Pro does not
+ask). `welcome.features` lists `needsText` only beside `needs`, beside at most 10 other names. The dial then asks, by
+row id, for the whole text of the page on the glass and of the next page, and draws the row's `text` until it lands.
+
+| Message | Field | Type | Limit | Meaning |
+|---|---|---|---|---|
+| `needs.text` (dial to daemon) | `id` | string | 1..15 B | a `kind: "card"` row of the last `needs` frame |
+| `needs.text` (daemon to dial) | `id` | string | 1..15 B | as asked |
+| | `text` | string | 1..956 B | the card's whole text, else its line, cleaned as the row's `text` |
+
+Every card of the session's last `needs` frame is answered, a short one with its line, so the dial asks no more. An id
+that is no card of that frame gets nothing, and the log says `cable: needs.text · unknown`. At most 4 asks a second a
+session, an unknown id counting; a faster one is dropped, with `cable: needs.text · fast`. Each of those log lines comes
+at most once a second and carries no id or text. An ask is not use of the dial. A dial whose welcome has no `needsText`
+asks nothing and draws the line.
 
 **`clarify` and `clarify.result`: off.** Clarify asks a card's agent to ask its question again, in full, in its own app.
 The shipped daemon refuses every one: a well-formed `clarify` gets `ok: false`, `Not sent. Try again.`, and nothing is
@@ -218,7 +234,7 @@ The Pro counts these as unknown and does nothing (debug log only): `wifi.configu
 separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `notif.replace`, `notif.seen`,
 `question.state`, `answer.receipt`, `draft.state`, `voice.draft`, `voice.question`, `voice.search`, `voice.form`,
 `selection.state`, `carry.state`, `form.state`, `visit.state`, `metrics.state` (and `metrics.get`),
-`player.overview`, `needs`, `clarify.result`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
+`player.overview`, `needs`, `needs.text`, `clarify.result`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
 `machine.error`, `toast`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
