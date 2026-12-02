@@ -93,7 +93,7 @@ import { createTerminalBackendRecovery } from '../lib/terminalBackendRecovery.js
 import { isDrainBackend, ptyHostBackends, ptyHostOnProbation, PtyHostDrain, rowInstancesOf, rowsOnInstance, untilHostAttached, withoutCreateHost } from '../lib/ptyHost/drain.js'
 import { removeUnusedPtyVersions, targetHost } from '../lib/ptyHost/launch.js'
 import { DEFAULT_HOST_THEME, loadHostTheme, saveHostTheme, type HostTheme } from '../lib/hostTheme.js'
-import { restoreAgents, type RestoreAgentsDeps, type RestoreSummary } from '../lib/restoreAgents.js'
+import { restoreAgents, restoredFolders, type RestoreAgentsDeps, type RestoreSummary } from '../lib/restoreAgents.js'
 import { restoreTerminals } from '../lib/restoreTerminals.js'
 import { acquireAfterHold, MoveGate } from '../lib/hostMove/gate.js'
 import { HostMover, settleMovesForHandOver } from '../lib/hostMove/mover.js'
@@ -2584,8 +2584,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const prepareSessionResume = launchHelpers.prepareSessionResume
 
   // The start's one look at every saved folder's root (Windows), begun first so the repair's own asks join its calls.
-  // Not of a row the restore leaves (a failed or a guest's): two on computers that do not answer took both slots.
-  const warmed = folders.warm(registry.list().filter((row) => !row.guest && row.launch?.state !== 'failed').map((row) => row.cwd))
+  const warmed = folders.warm(restoredFolders(registry.list()))
 
   // Rows that drifted out of their project folder while `register` still took the hook's cwd on
   // every prompt are put back BEFORE anything relaunches them: restore below `cd`s into `entry.cwd`,

@@ -48,6 +48,7 @@ import { holdsResumedConversation } from './resumeStoppedAgent.js'
 import { codeOrLength, errorKind, sid } from './log.js'
 import { publishEngine } from './paneEngineProcess.js'
 import { STARTING_AGAIN, supportsNativeFork } from './engineLaunch.js'
+import { externalResumePending } from './externalResume.js'
 
 export interface RestoreLaunch {
   nativeToken?: string
@@ -99,6 +100,13 @@ export function firstLaunchRebuildable<T extends Pick<RegisteredSession, 'creati
   const fork = row.forkedFrom
   // A handoff fork's first prompt was composed from its source at fork time and kept nowhere.
   return !!row.creationId && (!fork || (supportsNativeFork(row.engine) && !!fork.sessionId))
+}
+
+/** The folders the start's one look asks (Windows): not of a row the restore leaves (a guest's, a failed one) or holds
+ *  without checking its folder (a pending adoption, held for search): two on computers that do not answer took both
+ *  slots at every start (2026-12-02). */
+export function restoredFolders(rows: readonly RegisteredSession[]): Array<string | null> {
+  return rows.filter(row => !row.guest && row.launch?.state !== 'failed' && !externalResumePending(row.externalResume)).map(row => row.cwd)
 }
 
 /** The launch a row gets once its pane is seen to be the guard's held shell under [nativeToken]: held, to start again,
