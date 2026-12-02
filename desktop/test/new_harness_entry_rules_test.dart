@@ -351,7 +351,7 @@ void main() {
       connections.values.expand((c) => c.starts).map((start) => start['cwd']);
 
   testWidgets(
-    'Cmd-N on a folder gone from this computer drops and forgets it',
+    'Cmd-N on a folder gone from this computer drops it from the form',
     (tester) async {
       await mount(tester, workingPane: false);
       await app.projectHistory.select('m', '/work/gone-tree', launched: true);
@@ -372,16 +372,17 @@ void main() {
       expect(box(tester).project.folder, isNull);
       expect(box(tester).error, gone);
       expect(find.text(gone), findsOneWidget);
-      expect(app.projectHistory.selected('m'), isNull);
-      expect(app.projectHistory.recent('m'), ['/work/openharness']);
-      expect(app.projectHistory.lastLaunched, isNull);
+      // Kept: an unplugged drive answers the same, and comes back.
+      expect(app.projectHistory.selected('m'), '/work/gone-tree');
+      expect(app.projectHistory.recent('m'), contains('/work/gone-tree'));
+      expect(app.projectHistory.lastLaunched?.folder, '/work/gone-tree');
       expect(sentFolders(), isEmpty);
       await tester.pumpWidget(const SizedBox());
     },
   );
 
   testWidgets(
-    'Cmd-N on a folder gone from another computer drops and forgets it',
+    'Cmd-N on a folder gone from another computer drops it from the form',
     (tester) async {
       await mount(tester, workingPane: false);
       await app.projectHistory.select(
@@ -404,9 +405,9 @@ void main() {
       expect(box(tester).project.folder, isNull);
       expect(box(tester).error, gone);
       expect(find.text(gone), findsOneWidget);
-      expect(app.projectHistory.selected('studio'), isNull);
-      expect(app.projectHistory.recent('studio'), isEmpty);
-      expect(app.projectHistory.lastLaunched, isNull);
+      expect(app.projectHistory.selected('studio'), '/work/gone-tree');
+      expect(app.projectHistory.recent('studio'), ['/work/gone-tree']);
+      expect(app.projectHistory.lastLaunched?.folder, '/work/gone-tree');
       // No folder is left to start in: the form asks for a project instead.
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
@@ -439,7 +440,7 @@ void main() {
         box(tester).error,
         'gone-tree is no longer on M2. Choose another project.',
       );
-      expect(app.projectHistory.recent('m'), ['/work/openharness']);
+      expect(app.projectHistory.recent('m'), contains('/work/gone-tree'));
       expect(app.projectHistory.lastLaunched?.folder, '/work/openharness');
       await tester.pumpWidget(const SizedBox());
     },

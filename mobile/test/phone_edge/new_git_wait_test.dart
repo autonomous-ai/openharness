@@ -135,7 +135,7 @@ void main() {
   const gone = '/Users/x/harnesses/worktrees/repo/misty-quartz';
 
   testWidgets('a remembered folder gone from the computer is dropped, '
-      'forgotten, and never sent', (tester) async {
+      'kept in history, and never sent', (tester) async {
     final (:app, :conn) = await openNew(
       tester,
       remembered: gone,
@@ -159,8 +159,9 @@ void main() {
       findsOneWidget,
     );
     expect(conn.created, isEmpty);
-    expect(app.projectHistory.selected('m'), isNull);
-    expect(app.projectHistory.recent('m'), isNot(contains(gone)));
+    // Kept: an unplugged drive answers the same, and comes back.
+    expect(app.projectHistory.selected('m'), gone);
+    expect(app.projectHistory.recent('m'), contains(gone));
     // Nothing to start in: the button asks for a project instead.
     expect(find.text('Start'), findsNothing);
     await close(tester, app);
