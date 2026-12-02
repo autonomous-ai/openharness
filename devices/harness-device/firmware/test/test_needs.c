@@ -912,6 +912,8 @@ static void texts_land(void)
     assert(ht_need_texts_land(&t, "a", "again") == s && s->lines == 0 && !strcmp(s->text, "again"));
     // An answer no slot waits for, or one that does not fit, is dropped.
     assert(!ht_need_texts_land(&t, "c", "x") && !ht_need_texts_land(&t, "", "x"));
+    // A text with nothing in it, as the caller cleans it, is dropped: the page keeps the row's line, not a blank.
+    assert(!ht_need_texts_land(&t, "b", "") && !ht_need_texts_of(&t, "b"));
     static char big[HT_NEEDS_TEXT_BYTES + 1];
     memset(big, 'y', HT_NEEDS_TEXT_BYTES);
     assert(!ht_need_texts_land(&t, "b", big) && !ht_need_texts_of(&t, "b"));
