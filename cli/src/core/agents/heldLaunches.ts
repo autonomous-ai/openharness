@@ -299,9 +299,10 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     return ready.then(async () => {
       // A person asking means now: its folder's computer may answer again within the 1-15 minutes it is remembered not
       // to, so it is asked with a call. A flight of it already running asked before that call: it is let end, so the
-      // restore that answers this restart asks after it.
+      // restore that answers this restart asks after it. An adoption's row has no folder until it is admitted: its
+      // conversation's is the one asked (externalResume.ts).
       const asked = registry.byAgent(agentId)
-      const cwd = heldFor(asked) === 'folder' ? asked!.cwd : null
+      const cwd = heldFor(asked) === 'folder' ? asked!.cwd ?? asked!.externalResume?.session?.cwd : null
       const fresh = cwd && folderAgain ? await folderAgain(cwd) : undefined
       if (fresh) await Promise.allSettled([active.get(agentId)])
       // Asked again in turn: a pass before this one may have launched it, or the person closed it.
