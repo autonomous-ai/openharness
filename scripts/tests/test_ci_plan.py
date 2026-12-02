@@ -551,9 +551,10 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
 
-    def test_what_the_windows_real_specs_import_runs_windows_e2e_on_x64_alone(self):
+    def test_what_the_windows_real_specs_import_runs_windows_e2e(self):
         # windows.yml runs all of cli/src/lib/windows/, and a module only a real spec there tests from outside has that
-        # run as its one Windows proof: a change to codexRateLimits.ts alone planned no windows-e2e.
+        # run as its one Windows proof: a change to codexRateLimits.ts alone planned no windows-e2e. On x64 alone, but
+        # Windows-only code (ptyHostBackend.ts), which runs on arm64 too.
         full_checkout(self, "cli/src/lib/windows")
         imports = windows_real_spec_imports(REPOSITORY)
         # An empty walk would pass.
@@ -564,7 +565,8 @@ class SelectionTests(unittest.TestCase):
                 with self.subTest(spec=spec, path=path):
                     self.assertTrue(planner.windows_e2e(path))
                     self.assertIn("windows-e2e", planner.select([path])[0])
-                    self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
+                    self.assertEqual(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"],
+                                     planner.windows_only(path))
 
     def test_every_windows_real_spec_import_listed_is_one_only_the_list_selects(self):
         # A module the specs stop running would select windows-e2e for nothing, and one another rule selects would be
@@ -2435,7 +2437,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
-             "SelectionTests.test_what_the_windows_real_specs_import_runs_windows_e2e_on_x64_alone",
+             "SelectionTests.test_what_the_windows_real_specs_import_runs_windows_e2e",
              "SelectionTests.test_every_windows_real_spec_import_listed_is_one_only_the_list_selects",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
