@@ -80,7 +80,7 @@ static struct {
     int draft_drag, tab_drag, start_x, start_y, last_x, last_y, tab_count, machine_count, model_count, notice_count, pet_pose;
     int touch_far2;
     uint32_t touch_started, last_touch, coast_until, character_activity, pet_until, nap_until, last_celebration;
-    view_t needs_from; int needs_offset; bool needs_news, needs_under;
+    view_t needs_from; int needs_offset; bool needs_news, needs_under, needs_turned;
     view_t boot_view; uint32_t boot_began;
     uint32_t voice_retry_until, error_until;
     char clarify_request[24], clarify_where[24]; uint32_t clarify_ms; bool clarify_shut;

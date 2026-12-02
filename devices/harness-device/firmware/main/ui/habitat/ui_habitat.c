@@ -212,6 +212,7 @@ static EXT_RAM_BSS_ATTR struct {
     int needs_offset;        // and where on it
     bool needs_news;         // INBOX was come to from NEEDS, past its last page
     bool needs_under;        // NEEDS is under what shows: its voice, that voice's draft, a message
+    bool needs_turned;       // its pages turned since the last contact on them let go, and have not come to rest
     view_t boot_view;        // the button went down on it and counts as it is let go: NEEDS, a MESSAGE over it; HOME, none
     uint32_t boot_began;
     bool quiet, nap, focus_face, straight_title;
@@ -898,13 +899,19 @@ static bool message_over(void)
 {
     return s.view == MESSAGE && needs_resume();
 }
-// The page in the middle of the glass is the one shown.
+// The page in the middle of the glass is the one shown. Only the one the pages come to rest on was turned to (C7, the PM's
+// answer d): a page a drag or its settling passed was there for a moment, and still counts.
 static void needs_follow(void)
 {
     int by = ht_tab_carousel_index(&needs_carousel) - needs.index;
-    if (!by) return;
-    if (ht_needs_turn(&needs, by)) ht_needs_saw(&needs);   // only a finger moves these pages
-    s.clarify_shut = false;   // by a contact older than the last list, or on its way since
+    if (by) {
+        if (ht_needs_turn(&needs, by)) s.needs_turned = true;   // only a finger moves these pages
+        s.clarify_shut = false;   // by a contact older than the last list, or on its way since
+    }
+    if (s.needs_turned && !needs_carousel.animating) {
+        s.needs_turned = false;
+        ht_needs_saw(&needs);
+    }
 }
 // To the page beside; past the last row's is the news.
 static void needs_step(int by, uint32_t now)
@@ -1355,9 +1362,9 @@ static void surface_tick(uint32_t now)
         s.offset = row < 0 ? page : row;   // the page it settles on, rendered or not; past the last, the render's to bound
         change();
     }
-    if (s.view == NEEDS && !display_is_asleep() && ht_tab_carousel_tick(&needs_carousel, now)) {
-        needs_follow();
-        change();
+    if (s.view == NEEDS && !display_is_asleep() && needs_carousel.animating) {
+        if (ht_tab_carousel_tick(&needs_carousel, now)) change();
+        needs_follow();   // also as they come to rest on the page already in the middle
     }
     uint8_t phase = status_animated() ? ht_shimmer_phase(now * status_speed()) : 0;
     if (phase != s.status_phase) { s.status_phase = phase; change(); }
@@ -3542,6 +3549,7 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         bool notice_contact = s.view == INBOX && inbox_carousel.touching;
         bool notice_tap = notice_contact && ht_tab_carousel_end(&inbox_carousel, x, gesture.axis == 2, now);
         bool need_contact = s.view == NEEDS && needs_carousel.touching;
+        if (need_contact) s.needs_turned = false;   // what this contact settles on is its own
         bool need_tap = need_contact && ht_tab_carousel_end(&needs_carousel, x, gesture.axis == 2, now);
         bool dead = s.view == NEEDS && ht_needs_dead(&needs, s.touch_started, ms());
         // A person touched the page (C7). A contact P2 leaves dead was for what was there before it.
