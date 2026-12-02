@@ -183,8 +183,9 @@ check, `ui_habitat.c:1380`) and `ht_needs_age` (`needs.c:237`), which nothing el
 The dial holds **two whole texts**, each of a card row's id: the page on the glass and the page after it (the next row
 of `needs`, none past the last). On every page change, every `needs` frame and every `needs.text` answer the dial frees
 a slot whose id is neither, and asks for each of the two that is a card with no slot. A slot records its ask: one ask in
-flight an id; no answer in 1 s, it asks once more; no answer to that, it waits for the next page change, `needs` frame
-or replug. A page with no whole text yet draws its row's line, so an older daemon, a lost frame or a slow answer draws
+flight an id; no answer in 1 s, it asks once more; no answer to that, it waits for the next page change, `needs` frame,
+`needs.text` answer or replug. So an answer for one card asks again for the other's missing text once its last ask is
+1 s old, within the same limits (PM, 2026-12-02). A page with no whole text yet draws its row's line, so an older daemon, a lost frame or a slow answer draws
 what today's dial draws. A swipe back to the page before shows its line until its answer lands (a few ms on the
 cable).
 
@@ -212,7 +213,8 @@ cable).
   count 1, fades 2: 38 of `HT_RUNS` 40 (today 30, `ui_habitat.c:2240`). A test counts them at the worst case.
 - `cable_client.c`: `needsText` in `welcome.features`; `needs.text` read (an id that is no card row, or a text that does
   not fit 960 B or is empty, is dropped whole) and sent.
-- Memory: two slots and their layouts, about 2.7 KB in PSRAM BSS. Nothing written to flash. No new setting.
+- Memory: two slots and their layouts, plus a 960 B buffer that cleans a text off the cable reader's small stack: about
+  3.7 KB in PSRAM BSS (PM, 2026-12-02). Nothing written to flash. No new setting.
 - `Voice` becomes `Reply` on the notice page only.
 
 ## Old and new
@@ -227,8 +229,8 @@ cable).
 
 ## Losing the link
 
-A `needs.text` answer lost: the page keeps drawing the line until the next page change, `needs` frame or replug asks
-again. Unplugged: the slots go with the session's rows.
+A `needs.text` answer lost: the page keeps drawing the line until the next page change, `needs` frame, `needs.text`
+answer or replug asks again. Unplugged: the slots go with the session's rows.
 
 ## The dial skill (Diego, 2026-12-02: these words)
 
