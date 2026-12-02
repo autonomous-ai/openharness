@@ -48,6 +48,7 @@ import { holdsResumedConversation } from './resumeStoppedAgent.js'
 import { codeOrLength, errorKind, sid } from './log.js'
 import { publishEngine } from './paneEngineProcess.js'
 import { STARTING_AGAIN, supportsNativeFork } from './engineLaunch.js'
+import { externalResumePending } from './externalResume.js'
 
 export interface RestoreLaunch {
   nativeToken?: string
@@ -99,6 +100,13 @@ export function firstLaunchRebuildable<T extends Pick<RegisteredSession, 'creati
   const fork = row.forkedFrom
   // A handoff fork's first prompt was composed from its source at fork time and kept nowhere.
   return !!row.creationId && (!fork || (supportsNativeFork(row.engine) && !!fork.sessionId))
+}
+
+/** The folders the start's one look asks (Windows): not of a row the restore leaves (a guest's, a failed one) or holds
+ *  without checking its folder (a pending adoption, held for search): two on computers that do not answer took both
+ *  slots at every start (2026-12-02). */
+export function restoredFolders(rows: readonly RegisteredSession[]): Array<string | null> {
+  return rows.filter(row => !row.guest && row.launch?.state !== 'failed' && !externalResumePending(row.externalResume)).map(row => row.cwd)
 }
 
 /** The launch a row gets once its pane is seen to be the guard's held shell under [nativeToken]: held, to start again,
@@ -721,9 +729,14 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
       await deps.respawn(pane, deps.waitingLaunch(entry, launch), { current, ...(entry.externalResume ? { expectedHeldToken: entry.externalResume.token } : {}) })
       if (!owns()) return false
     }
-    deps.registry.setLaunch(entry.agentId, launch)
+    // A held pass every 30 s would print a row held for days on every pass, and rewrite registry.json while a share is
+    // down: it logs a row only when its reason changed, and writes it only when its launch did.
+    const held = entry.launch?.state === 'held' ? entry.launch : undefined
+    const same = held?.service === service && held.detail === launch.detail
+    if (!same || held.nativeToken !== launch.nativeToken || held.startsAgain !== launch.startsAgain) deps.registry.setLaunch(entry.agentId, launch)
     summary.held.push(entry.agentId)
-    if (!guard) deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · held in pane ${pane.paneId} · waiting for ${service}`)
+    const again = deps.only && same
+    if (!guard && !again) deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · held in pane ${pane.paneId} · waiting for ${service}`)
     return true
   }, false)
   // Waiting panes already own their committed routes. No service or engine preparation holds saves.

@@ -1,10 +1,11 @@
 /** Shell requests stay outside the core: authorization, literal argv, and durable launch receipts. */
-import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { AgentCreationReceipts, AgentCreationReceiptError, creationFingerprint, validCreationId, type AgentCreationStatus } from '../lib/agentCreationReceipt.js'
+import { checkFolderAgain } from '../lib/folderCheck.js'
 import { shellContextReply } from '../lib/shellContextReply.js'
 import { terminalOpenError } from '../lib/shellProtocol.js'
+import { FOLDER_NOT_ANSWERING } from '../lib/workspaceCheck.js'
 export { SHELL_REQUESTS } from '../lib/shellProtocol.js'
 
 export function startShell(core: CoreApi): ServiceRequests {
@@ -44,13 +45,16 @@ export function startShell(core: CoreApi): ServiceRequests {
       const request = { argv: [...argv as string[]], cwd: cwd as string }
       return guarded(async () => {
         const status = await receipts.run(creationId, creationFingerprint(request), async () => {
-          // Filesystem providers can stall; a stalled path must not hold a launch indefinitely.
+          // Filesystem providers can stall; a stalled path must not hold a launch indefinitely. Asked with a call
+          // (lib/folderCheck.ts): on Windows in the core's process, where a stat of a share whose computer does not answer
+          // holds a pool thread for 43 s past this bound.
           let timer: ReturnType<typeof setTimeout> | undefined
-          const directory = await Promise.race([
-            stat(request.cwd).then(s => s.isDirectory(), () => false),
-            new Promise<false>(resolve => { timer = setTimeout(() => resolve(false), 4000) }),
+          const answer = await Promise.race([
+            checkFolderAgain(request.cwd),
+            new Promise<'missing'>(resolve => { timer = setTimeout(() => resolve('missing'), 4000) }),
           ]).finally(() => clearTimeout(timer))
-          if (!directory) return { state: 'failed', error: 'CWD_NOT_FOUND' }
+          if (answer === 'not-answering') return { state: 'failed', error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING }
+          if (answer !== 'folder') return { state: 'failed', error: 'CWD_NOT_FOUND' }
           const opened = await core.terminals.open(request)
           return opened.ok ? { state: 'created', agentId: opened.agentId } : { state: 'failed', error: opened.error, detail: opened.detail }
         })

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { checkFolder } from './folderCheck.js'
 import { insideGitCheckout } from './gitProject.js'
 import { ghPath, gitPath } from './gitOnPath.js'
 import { validProjectPath } from './projectPath.js'
@@ -36,6 +37,9 @@ export function boundedPullRequestRunner(execute: Run, limit = 4, queueLimit = 6
   }
 }
 const run: Run = boundedPullRequestRunner(async (command, args, cwd) => {
+  // Asked before git's look for the checkout: the badge of every pane a window shows is read, on Windows in the core's
+  // process, where each call on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+  if (await checkFolder(cwd) === 'not-answering') throw new Error('its folder does not answer')
   // The focused pane's folder is read for its pull request whatever it is (insideGitCheckout).
   if (command === 'git' && !(await insideGitCheckout(cwd))) throw new Error('not a Git checkout')
   const env = { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }

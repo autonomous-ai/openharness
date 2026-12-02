@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { plausibleBranchName } from './agentNames.js'
 import { placeholderBranch, worktreeFolderName } from './branchNames.js'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { withinRoots } from './pathContainment.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { systemProgram } from './windows/powershell.js'
@@ -66,8 +67,11 @@ async function harnessBranches(path: string): Promise<Set<string>> {
   }))
 }
 const worktrees = (path: string) => git(path, ['worktree', 'list', '--porcelain']).then(parseWorktrees, () => [])
-const real = (path: string) => realpath(path).catch(() => normalize(path))
-const isDirectory = (path: string) => stat(path).then(info => info.isDirectory(), () => false)
+// A repository's worktrees and Git folder may be on another computer than the folder asked: each is asked first
+// (lib/folderCheck.ts), as on Windows a call there holds a pool thread for 43 s when it does not answer. One that does
+// not is taken as named, and as no folder, as one that cannot be read.
+const real = async (path: string) => await checkFolder(path) === 'not-answering' ? normalize(path) : realpath(path).catch(() => normalize(path))
+const isDirectory = async (path: string) => await checkFolder(path) !== 'not-answering' && stat(path).then(info => info.isDirectory(), () => false)
 
 /** Whether `path` or a folder above it holds `.git`: a directory, or the file a linked worktree has.
  *  Checked before any `git` runs in a folder that may not be a checkout: on a Mac without the Command
@@ -136,12 +140,16 @@ async function refreshBranches(path: string): Promise<Map<string, string[] | nul
  */
 export async function readGitProject(requested: string, options: { refresh?: boolean; knownRoots?: string[] } = {}) {
   if (!validProjectPath(requested)) return { error: 'INVALID_PATH' }
+  // A person's request, asked with a call before any other on the folder: on Windows the projects service runs in the
+  // core's process, where a call on a share whose computer does not answer holds a pool thread for 43 s
+  // (lib/folderCheck.ts). Git could not be asked there.
+  if (await checkFolderAgain(requested) === 'not-answering') return { error: 'GIT_UNAVAILABLE' }
   let path: string
   // A folder that is gone reads as "not a Git project", which is what running git in it used to
   // report (exit 128) — a deleted folder is not a malformed request.
   try { path = await realpath(requested) } catch { return { isGit: false, branches: [] } }
   // Same word and same roots as projectPreview's fence, so the two read alike.
-  if (!(await withinRoots(path, [homedir(), ...(options.knownRoots ?? [])]))) return { error: 'FORBIDDEN' }
+  if (!(await withinRoots(path, [homedir(), ...(options.knownRoots ?? [])], checkFolder))) return { error: 'FORBIDDEN' }
   // A folder with no `.git` in it or above it is not a Git project, and saying so needs no git. On a
   // Mac without the Command Line Tools, `/usr/bin/git` is Apple's installer stub: it exits 1 (not
   // git's 128), so every new harness in an existing folder failed with "Could not check Git" on a

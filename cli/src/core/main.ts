@@ -79,7 +79,7 @@ import { engineInstallRecipe } from '../lib/engineInstall.js'
 import { buildEngineLaunchArgv, engineLaunchEnv, supportsFirstPrompt, typedFirstPrompt } from '../lib/engineLaunch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../lib/windows/engineStart.js'
 import { createGuestHostBackend } from '../lib/windows/guestHostBackend.js'
-import { workspaceMissing } from '../lib/workspaceCheck.js'
+import { checkFolder, folders } from '../lib/folderCheck.js'
 import { HERMES_SYSTEM_MANAGED_DIR, type GridLaunchMachine } from '../lib/gridLaunchWire.js'
 import { writeGridConfigDir } from '../lib/gridConfigDir.js'
 import { clearDeleted, isRecentlyDeleted, markDeleted } from '../lib/deletedSessions.js'
@@ -93,7 +93,7 @@ import { createTerminalBackendRecovery } from '../lib/terminalBackendRecovery.js
 import { isDrainBackend, ptyHostBackends, ptyHostOnProbation, PtyHostDrain, rowInstancesOf, rowsOnInstance, untilHostAttached, withoutCreateHost } from '../lib/ptyHost/drain.js'
 import { removeUnusedPtyVersions, targetHost } from '../lib/ptyHost/launch.js'
 import { DEFAULT_HOST_THEME, loadHostTheme, saveHostTheme, type HostTheme } from '../lib/hostTheme.js'
-import { restoreAgents, type RestoreAgentsDeps, type RestoreSummary } from '../lib/restoreAgents.js'
+import { restoreAgents, restoredFolders, type RestoreAgentsDeps, type RestoreSummary } from '../lib/restoreAgents.js'
 import { restoreTerminals } from '../lib/restoreTerminals.js'
 import { acquireAfterHold, MoveGate } from '../lib/hostMove/gate.js'
 import { HostMover, settleMovesForHandOver } from '../lib/hostMove/mover.js'
@@ -254,7 +254,7 @@ import { wakeModels } from './modelsWake.js'
 import { wakeGateway } from './gatewayWake.js'
 import { createViewersWake, VIEWERS_ON_DEMAND, wakeViewers } from './viewersWake.js'
 import { createWifiLink } from './wifiLink.js'
-import { wifiDoors } from './wifiAgents.js'
+import { checkListedFolders, wifiDoors } from './wifiAgents.js'
 import { createServiceRoutes } from './serviceRoutes.js'
 import { GATEWAY_REQUESTS, SERVICE_HTTP_ROUTES, SERVICE_WS_FRAMES, WIFI_REQUESTS } from './api.js'
 import { loadOrCreateHookCredential } from '../lib/hookAuth.js'
@@ -555,6 +555,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // announceSession is defined below; no pass runs before it is.
     announce: (session) => announceSession(session),
     log: (line) => console.log(line),
+    folderAgain: (path) => folders.again(path),
   })
   wakeGateway({ outOfProcess: servicesTheMasterRuns(harnessd, KNOWN_SERVICES), signedIn: !!session, dataDir: env.ADAPTER_DATA_DIR, want: (service) => coreLink.want(service) })
   // …or, under a master too old to run the updater, from the updater this core runs beside itself
@@ -2582,6 +2583,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const downgradedPermission = launchHelpers.downgradedPermission
   const prepareSessionResume = launchHelpers.prepareSessionResume
 
+  // The start's one look at every saved folder's root (Windows), begun first so the repair's own asks join its calls.
+  const warmed = folders.warm(restoredFolders(registry.list()))
+
   // Rows that drifted out of their project folder while `register` still took the hook's cwd on
   // every prompt are put back BEFORE anything relaunches them: restore below `cd`s into `entry.cwd`,
   // and what it archives on the way is copied from the row. See cwdRepair.ts.
@@ -2593,6 +2597,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   } catch (error) {
     console.warn(`[repair] cwd repair skipped · ${errorKind(error)}`)
   }
+  await warmed
   watcher.start()
   await cursorDiscovery.start()
   // What a restored agent's engine writes from here on is live: the first attach of each folds its
@@ -2626,7 +2631,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // task from them, a purge scrubs a deleted harness's request.
   const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
   const restoreLaunch = createRestoreLaunch({
-    workspaceMissing, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts,
+    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),
     launch: (entry, opts, overrides, permission) => {
       const { env: launchEnv, extraArgs, ownerArgs, clearEnv } = overrides
@@ -2735,6 +2740,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
    }
   }
   })
+  // The ready pass and every later one ask a root the start's look got no answer from again.
+  folders.endWarm()
   // Every agent the registry kept is looked at once more, restored or not: an agent whose pane is still up is still
   // that agent, and a DSH agent gets its viewer and verdict watch back, an agent whose Browser is on its browser.
   for (const session of registry.list()) agentHere(session)
@@ -3433,6 +3440,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   daemonBoot.openRequests = null
   coreLink.ready()
   console.log('[cli] ready')
+  // In the background, never before a request: the rows the start never checked (Windows) get their real path.
+  void checkListedFolders(registry.list().map((row) => row.cwd))
   // Each launch confirms its own hooks. Startup never waits on any vendor's disk or probe.
   installedHooks = env.DISABLE_HOOK_INSTALL ? undefined
     : installEngineHooks(hookPort, { only: env.HOOK_INSTALL_ENGINES, loginShell: loginShellEnvPromise })

@@ -70,8 +70,9 @@ export async function probeProfileHome(selected: ProcessIdentity, engine: AgentE
 export interface TranscriptProject {
   /** Whether the transcript sits in a project directory at all. */
   isProjectTranscript(transcriptPath: string): boolean
-  /** Whether `cwd` is the folder this transcript belongs to, as given or as its real path. */
-  belongs(cwd: string, transcriptPath: string): boolean
+  /** Whether `cwd` is the folder this transcript belongs to, as given or as its real path; null when its real path
+   *  cannot be read but for ENOENT. */
+  belongs(cwd: string, transcriptPath: string): boolean | null
   /** The folder the transcript names for itself, read from it; null when it names none. */
   cwdOf(transcriptPath: string, limit?: number): string | null
   /** The project directory's name for a folder. */

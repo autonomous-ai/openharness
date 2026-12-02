@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { promisify } from 'node:util'
 import { transcriptStat } from '../engines/kit/transcriptOpen.js'
+import { checkFolder } from './folderCheck.js'
 import { readMacProcessGpu, type MacProcessGpu } from './macosProcessGpu.js'
 
 import type { RegisteredSession } from './registry.js'
@@ -97,14 +98,18 @@ type StorageDeps = { now(): number; size(path: string): Promise<number | null>; 
 export function createHarnessStorageReader(deps: StorageDeps = {
   now: Date.now,
   session: async agent => agent.engine ? sessionDataBytes(agent as RegisteredSession, sessionCheckpoints) : null,
+  // Asked first, each minute: a workspace kept as saved because its folder did not answer is queued too, and `du` there
+  // waits on that computer as any call does (lib/folderCheck.ts). It has no size.
   size: async (path: string): Promise<number | null> => {
-    if (!isAbsolute(path) || path === '/') return null
+    if (!isAbsolute(path) || path === '/' || await checkFolder(path) === 'not-answering') return null
     const { stdout } = await exec('du', ['-sk', '-P', path], { timeout: 2500, maxBuffer: 4096 })
     const kb = count(/^(\d+)\s/.exec(stdout)?.[1])
     return kb == null ? null : kb * 1024
   },
   transcript: async (path: string) => (await transcriptStat(path)).size,
-  canonical: async (path: string): Promise<string> => realpath(path),
+  // Every agent's workspace at once: on Windows in the core's process, where a realpath of a share whose computer does not
+  // answer holds a pool thread for 43 s (lib/folderCheck.ts). Such a one is kept as it was saved.
+  canonical: async (path: string): Promise<string> => await checkFolder(path) === 'not-answering' ? path : realpath(path),
 }) {
   const cache = new Map<string, { at: number; bytes: number | null; pending: boolean }>()
   const sessionCache = new Map<string, { at: number; bytes: number | null; pending: boolean }>()

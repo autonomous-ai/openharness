@@ -34,6 +34,7 @@ import { parseLaunchModel } from '../../lib/launchModel.js'
 import { errorKind } from '../../lib/log.js'
 import { parseNewAgentModel, type NewAgentModel } from '../../lib/newAgentModel.js'
 import { parseProjectFolder, prepareNewFolder, projectsRoot, ProjectFolderError, type ProjectFolder } from '../../lib/projectFolder.js'
+import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import type { ScmLaunchRecord } from '../../scm/types.js'
 import { parentAgentIdOf, type RegisteredSession } from '../../lib/registry.js'
 import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
@@ -193,6 +194,10 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       //     name an empty path on this host and have it trusted.
       //
       // DSH trust is decided in cli.ts, where the template count is known; leave that to it.
+      //
+      // Its computer asked first: on a share that does not answer, the look inside held the request ~43 s on Windows.
+      const refused = await folderNotAnswering(input.cwd)
+      if (refused) return { state: 'failed', error: refused.error, detail: refused.detail }
       try {
         const empty = await readdir(input.cwd).then((names) => names.length === 0, () => false)
         if (empty) folderTrust(input.engine, input.codexHome ?? input.claudeHome ?? null)?.record(input.cwd)

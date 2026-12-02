@@ -14,6 +14,7 @@ import { MAX_FIRST_PROMPT_CHARS, permissionModeApproves, permissionModeFlags, su
 import { parseGridLaunchOverride } from '../../lib/gridLaunchWire.js'
 import { parseNewAgentModel } from '../../lib/newAgentModel.js'
 import { parseProjectFolder, prepareNewFolder, ProjectFolderError, type GitProjectFolder } from '../../lib/projectFolder.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { WORKSPACES_OFF, type PreparedFolder } from '../api.js'
 import { createLaunchRequests, WORKSPACES_WAIT_MS, type CreateAgent, type ForkAgent, type LaunchRequestDeps, type RestartAgent, type ResumeAgent } from './launches.js'
@@ -63,6 +64,7 @@ vi.mock('../../lib/projectFolder.js', async (real) => {
   const actual = await real<typeof import('../../lib/projectFolder.js')>()
   return { ...actual, parseProjectFolder: vi.fn(actual.parseProjectFolder), prepareNewFolder: vi.fn(async () => '/projects/prepared'), projectsRoot: vi.fn(() => root.projects) }
 })
+vi.mock('../../lib/workspaceCheck.js', async (real) => ({ ...await real<object>(), folderNotAnswering: vi.fn(async () => null) }))
 /** The folder workspaces make for what git makes: a worktree where Harness makes them, a clone in the projects folder,
  *  the folder itself on its branch. */
 const gitFolder = (project: GitProjectFolder): PreparedFolder => ({ ok: true,
@@ -1012,6 +1014,20 @@ describe('agent_create with a receipt', () => {
     await launch({ engine: 'codex', cwd: empty }, true, 10)
     expect(warn).toHaveBeenCalledWith('[agent] pre-trust skipped · codex · Error')
     expect(warn).toHaveBeenCalledWith('[agent] pre-trust skipped · codex · string')
+  })
+
+  // The look for an empty workspace is the first call on its folder: on a share whose computer does not answer it held
+  // the request ~43 s on Windows, before create's own check could refuse it.
+  it('refuses a workspace in the projects folder whose computer does not answer before it looks inside', async () => {
+    const { ask, create, replies } = setup()
+    const empty = join(root.projects, 'fresh')
+    mkdirSync(empty)
+    vi.mocked(folderNotAnswering).mockResolvedValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+    await ask({ engine: 'claude', cwd: empty, creationId: CREATION })
+    await vi.waitFor(() => expect(replies).toStrictEqual([{ creationId: CREATION, state: 'failed', failure: { code: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } }]))
+    expect(folderNotAnswering).toHaveBeenCalledExactlyOnceWith(empty)
+    expect(preTrustClaudeProject).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
   })
 
   it('resolves a model picked by name inside the receipt, and holds it when it cannot be read', async () => {

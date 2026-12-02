@@ -44,7 +44,7 @@ export class GitScmProject implements ScmProject {
     return project && project.root !== null ? { kind: 'git', ...project } : null
   }
 
-  rename(cwd: string, title: string | null): Promise<string | null> {
+  rename(cwd: string, title: string | null): Promise<string | null | undefined> {
     return nameBranchAfterSession(cwd, title)
   }
 

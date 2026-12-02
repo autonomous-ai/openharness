@@ -26,6 +26,7 @@ import type { TerminalInventoryResult } from './terminalTypes.js'
 import { WindowsBatchLaunchRefused } from './windows/launch.js'
 import { NATIVE_LAUNCH_MARKER } from './nativePaneHold.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from './workspaceCheck.js'
 
 const publication = vi.hoisted(() => ({
   agent: '', wait: undefined as undefined | (() => Promise<void>), release: undefined as undefined | (() => void),
@@ -97,6 +98,8 @@ vi.mock('./engineInstall.js', async original => ({ ...await original<object>(), 
 vi.mock('../dsh/installed.js', () => ({ installedDsh: vi.fn() }))
 vi.mock('../engines/transcriptBindings.js', async original => ({ ...await original<object>(), controlTranscriptEvidence: vi.fn() }))
 vi.mock('../engines/resumeTranscript.js', () => ({ materializeResumeTranscript: vi.fn(async (_engine, _id, path) => path) }))
+// The real checks, but whether the folder's computer answers, which each test settles (folderCheck.spec.ts pins the check).
+vi.mock('./workspaceCheck.js', async original => ({ ...await original<object>(), folderNotAnswering: vi.fn(async () => null) }))
 
 let dir: string
 let saved: RegisteredSession
@@ -871,6 +874,21 @@ describe('production resume handler', () => {
   ] as const)('refuses %s without allocating or losing history', async (_label, setup, error) => {
     setup(); expect(await start()).toMatchObject({ ok: false, error }); expect(create).not.toHaveBeenCalled()
     expect(deps.stoppedAgents.get(saved.agentId)?.agentId).toBe(saved.agentId)
+  })
+  it('a saved folder whose computer does not answer is refused before anything is reserved', async () => {
+    const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } as const
+    vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
+    const reserve = vi.spyOn(deps.stoppedAgents, 'beginResume')
+    expect(await start()).toEqual(refusal)
+    expect(folderNotAnswering).toHaveBeenCalledWith(dir)
+    expect(reserve).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled()
+    expect(deps.stoppedAgents.get(saved.agentId)?.agentId).toBe(saved.agentId)
+  })
+  it('the harness changed while its folder was asked: resumeChanged', async () => {
+    vi.mocked(folderNotAnswering).mockImplementationOnce(async () => { deps.restartJobs.cancel(saved.agentId); return null })
+    const reserve = vi.spyOn(deps.stoppedAgents, 'beginResume')
+    expect(await start()).toMatchObject({ ok: false, error: resumeChanged.error })
+    expect(reserve).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled()
   })
   it('answers a launch Windows refuses by its reason, opening nothing and keeping the stopped harness', async () => {
     vi.mocked(buildEngineLaunchArgv).mockImplementationOnce(() => { throw new WindowsBatchLaunchRefused('codex', 'C:\\tools\\codex.cmd') })

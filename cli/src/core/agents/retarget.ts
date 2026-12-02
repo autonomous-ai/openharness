@@ -31,7 +31,7 @@ import { engineBin } from '../../lib/engineBin.js'
 import { sessionCodexHome } from '../../lib/engineHomes.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
-import { workspaceMissing } from '../../lib/workspaceCheck.js'
+import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
 import type { PaneSwap } from './swap.js'
 import { createLaunchAuthority } from './launchAuthority.js'
@@ -153,6 +153,11 @@ export function createAgentRetargeter({
       // Home, the model it was launched with too: it outranks the remembered one (lib/launchOverrides.ts, task #3449).
       ...(grid ? {} : { subscriptionModel: remembered, ...(session.launchModel ? { launchModel: session.launchModel } : {}) }),
     }
+    // Asked before the engine's inspection and the folder's synchronous check below, either of which a folder on a
+    // computer that does not answer would hold: bounded here.
+    const refused = await folderNotAnswering(session.cwd)
+    if (!current()) return changed()
+    if (refused) return refused
     const inspected = await launchOverridesDeps.native?.(session.engine, session, { id: session.agentId, current })
     if (!current()) return changed()
     if (inspected && !inspected.ok) return inspected

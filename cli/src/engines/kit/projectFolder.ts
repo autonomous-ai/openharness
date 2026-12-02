@@ -29,11 +29,14 @@ export function isProjectTranscript(rule: Rule, transcriptPath: string): boolean
 
 /** Whether `cwd` is the folder this transcript belongs to. Checked as given and as its real path: the
  *  transcript carries `process.cwd()` (physical, `/private/tmp/…`) while a row written from a picker may say
- *  `/tmp/…`. */
-export function projectMatches(rule: Rule, cwd: string, transcriptPath: string): boolean {
+ *  `/tmp/…`. Null when its real path cannot be read but for ENOENT (EACCES above it, a link to a share that does not
+ *  answer): nothing tells it from the transcript's folder, so the cwd repair moves no row on it. Falsy, as before. */
+export function projectMatches(rule: Rule, cwd: string, transcriptPath: string): boolean | null {
   const project = basename(dirname(transcriptPath))
   if (projectDirectoryName(rule, cwd) === project) return true
-  try { return projectDirectoryName(rule, realpathSync(cwd)) === project } catch { return false }
+  try { return projectDirectoryName(rule, realpathSync(cwd)) === project } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null
+  }
 }
 
 /**

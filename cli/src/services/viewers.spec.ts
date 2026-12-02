@@ -10,6 +10,13 @@ import { fakeCore } from '../testing/fakeCore.js'
 import { startViewers } from './viewers.js'
 
 const built = vi.hoisted(() => ({ ledger: [] as any[], viewers: [] as any[], verdicts: [] as any[], order: [] as string[], forwarders: [] as any[], surfaces: [] as any[] }))
+/** Folders the folder check says do not answer (lib/folderCheck.ts); every other is a folder. */
+const dead = vi.hoisted(() => new Set<string>())
+vi.mock('../lib/folderCheck.js', async (real) => ({
+  ...await real<object>(), checkFolder: async (path: string) => dead.has(path) ? 'not-answering' as const : 'folder' as const,
+}))
+/** The checks asked so far have answered. */
+const answered = () => new Promise((resolve) => setImmediate(resolve))
 // The streams and the rendered surfaces are tested where they live (lib/viewerForwarder.spec.ts,
 // lib/interactiveViewer.spec.ts); here, only that the service hands them what it holds.
 vi.mock('../lib/viewerForwarder.js', () => ({
@@ -84,6 +91,7 @@ describe('the DSH viewers service', () => {
     const { attach, detach, viewers, core } = setup()
     const old = { ...agent(), frameEpoch: 'run-1' }, next = { ...agent(), frameEpoch: 'run-2' }
     attach(old)
+    await answered()
     let finish!: () => void
     viewers.stop.mockImplementationOnce(() => {
       viewers.deps.onUrl('a1', null)
@@ -93,6 +101,7 @@ describe('the DSH viewers service', () => {
     detach('a1')
     expect(core.agents.publishFrame).not.toHaveBeenCalled()
     attach(next)
+    await answered()
     expect(viewers.start).toHaveBeenCalledTimes(2)
     viewers.deps.onUrl('a1', 'http://127.0.0.1:8000')
     expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, expect.objectContaining({ viewerUrl: 'http://127.0.0.1:8000' }))
@@ -101,10 +110,11 @@ describe('the DSH viewers service', () => {
     detach('a1')
     await vi.waitFor(() => expect(console.warn).toHaveBeenCalledWith('[viewers] VIEWER_STOP_FAILED · Error'))
   })
-  it('a new core lease keeps the running viewer and republishes its URL under the new lease', () => {
+  it('a new core lease keeps the running viewer and republishes its URL under the new lease', async () => {
     const { attach, viewers, verdicts, core } = setup()
     const old = { ...agent(), frameEpoch: 'old-core:1' }, next = { ...agent(), frameEpoch: 'new-core:1' }
     attach(old)
+    await answered()
     viewers.deps.onUrl('a1', 'http://127.0.0.1:8000')
     vi.mocked(core.agents.publishFrame!).mockClear()
     attach(next)
@@ -117,6 +127,7 @@ describe('the DSH viewers service', () => {
     expect(core.agents.publishFrame).toHaveBeenLastCalledWith(next, expect.objectContaining({ viewerUrl: 'http://127.0.0.1:8001' }))
     // Another folder is the manager's to replace (dsh/viewer.ts): it is asked with the new one.
     attach({ ...next, cwd: '/work/other' })
+    await answered()
     expect(viewers.start).toHaveBeenLastCalledWith('a1', blender, '/work/other')
     expect(viewers.stop).not.toHaveBeenCalled()
   })
@@ -126,7 +137,7 @@ describe('the DSH viewers service', () => {
     vi.mocked(installedDsh).mockReturnValue(blender as never)
     vi.mocked(catalogEntry).mockReturnValue(undefined)
   })
-  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks() })
+  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); dead.clear() })
 
   it('stops the viewers an earlier daemon left running before it starts any of its own', () => {
     const { ledger, viewers, verdicts } = setup()
@@ -215,17 +226,44 @@ describe('the DSH viewers service', () => {
       expect(unfollow).toHaveBeenCalled()
     })
 
-    it('watches the verdict file in the agent\'s folder and starts its viewer', () => {
+    it('watches the verdict file in the agent\'s folder and starts its viewer', async () => {
       const { port, published, viewers, verdicts, attach, detach } = setup()
       attach(agent())
+      await answered()
       expect(verdicts.watch).toHaveBeenCalledWith('a1', join('/work/scene', '.harness/verdict.json'))
       expect(viewers.start).toHaveBeenCalledWith('a1', blender, '/work/scene')
     })
 
-    it('watches only the verdict of a harness with no viewer', () => {
+    it('touches nothing in a folder on a computer that does not answer (Windows), until a later look finds it', async () => {
+      // On Windows the viewers run in the core's process, and the watch makes the folder and reads it synchronously: a
+      // call on a share whose computer does not answer holds the core for 43 s (lib/folderCheck.ts).
+      const { viewers, verdicts, attach } = setup()
+      const away = agent({ cwd: '//192.0.2.1/x/p' })
+      dead.add('//192.0.2.1/x/p')
+      attach(away)
+      await answered()
+      expect(verdicts.watch).not.toHaveBeenCalled()
+      expect(viewers.start).not.toHaveBeenCalled()
+      dead.clear()
+      attach({ ...away })
+      await vi.waitFor(() => expect(viewers.start).toHaveBeenCalledWith('a1', blender, '//192.0.2.1/x/p'))
+      expect(verdicts.watch).toHaveBeenCalledWith('a1', join('//192.0.2.1/x/p', '.harness/verdict.json'))
+    })
+
+    it('attaches nothing for an agent that ended while its folder was asked', async () => {
+      const { viewers, verdicts, attach, detach } = setup()
+      attach(agent())
+      detach('a1')
+      await answered()
+      expect(verdicts.watch).not.toHaveBeenCalled()
+      expect(viewers.start).not.toHaveBeenCalled()
+    })
+
+    it('watches only the verdict of a harness with no viewer', async () => {
       const { port, published, viewers, verdicts, attach, detach } = setup()
       vi.mocked(installedDsh).mockReturnValueOnce({ id: 'cad', manifest: { name: 'CAD' } } as never)
       attach(agent({ dsh: 'cad' }))
+      await answered()
       expect(verdicts.watch).toHaveBeenCalled()
       expect(viewers.start).not.toHaveBeenCalled()
     })
@@ -252,10 +290,20 @@ describe('the DSH viewers service', () => {
       const { port, viewers, attach, detach } = setup()
       viewers.start.mockRejectedValueOnce(new Error('port in use')).mockRejectedValueOnce('no python')
       attach(agent())
+      await answered()
       attach(agent())
       await vi.waitFor(() => expect(console.warn).toHaveBeenCalledTimes(2))
       expect(console.warn).toHaveBeenCalledWith('[dsh] blender viewer failed to start · Error')
       expect(console.warn).toHaveBeenCalledWith('[dsh] blender viewer failed to start · string')
+    })
+
+    it('says why a verdict could not be watched, as nothing else hears it', async () => {
+      // The watch runs once the folder answered, off the look that asked it: a throw there would end the viewers'
+      // process as an unhandled rejection.
+      const { verdicts, attach } = setup()
+      verdicts.watch.mockImplementationOnce(() => { throw new Error('EACCES') })
+      attach(agent())
+      await vi.waitFor(() => expect(console.warn).toHaveBeenCalledWith('[dsh] blender verdict watch failed · Error'))
     })
 
     it('detaching stops the watch and the viewer and forgets what the frame said', async () => {

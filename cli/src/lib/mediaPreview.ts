@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, extname, isAbsolute, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentTmpRoot } from './agentTmp.js'
-import { withinRoots } from './pathContainment.js'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
+import { within, withinRoots } from './pathContainment.js'
 
 // Base64 inside an E2EE JSON envelope stays below 256 KiB per reply. The client
 // requests bounded chunks, so neither machine holds an entire video in memory.
@@ -135,9 +136,14 @@ export async function readMediaPreviewChunk(
     fail('MEDIA_INVALID_REQUEST')
   }
   const { path: requestedPath, workspaceOnly } = resolveTarget(root, target)
+  // The folder of the file is asked with a call first, its agent's own for one inside it: on Windows in the core's
+  // process, where a call on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts). A
+  // file named by its full path elsewhere is resolved before the fence, so its own folder is asked too.
+  const folder = within(root, requestedPath) ? root : dirname(requestedPath)
+  if (await checkFolderAgain(folder) === 'not-answering') fail('MEDIA_READ_FAILED')
   try {
     const canonicalPath = await realpath(requestedPath)
-    if (!(await withinRoots(canonicalPath, workspaceOnly ? [root] : [root, ...extraRoots]))) fail('MEDIA_INVALID_REQUEST')
+    if (!(await withinRoots(canonicalPath, workspaceOnly ? [root] : [root, ...extraRoots], checkFolder))) fail('MEDIA_INVALID_REQUEST')
     // Resolve symlinks once, then refuse a last-component swap. NONBLOCK avoids
     // hanging on a FIFO before fstat can reject anything other than a file.
     const file = await open(canonicalPath, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)

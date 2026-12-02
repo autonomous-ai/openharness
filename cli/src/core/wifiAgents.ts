@@ -8,6 +8,7 @@
 import { realpathSync } from 'node:fs'
 import { installedDsh } from '../dsh/installed.js'
 import { shownLaunch } from '../lib/agentFrame.js'
+import { folders, type FolderCheck } from '../lib/folderCheck.js'
 import type { AutonomousDeviceAgent } from '../lib/autonomous-device/service.js'
 import type { StoreAgent } from '../lib/autonomous-device/store.js'
 import type { RegisteredSession, registry } from '../lib/registry.js'
@@ -17,9 +18,21 @@ import type { CoreApi, DevicesPort, WifiView } from './api.js'
 import type { AutonomousDeviceInput } from './deviceInput.js'
 import type { WifiCoreDeps } from './wifi.js'
 
-const canonicalPath = (path: string | null): string | null => {
+/** A row's folder as it really is. On Windows the list touches no folder: a share whose computer does not answer
+ *  would hold a pool thread for each row on it, so it is the path kept when the folder last answered, else as saved. */
+export function canonicalPath(path: string | null, platform = process.platform, kept: (path: string) => string | undefined = folders.canonical): string | null {
   if (!path) return null
+  if (platform === 'win32') return kept(path) ?? path
   try { return realpathSync(path) } catch { return path }
+}
+
+/** Windows, once after ready: each row's folder not kept yet is checked, so the list gives its real path. A pane that
+ *  outlived the core and a discovered agent are never checked otherwise, and the Store's guard would miss an agent
+ *  reached through a link. One folder at a time, each within the check's bound and slots; a folder that does not
+ *  answer stays as saved. Elsewhere the list resolves each row itself. */
+export async function checkListedFolders(paths: Iterable<string | null>, platform = process.platform, check: Pick<FolderCheck, 'check' | 'canonical'> = folders): Promise<void> {
+  if (platform !== 'win32') return
+  for (const path of new Set(paths)) if (path && check.canonical(path) === undefined) await check.check(path)
 }
 
 export interface WifiAgentsDeps {

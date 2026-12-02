@@ -1,7 +1,7 @@
-import { stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { sep } from 'node:path'
 import { agentProject, type AgentProject } from './agentProject.js'
+import { checkFolder } from './folderCheck.js'
 import type { SessionWork, WorkPullRequest } from './sessionWork.js'
 import type { GitHistory } from './sessionGitHistory.js'
 
@@ -60,7 +60,9 @@ export class SessionGitContextReader {
 }
 type Inspect = (cwd: string) => Promise<AgentProject | null>
 async function inspect(cwd: string): Promise<AgentProject | null> {
-  if (!(await stat(cwd).catch(() => null))?.isDirectory()) return null
+  // The folder check's stat (lib/folderCheck.ts): on Windows one of a share whose computer does not answer would hold a
+  // pool thread of the core's for 43 s.
+  if (await checkFolder(cwd) !== 'folder') return null
   return agentProject(cwd)
 }
 

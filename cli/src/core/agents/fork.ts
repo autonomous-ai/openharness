@@ -25,6 +25,7 @@ import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import { projectDisplayName, type registry, type RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
+import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { prepareInstructionWrites, scmLaunchEnv } from '../../scm/launch.js'
 import type { createLaunchHelpers } from './launch.js'
@@ -83,6 +84,10 @@ export function createAgentForker({
     const source = structuredClone(observed)
     const sourceName = projectDisplayName(source)
     if (!source.cwd) return { ok: false, error: 'CWD_NOT_FOUND', detail: `${sourceName} has no working folder on record.` }
+    // Asked before the synchronous stat: on a share whose computer does not answer, it holds the core.
+    const folderAnswer = await folderNotAnswering(source.cwd)
+    if (!owner()) return changed
+    if (folderAnswer) return folderAnswer
     try {
       if (!statSync(source.cwd).isDirectory()) return { ok: false, error: 'CWD_NOT_FOUND' }
     } catch {

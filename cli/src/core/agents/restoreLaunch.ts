@@ -1,5 +1,6 @@
 /** Restore may wait for preparation; session ownership must survive that wait before core writes. */
 import { externalResumePending } from '../../lib/externalResume.js'
+import type { FolderAnswer } from '../../lib/folderCheck.js'
 import { launchedGrid } from '../../lib/gridAssignmentWire.js'
 import type { AgentCreationReceipts } from '../../lib/agentCreationReceipt.js'
 import { typedFirstPrompt } from '../../lib/engineLaunch.js'
@@ -7,10 +8,11 @@ import { heldFirstLaunch, type RegisteredSession } from '../../lib/registry.js'
 import type { LaunchOverrides, LaunchOverridesResult } from '../../lib/launchOverrides.js'
 import { DID_NOT_START, firstLaunchRebuildable, type RestoreAgentsDeps, type RestoreLaunch } from '../../lib/restoreAgents.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
+import { FOLDER_HELD, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 
 interface RestoreLaunchDeps {
-  workspaceMissing(cwd: string | null | undefined): { error: string; detail: string } | null
+  checkFolder(path: string): Promise<FolderAnswer>
   relaunchOverrides(entry: RegisteredSession, source: RegisteredSession, current: () => boolean): Promise<LaunchOverridesResult>
   downgradedPermission(entry: RegisteredSession, native?: LaunchOverrides['native']): Promise<{ permissionMode?: string | null; bypassPermission?: boolean; nativeHold?: string }>
   prepareSessionResume(entry: RegisteredSession, current: () => boolean): Promise<unknown>
@@ -39,10 +41,20 @@ export function createRestoreLaunch(deps: RestoreLaunchDeps): RestoreAgentsDeps[
     // the guest's conversation as the owner, with the owner's keys (core/guestPolicy.ts GUEST_HARNESS_REFUSAL).
     // On Windows the pane also belonged to the guest's own host, whose task may be gone.
     if (given.guest) return { error: GUEST_HARNESS_REFUSAL.error, detail: GUEST_HARNESS_REFUSAL.detail }
-    if (externalResumePending(given.externalResume)) return { held: 'search', holdScope: 'workspace',
+    // One the adoption held for its folder stays held for it (externalResume.ts): the start counts it with the rows held
+    // for a folder, and a person's restart asks its folder with a call (heldLaunches.ts).
+    if (externalResumePending(given.externalResume)) return {
+      held: given.launch?.state === 'held' && given.launch.service === 'folder' ? 'folder' : 'search', holdScope: 'workspace',
       detail: given.launch?.state === 'held' ? given.launch.detail : 'Waiting to verify this external conversation.' }
-    const missing = deps.workspaceMissing(given.cwd)
-    if (missing) return missing
+    // Asked before anything else touches the folder: on Windows a synchronous call on a share whose computer does not
+    // answer holds the whole core (lib/folderCheck.ts). Such a row waits alone, held for its folder, and a later held
+    // pass asks again; the rest of the pass goes on.
+    if (given.cwd) {
+      const answer = await deps.checkFolder(given.cwd)
+      if (!current()) return { cancelled: true }
+      if (answer === 'not-answering') return { held: 'folder', detail: FOLDER_HELD, holdScope: 'workspace' }
+      if (answer === 'missing') return { error: 'CWD_NOT_FOUND', detail: WORKSPACE_GONE }
+    }
     const entry = given
     // A first launch the guard held is relaunched into its own held pane with the request that made it, read before
     // any service is asked; one that cannot be rebuilt did not start (lib/restoreAgents.ts firstLaunchRebuildable).

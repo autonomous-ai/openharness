@@ -17,6 +17,19 @@ import { listClaudeCommands, listClaudeModels, parseClaudeCommandList, parseClau
 
 // No file of Harness's environment is read: one can name a home, which the starts would then be given.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and computers it
+ *  remembers not answering that answer a call again. Every other folder answers with no call: the fake starts below are
+ *  asked in folders that are not there, on a clock the cases move. */
+const dead = vi.hoisted(() => new Set<string>())
+const quiet = vi.hoisted(() => new Set<string>())
+vi.mock('../../lib/folderCheck.js', async (real) => {
+  const on = (hosts: Set<string>, path: string) => [...hosts].some((host) => path.includes(host))
+  return {
+    ...await real<typeof import('../../lib/folderCheck.js')>(),
+    checkFolder: async (path: string) => on(dead, path) || on(quiet, path) ? 'not-answering' as const : 'folder' as const,
+    checkFolderAgain: async (path: string) => on(dead, path) ? 'not-answering' as const : 'folder' as const,
+  }
+})
 
 /** The models Claude Code 2.1.283 answered `initialize` with, trimmed to three rows. */
 const ANSWER = [
@@ -100,6 +113,33 @@ describe('the models Claude Code offers', () => {
     now += 31 * 60_000
     await listClaudeModels(session, options)
     expect(readFileSync(join(script, '..', 'calls'), 'utf8').trim().split('\n')).toHaveLength(2)
+  })
+
+  it('starts no Claude Code in a folder on a computer that does not answer (Windows)', async () => {
+    // On Windows the engine's worker runs in the core's process, where a process started in a share whose computer does
+    // not answer holds the whole core for 43 s while Windows opens its folder.
+    const session = { cwd: '//192.0.2.1/x/p', cliVersion: '2.1.283' }
+    const starts: string[] = []
+    const options = { claudePath: fakeClaude({ models: ANSWER }), start: ((engine) => { starts.push(String(engine.cwd)); return startNode(engine) }) as typeof startEngine }
+    dead.add('192.0.2.1')
+    try {
+      expect(await listClaudeModels(session, options)).toBeNull()
+      expect(await listClaudeCommands(session, options)).toBeNull()
+      expect(starts).toEqual([])
+    } finally { dead.clear() }
+  })
+
+  it('asks Claude Code in a folder whose computer answers again while it is remembered not to (Windows)', async () => {
+    // The model picker and the `/` list are a person's: asked with a call, never from the 1 to 15 minutes a computer that
+    // did not answer is remembered (lib/folderCheck.ts `again`), as it may answer again within them.
+    const session = { cwd: '//192.0.2.2/x/p', cliVersion: '2.1.283' }
+    const starts: string[] = []
+    const options = { claudePath: fakeClaude({ models: ANSWER }), start: ((engine) => { starts.push(String(engine.cwd)); return startNode({ ...engine, cwd: tmpdir() }) }) as typeof startEngine }
+    quiet.add('192.0.2.2')
+    try {
+      expect(await listClaudeModels(session, options)).not.toBeNull()
+      expect(starts).toEqual(['//192.0.2.2/x/p'])
+    } finally { quiet.clear() }
   })
 
   it('is null when Claude Code is missing, says nothing in time, or answers no model', async () => {
@@ -279,6 +319,7 @@ describe('how its Claude Code ends', () => {
     secondHome()
     const moved = fake()
     void ask(moved)
+    await advance(0)
     expect(moved.starts.map(({ env }) => env!.CLAUDE_CONFIG_DIR)).toEqual(['/fixture/home-two'])
   })
 
@@ -339,6 +380,7 @@ describe('how its Claude Code ends', () => {
     await advance(15 * SECOND)
     expect(firstRead.value).toBeNull()
     const secondRead = outcome(ask(second))
+    await advance(0)
     expect(second.starts).toHaveLength(1)
     await advance(5 * SECOND)
     await first.answer()
@@ -382,6 +424,7 @@ describe('how its Claude Code ends', () => {
     expect(read.value).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
     void ask(next)
+    await advance(0)
     expect(next.starts).toHaveLength(1)
   })
 
@@ -489,10 +532,12 @@ describe('how its Claude Code ends', () => {
 
     secondHome()
     void ask(other, '/fixture/new')
+    await advance(0)
     expect(other.starts).toHaveLength(1)
     vi.unstubAllEnvs()
     await all[2]!.end()
     void ask(next, '/fixture/new')
+    await advance(0)
     expect(next.starts).toHaveLength(1)
   })
 
@@ -506,6 +551,7 @@ describe('how its Claude Code ends', () => {
     expect(next.starts).toEqual([])
     await all[0]!.end()
     void ask(next, '/fixture/new')
+    await advance(0)
     expect(next.starts).toHaveLength(1)
   })
 
@@ -536,6 +582,7 @@ describe('how its Claude Code ends', () => {
       ['15 s', () => advance(15 * SECOND)],
     ])('before its answer, and null at %s', async (_, then) => {
       const claude = fake(), read = outcome(ask(claude))
+      await advance(0)
       await breaks(claude)
       expect(read.value).toBeUndefined()
       await then(claude)
@@ -618,6 +665,7 @@ describe('how its Claude Code ends', () => {
 
     it('an answer that ends the chunk which passes it is taken', async () => {
       const claude = fake(), read = outcome(ask(claude))
+      await advance(0)
       await claude.write(lines + response('success'))
       expect(read.value).toEqual(LISTED)
     })
@@ -627,6 +675,7 @@ describe('how its Claude Code ends', () => {
     const timers = [vi.spyOn(globalThis, 'setTimeout'), vi.spyOn(globalThis, 'setInterval')]
     const claude = fake(), unanswered = fake()
     void ask(claude)
+    await advance(0)
     expect(vi.getTimerCount()).toBe(2)
     await claude.answer()
     expect(vi.getTimerCount()).toBe(1)

@@ -38,6 +38,7 @@ vi.mock('node:fs', async (original) => {
       callback(error)
     }),
     openSync: (...args: Parameters<typeof fs.openSync>) => {
+      statted.push(String(args[0]))
       const fd = fs.openSync(...args)
       if (typeof args[1] === 'number' && (args[1] & fs.constants.O_CREAT) !== 0) named(args[0])
       return fd
@@ -45,7 +46,21 @@ vi.mock('node:fs', async (original) => {
     mkdirSync: (...args: Parameters<typeof fs.mkdirSync>) => { const made = fs.mkdirSync(...args); named(args[0]); return made },
     linkSync: (...args: Parameters<typeof fs.linkSync>) => { fs.linkSync(...args); named(args[1]) },
     renameSync: (...args: Parameters<typeof fs.renameSync>) => { fs.renameSync(...args); named(args[1]) },
+    statSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.statSync(path, ...rest) }) as typeof fs.statSync,
+    lstatSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.lstatSync(path, ...rest) }) as typeof fs.lstatSync,
+    realpathSync: Object.assign(((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.realpathSync(path, ...rest) }) as typeof fs.realpathSync,
+      { native: fs.realpathSync.native }),
   }
+})
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path
+ *  stat'ed or opened on the event loop: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const statted = vi.hoisted((): string[] => [])
+vi.mock('./folderCheck.js', async (real) => {
+  const actual = await real<typeof import('./folderCheck.js')>()
+  const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
+    async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : check(path)
+  return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
 })
 
 // These fixtures exercise normalization, rendering, git and publication with small synthetic
@@ -452,6 +467,16 @@ describe('prepareAgentHandoff: a repository', () => {
       expect(flush.directory && names.some(name => name.directory === flush.ino && name.seq > before.seq && name.seq < flush.seq), flush.state).toBe(true)
     }
     disk.flushes.length = 0; disk.names.length = 0
+  })
+
+  it('keeps a linked worktree\'s folder out of git in its repository\'s exclude, the repository\'s folders asked', async () => {
+    git('add', '-A')
+    git('commit', '-q', '-m', 'all')
+    const wt = join(root, 'wt')
+    git('worktree', 'add', '-q', wt)
+    const result = await prepareAgentHandoff(depsFor([session({ cwd: wt })]), request())
+    expect(result).toMatchObject({ gitRepo: true, cwd: wt })
+    expect(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')).toContain('**/.harness/handoff/')
   })
 
   it('keeps the folder out of git, once, and locks the files down', async () => {
@@ -901,6 +926,27 @@ describe('prepareAgentHandoff: refusals and limits', () => {
     await expect(prepareAgentHandoff(d, request('XYZ'))).rejects.toBeInstanceOf(HandoffError)
   })
 
+  it('refuses an agent whose folder is on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the handoff runs in the core's process, and a synchronous stat of a share whose computer does not
+    // answer holds the whole core for 43 s, past the handoff's own 5 s deadline.
+    dead.add('192.0.2.1')
+    try {
+      await expect(prepareAgentHandoff(depsFor([session({ cwd: '//192.0.2.1/x/p' })]), request())).rejects.toMatchObject({ code: 'NO_PROJECT' })
+      expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+    } finally { dead.clear() }
+  })
+
+  it('refuses an agent whose repository is on a computer that does not answer (Windows), with no call on it', async () => {
+    // A worktree on the local drive whose `.git` names its repository on a share: the agent's folder answers, and its
+    // repository's folders are asked before the route is read there, synchronously, on the core's event loop.
+    writeFileSync(join(ws, '.git'), 'gitdir: //192.0.2.1/x/repo/.git/worktrees/w\n')
+    dead.add('192.0.2.1')
+    try {
+      await expect(prepareAgentHandoff(depsFor([session()]), request())).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
+      expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+    } finally { dead.clear() }
+  })
+
   it('refuses a second change for an agent, and a third agent, while two are in flight', async () => {
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
@@ -1270,6 +1316,17 @@ describe('prepareAgentHandoff: a fork that has no history of its own yet', () =>
     const away = forkDeps([parentOf(ptx, { cwd: outside }), fork])
     await expect(prepareAgentHandoff(away, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
     expect(existsSync(join(ws, '.harness'))).toBe(false)
+  })
+
+  it('inherits nothing from a parent whose folder is on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the handoff runs in the core's process: a realpath of a share whose computer does not answer holds
+    // the whole core for 43 s, and only the agent's own folder was asked first.
+    dead.add('192.0.2.1')
+    try {
+      const d = forkDeps([parentOf(parentTranscript(), { cwd: '//192.0.2.1/x/p' }), forkOf()])
+      await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
+      expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+    } finally { dead.clear() }
   })
 
   it.each([

@@ -267,7 +267,8 @@ export class PurgeAgentService {
   constructor(private readonly deps: PurgeDeps) {}
   busy(id: string): boolean { return this.jobs.has(id) }
   blocksFolder(cwd: string | null | undefined): boolean {
-    if (!cwd) return false
+    // With no job nothing can block, and the folder is not touched: it may be on a computer that does not answer.
+    if (!cwd || this.worktreeJobs.size === 0) return false
     let path: string
     try { path = realpathSync(cwd) } catch { path = resolve(cwd) }
     return [...this.worktreeJobs.values()].some(root => path === root || path.startsWith(root + sep) || root.startsWith(path + sep))
