@@ -38,6 +38,7 @@ vi.mock('node:fs', async (original) => {
       callback(error)
     }),
     openSync: (...args: Parameters<typeof fs.openSync>) => {
+      statted.push(String(args[0]))
       const fd = fs.openSync(...args)
       if (typeof args[1] === 'number' && (args[1] & fs.constants.O_CREAT) !== 0) named(args[0])
       return fd
@@ -46,10 +47,11 @@ vi.mock('node:fs', async (original) => {
     linkSync: (...args: Parameters<typeof fs.linkSync>) => { fs.linkSync(...args); named(args[1]) },
     renameSync: (...args: Parameters<typeof fs.renameSync>) => { fs.renameSync(...args); named(args[1]) },
     statSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.statSync(path, ...rest) }) as typeof fs.statSync,
+    lstatSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.lstatSync(path, ...rest) }) as typeof fs.lstatSync,
   }
 })
 /** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path
- *  stat'ed on the event loop: the rest is the real one. */
+ *  stat'ed or opened on the event loop: the rest is the real one. */
 const dead = vi.hoisted(() => new Set<string>())
 const statted = vi.hoisted((): string[] => [])
 vi.mock('./folderCheck.js', async (real) => {
@@ -918,6 +920,17 @@ describe('prepareAgentHandoff: refusals and limits', () => {
     dead.add('192.0.2.1')
     try {
       await expect(prepareAgentHandoff(depsFor([session({ cwd: '//192.0.2.1/x/p' })]), request())).rejects.toMatchObject({ code: 'NO_PROJECT' })
+      expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+    } finally { dead.clear() }
+  })
+
+  it('refuses an agent whose repository is on a computer that does not answer (Windows), with no call on it', async () => {
+    // A worktree on the local drive whose `.git` names its repository on a share: the agent's folder answers, and its
+    // repository's folders are asked before the route is read there, synchronously, on the core's event loop.
+    writeFileSync(join(ws, '.git'), 'gitdir: //192.0.2.1/x/repo/.git/worktrees/w\n')
+    dead.add('192.0.2.1')
+    try {
+      await expect(prepareAgentHandoff(depsFor([session()]), request())).rejects.toMatchObject({ code: 'HANDOFF_UNAVAILABLE' })
       expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
     } finally { dead.clear() }
   })
