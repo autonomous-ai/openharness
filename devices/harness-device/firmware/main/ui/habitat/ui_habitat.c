@@ -135,7 +135,8 @@ typedef enum {
     A_CARRY, A_CARRY_DROP, A_CARRY_SEND,
     A_DRAFT_EDIT, A_DRAFT_APPEND, A_DRAFT_UNDO, A_DRAFT_SEND, A_DRAFT_DISCARD,
     A_DRAFT_STATE, A_DRAFT_OPTIONS, A_DRAFT_BACK, A_DRAFT_COMMAND, A_NOTICE_READ,
-    A_NEED, A_NEED_ASIDE, A_NEED_SEND   // a page of NEEDS, by its place; leaving NEEDS; its buttons, by HT_NEED_*
+    A_NEED, A_NEED_ASIDE, A_NEED_SEND,  // a page of NEEDS, by its place; leaving NEEDS; its buttons, by HT_NEED_*
+    A_NEED_TEXT                         // a card's whole text asked of the daemon, its `text` the row's id
 } action_kind_t;
 typedef struct {
     action_kind_t kind;
@@ -285,6 +286,8 @@ static EXT_RAM_BSS_ATTR struct {
 } s;
 // The Needs you rows; none from a daemon that takes no `needs`, and every screen is then the one without them.
 static EXT_RAM_BSS_ATTR ht_needs_t needs;
+// The whole texts of the page's card and the next one, from a daemon that answers `needs.text`.
+static EXT_RAM_BSS_ATTR ht_need_texts_t need_texts;
 static QueueHandle_t actions;
 static _Atomic(TaskHandle_t) reload_waiter;
 static atomic_bool reload_requested;
@@ -506,6 +509,23 @@ static bool needs_here(void)
 {
     return s.view == NEEDS || s.needs_under;
 }
+// Each to the worker. One the queue has no room for waits for its retry.
+static void needs_texts_ask(char ask[2][16], int n)
+{
+    for (int i = 0; i < n; i++) {
+        action_t a = {.kind = A_NEED_TEXT};
+        COPY(a.text, ask[i]);
+        queue(a);
+    }
+}
+// On every page change, frame and answer: the whole texts the page and the next row want, kept while the page is up or
+// under its own screens (Q3), asked of a daemon that answers them and of no other.
+static void needs_texts_sync(void)
+{
+    char ask[2][16];
+    bool shown = needs_here() && cable_client_supports(CABLE_FEATURE_NEEDS_TEXT);
+    needs_texts_ask(ask, ht_need_texts_sync(&need_texts, &needs, shown, ms(), ask));
+}
 // With NEEDS off the glass its rows are set aside, whatever took it off. Asked before a row's state is read or changed,
 // so no way out of the screen (the cross, a tap, an update) has to say so.
 static void needs_closed(void)
@@ -513,6 +533,7 @@ static void needs_closed(void)
     if (needs_here()) return;
     if (ht_needs_seen(&needs)) ht_needs_aside(&needs);
     if (s.view != INBOX) s.needs_news = false;
+    ht_need_texts_forget(&need_texts);   // asked again when the screen opens (Q3)
 }
 // Opens NEEDS on that row. It goes back to the view it opened over: not to the news its own last page led to, and not to
 // a failed turn's note, which leaves by itself. A view that stays (a live recording) leaves the row unopened.
@@ -525,6 +546,7 @@ static void needs_enter(const char *id, bool by_itself, uint32_t now)
     if (s.view != NEEDS) return;
     if (ht_needs_open(&needs, id, by_itself, now) && !by_itself) ht_needs_saw(&needs);   // the person asked for it
     ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    needs_texts_sync();
     if (from != NEEDS && (by_itself || !s.needs_news)) {
         s.needs_from = from;
         s.needs_offset = offset;
@@ -829,6 +851,7 @@ static void needs_return(void)
     ht_needs_open(&needs, ht_needs_page(&needs)->id, false, ms());
     needs.by_itself = true;
     ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    needs_texts_sync();   // the page may be the next row's by now
 }
 // What was over NEEDS is over, and no words reached an agent: the page, else where the screen came from. A row that is
 // there by now and was not the person's page waits as any does. False: NEEDS is under nothing.
@@ -903,7 +926,10 @@ static void needs_follow(void)
 {
     int by = ht_tab_carousel_index(&needs_carousel) - needs.index;
     if (by) {
-        if (ht_needs_turn(&needs, by)) s.needs_turned = true;   // only a finger moves these pages
+        if (ht_needs_turn(&needs, by)) {
+            s.needs_turned = true;   // only a finger moves these pages
+            needs_texts_sync();
+        }
         s.clarify_shut = false;   // by a contact older than the last list, or on its way since
     }
     if (s.needs_turned && !needs_carousel.animating) {
@@ -1342,6 +1368,10 @@ static void surface_tick(uint32_t now)
         change();
     }
     needs_closed();
+    // A welcome without needsText: that daemon answers no ask, so none is held or retried.
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS_TEXT)) ht_need_texts_forget(&need_texts);
+    char ask[2][16];
+    needs_texts_ask(ask, ht_need_texts_tick(&need_texts, now, ask));
     if (ht_needs_tick(&needs, now)) change();
     ht_needs_guard_t guard = needs_guard(now);
     const ht_need_t *due = needs_due(&guard, now);
@@ -2255,14 +2285,26 @@ static void render_focus_inbox(ht_scene_t *f)
  */
 #define NEEDS_TOP 94      // the text window, y 94..352. Its line runs are clipped 4 px higher, as a run sits 4 px above
 #define NEEDS_BOTTOM 352  // its line box (css_line): the first line's accents are not cut at rest
-// The row's text and its lines in the window's 340 px, none past HT_NEEDS_TEXT_LINES. Returns how many.
+// A text's lines in the window's 340 px, none past HT_NEEDS_TEXT_LINES. Returns how many.
+static int needs_layout(const char *text, ht_lv_line_t *line)
+{
+    int n = ht_lv_lines(&ht_lv_inter_30.base, text, 340, line, HT_NEEDS_TEXT_LINES);
+    return n < HT_NEEDS_TEXT_LINES ? n : HT_NEEDS_TEXT_LINES;
+}
+// The row's text and its lines: its whole text once that has landed, as it was laid out then, else its line. Returns
+// how many.
 static int needs_lines(const ht_need_t *row, const char **text, const ht_lv_line_t **line)
 {
+    const ht_need_text_t *whole = ht_need_texts_of(&need_texts, row->id);
+    if (whole) {
+        *text = whole->text;
+        *line = whole->line;
+        return whole->lines;
+    }
     static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];   // 384 B: off the stack
     *text = row->text[0] ? row->text : "Needs your answer";
     *line = laid;
-    int n = ht_lv_lines(&ht_lv_inter_30.base, *text, 340, laid, HT_NEEDS_TEXT_LINES);
-    return n < HT_NEEDS_TEXT_LINES ? n : HT_NEEDS_TEXT_LINES;
+    return needs_layout(*text, laid);
 }
 // The top of a row's text window: a line lower while the daemon's line stands at the window's top (N2).
 static int needs_top(const ht_need_t *row)
@@ -2660,9 +2702,9 @@ bool habitat_scene_take(ht_scene_t *f)
 
 static bool queue(action_t a)
 {
-    // Background read receipts must never occupy the last touch/audio slot or
-    // replace the screen with a cable-busy warning. Retry quietly next tick.
-    if (a.kind == A_NOTICE_READ)
+    // Background read receipts and whole-text asks must never occupy the last touch/audio slot or
+    // replace the screen with a cable-busy warning. A receipt retries quietly next tick, an ask at its retry.
+    if (a.kind == A_NOTICE_READ || a.kind == A_NEED_TEXT)
         return actions && uxQueueSpacesAvailable(actions) > 1 && xQueueSend(actions, &a, 0) == pdPASS;
     // A live scroll owns the final slot, so a stalled USB writer cannot drop its UP.
     if (actions && ((!scroll.live && !selection.active && !visit.id[0]) || uxQueueSpacesAvailable(actions) > 1) &&
@@ -3317,6 +3359,7 @@ static void dispatch(action_t a)
         break;   // the worker's alone: it is queued, never dispatched from a hit rect
     case A_QUESTION_READ:
     case A_NOTICE_READ:
+    case A_NEED_TEXT:
     case A_TAB_REFRESH:
     case A_NONE:
     case A_SELECT_SEND:
@@ -3387,6 +3430,9 @@ static void worker(void *unused)
             if (current && !cable_client_clarify(a.text, a.id)) ui_clarify_result(a.text, a.id, false, NULL);
             break;
         }
+        case A_NEED_TEXT:
+            cable_client_needs_text(a.text);
+            break;
         case A_TAB: {
             display_lock();
             bool valid=s.connected && workspace.phase==HT_WORKSPACE_WAIT_TAB &&
@@ -3873,6 +3919,8 @@ uint32_t habitat_next_wake_ms(void)
     guard.last_touch = now - HT_NEEDS_QUIET_MS;
     if (quiet < HT_NEEDS_QUIET_MS && HT_NEEDS_QUIET_MS - quiet < delay &&
         needs_due(&guard, now)) delay = HT_NEEDS_QUIET_MS - quiet;
+    uint32_t retry = ht_need_texts_due(&need_texts, now);   // a whole text's one retry
+    if (retry < delay) delay = retry ? retry : 1;
     if (selection.pending && delay > 100) delay = 100;
     if (visit.pending && delay > 100) delay = 100;
     if (s.view == FORM && delay > 100) delay = 100;
@@ -4821,6 +4869,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         if (needs_carousel.target > last) needs_carousel.target = last;
         if (needs_carousel.target < 0) needs_carousel.target = 0;
     }
+    needs_texts_sync();
     notice_repage(news);
     if (clarify) s.clarify_shut = true;   // after all that the list moves itself
     change();
@@ -4833,10 +4882,22 @@ void ui_needs_forget(void)
     display_lock();
     uint32_t news = notice_paged_rows();
     ht_needs_forget(&needs);
+    ht_need_texts_forget(&need_texts);
     s.clarify_request[0] = 0;
     if (s.view == NEEDS) needs_back();
     notice_repage(news);
     change();
+    display_unlock();
+}
+void ui_needs_text(const char *id, const char *text)
+{
+    static EXT_RAM_BSS_ATTR char clean[HT_NEEDS_TEXT_BYTES];   // off the reader task's stack
+    display_lock();
+    recap_preview(clean, sizeof clean, text);   // as a row's text is (ui_needs_replace)
+    ht_need_text_t *slot = ht_need_texts_land(&need_texts, id, clean);
+    if (slot) slot->lines = (uint8_t)needs_layout(slot->text, slot->line);   // once: a frame draws what it keeps
+    needs_texts_sync();
+    if (slot && s.view == NEEDS) change();   // its page or the next, which a slide shows
     display_unlock();
 }
 void ui_clarify_result(const char *id, const char *request, bool ok, const char *message)

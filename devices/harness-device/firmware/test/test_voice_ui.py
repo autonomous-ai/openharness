@@ -38,7 +38,7 @@ static bool cable_client_supports(uint32_t features) { return (host_features & f
 #include "needs.h"
 #define EXT_RAM_BSS_ATTR
 enum { HOME, AGENTS, AGENT, COMPANION, VOICE, MESSAGE, SELECTION, FORM, QUESTION, CHOICE, ANSWER_REVIEW, DRAFT, DRAFT_OPTIONS, INBOX, OTA, NEEDS, TABS, APPS, SETTINGS, STOP };
-enum { A_VOICE, A_VOICE_STOP, A_VOICE_ABORT, A_HOME, A_NEED_ASIDE, A_NEED_SEND };
+enum { A_VOICE, A_VOICE_STOP, A_VOICE_ABORT, A_HOME, A_NEED_ASIDE, A_NEED_SEND, A_NEED_TEXT };
 enum { VOICE_CMD_NONE, VOICE_CMD_GOAL };
 typedef int view_t;
 typedef struct { int kind, value, dy; uint32_t revision; char id[64], text[192]; } action_t;
@@ -51,6 +51,7 @@ static ht_draft_t draft;
 static ht_workspace_t workspace;
 static ht_tab_carousel_t tab_carousel, inbox_carousel, needs_carousel;
 static ht_needs_t needs;
+static ht_need_texts_t need_texts;
 #define PANE_PITCH 60
 static struct {
     bool quick_open, coasting, ready, connected, loading, nap, voice_open, voice_start_pending, voice_waiting, voice_carry, voice_review, voice_review_preview, voice_draft_append, voice_search, touch_down, touch_cancelled;
@@ -151,7 +152,7 @@ int notice_page(int row) { return row; }
 uint32_t notice_paged_rows(void) { return 0; }
 void notice_repage(uint32_t before) { assert(!before); }
 '''
-harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('view') + function('voice_close') + function('workspace_failed')
+harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('needs_texts_ask') + function('needs_texts_sync') + function('view') + function('voice_close') + function('workspace_failed')
 for name in ['recap_preview', 'needs_closed', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
              'needs_return', 'needs_resume', 'needs_reached', 'needs_clarify', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
     harness += function(name)

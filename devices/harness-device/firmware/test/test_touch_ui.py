@@ -254,6 +254,7 @@ static uint32_t fake_random;   // even: the chef, odd: the builder (focus.c ht_f
 static uint32_t esp_random(void) { return fake_random; }
 static int queued; static action_t last_queued;   // every action but a background read receipt
 static int refused;   // of what queue() would have a message screen say
+static unsigned slots=8;   // the queue's room
 static bool queue(action_t a) {
     if (a.kind==A_NEED_TEXT) {   // as production's: a background ask, never a message, never the queue's last room
         if (congestion || slots<2) return false;
@@ -273,7 +274,6 @@ static bool queue(action_t a) {
 }
 // The queue itself, which a needs page sends to.
 #define pdPASS 1
-static unsigned slots=8;
 static int actions_made, *actions=&actions_made;
 static unsigned uxQueueSpacesAvailable(int *q) { (void)q; return congestion ? 0 : slots; }
 static int xQueueSend(int *q, const action_t *a, int wait) { assert(!wait && uxQueueSpacesAvailable(q)); return queue(*a) ? pdPASS : 0; }
@@ -4271,9 +4271,13 @@ static void needs_text_checks(void) {
     texts_up("ab","cc",true); assert(texts_asked("a","b")); needs_tick(11000); assert(texts_asked("a","b"));
     fake_ms=12500; text_lands('a'); assert(texts_asked("b",""));
     needs_tick(13500); assert(texts_asked("b","")); needs_tick(16000); assert(texts_asked("",""));
-    // A replug in the middle of a retry, or a welcome without needsText, leaves no ask and no slot.
-    texts_up("ab","cc",true); assert(texts_asked("a","b"));
-    fake_ms=10500; ui_needs_forget(); needs_tick(11000); needs_tick(12000); assert(texts_asked("","") && texts_free());
+    // A replug in the middle of a retry, on the page or under a message over it, or a welcome without needsText, leaves
+    // no ask and no slot.
+    for(int over=0;over<2;over++) {
+        texts_up("ab","cc",true); assert(texts_asked("a","b"));
+        if(over) needs_over(TOAST);
+        fake_ms=10500; ui_needs_forget(); needs_tick(11000); needs_tick(12000); assert(texts_asked("","") && texts_free());
+    }
     texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a');
     host_features&=~(uint32_t)CABLE_FEATURE_NEEDS_TEXT; needs_tick(11000);
     assert(texts_asked("","") && texts_free() && page_draws(needs.row[0].text,0));
@@ -4293,7 +4297,7 @@ static void needs_text_checks(void) {
     }
     // A Clarify that reached turns the page to the next by itself: its text is kept, and the one after it asked for.
     needs_at(SETTINGS); host_features|=CABLE_FEATURE_NEEDS_TEXT; text_rows("abc","ccc",10000); ui_notif_open();
-    assert(texts_asked("a","b")); text_lands('a'); text_lands('b');
+    assert(texts_asked("a","b")); text_lands('a'); text_lands('b'); scene_take();
     needs_speaks=true; s.active=1; needs_touch(11000,300,386); needs_work(last_queued); assert(clarifying("a"));
     clarify_said("a",true,NULL,12000);
     assert(!strcmp(ht_needs_page(&needs)->id,"b") && texts_asked("c",""));

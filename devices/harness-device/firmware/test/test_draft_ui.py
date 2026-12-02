@@ -41,6 +41,8 @@ static ht_carry_t carry;
 static ht_selection_t selection;
 static ht_form_t form;
 static ht_needs_t needs;
+static ht_need_texts_t need_texts;
+static void needs_texts_sync(void){}   // no daemon here says needsText
 static ht_tab_carousel_t inbox_carousel,needs_carousel;
 static struct {bool voice_open,voice_waiting,voice_review;int voice_return,view,offset;uint32_t voice_draft_revision;char title[80],message[256];
     bool needs_under,needs_news,clarify_shut;int needs_from,needs_offset,notice_count,tab_count,pressed,active;uint32_t voice_retry_until,error_until;
