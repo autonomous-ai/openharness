@@ -423,6 +423,15 @@ describe('agents held until a service is ready', () => {
       expect(await bare.held.restartHeld('c')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
     })
 
+    it("a person's restart of an adoption held for its folder asks the conversation's folder: the row has none until admitted", async () => {
+      const folderAgain = vi.fn(async (): Promise<FolderAnswer> => 'not-answering')
+      const adoption = row('a', FOLDER, { cwd: null, externalResume: { session: { cwd: '\\\\192.0.2.1\\x\\proj' } } as RegisteredSession['externalResume'] })
+      const h = setup([adoption], (only) => summary({ held: [...only] }), { folderAgain })
+      await h.held.boot(async () => {})
+      expect(await h.held.restartHeld('a')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(folderAgain).toHaveBeenCalledExactlyOnceWith('\\\\192.0.2.1\\x\\proj')
+    })
+
     // The restore a pass's flight ran asked the folder from memory before the person's call: joined, its hold would answer.
     it("a person's restart of a row held for its folder lets a flight of it that began before its call end, and restores after it", async () => {
       const order: string[] = []
