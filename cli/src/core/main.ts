@@ -79,7 +79,7 @@ import { engineInstallRecipe } from '../lib/engineInstall.js'
 import { buildEngineLaunchArgv, engineLaunchEnv, supportsFirstPrompt, typedFirstPrompt } from '../lib/engineLaunch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../lib/windows/engineStart.js'
 import { createGuestHostBackend } from '../lib/windows/guestHostBackend.js'
-import { checkFolder } from '../lib/folderCheck.js'
+import { checkFolder, folders } from '../lib/folderCheck.js'
 import { HERMES_SYSTEM_MANAGED_DIR, type GridLaunchMachine } from '../lib/gridLaunchWire.js'
 import { writeGridConfigDir } from '../lib/gridConfigDir.js'
 import { clearDeleted, isRecentlyDeleted, markDeleted } from '../lib/deletedSessions.js'
@@ -2582,6 +2582,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const downgradedPermission = launchHelpers.downgradedPermission
   const prepareSessionResume = launchHelpers.prepareSessionResume
 
+  // The start's one look at every saved folder's root (Windows), begun first so the repair's own asks join its calls.
+  const warmed = folders.warm(registry.list().map((row) => row.cwd))
+
   // Rows that drifted out of their project folder while `register` still took the hook's cwd on
   // every prompt are put back BEFORE anything relaunches them: restore below `cd`s into `entry.cwd`,
   // and what it archives on the way is copied from the row. See cwdRepair.ts.
@@ -2593,6 +2596,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   } catch (error) {
     console.warn(`[repair] cwd repair skipped · ${errorKind(error)}`)
   }
+  await warmed
   watcher.start()
   await cursorDiscovery.start()
   // What a restored agent's engine writes from here on is live: the first attach of each folds its
@@ -2735,6 +2739,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
    }
   }
   })
+  // The ready pass and every later one ask a root the start's look got no answer from again.
+  folders.endWarm()
   // Every agent the registry kept is looked at once more, restored or not: an agent whose pane is still up is still
   // that agent, and a DSH agent gets its viewer and verdict watch back, an agent whose Browser is on its browser.
   for (const session of registry.list()) agentHere(session)

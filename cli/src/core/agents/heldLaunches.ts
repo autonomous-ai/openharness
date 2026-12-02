@@ -251,10 +251,13 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     // code is typed a string, so one that is not a code is said by its length.
     for (const { agentId, code } of summary.failed) if (heldFor(registry.byAgent(agentId))) because(agentId, codeOrLength(code))
     // A pass runs every 500 ms while the flights are full: on Windows, 2026-11-04, that was two lines a second for good.
+    // The rows a folder's computer holds: the start's measure, said again only when it changes.
+    const forFolder = summary.held.filter(id => heldFor(registry.byAgent(id)) === 'folder').length
+    const folderPart = forFolder ? ` · ${forFolder} for a folder` : ''
     const pass = `${service ?? 'every service'} · launched ${summary.restored.length} of ${held.length}`
-    if (pass !== lastPass || summary.restored.length) {
-      lastPass = pass
-      log(`[restore] held · ${pass}` + (summary.held.length ? ` · ${summary.held.length} still waiting` : ''))
+    if (pass + folderPart !== lastPass || summary.restored.length) {
+      lastPass = pass + folderPart
+      log(`[restore] held · ${pass}` + (summary.held.length ? ` · ${summary.held.length} still waiting` : '') + folderPart)
     }
     return summary
   }
