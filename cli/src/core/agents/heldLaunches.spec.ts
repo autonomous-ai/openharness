@@ -143,6 +143,23 @@ describe('agents held until a service is ready', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('says once why a row the full flights turned away could not launch when its own flight threw', async () => {
+    const h = setup(Array.from({ length: 5 }, (_, index) => row(String(index), HELD)), (only) => summary({ held: [...only] }))
+    const answer = h.restore.getMockImplementation()!
+    const release: Array<() => void> = []
+    h.restore.mockImplementation(async (only, current) => {
+      if (only.has('4')) throw new Error('the pty host has gone')
+      await new Promise<void>((done) => release.push(done))
+      return answer(only, current)
+    })
+    await h.held.boot(async () => {})
+    const pass = h.held.restoreHeld()
+    await vi.waitFor(() => expect(release).toHaveLength(4))
+    release.splice(0).forEach((done) => done())
+    await pass
+    await vi.waitFor(() => expect(lines(h, 'could not launch from held')).toEqual(['[restore] 4 · could not launch from held · Error']))
+  })
+
   it('names the service a row is held for, and none for any other', () => {
     expect(heldFor(row('a', HELD))).toBe('models')
     expect(heldFor(row('a', { state: 'ready' }))).toBeNull()
