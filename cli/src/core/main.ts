@@ -2935,6 +2935,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stopBackgroundJob: backgroundJobs.stop,
     keepAbandonedConversation,
     stopNative: (session, current) => nativeControls.stop(session, current),
+    relaunchMarks,
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)

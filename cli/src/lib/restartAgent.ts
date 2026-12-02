@@ -127,6 +127,9 @@ export interface RestartAgentDeps {
   /** A [continueInFork] move, once the old writer is stopped: makes the fork ready for its destination and returns its
    *  id, which the relaunch then resumes. A failure falls back to the plain fork: the conversation still continues. */
   prepareFork?: () => Promise<string>
+  /** Told once, right before the first respawn, when the old engine is confirmed stopped and its conversation is
+   *  prepared: a new engine is about to write on in it. Not told again before the fresh fallback. */
+  relaunching?: () => void
   buildArgv: (opts: RelaunchArgvOptions) => string[]
   /** Why the relaunch [buildArgv] would build is refused on this platform (a Windows batch-file engine whose arguments
    *  cmd.exe would read, lib/windows/launch.ts), asked before anything is stopped; null when it is not. */
@@ -196,6 +199,9 @@ export async function restartAgent(
     }
     if (!current()) return changed
   }
+  // Told here: everything the transcript holds from now on is the new engine's, and the history, which preparing it can
+  // rewrite, is prepared, as where a resume marks it (resumeAgentService.ts).
+  if (resumeSessionId) deps.relaunching?.()
   const spawnAndWait = async (withResume: boolean): Promise<ProcessIdentity | 'held' | null> => {
     if (!current()) return null
     const argv = deps.buildArgv({ bypassPermission, ...(!withResume ? {} : preparedFork ? { resumeSessionId: preparedFork } : reopen(resumeSessionId)) })

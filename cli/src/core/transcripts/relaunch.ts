@@ -1,6 +1,6 @@
 /**
- * Where an engine's writing becomes live again after a relaunch — of the engine, by a resume, or of the
- * daemon, by a restart.
+ * Where an engine's writing becomes live again after a relaunch — of the engine, by a resume or by Harness
+ * replacing a file engine's process (a restart, a retarget, a move), or of the daemon, by a restart.
  *
  * Either way the engine can take a turn before the daemon has attached its transcript: a resume waits
  * on the process to be confirmed, a restart opens its request gate before the restored agents' attaches
@@ -11,11 +11,13 @@
  * answered and never seen (e2e/terminal.e2e.ts).
  *
  * So the transcript's size is noted where the engine's own writing begins: by a resume just before it
- * launches the engine, and by the daemon at start for every conversation it restores. The attach that
- * follows folds the conversation only up to that byte and tails from there, so what was written after
- * it is live. A mark is committed only after an attach installs its state. Failed worker reads must
- * retain it: otherwise a retry reopens an interrupted turn as live. Time passing is not evidence that
- * the old turn resumed: a queued attach keeps its boundary until it commits or the session is released.
+ * launches the engine, by the pane swap once the old file engine is stopped and before the new one is
+ * launched (core/agents/swap.ts), and by the daemon at start for every conversation it restores. The
+ * attach that follows folds the conversation only up to that byte and tails from there, so what was
+ * written after it is live. A mark is committed only after an attach installs its state. Failed worker
+ * reads must retain it: otherwise a retry reopens an interrupted turn as live. Time passing is not
+ * evidence that the old turn resumed: a queued attach keeps its boundary until it commits or the session
+ * is released.
  */
 import { statSync } from 'node:fs'
 import { windowsShape } from '../../engines/kit/transcriptOpen.js'
@@ -30,10 +32,10 @@ export function transcriptSize(path: string, platform: NodeJS.Platform = process
 /**
  * Where a relaunched conversation's live writing begins, and whether a new engine was started on it. A
  * daemon's start marks every conversation it restores, including those whose engine kept running in
- * tmux; only a resume, or a restore that rebuilt the pane, starts a new engine. A turn left open before
- * a new engine started died with the engine before it: announced again at the attach, it showed the
- * interrupted message starting anew in every window (e2e/machine.e2e.ts, Codex after the tmux server
- * died mid-turn).
+ * tmux; only a resume, Harness's relaunch of a file engine (a restart, a retarget, a move), or a restore
+ * that rebuilt the pane, starts a new engine. A turn left open before a new engine started died with the
+ * engine before it: announced again at the attach, it showed the interrupted message starting anew in
+ * every window (e2e/machine.e2e.ts, Codex after the tmux server died mid-turn).
  */
 export interface RelaunchMark {
   offset: number
