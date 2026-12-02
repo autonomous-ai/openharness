@@ -343,6 +343,7 @@ lib/externalResume.ts
 lib/externalSessionWire.ts
 lib/failureReason.ts
 lib/firstTurnReplay.ts
+lib/folderCheck.ts
 lib/footerTimer.ts
 lib/forkAgent.ts
 lib/gatewayRuntime.ts
