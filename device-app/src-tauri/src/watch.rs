@@ -506,6 +506,7 @@ mod tests {
             r#"{"voiceLang":"fr"}"#,
             r#"{"voiceLang":"ja"}"#,
             r#"{"voiceLang":"it"}"#,
+            r#"{"voiceLang":"de"}"#,
         ];
         let fake = Fake::new();
         fake.script("hardware watch --json", &[r#"{"attached":true}"#, "@record"]);

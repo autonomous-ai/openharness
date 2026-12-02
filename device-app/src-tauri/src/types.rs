@@ -458,7 +458,7 @@ mod tests {
             assert_eq!(voice(&line).unwrap(), Some(Some(lang)), "{line}");
         }
         // A code outside the six: the submenu shows, none checked.
-        for code in ["de", "en-US"] {
+        for code in ["pt", "en-US"] {
             let line = format!(r#"{{"attached":true,"voiceLang":"{code}"}}"#);
             assert_eq!(voice(&line).unwrap(), Some(None), "{line}");
         }
@@ -484,9 +484,15 @@ mod tests {
         for lang in VoiceLang::ALL {
             assert_eq!(VoiceLang::from_code(lang.code()), Some(lang));
         }
-        for code in ["de", "EN", "en-US", "en ", ""] {
+        for code in ["pt", "EN", "en-US", "en ", ""] {
             assert_eq!(VoiceLang::from_code(code), None, "{code:?}");
         }
+    }
+
+    #[test]
+    fn german_is_the_seventh_voice_language() {
+        assert_eq!(VoiceLang::from_code("de").map(VoiceLang::name), Some("Deutsch"));
+        assert_eq!(VoiceLang::ALL.last().map(|l| l.code()), Some("de"));
     }
 
     #[test]
