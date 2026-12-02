@@ -772,8 +772,11 @@ async function safeResolve(deps: HandoffDeps, agentId: string): Promise<Register
   } catch { throw new HandoffError('IDENTITY_UNAVAILABLE') }
 }
 
-function sameFolder(a: unknown, b: unknown): boolean {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false
+/** `a` (a fork parent's folder) and `b` (the agent's, already asked) are one folder. `a` is asked first, as `b` was:
+ *  on Windows a realpath of a share whose computer does not answer holds the whole core for 43 s. */
+async function sameFolder(a: unknown, b: string): Promise<boolean> {
+  if (typeof a !== 'string' || !a || !b) return false
+  if (await checkFolderAgain(a) === 'not-answering') return false
   try { return realpathSync(a) === realpathSync(b) } catch { return false }
 }
 
@@ -909,7 +912,7 @@ async function inheritHistory(
     seen.add(link.agentId)
     const parent = await safeResolve(deps, link.agentId)
     tick()
-    if (!parent || !sameFolder(parent.cwd, cwd)) throw new HandoffError('IDENTITY_UNAVAILABLE')
+    if (!parent || !await sameFolder(parent.cwd, cwd)) throw new HandoffError('IDENTITY_UNAVAILABLE')
     if (!link.sessionId && !parent.sessionId) { node = parent; continue }
     if (DATABASE_ENGINES.has(parent.engine)) throw new HandoffError('IDENTITY_UNAVAILABLE')
     const home = parent.codexHome ?? null
