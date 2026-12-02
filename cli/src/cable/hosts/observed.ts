@@ -6,6 +6,7 @@ import { windowsShape } from '../../engines/kit/transcriptOpen.js'
 import type { TrustedCodexHome } from '../../lib/codexProfiles.js'
 import { truncateUtf8 } from '../../lib/deviceRecentTrim.js'
 import type { DialOtherApp } from '../../lib/dialUsageContract.js'
+import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
 import type { OpenSessions, SessionOwner, SessionRows } from '../../lib/sessionSearch/external.js'
 import { type fileStamp, within } from '../../lib/sessionSearch/externals/support.js'
 import type { ExternalEngine, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
@@ -13,6 +14,7 @@ import { errorKind } from '../../lib/log.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
+import { clarifyBusy, CLARIFY_REST_MS, type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
 import { CODEX_THREAD, type CodexQueue, type CodexQueueFailure, type CodexRan } from './codexQueue.js'
 import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
@@ -24,8 +26,8 @@ import { FRESH_WITHIN_MS, type Nested, type NestedLookup, type NestedPlace, type
 import type { SessionRecord } from './record.js'
 import { parentChain, type ProcessName, scanLearnsApps } from './scannedApp.js'
 import { isTabApp, type TabTty } from './tabs.js'
-import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendResult,
-  type TabsReason } from './types.js'
+import { type Caps, type HostAgent, type HostAgentState, type HostSource, isTabsReason, type Nest, type PaneSwitch, type SendKind,
+  type SendResult, type TabsReason, type TypeResult } from './types.js'
 
 export { detectHost, hostDisplayName } from './hostDetect.js'
 
@@ -57,8 +59,11 @@ const TURN_SETTLE_MS = 2_000
  *  this: a write that soon after the prompt is the asking's own, not the app's answer. */
 const ASK_SETTLE_MS = 1_000
 /** How long a turn pass waits for its transcripts' stamps in all: a stat can hang on a stalled network share, and the
- *  pass runs every 3 s. */
+ *  pass runs every 3 s. And a Clarify for its agent's record, in all. */
 const STAMP_WAIT_MS = 1_000
+/** How often a Clarify that waits for its agent to rest reads that agent's record again: its hooks said it rests, and no
+ *  change tells when its record does. As often as the turns no hook moves are looked at (checkWorking). */
+const REST_LOOK_MS = 3_000
 /** Codex runs its PermissionRequest hook before it reads the session's "don't ask again" answers, and nothing it sends
  *  says the person gave one: the same tool and line asked again in the session rings no dial that opened no dialog
  *  (harness-pm, 2026-11-27). At most this many a session, the oldest forgotten first. */
@@ -79,13 +84,22 @@ export const CLAUDE_PLUGIN_OFF = 'For voice, run: harness device claude enable'
 /** The same with the plugin on: the session's mod does not poll, as in a session started before the plugin was. */
 export const CLAUDE_RESTART = 'Restart Claude Code for voice.'
 
-/** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, or the
- *  dial's own words. */
-export type PromptSource = 'person' | 'relayed' | 'dial'
+/** What a turn's start was: a prompt a person typed, one another session sent or the engine submitted itself, the dial's
+ *  own words, or its Clarify, which is not the person there and answers nothing (Diego, 2026-11-30): each start that takes a
+ *  Clarify's record, sure to be its own or not (promptSource). */
+export type PromptSource = 'person' | 'relayed' | 'dial' | 'clarify'
 /** The mod holds the dial's words until a long turn is over: a turn that starts later than this is not theirs. */
 const DIAL_PROMPT_TTL_MS = 600_000
 /** The dial's words a session holds before a turn starts for them: one that never starts a turn holds no more. */
 const MAX_DIAL_PROMPTS = 8
+/** The dial's words are on their way to a session until it rested this long after them (wordsOut). */
+export const WORDS_SETTLE_MS = 5_000
+/** The agents whose words on their way are kept: past it, the one sent to longest ago is forgotten. */
+const WORDS_KEPT = 64
+/** Why a tab's words were not sent, where they may have been typed (tabsType.ts): a write that was not answered, whose
+ *  stream ended under it, or whose script failed in Harness Device, its event sent. The same reasons are said of what
+ *  stopped before the write: not told apart here, and nothing closes a card on a guess. */
+const MAYBE_TYPED: readonly TabsReason[] = ['no-answer', 'no-stream', 'no-session']
 
 /**
  * The dial's line for a prompt that waits: what it asks, and the app to answer it in. What the round dial cannot draw is a
@@ -394,10 +408,47 @@ interface Entry {
   subagents: number
   /** It sent a Stop in this run: its Finished comes from that, so its owner reading idle with none is a turn stopped. */
   sentStop?: boolean
-  /** When the dial's words reached it, oldest first, each until a turn starts for it. */
-  dialPrompts: { at: number }[]
+  /** The dial's words that reached it, oldest first, each until a turn starts for it. */
+  dialPrompts: DialPrompt[]
   /** A session-start was heard and no turn-start since: where cursor-agent's idle is read (idleKnown). Never the scan's. */
   startedAtPrompt?: true
+  /** When its latest start was heard, a session's or a turn's, in the order of all of the source's (replaced). None heard
+   *  yet is before every one. */
+  begun: number
+  /** What was heard of it, counted: each hook, each prompt it asked and each yes to a stop of it. */
+  heard: number
+  /** When a stop of it was last heard, or its state last told; 0 before both. */
+  movedAt: number
+  /** The prompt it waits on was asked in Clarify's turn. */
+  askedQuiet?: true
+}
+
+/** When the dial's words reached a session, and what they are; for Clarify's, what tells their start from any other. */
+interface DialPrompt {
+  readonly at: number
+  readonly what: SendKind
+  clarify?: ClarifySent
+}
+
+/** One send of the dial's words (wordsOut). */
+interface Sending {
+  readonly what: SendKind
+  readonly at: number
+  /** A start that may be its turn's was heard. */
+  started?: true
+}
+
+/** The dial's words on their way to one agent (wordsOut). */
+interface WordsOut {
+  /** The sends not answered yet. */
+  readonly open: Set<Sending>
+  /** When the latest answered one was answered, the refused left out; none before the first. */
+  answeredAt?: number
+  /** When the latest of those that is a card's was sent. */
+  cardAt?: number
+  /** When the latest of those with no record in line (Entry.dialPrompts) was sent, until a start that may be theirs is
+   *  heard. */
+  unstartedAt?: number
 }
 
 /** A pane's name as its app shows it, and whether the person set it. */
@@ -430,6 +481,13 @@ export class ObservedSource implements HostSource {
    *  rest came, so it shows nothing the person left meanwhile (PM, 2026-11-24: last action wins). A tap asks the dial's
    *  own count (focus), as a later tap on another source's agent is none of these. */
   private acted = 0
+  /** The dial's words on their way, by agent id, listed or not; the agent sent to longest ago first. */
+  private readonly onTheirWay = new Map<string, WordsOut>()
+  /** The starts heard, every session's and every turn's. */
+  private begins = 0
+  /** Each agent's turn of Clarify's (Diego, 2026-12-01): nothing rings in it, so every doubt ends it or keeps it from
+   *  beginning. */
+  private readonly clarifyTurns = new ClarifyTurns(() => this.deps.now())
 
   constructor(private readonly deps: ObservedDeps) {}
 
@@ -476,6 +534,49 @@ export class ObservedSource implements HostSource {
       // Its prompts are answered in its own app: the dial only shows them.
       answer: false,
     }
+  }
+
+  takesCard(agent: HostAgent): boolean {
+    const e = this.entries.get(agent.id)
+    const actions = this.deps.actions
+    if (!e || !actions || !this.live(e)) return false
+    if (e.agent.engine === 'codex') return this.queueHome(e, actions) !== undefined
+    return this.modReady(e, actions) || this.cardTyper(e) !== undefined
+  }
+
+  takesClarify(agent: HostAgent): boolean {
+    const e = this.entries.get(agent.id)
+    const actions = this.deps.actions
+    return e !== undefined && actions !== undefined && this.tellsTurn(e, actions) && this.takesCard(agent)
+  }
+
+  /** Whether its hooks tell Clarify's turn: Claude Code's alone (Diego said yes to no other), with a hook heard and Harness's
+   *  plugin too, its mod or its Stop hook. With no plugin no hook tells of a prompt the person answered within 6 s, and what
+   *  its agent does next is work. */
+  private tellsTurn(e: Entry, actions: ObservedActions): boolean {
+    return e.agent.engine === 'claude' && e.caller !== undefined && (this.modReady(e, actions) || e.secondLook.reported === true)
+  }
+
+  /** Whether the agent is in Clarify's turn, before its first Stop, as that or its report tells: past it the turn may go on, and
+   *  is work (ClarifyTurns). Not while it reads as waiting on a prompt: the person may have answered, and its notice rings. */
+  clarifyTurn(agentId: string): boolean {
+    return this.entries.get(agentId)?.agent.state === 'working' && this.clarifyTurns.turn(agentId)
+  }
+
+  /** Whether the agent's last end told was that of Clarify's turn. */
+  clarifyEnd(agentId: string): boolean {
+    return this.clarifyTurns.end(agentId)
+  }
+
+  /** Whether the next report of a stop of the agent is of Clarify's turn's own: it may come after that turn's end. Not while it
+   *  waits on a prompt: one that stops was answered, and what it did since is work. */
+  clarifyLook(agentId: string): boolean {
+    return this.entries.get(agentId)?.agent.state !== 'needs-you' && this.clarifyTurns.look(agentId)
+  }
+
+  /** Whether the prompt the agent waits on was asked in Clarify's turn: until that prompt is over, whatever the turn does. */
+  askedQuietly(agentId: string): boolean {
+    return this.entries.get(agentId)?.askedQuiet === true
   }
 
   /**
@@ -531,6 +632,28 @@ export class ObservedSource implements HostSource {
     return e.panes.find(({ adapter, pane }) => can(adapter, pane))
   }
 
+  /** The pane a card's words are typed into: where plain words go, if its adapter holds them to the session (`pins`) and the
+   *  session is Claude Code's with a hook heard. No terminal says which conversation it holds: the hooks do, and for one the
+   *  scan found nothing tells that it has any. */
+  private cardTyper(e: Entry): Located | undefined {
+    const typer = this.first(e, words)
+    if (!typer || e.agent.engine !== 'claude' || e.caller === undefined) return undefined
+    const { pins } = typer.adapter
+    return (typeof pins === 'function' ? pins(typer.pane) : pins) ? typer : undefined
+  }
+
+  /** Whether another session started or took a prompt in its process, or in [pane], since it last did: its own conversation
+   *  is over there (`/clear`, `/resume`), though its session-end was lost or is still to come. An ended one counts until it is
+   *  dropped. Any other hook of its own is no word of where it is: one of the turn before can come late. */
+  private replaced(e: Entry, pane?: Pane): boolean {
+    for (const other of this.entries.values()) {
+      if (other === e || other.begun <= e.begun) continue
+      if (other.caller === (e.caller ?? e.pid)) return true
+      if (pane && other.panes.some(({ pane: { adapter, id } }) => adapter === pane.adapter && id === pane.id)) return true
+    }
+    return false
+  }
+
   /**
    * The Codex home a live session's words are queued under, when Codex's queue takes them: a Codex session whose rollout
    * is in a home Harness trusts, its session id the thread id. The home comes only from Harness's lists, and the hook's
@@ -553,6 +676,86 @@ export class ObservedSource implements HostSource {
     return e.agent.app === 'codex' && e.agent.engine === 'codex'
   }
 
+  /** The dial's words for the agent (deliver), on their way to it from here (wordsOut). */
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
+    const answered = this.wordsOut(agent.id, what)
+    // Only an answer that says so is a refusal: after a throw, as after a timeout, they may have reached it.
+    let refused = false
+    let recorded = false
+    try {
+      let lost = false
+      const result = await this.deliver(agent, text, what, () => { lost = true })
+      refused = !result.ok && !lost
+      recorded = result.ok
+      return result
+    } finally {
+      answered(refused, recorded)
+    }
+  }
+
+  /**
+   * The dial's words go to that agent, on this source's list or not: they are on their way from now until every send to
+   * it is answered and it rested WORDS_SETTLE_MS after the latest. In that time a turn's start may be theirs or the
+   * person's, as theirs are known only by being next in line (promptSource): what closes a card asks first (Diego,
+   * 2026-11-30). In memory only. The result takes the send's answer, once: [refused] when they definitely did not reach
+   * it, which takes back this send's mark alone; [recorded] when a record in line tells their start. With none, as when
+   * the answer was lost or a wake sent them, that rest is one after a start heard since, or DIAL_PROMPT_TTL_MS passed
+   * from the send.
+   */
+  wordsOut(agentId: string, what: SendKind): (refused: boolean, recorded?: boolean) => void {
+    this.dropRested(agentId)
+    const out: WordsOut = this.onTheirWay.get(agentId) ?? { open: new Set() }
+    const mark: Sending = { what, at: this.deps.now() }
+    out.open.add(mark)
+    // Set again, so the first stays the one sent to longest ago.
+    this.onTheirWay.delete(agentId)
+    this.onTheirWay.set(agentId, out)
+    if (this.onTheirWay.size > WORDS_KEPT) this.onTheirWay.delete(this.onTheirWay.keys().next().value!)
+    return (refused, recorded) => {
+      out.open.delete(mark)
+      if (!refused) {
+        out.answeredAt = this.deps.now()
+        if (what !== 'plain') out.cardAt = Math.max(out.cardAt ?? 0, mark.at)
+        if (!recorded && !mark.started) out.unstartedAt = Math.max(out.unstartedAt ?? 0, mark.at)
+      } else if (!out.open.size && out.answeredAt === undefined && this.onTheirWay.get(agentId) === out) {
+        this.onTheirWay.delete(agentId)
+      }
+    }
+  }
+
+  /** Whether words of a card, Voice's or Clarify's, are on their way to that agent, or next in line there: a turn can start
+   *  for them long after it rested (`/compact`, a cold wake, a long Stop hook). Once answered, for DIAL_PROMPT_TTL_MS from
+   *  the send at most: an agent that keeps working never rests, and the person's next words answer its other card again. */
+  cardWordsOut(agentId: string): boolean {
+    this.dropRested(agentId)
+    const lately = (at: number): boolean => this.deps.now() - at < DIAL_PROMPT_TTL_MS
+    const next = this.entries.get(agentId)?.dialPrompts.find(({ at }) => lately(at))
+    if (next && next.what !== 'plain') return true
+    const out = this.onTheirWay.get(agentId)
+    if (!out) return false
+    return (out.cardAt !== undefined && lately(out.cardAt)) || [...out.open].some(({ what }) => what !== 'plain')
+  }
+
+  /** Forgets the agent's words once it rested after them. With no timer: asked before each read of them, and before its
+   *  state changes or it leaves the list, or words that were over would be on their way again. One not listed says
+   *  nothing of its rest. */
+  private dropRested(agentId: string): void {
+    const out = this.onTheirWay.get(agentId)
+    const e = this.entries.get(agentId)
+    if (!out || out.open.size || !e || e.agent.state === 'working' || e.agent.state === 'needs-you') return
+    const now = this.deps.now()
+    if (out.unstartedAt !== undefined && now - out.unstartedAt < DIAL_PROMPT_TTL_MS) return
+    if (now - Math.max(e.since, out.answeredAt ?? 0) >= WORDS_SETTLE_MS) this.onTheirWay.delete(agentId)
+  }
+
+  /** A start that may be the turn of the words on their way to it. */
+  private wordsStarted(agentId: string): void {
+    const out = this.onTheirWay.get(agentId)
+    if (!out) return
+    out.unstartedAt = undefined
+    for (const mark of out.open) mark.started = true
+  }
+
   /**
    * The dial's words for the agent, and nothing is held here. A Codex session's in a Codex home Harness trusts go to Codex's
    * own queue first, in every state: a queued message types nothing and answers no approval, and runs once the turn is over
@@ -564,8 +767,15 @@ export class ObservedSource implements HostSource {
    * `Codex could not take it. Try again.`; "did not answer" names nothing a person can do
    * (docs/plans/2026-11-18-dial-chatgpt-pick-and-voice-design.md, cause 2). Words its mod did not ask for in 5 s, for a
    * session with no such pane, are told `<name> is not listening yet. Try again in a moment.`
+   *
+   * A card's words, which are not plain, go only where their own conversation is known: to Codex by its queue alone, which
+   * names the thread, and to Claude Code by its mod, or typed where cardTyper says.
+   * [lost] is told of a refusal whose words may have reached it.
+   *
+   * Clarify's words go only to an agent at rest, and take what tells their start from any other with them (clarifySent):
+   * nothing rings in their turn where that start is surely their own, and every other turn rings.
    */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void): Promise<SendResult> {
     const e = this.entries.get(agent.id)
     const actions = this.deps.actions
     const refuse = (what: 'waiting' | 'busy' | 'pending' | 'too-long' | 'no-answer', reason: string): SendResult => {
@@ -577,13 +787,21 @@ export class ObservedSource implements HostSource {
     const noAnswer = (): SendResult => refuse('no-answer', `${name} did not answer.`)
     // Its session ended: its terminal holds a shell now, where these words would run.
     if (!e || !actions || !this.live(e)) return noAnswer()
+    const busy = (): SendResult => refuse('busy', what === 'clarify' ? clarifyBusy(name) : `${name} is busy. Say it when it is done.`)
+    // Clarify's words alone wait, for what their agent's record says; the rest is read after it, in the tick of their route.
+    const from = this.deps.now()
+    const inTurn = what === 'clarify' ? await this.recordBusy(e) : undefined
+    if (!this.live(e)) return noAnswer()
+    if (what === 'clarify' && (inTurn || !this.atRest(e, from))) return busy()
+    const clarify = what === 'clarify' ? this.clarifySent(e, actions, inTurn) : undefined
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
-    const busy = (): SendResult => refuse('busy', `${name} is busy. Say it when it is done.`)
-    const typer = this.first(e, words)
+    const notQueued = (): SendResult =>
+      refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
+    const typer = what === 'plain' ? this.first(e, words) : this.cardTyper(e)
     const home = this.queueHome(e, actions)
     if (home !== undefined) {
       // Recorded first: an idle Codex starts the queued turn, and its hook can be heard, before `codex queue` has exited.
-      const record = this.dialPrompt(e)
+      const record = this.dialPrompt(e, what)
       const queued = await actions.codexQueue.send(e.agent.sessionId!, text, this.inCodexApp(e), home)
       if (queued.outcome === 'queued') {
         actions.count('codex')
@@ -594,19 +812,26 @@ export class ObservedSource implements HostSource {
       if (queued.outcome === 'busy') return refuse('pending', `${name} has not taken your last words yet.`)
       // A timeout: they may be queued, and typed too they would run twice. Only a definite failure goes on.
       if (queued.outcome !== 'failed') {
+        lost()
         actions.count('codex-timeout')
         return { ok: false, reason: `${name} did not answer.` }
       }
       if (queued.reason === 'refused') actions.count('codex-failed (refused)')
       else {
         actions.count(`codex-failed (${queued.reason} · ${queued.ran})`)
-        if (!typer) return refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
+        if (!typer) return notQueued()
       }
     }
+    // Only its queue names the thread a card's words are for: Codex sends no word of `/new` until the new thread's first
+    // turn (its SessionStart), so a terminal may hold another conversation than the one that rang.
+    if (what !== 'plain' && e.agent.engine === 'codex') return notQueued()
     if (this.modReady(e, actions)) {
+      // A poll is held up to 25 s, and what it is given is submitted in the conversation its process is in by then.
+      if (what !== 'plain' && this.replaced(e)) return noAnswer()
       const delivery = await actions.toMod(e.agent.sessionId!, text)
       if (delivery === 'taken') {
-        this.dialPrompt(e)
+        if (clarify) clarify.at = this.deps.now()
+        this.dialPrompt(e, what, clarify)
         actions.count('mod')
         return { ok: true }
       }
@@ -623,6 +848,9 @@ export class ObservedSource implements HostSource {
       const still = this.first(e, words)
       return this.live(e) && still?.pane.adapter === typer.pane.adapter && still.pane.id === typer.pane.id
         && still.pane.proof?.pid === typer.pane.proof?.pid && still.pane.proof?.start === typer.pane.proof?.start
+        // A card's words are for the session that rang: its entry is that one's for good, so only another that began there
+        // since says it left.
+        && (what === 'plain' || !this.replaced(e, typer.pane))
     }
     if (!there()) return noAnswer()
     // A prompt open in the terminal takes what is typed as its answer: Enter there would allow what the dial only shows,
@@ -635,41 +863,165 @@ export class ObservedSource implements HostSource {
     // prompt that opened or a pane that moved meanwhile gets nothing more.
     const atPrompt = (): boolean => there() && e.agent.state !== 'needs-you' && e.agent.state !== 'working' && this.idleKnown(e)
     // Recorded first: `orca terminal send` returns once the prompt is submitted, and its turn's hook can be heard before.
-    const record = this.dialPrompt(e)
-    const typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt)
+    const record = this.dialPrompt(e, what, clarify)
+    let typed: TypeResult
+    try {
+      typed = await typer.adapter.type!(typer.pane, text, e.agent.engine, atPrompt, ...(what === 'plain' ? [] : [e.agent.sessionId]))
+    } catch (error) {
+      // Not known to be sent: the next start would be taken for it.
+      if (clarify) this.forgetDialPrompt(e, record)
+      throw error
+    }
     // Only `true` was sent: a refusal is an object, and truthy.
     if (typed !== true) {
       this.forgetDialPrompt(e, record)
-      if (typed === 'busy') return busy()
+      // Orca's and cmux's answer too for a card's session that is no longer there, which will not be done there.
+      if (typed === 'busy') return what !== 'plain' && !there() ? noAnswer() : busy()
       if (typed === 'waiting') return waiting()
       // `false`, or an answer outside the type, says nothing: a refusal, or a reason not to send, is read only off an
       // object that holds one, and a reason only when it is a word of the list, so fixed words alone reach the log.
-      if (!typed || typeof typed !== 'object') return noAnswer()
+      const saysNothing = (): SendResult => {
+        // Nor whether it was before the write: an adapter says `false` after a write that failed, too.
+        lost()
+        return noAnswer()
+      }
+      if (!typed || typeof typed !== 'object') return saysNothing()
       if ('notSent' in typed) {
-        if (!isTabsReason(typed.notSent)) return noAnswer()
+        if (!isTabsReason(typed.notSent)) return saysNothing()
+        if (MAYBE_TYPED.includes(typed.notSent)) lost()
         actions.count({ notSent: typer.adapter, reason: typed.notSent })
         return { ok: false, reason: `${name} did not answer.` }
       }
-      if (typeof typed.refused !== 'string') return noAnswer()
+      if (typeof typed.refused !== 'string') return saysNothing()
       actions.count({ refused: typer.adapter })
       return { ok: false, reason: typed.refused }
     }
+    if (clarify) clarify.at = this.deps.now()
     actions.count(typer.adapter)
     return { ok: true }
   }
 
   /** The dial's words reached the session: its next turn is theirs, not a person's. */
-  private dialPrompt(e: Entry): { at: number } {
-    const record = { at: this.deps.now() }
+  private dialPrompt(e: Entry, what: SendKind, clarify?: ClarifySent): DialPrompt {
+    const record = { at: this.deps.now(), what, clarify }
     if (e.dialPrompts.push(record) > MAX_DIAL_PROMPTS) e.dialPrompts.shift()
     return record
   }
 
   /** Words that did not reach it: their own record only, if no turn took it meanwhile. An earlier one is the mod's, or
    *  the queue's, for words still to come. */
-  private forgetDialPrompt(e: Entry, record: { at: number }): void {
+  private forgetDialPrompt(e: Entry, record: DialPrompt): void {
     const i = e.dialPrompts.indexOf(record)
     if (i >= 0) e.dialPrompts.splice(i, 1)
+    else if (record.clarify) this.notClarify(e)
+  }
+
+  /** The start that took Clarify's record was another's: its words were refused, or are not known to be sent. */
+  private notClarify(e: Entry): void {
+    this.clarifyTurns.over(e.agent.id)
+    e.askedQuiet = undefined
+    this.emit()
+  }
+
+  /** What its record says of a turn, for a Clarify: none where that is not known STAMP_WAIT_MS later, with no owner, by one in
+   *  another process, whose look at the machine may be seconds old, and by a read that failed. OpenSessions itself counts a
+   *  record that is missing or half written as no turn, as its own callers ask of an agent they are about to stop. */
+  private recordBusy(e: Entry): Promise<boolean | undefined> {
+    const read = async (): Promise<boolean | undefined> => {
+      const owner = (await this.deps.openSessions.owners()).get(e.agent.sessionId!)
+      if (owner?.pid !== e.pid) return undefined
+      const busy = await externalEvidence(() => this.deps.openSessions.busy(owner), true)
+      return busy.ok ? busy.value : undefined
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    return Promise.race([
+      read().catch(() => undefined),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), STAMP_WAIT_MS)
+        timer.unref()
+      }),
+    ]).finally(() => { clearTimeout(timer) })
+  }
+
+  /** How long until it rests for a Clarify at [now], as far as its hooks say, should nothing more come of it; none in a turn.
+   *  Its hooks run before its record says that its turn is over, or goes on. */
+  private restsIn(e: Entry, now = this.deps.now()): number | undefined {
+    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.heldStop !== undefined) return undefined
+    return Math.max(0, e.movedAt + TURN_SETTLE_MS - now)
+  }
+
+  private atRest(e: Entry, now?: number): boolean {
+    return this.restsIn(e, now) === 0
+  }
+
+  /**
+   * Waits for that agent to rest, by its hooks and by its record, for a Clarify (Diego, 2026-12-01), CLARIFY_REST_MS at most:
+   * whether it does. Over at once, and not at rest, as it leaves the list or its session ends. A record that says nothing
+   * holds nobody back: its turn is not sure then (clarifySent). Its record is read as it comes to rest by its hooks, and from
+   * then each REST_LOOK_MS.
+   */
+  rests(agentId: string): Promise<boolean> {
+    const e = this.entries.get(agentId)
+    if (!e) return Promise.resolve(false)
+    return new Promise((resolve) => {
+      let read = false
+      let settled: ReturnType<typeof setTimeout> | undefined
+      const look = async (): Promise<void> => {
+        read = true
+        const busy = await this.recordBusy(e)
+        if (!busy && this.atRest(e)) end(true)
+      }
+      const changed = (): void => {
+        clearTimeout(settled)
+        // By a clock that went back when it moved is not known: it may have been now.
+        e.movedAt = Math.min(e.movedAt, this.deps.now())
+        const left = this.restsIn(e)
+        if (!this.live(e)) end(false)
+        else if (left === 0) {
+          if (!read) void look()
+        } else {
+          read = false
+          if (left) settled = setTimeout(changed, left).unref()
+        }
+      }
+      const end = (rests: boolean): void => {
+        unheard()
+        clearTimeout(settled)
+        clearInterval(looks)
+        clearTimeout(over)
+        resolve(rests)
+      }
+      const unheard = this.onChange(changed)
+      const looks = setInterval(() => {
+        read = false
+        changed()
+      }, REST_LOOK_MS)
+      const over = setTimeout(() => end(false), CLARIFY_REST_MS)
+      looks.unref()
+      over.unref()
+      changed()
+    })
+  }
+
+  /**
+   * What tells Clarify's start from any other, as its words go to an agent at rest; [busy] is what its record says. Where that
+   * does not say, nothing is sure: no hook is a word that its turn is the only one. A stop is none (another plugin's Stop hook
+   * keeps one going), nor is a failure (Claude Code goes on with one its quota stopped) or Esc (a message may be queued behind
+   * the turn it stopped).
+   */
+  private clarifySent(e: Entry, actions: ObservedActions, busy: boolean | undefined): ClarifySent {
+    return { sure: busy === false && this.tellsTurn(e, actions) && !this.otherWords(e), heard: e.heard, at: this.deps.now() }
+  }
+
+  /** Whether words of the dial that are not Clarify's may start a turn there: in line, not answered yet, or with no record.
+   *  Asked as Clarify's go and as a start is heard, ahead of them or behind: nothing says which of its mod's prompts goes
+   *  first. */
+  private otherWords(e: Entry): boolean {
+    const lately = (at: number): boolean => this.deps.now() - at < DIAL_PROMPT_TTL_MS
+    const out = this.onTheirWay.get(e.agent.id)
+    return e.dialPrompts.some(({ at, what }) => what !== 'clarify' && lately(at))
+      || [...out?.open ?? []].some(({ what }) => what !== 'clarify')
+      || (out?.unstartedAt !== undefined && lately(out.unstartedAt))
   }
 
   /**
@@ -1445,6 +1797,7 @@ export class ObservedSource implements HostSource {
       cwd: e.cwd, transcriptPath: e.transcriptPath, pid: e.callerPid,
     })
     if (!entry) return
+    const heard = entry.heard++
     const a = entry.agent
     a.lastActivityAt = now
     // Its own hook places it now, and with a caller it is never paired again. The pairing's Herdr is given back first:
@@ -1481,6 +1834,7 @@ export class ObservedSource implements HostSource {
       if (entry.agent.state === 'working' || entry.agent.state === 'needs-you') this.setState(entry, 'idle', now)
       this.dropStop(entry)
       this.clearAsked(entry)
+      this.clarifyTurns.over(a.id)
       entry.codexAsks = undefined
       this.emit()
       return
@@ -1501,12 +1855,15 @@ export class ObservedSource implements HostSource {
     let source: PromptSource | undefined
     switch (e.event) {
       case 'session-start':
+        this.clarifyTurns.over(a.id)
+        entry.begun = ++this.begins
         // Where cursor-agent's idle is read until a turn starts (idleKnown); a turn already under way stays busy by its
         // state.
         entry.startedAtPrompt = true
         // A start must not undo a state a faster event already set.
         break
       case 'turn-start':
+        entry.begun = ++this.begins
         entry.startedAtPrompt = undefined
         this.dropStop(entry)
         this.setState(entry, 'working', now)
@@ -1515,7 +1872,9 @@ export class ObservedSource implements HostSource {
         a.lastAnswer = undefined
         // A SubagentStop that was lost keeps the count no longer, as the core's pane turns (core/turns/turnHooks.ts).
         entry.subagents = 0
-        source = this.promptSource(entry, e, now)
+        this.clarifyTurns.over(a.id)
+        source = this.promptSource(entry, e, now, heard)
+        if (source !== 'relayed') this.wordsStarted(a.id)
         break
       case 'needs-input':
         // In every state: the hook hears a prompt only (hook/notify.mjs, never the idle notice), and one can open in any.
@@ -1525,6 +1884,9 @@ export class ObservedSource implements HostSource {
         this.setState(entry, 'needs-you', now)
         break
       case 'turn-error':
+        // Claude Code sends it in a Stop's place, which nothing reports: one after Clarify's Stop is of what came since.
+        this.clarifyTurns.wentOn(a.id)
+        this.clarifyTurns.reported(a.id)
         this.dropStop(entry)
         this.setState(entry, 'error', now)
         break
@@ -1536,9 +1898,13 @@ export class ObservedSource implements HostSource {
         break
       case 'turn-stop':
         entry.sentStop = true
+        entry.movedAt = now
+        this.clarifyTurns.stopped(a.id)
         this.stopHeard(entry, now)
         break
       case 'subagent-start':
+        // One that starts after a stop says the turn goes on (finish).
+        this.clarifyTurns.wentOn(a.id)
         if (entry.subagents < SUBAGENTS_MAX) entry.subagents++
         // Fixed words: never the session.
         else this.deps.log(`[observed] subagent not counted · ${SUBAGENTS_MAX} running`)
@@ -1569,6 +1935,12 @@ export class ObservedSource implements HostSource {
     if (!entry || !this.live(entry) || (entry.agent.engine !== 'claude' && entry.agent.engine !== 'codex')) return false
     const look = entry.secondLook
     const now = this.deps.now()
+    if (goesOn) {
+      // Its stop is blocked, and its turn goes on.
+      entry.heard++
+      this.clarifyTurns.over(agentId)
+      // A no is nothing heard of it: it may come late, of a stop before Clarify's words went.
+    } else this.clarifyTurns.reported(agentId)
     look.reported = true
     // A stop in its grace or waiting for its report.
     const held = entry.heldStop !== undefined && !look.continuing
@@ -1725,16 +2097,25 @@ export class ObservedSource implements HostSource {
   /** No longer listed: a Stop it held is told of nothing. */
   private remove(entry: Entry): void {
     this.dropStop(entry)
+    this.dropRested(entry.agent.id)
+    this.clarifyTurns.over(entry.agent.id)
     this.entries.delete(entry.agent.id)
   }
 
-  private promptSource(entry: Entry, e: ObservedHookEvent, now: number): PromptSource | undefined {
+  /** What that start is, and Clarify's turn begins where it is surely its own. [heard] is how much was heard of it ahead of this
+   *  start. */
+  private promptSource(entry: Entry, e: ObservedHookEvent, now: number, heard: number): PromptSource | undefined {
     // Their turn starts on a model call or a tool call (hook/notify.mjs, observedEvent): no prompt at all.
     if (e.engine === 'agy' || e.engine === 'commandcode') return undefined
     // Another session's message is not the dial's words: their turn is still to come.
     if (e.relayed === true) return 'relayed'
     entry.dialPrompts = entry.dialPrompts.filter((p) => now - p.at < DIAL_PROMPT_TTL_MS)
-    return entry.dialPrompts.shift() ? 'dial' : 'person'
+    const next = entry.dialPrompts.shift()
+    if (!next) return 'person'
+    if (next.what !== 'clarify') return 'dial'
+    // Not surely its own, it is no prompt of the person's either: they would be taken to be there, and its ring kept quiet.
+    if (next.clarify && !this.otherWords(entry) && isClarifyStart(next.clarify, { heard, now })) this.clarifyTurns.begin(entry.agent.id)
+    return 'clarify'
   }
 
   /**
@@ -1747,8 +2128,13 @@ export class ObservedSource implements HostSource {
     if (!entry || !this.live(entry)) return
     if (this.codexAskedBefore(entry, e)) return
     const now = this.deps.now()
+    entry.heard++
+    // It waited on another, which may be answered (its Notification alone is another's: Claude Code says it 6 s after its
+    // prompt opened, the plugin's hook of that one over), or its turn goes on past its stop: what came between is work.
+    const quiet = this.clarifyTurn(entry.agent.id)
     this.dropStop(entry)
     this.setState(entry, 'needs-you', now)
+    entry.askedQuiet = quiet || undefined
     // A new prompt, though the agent may still read needs-you for the last one: what was written before is not its answer.
     entry.since = now
     entry.agent.lastActivityAt = now
@@ -1774,13 +2160,24 @@ export class ObservedSource implements HostSource {
   private clearAsked(entry: Entry): void {
     if (entry.asked === undefined) return
     entry.asked = undefined
+    entry.askedQuiet = undefined
     this.deps.log('[observed] waiting prompt · cleared')
   }
 
   private setState(entry: Entry, state: HostAgentState, now: number): void {
+    this.dropRested(entry.agent.id)
+    this.clarifyMoves(entry, state)
+    entry.movedAt = now
     if (entry.agent.state !== state || state === 'working') entry.since = now
     entry.agent.state = state
     if (state !== 'needs-you') this.clearAsked(entry)
+  }
+
+  /** Clarify's turn as its agent's state moves: its end is told of a turn alone, done or failed. Esc, whatever comes of an agent
+   *  that waits on a prompt, which may be over, and of one in no turn (no start of that was heard) end it untold. */
+  private clarifyMoves({ agent: { id, state: from } }: Entry, to: HostAgentState): void {
+    if (from === 'working' && (to === 'done' || to === 'error')) this.clarifyTurns.ended(id)
+    else if (from !== 'working' || to === 'idle') this.clarifyTurns.over(id)
   }
 
   /** The existing entry, or a new one if there is room. */
@@ -1817,6 +2214,9 @@ export class ObservedSource implements HostSource {
       pid: init.pid,
       hints: {},
       panes: [],
+      begun: 0,
+      heard: 0,
+      movedAt: 0,
       dialPrompts: [],
       subagents: 0,
       secondLook: {},

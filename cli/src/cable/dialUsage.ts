@@ -18,6 +18,10 @@ export interface DialAgent { engine: string; host: string; page: string; held: b
 /** An agent the daemon knows from its hooks; listed: the dial's list has it. */
 export interface HookedAgent extends DialAgent { listed: boolean; otherApp?: DialOtherApp }
 
+/** A voice's end, as the cable session tells it. [card]: its words answered that agent's card (Diego, 2026-11-30), whose
+ *  own wait its send ended already, on the dial (answeredOnDial). */
+export type VoiceEnd = DialVoiceEnd & { card?: true }
+
 export interface DialUsageDeps {
   sink: DialUsageSink
   now(): number // wall-clock ms
@@ -39,7 +43,7 @@ export interface DialUsage {
   agentsPresent(present: boolean): void
   shown(agentId: string | null): void
   used(): void
-  voiceEnded(end: DialVoiceEnd): void
+  voiceEnded(end: VoiceEnd): void
   opened(agentId: string, end: DialOpenEnd): void
   /** [byPerson]: its hook says the person, or the dial's words, started it; a turn whose source can't be told is not. */
   turnStarted(agentId: string, byPerson?: boolean): void
@@ -54,7 +58,8 @@ export interface DialUsage {
   answeredOnDial(key: string): void
   tapped(agentId: string): void
   waitEnded(key: string, end: 'answered' | 'gone'): void
-  /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`. */
+  /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`.
+   *  One answered `not needed` is no use: the log's tally has it alone, as the backend's list of answers does not. */
   noticed(engine: 'claude' | 'codex' | 'agent', result: NoticeResult, kind: NoticeKind): void
   /** A notice was shown now. [present]: held quiet, as the person was with that agent. */
   noticeShown(present: boolean): void
@@ -80,6 +85,10 @@ type FirstAgentBucket = typeof DIAL_FIRST_AGENT_BUCKETS[number]
 type VoiceOutcome = typeof DIAL_VOICE_OUTCOMES[number]
 /** What a waiting card became (docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes"). */
 export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown'
+/** An end that has one. Clarify's asks the agent back, and has none (Diego, 2026-12-01). */
+type WaitingEnd = Exclude<NoticeEnd, 'clarified'>
+/** The ends that are the person's own act, who may have answered another of that agent's asks. */
+const PERSONS: ReadonlySet<WaitingEnd> = new Set(['tapped', 'spoken', 'said'] as const)
 
 const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, the wrong-agent proxies are 30 s and 10 s.
@@ -122,13 +131,15 @@ export function waitingAgent({ host, keys, who }: Pick<NoticeCaller, 'host' | 'k
 }
 
 /** What a waiting card became, [ms] after it was shown. Where the devices hear the person's prompt, an agent's close with
- *  none is no answer, and a card gone with none was answered by nobody; a tap is the person's, who may have answered. In a
- *  Harness pane, or with no engine named, the close is the agent's word alone, and any other end cannot be told. */
-export function waitingOutcome(agent: DialWaitingAgent, end: NoticeEnd, prompted: boolean, ms: number): WaitingOutcome {
+ *  none is no answer, and a card gone with none was answered by nobody; a tap and the dial's plain words are the person's,
+ *  who may have answered. In a Harness pane, or with no engine named, the close is the agent's word alone, and any other end
+ *  cannot be told. A Voice on the card that reached its agent is its answer, whatever was heard. */
+export function waitingOutcome(agent: DialWaitingAgent, end: WaitingEnd, prompted: boolean, ms: number): WaitingOutcome {
   const heard = (DIAL_WAITING_HEARD as readonly string[]).includes(agent)
-  if (end === 'done') return prompted || !heard ? `answered_${bucket(ms, WAITING_EDGES, DIAL_WAITING_TIMES)}` : 'unprompted'
+  if (end === 'replied' || (end === 'done' && (prompted || !heard))) return `answered_${bucket(ms, WAITING_EDGES, DIAL_WAITING_TIMES)}`
+  if (end === 'done') return 'unprompted'
   if (!heard) return 'unknown'
-  return prompted || end === 'tapped' ? 'maybe' : 'none'
+  return prompted || PERSONS.has(end) ? 'maybe' : 'none'
 }
 
 /** A clock set back gives a time below 0, which lands under the first edge. */
@@ -221,7 +232,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   }
 
   // spoken: when the person finished speaking, for a draft when they pressed Send: they knew of no wait opened after it.
-  interface Words { agentId: string; since: number; spoken: number }
+  interface Words { agentId: string; since: number; spoken: number; card?: true }
   interface SentWords extends Words { working: boolean; stop: () => void }
   interface Voice extends SentWords { host?: DialUsageHost }
   const voices: Voice[] = [] // sent and waiting for their turn, oldest first
@@ -284,8 +295,8 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     const started = unwaited.get(agentId)
     return started !== undefined && started.at >= since && now() - started.at < DELIVERED_MS ? started : undefined
   }
-  const draftSent = (agentId: string, since: number) => {
-    const words: Words = { agentId, since, spoken: since }
+  const draftSent = (agentId: string, since: number, card?: true) => {
+    const words: Words = { agentId, since, spoken: since, card }
     // Read, never spent: a voice still on its way may own that start.
     if (startedMeanwhile(agentId, since)) return reached(words, false)
     if (drafts.length >= VOICES_WAITING_MAX) draftEnded(drafts[0])
@@ -308,8 +319,9 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   }
   // Words from the dial reached the agent: they answer the waits it had as the person finished speaking and still had as
   // their send began. Queued words answer its notices alone: held behind a turn, or steered into it, they answer no
-  // prompt or question it waits on.
-  const reached = ({ agentId, since, spoken }: Words, queued: boolean) => {
+  // prompt or question it waits on. A card's words answer that card alone, and its wait is over.
+  const reached = ({ agentId, since, spoken, card }: Words, queued: boolean) => {
+    if (card) return
     const answers = (wait: Wait) => wait.agentId === agentId && wait.at <= spoken && (wait.notice || !queued)
     for (const wait of waits.values()) if (answers(wait)) wait.onDial = true
     for (const held of heldWaits) if (answers(held.wait) && held.endedAt >= since) release(held, 'dial')
@@ -370,7 +382,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     voiceEnded(end) {
       used()
       if (end.outcome === 'other') return
-      if (end.outcome === 'draft_sent') return draftSent(end.agentId, end.since)
+      if (end.outcome === 'draft_sent') return draftSent(end.agentId, end.since, end.card)
       const host = hostOf(end.agentId)
       add('dial_voice_installation_days')
       if (host) add(`dial_voice_host_${host}_installation_days`)
@@ -381,12 +393,15 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         if (end.code === 'refused' && agent?.held) outcome('held', host)
         else failed(end.code, host)
       } else {
-        const at = now()
-        if (lastSent && lastSent.agentId !== end.agentId && at - lastSent.at < REDIRECT_MS) {
-          add('dial_voice_redirected_30s')
-          if (lastSent.host) add(`dial_voice_host_${lastSent.host}_redirected_30s`)
+        // A card's words went to the agent that rang it, whoever the person spoke to before: they redirect none.
+        if (!end.card) {
+          const at = now()
+          if (lastSent && lastSent.agentId !== end.agentId && at - lastSent.at < REDIRECT_MS) {
+            add('dial_voice_redirected_30s')
+            if (lastSent.host) add(`dial_voice_host_${lastSent.host}_redirected_30s`)
+          }
+          lastSent = { agentId: end.agentId, host, at }
         }
-        lastSent = { agentId: end.agentId, host, at }
         const started = startedMeanwhile(end.agentId, end.since)
         if (started) {
           unwaited.delete(end.agentId)
@@ -394,9 +409,9 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
           return deliver(end, host, started.at)
         }
         if (voices.length >= VOICES_WAITING_MAX) noTurn(voices[0])
-        const { agentId, since, spoken } = end
+        const { agentId, since, spoken, card } = end
         // Read at the send: by the 10 s end the turn the words waited behind may be over.
-        const voice: Voice = { agentId, since, spoken, host, working: deps.working(agentId), stop: () => {} }
+        const voice: Voice = { agentId, since, spoken, card, host, working: deps.working(agentId), stop: () => {} }
         voice.stop = after(DELIVERED_MS, () => noTurn(voice))
         voices.push(voice)
       }
@@ -530,6 +545,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     },
 
     noticed(engine, result, kind) {
+      if (result === 'not needed') return
       const e = engine === 'agent' ? 'other' : engine
       add('dial_notice_installation_days')
       add(`dial_notice_${e}`)

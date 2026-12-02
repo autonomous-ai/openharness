@@ -69,3 +69,7 @@ void audio_client_copy_draft(char *out, size_t capacity, unsigned *revision, boo
 
 bool audio_client_start_search(const char *agent_id, const char *selection_id, unsigned revision);
 void audio_client_copy_search(char *out, size_t capacity, unsigned *revision);
+
+// Voice as the answer to a Needs you card. Reading the card takes it: one voice.begin names it, no later one.
+bool audio_client_start_reply(const char *agent_id, const char *card);
+void audio_client_copy_reply(char *out, size_t capacity);

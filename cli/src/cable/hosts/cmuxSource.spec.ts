@@ -713,6 +713,23 @@ describe('the cmux source (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
       ])
       expect('markSeen' in s.source).toBe(false)
     })
+
+    // cmux's read of the prompt names no session, and the one its store names is read some time after `/clear`.
+    it('a card\'s words are for no row: cmux names no session as it reads the prompt', async () => {
+      const s = setup()
+      await started(s, [record(), codex({ surface: S2, pid: 102 })])
+      for (const what of ['card', 'clarify'] as const) {
+        for (const agent of s.source.list()) {
+          expect(await s.source.send(agent, 'yes', what)).toEqual({ ok: false, reason: `${agent.name} did not answer.` })
+        }
+      }
+      expect(s.prompt).not.toHaveBeenCalled()
+      expect(s.counts).toEqual(['no-answer', 'no-answer', 'no-answer', 'no-answer'])
+      expect('takesCard' in s.source).toBe(false)
+      for (const what of [undefined, 'plain'] as const) {
+        expect(await s.source.send(s.source.list()[0], 'run the tests', what)).toEqual({ ok: true })
+      }
+    })
   })
 
   it('every line it logs is one of the five, with no id, folder or name', async () => {

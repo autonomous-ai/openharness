@@ -10,7 +10,9 @@ import { CableSession, SHOWN_ONLY_PREFIX, type CableHost, type CablePort } from 
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { DialVerdicts } from './dialPortVerdicts.js'
+import type { NeedRow } from './needs.js'
 import { completeFlash } from '../lib/flashRecovery.js'
+import type { UnreadNotification } from '../lib/notificationRead.js'
 import { createDarwinDialFinder, parseDarwinDialPorts, portInUse, type DialPort } from './serial.js'
 
 // Run the same two-device scenarios against the staged helper before deployment.
@@ -1430,5 +1432,191 @@ describe('which apps the dials want', () => {
       await f.ports[0].close()
       await vi.waitFor(() => expect(f.fleet.wantsApps()).toBe(false))
     } finally { await f.fleet.stop() }
+  })
+})
+
+describe('dials that say needs, beside those that do not', () => {
+  const CARD = `${SHOWN_ONLY_PREFIX}0a1b2c3d`
+  const WAIT = `${SHOWN_ONLY_PREFIX}w1`
+  const notice = [{ key: 'notice', q: 'Waiting · Merge it?', options: ['In Orca'] }]
+  const prompt = [{ key: 'prompt', q: 'Run the tests?', options: ['In Ghostty'] }]
+  const pane = [{ key: 'k', q: 'Which scope?', options: ['All', 'This file'] }]
+  type Kind = 'round' | 'needs' | 'pro'
+  const SAYS: Record<Kind, Record<string, unknown>> = {
+    round: { appFilter: 'v1', questionTier: 'v1' },
+    needs: { appFilter: 'v1', questionTier: 'v1', needs: 'v1' },
+    pro: { board: 'pro', swarms: 'members-v1', appFilter: 'v1', questionTier: 'v1' },
+  }
+  const PORT: Record<Kind, DialPort> = {
+    round: device('/dev/round', 'AA:01'), needs: device('/dev/needs', 'BB:02'), pro: device('/dev/pro', 'CC:03'),
+  }
+  const row = (over: Partial<NeedRow> = {}): NeedRow => ({
+    id: '0a1b2c3d', agentId: 'a', engine: 'claude', text: 'Waiting · Merge it?', at: Date.now(), kind: 'card', act: '', where: 'Orca',
+    newAt: performance.now(), takes: true, ...over,
+  })
+  const asked = (peer: Peer) => peer.sent.filter((m) => m.t === 'question').map((m) => `${m.agentId} ${m.id}`).sort()
+  const lists = (peer: Peer) => peer.sent.filter((m) => m.t === 'needs').map((m) =>
+    (m.items as Array<{ id: string; ring?: true; take?: true }>).map(({ id, ring, take }) => `${id}${ring ? ' r' : ''}${take ? ' t' : ''}`))
+  /** The agents of the question rows of its last drawer. */
+  const filed = (peer: Peer) => (peer.sent.findLast((m) => m.t === 'notif.replace')?.items as Array<{ agentId: string; question: boolean }>)
+    .filter(({ question }) => question).map(({ agentId }) => agentId).sort()
+  // Lets whatever was set off reach the ports before counting what each got.
+  const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve)) }
+
+  /** A desk of no dial, each of them plugged in by its kind. The host's drawer holds the cards and the waits of [unread]. */
+  async function desk() {
+    const f = fixture()
+    const state = { rows: [] as NeedRow[], unread: [] as UnreadNotification[] }
+    f.host.needRows = vi.fn(() => state.rows)
+    f.host.listUnread = vi.fn((opts?: { needs?: boolean }) => opts?.needs ? [] : state.unread)
+    f.setPorts([])
+    f.fleet.start()
+    await f.fleet['scan']()
+    const present: DialPort[] = []
+    const peers: Partial<Record<Kind, Peer>> = {}
+    async function plug(kind: Kind): Promise<Peer> {
+      present.push(PORT[kind])
+      f.setPorts([...present])
+      await f.fleet['scan']()
+      const peer = await vi.waitFor(() => {
+        const found = f.ports.find(({ path, isOpen }) => path === PORT[kind].path && isOpen)
+        expect(found).toBeDefined()
+        return found!
+      })
+      peer.say({ t: 'hello', product: 'harness', mac: peer.path, fw: 'fixture', proto: 3, ...SAYS[kind] })
+      await vi.waitFor(() => expect(peer.sent.some((m) => m.t === (kind === 'needs' ? 'needs' : 'notif.replace'))).toBe(true))
+      await flush()
+      return peers[kind] = peer
+    }
+    async function unplug(kind: Kind): Promise<void> {
+      present.splice(present.indexOf(PORT[kind]), 1)
+      f.setPorts([...present])
+      await f.fleet['scan']()
+    }
+    return { ...f, state, peers, plug, unplug }
+  }
+
+  it('wants needs while any connected dial says it', async () => {
+    const d = await desk()
+    try {
+      expect(d.fleet.wantsNeeds()).toBe(false)
+      await d.plug('round')
+      await d.plug('pro')
+      expect(d.fleet.wantsNeeds()).toBe(false)
+      await d.plug('needs')
+      expect(d.fleet.wantsNeeds()).toBe(true)
+      await d.unplug('needs')
+      expect(d.fleet.wantsNeeds()).toBe(false)
+    } finally { await d.fleet.stop() }
+  })
+
+  it('syncNeeds reaches every dial that says needs, each by what it was told, and no other', async () => {
+    const d = await desk()
+    try {
+      const round = await d.plug('round')
+      const pro = await d.plug('pro')
+      const needs = await d.plug('needs')
+      for (const peer of [round, pro, needs]) peer.sent.length = 0
+      d.state.rows = [row()]
+      await d.fleet.syncNeeds()
+      await d.fleet.syncNeeds()
+      expect(lists(needs)).toEqual([['0a1b2c3d r t']])
+      expect(round.sent).toEqual([])
+      expect(pro.sent).toEqual([])
+    } finally { await d.fleet.stop() }
+  })
+
+  it('told of a new drawer with no list, each dial asks for its own', async () => {
+    const d = await desk()
+    try {
+      const round = await d.plug('round')
+      const pro = await d.plug('pro')
+      const needs = await d.plug('needs')
+      vi.mocked(d.host.listUnread).mockClear()
+      d.state.unread = [{ agentId: 'a', machineId: 'local', question: true, text: 'Waiting · Merge it?' }]
+      await d.fleet.replaceNotifications()
+      expect(vi.mocked(d.host.listUnread).mock.calls).toEqual([[{ needs: false }], [{ needs: false }], [{ needs: true }]])
+      expect([round, pro, needs].map(filed)).toEqual([['a'], ['a'], []])
+    } finally { await d.fleet.stop() }
+  })
+
+  it('a list that throws costs its dial alone', async () => {
+    const f = fixture()
+    try {
+      f.host.needRows = vi.fn((): NeedRow[] => [])
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      for (const p of f.ports) p.say({ t: 'hello', product: 'harness', mac: p.path, fw: 'fixture', proto: 3, ...SAYS.needs })
+      await vi.waitFor(() => { for (const p of f.ports) expect(lists(p)).toEqual([[]]) })
+      await flush()
+      const rows = [row()]
+      vi.mocked(f.host.needRows).mockImplementationOnce(() => { throw new Error('no rows') }).mockImplementation(() => rows)
+      await f.fleet.syncNeeds()
+      expect(f.host.log).toHaveBeenCalledWith(expect.stringMatching(/^cable: \/dev\/tim syncNeeds: Error/))
+      expect(f.ports.every(({ isOpen }) => isOpen)).toBe(true)
+      expect(lists(f.ports[1])).toEqual([[], ['0a1b2c3d r t']])
+      await f.fleet.syncNeeds()
+      expect(lists(f.ports[0])).toEqual([[], ['0a1b2c3d r t']])
+    } finally { await f.fleet.stop() }
+  })
+
+  it.each<[Kind, Kind, Kind]>([
+    ['round', 'needs', 'pro'], ['round', 'pro', 'needs'], ['needs', 'round', 'pro'],
+    ['needs', 'pro', 'round'], ['pro', 'round', 'needs'], ['pro', 'needs', 'round'],
+  ])('%s, %s and %s, plugged in in that order: each filled from the one beside it, and nothing rung twice', async (...order) => {
+    const d = await desk()
+    try {
+      const hold = async () => {
+        await d.fleet.question('a', CARD, notice)
+        await d.fleet.question('b', WAIT, prompt)
+        await d.fleet.question('c', 'req-1', pane)
+      }
+      const [first, ...others] = order
+      await d.plug(first)
+      d.state.rows = [row(), row({ id: 'w0000001', agentId: 'b', kind: 'wait' }), row({ id: 'q0000001', agentId: 'c', kind: 'pane' })]
+      await hold()
+      await d.fleet.syncNeeds()
+      for (const kind of others) await d.plug(kind)
+      // The host asks as the first of them arrives alone: what the others have, the one beside them gave.
+      expect(d.host.onDialAttached).toHaveBeenCalledTimes(1)
+      const { round, needs, pro } = d.peers as Record<Kind, Peer>
+      const check = () => {
+        expect(asked(round)).toEqual([`a ${CARD}`, `b ${WAIT}`, 'c req-1'])
+        expect(asked(pro)).toEqual([`a ${CARD}`, `b ${WAIT}`, 'c req-1'])
+        expect(asked(needs)).toEqual(['c req-1'])
+        expect(lists(needs).flat().filter((item) => item.includes(' r'))).toEqual(
+          first === 'needs' ? ['0a1b2c3d r t', 'w0000001 r t', 'q0000001 r t'] : [])
+        expect(lists(needs).flat().filter((item) => item.includes(' t'))).toEqual(
+          first === 'needs' ? ['0a1b2c3d r t', 'w0000001 r t', 'q0000001 r t'] : [])
+      }
+      check()
+      expect(lists(needs).at(-1)!.map((item) => item.split(' ')[0])).toEqual(['0a1b2c3d', 'w0000001', 'q0000001'])
+      await hold()
+      d.state.unread = ['a', 'b'].map((agentId) => ({ agentId, machineId: 'local', question: true, text: 'Waiting · Merge it?' }))
+      await d.fleet.replaceNotifications()
+      await d.fleet.syncNeeds()
+      await flush()
+      check()
+      expect(filed(round)).toEqual(['a', 'b', 'c'])
+      expect(filed(pro)).toEqual(['a', 'b', 'c'])
+      expect(filed(needs)).toEqual(['c'])
+    } finally { await d.fleet.stop() }
+  })
+
+  it('a needs dial unplugged and plugged in again beside another has its rows, with no ring and no take', async () => {
+    const d = await desk()
+    try {
+      await d.plug('round')
+      await d.plug('needs')
+      d.state.rows = [row()]
+      await d.fleet.question('a', CARD, notice)
+      await d.fleet.syncNeeds()
+      expect(lists(d.peers.needs!).at(-1)).toEqual(['0a1b2c3d r t'])
+      await d.unplug('needs')
+      const back = await d.plug('needs')
+      expect(lists(back)).toEqual([['0a1b2c3d']])
+      expect(asked(back)).toEqual([])
+      expect(asked(d.peers.round!)).toEqual([`a ${CARD}`])
+    } finally { await d.fleet.stop() }
   })
 })

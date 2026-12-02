@@ -24,6 +24,8 @@ export interface HerdrAdapterDeps extends OrcaDeps {
   client: Pick<HerdrClient, 'prompt' | 'socketStamp' | 'binary'>
   /** The app in front, which a rest asks for. */
   front(): string | undefined
+  /** Whether herdr's list names a session in that pane (herdrSource.ts). */
+  names(paneId: string): boolean
   log(line: string): void
 }
 
@@ -49,7 +51,7 @@ export function herdrPaneParts(pane: Pane): { id: string; app?: string; held?: t
 export interface HerdrAdapter extends HostAdapter {
   paneKey(pane: Pane): string
   /** The dial's words for that pane, in the pane's turn with a focus: the herdr source's door too (herdrSource.ts). */
-  prompt(paneId: string, kind: string, text: string): Promise<HerdrPrompt>
+  prompt(...call: Parameters<HerdrClient['prompt']>): Promise<HerdrPrompt>
 }
 
 export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
@@ -74,11 +76,12 @@ export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
     return run
   }
 
-  const prompt = (paneId: string, kind: string, text: string): Promise<HerdrPrompt> => {
+  const prompt = (...call: Parameters<HerdrClient['prompt']>): Promise<HerdrPrompt> => {
+    const [paneId] = call
     // Busy queues nothing: the dial asks again, never stacked behind.
     if (prompting.has(paneId)) return Promise.resolve({ outcome: 'busy' })
     const shown = focusing.get(paneId)
-    const send = () => deps.client.prompt(paneId, kind, text)
+    const send = () => deps.client.prompt(...call)
     const run = (shown ? shown.then(send) : send()).finally(() => prompting.delete(paneId))
     prompting.set(paneId, run)
     return run
@@ -113,9 +116,15 @@ export function createHerdrAdapter(deps: HerdrAdapterDeps): HerdrAdapter {
       const parts = herdrPaneParts(pane)
       return parts && !parts.held && (await turn(parts.id)) ? 'ok' : 'failed'
     },
-    async type(pane, text, engine) {
+    async type(pane, text, engine, _atPrompt, session) {
       const parts = herdrPaneParts(pane)
-      return !!parts && !parts.held && (await prompt(parts.id, engine, text)).outcome === 'sent'
+      return !!parts && !parts.held && (await prompt(parts.id, engine, text, ...(session === undefined ? [] : [session]))).outcome === 'sent'
+    },
+    // herdr's read of the pane names its session, right before the words: only where its Claude Code integration is in, or
+    // every card's words would be refused there.
+    pins: (pane) => {
+      const parts = herdrPaneParts(pane)
+      return !!parts && !parts.held && deps.names(parts.id)
     },
     // A daemon started by launchd or systemd may not have the shell's XDG_CONFIG_HOME, and so no socket where herdr
     // listens: the words then skip herdr, and no other app types into a multiplexer's pane (orca.ts), so the agent's

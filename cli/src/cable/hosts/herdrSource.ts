@@ -28,12 +28,12 @@
  */
 import { basename } from 'node:path'
 import {
-  HERDR_KIND, HERDR_PANE, herdrPaneKey,
+  HERDR_KIND, HERDR_PANE, herdrPaneKey, herdrSessionOf,
   type HerdrAnswer, type HerdrClient, type HerdrEntry, type HerdrPrompt, type HerdrSubscriber,
 } from './herdrClient.js'
 import { CONTROL, MAX_TEXT } from './orca.js'
 import { SocketAttempts } from './socketAttempts.js'
-import type { Caps, HostAgent, HostAgentState, HostSource, SendResult } from './types.js'
+import type { Caps, HostAgent, HostAgentState, HostSource, SendKind, SendResult } from './types.js'
 import type { SocketFault } from './unixSocket.js'
 
 /** The most agents listed, and the most panes one subscription names. */
@@ -44,8 +44,6 @@ export const MAX_CWD = 4096
 const SUBSCRIBE_EVERY_MS = 1000
 /** When a row listed with no session is listed again, from when it first was. */
 const RELIST_MS = [1000, 2000, 4000]
-/** A session id as herdr's own integrations report one; anything else is not taken for one. */
-const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const KINDS: readonly HerdrEntry[] = [{ type: 'pane.agent_detected' }, { type: 'pane.closed' }, { type: 'pane.exited' }]
 /** The focus subscription's one kind, and its event's name (herdr 0.9.5: fakeHerdr.ts RECORDED.focused). */
 const FOCUS: readonly HerdrEntry[] = [{ type: 'pane.focused' }]
@@ -61,17 +59,12 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 /** A name to show: its control characters removed, cut to 64 characters, never half of one. */
 export const shown = (value: unknown): string => typeof value === 'string' ? [...value.replace(CONTROL, '')].slice(0, MAX_NAME).join('') : ''
 
-/** herdr's session id of the agent: only an id, of the pane's own agent, in its form. */
-const sessionOf = (session: unknown, kind: string): string | undefined =>
-  isObject(session) && session.kind === 'id' && session.agent === kind && typeof session.value === 'string'
-    && SESSION_ID.test(session.value) ? session.value : undefined
-
 export interface HerdrSourceDeps {
   client: Pick<HerdrClient, 'request' | 'subscribe' | 'socketStamp'>
   /** Tells of each change where herdr's socket lives (unixSocket.ts watchSocket), until its stop is called. */
   watch(changed: () => void): () => void
   /** The dial's words: the herdr adapter's prompt, which keeps the pane's turn with a tap (herdr.ts). */
-  prompt(paneId: string, kind: string, text: string): Promise<HerdrPrompt>
+  prompt(...call: Parameters<HerdrClient['prompt']>): Promise<HerdrPrompt>
   /** Whether a hooked agent only holds the pane herdr keys [paneKey] and the asker's row folds into it (observed.ts
    *  holds): a terminal or an editor started in that pane keeps its id, and herdr's row takes no words there either. */
   held(paneKey: string, asker: { engine: string; sessionId?: string }): boolean
@@ -193,6 +186,24 @@ export class HerdrSource implements HostSource {
     return { status: true, voice: true, focus: true, answer: false }
   }
 
+  takesCard(agent: HostAgent): boolean {
+    const row = this.find(agent.id)
+    return row !== undefined && this.pinned(row.agent) !== undefined
+  }
+
+  /** The session a row's card is for, which herdr's read of the pane names right before the words (herdrClient.ts): the row
+   *  keeps the one it was listed with, as no status names any. None for a row with none, nor for Codex: herdr has a session
+   *  from its integration's hooks, and Codex sends none after `/new` before the new thread's first turn. */
+  private pinned({ engine, sessionId }: HostAgent): string | undefined {
+    return engine === 'claude' ? sessionId : undefined
+  }
+
+  /** Whether that pane's row has a session: which one, the read before the words says. The herdr adapter asks it for a
+   *  hooked agent's pane (herdr.ts `pins`). */
+  names(paneId: string): boolean {
+    return this.rows.get(paneId)?.agent.sessionId !== undefined
+  }
+
   markSeen(agentId: string): void {
     const row = this.find(agentId)
     if (!row?.agent.unseenDone) return
@@ -202,7 +213,7 @@ export class HerdrSource implements HostSource {
 
   /** The dial's words, as the observed source says them. Its own state refuses first; the client reads the pane again
    *  before it types (herdrClient.ts). */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
     const row = this.find(agent.id)
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer', reason: string): SendResult => {
@@ -216,10 +227,12 @@ export class HerdrSource implements HostSource {
     // herdr's own status, not the dial's: a turn that ended idle shows done, and is at its prompt.
     if (row.status === 'working' || row.status === 'unknown') return refuse('busy', busy)
     const { engine, sessionId } = row.agent
+    const session = this.pinned(row.agent)
+    if (what !== 'plain' && session === undefined) return refuse('no-answer', `${name} did not answer.`)
     // Words already under way to the pane are the adapter's busy (herdr.ts), which holds the pane's turn with a tap.
     const answer: HerdrPrompt = this.deps.held(herdrPaneKey(row.pane), { engine, sessionId })
       ? { outcome: 'failed', fault: 'not_that_agent' }
-      : await this.deps.prompt(row.pane, engine, text)
+      : await this.deps.prompt(row.pane, engine, text, ...(what === 'plain' ? [] : [session]))
     if (answer.outcome === 'sent') {
       this.deps.count('herdr')
       return { ok: true }
@@ -464,7 +477,7 @@ export class HerdrSource implements HostSource {
       row.agent.cwd = cwd
       // herdr's title is what the agent's terminal says it does, not a name.
       row.agent.name = shown(entry.name) || shown(cwd && basename(cwd)) || kind
-      row.agent.sessionId = sessionOf(entry.agent_session, kind)
+      row.agent.sessionId = herdrSessionOf(entry.agent_session, kind)
       this.status(row, heard?.statuses.get(`${pane}/${kind}`) ?? status)
       rows.set(pane, row)
       // Listed, it is named as a row: an ask kept would outlive a pane that closes unheard, and take one of the 64.

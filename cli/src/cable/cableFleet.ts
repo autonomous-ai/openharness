@@ -149,6 +149,9 @@ export class CableFleet {
   /** Is any connected dial showing one app's ring? */
   wantsApps(): boolean { return [...this.entries.values()].some(e => e.session.wantsApps) }
 
+  /** Does any connected dial hold the Needs you rows? */
+  wantsNeeds(): boolean { return [...this.entries.values()].some(e => e.session.wantsNeeds) }
+
   start(): void {
     if (!this.stopped) return
     this.stopped = false
@@ -498,6 +501,8 @@ export class CableFleet {
   followLocal(...args: Parameters<Surface['followLocal']>) { return this.send('followLocal', ...args) }
   viewChanged() { return this.send('viewChanged') }
   replaceNotifications(...args: Parameters<Surface['replaceNotifications']>) { return this.send('replaceNotifications', ...args) }
+  /** The Needs you rows changed: each dial that holds them is told, by what it was told before. */
+  syncNeeds() { return this.send('syncNeeds') }
   agentSeen(...args: Parameters<Surface['agentSeen']>) { return this.send('agentSeen', ...args) }
   question(...args: Parameters<Surface['question']>) { return this.send('question', ...args) }
   hold(...args: Parameters<Surface['hold']>) { return this.send('hold', ...args) }

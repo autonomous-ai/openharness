@@ -657,6 +657,61 @@ describe('a switch activates its terminal\'s worktree first', () => {
   })
 })
 
+// A card's words are for the session that rang: in the wait for a switch the person may have cleared it, and what is typed
+// then reaches another.
+describe('a card\'s words in an Orca terminal', () => {
+  const pane = { adapter: 'orca', id: HANDLE }
+  /** The switch under way, held until it is let go, and what ran after it. */
+  const switching = () => {
+    const sent: string[][] = []
+    let release = (): void => {}
+    const run: OrcaDeps['run'] = (_file, args) => {
+      if (args[1] !== 'switch') {
+        sent.push(args)
+        return Promise.resolve({ code: 0, stdout: '' })
+      }
+      return new Promise((resolve) => { release = () => resolve({ code: 0, stdout: '' }) })
+    }
+    const adapter = createOrcaAdapter({ ...quietDeps(), run })
+    const shown = adapter.show(pane, 'a1')
+    return { sent, adapter, shown, release: () => release() }
+  }
+
+  it('are asked of once the switch they waited for is over, and typed only while their session is at its prompt', async () => {
+    for (const still of [true, false]) {
+      const { sent, adapter, shown, release } = switching()
+      const asked = vi.fn(() => still)
+      const typed = adapter.type(pane, 'yes', 'claude', asked, 'S1')
+      release()
+      await shown
+      expect(await typed).toBe(still || 'busy')
+      expect(asked).toHaveBeenCalledTimes(1)
+      expect(sent.map((args) => args[1])).toEqual(still ? ['send'] : [])
+      expect(adapter.pins).toBe(true)
+    }
+  })
+
+  it('with nothing to ask are not typed', async () => {
+    const { sent, adapter, shown, release } = switching()
+    const typed = adapter.type(pane, 'yes', 'claude', undefined, 'S1')
+    release()
+    await shown
+    expect(await typed).toBe('busy')
+    expect(sent).toEqual([])
+  })
+
+  it('a plain voice\'s are typed after the switch, and nothing is asked', async () => {
+    const { sent, adapter, shown, release } = switching()
+    const asked = vi.fn(() => false)
+    const typed = adapter.type(pane, 'run the tests', 'claude', asked)
+    release()
+    await shown
+    expect(await typed).toBe(true)
+    expect(asked).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(1)
+  })
+})
+
 /** A child of `spawn` that the test drives: it writes the child's stdout, ends it, and reads the signals it was sent. */
 function fakeChild() {
   const listeners: Array<(chunk: Buffer) => void> = []

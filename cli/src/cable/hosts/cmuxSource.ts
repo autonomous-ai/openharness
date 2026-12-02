@@ -20,7 +20,7 @@ import {
 import { CMUX_EVENTS } from './cmuxFocus.js'
 import { MAX_AGENTS, shown } from './herdrSource.js'
 import { MAX_TEXT } from './orca.js'
-import type { Caps, HostAgent, HostAgentState, HostSource, PaneSwitch, SendResult } from './types.js'
+import type { Caps, HostAgent, HostAgentState, HostSource, PaneSwitch, SendKind, SendResult } from './types.js'
 
 /** The agents kept, listed or not. */
 const MAX_KEPT = 1024
@@ -156,7 +156,7 @@ export class CmuxSource implements HostSource {
 
   /** The dial's words, as the observed source says them. Its own state refuses first; the adapter reads the prompt
    *  again before it pastes (cmuxApp.ts). */
-  async send(agent: HostAgent, text: string): Promise<SendResult> {
+  async send(agent: HostAgent, text: string, what: SendKind = 'plain'): Promise<SendResult> {
     const row = this.find(agent.id)
     const name = (row?.agent ?? agent).name
     const refuse = (what: 'busy' | 'waiting' | 'too-long' | 'no-answer' | 'refused (cmux)', reason: string): SendResult => {
@@ -170,6 +170,9 @@ export class CmuxSource implements HostSource {
     if (!row) return refuse('no-answer', silent)
     if (row.agent.state === 'needs-you') return refuse('waiting', waiting)
     if (row.agent.state === 'working') return refuse('busy', busy)
+    // A card's words are for the session that rang: cmux's read of the prompt names none, and the row's is its store's, read
+    // some time after that changed.
+    if (what !== 'plain') return refuse('no-answer', silent)
     const answer = await this.deps.prompt(row.pane, row.agent.engine, text)
     if (answer === 'sent') {
       this.deps.count('cmux')

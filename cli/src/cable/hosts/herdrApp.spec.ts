@@ -324,6 +324,11 @@ describe('the Herdr adapter', () => {
     expect(adapter.canType!(pane('t7'))).toBe(false)
   })
 
+  // hc names no session, and holds a send up to a minute behind the person's unfinished line.
+  it('it holds no card\'s words to their session, so it is given none (adapter.ts)', () => {
+    expect('pins' in recorder().adapter).toBe(false)
+  })
+
   // Review Focus 5: two transcripts typed at once would mix in the agent's prompt.
   it('a second prompt to one terminal while one is under way is busy, and the client is asked once', async () => {
     const { adapter, prompt } = recorder()

@@ -58,6 +58,9 @@ The host-side checks do not require a physical board. From the repository root:
 make device-test
 ```
 
+`HABITAT_PREVIEW_DIR=<folder> python3 devices/harness-device/firmware/test/test_touch_ui.py` draws the pages through the
+production renderer, the Needs you pages (`needs-*.ppm`) among them, to look at without a board.
+
 Then test the actual device: boot, display, touch, USB reconnection, questions, audio, and firmware
 update recovery. Report the hardware checks separately from the host tests.
 

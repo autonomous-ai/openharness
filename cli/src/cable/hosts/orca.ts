@@ -12,11 +12,11 @@ import { orcaBinary } from '../../devices/orcaHomes.js'
 import { resolveBinaryOnPath } from '../../lib/binaryOnPath.js'
 import { windowsProgram } from '../../lib/windows/program.js'
 import { endProcessTree, processTreeKillDeps } from '../../lib/windows/treeKill.js'
-import { type HostAdapter, oncePerCaller } from './adapter.js'
+import { type HostAdapter, oncePerCaller, stillThere } from './adapter.js'
 import { APP_BUNDLES } from './hostDetect.js'
 import { observedTitle } from './observedTitle.js'
 import { CONTROL, MAX_TEXT } from './text.js'
-import type { PaneSwitch } from './types.js'
+import type { PaneSwitch, TypeResult } from './types.js'
 
 export const ORCA_HANDLE = /^term_[0-9a-f-]{36}$/
 
@@ -163,7 +163,7 @@ const NO_WORKTREES: OrcaWorktrees = { worktreeOf: () => undefined, log: () => {}
 /** The line a `worktree activate` that failed says, a terminal's or a chat's (orcaChat.ts): fixed words, no id. */
 export const ORCA_ACTIVATE_FAILED = '[device] orca activate · failed'
 
-function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(handle: string, text: string): Promise<boolean>; switchTo(handle: string): Promise<PaneSwitch> } {
+function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(handle: string, text: string, still: () => boolean): Promise<TypeResult>; switchTo(handle: string): Promise<PaneSwitch> } {
   // Per terminal, the switch under way: a second one is that same run. A swipe's rest runs a switch, and a tap 0.4 to 1 s
   // after it was refused as busy: on Linux the dial said Orca did not open the pane it had just shown.
   const switching = new Map<string, Promise<PaneSwitch>>()
@@ -179,7 +179,7 @@ function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(han
   }
 
   return {
-    async send(handle, text) {
+    async send(handle, text, still) {
       if (text === '' || text.length > MAX_TEXT || !ORCA_HANDLE.test(handle)) return false
       // Busy queues nothing: the dial asks again, never stacked behind.
       if (sending.has(handle)) return false
@@ -191,6 +191,7 @@ function createOrcaActions(deps: OrcaDeps, worktrees: OrcaWorktrees): { send(han
         // A switch types nothing: the words wait for one under way, then are typed, never beside it.
         const shown = switching.get(handle)
         if (shown) await shown
+        if (!still()) return 'busy'
         // Joined to its flag: orca reads a separate argument that starts with -- as the next flag, not as the text.
         return (await deps.run(orca, ['terminal', 'send', '--terminal', handle, `--text=${line}`, '--enter', '--wait-submit', '5', '--json'], RUN_TIMEOUT_MS)).code === 0
       } finally {
@@ -246,7 +247,9 @@ export function createOrcaAdapter(deps: OrcaDeps, worktrees: OrcaWorktrees = NO_
     canFocus: () => true,
     focus: async (pane) => (await orca.switchTo(orcaHandle(pane.id))) === 'ok',
     show: (pane) => orca.switchTo(pane.id),
-    type: (pane, text) => orca.send(pane.id, text),
+    type: (pane, text, _engine, atPrompt, session) => orca.send(pane.id, text, stillThere(session, atPrompt)),
+    // Orca names no session: the source's hooks do, and one command types the words with their Enter.
+    pins: true,
   }
 }
 

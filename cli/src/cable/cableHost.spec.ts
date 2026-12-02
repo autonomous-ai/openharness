@@ -9,11 +9,14 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { DeviceFleet } from '../device/deviceFleet.js'
 import { DeviceLink } from '../device/deviceLink.js'
-import { HostRegistry } from './hosts/registry.js'
+import { HostRegistry, type HostEntry } from './hosts/registry.js'
 import { FRONT_SETTLE_MS } from './hosts/appFilter.js'
 import { APP_IDS } from './hosts/hostDetect.js'
-import type { HostAgent, HostSource, PaneSwitch, SendResult } from './hosts/types.js'
-import type { CableAgent } from './cableSession.js'
+import { observedAgentId } from './hosts/observed.js'
+import type { HostAgent, HostSource, PaneSwitch, SendKind, SendResult } from './hosts/types.js'
+import type { CableAgent, ClarifyOutcome, SendOutcome } from './cableSession.js'
+import type { NeedRow } from './needs.js'
+import type { PinAnswer, ReplyPin } from './notices.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -130,6 +133,50 @@ describe('notification read receipts', () => {
     const all = new DaemonCableHost(wiring())
     all.setUnread([done, broke, asks])
     expect(all.listUnread()).toEqual([done, broke, asks])
+  })
+
+  // Cards and waits are Needs you rows on a dial that says `needs` (Diego, 2026-11-30), and its drawer holds none of them.
+  // The other dials' drawers do not move.
+  describe('a dial that says needs', () => {
+    const asked = (agentId: string) => ({ agentId, machineId: 'mine', question: true, text: 'Connect the VPN' })
+    const turn = (agentId: string) => ({ agentId, machineId: 'mine', question: false, text: 'Built.', readToken: `turn-${agentId}` })
+
+    it('keeps the news that a card or a wait displaces on the other dials', () => {
+      const host = new DaemonCableHost(wiring({ noticeRows: () => [asked('o1'), asked('o2')] }))
+      const news = [turn('o1'), turn('a2'), turn('o2')]
+      host.setUnread(news)
+      expect(host.listUnread({ needs: true })).toEqual(news)
+      const others = [asked('o1'), asked('o2'), turn('a2')]
+      expect(host.listUnread()).toEqual(others)
+      expect(host.listUnread({ needs: false })).toEqual(others)
+    })
+
+    it('eight news and one card: its drawer is the eight, the other dials\' the card and seven', () => {
+      const host = new DaemonCableHost(wiring({ noticeRows: () => [asked('o1')] }))
+      const news = Array.from({ length: 8 }, (_, i) => turn(`a${i}`))
+      host.setUnread(news)
+      expect(host.listUnread({ needs: true }).slice(0, 8)).toEqual(news)
+      expect(host.listUnread().slice(0, 8)).toEqual([asked('o1'), ...news.slice(0, 7)])
+    })
+
+    it('a pane question\'s row stays on both, a finished turn\'s only as the devices keep it', () => {
+      const pane = { ...asked('h1'), text: 'Ship it?' }
+      const host = new DaemonCableHost(wiring({ noticeRows: () => [asked('o1')], newsKept: (agentId) => agentId === 'a3' }))
+      host.setUnread([pane, turn('a2'), turn('a3')])
+      expect(host.listUnread({ needs: true })).toEqual([pane, turn('a3')])
+      expect(host.listUnread()).toEqual([asked('o1'), pane, turn('a3')])
+    })
+
+    it('its rows are the devices\' at each read, and none where the devices give none', () => {
+      const row: NeedRow = { id: '1a2b3c4d', agentId: 'o1', engine: 'claude', text: 'Connect the VPN', at: 5, kind: 'card', act: 'v',
+        where: 'Orca', takes: true }
+      let rows: NeedRow[] = []
+      const host = new DaemonCableHost(wiring({ needRows: () => rows }))
+      expect(host.needRows()).toEqual([])
+      rows = [row]
+      expect(host.needRows()).toEqual([row])
+      expect(new DaemonCableHost(wiring()).needRows()).toEqual([])
+    })
   })
 })
 
@@ -958,6 +1005,25 @@ describe('the dial with no window: this computer\'s agents', () => {
       await host.openAgent(id)
     }
     expect(told).toEqual(['tapped o1', 'focus o1', 'opened h1', 'tapped h1', 'opened h1', 'tapped ghost', 'unlisted ghost'])
+  })
+
+  // A dial that says `needs` names the row tapped: that card alone is the one the person went to, never another of its agent.
+  it('a tap\'s row reaches both tells, and a question screen\'s open tells neither', async () => {
+    const told: unknown[][] = []
+    const host = new DaemonCableHost(wiring({ sessions, opened: vi.fn(), tapped: (...tap) => told.push(['tapped', ...tap]),
+      tappedUnlisted: (...tap) => told.push(['unlisted', ...tap]) }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, { ...observed([observedAgent({ id: 'o1' })]), focus: async () => true }]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    for (const id of ['o1', 'h1', 'ghost']) {
+      await host.openAgent(id, 'question', '1a2b3c4d')
+      await host.openAgent(id, undefined, '1a2b3c4d')
+    }
+    await host.openAgent('ghost')
+    expect(told).toEqual([
+      ['tapped', 'o1', '1a2b3c4d'], ['tapped', 'h1', '1a2b3c4d'], ['tapped', 'ghost', '1a2b3c4d'], ['unlisted', 'ghost', '1a2b3c4d'],
+      ['tapped', 'ghost', undefined], ['unlisted', 'ghost', undefined],
+    ])
   })
 
   it('an agent no list holds is described by its notice', async () => {
@@ -1790,6 +1856,13 @@ describe('the dial that shows one app at a time', () => {
     expect(host.latestFront()).toBe('orca')
   })
 
+  it('spoke reaches the wiring', () => {
+    const spoke = vi.fn()
+    const host = setup(five(), { spoke })
+    host.spoke('h1')
+    expect(spoke.mock.calls).toEqual([['h1']])
+  })
+
   it('localFollowed reaches the wiring', () => {
     const localFollowed = vi.fn()
     const host = setup(five(), { localFollowed })
@@ -2019,7 +2092,7 @@ describe('the dial that shows one app at a time', () => {
         await vi.waitFor(() => expect(swiped).toHaveBeenCalledWith('opened'))
         expect(focus.mock.calls.map(([a]) => a.id)).toEqual(['a1', 'b1'])
         expect(latests.map((latest) => latest())).toEqual([true, true])
-        expect(tapped.mock.calls).toEqual([['a1']])
+        expect(tapped.mock.calls).toEqual([['a1', undefined]])
         expect(showPane).not.toHaveBeenCalled()
       })
 
@@ -3507,7 +3580,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const fleet = port()
       const w = wiring({ fleet: () => fleet, focused: vi.fn(), opened: vi.fn(), answerReviewed: vi.fn(async () => true), swiped: vi.fn() })
       const host = new DaemonCableHost(w)
-      const observed = { send: vi.fn(async (_agent: HostAgent, _text: string): Promise<SendResult> => ({ ok: true })),
+      const observed = { send: vi.fn(async (_agent: HostAgent, _text: string, _what?: SendKind): Promise<SendResult> => ({ ok: true })),
         focus: vi.fn(async (_agent: HostAgent) => true), markSeen: vi.fn() }
       host.setRegistry(new HostRegistry([host.harness, { id: 'observed', list: () => [scratch],
         capabilities: () => ({ status: true, voice: true, focus: true, answer: true }), ...observed, ...source }]))
@@ -3520,11 +3593,82 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     it('sendTurn reaches source.send for an agent outside Harness and answers its result', async () => {
       const { host, observed, heard } = setup()
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: true })
-      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it')
+      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it', undefined)
       observed.send.mockResolvedValueOnce({ ok: false, reason: 'scratch did not answer.' })
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: false, machine: '',
         reason: 'scratch did not answer.', message: 'scratch did not answer.' })
       expect(JSON.stringify(heard())).not.toContain('o1')
+    })
+
+    // Its source keeps that a card's words are on their way (ObservedSource.cardWordsOut); the fleet's path takes none.
+    it('what the words are reaches source.send, and never the fleet', async () => {
+      const { host, fleet, observed } = setup()
+      expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(observed.send.mock.calls).toEqual([[scratch, 'ship it', 'card']])
+      expect(host.sendTurn('r1', 'ship it', 'card')).toEqual({ ok: true })
+      expect(fleet.sendTurn).toHaveBeenCalledWith('r1', 'ship it')
+    })
+
+    // Their start's hook reads as the person's, and what closes a card asks first whether a card's words are on their way
+    // (ObservedSource.cardWordsOut), by the session's id there.
+    describe('are on their way to its session, marked by the host where its source marks none', () => {
+      /** The host with that source, and in order each mark, each send and each mark's end. */
+      function marking(id: string, send: HostSource['send'] = async () => ({ ok: true }), agent: HostAgent = scratch) {
+        const told: unknown[][] = []
+        const { host, w } = setup({ id, list: () => [agent], send: (...args) => { told.push(['send', args[2]]); return send!(...args) } })
+        w.wordsOut = (agentId, what) => {
+          told.push(['out', agentId, what])
+          return (refused) => { told.push(['answered', refused]) }
+        }
+        return { host, told }
+      }
+      const OUT = observedAgentId('claude', 's-o1')
+
+      it.each(['herdr', 'herdr-app', 'cmux', 'opencode'])('%s: from before its send until it answered', async (id) => {
+        const { host, told } = marking(id)
+        expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+        expect(told).toEqual([['out', OUT, 'card'], ['send', 'card'], ['answered', false]])
+      })
+
+      it('plain words as plain', async () => {
+        const { host, told } = marking('herdr')
+        await host.sendTurn('o1', 'ship it')
+        expect(told).toEqual([['out', OUT, 'plain'], ['send', undefined], ['answered', false]])
+      })
+
+      it('for as long as it does not answer', async () => {
+        let answer!: (sent: SendResult) => void
+        const { host, told } = marking('cmux', () => new Promise((resolve) => { answer = resolve }))
+        const sent = host.sendTurn('o1', 'ship it', 'card')
+        expect(told).toEqual([['out', OUT, 'card'], ['send', 'card']])
+        answer({ ok: true })
+        await sent
+        expect(told.at(-1)).toEqual(['answered', false])
+      })
+
+      // Such a source says in one sentence that it refused before it typed and that what it typed was not answered: nothing
+      // closes a card on a guess.
+      it('also when it says they did not reach, or throws: they may have', async () => {
+        const refused = marking('herdr', async () => ({ ok: false, reason: 'scratch did not answer.' }))
+        expect(await refused.host.sendTurn('o1', 'ship it', 'card')).toMatchObject({ ok: false, message: 'scratch did not answer.' })
+        expect(refused.told.at(-1)).toEqual(['answered', false])
+        const thrown = marking('cmux', async () => { throw new Error('gone') })
+        await expect(thrown.host.sendTurn('o1', 'ship it', 'card')).rejects.toThrow('gone')
+        expect(thrown.told.at(-1)).toEqual(['answered', false])
+      })
+
+      // Twice marked, a refusal would take back one mark alone.
+      it.each(['observed', 'claude-app', 'codex-app'])('not %s, which marks its own', async (id) => {
+        const { host, told } = marking(id)
+        expect(await host.sendTurn('o1', 'ship it', 'card')).toEqual({ ok: true })
+        expect(told).toEqual([['send', 'card']])
+      })
+
+      it('not for an agent with no session, which rang no card that has a Voice', async () => {
+        const { host, told } = marking('herdr', undefined, { ...scratch, sessionId: undefined })
+        expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: true })
+        expect(told).toEqual([['send', undefined]])
+      })
     })
 
     it('a harness agent keeps the fleet\'s path', () => {
@@ -3538,7 +3682,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       const { host, observed, heard } = setup()
       onTab(host, ['r1'])
       expect(await host.sendTurn('o1', 'ship it')).toEqual({ ok: true })
-      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it')
+      expect(observed.send).toHaveBeenCalledWith(scratch, 'ship it', undefined)
       expect(JSON.stringify(heard())).not.toContain('o1')
     })
 
@@ -3555,7 +3699,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
         vi.advanceTimersByTime(FRONT_SETTLE_MS)
         expect(host.holdsTab()).toBe(true)
         expect(await host.sendTurn('o1', 'and test it')).toEqual({ ok: true })
-        expect(observed.send).toHaveBeenLastCalledWith(scratch, 'and test it')
+        expect(observed.send).toHaveBeenLastCalledWith(scratch, 'and test it', undefined)
         expect(JSON.stringify(heard())).not.toContain('o1')
       } finally { vi.useRealTimers() }
     })
@@ -3579,6 +3723,294 @@ describe('the dial reaches the fleet through the core\'s port', () => {
       w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
       expect(host.isOutside('o1')).toBe(false)
       expect(host.isOutside('r1')).toBe(false)
+    })
+
+    // A card's Voice: whether its words would reach the agent it names, whatever the dial holds.
+    describe('takesVoice', () => {
+      /** The merged list, as the rows read it once for all of them, with that source's agents beside Harness's. */
+      const entries = (host: DaemonCableHost, source: Partial<HostSource>): Map<string, HostEntry> =>
+        new Map(new HostRegistry([host.harness, { id: 'observed', list: () => [scratch],
+          capabilities: () => ({ status: true, voice: true, focus: true, answer: true }), ...source }])
+          .entries().map((entry) => [entry.agent.id, entry]))
+
+      it('what its source says of its own route, off the ring with a window on its tab too, and no sentence is chosen', () => {
+        for (const takes of [true, false]) {
+          const source = { takesCard: vi.fn((_agent: HostAgent) => takes), voiceRefusal: vi.fn(() => 'Restart Claude Code for voice.') }
+          const { host } = setup(source)
+          const entry = entries(host, source).get('o1')
+          expect(host.takesVoice(entry)).toBe(takes)
+          onTab(host, ['r1'])
+          expect(host.capsOf('o1')).toBeUndefined()
+          expect(host.takesVoice(entry)).toBe(takes)
+          expect(source.takesCard.mock.calls).toEqual([[scratch], [scratch]])
+          expect(source.voiceRefusal).not.toHaveBeenCalled()
+        }
+      })
+
+      it('false of a source that does not say, whatever its caps', () => {
+        const { host } = setup()
+        expect(host.takesVoice(entries(host, {}).get('o1'))).toBe(false)
+      })
+
+      // Each row of every dial, every second: the merge reads every source's whole list.
+      it('merges no list of its own', () => {
+        const list = vi.fn(() => [scratch])
+        const source = { list, takesCard: () => true }
+        const { host } = setup(source)
+        const entry = entries(host, source).get('o1')
+        list.mockClear()
+        expect(host.takesVoice(entry)).toBe(true)
+        expect(list).not.toHaveBeenCalled()
+      })
+
+      // A Harness pane takes words by the core's door, which does not say whether they reached it.
+      it('false for no agent of the list, a Harness agent and a session that moved into a Harness pane', () => {
+        const source = { takesCard: () => true }
+        const { host, w } = setup(source)
+        host.harness.update([{ id: 'r1', name: 'api', engine: 'claude', machineId: 'mine' }], 'mine', new Map())
+        expect(host.capsOf('r1')).toBe('sva')
+        const rows = entries(host, source)
+        expect([host.takesVoice(rows.get('r1')), host.takesVoice(rows.get('nobody')), host.takesVoice(rows.get('o1'))])
+          .toEqual([false, false, true])
+        const advertised = w.sessions
+        w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+        expect(host.takesVoice(rows.get('o1'))).toBe(false)
+      })
+    })
+
+    // Clarify on a card: whether the turn its words start could be told from any other.
+    describe('takesClarify', () => {
+      const entries = (host: DaemonCableHost, source: Partial<HostSource>): Map<string, HostEntry> =>
+        new Map(new HostRegistry([host.harness, { id: 'observed', list: () => [scratch],
+          capabilities: () => ({ status: true, voice: true, focus: true, answer: true }), ...source }])
+          .entries().map((entry) => [entry.agent.id, entry]))
+
+      it.each(['observed', 'herdr', 'herdr-app', 'cmux', 'opencode', 'claude-app', 'codex-app'])(
+        'what %s says, whatever it says of a card, off the ring with a window on its tab too', (id) => {
+          for (const takes of [true, false]) {
+            const source = { id, takesClarify: vi.fn((_agent: HostAgent) => takes), takesCard: vi.fn((_agent: HostAgent) => !takes) }
+            const { host } = setup(source)
+            const entry = entries(host, source).get('o1')
+            expect(host.takesClarify(entry)).toBe(takes)
+            onTab(host, ['r1'])
+            expect(host.takesClarify(entry)).toBe(takes)
+            expect(source.takesClarify.mock.calls).toEqual([[scratch], [scratch]])
+            expect(source.takesCard).not.toHaveBeenCalled()
+          }
+        })
+
+      it('false of a source that does not say, whatever its caps and whatever it says of a card', () => {
+        const { host } = setup()
+        expect(host.takesClarify(entries(host, { takesCard: () => true }).get('o1'))).toBe(false)
+      })
+
+      // Each row of every dial, every second: the merge reads every source's whole list.
+      it('merges no list of its own', () => {
+        const list = vi.fn(() => [scratch])
+        const source = { list, takesClarify: () => true }
+        const { host } = setup(source)
+        const entry = entries(host, source).get('o1')
+        list.mockClear()
+        expect(host.takesClarify(entry)).toBe(true)
+        expect(list).not.toHaveBeenCalled()
+      })
+
+      it('false for no agent of the list, a Harness agent and a session that moved into a Harness pane', () => {
+        const source = { takesClarify: () => true }
+        const { host, w } = setup(source)
+        host.harness.update([{ id: 'r1', name: 'api', engine: 'claude', machineId: 'mine' }], 'mine', new Map())
+        const rows = entries(host, source)
+        expect([host.takesClarify(rows.get('r1')), host.takesClarify(rows.get('nobody')), host.takesClarify(rows.get('o1'))])
+          .toEqual([false, false, true])
+        const advertised = w.sessions
+        w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+        expect(host.takesClarify(rows.get('o1'))).toBe(false)
+      })
+    })
+
+    // A card's Voice: the desk pins the card and sends its words, and no agent's own door hears of either.
+    describe('a voice that answers a card', () => {
+      const PIN: ReplyPin = { id: '0a1b2c3d', agentId: 'o1', engine: 'claude', session: 'claude:s-o1', line: 'Merge it?', at: 5 }
+
+      it('is pinned by the desk, with its agent\'s name, off the ring too', () => {
+        const { host, w, observed, heard } = setup()
+        const pin = vi.fn((_id: string, _agentId: string): PinAnswer => ({ ok: true, pin: PIN }))
+        w.replyPin = pin
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: true, pin: PIN, name: 'scratch' })
+        onTab(host, ['r1'])
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: true, pin: PIN, name: 'scratch' })
+        expect(pin.mock.calls).toEqual([['0a1b2c3d', 'o1'], ['0a1b2c3d', 'o1']])
+        pin.mockClear()
+        expect(JSON.stringify(heard())).not.toContain('o1')
+        expect(observed.send).not.toHaveBeenCalled()
+      })
+
+      it('has no name for an agent no list names', () => {
+        const { host, w, fleet } = setup()
+        vi.mocked(fleet.describe).mockReturnValue(undefined)
+        w.replyPin = () => ({ ok: true, pin: { ...PIN, agentId: 'o7' } })
+        expect(host.replyPin('0a1b2c3d', 'o7')).toEqual({ ok: true, pin: { ...PIN, agentId: 'o7' }, name: '' })
+      })
+
+      it.each<[string, PinAnswer, string]>([
+        ['gone', { ok: false, why: 'gone' }, 'Answered elsewhere.'],
+        ['answered by another press now', { ok: false, why: 'sending' }, 'Still sending.'],
+      ])('is refused for a card %s', (_, answer, message) => {
+        const { host, w } = setup()
+        w.replyPin = () => answer
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: false, message })
+      })
+
+      it('finds no card, and sends nothing, where no desk is wired', async () => {
+        const { host, observed } = setup()
+        expect(host.replyPin('0a1b2c3d', 'o1')).toEqual({ ok: false, message: 'Answered elsewhere.' })
+        expect(await host.sendReply(PIN, 'ship it')).toEqual({ ok: false })
+        expect(observed.send).not.toHaveBeenCalled()
+      })
+
+      it.each<SendOutcome>([{ ok: true }, { ok: false, message: 'scratch is busy. Say it when it is done.' }])(
+        'sends by the desk alone, and answers as it does: %j', async (outcome) => {
+          const { host, w, observed, fleet } = setup()
+          w.sendReply = vi.fn(async () => outcome)
+          expect(await host.sendReply(PIN, 'ship it')).toEqual(outcome)
+          expect(w.sendReply).toHaveBeenCalledExactlyOnceWith(PIN, 'ship it')
+          expect(observed.send).not.toHaveBeenCalled()
+          for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
+        })
+    })
+
+    // Clarify on a card: the dial names the card, and the desk alone says whose it is and what is sent.
+    describe('a Clarify on a card', () => {
+      it.each<ClarifyOutcome>([{ ok: true, agentId: 'o1' }, { ok: false, message: 'scratch is busy. Say it when it is done.' }])(
+        'goes to the desk by the card\'s id alone, and is answered as it answers: %j', async (outcome) => {
+          const { host, w, observed, fleet } = setup()
+          w.clarify = vi.fn(async () => outcome)
+          expect(await host.clarify('0a1b2c3d')).toEqual(outcome)
+          expect(w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d')
+          expect(observed.send).not.toHaveBeenCalled()
+          for (const call of Object.values(fleet)) expect(call).not.toHaveBeenCalled()
+        })
+
+      it('is not sent where no desk is wired', async () => {
+        const { host, observed } = setup()
+        expect(await host.clarify('0a1b2c3d')).toEqual({ ok: false })
+        expect(observed.send).not.toHaveBeenCalled()
+      })
+    })
+
+    // Once Clarify was sent its agent's app comes forward: the open a tap runs, and nothing else a tap does (O15).
+    describe('bringAgent', () => {
+      /** Every door a tap, a pick, a rest, a turn or a voice tells. */
+      const DOORS = ['tapped', 'tappedUnlisted', 'openEnded', 'opened', 'focused', 'swiped', 'turned', 'appPicked', 'appBrought',
+        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded'] as const
+      /** The host with its source's agents o1 and o2, whose open reads till `read`, then acts if it is still the latest. */
+      function bringing(source: Partial<HostSource> = {}) {
+        const opened: string[] = []
+        let read!: () => void
+        const reading = new Promise<void>((resolve) => { read = resolve })
+        const focus = vi.fn(async (agent: HostAgent, latest: () => boolean): Promise<boolean | 'superseded'> => {
+          await reading
+          if (!latest()) return 'superseded'
+          opened.push(agent.id)
+          return true
+        })
+        const s = setup({ list: () => [scratch, { ...scratch, id: 'o2', sessionId: 's-o2' }], focus, ...source })
+        const doors = Object.fromEntries(DOORS.map((name) => [name, vi.fn()])) as Record<(typeof DOORS)[number], ReturnType<typeof vi.fn>>
+        Object.assign(s.w, doors)
+        return { ...s, focus, opened, read, doors }
+      }
+      const untold = (doors: Record<string, ReturnType<typeof vi.fn>>) => {
+        for (const [name, door] of Object.entries(doors)) expect(door, name).not.toHaveBeenCalled()
+      }
+
+      it.each<[boolean | 'superseded']>([[true], [false], ['superseded']])(
+        'runs its source\'s open once, as the latest, and answers what came of it: %s', async (outcome) => {
+          const focus = vi.fn(async (_agent: HostAgent, latest: () => boolean) => latest() && outcome)
+          const { host } = bringing({ focus })
+          expect(await host.bringAgent('o1')).toBe(outcome)
+          expect(focus.mock.calls.map(([agent]) => agent)).toEqual([scratch])
+        })
+
+      it.each<[string, NonNullable<HostSource['focus']>]>([
+        ['rejects', async () => { throw new Error('gone') }], ['throws', () => { throw new Error('gone') }],
+      ])('rejects when its source\'s open %s, and the next one runs its own', async (_, broken) => {
+        const focus = vi.fn<NonNullable<HostSource['focus']>>(async () => true).mockImplementationOnce(broken)
+        const { host } = bringing({ focus })
+        await expect(host.bringAgent('o1')).rejects.toThrow('gone')
+        expect(await host.bringAgent('o1')).toBe(true)
+        expect(focus).toHaveBeenCalledTimes(2)
+      })
+
+      it('with a window open on its tab too, where its agent is on no ring', async () => {
+        const { host, focus, read } = bringing()
+        onTab(host, ['r1'])
+        read()
+        expect(await host.bringAgent('o1')).toBe(true)
+        expect(focus).toHaveBeenCalledTimes(1)
+      })
+
+      it('joins an open of that agent under way, and a tap after it joins too', async () => {
+        const { host, focus, read } = bringing()
+        const opens = [host.openAgent('o1'), host.bringAgent('o1'), host.bringAgent('o1'), host.openAgent('o1')]
+        read()
+        expect(await Promise.all(opens)).toEqual([undefined, true, true, undefined])
+        expect(focus).toHaveBeenCalledTimes(1)
+      })
+
+      it.each<[string, (host: DaemonCableHost) => unknown]>([
+        ['rest', (host) => host.swipeEnded('o2', 'rest')], ['tap', (host) => host.openAgent('o2')],
+        ['pick', (host) => host.pickApp('ghostty')], ['Clarify', (host) => host.bringAgent('o2')],
+      ])('still reading is superseded by a later %s', async (_, later) => {
+        const { host, opened, read } = bringing()
+        const brought = host.bringAgent('o1')
+        void later(host)
+        read()
+        expect(await brought).toBe('superseded')
+        expect(opened).not.toContain('o1')
+      })
+
+      it('stops no tap still reading', async () => {
+        const { host, opened, read } = bringing()
+        const tapped = host.openAgent('o2')
+        const brought = host.bringAgent('o1')
+        read()
+        expect([await tapped, await brought]).toEqual([undefined, true])
+        expect(opened).toEqual(['o2', 'o1'])
+      })
+
+      it('false for an agent no list holds, a Harness agent and a session that moved into a Harness pane, opening nothing', async () => {
+        const { host, w, focus, doors, heard } = bringing()
+        host.harness.update([{ id: 'r1', name: 'api', engine: 'claude', machineId: 'mine' }], 'mine', new Map())
+        expect([await host.bringAgent('nobody'), await host.bringAgent('r1')]).toEqual([false, false])
+        const advertised = w.sessions
+        w.sessions = () => [...advertised(), { agentId: 'r1', sessionId: 's-o1' } as unknown as RegisteredSession]
+        expect(await host.bringAgent('o1')).toBe(false)
+        expect(focus).not.toHaveBeenCalled()
+        untold(doors)
+        expect(JSON.stringify(heard())).not.toMatch(/nobody|o1/)
+      })
+
+      it('false of a source with no open', async () => {
+        expect(await bringing({ focus: undefined }).host.bringAgent('o1')).toBe(false)
+      })
+
+      it.each<[boolean | 'superseded' | Error]>([[true], [false], ['superseded'], [new Error('gone')]])(
+        'counts no tap and no open, ends no card, marks nothing seen, picks no app and turns no page: %s', async (outcome) => {
+          const focus = vi.fn(async () => {
+            if (outcome instanceof Error) throw outcome
+            return outcome
+          })
+          const { host, observed, doors, heard } = bringing({ focus })
+          host.front('orca')
+          const where = () => [host.latestFront(), host.settledApp(), host.holdsTab()]
+          const before = where()
+          await host.bringAgent('o1').catch(() => undefined)
+          expect(focus).toHaveBeenCalledTimes(1)
+          untold(doors)
+          expect(observed.markSeen).not.toHaveBeenCalled()
+          expect(where()).toEqual(before)
+          expect(JSON.stringify(heard())).not.toContain('o1')
+        })
     })
 
     // The dial only shows a waiting prompt (docs/specs/2026-11-13-device-claude-orca.md): an answer for an agent outside

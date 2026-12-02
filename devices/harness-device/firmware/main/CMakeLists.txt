@@ -54,6 +54,7 @@ set(BOARD_SRCS
     "ui/habitat/visit.c"
     "ui/habitat/form.c"
     "ui/habitat/draft.c"
+    "ui/habitat/needs.c"
     "ui/habitat/gestures.c"
     "ui/habitat/character.c"
     "ui/habitat/character_motion.c"

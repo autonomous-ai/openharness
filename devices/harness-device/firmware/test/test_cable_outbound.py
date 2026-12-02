@@ -23,6 +23,7 @@ code = r'''
 #include "cJSON.h"
 #include "cable_scroll.h"
 #include "cable_features.h"
+#include "ui/habitat/needs.h"
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -66,6 +67,9 @@ static void audio_client_copy_search(char *out,size_t n,unsigned *revision) {
 static void audio_client_copy_selection(char *out,size_t n,unsigned *revision) {
     snprintf(out,n,"selection-1234");*revision=8;
 }
+static char reply[16]="0123abcd";
+static unsigned reply_reads;
+static void audio_client_copy_reply(char *out,size_t n) {reply_reads++;snprintf(out,n,"%s",reply);}
 static bool audio_client_review_requested(void) {return review;}
 typedef struct { const char *name; } board_t;
 static const board_t *board(void) {static const board_t b={"dial-stub"};return &b;}
@@ -83,11 +87,11 @@ for name in ['msg_check', 'msg_string', 'msg_number', 'msg_bool', 'msg_array', '
 for name in ['select_machine', 'select_swarm', 'send_turn', 'stop_turn', 'send_focus', 'send_open',
              'notification_read', 'send_scroll', 'answer', 'question_read', 'answer_reviewed', 'agent_update',
              'voice_begin', 'carry', 'form', 'visit', 'select_text', 'draft', 'voice_end',
-             'voice_abort', 'voice_cancel', 'voice_confirm', 'fw_error', 'fw_progress', 'pick_app']:
+             'voice_abort', 'voice_cancel', 'voice_confirm', 'fw_error', 'fw_progress', 'pick_app', 'clarify']:
     code += function('cable_client_' + name)
 code += function('cable_client_request_agents') + function('send_hello')
 code += r'''
-enum { CASES=27 };
+enum { CASES=29 };
 static void run(unsigned which) {
     static const uint8_t choices[]={1,2,4,8};
     static const char drafts[4][48]={"Keep the quoted \"text\".","", "Line 1\nLine 2", "é ↗"};
@@ -98,7 +102,7 @@ static void run(unsigned which) {
     case 3:cable_client_send_turn("target-agent","A quote: \"yes\". A slash: \\.\nA second line.");break;
     case 4:cable_client_stop_turn("target-agent");break;
     case 5:cable_client_send_focus("target-agent");break;
-    case 6:cable_client_send_open("target-agent","question");break;
+    case 6:cable_client_send_open("target-agent","question",NULL);break;
     case 7:cable_client_send_scroll(CABLE_SCROLL_UP,-200,1000);break;
     case 8:cable_client_answer("target-agent","request-1234",answers);break;
     case 9:cable_client_question_read("target-agent","request-1234");break;
@@ -119,6 +123,8 @@ static void run(unsigned which) {
     case 24:cable_client_voice_begin(NULL,NULL,NULL,16000);break;
     case 25:cable_client_notification_read("target-agent","notice-42");break;
     case 26:cable_client_pick_app("ghostty");break;
+    case 27:cable_client_send_open("target-agent",NULL,"w0123abcd");break;
+    case 28:cable_client_clarify("0123abcd","clarify-42");break;
     default:assert(false);
     }
 }
@@ -140,10 +146,16 @@ int main(void) {
         fail_at=0;
         // app.pick carries the app, and nothing else.
         if(which==26) assert(!strcmp(expected,"{\"t\":\"app.pick\",\"app\":\"ghostty\"}"));
+        // A tap on a needs row names it; every other open is the frame it was. clarify names the row and the press.
+        if(which==6) assert(!strcmp(expected,"{\"t\":\"agent.open\",\"agentId\":\"target-agent\",\"reason\":\"question\"}"));
+        if(which==27) assert(!strcmp(expected,"{\"t\":\"agent.open\",\"agentId\":\"target-agent\",\"id\":\"w0123abcd\"}"));
+        if(which==28) assert(!strcmp(expected,"{\"t\":\"clarify\",\"id\":\"0123abcd\",\"requestId\":\"clarify-42\"}"));
         if(which==0) {
             cJSON *begin=cJSON_Parse(expected);assert(begin);
             const cJSON *id=cJSON_GetObjectItemCaseSensitive(begin,"agentId");
-            assert(cJSON_IsString(id)&&!strcmp(id->valuestring,"target-agent"));cJSON_Delete(begin);
+            assert(cJSON_IsString(id)&&!strcmp(id->valuestring,"target-agent"));
+            const cJSON *card=cJSON_GetObjectItemCaseSensitive(begin,"replyId");
+            assert(cJSON_IsString(card)&&!strcmp(card->valuestring,"0123abcd"));cJSON_Delete(begin);
         }
     }
     sends=0;cable_client_send_scroll((cable_scroll_phase_t)-1,0,0);
@@ -153,13 +165,38 @@ int main(void) {
     // No app, or an id the dial could not have been sent whole, is not picked.
     cable_client_pick_app(NULL);cable_client_pick_app("");cable_client_pick_app("abcdefghijklmnop");assert(!sends);
     cable_client_pick_app("abcdefghijklmno");assert(sends==1);sends=0;
+    cable_client_send_open("target-agent",NULL,NULL);
+    assert(sends==1&&!strcmp(wire,"{\"t\":\"agent.open\",\"agentId\":\"target-agent\"}"));
+    cable_client_send_open("target-agent",NULL,"");
+    assert(sends==2&&!strcmp(wire,"{\"t\":\"agent.open\",\"agentId\":\"target-agent\"}"));sends=0;
+    // A card or a request that is missing, or that the answer could not name whole, is not asked about, and a send that
+    // did not go says so.
+    static const char *const ids[]={NULL,"","0123456789abcdef"};
+    for(unsigned i=0;i<3;i++)assert(!cable_client_clarify(ids[i],"clarify-42"));
+    static const char *const requests[]={NULL,"","clarify-42-of-24-bytes-x"};
+    assert(strlen(requests[2])==24);
+    for(unsigned i=0;i<3;i++)assert(!cable_client_clarify("0123abcd",requests[i]));
+    assert(!sends&&cable_client_clarify("0123456789abcde",requests[2]+1)&&sends==1);
+    fail_send=true;assert(!cable_client_clarify("0123abcd","clarify-42"));fail_send=false;
+    // The card is handed out once, so each begin takes it once, and one with none says no replyId.
+    unsigned reads=reply_reads;
+    assert(cable_client_voice_begin("target-agent",NULL,NULL,16000)&&reply_reads==reads+1&&strstr(wire,"\"replyId\":\"0123abcd\""));
+    reply[0]=0;
+    assert(cable_client_voice_begin("target-agent",NULL,NULL,16000)&&reply_reads==reads+2&&!strstr(wire,"replyId"));
+    strcpy(reply,"0123456789abcde");
+    assert(cable_client_voice_begin("target-agent",NULL,NULL,16000)&&strstr(wire,"\"replyId\":\"0123456789abcde\""));
+    reads=reply_reads;
+    cable_client_voice_end();cable_client_voice_abort("x");cable_client_voice_cancel("upload-1234");
+    cable_client_voice_confirm("route-1234","target-agent");assert(reply_reads==reads);sends=0;
     // hello says appFilter v1: with no window the dial holds one app's agents, is sent `apps` and picks with `app.pick`.
     send_hello();assert(sends==1);sends=0;
     { cJSON *hello=cJSON_Parse(wire);assert(hello);
       const cJSON *filter=cJSON_GetObjectItemCaseSensitive(hello,"appFilter");
       assert(cJSON_IsString(filter)&&!strcmp(filter->valuestring,"v1"));
       const cJSON *tier=cJSON_GetObjectItemCaseSensitive(hello,"questionTier");
-      assert(cJSON_IsString(tier)&&!strcmp(tier->valuestring,"v1"));cJSON_Delete(hello); }
+      assert(cJSON_IsString(tier)&&!strcmp(tier->valuestring,"v1"));
+      const cJSON *needs=cJSON_GetObjectItemCaseSensitive(hello,"needs");
+      assert(cJSON_IsString(needs)&&!strcmp(needs->valuestring,"v1"));cJSON_Delete(hello); }
     fail_send=true;assert(!send_json(msg("ping")));assert(live==retained);
     fail_send=false;
     // The shipping bridge has agents.list but ignores agents.refresh. Core tab
