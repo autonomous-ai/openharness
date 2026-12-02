@@ -136,7 +136,15 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     let root = roots.get(key)
     if (root) return root
     if (roots.size >= ROOTS_KEPT) {
-      for (const [old, kept] of roots) if (!kept.call) { roots.delete(old); break }
+      // The oldest idle one not remembered as not answering leaves first: each folder on a known drive is a root of its
+      // own, and a computer that does not answer, once forgotten, is asked again at every held pass.
+      let leaves: string | undefined
+      for (const [old, kept] of roots) {
+        if (kept.call) continue
+        leaves ??= old
+        if (!kept.quietMs && !kept.down && !kept.missedLook) { leaves = old; break }
+      }
+      if (leaves !== undefined) roots.delete(leaves)
     }
     const name = folderRoot(path)
     const fromStart = known.has(name)
