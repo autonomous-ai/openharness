@@ -39,6 +39,7 @@ glass: answering by voice with the card attached, so the agent knows which of it
 2. A new card opens its own screen, with Voice and Clarify side by side. The screen opens only for a new card or from
    the bell. ✕, a swipe or the physical button set it aside, and it never comes back by itself.
 3. It does not take the screen while the person is with that agent, nor for `--proceeding`.
+   Changed on 2026-12-02 by D1 of `2026-12-02-notice-long-design.md`: a waiting or plain card takes it also then, and rings nothing.
 4. Voice or Clarify reached the agent: that card goes. Failed, cancelled, nothing heard: it stays.
 5. Clarify (2026-12-01) asks the agent for the question again, in full, in its own app. The card goes as Clarify reaches
    it and is not given back. During that turn nothing of that agent rings or opens a screen on any dial.
@@ -87,7 +88,7 @@ own buttons, agents of another computer (`harness device notify` rings only the 
 |---|---|---|
 | `rung` | shown, the person not with the agent, kind waiting or plain | row with `ring` once, `take` while it may take the screen |
 | `row` | shown, kind proceeding, the person not with the agent | row with `ring` |
-| `quiet` | shown while the person is with the agent | row, no ring, no take |
+| `quiet` | shown while the person is with the agent | row, no ring, no take. Changed on 2026-12-02 by D1 of `2026-12-02-notice-long-design.md`: `take` and no ring, but on a proceeding card |
 | `rung` from `quiet` | its turn ended with the person gone (`rouse`) | the same; a proceeding card has no `take` |
 | `restored` | back from `dial-notices.json` after a restart | row, no ring, no take; no row until its agent is listed |
 | `sending` | Voice's words or Clarify are on their way | row, unchanged; a second press of either is refused |
@@ -141,6 +142,7 @@ or a replug every row arrives without `take`, so all are behind the bell.
 
 A Needs you row may take the screen from the moment it rings (or, for a wait and a pane question, is first asked), while:
 1. the person is not with that agent (`present`, also for a wait and a pane question, whose ring itself does not change);
+   changed on 2026-12-02 by D1 of `2026-12-02-notice-long-design.md`: for a wait and a pane question alone;
 2. it is new on this dial: it came after the dial's greeting was answered. Never a restored card, an attach, a list sent
    again, a card coming up behind another, or one that was set aside, also after a tab covered it. `PROPOSED P8`: a card
    that rang, or a wait that came, while no `needs: "v1"` dial was attached never takes a screen later. A pane question
@@ -149,6 +151,7 @@ A Needs you row may take the screen from the moment it rings (or, for a wait and
 
 `take` on a row is that state, not an event: the daemon sends the list again without it when the person comes to the
 agent, so a card that waited behind a guard does not open over someone who is there. The dial opens an id at most once.
+Changed on 2026-12-02 by D1 of `2026-12-02-notice-long-design.md`: that is a wait's and a pane question's; a waiting or plain card keeps its `take`.
 A quiet card whose turn ends with the person gone is new at that moment.
 
 **One id a wait.** A wait keeps one id from when its hook said it until it is over (`outsideWaits`, by the hook), however
