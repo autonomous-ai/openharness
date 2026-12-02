@@ -736,9 +736,11 @@ describe('run-eval.mjs follow-ups', () => {
   })
 
   it('an oracle pass with follow-ups closes right, and a stand-in that closes all is counted wrong', () => {
-    // v7 as committed, its hooks and answers listed as the flow lists them: the eval's pass, with stand-ins for Claude.
+    // v9's shipped text with v7's hooks and answers (v9 has none of its own yet), listed as the flow lists them: the
+    // eval's pass, with stand-ins for Claude.
     mkdirSync(join(flow, 'v7'))
-    for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) {
+    copyFileSync(join(import.meta.dirname, 'flow', 'v9', 'SKILL.md'), join(flow, 'v7', 'SKILL.md'))
+    for (const name of ['hooks.json', 'harness-answers.json']) {
       copyFileSync(join(import.meta.dirname, 'flow', 'v7', name), join(flow, 'v7', name))
     }
     writeState({ harness_paths: ['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'v7', name)) })
