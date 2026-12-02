@@ -292,6 +292,10 @@ Claude: the Clarify words are the ones there are (C1, the 2026-12-01 mockup), wh
 - Docs: `docs/cli.md` and the plugin's README (the answer `not needed`, the second look's fifth condition), and
   `docs/product-measurement.md` (the new count, and that #4704 counts a Stop report of a Clarify turn that asks as an
   ask that did not ring).
+- **Known limit** (PM, 2026-12-02): a Clarify pressed less than 5 s after its session started, or resumed in a new
+  process, is not held quiet. The devices' look at the machine is kept up to 5 s, so the agent's rest is not known yet,
+  and any doubt is no: that turn's notice rings, as one does without Clarify. It is rare, since a card is read well after
+  its session began, and it stays as it is.
 - An end-to-end case with Clarify on. No dial skill eval with a real Claude Code or Codex. The firmware does not change:
   its Clarify button follows the row's `act`.
 
