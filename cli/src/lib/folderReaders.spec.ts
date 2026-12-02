@@ -1,0 +1,75 @@
+/**
+ * The readers the projects service answers a window's requests with (services/projects.ts): a folder's Git shape
+ * (`git_project_info`, `scm_project_info`), its preview and its subfolders for the folder picker, and media from an
+ * agent's folder, each fenced to the home and the folders agents run in (lib/pathContainment.ts). On Windows they run
+ * in the core's process, where each call on a share whose computer does not answer holds one of libuv's four pool
+ * threads for 43 s (lib/folderCheck.ts): none may be made.
+ */
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { listDir } from './fsBrowse.js'
+import { readGitProject } from './gitProject.js'
+import { readMediaPreviewChunk } from './mediaPreview.js'
+import { withinRoots } from './pathContainment.js'
+import { projectPreview } from './projectPreview.js'
+
+/** Folders the folder check says do not answer, and every path a call was made on: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const asked = vi.hoisted((): string[] => [])
+vi.mock('./folderCheck.js', async (real) => {
+  const actual = await real<typeof import('./folderCheck.js')>()
+  const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
+    async (path: string) => dead.has(path) ? 'not-answering' as const : check(path)
+  return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
+})
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  const counted = <Call extends (path: string, ...rest: never[]) => unknown>(call: Call) =>
+    ((path: string, ...rest: never[]) => { asked.push(String(path)); return call(path, ...rest) }) as Call
+  return {
+    ...actual, realpath: counted(actual.realpath), stat: counted(actual.stat), lstat: counted(actual.lstat),
+    open: counted(actual.open), opendir: counted(actual.opendir), readdir: counted(actual.readdir),
+  }
+})
+
+const AWAY = '//192.0.2.1/x/p'
+const onAway = () => asked.filter((path) => path.includes('192.0.2.1'))
+afterEach(() => { dead.clear(); asked.length = 0 })
+
+describe('a folder on a computer that does not answer (Windows), asked of the projects service', () => {
+  it('has its Git shape refused as Git could not be asked, with no call on it', async () => {
+    dead.add(AWAY)
+    expect(await readGitProject(AWAY)).toEqual({ error: 'GIT_UNAVAILABLE' })
+    expect(onAway()).toEqual([])
+  })
+
+  it('has its preview refused as unreadable, with no call on it', async () => {
+    dead.add(AWAY)
+    expect(await projectPreview(AWAY)).toEqual({ error: 'UNREADABLE' })
+    expect(onAway()).toEqual([])
+  })
+
+  it('has its subfolders refused as unavailable, with no call on it', async () => {
+    dead.add(AWAY)
+    expect(await listDir(AWAY)).toEqual({ error: 'UNAVAILABLE' })
+    expect(onAway()).toEqual([])
+  })
+
+  it('has its media refused as unreadable, with no call on it', async () => {
+    dead.add(AWAY)
+    await expect(readMediaPreviewChunk(AWAY, 'render.png', 0)).rejects.toThrow('MEDIA_READ_FAILED')
+    expect(onAway()).toEqual([])
+  })
+
+  it('is no root of a fence, and no call is made on it, as the folders agents run in are every agent\'s', async () => {
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'harness-fence-')))
+    try {
+      dead.add(AWAY)
+      expect(await withinRoots(folder, [AWAY, folder])).toBe(true)
+      expect(await withinRoots(join(AWAY, 'src'), [AWAY])).toBe(false)
+      expect(onAway()).toEqual([])
+    } finally { await rm(folder, { recursive: true, force: true }) }
+  })
+})
