@@ -272,8 +272,9 @@ it go from the new turn on.
 - When the dial hears `turn.started` for an agent, that agent's face stops drawing the `needs` cards it holds then; the
   dial keeps their ids (at most 8 of 16 B). One comes back on the face only when its row rings again (the rouse at a
   turn's end with the person gone) or as a new row (a new id). The bell's count and the notice page do not change. A mark
-  goes with its row: when the row leaves a frame, on a replug, or at `ui_needs_forget`. A `turn.started` sent again for
-  a turn under way (at attach) marks again, which is harmless.
+  goes with its row: when the row leaves a frame, on a replug, or at `ui_needs_forget`. Only a new turn marks: the daemon
+  sends `turn.started` again within a turn (each processing card, the footer, `remind`), and those do not mark. One
+  still marks when the dial holds no turn under way for that agent (after a reboot, or past the 25 s busy fuse).
 - Old and new: D2 needs the new firmware. A round dial on 0.1.7 with the new daemon keeps the bubble through new turns,
   as today; D1 and D3 need only the new daemon.
 
