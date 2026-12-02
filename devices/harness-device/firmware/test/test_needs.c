@@ -727,6 +727,19 @@ static void once(void)
     ht_needs_forget(&n);
     ht_needs_replace(&n, rows, 3, 3, 19000);
     assert(!n.row[0].seen && !n.row[1].seen && !n.row[2].seen && ht_needs_agents(&n) == 2);
+    // Rung again under its id, as a quiet card is when its turn ends with the person gone: it is new, and counts until a
+    // person sees its page again.
+    ht_needs_open(&n, "a", false, 20000);
+    ht_needs_saw(&n);
+    assert(ht_needs_turn(&n, 1));
+    ht_needs_saw(&n);
+    assert(!ht_needs_counts(&n, "x"));
+    rows[0].ring = true;
+    assert(ht_needs_replace(&n, rows, 3, 3, 21000));
+    assert(!n.row[0].seen && n.row[1].seen && ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
+    rows[0].ring = false;
+    ht_needs_replace(&n, rows, 3, 3, 22000);
+    assert(!n.row[0].seen && ht_needs_counts(&n, "x"));
 }
 static void forgotten(void)
 {
