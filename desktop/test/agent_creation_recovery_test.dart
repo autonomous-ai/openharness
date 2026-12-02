@@ -770,7 +770,9 @@ void main() {
         expect(
           await recover,
           contains(
-            state == 'failed' ? 'Choose another folder' : 'no longer available',
+            state == 'failed'
+                ? 'Choose another project'
+                : 'no longer available',
           ),
         );
         expect(attempt.awaitingConfirmation, isFalse);

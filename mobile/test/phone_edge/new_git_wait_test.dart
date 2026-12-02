@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/new_agent_draft.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
+import 'package:harness_mobile/phone/tty_controls.dart' show TtyFormRow;
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
 
 import 'edge_fixture.dart';
 
@@ -27,9 +29,18 @@ class _SlowGitConn extends EdgeConn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) {
+  }) async {
     if (type != 'git_project_info') {
-      return super.request(type, payload: payload, timeout: timeout);
+      final answer = await super.request(
+        type,
+        payload: payload,
+        timeout: timeout,
+      );
+      // The real connection throws an answer that carries `error` (ws_conn.dart `_dispatch`).
+      if (answer['error'] case final String code) {
+        throw WsRequestFailure(responseType: '${type}_result', code: code);
+      }
+      return answer;
     }
     requests.add(type);
     (payloads[type] ??= []).add(payload);
@@ -71,10 +82,13 @@ void main() {
     String? folder,
     List<Agent>? agents,
     Map<String, Map<String, dynamic>> answers = const {},
+    String? remembered,
   }) async {
     setPhone(tester, largePhone);
     final conn = _SlowGitConn(answers);
     final app = edgeApp(conn: conn, agents: agents ?? [edgeAgent('a')]);
+    // The folder last chosen on this machine: New's default before the latest harness's.
+    if (remembered != null) await app.projectHistory.select('m', remembered);
     await tester.pumpWidget(
       phoneApp(
         Builder(
@@ -104,6 +118,150 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     app.dispose();
     await tester.pump(const Duration(seconds: 30));
+  }
+
+  /// What the form's [label] row says.
+  String row(WidgetTester tester, String label) => tester
+      .widget<TtyFormRow>(
+        find.byWidgetPredicate(
+          (widget) => widget is TtyFormRow && widget.label == label,
+        ),
+      )
+      .value;
+
+  // Phone New Harness, 2026-12-02: the remembered folder was a worktree since deleted. The
+  // machine reads a gone folder as "not a repository", so Start sent it as `cwd` and the machine
+  // refused with CWD_NOT_FOUND.
+  const gone = '/Users/x/harnesses/worktrees/repo/misty-quartz';
+
+  testWidgets('a remembered folder gone from the computer is dropped, '
+      'kept in history, and never sent', (tester) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      remembered: gone,
+      answers: {
+        'fs_list_dir': {'error': 'NOT_FOUND'},
+      },
+    );
+    expect(conn.reads.single.path, gone);
+    // Start pressed while the folder is still being checked waits, then sends nothing.
+    await tapInView(tester, find.text('Start'));
+    await frames(tester);
+    conn.reads.single.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+
+    expect(conn.payloads['fs_list_dir']?.single['path'], gone);
+    expect(row(tester, 'project'), 'Choose a project');
+    expect(
+      find.text(
+        '✗ misty-quartz is no longer on studio. Choose another project.',
+      ),
+      findsOneWidget,
+    );
+    expect(conn.created, isEmpty);
+    // Kept: an unplugged drive answers the same, and comes back.
+    expect(app.projectHistory.selected('m'), gone);
+    expect(app.projectHistory.recent('m'), contains(gone));
+    // Nothing to start in: the button asks for a project instead.
+    expect(find.text('Start'), findsNothing);
+    await close(tester, app);
+  });
+
+  testWidgets('a form left on a folder since gone is not handed another '
+      'in its place', (tester) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      remembered: gone,
+      answers: {
+        'fs_list_dir': {'error': 'NOT_FOUND'},
+      },
+    );
+    await tester.binding.handlePopRoute();
+    await frames(tester, count: 6);
+    expect(newAgentDraft?.folder, gone);
+    conn.reads.single.answer.complete(_notARepository);
+    await frames(tester);
+
+    await tester.tap(find.text('focus'));
+    await frames(tester);
+    await tapInView(tester, find.text('Start'));
+    await frames(tester);
+    conn.reads.last.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+
+    expect(
+      find.text(
+        '✗ misty-quartz is no longer on studio. Choose another project.',
+      ),
+      findsOneWidget,
+    );
+    // Not the latest harness's folder put there unasked: the sentence asks for a choice.
+    expect(row(tester, 'project'), 'Choose a project');
+    expect(conn.created, isEmpty);
+    await close(tester, app);
+  });
+
+  // History keeps a gone folder, so New opens on it again next time: it is dropped again with the
+  // same sentence and never sent, and the next default does not take its place.
+  testWidgets('New opened again on a kept gone folder drops it again', (
+    tester,
+  ) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      remembered: gone,
+      answers: {
+        'fs_list_dir': {'error': 'NOT_FOUND'},
+      },
+    );
+    conn.reads.single.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+    expect(row(tester, 'project'), 'Choose a project');
+    await tester.binding.handlePopRoute();
+    await frames(tester, count: 6);
+    newAgentDraft = null;
+
+    await tester.tap(find.text('focus'));
+    await frames(tester);
+    expect(conn.reads.last.path, gone);
+    await tapInView(tester, find.text('Start'));
+    await frames(tester);
+    conn.reads.last.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+
+    expect(conn.reads, hasLength(2));
+    expect(
+      find.text(
+        '✗ misty-quartz is no longer on studio. Choose another project.',
+      ),
+      findsOneWidget,
+    );
+    expect(row(tester, 'project'), 'Choose a project');
+    expect(conn.created, isEmpty);
+    expect(app.projectHistory.selected('m'), gone);
+    await close(tester, app);
+  });
+
+  for (final (name, listing) in [
+    ('refuses another way', {'error': 'PERMISSION_DENIED'}),
+    ('lists it', {'path': gone, 'entries': <Object>[]}),
+  ]) {
+    testWidgets('a folder that is not a repository, which the computer '
+        '$name, stays and starts plainly', (tester) async {
+      final (:app, :conn) = await openNew(
+        tester,
+        remembered: gone,
+        answers: {'fs_list_dir': listing},
+      );
+      await tapInView(tester, find.text('Start'));
+      await frames(tester);
+      conn.reads.single.answer.complete(_notARepository);
+      await frames(tester, count: 20);
+
+      expect(find.textContaining('is no longer on'), findsNothing);
+      expect(conn.created.single['cwd'], gone);
+      expect(app.projectHistory.recent('m'), contains(gone));
+      await close(tester, app);
+    });
   }
 
   testWidgets('Start during the read waits for it and starts in a worktree, '

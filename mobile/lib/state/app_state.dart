@@ -365,9 +365,10 @@ class MachineState {
   // clones for itself, rather than one the client names with `cwd`.
   //
   // ⚠️ False is not "the feature is off", it is "this machine would MISREPORT the failure". An
-  // older CLI ignores the keys, finds no `cwd`, and refuses with INVALID_CWD — which reaches the
-  // person as "the project folder is unavailable, choose another folder", advice about a folder
-  // they never chose and that has nothing to do with what went wrong.
+  // older CLI ignores the keys, finds no `cwd`, and refuses with INVALID_CWD — which used to reach
+  // the person as "the project folder is unavailable, choose another folder", advice about a folder
+  // they never chose. `AppNotifier._creationFailureMessage` now names the update, but nothing should
+  // be offered that can only fail.
   bool projectFolderAvailable = false;
   // Whether this machine's CLI honours `takeover: false` on `terminal_open` — open only a terminal
   // no other app is driving, refused with CONTROL_LEASE_HELD otherwise. See
@@ -6237,6 +6238,10 @@ class AppNotifier extends ChangeNotifier {
         },
         timeout: const Duration(seconds: 10),
       );
+    } on WsRequestFailure catch (failure) {
+      // The machine answered. NOT_FOUND says a folder is not there, which a machine that could not
+      // be reached does not know: New drops a gone folder only on it (`new_agent_page.dart`).
+      return {'error': failure.code};
     } catch (error) {
       return {'error': 'UNREACHABLE'};
     }
@@ -6934,7 +6939,15 @@ class AppNotifier extends ChangeNotifier {
     'WORKTREE_FAILED' ||
     'GIT_UNAVAILABLE' =>
       detail ?? 'Could not prepare the project folder on $machine.',
-    'CWD_NOT_FOUND' || 'INVALID_CWD' =>
+    // The folder was there when chosen and is not now: phone New Harness,
+    // 2026-12-02, a deleted worktree kept as the default.
+    'CWD_NOT_FOUND' =>
+      'That folder is no longer on $machine. Choose another project.',
+    // A machine too old to make a project ignores `projectSource` and finds
+    // no `cwd`: the fix is on that machine, not a folder the person chose.
+    'INVALID_CWD' when choices?['projectSource'] != null =>
+      'Update Harness on $machine to create a project there.',
+    'INVALID_CWD' =>
       'The project folder is unavailable on $machine. '
           'Choose another folder and try again.',
     'TMUX_UNAVAILABLE' =>

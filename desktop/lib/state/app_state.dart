@@ -15313,8 +15313,9 @@ class AppNotifier extends ChangeNotifier {
   String _creationFailureMessage(
     String code,
     String? detail,
-    String machine,
-  ) => switch (code) {
+    String machine, {
+    Map<String, dynamic>? choices,
+  }) => switch (code) {
     'INVALID_PROJECT_SOURCE' ||
     'INVALID_REPOSITORY' ||
     'PROJECT_PREPARATION_FAILED' ||
@@ -15327,7 +15328,16 @@ class AppNotifier extends ChangeNotifier {
     'WORKTREE_FAILED' ||
     'GIT_UNAVAILABLE' =>
       detail ?? 'Could not prepare the project folder on $machine.',
-    'CWD_NOT_FOUND' || 'INVALID_CWD' =>
+    // The folder was there when chosen and is not now: phone New Harness,
+    // 2026-12-02, a deleted worktree kept as the default. The phone says the
+    // same words.
+    'CWD_NOT_FOUND' =>
+      'That folder is no longer on $machine. Choose another project.',
+    // A machine too old to make a project ignores `projectSource` and finds
+    // no `cwd`: the fix is on that machine, not a folder the person chose.
+    'INVALID_CWD' when choices?['projectSource'] != null =>
+      'Update Harness on $machine to create a project there.',
+    'INVALID_CWD' =>
       'The project folder is unavailable on $machine. '
           'Choose another folder and try again.',
     'TMUX_UNAVAILABLE' =>
@@ -15766,13 +15776,13 @@ class AppNotifier extends ChangeNotifier {
       }
       if (refusedBeforeLaunch.contains(failure.code)) {
         creation._refusal = failure.code;
-        if (failure.code == 'INVALID_CWD' && choices['projectSource'] != null) {
-          return creation._complete(
-            'Update Harness CLI on $machineName to create or clone project folders. Local can open an existing folder.',
-          );
-        }
         return creation._complete(
-          _creationFailureMessage(failure.code, failure.detail, machineName),
+          _creationFailureMessage(
+            failure.code,
+            failure.detail,
+            machineName,
+            choices: choices,
+          ),
         );
       }
       return unconfirmed;
@@ -15854,6 +15864,7 @@ class AppNotifier extends ChangeNotifier {
             failure['code'] as String,
             failure['detail'] is String ? failure['detail'] as String : null,
             machineName,
+            choices: choices,
           ),
         );
       case 'created':

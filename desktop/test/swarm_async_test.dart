@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/app_shell.dart';
+import 'package:harness/core/project_folder.dart';
 import 'package:harness/logging/app_log.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/app_state.dart';
@@ -82,11 +83,48 @@ class _PendingWriteStore extends MemoryStore {
 }
 
 void main() {
+  // A machine too old to make a project ignores `projectSource`, finds no
+  // `cwd` and refuses INVALID_CWD, at once or in its receipt: the fix is on
+  // that machine, not a folder.
+  for (final receipt in [false, true]) {
+    test('INVALID_CWD for a project the machine was to make names the update'
+        '${receipt ? ', in a receipt' : ''}', () async {
+      final connection = _PendingConnection();
+      final app = createApp(connectionForTest: (_) => connection);
+      addTearDown(app.dispose);
+      final creation = app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: null,
+        projectFolder: const ProjectFolderRequest.newProject(),
+      );
+      await Future<void>.delayed(Duration.zero);
+      if (receipt) {
+        connection.reply.complete({
+          'creationId': connection.payloads.single['creationId'],
+          'state': 'failed',
+          'failure': {'code': 'INVALID_CWD'},
+        });
+      } else {
+        connection.reply.completeError(
+          const WsRequestFailure(
+            responseType: 'agent_create_result',
+            code: 'INVALID_CWD',
+          ),
+        );
+      }
+      expect(
+        await creation,
+        'Update Harness on Test host to create a project there.',
+      );
+    });
+  }
+
   for (final (code, detail, expected) in [
     (
       'CWD_NOT_FOUND',
       null,
-      'The project folder is unavailable on Test host. Choose another folder and try again.',
+      'That folder is no longer on Test host. Choose another project.',
     ),
     (
       'INVALID_CWD',

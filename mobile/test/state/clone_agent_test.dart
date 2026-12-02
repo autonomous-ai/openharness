@@ -234,8 +234,7 @@ void main() {
 
     expect(
       await rig.app.cloneAgent('m', 'a'),
-      'The project folder is unavailable on Machine m. Choose another '
-      'folder and try again.',
+      'That folder is no longer on Machine m. Choose another project.',
     );
 
     conn.answers['agent_create'] = (p) => {
