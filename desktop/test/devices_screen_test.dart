@@ -626,4 +626,34 @@ void main() {
       dial.dispose();
     },
   );
+
+  testWidgets(
+    'Voice language: a dial holding de shows Deutsch, and its menu has no de row',
+    (tester) async {
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (_, _) async => true,
+      );
+      await controller.load();
+      report(dial, [deviceStatus('a', voiceLang: 'de')]);
+      await pump(tester, controller);
+      final key = controller.devices.single.key;
+      await tester.tap(find.byKey(ValueKey('device-card-$key')));
+      await tester.pumpAndSettle();
+      final field = find.byWidgetPredicate((w) => w is AppSelectField<String>);
+      expect(field, findsOneWidget);
+      expect(find.text('Deutsch'), findsOneWidget);
+      await tester.ensureVisible(field);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      // The menu is open, and a code it knows gets no row of its own.
+      expect(find.text('Italiano'), findsOneWidget);
+      expect(find.text('de'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
 }
