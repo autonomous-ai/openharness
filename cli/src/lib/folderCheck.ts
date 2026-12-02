@@ -335,12 +335,15 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
   }
 }
 
-/** The core's bound: [ms] on the real event loop. */
+/** The core's bound: [ms] on the real event loop, ended only after the poll that follows it. A loop held past the bound
+ *  (the start's synchronous work) runs its timers before it polls, and a stat the pool finished meanwhile would read
+ *  as a miss: on the VM each such folder on `C:` was logged as not answering and its row held (2026-12-02). */
 export function after(ms: number): { promise: Promise<void>; cancel(): void } {
   let timer: NodeJS.Timeout | undefined
+  let polled: NodeJS.Immediate | undefined
   // Unref'd: a caller's bound alone never keeps a process from exiting.
-  const promise = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms).unref() })
-  return { promise, cancel: () => clearTimeout(timer) }
+  const promise = new Promise<void>((resolve) => { timer = setTimeout(() => { polled = setImmediate(resolve).unref() }, ms).unref() })
+  return { promise, cancel: () => { clearTimeout(timer); clearImmediate(polled) } }
 }
 
 /** The core's own: one memory for the whole process. */
