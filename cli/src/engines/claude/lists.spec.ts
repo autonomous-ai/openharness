@@ -17,6 +17,13 @@ import { listClaudeCommands, listClaudeModels, parseClaudeCommandList, parseClau
 
 // No file of Harness's environment is read: one can name a home, which the starts would then be given.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts): the rest is the
+ *  real one. */
+const dead = vi.hoisted(() => new Set<string>())
+vi.mock('../../lib/folderCheck.js', async (real) => {
+  const actual = await real<typeof import('../../lib/folderCheck.js')>()
+  return { ...actual, checkFolder: async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : actual.checkFolder(path) }
+})
 
 /** The models Claude Code 2.1.283 answered `initialize` with, trimmed to three rows. */
 const ANSWER = [
@@ -100,6 +107,20 @@ describe('the models Claude Code offers', () => {
     now += 31 * 60_000
     await listClaudeModels(session, options)
     expect(readFileSync(join(script, '..', 'calls'), 'utf8').trim().split('\n')).toHaveLength(2)
+  })
+
+  it('starts no Claude Code in a folder on a computer that does not answer (Windows)', async () => {
+    // On Windows the engine's worker runs in the core's process, where a process started in a share whose computer does
+    // not answer holds the whole core for 43 s while Windows opens its folder.
+    const session = { cwd: '//192.0.2.1/x/p', cliVersion: '2.1.283' }
+    const starts: string[] = []
+    const options = { claudePath: fakeClaude({ models: ANSWER }), start: ((engine) => { starts.push(String(engine.cwd)); return startNode(engine) }) as typeof startEngine }
+    dead.add('192.0.2.1')
+    try {
+      expect(await listClaudeModels(session, options)).toBeNull()
+      expect(await listClaudeCommands(session, options)).toBeNull()
+      expect(starts).toEqual([])
+    } finally { dead.clear() }
   })
 
   it('is null when Claude Code is missing, says nothing in time, or answers no model', async () => {
