@@ -4,7 +4,7 @@
 
 import {
   DIAL_FIRST_AGENT_BUCKETS, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
+  DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
   type DialFileMetric, type DialOpenEnd, type DialOtherApp, type DialRecognition, type DialSkillEngine,
   type DialUsageEngine, type DialUsageHost, type DialUsageSink, type DialValueCount, type DialVoiceEnd,
   type DialVoiceFailure, type DialWaitingAgent, type DialWaitingTime,
@@ -83,12 +83,11 @@ export interface DialUsage {
 
 type FirstAgentBucket = typeof DIAL_FIRST_AGENT_BUCKETS[number]
 type VoiceOutcome = typeof DIAL_VOICE_OUTCOMES[number]
-/** What a waiting card became (docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes"). */
-export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown'
-/** An end that has one. Clarify's asks the agent back, and has none (Diego, 2026-12-01). */
-type WaitingEnd = Exclude<NoticeEnd, 'clarified'>
+/** What a waiting card became (docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes"; `clarified`, D3 of
+ *  docs/plans/2026-12-02-notice-long-design.md). */
+export type WaitingOutcome = `answered_${DialWaitingTime}` | 'unprompted' | 'maybe' | 'none' | 'unknown' | 'clarified'
 /** The ends that are the person's own act, who may have answered another of that agent's asks. */
-const PERSONS: ReadonlySet<WaitingEnd> = new Set(['tapped', 'spoken', 'said'] as const)
+const PERSONS: ReadonlySet<NoticeEnd> = new Set(['tapped', 'spoken', 'said'] as const)
 
 const DAY_MS = 86_400_000
 // The spec's measures: delivered is a turn within 10 s, the wrong-agent proxies are 30 s and 10 s.
@@ -133,8 +132,10 @@ export function waitingAgent({ host, keys, who }: Pick<NoticeCaller, 'host' | 'k
 /** What a waiting card became, [ms] after it was shown. Where the devices hear the person's prompt, an agent's close with
  *  none is no answer, and a card gone with none was answered by nobody; a tap and the dial's plain words are the person's,
  *  who may have answered. In a Harness pane, or with no engine named, the close is the agent's word alone, and any other end
- *  cannot be told. A Voice on the card that reached its agent is its answer, whatever was heard. */
-export function waitingOutcome(agent: DialWaitingAgent, end: WaitingEnd, prompted: boolean, ms: number): WaitingOutcome {
+ *  cannot be told. A Voice on the card that reached its agent is its answer, whatever was heard. Clarify asks its agent the
+ *  question again, which is no answer, whoever prompted it: of the kinds it can end, a name of its own. */
+export function waitingOutcome(agent: DialWaitingAgent, end: NoticeEnd, prompted: boolean, ms: number): WaitingOutcome {
+  if (end === 'clarified' && (DIAL_WAITING_CLARIFIED as readonly string[]).includes(agent)) return 'clarified'
   const heard = (DIAL_WAITING_HEARD as readonly string[]).includes(agent)
   if (end === 'replied' || (end === 'done' && (prompted || !heard))) return `answered_${bucket(ms, WAITING_EDGES, DIAL_WAITING_TIMES)}`
   if (end === 'done') return 'unprompted'
