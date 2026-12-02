@@ -160,6 +160,40 @@ describe('agents held until a service is ready', () => {
     await vi.waitFor(() => expect(lines(h, 'could not launch from held')).toEqual(['[restore] 4 · could not launch from held · Error']))
   })
 
+  describe('a pass with more rows than flights says what every row it tried came to, those it turned away too', () => {
+    /** [h]'s restore, a second a flight, as a slot's wait can take (Windows VM, 2026-12-02). */
+    const slow = (h: ReturnType<typeof setup>) => {
+      const answer = h.restore.getMockImplementation()!
+      h.restore.mockImplementation((only, current) => new Promise((done) => { setTimeout(() => done(answer(only, current)), 1_000) }))
+    }
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('every row it launched', async () => {
+      const h = setup(Array.from({ length: 8 }, (_, index) => row(String(index), HELD)))
+      slow(h)
+      await h.held.boot(async () => {})
+      const pass = h.held.restoreHeld()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await pass
+      expect(lines(h, '[restore] held ·')).toEqual(['[restore] held · every service · launched 8 of 8'])
+    })
+
+    it('every row it held for a folder, on its first line', async () => {
+      // Eight held for another service whose folders do not answer.
+      const h = setup(Array.from({ length: 8 }, (_, index) => row(String(index), HELD)), (only) => {
+        for (const id of only) h.registry.get(id)!.launch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+        return summary({ held: [...only] })
+      })
+      slow(h)
+      await h.held.boot(async () => {})
+      const pass = h.held.restoreHeld()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await pass
+      expect(lines(h, '[restore] held ·')[0]).toBe('[restore] held · every service · launched 0 of 8 · 8 still waiting · 8 for a folder')
+    })
+  })
+
   it('names the service a row is held for, and none for any other', () => {
     expect(heldFor(row('a', HELD))).toBe('models')
     expect(heldFor(row('a', { state: 'ready' }))).toBeNull()
