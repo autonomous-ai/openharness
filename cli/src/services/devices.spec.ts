@@ -12683,6 +12683,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const rests = vi.spyOn(ObservedSource.prototype, 'rests')
         const all = listed()
         await plugged([NEEDS], async ([dial]) => {
+          // Its mod asks for words, so with the switch on the press would wait for its rest: only the switch refuses this one.
+          void polls(all.port)
           all.port.observed(hook('turn-start'))
           recorded('busy')
           const id = ring(all.listener, ASK)
@@ -14431,6 +14433,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const id = ring(listener, ASK)
           await advance(NOTICE_AGENT_MS)
           recorded('idle')
+          // Its mod asks for words, so a press with the switch on would reach it: only the switch refuses this one.
+          void polls(port)
           const route = vi.spyOn(host(), 'sendTurn')
           expect(await host().clarify(id)).toEqual(NOT_SENT)
           expect(route).not.toHaveBeenCalled()
@@ -23307,6 +23311,8 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(false)
           const all = await resting(ASK)
           const clarified = vi.spyOn(Notices.prototype, 'clarified')
+          // Its plugin asks for words, so a press with the switch on would reach it: only the switch refuses this one.
+          void taking(all.port, 'claude')
           expect(await host().clarify(all.ids[0])).toMatchObject({ ok: false })
           expect(clarified).not.toHaveBeenCalled()
           all.port.observed(hook('turn-start'))
