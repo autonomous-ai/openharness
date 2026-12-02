@@ -32,6 +32,25 @@ describe('the text of a reply', () => {
     )
   })
 
+  const full = `Waiting · ${'a'.repeat(452)} · Suggest: rebase`
+
+  it('Reply quotes the whole text, 480 letters whole', () => {
+    expect([...full]).toHaveLength(480)
+    expect(replyText('ok', card({ full }), NOW).endsWith(`> ${JSON.stringify(full)}`)).toBe(true)
+  })
+
+  it('Clarify quotes the whole text', () => {
+    expect(clarifyText(card({ full }), NOW).endsWith(`> ${JSON.stringify(full)}`)).toBe(true)
+  })
+
+  it('a card with none quotes its line, as today', () => {
+    expect(replyText('ok', card(), NOW).endsWith('> "Waiting · Merge it? · Suggest: merge"')).toBe(true)
+  })
+
+  it('a quote is cut at 480 letters, never 120', () => {
+    expect(replyQuote('a'.repeat(600))).toBe(`> ${JSON.stringify(`${'a'.repeat(479)}…`)}`)
+  })
+
   // Diego, 2026-12-01: the question is asked again in the agent's own app, and nothing rings.
   it('says to ring nobody', () => {
     const text = clarifyText(card(), NOW)
@@ -87,8 +106,8 @@ describe("a notice's line in the prompt", () => {
     ['a heading', '# x', '# x'],
     ['a file', '@file', '@file'],
     ['239 bytes of two-byte letters', `${'é'.repeat(119)}a`, `${'é'.repeat(119)}a`],
-    ['120 emojis', '😀'.repeat(120), '😀'.repeat(120)],
-    ['121 emojis', '😀'.repeat(121), `${'😀'.repeat(119)}…`],
+    ['480 emojis', '😀'.repeat(480), '😀'.repeat(480)],
+    ['481 emojis', '😀'.repeat(481), `${'😀'.repeat(479)}…`],
     ['one space', ' ', ''],
   ]
 
