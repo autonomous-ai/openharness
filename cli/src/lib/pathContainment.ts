@@ -13,6 +13,7 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative } from 'node:path'
 import { env } from '../config/env.js'
+import { checkFolder } from './folderCheck.js'
 
 /**
  * Whether `path` IS `root` or sits below it. Both are compared as text, so both must already be real
@@ -43,6 +44,9 @@ export function staysInside(rel: string): boolean {
  */
 export async function withinRoots(target: string, roots: readonly string[]): Promise<boolean> {
   if (env.HARNESS_FS_BROWSE_UNRESTRICTED === '1') return true
-  const resolved = await Promise.all(roots.map((root) => realpath(root).catch(() => '')))
+  // A root on a computer that does not answer is dropped unresolved too: the roots are every agent's folder, and on
+  // Windows a realpath of a share whose computer does not answer holds a pool thread of the core's for 43 s
+  // (lib/folderCheck.ts), one for each such agent at every request.
+  const resolved = await Promise.all(roots.map(async (root) => await checkFolder(root) === 'not-answering' ? '' : realpath(root).catch(() => '')))
   return resolved.some((root) => root && within(root, target))
 }

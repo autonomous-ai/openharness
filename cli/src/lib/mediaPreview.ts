@@ -5,7 +5,8 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentTmpRoot } from './agentTmp.js'
-import { withinRoots } from './pathContainment.js'
+import { checkFolderAgain } from './folderCheck.js'
+import { within, withinRoots } from './pathContainment.js'
 
 // Base64 inside an E2EE JSON envelope stays below 256 KiB per reply. The client
 // requests bounded chunks, so neither machine holds an entire video in memory.
@@ -135,6 +136,9 @@ export async function readMediaPreviewChunk(
     fail('MEDIA_INVALID_REQUEST')
   }
   const { path: requestedPath, workspaceOnly } = resolveTarget(root, target)
+  // A file in the agent's folder is asked of its folder with a call first: on Windows in the core's process, where a call
+  // on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+  if (within(root, requestedPath) && await checkFolderAgain(root) === 'not-answering') fail('MEDIA_READ_FAILED')
   try {
     const canonicalPath = await realpath(requestedPath)
     if (!(await withinRoots(canonicalPath, workspaceOnly ? [root] : [root, ...extraRoots]))) fail('MEDIA_INVALID_REQUEST')

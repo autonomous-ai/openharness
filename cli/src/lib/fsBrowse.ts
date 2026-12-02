@@ -1,6 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'os'
 import { isAbsolute, resolve } from 'path'
+import { checkFolderAgain } from './folderCheck.js'
 import { withinRoots } from './pathContainment.js'
 
 export interface DirEntry { name: string; isDir: true }
@@ -57,6 +58,9 @@ async function readDir(path: string): Promise<ListDirResult | ListDirError> {
   // Two spellings of one folder: the browser keeps showing the path the person picked, while the
   // fence — and every read below it — uses the folder that path actually opens.
   const requested = resolve(target)
+  // Asked with a call before any other on the folder: on Windows the picker is answered in the core's process, where a
+  // call on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+  if (await checkFolderAgain(requested) === 'not-answering') return { error: 'UNAVAILABLE' }
   let resolved: string
   try {
     resolved = await realpath(requested)

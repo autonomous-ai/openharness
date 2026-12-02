@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { plausibleBranchName } from './agentNames.js'
 import { placeholderBranch, worktreeFolderName } from './branchNames.js'
+import { checkFolderAgain } from './folderCheck.js'
 import { withinRoots } from './pathContainment.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { systemProgram } from './windows/powershell.js'
@@ -136,6 +137,10 @@ async function refreshBranches(path: string): Promise<Map<string, string[] | nul
  */
 export async function readGitProject(requested: string, options: { refresh?: boolean; knownRoots?: string[] } = {}) {
   if (!validProjectPath(requested)) return { error: 'INVALID_PATH' }
+  // A person's request, asked with a call before any other on the folder: on Windows the projects service runs in the
+  // core's process, where a call on a share whose computer does not answer holds a pool thread for 43 s
+  // (lib/folderCheck.ts). Git could not be asked there.
+  if (await checkFolderAgain(requested) === 'not-answering') return { error: 'GIT_UNAVAILABLE' }
   let path: string
   // A folder that is gone reads as "not a Git project", which is what running git in it used to
   // report (exit 128) — a deleted folder is not a malformed request.

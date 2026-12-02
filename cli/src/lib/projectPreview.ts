@@ -4,6 +4,7 @@ import { constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
+import { checkFolderAgain } from './folderCheck.js'
 import { insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import { withinRoots } from './pathContainment.js'
@@ -14,6 +15,9 @@ const exec = promisify(execFile)
  * home or an agent's known workspace; all Git commands are read-only/bounded. */
 export async function projectPreview(path: string, knownRoots: string[] = []) {
   if (!isAbsolute(path) || path.length > 4096 || /[\x00-\x1f\x7f]/.test(path)) return { error: 'INVALID_PATH' }
+  // A person's request, asked with a call before any other on the folder: on Windows in the core's process, where a call
+  // on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+  if (await checkFolderAgain(path) === 'not-answering') return { error: 'UNREADABLE' }
   try {
     const target = await realpath(path)
     if (!(await withinRoots(target, [homedir(), ...knownRoots]))) return { error: 'FORBIDDEN' }

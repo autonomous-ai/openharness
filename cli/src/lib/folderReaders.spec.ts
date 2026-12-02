@@ -15,13 +15,14 @@ import { readMediaPreviewChunk } from './mediaPreview.js'
 import { withinRoots } from './pathContainment.js'
 import { projectPreview } from './projectPreview.js'
 
-/** Folders the folder check says do not answer, and every path a call was made on: the rest is the real one. */
+/** Computers that do not answer, every folder on them as the folder check says, and every path a call was made on:
+ *  the rest is the real one. */
 const dead = vi.hoisted(() => new Set<string>())
 const asked = vi.hoisted((): string[] => [])
 vi.mock('./folderCheck.js', async (real) => {
   const actual = await real<typeof import('./folderCheck.js')>()
   const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
-    async (path: string) => dead.has(path) ? 'not-answering' as const : check(path)
+    async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : check(path)
   return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
 })
 vi.mock('node:fs/promises', async (real) => {
@@ -34,31 +35,32 @@ vi.mock('node:fs/promises', async (real) => {
   }
 })
 
-const AWAY = '//192.0.2.1/x/p'
-const onAway = () => asked.filter((path) => path.includes('192.0.2.1'))
+const HOST = '192.0.2.1'
+const AWAY = `//${HOST}/x/p`
+const onAway = () => asked.filter((path) => path.includes(HOST))
 afterEach(() => { dead.clear(); asked.length = 0 })
 
 describe('a folder on a computer that does not answer (Windows), asked of the projects service', () => {
   it('has its Git shape refused as Git could not be asked, with no call on it', async () => {
-    dead.add(AWAY)
+    dead.add(HOST)
     expect(await readGitProject(AWAY)).toEqual({ error: 'GIT_UNAVAILABLE' })
     expect(onAway()).toEqual([])
   })
 
   it('has its preview refused as unreadable, with no call on it', async () => {
-    dead.add(AWAY)
+    dead.add(HOST)
     expect(await projectPreview(AWAY)).toEqual({ error: 'UNREADABLE' })
     expect(onAway()).toEqual([])
   })
 
   it('has its subfolders refused as unavailable, with no call on it', async () => {
-    dead.add(AWAY)
+    dead.add(HOST)
     expect(await listDir(AWAY)).toEqual({ error: 'UNAVAILABLE' })
     expect(onAway()).toEqual([])
   })
 
   it('has its media refused as unreadable, with no call on it', async () => {
-    dead.add(AWAY)
+    dead.add(HOST)
     await expect(readMediaPreviewChunk(AWAY, 'render.png', 0)).rejects.toThrow('MEDIA_READ_FAILED')
     expect(onAway()).toEqual([])
   })
@@ -66,7 +68,7 @@ describe('a folder on a computer that does not answer (Windows), asked of the pr
   it('is no root of a fence, and no call is made on it, as the folders agents run in are every agent\'s', async () => {
     const folder = await realpath(await mkdtemp(join(tmpdir(), 'harness-fence-')))
     try {
-      dead.add(AWAY)
+      dead.add(HOST)
       expect(await withinRoots(folder, [AWAY, folder])).toBe(true)
       expect(await withinRoots(join(AWAY, 'src'), [AWAY])).toBe(false)
       expect(onAway()).toEqual([])
