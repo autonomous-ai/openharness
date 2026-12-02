@@ -10,6 +10,13 @@ import { fakeCore } from '../testing/fakeCore.js'
 import { startViewers } from './viewers.js'
 
 const built = vi.hoisted(() => ({ ledger: [] as any[], viewers: [] as any[], verdicts: [] as any[], order: [] as string[], forwarders: [] as any[], surfaces: [] as any[] }))
+/** Folders the folder check says do not answer (lib/folderCheck.ts); every other is a folder. */
+const dead = vi.hoisted(() => new Set<string>())
+vi.mock('../lib/folderCheck.js', async (real) => ({
+  ...await real<object>(), checkFolder: async (path: string) => dead.has(path) ? 'not-answering' as const : 'folder' as const,
+}))
+/** The checks asked so far have answered. */
+const answered = () => new Promise((resolve) => setImmediate(resolve))
 // The streams and the rendered surfaces are tested where they live (lib/viewerForwarder.spec.ts,
 // lib/interactiveViewer.spec.ts); here, only that the service hands them what it holds.
 vi.mock('../lib/viewerForwarder.js', () => ({
@@ -126,7 +133,7 @@ describe('the DSH viewers service', () => {
     vi.mocked(installedDsh).mockReturnValue(blender as never)
     vi.mocked(catalogEntry).mockReturnValue(undefined)
   })
-  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks() })
+  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); dead.clear() })
 
   it('stops the viewers an earlier daemon left running before it starts any of its own', () => {
     const { ledger, viewers, verdicts } = setup()
@@ -220,6 +227,22 @@ describe('the DSH viewers service', () => {
       attach(agent())
       expect(verdicts.watch).toHaveBeenCalledWith('a1', join('/work/scene', '.harness/verdict.json'))
       expect(viewers.start).toHaveBeenCalledWith('a1', blender, '/work/scene')
+    })
+
+    it('touches nothing in a folder on a computer that does not answer (Windows), until a later look finds it', async () => {
+      // On Windows the viewers run in the core's process, and the watch makes the folder and reads it synchronously: a
+      // call on a share whose computer does not answer holds the core for 43 s (lib/folderCheck.ts).
+      const { viewers, verdicts, attach } = setup()
+      const away = agent({ cwd: '//192.0.2.1/x/p' })
+      dead.add('//192.0.2.1/x/p')
+      attach(away)
+      await answered()
+      expect(verdicts.watch).not.toHaveBeenCalled()
+      expect(viewers.start).not.toHaveBeenCalled()
+      dead.clear()
+      attach({ ...away })
+      await vi.waitFor(() => expect(viewers.start).toHaveBeenCalledWith('a1', blender, '//192.0.2.1/x/p'))
+      expect(verdicts.watch).toHaveBeenCalledWith('a1', join('//192.0.2.1/x/p', '.harness/verdict.json'))
     })
 
     it('watches only the verdict of a harness with no viewer', () => {
