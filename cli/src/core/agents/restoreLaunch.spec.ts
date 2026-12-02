@@ -283,6 +283,16 @@ it('keeps unadmitted external work held before workspace checks, service prepara
   }
 })
 
+// The adoption holds it for its folder when its computer does not answer (externalResume.ts): a held pass rewriting it
+// as held for search would drop it from the start's count of rows held for a folder, and its restart's call.
+it('keeps unadmitted external work its adoption held for its folder held for it, asking nothing', async () => {
+  const { deps, build } = setup()
+  const launch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+  const pending = { ...entry, sessionId: '', externalResume: { phase: 'waiting' }, launch } as RegisteredSession
+  expect(await build(pending, { current: () => true })).toEqual({ held: 'folder', holdScope: 'workspace', detail: FOLDER_HELD })
+  expect(deps.checkFolder).not.toHaveBeenCalled()
+})
+
 // A first launch the guard held (no conversation, `startsAgain`): its own pane is the held shell, and its request is
 // rebuilt from the receipt the row names (2026-11-25).
 const guardHeldLaunch = { state: 'held', service: 'native', nativeToken: 'token-1', startsAgain: true, detail: 'Starting again.' } as const
