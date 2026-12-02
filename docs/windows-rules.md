@@ -269,6 +269,17 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   listing (`removeInline` in `cli/src/lib/uninstall/removal.ts`). Tests: the `removeInline` cases of
   `cli/src/lib/uninstall/removal.spec.ts`, and "the inline removal pass" in `removal.real.spec.ts`, which deletes a
   file another process holds open.
+- **A folder on a computer that does not answer holds a call for 43 s.** A saved agent whose folder was on a network
+  share of such a computer held the core's start past the master's 30 s bound, so the master killed it as hung, and a
+  few starts later the core was in safe mode. Measured 2026-12-02: a synchronous `stat`, `realpath` or `exists` on a new
+  such computer took 43 s and blocked the whole core; the next on the same computer took 3 ms, as Windows remembers the
+  failure for a while. An asynchronous `stat` frees the event loop but holds one of libuv's four pool threads for those
+  43 s, so from the fourth such computer on a `stat` on `C:` waited 43 s too. A folder an agent works in is asked
+  through `checkFolder` (`cli/src/lib/folderCheck.ts`) before any synchronous call on it: on Windows it bounds each
+  caller at 2 s, makes one call per root, holds at most two pool threads on roots not known to answer, and remembers a
+  root that did not answer. Tests: the "Windows" cases of `cli/src/lib/folderCheck.spec.ts`, among them "a share that
+  does not answer is not-answering at the bound", "one call per root" and "at most two calls on roots not known to
+  answer".
 
 ## 4. Screens a person sees
 
