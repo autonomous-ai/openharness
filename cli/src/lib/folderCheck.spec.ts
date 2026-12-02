@@ -828,16 +828,24 @@ describe('folderCheck', () => {
     }
     for (const path of [local, quiet]) expect((await roots.ask(path)).answer, path).toBe('not-answering')
     const calls = roots.calls.length
-    // Two more: the two oldest idle ones leave, and their memory with them; the one with a pending call stays.
+    // Two more: the two oldest idle roots not remembered as not answering leave (each folder on c: is a root of its
+    // own, so a core with a few hundred of them turns these over); forgotten, a computer that does not answer would be
+    // asked again at every held pass. The one with a pending call stays.
     for (const path of ['\\\\new1\\s\\p', '\\\\new2\\s\\p']) {
       await roots.ask(path)
       await roots.resolve(path, 'dir')
     }
-    await roots.ask(local)
-    await roots.ask(quiet)
-    expect(roots.calls).toHaveLength(calls + 4)
+    for (const path of [local, quiet]) expect((await roots.ask(path)).answer, path).toBe('not-answering')
+    expect(roots.calls).toHaveLength(calls + 2)
     await roots.ask(`${busy}\\q`)
-    expect(roots.calls).toHaveLength(calls + 4)
+    expect(roots.calls).toHaveLength(calls + 2)
+    // Every idle root remembered as not answering: the oldest of them leaves, so the memory stays bounded.
+    for (let n = 0; n < ROOTS_KEPT; n++) {
+      await roots.ask(`\\\\d${n}\\s\\p`)
+      await roots.reject(`\\\\d${n}\\s\\p`, 'UNKNOWN')
+    }
+    await roots.ask(local)
+    expect(roots.calls).toHaveLength(calls + 2 + ROOTS_KEPT + 1)
   })
 
   it('Windows: a canonical path is taken once, and the one answered least recently leaves first', async () => {
