@@ -12678,6 +12678,20 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         })
       })
 
+      it('off, pressed while its agent works is refused at once, and waits for nothing', async () => {
+        vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(false)
+        const rests = vi.spyOn(ObservedSource.prototype, 'rests')
+        const all = listed()
+        await plugged([NEEDS], async ([dial]) => {
+          all.port.observed(hook('turn-start'))
+          recorded('busy')
+          const id = ring(all.listener, ASK)
+          await press(dial, id, 'press-1')
+          expect(framed(dial, 'clarify.result')).toEqual([answer(id, 'press-1')])
+          expect(rests).not.toHaveBeenCalled()
+        })
+      })
+
       // A person told that it did not reach would press again, and the agent would be asked twice.
       it('on, that reached its agent says so, though the desk throws at clarified', async () => {
         const { port, listener } = listed()
@@ -12912,6 +12926,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           port.observed(hook('turn-start', SESS_2))
           port.observed(asked({ sessionId: 'sess-2' }))
           await rings(dials, ID_2, IN_ORCA)
+        })
+      })
+
+      // Turned off by its switch (D3): the press is refused, the turn that follows is the person's, and nothing of it is quiet.
+      it('off, rings on each, and no row\'s act holds Clarify', async () => {
+        vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(false)
+        await asking(async ({ port }, dials) => {
+          expect(rows().map(({ act }) => act)).toEqual(['v'])
+          port.observed(asked())
+          await vi.advanceTimersByTimeAsync(1_000)
+          for (const dial of dials.slice(0, 2)) expect(words(dial)).toEqual([[ID, IN_ORCA]])
+          const wait = rows().find(({ kind }) => kind === 'wait')!
+          expect(rang(dials[2])).toEqual([`${wait.id} take`])
+          expect(rows().filter(({ act }) => act.includes('c'))).toEqual([])
+        }, async ({ port, listener }) => {
+          recorded('idle')
+          listener.nudge({ engine: 'claude', sessionId: 'sess-1', ask: false })
+          void polls(port)
+          const id = ring(listener, ASK)
+          expect(await host().clarify(id)).toEqual({ ok: false, message: 'Not sent. Try again.' })
+          port.observed(hook('turn-start'))
+          recorded('busy')
         })
       })
     })
@@ -14379,6 +14415,82 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           }, { over: { orca: { ...orca, platform: 'darwin' }, tty: async () => undefined }, first: at })
         })
       })
+
+      // Turned off by its switch (D3): the press is refused, the turn that follows is the person's, and every notice of it rings.
+      describe('off, by its switch', () => {
+        beforeEach(() => { vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(false) })
+        /** The same press, refused, its card closed by its agent, and the start of the turn that would be Clarify's. */
+        const pressed = async (all: Rig, reported?: true) => {
+          const { port, listener } = all
+          if (reported) {
+            port.observed(hook('turn-start'))
+            port.observed(hook('turn-stop'))
+            reports(all)
+            await advance(STOP_HOOK_GRACE_MS)
+          }
+          const id = ring(listener, ASK)
+          await advance(NOTICE_AGENT_MS)
+          recorded('idle')
+          const route = vi.spyOn(host(), 'sendTurn')
+          expect(await host().clarify(id)).toEqual(NOT_SENT)
+          expect(route).not.toHaveBeenCalled()
+          route.mockRestore()
+          expect(listener.noticeDone({ ...SESS_1 }, id)).toEqual({ closed: 1 })
+          opens(hook('turn-start'))(all)
+          recorded('busy')
+        }
+        const nothingOfIt = () => {
+          expect(logs.filter((line) => /not needed [1-9]|· not needed ·|rule:clarify|clarify open|notice · clarify/.test(line))).toEqual([])
+          expect(orcaRuns).toEqual([])
+        }
+
+        // No end that another Clarify makes, as none is sent.
+        const alone = ENDS.filter(({ twice, why }) => !twice && why !== 'the 21st agent\'s' && !why.startsWith('a Clarify'))
+        it.each(alone.map((end) => [end.why, end] as const))(
+          'a notice rings in that turn, and after %s', async (_, { reported, given, held, ends: over }) => {
+            await onThree(async (all, dials) => {
+              await pressed(all, reported)
+              await given?.(all)
+              if (held !== false) {
+                expect(say(all, LINE)).toEqual(SHOWN)
+                await advance(NOTICE_AGENT_MS)
+                done(all, 'all')
+                opens(hook('turn-start'))(all)
+                recorded('busy')
+              }
+              await over(all)
+              await loud(all, dials)
+              nothingOfIt()
+            })
+          })
+
+        it('the second look is as ever', async () => {
+          await onThree(async (all) => {
+            await pressed(all)
+            expect(asks(all)).toBe('yes')
+            nothingOfIt()
+          })
+        })
+
+        it('the end, its failure and a prompt of it are as ever', async () => {
+          readers.answer.mockResolvedValue(ANSWER)
+          await onThree(async (all, dials) => {
+            await pressed(all)
+            await ends(all)
+            expect(calls('summary').at(-1)!.slice(0, 4)).toEqual([ID, ANSWER, ANSWER, 'alert'])
+            opens(hook('turn-start'))(all)
+            forget(dials)
+            opens(asked())(all)
+            await advance(1_000)
+            for (const dial of dials.slice(0, 2)) expect(framed(dial, 'question')).toHaveLength(1)
+            expect(rang(dials[2])).toEqual([`${rows()[0].id} take`])
+            await answered()
+            opens(hook('turn-error'))(all)
+            expect(calls('turnError')).toEqual([[ID, '']])
+            nothingOfIt()
+          })
+        })
+      })
     })
 
     describe('in the dial\'s usage counts', () => {
@@ -14568,6 +14680,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       /** Those a press of the dial, its answer or a second look could move. */
       const moved = (counts: Record<string, number>) =>
         Object.keys(counts).filter((name) => /^dial_(?:(?:used|voice|open|nudge|wait|value|draft)_|notice_waiting_\w+_(?:answered_|unprompted|maybe|none|unknown|clarified))/.test(name))
+
+      // Off, by its switch (D3): the dial that sends it all the same is not even used.
+      it('a Clarify, off, counts nothing', async () => {
+        vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(false)
+        const { port, listener } = devices()
+        port.swarms(null)
+        port.observed(hook('session-start'))
+        await plugged([NEEDS], async ([dial]) => {
+          void polls(port)
+          const id = ring(listener, LINE)
+          dial.say({ t: 'clarify', id, requestId: 'press-1' })
+          await vi.advanceTimersByTimeAsync(11_000)
+          expect(framed(dial, 'clarify.result')).toEqual([{ t: 'clarify.result', id, requestId: 'press-1', ...NOT_SENT }])
+        })
+        const counts = await counted(port)
+        expect(counts).toMatchObject({ dial_notice_shown: 1 })
+        expect(moved(counts)).toEqual([])
+      })
 
       // Diego, 2026-11-30: it asks the agent back, so it answers nothing and nobody was there.
       it('a Clarify, on, is use of the dial and no answer: its card\'s wait ends with none, and the next ring is a wait of its own', async () => {
@@ -23172,6 +23302,17 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
           closeOne(all, 'claude', all.ids[0])
           expect(await waiting(all.port)).toEqual(said('claude', { shown: 1, unprompted: 1 }))
         })
+
+        it('off, by its switch, ends no card: the same start is the person\'s, and marks it', async () => {
+          vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(false)
+          const all = await resting(ASK)
+          const clarified = vi.spyOn(Notices.prototype, 'clarified')
+          expect(await host().clarify(all.ids[0])).toMatchObject({ ok: false })
+          expect(clarified).not.toHaveBeenCalled()
+          all.port.observed(hook('turn-start'))
+          closeOne(all, 'claude', all.ids[0])
+          expect(await waiting(all.port)).toEqual(said('claude', { shown: 1, answered_30s_to_2m: 1 }))
+        })
       })
 
       // Mark and close are two things.
@@ -23663,15 +23804,23 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       })
 
       // Clarify's turn rings nothing (docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn"), and its stops are
-      // reports like any other: one that asks is an ask that did not ring.
-      it.each<[what: string, run: Run, answer: string, counts: Record<string, number>]>([
-        ['its notice rings nowhere: an ask not rung in', (_, listener) => {
+      // reports like any other: one that asks is an ask that did not ring. Off by its switch (D3), the press is refused: the
+      // turn after it is the person's, counted as main's.
+      it.each<[rule: 'on' | 'off', what: string, run: Run, answer: string, counts: Record<string, number>]>([
+        ['on', 'its notice rings nowhere: an ask not rung in', (_, listener) => {
           rings(listener, 'sess-1', LATER, { result: 'not needed' })
           stop(listener, 'sess-1', true, false)
         }, 'nudged', claude(2, 1)],
-        ['an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, false), 'nudged', claude(2, 1)],
-        ['no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
-      ])('the turn after a press of Clarify: %s', async (_, run, answer, counts) => {
+        ['on', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, false), 'nudged', claude(2, 1)],
+        ['on', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
+        ['off', 'a notice: an ask rung in', (_, listener) => {
+          rings(listener, 'sess-1', LATER)
+          stop(listener, 'sess-1', true, false)
+        }, 'notice', claude(2, 1, 1)],
+        ['off', 'an ask, with no notice', (_, listener) => stop(listener, 'sess-1', true, true), 'yes', claude(2, 1)],
+        ['off', 'no ask', (_, listener) => stop(listener, 'sess-1', false, false), 'no ask', claude(2)],
+      ])('the turn after a press of Clarify, which is %s: %s', async (rule, _, run, answer, counts) => {
+        if (rule === 'off') vi.spyOn(NOTICE_RULES, 'clarify', 'get').mockReturnValue(false)
         const { port, listener } = withNotices()
         port.observed(hook('turn-start', { relayed: true }))
         port.observed(hook('turn-stop'))
@@ -23681,9 +23830,9 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         recorded('idle')
         const poll = port.inboxPoll({ pollId: 'p1', sessionId: 'sess-1' })
-        expect(await host().clarify(id)).toMatchObject({ ok: true })
-        await poll
-        // What rang before the press is of no turn after it.
+        expect(await host().clarify(id)).toMatchObject({ ok: rule === 'on' })
+        if (rule === 'on') await poll
+        // What rang before the press is of no turn after it, either way.
         port.observed(hook('turn-start'))
         recorded('busy')
         logs.length = 0
