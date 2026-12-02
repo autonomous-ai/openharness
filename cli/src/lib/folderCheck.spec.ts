@@ -925,6 +925,37 @@ describe('folderCheck', () => {
     expect(folders.canonical('\\\\nas\\s\\p')).toBe('\\\\nas\\s\\real')
   })
 
+  it('Windows: the real paths of a share that stops answering once its folders answered hold one pool thread, and C: still answers', async () => {
+    // libuv's four pool threads: each stat and real path holds one until it settles, and waits for one when none is free.
+    let threads = 4
+    const queued: (() => void)[] = []
+    const pooled = <T>(work: () => Promise<T>): Promise<T> => {
+      const begun = threads > 0 ? (threads--, Promise.resolve()) : new Promise<void>((start) => { queued.push(start) })
+      return begun.then(work).finally(() => { const next = queued.shift(); if (next) next(); else threads++ })
+    }
+    // Its computer stops answering right after its folders answered: a real path taken there never settles.
+    const share = '\\\\nas\\s'
+    let open = 0, most = 0
+    const fs = <T>(path: string, work: () => Promise<T>): Promise<T> => {
+      if (folderRoot(path) !== share) return pooled(work)
+      most = Math.max(most, ++open)
+      return pooled(work).finally(() => { open-- })
+    }
+    const folders = rig('win32', {
+      known: ['c:'],
+      stat: (path) => fs(path, async () => ({ isDirectory: () => true })),
+      realpath: (path) => fs(path, () => folderRoot(path) === share ? new Promise<string>(() => {}) : Promise.resolve(path)),
+    })
+    const checks: { readonly answer: FolderAnswer | undefined }[] = []
+    for (const name of ['a', 'b', 'c', 'd']) checks.push(await folders.ask(`${share}\\${name}`))
+    await folders.advance(FOLDER_BOUND_MS)
+    expect(most).toBe(1)
+    const local = await folders.ask('C:\\work')
+    expect(local.answer).toBe('folder')
+    // One call a root: the checks behind the first folder's real path wait for it, and its missed bound quiets the share.
+    expect(checks.map((check) => check.answer)).toEqual(['folder', 'not-answering', 'not-answering', 'not-answering'])
+  })
+
   it('Windows: a folder that answers only past its bound keeps no real path, and none is taken', async () => {
     const folders = rig()
     const slow = await folders.ask('C:\\work')
