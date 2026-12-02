@@ -7,10 +7,23 @@ import * as privateState from '../lib/secureState.js'
 import { OrchestratorService, hasSavedProjects, type OrchestratorDependencies } from './service.js'
 import { OrchestratorError, type Task } from './model.js'
 import { orchestratorRequest } from './wire.js'
+import { FOLDER_NOT_ANSWERING } from '../lib/workspaceCheck.js'
 
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path a
+ *  folder call is made on: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const asked = vi.hoisted((): string[] => [])
+vi.mock('../lib/folderCheck.js', async (real) => {
+  const actual = await real<typeof import('../lib/folderCheck.js')>()
+  const answer = (check: (path: string) => Promise<'folder' | 'missing' | 'not-answering'>) =>
+    async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : check(path)
+  return { ...actual, checkFolder: answer(actual.checkFolder), checkFolderAgain: answer(actual.checkFolderAgain) }
+})
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, rm: vi.fn(actual.rm) }
+  const counted = <Call extends (path: never, ...rest: never[]) => unknown>(call: Call) =>
+    ((path: string, ...rest: never[]) => { asked.push(String(path)); return call(path as never, ...rest) }) as unknown as Call
+  return { ...actual, rm: vi.fn(actual.rm), stat: counted(actual.stat), realpath: counted(actual.realpath), mkdir: counted(actual.mkdir) }
 })
 
 // Pass-through, each call that could write a file recorded: what a save does to its target.
@@ -50,7 +63,7 @@ describe('durable orchestrator lifecycle', () => {
     }
     service = new OrchestratorService(deps)
   })
-  afterEach(() => { service.stop(); vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) })
+  afterEach(() => { service.stop(); vi.restoreAllMocks(); dead.clear(); asked.length = 0; rmSync(root, { recursive: true, force: true }) })
 
   it('starts once, preserves permissions, and rejects a conflicting creation retry', async () => {
     await Promise.all([start(), start()]); await active()
@@ -354,6 +367,25 @@ describe('durable orchestrator lifecycle', () => {
     const file = join(root, 'file'); writeFileSync(file, 'not a directory')
     for (const cwd of ['relative/path', `${root}\n`, file]) await expect(service.start({ id, engine: 'claude', prompt: 'Test', cwd })).rejects.toMatchObject({ code: 'INVALID_CWD' })
     expect(launches).toHaveLength(0)
+  })
+  it('refuses a project folder on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the orchestrator runs in the core's process, where a stat of a share whose computer does not answer
+    // holds a pool thread for 43 s, and the folder's own checks below it are synchronous.
+    dead.add('192.0.2.1')
+    await expect(service.start({ id, engine: 'claude', prompt: 'Test', cwd: '//192.0.2.1/x/p' }))
+      .rejects.toMatchObject({ code: 'INVALID_CWD', message: FOLDER_NOT_ANSWERING })
+    expect(asked.filter(path => path.includes('192.0.2.1'))).toEqual([])
+    expect(launches).toHaveLength(0)
+  })
+  it('fails a task whose project folder no longer answers (Windows), with no call on it', async () => {
+    await start(); await active()
+    dead.add(root)
+    asked.length = 0
+    service.plan(id, [task('a')])
+    await vi.waitFor(() => expect(tasks()[0].state).toBe('failed'))
+    expect(tasks()[0]).toMatchObject({ uncertain: false, error: FOLDER_NOT_ANSWERING })
+    expect(asked.filter(path => path.includes(root))).toEqual([])
+    expect(launches).toHaveLength(1)
   })
   it('does not start cancelled work while its folder is being prepared', async () => {
     await start(); await active(); service.plan(id, [task('a')]); service.cancel(id, 'a')
