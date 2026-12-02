@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client'
 import { DIAL_FIRST_AGENT_BUCKETS, DIAL_NOTICE_ENGINES, DIAL_NOTICE_KINDS, DIAL_NOTICE_RESULTS, DIAL_OPEN_FAILURES, DIAL_OTHER_APPS,
   DIAL_RECOGNITION, DIAL_SKILL_ENGINES, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_METRICS, DIAL_VALUE_COUNTS, DIAL_VOICE_FAILURES, DIAL_VOICE_OUTCOMES,
-  DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialValueCount, type DialWaitingTime } from '../types/dialUsage.js'
+  DIAL_WAIT_BUCKETS, DIAL_WAITING_AGENTS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES, type DialValueCount, type DialWaitingTime } from '../types/dialUsage.js'
 import { VOICE_USAGE_METRICS } from '../lib/voiceUsage.js'
 
 /** The `dial` section of usage:daily (docs/plans/2026-11-23-dial-usage-counts-design.md, "Daily review"). */
@@ -163,7 +163,8 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
           ...DIAL_WAITING_TIMES.flatMap(t => cards(`answered, ${WAITING_TIME_LABELS[t]}`, `answered_${t}`)),
           ...(DIAL_WAITING_HEARD as readonly string[]).includes(a)
             ? [...cards('closed, no prompt', 'unprompted'), ...cards('maybe', 'maybe'), ...cards('none', 'none')]
-            : cards('cannot tell', 'unknown')]
+            : cards('cannot tell', 'unknown'),
+          ...(DIAL_WAITING_CLARIFIED as readonly string[]).includes(a) ? cards('clarified', 'clarified') : []]
       }) },
       { name: 'First agent on the dial, from a dial connected with an agent running', rows: [
         ...DIAL_FIRST_AGENT_BUCKETS.flatMap(b => line(`First connection ever: ${b}`, distinct(sum(`dial_first_agent_first_${b}_installations`)))),
