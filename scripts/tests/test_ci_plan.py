@@ -573,9 +573,9 @@ class SelectionTests(unittest.TestCase):
                 self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
 
     def test_what_the_windows_folder_specs_import_runs_windows_e2e(self):
-        # windows.yml runs every test file its 'src/lib/windows/' filter takes, and a module only one of them tests from
-        # outside the folder has that run as its one Windows proof: a change to codexRateLimits.ts alone planned no
-        # windows-e2e. On x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on arm64 too.
+        # windows.yml runs every test file its 'src/lib/windows/' filter takes, and what they run from outside that
+        # folder has that run as its one Windows proof: a change to codexRateLimits.ts alone planned no windows-e2e. On
+        # x64 alone, but Windows-only code (ptyHostBackend.ts), which runs on arm64 too.
         full_checkout(self, "cli/src/lib/windows")
         imports = windows_folder_spec_imports(REPOSITORY)
         # An empty walk would pass, and one by a spec's name would miss a spec named otherwise.
