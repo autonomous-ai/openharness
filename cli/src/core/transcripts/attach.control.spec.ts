@@ -33,6 +33,7 @@ vi.mock('node:fs/promises', async original => {
 
 const win = process.platform === 'win32'
 const prompt = (text: string) => JSON.stringify({ type: 'user', uuid: text, message: { role: 'user', content: text } }) + '\n'
+const record = (text: string) => JSON.stringify({ type: 'user.message', data: { content: text }, id: text, parentId: '' }) + '\n'
 const continuation = JSON.stringify({ type: 'attachment', attachment: { type: 'goal_status', met: false, condition: 'finish' } }) + '\n'
 const done = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [], stop_reason: 'end_turn' } }) + '\n'
 const cleanups: Array<() => Promise<void>> = []
@@ -341,8 +342,7 @@ it.each([
 
 
 it.each([false, true])('preserves the known legacy open turn through a held Stop and recovery (retained=%s)', async retained => {
-  const record = (text: string) => JSON.stringify({ type: 'user.message', data: { content: text }, id: text, parentId: '' })
-  const t = setup('inline', record('T1') + '\n')
+  const t = setup('inline', record('T1'))
   t.row.engine = 'copilot'
   // Its stream, in its worker: the fold of T1 leaves its turn open, as Copilot's records do until its agentStop.
   await t.attach.attachSession(t.row)
@@ -350,7 +350,7 @@ it.each([false, true])('preserves the known legacy open turn through a held Stop
   if (retained) {
     t.hooks.onTurnStop({ sessionId: t.row.sessionId })
     await vi.waitFor(() => expect(normalizer.turnOpen).toBe(false), { timeout: 3_000 })
-    appendFileSync(t.file, record('T2') + '\n')
+    appendFileSync(t.file, record('T2'))
     await vi.waitFor(() => expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true), { timeout: 3_000 })
   }
   expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(true)
@@ -364,6 +364,45 @@ it.each([false, true])('preserves the known legacy open turn through a held Stop
   expect(normalizer.turnOpen).toBe(true)
   expect(t.emit).toHaveBeenCalledTimes(sent)
   expect(t.settled).not.toHaveBeenCalled()
+})
+
+/** A Stop and a drain on a row whose recovery is held by an earlier Stop: nothing is told, its turn stays open, it stays held. */
+async function heldStopAndDrain(mode: 'inline' | 'worker' | 'copilot') {
+  const turn = mode === 'copilot' ? record : prompt
+  const t = setup(mode === 'copilot' ? 'inline' : mode, turn('T1')), { sessionId } = t.row
+  if (mode === 'copilot') t.row.engine = 'copilot'
+  await t.attach.attachSession(t.row)
+  t.hold(); t.hooks.onTurnStop({ sessionId })
+  t.recover(); await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  if (mode === 'copilot') expect(t.others.worker.all().at(-1)!.held).toBe(true)
+  const sent = t.emit.mock.calls.length
+  appendFileSync(t.file, turn('T2'))
+  t.hooks.onTurnStop({ sessionId })
+  await t.attach.attachSession(t.row) // It joins the recovery that Stop starts.
+  await t.watcher.pollSession(sessionId)
+  expect(t.emit).toHaveBeenCalledTimes(sent)
+  expect(t.normalizers.sessionTurnOpen(sessionId)).toBe(true)
+  expect(t.row.interpretationHold).toContain('Stop could not be matched')
+  return { ...t, sessionId, sent, turn }
+}
+
+it.each(['inline', 'worker', 'copilot'] as const)('%s: a Stop and a drain while its recovery is held close no turn and tell nothing', async mode => {
+  await heldStopAndDrain(mode)
+})
+
+it.each(['inline', 'worker'] as const)('%s: a Stop and a drain while its recovery is held close no turn and tell nothing, and after its Cancel the next turn is told once', async mode => {
+  const t = await heldStopAndDrain(mode)
+  await t.cancel(t.row.agentId)
+  await t.attach.attachSession(t.row)
+  expect(t.row.interpretationHold).toBeUndefined()
+  appendFileSync(t.file, t.turn('T3'))
+  // The core's own tailer reads when asked: this fixture never starts its file watch.
+  await t.watcher.pollSession(t.sessionId)
+  await vi.waitFor(() => expect(t.normalizers.sessionTurnOpen(t.sessionId)).toBe(true))
+  const told = t.emit.mock.calls.slice(t.sent).flatMap(([, events]) => events as Array<{ type: string; payload: { aborted?: boolean } }>)
+  expect(told.filter(event => event.type === 'turn_started')).toHaveLength(1)
+  expect(told.filter(event => event.type === 'turn_ended' && !event.payload.aborted)).toEqual([])
 })
 
 it.each([
@@ -585,7 +624,6 @@ it.skipIf(win)('a transcript found later whose refusal holds its row is not atta
   expect(vi.getTimerCount()).toBe(0)
 })
 
-const record = (text: string) => JSON.stringify({ type: 'user.message', data: { content: text }, id: text, parentId: '' }) + '\n'
 const recordDone = JSON.stringify({ type: 'assistant.turn_end', data: {}, id: 'end', parentId: '' }) + '\n'
 /** A row whose transcript, read and tailed, is replaced by what is not a regular file, and held in its words by the
  *  next read. `back` makes it one again, as a new file holding `content`, and the row recovers as a discovery pass asks. */
