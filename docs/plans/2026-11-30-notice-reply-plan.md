@@ -173,7 +173,7 @@ last one deletes the file and its spec. The commit that drops a rule reverts its
 | C4 | `Notices.notify`, by `clarifying` | R.4, R.9 |
 | C5 | `dispatch` in `services/devices.ts` | R.9 |
 | C6 | `ObservedSource.takesClarify` | R.6, R.8 |
-| C7 | `once` in `cardRow()` of `cable/needs.ts`; `seen`, `ht_needs_saw()` and `ht_needs_counts()` in `needs.c`, read by `needs_bell()` and `notice_unread()` in `ui_habitat.c` | C7 (2026-12-02) |
+| C7 | `once` in `cardRow()` of `cable/needs.ts`, its stamp in `NeedsDial.frame()`; `once` and `stamp` read in `handle_needs()` of `cable_client.c`; `seen`, kept by `ht_needs_replace()` while the stamp is the same, `ht_needs_saw()` and `ht_needs_counts()` in `needs.c`, read by `needs_bell()` and `notice_unread()`, and `needs_follow()` marking the page the pages rest on, in `ui_habitat.c` | C7 (2026-12-02) |
 
 ## What the spec gets wrong, and what this plan does
 
