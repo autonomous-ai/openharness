@@ -7,6 +7,9 @@ export const NOTICE_MAX_CHARS = 120
 /** The bytes of a line the dial keeps whole: its drawer row cuts at 239, and a question of 256 or more reads "This
  *  question needs the desktop" (firmware ui_habitat.c). 120 letters can be 480 bytes. */
 export const NOTICE_LINE_MAX_BYTES = 239
+/** The whole text a dial asks for when the line was cut: 480 letters, within the dial's 960-byte slot. */
+export const NOTICE_FULL_MAX_CHARS = 480
+export const NOTICE_FULL_MAX_BYTES = 956
 export const NOTICE_SUGGEST_MAX = 40
 export const NOTICE_FOLDER_MAX = 64
 export const NOTICE_SESSION = /^[A-Za-z0-9._-]{1,128}$/
@@ -18,11 +21,11 @@ const BREAKS = /[\p{Cc}\s]+/gu
 const clean = (text: string): string[] => [...text.replace(BREAKS, ' ').trim()]
 
 /** One line a dial can show: each run of control characters (\p{Cc}), U+2028 and U+2029 is one space, runs of
- *  white space are one space, trimmed; past 120 code points, the first 119 and `…`. */
-export function noticeLine(text: string): string {
+ *  white space are one space, trimmed; past [max] code points, the first max - 1 and `…`. */
+export function noticeLine(text: string, max = NOTICE_MAX_CHARS): string {
   const chars = clean(text)
   // Cut by code points, never inside a surrogate pair.
-  return chars.length > NOTICE_MAX_CHARS ? `${chars.slice(0, NOTICE_MAX_CHARS - 1).join('')}…` : chars.join('')
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : chars.join('')
 }
 
 export type NoticeState = 'waiting' | 'proceeding'
@@ -36,10 +39,14 @@ const ROWS: Record<NoticeKind, { opening: string; label: string }> = {
   plain: { opening: '', label: ' · Suggest: ' },
 }
 
-/** The line of a question, its suggestion and the agent's state: each part cleaned as noticeLine cleans, the
- *  suggestion 40 letters at most, then the question cut so the line is 120 letters and NOTICE_LINE_MAX_BYTES bytes at
- *  most. '' when the question is empty. */
-export function composeNotice(question: string, suggest?: string, state?: NoticeState): string {
+export interface NoticeSize { chars: number; bytes: number }
+export const NOTICE_LINE: NoticeSize = { chars: NOTICE_MAX_CHARS, bytes: NOTICE_LINE_MAX_BYTES }
+export const NOTICE_FULL: NoticeSize = { chars: NOTICE_FULL_MAX_CHARS, bytes: NOTICE_FULL_MAX_BYTES }
+
+/** The text of a question, its suggestion and the agent's state: each part cleaned as noticeLine cleans, the
+ *  suggestion 40 letters at most, then the question cut so the text is [size]'s letters and bytes at most, the line's
+ *  by default. '' when the question is empty. */
+export function composeNotice(question: string, suggest?: string, state?: NoticeState, size: NoticeSize = NOTICE_LINE): string {
   const q = clean(question)
   if (q.length === 0) return ''
   const row = ROWS[state ?? 'plain']
@@ -47,8 +54,8 @@ export function composeNotice(question: string, suggest?: string, state?: Notice
   const tail = s.length === 0 ? ''
     : `${row.label}${s.length > NOTICE_SUGGEST_MAX ? `${s.slice(0, NOTICE_SUGGEST_MAX - 1).join('').trimEnd()}…` : s.join('')}`
   const fixed = row.opening + tail
-  const room = NOTICE_MAX_CHARS - [...fixed].length
-  const bytes = NOTICE_LINE_MAX_BYTES - Buffer.byteLength(fixed)
+  const room = size.chars - [...fixed].length
+  const bytes = size.bytes - Buffer.byteLength(fixed)
   return `${row.opening}${fitQuestion(q, room, bytes)}${tail}`
 }
 
@@ -128,7 +135,7 @@ export function noticeFolder(name: string): string {
   return clean(name).slice(0, NOTICE_FOLDER_MAX).join('').trimEnd()
 }
 
-export interface NoticeAsk { text: string; engine?: 'claude' | 'codex'; sessionId?: string; folder?: string }
+export interface NoticeAsk { text: string; full?: string; engine?: 'claude' | 'codex'; sessionId?: string; folder?: string }
 
 const RESULTS = ['shown', 'no dial', 'limited', 'not needed'] as const
 export type NoticeResult = typeof RESULTS[number]
