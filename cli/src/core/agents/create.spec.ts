@@ -29,6 +29,7 @@ import { projectsRoot } from '../../lib/projectFolder.js'
 import { NativeFiles } from '../../engines/kit/nativeFiles.js'
 import { agentLaunchArgs } from '../../lib/agentAttribution.js'
 import { WindowsBatchLaunchRefused } from '../../lib/windows/launch.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
 
 // Real native preparation asks the fixture engine for its help: answered in this process (testing/engineHelpInProcess.ts).
 vi.mock('node:child_process', async (real) => (await import('../../testing/engineHelpInProcess.js')).withEngineHelp(await real<typeof import('node:child_process')>()))
@@ -45,6 +46,11 @@ vi.mock('node:fs', async real => {
 vi.mock('node:fs/promises', async real => {
   const actual = await real<typeof import('node:fs/promises')>()
   return { ...actual, readdir: vi.fn(actual.readdir) }
+})
+
+vi.mock('../../lib/workspaceCheck.js', async real => {
+  const actual = await real<typeof import('../../lib/workspaceCheck.js')>()
+  return { ...actual, folderNotAnswering: vi.fn(actual.folderNotAnswering) }
 })
 
 vi.mock('../../dsh/installed.js', () => ({ installedDsh: vi.fn(() => undefined) }))
@@ -171,7 +177,7 @@ describe('creating an agent', () => {
     vi.mocked(createAndRegisterPane).mockReset().mockResolvedValue({ ok: true, spawned: { runtime: { paneId: '%1' } }, pending } as never)
   })
   // A launch or an installed harness one test queued and never used answers no other test.
-  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); launchDsh.mockReset(); vi.mocked(installedDsh).mockReset() })
+  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); launchDsh.mockReset(); vi.mocked(installedDsh).mockReset(); vi.mocked(folderNotAnswering).mockReset() })
 
   // No owner subscription relay (task #4137): Claude Code and Codex, a profile's own Codex home among them, launch on their
   // own settings, with nothing of a relay in the pane's environment or on the engine's command line.
@@ -350,6 +356,30 @@ describe('creating an agent', () => {
       expect(createAndRegisterPane).not.toHaveBeenCalled()
     })
 
+    it('an OpenClaw local folder whose computer does not answer is refused the same way', async () => {
+      const local = join(root, 'dead-local')
+      vi.mocked(folderNotAnswering).mockImplementation(async path => path === local
+        ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
+      const native = vi.fn<NonNullable<CreateAgentDeps['native']>>()
+      const run = setup({ native })
+      expect(await run.create.prepare(request({ engine: 'openclaw', openclawLocal: local }), authority))
+        .toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+      expect(native).not.toHaveBeenCalled()
+      expect(run.deps.blocksFolder).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
+    })
+
+    it('the request\'s authority changed while its OpenClaw local folder was asked: stale', async () => {
+      const local = folder()
+      let current = true
+      vi.mocked(folderNotAnswering).mockImplementation(async path => { if (path === local) current = false; return null })
+      const native = vi.fn<NonNullable<CreateAgentDeps['native']>>()
+      expect(await setup({ native }).create.prepare(request({ engine: 'openclaw', openclawLocal: local }), { ...authority, current: () => current }))
+        .toMatchObject({ ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      expect(native).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
+    })
+
     it('a local create never starts on a launch that was not prepared for its folder', async () => {
       const local = folder()
       const unprepared = { ok: false, error: 'OPENCLAW_LOCAL_UNPREPARED', detail: 'This Harness could not prepare the --local folder. Nothing was started.' }
@@ -508,6 +538,33 @@ describe('creating an agent', () => {
       expect(createAndRegisterPane).not.toHaveBeenCalled()
       vi.mocked(buildEngineLaunchArgv).mockImplementationOnce(() => { throw new Error('fixture') })
       await expect(setup().create(request())).rejects.toThrow('fixture')
+    })
+
+    it('a folder whose computer does not answer is refused with the words before the worktree guard, the engine, the Store and any pane', async () => {
+      const cwd = join(root, 'dead')
+      vi.mocked(folderNotAnswering).mockImplementation(async path => path === cwd
+        ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
+      const native = vi.fn<NonNullable<CreateAgentDeps['native']>>()
+      const materialize = vi.fn<CreateAgentDeps['dshLaunch']['materialize']>()
+      vi.mocked(installedDsh).mockReturnValue(installed() as never)
+      const run = setup({ native, dshLaunch: { launch: launchDsh, materialize } })
+      expect(await run.create(request({ cwd, dsh: 'blender' }))).toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+      expect(run.deps.blocksFolder).not.toHaveBeenCalled()
+      expect(native).not.toHaveBeenCalled()
+      expect(materialize).not.toHaveBeenCalled()
+      expect(launchDsh).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
+    })
+
+    it('the request\'s authority changed while its folder was asked: stale', async () => {
+      const cwd = folder()
+      let current = true
+      vi.mocked(folderNotAnswering).mockImplementation(async path => { if (path === cwd) current = false; return null })
+      const run = setup()
+      expect(await run.create.prepare(request({ cwd }), { id: 'fixture', label: 'harness-claude-fixture', current: () => current, hold: () => {} }))
+        .toMatchObject({ ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      expect(run.deps.blocksFolder).not.toHaveBeenCalled()
+      expect(createAndRegisterPane).not.toHaveBeenCalled()
     })
 
     it('without tmux, in a folder being purged, or in a folder that is not one', async () => {
