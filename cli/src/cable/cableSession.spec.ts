@@ -7449,12 +7449,19 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     }
     const NINE = ['voice.draft', 'agents.refresh', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings']
 
-    it('is a tenth name in the fullest round-dial welcome, which had nine', async () => {
-      const ten = features((await greeted(appHost(FULL).host)).port)
-      expect(ten).toEqual([...NINE.slice(0, 8), 'needs', 'settings'])
+    it('needsText is an eleventh name, beside needs alone', async () => {
+      const eleven = features((await greeted(appHost(FULL).host)).port)
+      expect(eleven).toEqual([...NINE.slice(0, 8), 'needs', 'needsText', 'settings'])
       // The dial drops every feature of a welcome that lists more than 16 names.
-      expect(ten.length).toBeLessThanOrEqual(16)
+      expect(eleven.length).toBeLessThanOrEqual(16)
       expect(features((await greeted(appHost(FULL).host, ROUND)).port)).toEqual(NINE)
+    })
+
+    it('every name a welcome can carry is 13, under the 16 the dial reads', async () => {
+      const all = features((await greeted(appHost({ ...FULL, playerLibrary: async () => [] }).host, { ...POD, needs: 'v1' })).port)
+      expect(all).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'form', 'selection', 'visit',
+        'question.review', 'apps.switch', 'question.tier', 'needs', 'needsText', 'settings'])
+      expect(all.length).toBeLessThanOrEqual(16)
     })
 
     it('is not named, nor on, with a host that has no rows', async () => {
@@ -7528,6 +7535,125 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       await settled()
       expect(session.wantsNeeds).toBe(true)
       expect(ofType(port, 'needs')).toHaveLength(1)
+    })
+  })
+
+  describe('needs.text (docs/plans/2026-12-02-notice-long-design.md, "The cable")', () => {
+    const LONG = `Waiting · ${'Merge the branch once the checks pass, and say what failed. '.repeat(7)}· Suggest: yes`
+    const SHORT = needRow({ id: '0a1b2c3e', agentId: 'a2', text: 'Waiting · Ship it?' })
+    const ask = (port: LoopbackPort, id: unknown) => port.say({ t: 'needs.text', id })
+    const said = (lines: string[]) => lines.filter((line) => line.startsWith('cable: needs.text'))
+
+    /** A dial that says needs, greeted with a long card, a short one, a wait and a pane question; every log line kept. */
+    async function shown(over: Partial<CableHost> = {}, says: Record<string, unknown> = NEEDS) {
+      const lines: string[] = []
+      const { host, state, needRows } = desk({ log: (line) => { lines.push(line) }, ...over })
+      state.rows = [needRow({ full: LONG }), SHORT, waitRow(), paneRow()]
+      const c = await greeted(host, says)
+      clear(c.port)
+      return { ...c, host, state, needRows, lines }
+    }
+
+    it('answers a card of the last frame with its whole text', async () => {
+      const { port } = await shown()
+      ask(port, '0a1b2c3d')
+      await settled()
+      expect(port.sent).toEqual([{ t: 'needs.text', id: '0a1b2c3d', text: LONG }])
+    })
+
+    it('answers a short card with its line', async () => {
+      const { port } = await shown()
+      ask(port, '0a1b2c3e')
+      await settled()
+      expect(port.sent).toEqual([{ t: 'needs.text', id: '0a1b2c3e', text: 'Waiting · Ship it?' }])
+    })
+
+    it.each<[string, unknown]>([
+      ["a wait's", 'w0000001'], ["a pane's", 'q0000001'], ["an older frame's", '0a1b2c3f'], ['an unknown', 'nope'], ['a number', 42],
+    ])('sends nothing for %s id, and logs a word, never the id', async (_, id) => {
+      const { session, port, state, lines } = await shown()
+      // A card the frame before held: the last frame is what the dial shows.
+      state.rows = [needRow({ id: '0a1b2c3f' })]
+      await session.syncNeeds(true)
+      state.rows = [needRow({ full: LONG }), SHORT, waitRow(), paneRow()]
+      await session.syncNeeds(true)
+      clear(port)
+      ask(port, id)
+      await settled()
+      expect(port.sent).toEqual([])
+      expect(said(lines)).toEqual(['cable: needs.text · unknown'])
+    })
+
+    it('answers four a second, and drops a fifth with cable: needs.text · fast', async () => {
+      const { port, lines } = await shown()
+      for (let i = 0; i < 5; i++) ask(port, '0a1b2c3e')
+      await settled()
+      expect(ofType(port, 'needs.text')).toHaveLength(4)
+      expect(said(lines)).toEqual(['cable: needs.text · fast'])
+      vi.advanceTimersByTime(1_000)
+      ask(port, '0a1b2c3e')
+      await settled()
+      expect(ofType(port, 'needs.text')).toHaveLength(5)
+    })
+
+    it('an ask for an unknown id counts toward the four', async () => {
+      const { port, lines } = await shown()
+      for (let i = 0; i < 4; i++) ask(port, 'nope')
+      ask(port, '0a1b2c3d')
+      await settled()
+      expect(ofType(port, 'needs.text')).toEqual([])
+      expect(said(lines)).toEqual(['cable: needs.text · unknown', 'cable: needs.text · fast'])
+    })
+
+    it('each log word is at most one line a second', async () => {
+      const { port, lines } = await shown()
+      for (let i = 0; i < 100; i++) {
+        ask(port, 'nope')
+        vi.advanceTimersByTime(9)
+      }
+      await settled()
+      expect(said(lines)).toEqual(['cable: needs.text · unknown', 'cable: needs.text · fast'])
+      vi.advanceTimersByTime(1_000)
+      for (let i = 0; i < 100; i++) ask(port, 'nope')
+      await settled()
+      expect(said(lines)).toEqual(['cable: needs.text · unknown', 'cable: needs.text · fast',
+        'cable: needs.text · unknown', 'cable: needs.text · fast'])
+      expect(ofType(port, 'needs.text')).toEqual([])
+    })
+
+    it('a dial that never asks is sent no needs.text', async () => {
+      const { session, port, state } = await shown()
+      state.rows = [needRow({ full: LONG })]
+      await session.syncNeeds(true)
+      await tick()
+      expect(ofType(port, 'needs')).toHaveLength(1)
+      expect(ofType(port, 'needs.text')).toEqual([])
+    })
+
+    it('a dial that did not say needs is answered nothing', async () => {
+      const { port, lines } = await shown({}, ROUND)
+      for (let i = 0; i < 5; i++) ask(port, i < 4 ? '0a1b2c3d' : 'nope')
+      await settled()
+      expect(port.sent).toEqual([])
+      expect(said(lines)).toEqual([])
+    })
+
+    it('an ask calls nothing of the host', async () => {
+      const { port, host, needRows } = await shown()
+      const spies = Object.entries(host).filter(([, value]) => typeof value === 'function').map(([key, value]) => {
+        const spy = vi.fn(value as (...args: unknown[]) => unknown)
+        ;(host as unknown as Record<string, unknown>)[key] = spy
+        return [key, spy] as const
+      })
+      // The tail of the greeting's push reads the drawer: only what the ask sets off counts.
+      await settled()
+      for (const [, spy] of spies) spy.mockClear()
+      needRows.mockClear()
+      ask(port, '0a1b2c3d')
+      await settled()
+      expect(ofType(port, 'needs.text')).toHaveLength(1)
+      expect(needRows).not.toHaveBeenCalled()
+      expect(spies.filter(([, spy]) => spy.mock.calls.length).map(([key]) => key)).toEqual([])
     })
   })
 
@@ -8001,14 +8127,14 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     /** A round dial that says needs: no question and no drawer row of a card or a wait, the pane question once, the rows. */
     const NEW_ROUND = [
       [
-        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'settings'), ...LISTS, drawer(), needs(),
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
         drawer(), PING, needs(ITEM.card(1, NEW)),
         drawer(), ASK.pane, needs(ITEM.card(2, TAKE), ITEM.wait(1, NEW), ITEM.pane(1, NEW)),
         STARTED, SUMMARY, drawer(ROW.pane, ROW.a1News),
         CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
       ],
       [
-        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
         ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
