@@ -266,13 +266,16 @@ today's present rule, as D1 names notices alone.
 bell and on its page until it is answered, `--done`, or closed for any reason there is today; only the agent's face lets
 it go from the new turn on.
 
-- Today the card is shown on the agent's face as a question (`shown:`), and the round dial keeps it through every turn
-  (`cableSession.ts` `reholdNotice`: "nothing to a round dial").
-- Now, for a round dial that says `needs`, that agent's turn start sends `question.close` for the notice's question, and
-  the card is marked off the face, so `Notices.send` does not put it back. It is on the face again only when it is new
-  again (a rouse, or a new notice). A Harness Pro keeps today's behavior.
-- The firmware's `question.close` leaves the needs rows and the bell's count as they are; a check in
-  `test_cable_needs.py` or `test_touch_ui.py` holds it.
+- A dial that says `needs` is never sent the card as a question frame: its face draws the card from the card's `needs`
+  row (`question_prompt` and `is_question` in `ui_habitat.c` fall back to `ht_needs_of`). So D2 is the firmware's alone;
+  the daemon does not change and no row gains a field (PM, 2026-12-02, after T20 found the first design could not work).
+- When the dial hears `turn.started` for an agent, that agent's face stops drawing the `needs` cards it holds then; the
+  dial keeps their ids (at most 8 of 16 B). One comes back on the face only when its row rings again (the rouse at a
+  turn's end with the person gone) or as a new row (a new id). The bell's count and the notice page do not change. A mark
+  goes with its row: when the row leaves a frame, on a replug, or at `ui_needs_forget`. A `turn.started` sent again for
+  a turn under way (at attach) marks again, which is harmless.
+- Old and new: D2 needs the new firmware. A round dial on 0.1.7 with the new daemon keeps the bubble through new turns,
+  as today; D1 and D3 need only the new daemon.
 
 **D3. Clarify is on (Diego, 2026-12-02 ~14:00, his pick "A").** Without running the wording trial again on a real
 Claude: the Clarify words are the ones there are (C1, the 2026-12-01 mockup), which Diego accepted. It follows task 4.6 of
