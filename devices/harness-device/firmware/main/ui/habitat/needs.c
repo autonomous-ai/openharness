@@ -36,10 +36,12 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
     uint8_t old_state[HT_NEEDS_MAX] = {0};
     bool old_seen[HT_NEEDS_MAX] = {false}, old_once[HT_NEEDS_MAX] = {false};
     uint64_t old_stamp[HT_NEEDS_MAX] = {0};
+    uint16_t old_scroll[HT_NEEDS_MAX] = {0};
     int old_count = n->count, page = n->index;
     for (int i = 0; i < old_count; i++) {
         memcpy(old_id[i], n->row[i].id, sizeof old_id[i]);
         old_state[i] = n->row[i].state;
+        old_scroll[i] = n->row[i].scroll;
         old_seen[i] = n->row[i].seen;
         old_once[i] = n->row[i].once;
         old_stamp[i] = n->row[i].stamp;
@@ -53,6 +55,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         row->received_ms = now;
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
         row->seen = false;
+        row->scroll = 0;
         // Once on the glass, it is never ahead again, whatever the list says, a ring too; and what a person saw stays
         // seen while its `once` stamp is the one it had. Another is a new need under the same id, and the bell counts it,
         // rung or not: every frame of the row has its stamp, and the one that rang may be lost (C7, the PM's answer e).
@@ -60,6 +63,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
             if (strcmp(old_id[j], row->id)) continue;
             row->seen = old_seen[j] && old_once[j] == row->once && (!row->once || old_stamp[j] == row->stamp);
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
+            row->scroll = old_scroll[j];
         }
         rings |= row->ring;
     }
@@ -240,4 +244,104 @@ void ht_needs_age(const ht_need_t *row, uint32_t now, char *out, size_t cap)
     if (age < 60) snprintf(out, cap, "just now");
     else if (age < 3600) snprintf(out, cap, "%u min ago", age / 60);
     else snprintf(out, cap, "%u h ago", age / 3600);
+}
+
+static int slot_of(const ht_need_texts_t *t, const char *id)
+{
+    for (int i = 0; id && id[0] && i < 2; i++)
+        if (!strcmp(t->slot[i].id, id)) return i;
+    return -1;
+}
+static void ask(ht_need_text_t *s, uint8_t asks, uint32_t now, char out[16])
+{
+    s->asks = asks;
+    s->asked_ms = now;
+    memcpy(out, s->id, sizeof s->id);
+}
+int ht_need_texts_sync(ht_need_texts_t *t, const ht_needs_t *n, bool shown, uint32_t now, char out[2][16])
+{
+    const char *want[2] = {NULL, NULL};
+    for (int i = 0; shown && i < 2 && n->index + i < n->count; i++)
+        if (n->row[n->index + i].kind == HT_NEED_CARD) want[i] = n->row[n->index + i].id;
+    for (int i = 0; i < 2; i++) {
+        ht_need_text_t *s = &t->slot[i];
+        if (s->id[0] && !(want[0] && !strcmp(s->id, want[0])) && !(want[1] && !strcmp(s->id, want[1])))
+            memset(s, 0, sizeof *s);
+    }
+    // Two ids and two slots: once the others are freed, every id wanted has one.
+    int asks = 0;
+    for (int i = 0; i < 2; i++) {
+        if (!want[i]) continue;
+        int at = slot_of(t, want[i]);
+        ht_need_text_t *s = &t->slot[at < 0 ? !!t->slot[0].id[0] : at];
+        if (at < 0) {
+            snprintf(s->id, sizeof s->id, "%s", want[i]);
+            ask(s, 1, now, out[asks++]);
+        } else if (!s->held && now - s->asked_ms >= HT_NEEDS_TEXT_RETRY_MS) {
+            ask(s, 1, now, out[asks++]);
+        }
+    }
+    return asks;
+}
+int ht_need_texts_tick(ht_need_texts_t *t, uint32_t now, char out[2][16])
+{
+    int asks = 0;
+    for (int i = 0; i < 2; i++) {
+        ht_need_text_t *s = &t->slot[i];
+        if (s->id[0] && !s->held && s->asks == 1 && now - s->asked_ms >= HT_NEEDS_TEXT_RETRY_MS)
+            ask(s, 2, now, out[asks++]);
+    }
+    return asks;
+}
+uint32_t ht_need_texts_due(const ht_need_texts_t *t, uint32_t now)
+{
+    uint32_t due = UINT32_MAX;
+    for (int i = 0; i < 2; i++) {
+        const ht_need_text_t *s = &t->slot[i];
+        if (!s->id[0] || s->held || s->asks != 1) continue;
+        uint32_t since = now - s->asked_ms, left = since >= HT_NEEDS_TEXT_RETRY_MS ? 0 : HT_NEEDS_TEXT_RETRY_MS - since;
+        if (left < due) due = left;
+    }
+    return due;
+}
+ht_need_text_t *ht_need_texts_land(ht_need_texts_t *t, const char *id, const char *text)
+{
+    int at = slot_of(t, id);
+    size_t len = text ? strlen(text) : 0;
+    if (at < 0 || !text || len >= sizeof t->slot[at].text) return NULL;
+    ht_need_text_t *s = &t->slot[at];
+    memcpy(s->text, text, len + 1);
+    s->lines = 0;
+    s->held = true;
+    return s;
+}
+const ht_need_text_t *ht_need_texts_of(const ht_need_texts_t *t, const char *id)
+{
+    int at = slot_of(t, id);
+    return at >= 0 && t->slot[at].held ? &t->slot[at] : NULL;
+}
+void ht_need_texts_forget(ht_need_texts_t *t)
+{
+    for (int i = 0; i < 2; i++)
+        if (t->slot[i].id[0]) memset(&t->slot[i], 0, sizeof t->slot[i]);
+}
+int ht_needs_scroll_end(int lines)
+{
+    int end = lines * HT_NEEDS_PITCH - HT_NEEDS_WINDOW;
+    return end > 0 ? end : 0;
+}
+void ht_needs_scroll(ht_needs_t *n, int from, int travel, int lines)
+{
+    if (n->index >= n->count) return;
+    int to = from + travel, end = ht_needs_scroll_end(lines);
+    n->row[n->index].scroll = (uint16_t)(to < 0 ? 0 : to > end ? end : to);
+}
+void ht_needs_settled(ht_needs_t *n)
+{
+    for (int i = 0; i < n->count; i++)
+        if (i != n->index) n->row[i].scroll = 0;
+}
+void ht_needs_scroll_reset(ht_needs_t *n)
+{
+    for (int i = 0; i < n->count; i++) n->row[i].scroll = 0;
 }
