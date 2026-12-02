@@ -147,6 +147,23 @@ it('refuses a readiness response that lacks its required process proof', async (
   expect(registry.byAgent(saved.agentId)?.launch?.state).not.toBe('ready')
 })
 
+// A reconcile pass applies inside a registry transaction for as long as its handlers await (terminalAgentReconciler.ts).
+it('resumes while a reconcile pass holds the registry in its transaction', async () => {
+  const resumePendingAgent = registry.resumePendingAgent.bind(registry)
+  let admitted: RegisteredSession | null | undefined
+  const admission = vi.spyOn(registry, 'resumePendingAgent').mockImplementationOnce(async (...args) => {
+    let release!: () => void
+    const pass = registry.transaction(() => new Promise<void>(resolve => { release = resolve }))
+    try { return admitted = await resumePendingAgent(...args) } finally { release(); await pass }
+  })
+  try {
+    const result = await start()
+    expect('error' in result ? result.error : null).toBeNull()
+    expect(result).toMatchObject({ ok: true })
+    expect(admitted?.agentId).toBe(saved.agentId)
+  } finally { admission.mockRestore() }
+})
+
 it('preserves the readiness reader\'s ownership refusal without publishing a failed launch', async () => {
   await live()
   vi.mocked(waitForResumedAgent).mockResolvedValueOnce(resumeChanged)

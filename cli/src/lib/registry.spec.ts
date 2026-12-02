@@ -2644,6 +2644,89 @@ describe('registry across a reboot and pane loss', () => {
     })
   })
 
+  /** A stopped agent, removed from the registry as a stop does, for a resume to admit again. */
+  async function stoppedAgent(registry: Awaited<ReturnType<typeof loadRegistryModule>>['registry'], sessionId: string) {
+    const transcriptPath = join(dataDir, `${sessionId}.jsonl`)
+    writeFileSync(transcriptPath, '{}\n')
+    const original = (await registerProcess(registry, { engine: 'claude', sessionId, transcriptPath, tmuxPane: '%21' }))!.entry
+    ;(await removeRegistryAgent(registry, original.agentId))
+    return original
+  }
+  /** The daemon's resume refusal lines, read until [stop] puts the console back. */
+  function resumeRefusals() {
+    const lines: string[] = []
+    const error = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { lines.push(args.map(String).join(' ')) })
+    return { lines: () => lines.filter(line => line.includes('resume admission failed')), stop: () => error.mockRestore() }
+  }
+
+  // A reconcile pass applies inside a transaction for as long as its handlers await (terminalAgentReconciler.ts). A resume
+  // that wrote the registry meanwhile was refused, its new pane closed and the person answered RESUME_UNCONFIRMED: 4 of 20
+  // Copilot resumes on a daemon (2026-12-03), whose log said only `[registry] resume admission failed · Error`.
+  it('admits a resumed pane while a discovery transaction is still applying', async () => {
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const original = await stoppedAgent(registry, 'resumed-in-pass')
+    const refusals = resumeRefusals()
+    // The pass's apply, awaiting one of its handlers until the resume's write has settled.
+    let release!: () => void
+    const pass = registry.transaction(() => new Promise<void>(resolve => { release = resolve }))
+    let resumed: RegisteredSession | null
+    try { resumed = await registry.resumePendingAgent(original, [{ backend: 'tmux', paneId: '%22' }]) }
+    finally { release(); await pass; refusals.stop() }
+    expect(refusals.lines()).toEqual([])
+    expect(resumed).toMatchObject({ agentId: original.agentId, sessionId: 'resumed-in-pass', tmuxPane: '%22', launch: { state: 'starting' } })
+    const saved = JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf8')) as RegisteredSession[]
+    expect(saved.find(row => row.agentId === original.agentId)).toMatchObject({ tmuxPane: '%22', launch: { state: 'starting' } })
+  })
+
+  // The resume's write commits the pass's batch so far early; the pass goes on, and its own commit saves what it changed
+  // after, over the resumed row the resume wrote.
+  it('a pass whose batch a resume committed early saves the rest of it and keeps the resumed row', async () => {
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const original = await stoppedAgent(registry, 'resumed-mid-batch')
+    const other = (await registry.openProcessAgent({ engine: 'claude', tmuxPane: '%1', processIdentity: processIdentity(11) }))!.entry.agentId
+    const saved = () => JSON.parse(readFileSync(join(dataDir, 'registry.json'), 'utf8')) as RegisteredSession[]
+    const cwd = (agentId: string) => saved().find(row => row.agentId === agentId)?.cwd
+    let resumed: RegisteredSession | null = null
+    await registry.transaction(async () => {
+      registry.setCwd(other, '/fixture/before-resume')
+      resumed = await registry.resumePendingAgent(original, [{ backend: 'tmux', paneId: '%22' }])
+      expect(cwd(other)).toBe('/fixture/before-resume')
+      registry.setCwd(other, '/fixture/after-resume')
+      expect(cwd(other)).toBe('/fixture/before-resume')
+    })
+    expect(resumed).toMatchObject({ agentId: original.agentId, tmuxPane: '%22' })
+    expect(cwd(other)).toBe('/fixture/after-resume')
+    const row = { sessionId: 'resumed-mid-batch', tmuxPane: '%22', resumeOnly: true, launch: { state: 'starting' } }
+    expect(saved().find(entry => entry.agentId === original.agentId)).toMatchObject(row)
+    expect(registry.byAgent(original.agentId)).toMatchObject(row)
+  })
+
+  // Allowed inside a pass, a resume still never commits a half-done pane swap, and its line says so without the words of
+  // anything outside the registry.
+  it('refuses a resume while the discovery batch holds an incomplete route swap, naming the refusal', async () => {
+    const { registry } = await loadRegistryModule()
+    registry.load()
+    const original = await stoppedAgent(registry, 'resumed-mid-swap')
+    const a = (await registry.openProcessAgent({ engine: 'claude', tmuxPane: '%1', processIdentity: processIdentity(11) }))!.entry.agentId
+    const b = (await registry.openProcessAgent({ engine: 'claude', tmuxPane: '%2', processIdentity: processIdentity(12) }))!.entry.agentId
+    const file = join(dataDir, 'registry.json'), before = readFileSync(file, 'utf8')
+    const refusals = resumeRefusals()
+    try {
+      await registry.transaction(async () => {
+        registry.updateRuntimes(a, [{ backend: 'tmux', paneId: '%2' }], 'tmux\u0000%2')
+        try {
+          expect(await registry.resumePendingAgent(original, [{ backend: 'tmux', paneId: '%22' }])).toBeNull()
+          expect(readFileSync(file, 'utf8')).toBe(before)
+        } finally { registry.updateRuntimes(b, [{ backend: 'tmux', paneId: '%1' }], 'tmux\u0000%1') }
+      })
+    } finally { refusals.stop() }
+    expect(refusals.lines()).toEqual(['[registry] resume admission failed · IdentityReadUnavailable IDENTITY_UNAVAILABLE'
+      + ' · Conversation identity is held: the registry observation batch is incomplete.'])
+    expect(registry.byAgent(original.agentId)).toBeUndefined()
+  })
+
   it('refuses a pending pane while the discovery batch contains an incomplete route swap', async () => {
     const { registry } = await loadRegistryModule()
     registry.load()
