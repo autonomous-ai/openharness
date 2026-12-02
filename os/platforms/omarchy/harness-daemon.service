@@ -1,0 +1,18 @@
+[Unit]
+Description=Harness agent runtime
+
+[Service]
+Type=exec
+Environment=HARNESS_OS=1
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Environment=npm_config_prefix=%h/.local
+# The CLI as its own installer put it in the home: it updates itself there, as on any Linux.
+ExecStart=%h/.local/bin/harness start --foreground
+TimeoutStartSec=150
+Restart=on-failure
+RestartSec=2
+KillMode=process
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target
