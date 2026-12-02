@@ -512,8 +512,10 @@ export function createAttach({
         console.warn(`[${session.engine}] ${sid(session.sessionId)} not a session its store holds · not read`)
         return true
       }
-      opened = await others.open(session, { live: replayLive, abandon: !closes && abandons,
-        held: !!session.interpretationHold, store })
+      // Its history ends where its new engine began, as Claude Code's and Codex's does (`historyEnd`). A core's own start
+      // started no engine, and its mark still folds to the file's end.
+      opened = await others.open(session, { live: replayLive, held: !!session.interpretationHold, store,
+        ...(relaunch?.engineStarted ? { end: relaunch.offset } : {}), ...(!closes && abandons ? { abandonAt: relaunch!.offset } : {}) })
       if (!current()) return movedOn()
       if (!opened) {
         console.warn(`[agent] ${sid(session.agentId)} transcript held · engine=${session.engine} · its live stream is unavailable`)

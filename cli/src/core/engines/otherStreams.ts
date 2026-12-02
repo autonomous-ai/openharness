@@ -43,7 +43,10 @@ export interface OtherStreamsDeps {
 
 export interface OtherStreamOpen {
   live: boolean
-  abandon: boolean
+  /** Where a relaunched engine's writing began: the fold stops there (core/transcripts/relaunch.ts). */
+  end?: number
+  /** Where a turn left open died with its engine: closed there by this open, and by every later one of the same file. */
+  abandonAt?: number
   held: boolean
   store: string | null
 }
@@ -63,6 +66,8 @@ export interface OtherStream {
 interface Handle extends OtherStream {
   /** The transcript the stream was last told of. */
   path: string | null
+  /** Where its open closed a turn that died with its engine: the next open of the same transcript closes it there again. */
+  abandonAt?: number
   store: string | null
   token: string
   applied: number
@@ -246,9 +251,9 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     retryLater(session)
   }
 
-  const handleOf = (session: RegisteredSession, token: string, opened: StreamOpened, store: string | null): Handle => {
+  const handleOf = (session: RegisteredSession, token: string, opened: StreamOpened, store: string | null, abandonAt: number | undefined): Handle => {
     const handle: Handle = {
-      engine: session.engine, sessionId: session.sessionId, path: session.transcriptPath, store, token, applied: 0, turn: opened.turn,
+      engine: session.engine, sessionId: session.sessionId, path: session.transcriptPath, abandonAt, store, token, applied: 0, turn: opened.turn,
       offset: opened.offset, stamp: opened.stamp, orphan: false, givenUp: false, closing: 0, quietUntil: 0,
       get turnOpen() { return handle.turn.turnOpen },
       closeTurn(reason) {
@@ -408,13 +413,19 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
         return !stopped && at === generation && pending.get(binding.sessionId) === token && !!latest
           && transcriptReadIdentity(latest) === identity
       }
-      const opened = await opening(session, token, { live: options.live, abandon: options.abandon, held: options.held,
+      // The attach after a relaunch closes the dead turn once and forgets its mark. A later attach of the same transcript
+      // (a SessionStart again, a stream its worker gave up) folds that turn again: the boundary goes with the stream, or
+      // the turn is folded as running and announced again.
+      const kept = handles.get(session.sessionId)
+      const abandonAt = options.abandonAt ?? (kept && kept.path === session.transcriptPath ? kept.abandonAt : undefined)
+      const opened = await opening(session, token, { live: options.live, held: options.held,
+        ...(options.end !== undefined ? { end: options.end } : {}), ...(abandonAt !== undefined ? { abandonAt } : {}),
         session: { agentId: session.agentId, sessionId: session.sessionId, engine: session.engine, transcriptPath: session.transcriptPath ?? null, store: options.store } }, current)
       const accepted = current()
       if (pending.get(session.sessionId) === token) pending.delete(session.sessionId)
       if (!opened || !accepted) return null
       attempts.delete(session.sessionId)
-      const handle = handleOf(session, token, opened, options.store)
+      const handle = handleOf(session, token, opened, options.store, abandonAt)
       const previous = handles.get(session.sessionId)
       handles.set(session.sessionId, handle)
       byToken.set(token, handle)
@@ -519,7 +530,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
         const session = deps.bySession(handle.sessionId)
         if (!session || session.engine !== handle.engine || handles.get(handle.sessionId) !== handle || deferRecovery(session)) return
         const token = randomUUID(), identity = transcriptReadIdentity(session)
-        const opened = await opening(session, token, { live: false, abandon: false, held: false,
+        const opened = await opening(session, token, { live: false, held: false,
           resume: { turnOpen: handle.turnOpen, ...(handle.offset !== undefined ? { offset: handle.offset, ...(handle.stamp !== undefined ? { stamp: handle.stamp } : {}) } : {}) },
           session: { agentId: session.agentId, sessionId: session.sessionId, engine: session.engine, transcriptPath: session.transcriptPath ?? null, store: handle.store } }, () => !stopped && at === generation && handles.get(handle.sessionId) === handle && transcriptReadIdentity(deps.bySession(handle.sessionId)) === identity)
         if (!opened) return

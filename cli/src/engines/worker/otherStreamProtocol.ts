@@ -14,11 +14,12 @@ import { liveEvent, liveStamp, type LiveStamp } from './liveProtocol.js'
 import { record } from './protocol.js'
 
 /**
- * 2: a stamp's device and inode are exact decimal text. A core and a worker can be of two builds during an update on
- * macOS and Linux (each process runs the bundle on disk as it starts, harnessd/master.ts); each refuses the other's
- * version.
+ * 3: an open names the byte its fold ends at (`end`) and the one a turn left open died at (`abandonAt`), in place of
+ * `abandon`. 2: a stamp's device and inode are exact decimal text. A core and a worker can be of two builds during an
+ * update on macOS and Linux (each process runs the bundle on disk as it starts, harnessd/master.ts); each refuses the
+ * other's version.
  */
-export const STREAM_VERSION = 2
+export const STREAM_VERSION = 3
 export const STREAM_OPEN = 'engine_stream_open'
 export const STREAM_STORE = 'engine_stream_store'
 export const STREAM_OP = 'engine_stream_op'

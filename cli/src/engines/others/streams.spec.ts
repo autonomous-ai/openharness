@@ -93,7 +93,7 @@ function setup(over: { waitMs?: number; answerBytes?: number; dataDir?: string; 
   const CORE = { owner: true, local: true }
   const ask = async (type: string, payload: Record<string, unknown>) => await requests[type]({ version: STREAM_VERSION, ...payload }, CORE) as Record<string, any>
   const open = (token: string, engine: string, transcriptPath: string | null, over: Record<string, unknown> = {}) => ask(STREAM_OPEN, {
-    token, live: false, abandon: false, held: false, ...over,
+    token, live: false, held: false, ...over,
     session: { agentId: `a-${token}`, sessionId: `s-${token}`, engine, transcriptPath, store: ['opencode', 'kilo', 'hermes', 'devin'].includes(engine) ? '/db/x.db' : null } })
   const line = (sessionId: string, engine: string, record: unknown, next?: number) =>
     listeners.get('line')!({ sessionId, engine, text: JSON.stringify(record), ...(next !== undefined ? { next } : {}) })
@@ -107,12 +107,12 @@ describe('the other engines\' live streams, in their worker', () => {
       expect(await run.requests[type]({ version: STREAM_VERSION }, { owner: true, local: true, connection: 'c' })).toEqual({ version: STREAM_VERSION, error: 'ENGINE_INVALID_REQUEST' })
       expect(await run.requests[type]({ version: 99 }, run.CORE)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
-    for (const bad of [{ token: '' }, { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: null, store: null }, live: false, abandon: false, held: false },
-      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: 'relative', store: null }, live: false, abandon: false, held: false },
-      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: 'no', abandon: false, held: false },
-      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, abandon: false, held: false, resume: { turnOpen: 'no' } },
+    for (const bad of [{ token: '' }, { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: null, store: null }, live: false, held: false },
+      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: 'relative', store: null }, live: false, held: false },
+      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: 'no', held: false },
+      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, held: false, resume: { turnOpen: 'no' } },
       ...[{ end: -1 }, { end: 1.5 }, { abandonAt: -1 }, { abandonAt: '4' }].map(byte => ({ token: 't',
-        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, abandon: false, held: false, ...byte }))]) {
+        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, held: false, ...byte }))]) {
       expect(await run.ask(STREAM_OPEN, bad), JSON.stringify(bad)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
     expect(await run.ask(STREAM_OP, { op: 'explode', token: 't' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
@@ -124,7 +124,7 @@ describe('the other engines\' live streams, in their worker', () => {
   it.each([1, 2])('refuses a core that asks in stream protocol %i', async version => {
     const run = setup()
     const session = { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }
-    expect(await run.ask(STREAM_OPEN, { version, token: 't', session, live: false, abandon: false, held: false }))
+    expect(await run.ask(STREAM_OPEN, { version, token: 't', session, live: false, held: false }))
       .toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     expect(await run.ask(STREAM_OP, { version, op: 'drain' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     expect(await run.ask(STREAMS_WAIT, { version, acks: {} })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
@@ -167,8 +167,8 @@ describe('the other engines\' live streams, in their worker', () => {
     let loaded!: (value: typeof code) => void
     run.load.mockImplementationOnce(() => new Promise(resolve => { loaded = resolve }))
     const session = { agentId: 'a', sessionId: 'same', engine: 'pi', transcriptPath: path, store: null }
-    const older = run.ask(STREAM_OPEN, { token: 'older', session, live: false, abandon: false, held: false })
-    await run.ask(STREAM_OPEN, { token: 'newer', session, live: false, abandon: false, held: false })
+    const older = run.ask(STREAM_OPEN, { token: 'older', session, live: false, held: false })
+    await run.ask(STREAM_OPEN, { token: 'newer', session, live: false, held: false })
     loaded(code)
     expect(await older).toMatchObject({ error: 'ENGINE_UNAVAILABLE' })
     expect(run.streams.all().map(stream => stream.token)).toEqual(['newer'])
@@ -188,7 +188,7 @@ describe('the other engines\' live streams, in their worker', () => {
       return add(session, options)
     })
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
-    const ask = { token: 't1', session: { agentId: 'a', sessionId: 's1', engine: engine as 'pi', transcriptPath: path, store: null }, live: false, abandon: false, held: false }
+    const ask = { token: 't1', session: { agentId: 'a', sessionId: 's1', engine: engine as 'pi', transcriptPath: path, store: null }, live: false, held: false }
     try {
       const initial = await streams.open(ask)
       expect(initial?.offset).toBe(boundary)
@@ -224,7 +224,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const adding = vi.spyOn(watcher, 'addSession').mockImplementation(async (session, options) => { await paused; await add(session, options) })
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
     try {
-      const opening = streams.open({ token: 'old', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, abandon: false, held: false })
+      const opening = streams.open({ token: 'old', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, held: false })
       await vi.waitFor(() => expect(adding).toHaveBeenCalledOnce())
       streams.clear()
       release()
@@ -242,7 +242,7 @@ describe('the other engines\' live streams, in their worker', () => {
     })
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
     try {
-      await expect(streams.open({ token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, abandon: false, held: false }))
+      await expect(streams.open({ token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null }, live: false, held: false }))
         .rejects.toThrow('ENGINE_TRANSCRIPT_CHANGED')
       expect(watcher.tails('s', path)).toBe(false)
     } finally { streams.clear(); await watcher.stop() }
@@ -255,7 +255,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const streams = createOtherStreams({ watcher, load: (async () => code) as never, log: vi.fn(), dataDir: '/no/such/data' })
     const requests = otherStreamRequests({ streams })
     const ask = async (type: string, payload: Record<string, unknown>) => await requests[type]({ version: STREAM_VERSION, ...payload }, { owner: true, local: true }) as Record<string, any>
-    const open = (token: string, from = path, held = false) => ask(STREAM_OPEN, { token, live: false, abandon: false, held,
+    const open = (token: string, from = path, held = false) => ask(STREAM_OPEN, { token, live: false, held,
       session: { agentId: 'a', sessionId: 's', engine, transcriptPath: from, store: null } })
     const drained = async (token: string) => { await streams.drain(streams.stream(token)!); return streams.stream(token)!.frames() }
     return { watcher, streams, ask, open, drained, close: async () => { streams.clear(); await watcher.stop() } }
@@ -269,7 +269,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const run = inChild(`const { createOtherStreams } = await src('engines/others/streams.ts'), { otherStreamRequests } = await src('engines/others/streamRequests.ts')
       const { Watcher } = await src('watcher/watcher.ts'), p = await src('engines/worker/otherStreamProtocol.ts'), watcher = new Watcher()
       const requests = otherStreamRequests({ streams: createOtherStreams({ watcher, log: () => {}, warn: () => {}, dataDir: '/no/such/data' }) })
-      const reply = await within(() => requests[p.STREAM_OPEN]({ version: p.STREAM_VERSION, token: 't', live: false, abandon: false, held: false,
+      const reply = await within(() => requests[p.STREAM_OPEN]({ version: p.STREAM_VERSION, token: 't', live: false, held: false,
         session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: args[0], store: null } }, { owner: true, local: true }), 5_000)
       say({ reply, tailed: watcher.tails('s', args[0]) })`, [path])
     expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: {
@@ -362,7 +362,7 @@ describe('the other engines\' live streams, in their worker', () => {
       const { offset, stamp } = (await run.open('t1')).answer
       run.streams.clear()
       ids(path, NEAR_INO)
-      expect(await run.ask(STREAM_OPEN, { token: 't2', live: false, abandon: false, held: false, resume: { turnOpen: false, offset, stamp },
+      expect(await run.ask(STREAM_OPEN, { token: 't2', live: false, held: false, resume: { turnOpen: false, offset, stamp },
         session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: path, store: null } }))
         .toEqual({ version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_CHANGED' })
     } finally { await run.close() }
@@ -483,7 +483,7 @@ describe('the other engines\' live streams, in their worker', () => {
       const ask = async (type, payload) => (await requests[type]({ version: p.STREAM_VERSION, ...payload }, { owner: true, local: true })).answer
       const events = async (op) => (await ask(p.STREAM_OP, { op, token: 't' })).frames.map((frame) => frame.events)
       const write = (message) => fs.appendFileSync(file, JSON.stringify({ events: [{ type: 'turn_started', payload: { userMessage: message } }], open: true }) + '\\n')
-      await ask(p.STREAM_OPEN, { token: 't', live: false, abandon: false, held: true, session: { agentId: 'a', sessionId: 's', engine, transcriptPath: file, store: null } })
+      await ask(p.STREAM_OPEN, { token: 't', live: false, held: true, session: { agentId: 'a', sessionId: 's', engine, transcriptPath: file, store: null } })
       write('one')
       watcher.watcher.emit('unlink', file)
       const drained = await events('drain')
@@ -628,7 +628,7 @@ describe('the other engines\' live streams, in their worker', () => {
   it('keeps a replacement reader when the retired reader drains and its final acknowledgement releases budget', async () => {
     const run = setup({ limits: { totalBytes: 2_000 } })
     const session = { agentId: 'a', sessionId: 'same', engine: 'devin', transcriptPath: null, store: '/db/x.db' }
-    const open = (token: string) => run.ask(STREAM_OPEN, { token, session, live: false, abandon: false, held: false })
+    const open = (token: string) => run.ask(STREAM_OPEN, { token, session, live: false, held: false })
     const events: LiveEvent[] = [{ type: 'text_delta', payload: { content: 'x'.repeat(900) } }]
     await open('old')
     const old = readers[0]
@@ -674,7 +674,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const streams = createOtherStreams({ watcher, load: async () => code as never, dataDir: dirname(path), limits: { foldBytes: 128 } })
     const requests = otherStreamRequests({ streams })
     try {
-      const reply = await requests[STREAM_OPEN]({ version: STREAM_VERSION, token: 'capped', live: false, abandon: false, held: false,
+      const reply = await requests[STREAM_OPEN]({ version: STREAM_VERSION, token: 'capped', live: false, held: false,
         session: { agentId: 'a', sessionId: 'cursor', engine: 'cursor', transcriptPath: path, store: null } }, { owner: true, local: true })
       if (!reply.error) {
         appendFileSync(path, JSON.stringify({ events: [started('fresh')] }) + '\n')
@@ -697,7 +697,7 @@ describe('the other engines\' live streams, in their worker', () => {
     } })
     const streams = createOtherStreams({ watcher, load: async () => code as never, dataDir: dirname(path), limits: { foldBytes: 128 } })
     try {
-      await streams.open({ token: 'grows', live: false, abandon: false, held: false,
+      await streams.open({ token: 'grows', live: false, held: false,
         session: { agentId: 'a', sessionId: 'cursor', engine: 'cursor', transcriptPath: path, store: null } })
       appendFileSync(path, JSON.stringify({ events: [started('past-the-limit')], padding: 'x'.repeat(300) }) + '\n')
       await watcher.pollSession('cursor')
@@ -814,7 +814,7 @@ describe('the other engines\' live streams, in their worker', () => {
     appendFileSync(path, written('new'))
     const run = tailing('pi', path)
     try {
-      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, abandon: false, held: false, end: mark, abandonAt: mark,
+      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, held: false, end: mark, abandonAt: mark,
         session: relaunchedAt({ engine: 'pi', transcriptPath: path }) })
       expect(answer).toMatchObject({ abandoned: true, historyTurnOpen: true, lastStarted: started('old'), offset: mark, lines: 2, turn: { turnOpen: false } })
       expect((await run.drained('t')).map(frame => frame.events)).toEqual([[started('new')]])
@@ -843,7 +843,7 @@ describe('the other engines\' live streams, in their worker', () => {
   it('opened again after its worker restarted, a turn closed at the boundary stays closed', async () => {
     const path = file([{ events: [started('old')], open: true }, reply]), run = tailing('pi', path)
     try {
-      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, abandon: false, held: false,
+      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, held: false,
         resume: { turnOpen: false, offset: readFileSync(path).length }, session: relaunchedAt({ engine: 'pi', transcriptPath: path }) })
       expect(answer).toMatchObject({ turn: { turnOpen: false }, frames: [] })
       expect(await run.drained('t')).toEqual([])
@@ -932,7 +932,7 @@ describe('the other engines\' live streams, in their worker', () => {
     const run = setup()
     await run.open('old', 'pi', null)
     run.line('s-old', 'pi', { events: [started('old')] })
-    await run.ask(STREAM_OPEN, { token: 'new', live: false, abandon: false, held: false, session: { agentId: 'a', sessionId: 's-old', engine: 'pi', transcriptPath: null, store: null } })
+    await run.ask(STREAM_OPEN, { token: 'new', live: false, held: false, session: { agentId: 'a', sessionId: 's-old', engine: 'pi', transcriptPath: null, store: null } })
     run.line('s-old', 'pi', { events: [started('new')] })
     const pages = (await run.ask(STREAMS_WAIT, { acks: {} })).answer.pages
     expect(pages.map((page: { token: string }) => page.token).sort()).toEqual(['new', 'old'])

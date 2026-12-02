@@ -412,7 +412,7 @@ it('completes Close when the lost live reader recovers while the original proces
   const signal = vi.fn()
   setAgentSignaller(signal)
   try {
-    await streams.open(row, { live: false, abandon: false, held: false, store: '/fixture/history.db' })
+    await streams.open(row, { live: false, held: false, store: '/fixture/history.db' })
     expect(answerWait).toBeDefined()
     answerWait!({ version: STREAM_VERSION, answer: { pages: [], lost: [token] } })
     await vi.advanceTimersByTimeAsync(0)

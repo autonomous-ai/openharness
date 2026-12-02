@@ -19,7 +19,7 @@ vi.mock('node:fs/promises', async original => ({ ...await original<object>() }))
 const realOpen = fsp.open
 
 type Engine = 'commandcode' | 'grok'
-const OPEN = { live: false, abandon: false, held: false, store: null }
+const OPEN = { live: false, held: false, store: null }
 /** A person's prompt, as each engine writes it in its transcript. */
 const prompt = (engine: Engine, text: string): string => `${JSON.stringify(engine === 'commandcode'
   ? { type: 'message', id: text, timestamp: new Date().toISOString(), message: { role: 'user', content: [{ type: 'text', text }], meta: { source: 'user' } } }

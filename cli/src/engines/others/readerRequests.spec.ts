@@ -201,7 +201,7 @@ describe('the other engines\' readers in their worker', () => {
     const watcher = { on: vi.fn(), start: vi.fn(), addSession: vi.fn(async () => {}), removeSession: vi.fn(async () => {}),
       pollSession: vi.fn(async () => {}), stop: vi.fn(() => closed.promise) }
     const service = otherEngineRequests(watcher as never)
-    const open = (token: string) => service.call(STREAM_OPEN, { version: STREAM_VERSION, token, live: false, abandon: false, held: false,
+    const open = (token: string) => service.call(STREAM_OPEN, { version: STREAM_VERSION, token, live: false, held: false,
       session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: file, store: null } }, 1_000)
     try {
       expect(await open('first')).toHaveProperty('answer')

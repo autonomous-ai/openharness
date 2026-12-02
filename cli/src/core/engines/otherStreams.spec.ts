@@ -11,7 +11,7 @@ const frame = (serial: number, over: Partial<StreamFrame> = {}): StreamFrame => 
 const opened = (over: Partial<StreamOpened> = {}): StreamOpened => ({ turn: turn(), historyTurnOpen: false, lastStarted: null, lastEnded: null,
   initial: [], lines: 0, evidence: [], abandoned: false, frames: [], ...over })
 const ok = (answer: unknown) => ({ version: STREAM_VERSION, answer })
-const OPEN = { live: false, abandon: false, held: false, store: null }
+const OPEN = { live: false, held: false, store: null }
 const REFUSED = { version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' }
 const refusedFrame = (serial = 1) => frame(serial, { events: [], refused: true })
 function stopReservation() {

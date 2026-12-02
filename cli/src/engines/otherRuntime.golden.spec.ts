@@ -106,10 +106,10 @@ async function workerEvidence(engine: Engine, lines: string[]): Promise<{ folded
   writeFileSync(file, lines.join('\n') + '\n')
   const session = { agentId: `agent-${engine}`, sessionId: `session-${engine}`, engine, transcriptPath: file, store: join(root, 'absent.db') }
   try {
-    const folded = await streams.open({ token: 'fold', session, live: false, abandon: false, held: false })
+    const folded = await streams.open({ token: 'fold', session, live: false, held: false })
     expect(folded).not.toBeNull()
     streams.forget('fold')
-    expect(await streams.open({ token: 'live', session: { ...session, transcriptPath: null }, live: false, abandon: false, held: false })).not.toBeNull()
+    expect(await streams.open({ token: 'live', session: { ...session, transcriptPath: null }, live: false, held: false })).not.toBeNull()
     const live = lines.map(text => {
       listeners.get('line')!({ sessionId: session.sessionId, engine, text } as never)
       const frames = streams.stream('live')!.frames()
