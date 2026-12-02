@@ -199,6 +199,26 @@ describe('the other engines\' streams, as the core holds them', () => {
     run.streams.stop()
   })
 
+  it('a stream moved to another transcript, by its tail or by its worker\'s reopen, keeps no boundary of the one it left', async () => {
+    vi.useFakeTimers()
+    const run = setup(), moved = { ...row(), transcriptPath: '/t/moved.jsonl' }
+    const sent = () => run.answers.open.mock.calls.at(-1)![0]
+    await run.streams.open(row(), { ...OPEN, abandonAt: 40 })
+    run.sessions.set('s1', moved)
+    await run.streams.tail('s1', '/t/moved.jsonl', false)
+    await run.streams.open(moved, OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.sessions.set('s1', row())
+    await run.streams.open(row(), { ...OPEN, abandonAt: 40 })
+    run.sessions.set('s1', moved)
+    run.streams.disconnected(); run.streams.connected()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toMatchObject({ resume: { turnOpen: true }, session: { transcriptPath: '/t/moved.jsonl' } })
+    await run.streams.open(moved, OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.streams.stop()
+  })
+
   it('the worker given up a stream: the reattach that follows opens it with its boundary', async () => {
     const run = setup()
     await run.streams.open(row(), { ...OPEN, end: 40, abandonAt: 40 })
