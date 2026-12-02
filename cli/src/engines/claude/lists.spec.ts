@@ -17,13 +17,13 @@ import { listClaudeCommands, listClaudeModels, parseClaudeCommandList, parseClau
 
 // No file of Harness's environment is read: one can name a home, which the starts would then be given.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
-/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts): the rest is the
- *  real one. */
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts). Every other folder
+ *  answers with no call: the fake starts below are asked in folders that are not there, on a clock the cases move. */
 const dead = vi.hoisted(() => new Set<string>())
-vi.mock('../../lib/folderCheck.js', async (real) => {
-  const actual = await real<typeof import('../../lib/folderCheck.js')>()
-  return { ...actual, checkFolder: async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : actual.checkFolder(path) }
-})
+vi.mock('../../lib/folderCheck.js', async (real) => ({
+  ...await real<typeof import('../../lib/folderCheck.js')>(),
+  checkFolder: async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : 'folder' as const,
+}))
 
 /** The models Claude Code 2.1.283 answered `initialize` with, trimmed to three rows. */
 const ANSWER = [
@@ -300,6 +300,7 @@ describe('how its Claude Code ends', () => {
     secondHome()
     const moved = fake()
     void ask(moved)
+    await advance(0)
     expect(moved.starts.map(({ env }) => env!.CLAUDE_CONFIG_DIR)).toEqual(['/fixture/home-two'])
   })
 
@@ -360,6 +361,7 @@ describe('how its Claude Code ends', () => {
     await advance(15 * SECOND)
     expect(firstRead.value).toBeNull()
     const secondRead = outcome(ask(second))
+    await advance(0)
     expect(second.starts).toHaveLength(1)
     await advance(5 * SECOND)
     await first.answer()
@@ -403,6 +405,7 @@ describe('how its Claude Code ends', () => {
     expect(read.value).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
     void ask(next)
+    await advance(0)
     expect(next.starts).toHaveLength(1)
   })
 
@@ -510,10 +513,12 @@ describe('how its Claude Code ends', () => {
 
     secondHome()
     void ask(other, '/fixture/new')
+    await advance(0)
     expect(other.starts).toHaveLength(1)
     vi.unstubAllEnvs()
     await all[2]!.end()
     void ask(next, '/fixture/new')
+    await advance(0)
     expect(next.starts).toHaveLength(1)
   })
 
@@ -527,6 +532,7 @@ describe('how its Claude Code ends', () => {
     expect(next.starts).toEqual([])
     await all[0]!.end()
     void ask(next, '/fixture/new')
+    await advance(0)
     expect(next.starts).toHaveLength(1)
   })
 
@@ -557,6 +563,7 @@ describe('how its Claude Code ends', () => {
       ['15 s', () => advance(15 * SECOND)],
     ])('before its answer, and null at %s', async (_, then) => {
       const claude = fake(), read = outcome(ask(claude))
+      await advance(0)
       await breaks(claude)
       expect(read.value).toBeUndefined()
       await then(claude)
@@ -639,6 +646,7 @@ describe('how its Claude Code ends', () => {
 
     it('an answer that ends the chunk which passes it is taken', async () => {
       const claude = fake(), read = outcome(ask(claude))
+      await advance(0)
       await claude.write(lines + response('success'))
       expect(read.value).toEqual(LISTED)
     })
@@ -648,6 +656,7 @@ describe('how its Claude Code ends', () => {
     const timers = [vi.spyOn(globalThis, 'setTimeout'), vi.spyOn(globalThis, 'setInterval')]
     const claude = fake(), unanswered = fake()
     void ask(claude)
+    await advance(0)
     expect(vi.getTimerCount()).toBe(2)
     await claude.answer()
     expect(vi.getTimerCount()).toBe(1)

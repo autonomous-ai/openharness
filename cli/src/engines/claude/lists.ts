@@ -25,6 +25,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { engineBin } from '../../lib/engineBin.js'
+import { checkFolder } from '../../lib/folderCheck.js'
 import { sessionClaudeHome } from '../../lib/engineHomes.js'
 import { startEngine, type EngineProcess } from '../../lib/engineProcess.js'
 import { oneShotParentEnv } from '../../lib/loginShellEnv.js'
@@ -110,7 +111,11 @@ function listClaude(session: ListedSession, options: ClaudeListOptions): Promise
   const running = reading.get(key)
   if (running) return running
   if ([...left.values()].filter((of) => of === home).length >= MAX_LEFT_IN_HOME) return Promise.resolve(hit?.lists ?? null)
-  const read = readOnce(home, session.cwd ?? undefined, options, (lists) => cached.set(key, { at: now(), lists }))
+  // Its folder asked first (lib/folderCheck.ts): on Windows in the core's process, where Claude Code started in a share
+  // whose computer does not answer holds the whole core for 43 s. Such a folder has what was listed last, or none.
+  const cwd = session.cwd ?? undefined
+  const read = (cwd ? checkFolder(cwd) : Promise.resolve('folder' as const))
+    .then((answer) => answer === 'not-answering' ? hit?.lists ?? null : readOnce(home, cwd, options, (lists) => cached.set(key, { at: now(), lists })))
     .finally(() => reading.delete(key))
   reading.set(key, read)
   return read
