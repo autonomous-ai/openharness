@@ -5,7 +5,7 @@ import { WindowsBatchLaunchRefused } from './windows/launch.js'
 import { registry as realRegistry, RegistryOwnershipChanged, type AgentLaunch, type ProcessIdentity, type RegisteredSession } from './registry.js'
 import type { TerminalRuntimeRef, TmuxRuntimeRef } from './terminalTypes.js'
 import { STARTING_AGAIN } from './engineLaunch.js'
-import { DID_NOT_START, GRID_CREDENTIAL_REQUIRED, guardHold, heldLaunch, restoreAgents, terminalSurvey, type RestoreAgentsDeps, type RestoreLaunch, type RestoreLaunchResult } from './restoreAgents.js'
+import { DID_NOT_START, GRID_CREDENTIAL_REQUIRED, guardHold, heldLaunch, restoreAgents, restoredFolders, terminalSurvey, type RestoreAgentsDeps, type RestoreLaunch, type RestoreLaunchResult } from './restoreAgents.js'
 import type { GridLaunchOverride } from './gridLaunch.js'
 import type { FolderAnswer } from './folderCheck.js'
 import { FOLDER_HELD } from './workspaceCheck.js'
@@ -2336,5 +2336,20 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
       expect(startAgain).not.toHaveBeenCalled()
       expect(h.launches.length + h.paneCreates + h.respawns).toBe(0)
     })
+  })
+})
+
+describe('restoredFolders: the start\'s look asks only the folders the restore checks', () => {
+  it('leaves the rows the restore leaves or holds without checking: a guest\'s, a failed one, a pending adoption', () => {
+    const adoption = (phase: 'waiting' | 'admitted' | 'cancelled') => ({ token: '12345678-1234-1234-1234-123456789012', phase,
+      request: { engine: 'claude' as const, sessionId: 'imported-session' } }) as unknown as RegisteredSession['externalResume']
+    expect(restoredFolders([
+      row({ cwd: '/kept' }),
+      row({ cwd: '/guest', guest: 'guest@example.com' }),
+      row({ cwd: '/failed', launch: { state: 'failed', error: 'X', detail: 'x' } }),
+      row({ cwd: '/waiting', externalResume: adoption('waiting') }),
+      row({ cwd: '/cancelled', externalResume: adoption('cancelled') }),
+      row({ cwd: '/admitted', externalResume: adoption('admitted') }),
+    ])).toEqual(['/kept', '/admitted'])
   })
 })
