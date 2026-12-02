@@ -565,7 +565,7 @@ describe('Watcher, while its delivery is off', () => {
       await watcher.pollAll()
       let settled = false
       const during = drain().then(() => { settled = true })
-      await new Promise((done) => setTimeout(done, 50))
+      await new Promise((done) => setImmediate(done))
       const settledWhileHeld = settled
       on = false
       hold.release()
@@ -574,6 +574,23 @@ describe('Watcher, while its delivery is off', () => {
       say({ settledWhileHeld, lines })`, engine)
     expect(run.ended, 'the drain did not return').toBe(true)
     expect(run.said).toEqual({ settledWhileHeld: false, lines: [] })
+  })
+
+  it('a drain asked during a hold while delivery is off waits for the hold, and reads on if delivery is back on by then', async () => {
+    const run = await inTail(`const { watcher, lines, drain } = await tailed()
+      const hold = await watcher.hold('s1', file)
+      append('{"n":1}\\n')
+      on = false
+      let settled = false
+      const during = drain().then(() => { settled = true })
+      await new Promise((done) => setImmediate(done))
+      const settledWhileHeld = settled
+      on = true
+      hold.release()
+      await during
+      say({ settledWhileHeld, lines })`)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ settledWhileHeld: false, lines: ['{"n":1}'] })
   })
 
   it.each(['codex', 'cursor'])('%s: a drain returns while delivery is off and its watch asked for a read', async (engine) => {
