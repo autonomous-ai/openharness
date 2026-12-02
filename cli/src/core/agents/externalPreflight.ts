@@ -2,7 +2,7 @@
 import { engineHooks } from '../../engines/hooks.js'
 import { hooksHeldDetail } from '../../engines/kit/hooksHeldDetail.js'
 import { buildEngineCommandArgv, refusePermissionFlagIfUnsupported } from '../../lib/engineLaunch.js'
-import { workspaceMissing } from '../../lib/workspaceCheck.js'
+import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import type { ExternalResumeDeps } from './externalResume.js'
 import type { LaunchOverridesDeps } from '../../lib/launchOverrides.js'
@@ -15,6 +15,9 @@ export function createExternalPreflight(deps: {
   installOpencodePlugin(port: number): Promise<boolean>
 }): ExternalResumeDeps['preflight'] {
   return async (row, session, owner = () => true) => {
+    // Asked first: a synchronous call on a folder whose computer does not answer holds the core's thread for its timeout.
+    const notAnswering = await folderNotAnswering(session.cwd)
+    if (notAnswering) return notAnswering
     const missing = workspaceMissing(session.cwd)
     if (missing) return missing
     if (deps.blocksFolder(session.cwd)) return { detail: 'Waiting for the workspace operation to finish.' }
