@@ -656,4 +656,33 @@ void main() {
       dial.dispose();
     },
   );
+
+  testWidgets(
+    'Voice language: a dial holding a code the list lacks shows that code as its own row',
+    (tester) async {
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (_, _) async => true,
+      );
+      await controller.load();
+      report(dial, [deviceStatus('a', voiceLang: 'zh')]);
+      await pump(tester, controller);
+      final key = controller.devices.single.key;
+      await tester.tap(find.byKey(ValueKey('device-card-$key')));
+      await tester.pumpAndSettle();
+      final field = find.byWidgetPredicate((w) => w is AppSelectField<String>);
+      expect(find.text('zh'), findsOneWidget);
+      await tester.ensureVisible(field);
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      // The open menu lists the seven languages and the held code once more.
+      expect(find.text('Deutsch'), findsOneWidget);
+      expect(find.text('zh'), findsNWidgets(2));
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
 }
