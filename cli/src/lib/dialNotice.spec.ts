@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  composeNotice, isNoticeCard, isNoticeResult, NOTICE_HOUR_MS, noticeFolder, noticeKind, NoticeLimits, noticeLine,
-  parseNotice,
+  composeNotice, isNoticeCard, isNoticeResult, NOTICE_FULL, NOTICE_HOUR_MS, NOTICE_LINE, noticeFolder, noticeKind,
+  NoticeLimits, noticeLine, parseNotice,
 } from './dialNotice.js'
 
 const clock = () => {
@@ -25,6 +25,12 @@ describe('noticeLine', () => {
     const out = noticeLine('🙏'.repeat(200))
     expect(out).toBe(`${'🙏'.repeat(119)}…`)
     expect([...out].length).toBe(120)
+  })
+
+  it('cuts past 480 when told', () => {
+    expect(noticeLine('a'.repeat(600), 480)).toBe(`${'a'.repeat(479)}…`)
+    expect(noticeLine('a'.repeat(480), 480)).toBe('a'.repeat(480))
+    expect(noticeLine('a'.repeat(600))).toBe(`${'a'.repeat(119)}…`)
   })
 })
 
@@ -150,6 +156,39 @@ describe('composeNotice', () => {
     expect(shown(composeNotice('Which\nDB?', ' a\t b ', 'waiting'))).toBe('Waiting · Which DB? · Suggest: a b')
     expect(composeNotice(' \n ', 'x', 'waiting')).toBe('')
     expect(shown(composeNotice('Q', ' \t ', 'proceeding'))).toBe('Proceeding · Q')
+  })
+
+  it('composes the whole text at 480 letters, the suggestion whole at its end', () => {
+    const full = composeNotice('q'.repeat(700), 'keep it', 'waiting', NOTICE_FULL)
+    expect([...full].length).toBe(480)
+    expect(full.startsWith('Waiting · ')).toBe(true)
+    expect(full.endsWith('q… · Suggest: keep it')).toBe(true)
+  })
+
+  it('composes the whole text within 956 bytes', () => {
+    const full = composeNotice('€'.repeat(400), 'keep it', 'waiting', NOTICE_FULL)
+    expect(Buffer.byteLength(full)).toBeLessThanOrEqual(956)
+    expect(full.endsWith('€… · Suggest: keep it')).toBe(true)
+    expect(full).not.toMatch(/\s…/)
+  })
+
+  it('is today\'s line with no size given', () => {
+    for (const [q, s, st, line] of [
+      [Q, S, 'waiting', `Waiting · ${Q} · Suggest: ${S}`],
+      [Q, undefined, undefined, Q],
+      ['q'.repeat(200), 'LRU', 'proceeding', `Proceeding · ${'q'.repeat(93)}… · Doing: LRU`],
+      ['ữ'.repeat(100), 'Dùng Redis', 'waiting', `Waiting · ${'ữ'.repeat(67)}… · Suggest: Dùng Redis`],
+      ['🙏'.repeat(100), undefined, undefined, `${'🙏'.repeat(59)}…`],
+    ] as const) {
+      expect(composeNotice(q, s, st)).toBe(line)
+      expect(composeNotice(q, s, st, NOTICE_LINE)).toBe(line)
+    }
+  })
+
+  it('keeps a 40-letter suggestion the same in both', () => {
+    const tail = ` · Suggest: ${'s'.repeat(39)}…`
+    expect(composeNotice('q'.repeat(700), 's'.repeat(60), 'waiting', NOTICE_FULL).endsWith(tail)).toBe(true)
+    expect(composeNotice('q'.repeat(700), 's'.repeat(60), 'waiting').endsWith(tail)).toBe(true)
   })
 })
 
