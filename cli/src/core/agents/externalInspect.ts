@@ -20,7 +20,12 @@ export function createExternalInspector(deps: {
 }) {
   let generation = deps.generation()
   let active = new Set<symbol>()
-  return async (request: ExternalSessionRequest): Promise<InspectedAnswer> => {
+  const check = deps.checkFolder ?? checkFolder
+  /** [cwd]: the folder an earlier read found, asked before this read, so no wait separates the search's answer from the
+   *  admission that acts on it (externalResume.ts). A read that names another folder asks that one after; its caller,
+   *  which checks the folder is unchanged, admits nothing on it. */
+  return async (request: ExternalSessionRequest, cwd?: string): Promise<InspectedAnswer> => {
+    const asked = cwd === undefined ? undefined : await check(cwd)
     const epoch = deps.generation()
     if (epoch !== generation) { generation = epoch; active = new Set() }
     if (active.size >= 4) return externalUnavailable('Waiting for the search service to finish verifying conversations.')
@@ -36,8 +41,7 @@ export function createExternalInspector(deps: {
         timer = setTimeout(() => resolve(externalUnavailable()), deps.timeoutMs ?? 5_000); timer.unref()
       })])
     } finally { clearTimeout(timer) }
-    // Outside the search's race, which bounds the search alone, and part of each read, so no wait separates the final
-    // read from the admission (externalResume.ts).
-    return withFolder(answer, deps.checkFolder)
+    // Outside the search's race, which bounds the search alone.
+    return withFolder(answer, path => asked !== undefined && path === cwd ? Promise.resolve(asked) : check(path))
   }
 }

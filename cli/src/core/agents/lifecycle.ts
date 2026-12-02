@@ -147,6 +147,8 @@ export function createAgentLifecycle({
     // Before the worktree guard, whose look at the folder would be the first call on a share that does not answer.
     const refused = await folderNotAnswering(stoppedAgents.get(id)?.cwd)
     if (refused) return refused
+    // Asked again: resume joins no job until it runs, so a purge that began during the ask passed its own look.
+    if (purgeAgentService.busy(id)) return { ok: false, error: 'AGENT_BUSY' }
     if (purgeAgentService.blocksFolder(stoppedAgents.get(id)?.cwd)) return { ok: false, error: 'AGENT_BUSY' }
     return resume(id, permissionMode, launchArgs)
   }

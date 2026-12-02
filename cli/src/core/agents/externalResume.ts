@@ -14,6 +14,7 @@ import { heldPaneArgv } from './heldLaunches.js'
 import { createExternalInspector } from './externalInspect.js'
 import { stopExternalOwner } from './externalOwner.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
+import { FOLDER_HELD, FOLDER_NOT_ANSWERING } from '../../lib/workspaceCheck.js'
 
 type CreateAgent = NonNullable<BackendSocket['onCreateAgent']>
 type Owner = NonNullable<ExternalResumeIntent['owner']>
@@ -57,9 +58,13 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
   const held = (id: string, except?: string) => !!deps.registry.externalConflict([id], except) || deps.stopped().some(row => externalReservations(row).includes(id))
   const inspect = createExternalInspector({ call: deps.inspect, generation: deps.generation })
   const occupied = (row: RegisteredSession) => externalResumeIds(row.externalResume).some(id => held(id, row.agentId))
-  const hold = (row: RegisteredSession, detail: string) => {
+  const hold = (row: RegisteredSession, refusal: string) => {
+    // A folder whose computer does not answer is asked again at every pass: held for it in the restore's words, the
+    // adoption starts by itself when it does, and the start counts it with the rows held for a folder (heldLaunches.ts).
+    const folder = refusal === FOLDER_NOT_ANSWERING
+    const detail = folder ? FOLDER_HELD : refusal
     if (row.launch?.state === 'held' && row.launch.detail === detail) return
-    const changed = deps.registry.setLaunch(row.agentId, { state: 'held', service: 'search', detail })
+    const changed = deps.registry.setLaunch(row.agentId, { state: 'held', service: folder ? 'folder' : 'search', detail })
     if (changed) deps.announce(changed)
   }
   const advance = async (initial: RegisteredSession) => {
@@ -133,8 +138,8 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
       return
     }
     // Neither an exited PID nor an earlier free answer proves this conversation is still free.
-    // No asynchronous work may separate this final read from the durable admission.
-    answer = await inspect(intent.request)
+    // No asynchronous work may separate this final read from the durable admission: its folder is asked first.
+    answer = await inspect(intent.request, session.cwd)
     if (!current()) return
     if (!nativeCurrent()) { hold(row, 'Waiting to confirm the prepared native launch is still current.'); return }
     const final = adoptionDecision(intent.request.sessionId, intent.request.engine, intent.takeOver, answer, id => held(id, row.agentId))
@@ -146,7 +151,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     }
     const finalSession = answer.session
     if (!await commit({ ...row.externalResume!, phase: 'admitted', session: finalSession }, async () => {
-      const refreshed = await inspect(intent.request)
+      const refreshed = await inspect(intent.request, finalSession.cwd)
       if (!current() || !nativeCurrent()) throw new Error('The adoption changed during persistence preparation')
       const decision = adoptionDecision(intent.request.sessionId, intent.request.engine, intent.takeOver, refreshed, id => held(id, row.agentId))
       if (!decision.ok || !refreshed.ok || !refreshed.session || refreshed.owner

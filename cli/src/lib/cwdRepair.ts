@@ -51,12 +51,13 @@ function asks(row: RegisteredSession): boolean {
 }
 
 /** The folder a row should be in, or null when the row is fine or nothing can prove otherwise. A folder not in
- *  [answers] (a row registered after they were asked) is resolved as before they were. */
-export function repairedCwd(row: RegisteredSession, log: (message: string) => void, answers: ReadonlyMap<string, FolderAnswer> = new Map()): string | null {
+ *  [answers] (a row whose folder changed, or that came, after they were asked) is left as is until a start asks it:
+ *  resolved unasked, it is a call on a computer that may not answer. With no [answers], every folder answers. */
+export function repairedCwd(row: RegisteredSession, log: (message: string) => void, answers?: ReadonlyMap<string, FolderAnswer>): string | null {
   const project = transcriptProject(row.engine)
   if (!project || !row.cwd || !row.transcriptPath || !project.isProjectTranscript(row.transcriptPath)) return null
   if (project.directoryOf(row.cwd) === basename(dirname(row.transcriptPath))) return null
-  const answer = answers.get(row.cwd) ?? 'folder'
+  const answer = answers ? answers.get(row.cwd) ?? 'not-answering' : 'folder'
   // Until its computer answers, nothing tells its folder from a link to the transcript's: never moved on a guess.
   if (answer === 'not-answering') return null
   // Only a folder that answers is resolved: a gone one is moved, as its failed `realpathSync` was.
