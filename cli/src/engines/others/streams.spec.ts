@@ -413,6 +413,36 @@ describe('the other engines\' live streams, in their worker', () => {
     } finally { await run.close() }
   })
 
+  // In a process of its own, bounded: a drain that never returns must not stop this one. Only what is said goes to its
+  // output, so the tail's own log line is not read as what it said.
+  it.each(['pi', 'cursor'])('%s: a held stream\'s drain returns, and its release delivers what was written meanwhile, once', engine => {
+    const run = inChild(`const { createOtherStreams } = await src('engines/others/streams.ts'), { otherStreamRequests } = await src('engines/others/streamRequests.ts')
+      const { Watcher } = await src('watcher/watcher.ts'), p = await src('engines/worker/otherStreamProtocol.ts'), fs = await import('node:fs'), [file, engine] = args
+      console.log = () => {}
+      class Fake {
+        turnOpen = false
+        ingest(line) { const record = JSON.parse(line); if (record.open !== undefined) this.turnOpen = record.open; return record.events ?? [] }
+        closeTurn() { const was = this.turnOpen; this.turnOpen = false; return was ? [{ type: 'turn_ended', payload: {} }] : [] }
+      }
+      const code = { PiNormalizer: Fake, CursorNormalizer: Fake, loadCursorPendingTasks: async () => [], removeCursorPendingTasks: async () => {} }
+      const watcher = new Watcher(), warned = []
+      const streams = createOtherStreams({ watcher, load: async () => code, log() {}, warn: (line) => warned.push(line), dataDir: '/no/such/data' })
+      const requests = otherStreamRequests({ streams })
+      const ask = async (type, payload) => (await requests[type]({ version: p.STREAM_VERSION, ...payload }, { owner: true, local: true })).answer
+      const events = async (op) => (await ask(p.STREAM_OP, { op, token: 't' })).frames.map((frame) => frame.events)
+      const write = (message) => fs.appendFileSync(file, JSON.stringify({ events: [{ type: 'turn_started', payload: { userMessage: message } }], open: true }) + '\\n')
+      await ask(p.STREAM_OPEN, { token: 't', live: false, abandon: false, held: true, session: { agentId: 'a', sessionId: 's', engine, transcriptPath: file, store: null } })
+      write('one')
+      watcher.watcher.emit('unlink', file)
+      const drained = await events('drain')
+      write('two')
+      const released = await events('release')
+      const again = await events('drain')
+      say({ drained, released, again, warned })`, [file([]), engine], 10_000)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ drained: [], released: [[started('one')], [started('two')]], again: [[started('one')], [started('two')]], warned: [] })
+  })
+
   it.skipIf(win).each(['pi', 'cursor'])('%s: once a refused transcript is a regular file again, what it holds is history to the stream opened next, and none of it live', async engine => {
     const path = file([])
     writeFileSync(path, written('one'))
