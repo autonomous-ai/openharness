@@ -296,7 +296,7 @@ for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pag
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
 code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
-needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_layout', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page', 'needs_pill', 'render_needs'])
+needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_layout', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page_scroll', 'needs_page', 'needs_pill', 'render_needs'])
 code += typedef('inbox_block_t', source) + defines('NEEDS_TOP', 'NEEDS_BOTTOM', source=source) + needs_page
 for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'notice_paged_rows', 'notice_repage', 'ui_needs_replace', 'ui_needs_forget', 'ui_needs_text', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
     code += function(name)
@@ -4391,9 +4391,10 @@ static void needs_scroll_checks(void) {
     inbox_copy(first,sizeof first,whole_text('a'),&laid[0]);
     scroll_up(&end); scroll_drag(11000,233,300,270); assert(scrolled("a")==30);
     needs_finger(true,290,233,11200); needs_finger(true,250,233,11230); scene_take();
-    const ht_run_t *r=NULL;
-    for(int i=0;i<scene.count;i++) if(!strcmp(scene.runs[i].text,first)) r=&scene.runs[i];
-    assert(r && r->y==css_line(&ht_lv_inter_30.base,30,94-30,43) && r->x+r->w/2<233-10 && scrolled("a")==30);
+    // Its lines at its own scroll, slid off the middle: the first one cut where it leaves the glass.
+    const ht_run_t *r=page_lines();
+    assert(needs_carousel.position>0 && r->x+r->w/2<233-10 && strstr(first,r->text) && scrolled("a")==30);
+    for(int k=0;k<7;k++) assert(r[k].y==css_line(&ht_lv_inter_30.base,30,94+k*43-30,43));
     needs_finger(true,180,233,11260); needs_finger(false,180,233,11290); scene_take(); scroll_settle(11290);
     assert(needs_page_is("b") && scrolled("a")==0 && page_draws(whole_text('b'),0));
     // A drag that goes and comes back keeps the place: up and down again, or sideways and back.
@@ -4412,7 +4413,7 @@ static void needs_scroll_checks(void) {
         static const int at[4][3]={{160,386,286},{233,32,132},{436,233,133},{233,440,340}};
         scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
         scroll_drag(11200,at[spot][0],at[spot][1],at[spot][2]); scroll_settle(11290);
-        assert(scrolled("a")==100 && !presses && !desktop_opens && (s.view==NEEDS)==(spot<3));
+        assert(!presses && !desktop_opens && (s.view==NEEDS)==(spot<3) && scrolled("a")==(spot<3 ? 100 : 0));   // Q4
         if(spot<3) assert(needs_page_is("a") && page_draws(whole_text('a'),100));
     }
     // A scroll is a touch on the page: it marks it seen (C7). One in the first 0.7 s of a page that came by itself scrolls
@@ -4430,7 +4431,7 @@ static void needs_scroll_checks(void) {
     needs_finger(false,233,150,11090); scene_take(); scroll_settle(11090);
     assert(needs_page_is("a") && scrolled("a")==150 && scrolled("d")==0 && page_draws(whole_text('a'),150));
     scroll_up(&end); needs_finger(true,233,300,11000); needs_finger(true,233,200,11030); assert(scrolled("a")==100);
-    text_rows("bc","cc",11040); assert(needs_page_is("b"));
+    needs_rows("BC",11040); assert(needs_page_is("b") && ht_need_texts_of(&need_texts,"b"));   // b may take its place
     needs_finger(true,233,100,11060); needs_finger(false,233,100,11090); scene_take(); scroll_settle(11090);
     assert(needs_page_is("b") && scrolled("b")==0 && scrolled("c")==0 && !desktop_opens);
     // The whole text landing mid-drag: the drag goes on from where it began, to the new end.

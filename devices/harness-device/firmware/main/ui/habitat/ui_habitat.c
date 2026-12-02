@@ -213,6 +213,7 @@ static EXT_RAM_BSS_ATTR struct {
     bool needs_news;         // INBOX was come to from NEEDS, past its last page
     bool needs_under;        // NEEDS is under what shows: its voice, that voice's draft, a message
     bool needs_turned;       // its pages turned since the last contact on them let go, and have not come to rest
+    int needs_scroll_from;   // the page's drawn scroll as this contact began on its text's target; -1: it began elsewhere
     view_t boot_view;        // the button went down on it and counts as it is let go: NEEDS, a MESSAGE over it; HOME, none
     uint32_t boot_began;
     bool quiet, nap, focus_face, straight_title;
@@ -534,6 +535,7 @@ static void needs_closed(void)
     if (ht_needs_seen(&needs)) ht_needs_aside(&needs);
     if (s.view != INBOX) s.needs_news = false;
     ht_need_texts_forget(&need_texts);   // asked again when the screen opens (Q3)
+    ht_needs_scroll_reset(&needs);       // and drawn from the top again (Q4)
 }
 // Opens NEEDS on that row. It goes back to the view it opened over: not to the news its own last page led to, and not to
 // a failed turn's note, which leaves by itself. A view that stays (a live recording) leaves the row unopened.
@@ -935,6 +937,7 @@ static void needs_follow(void)
     if (s.needs_turned && !needs_carousel.animating) {
         s.needs_turned = false;
         ht_needs_saw(&needs);
+        ht_needs_settled(&needs);   // the page left is back at 0; one settled back on keeps its place
     }
 }
 // To the page beside; past the last row's is the news.
@@ -2319,6 +2322,19 @@ static int needs_scroll_at(const ht_need_t *row, int lines, int top, int *end)
     if (*end < 0) *end = 0;
     return row->scroll < *end ? row->scroll : *end;
 }
+// The page's text as it is drawn: its scroll, and in `lines` its lines as ht_needs_scroll counts them for its window.
+// The window under N2's line is a line shorter, which to ht_needs_scroll's six-line window is a text a line longer.
+static int needs_page_scroll(int *lines)
+{
+    const ht_need_t *row = ht_needs_page(&needs);
+    const char *text;
+    const ht_lv_line_t *line;
+    int end, top = needs_top(row);
+    *lines = needs_lines(row, &text, &line);
+    int scroll = needs_scroll_at(row, *lines, top, &end);
+    *lines += (top - NEEDS_TOP) / HT_NEEDS_PITCH;
+    return scroll;
+}
 static void needs_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
 {
     enum { NAME_TOP = 54, ROW = 32, PITCH = HT_NEEDS_PITCH, LINE_W = 340, LINE_RUNS = 7 };
@@ -3600,6 +3616,11 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             if (s.view == INBOX) ht_tab_carousel_begin(&inbox_carousel, x, now);
             if (s.view == NEEDS) ht_tab_carousel_begin(&needs_carousel, x, now);
         }
+        // A vertical drag from the page's own text, not from an arrow's strip beside it, scrolls it from where it is drawn.
+        const ht_need_t *page = ht_needs_page(&needs);
+        int lines;
+        s.needs_scroll_from = s.view == NEEDS && pressed_action.kind == A_NEED && page &&
+            !strcmp(pressed_action.text, page->id) ? needs_page_scroll(&lines) : -1;
         ht_gesture_begin(&gesture, x, y, now, ((uint32_t)s.view << 8) | pressed_action.kind);
         if (pressed_action.kind != A_PET && pressed_action.kind != A_FORM_MAIN && pressed_action.kind != A_FORM_SAY &&
             pressed_action.kind != A_ANSWER && pressed_action.kind != A_DRAFT_SEND && pressed_action.kind != A_DRAFT_EDIT &&
@@ -3632,6 +3653,13 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             if (gesture.axis == 2 && ht_tab_carousel_move(&inbox_carousel, x, now)) change();
         } else if (s.view == NEEDS && needs_carousel.touching) {
             if (gesture.axis == 2 && ht_tab_carousel_move(&needs_carousel, x, now)) change();
+            else if (gesture.axis == 1 && s.needs_scroll_from >= 0) {
+                // 1:1 from where the contact began, so the text catches up the travel the axis lock held back.
+                int lines, was = needs.row[needs.index].scroll;
+                needs_page_scroll(&lines);
+                ht_needs_scroll(&needs, s.needs_scroll_from, (s.start_y - y) * (scroll_reversed ? -1 : 1), lines);
+                if (needs.row[needs.index].scroll != was) change();
+            }
         } else if ((s.view == AGENTS || s.view == SETTINGS) && gesture.axis == 1) {
             tabs_move((s.last_y - y) * (scroll_reversed ? -1 : 1));
         } else if (s.view == DRAFT && gesture.axis == 1) {
