@@ -83,7 +83,7 @@ only once its welcome lists `needs`, beside at most 9 other names.
 | `.where` | string | 23 B | the app it is answered in, also the dial's for `Continue in <app>`; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, its agent not going on without the person, who is not with it now. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
-| `.once` | `true` or absent | | a card a Harness pane holds that only `--done` closes today: the dial counts it on its bell only until a person saw its page, and it stays on the list. A dial that does not know it ignores it |
+| `.once` | `true` or absent | | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today: the dial counts it on its bell only until a person saw its page, or again once it rings, and it stays on the list. A dial that does not know it ignores it |
 
 Such a dial gets no `question` frame and no drawer row of a card or a wait, so its drawer keeps that agent's news. A pane
 question keeps its frame. A dial that does not say `needs` gets what it got before.

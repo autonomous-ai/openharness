@@ -102,7 +102,7 @@ describe("a card's row", () => {
     expect(desk([card({ kind: 'proceeding' })]).row()).toMatchObject({ takes: false, newAt: 1_000 })
   })
 
-  it("counts on the bell only until its page was shown when only --done closes it: a Harness pane's waiting or plain card", () => {
+  it("counts on the bell only until its page was shown for a Harness pane's waiting or plain card", () => {
     expect(desk([card({ host: 'harness', session: undefined })]).row().once).toBe(true)
     expect(desk([card({ host: 'harness', session: undefined, kind: 'plain' })]).row().once).toBe(true)
   })
@@ -557,7 +557,7 @@ describe("a dial's frame", () => {
     })
   })
 
-  it("says once of a Harness pane's card that only --done closes, and of no other row", () => {
+  it('says once of a row that says it, and of no other row', () => {
     expect(dial().items([row({ where: 'Harness', act: '', once: true }), nth(1)])).toMatchObject([{ once: true }, {}])
     expect(dial().items([nth(1)])?.[0]).not.toHaveProperty('once')
   })

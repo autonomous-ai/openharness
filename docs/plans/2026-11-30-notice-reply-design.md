@@ -649,6 +649,7 @@ order; a change of text, `act` or `take` alone waits up to a second.
 | `.where` | string | 23 B | the app's name, for `Answer in <app>`; `""` draws nothing |
 | `.ring` | `true` or absent | | in one frame, once |
 | `.take` | `true` or absent | | while it may take the screen; the dial opens an id once |
+| `.once` | `true` or absent | | a Harness pane's waiting or plain card: on the bell until a person saw its page (C7) |
 
 **Beside the old frames.** Every session keeps its `QuestionInbox` whole, so `owedQuestions` still fills a dial plugged
 in beside another. A `needs` session suppresses cards and waits only as it writes: in `giveQuestion` and `resendQuestions`
@@ -827,4 +828,6 @@ New with Clarify's new meaning, each written above as the pick, and taken with t
   showed it queued).
 - **C7** `P21` and a Harness pane: until Q6 is answered a pane's card keeps the bell lit up to 24 hours, as nothing there
   closes a waiting card but `--done`. The pick: the row stays in the list, and a pane's card counts on the bell only until
-  its page was shown. Not built yet (2026-12-02): its design waits for the PM's yes.
+  its page was shown. Built on 2026-12-02 with the PM's yes: the daemon says `once` on a Harness pane's waiting or plain
+  card; seen is a person's open, turn, or touch or press past the dead time, never a page that came by itself and left
+  untouched; a ring makes it count again; the pull from the top opens the rows at a bell of 0.

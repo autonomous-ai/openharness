@@ -23,9 +23,9 @@ export interface NeedRow {
   newAt?: number
   /** Whether it may take the screen: its agent does not go on without the person, who is not with it now. */
   takes: boolean
-  /** A Harness pane's waiting or plain card: nothing there closes it but `--done` until Q6 is answered, so the dial counts
-   *  it on its bell only until its page was shown, and it stays on the list (C7, Diego 2026-12-02). Dropped once a pane's
-   *  card can close by typing. */
+  /** A Harness pane's waiting or plain card: until Q6 is answered only `--done` closes a waiting one there, so the dial
+   *  counts these on its bell only until their page was shown, and keeps them on the list (C7, Diego 2026-12-02). Dropped
+   *  once a pane's card can close by typing. */
   once?: true
 }
 
