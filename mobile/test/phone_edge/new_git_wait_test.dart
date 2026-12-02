@@ -166,6 +166,40 @@ void main() {
     await close(tester, app);
   });
 
+  testWidgets('a form left on a folder since gone is not handed another '
+      'in its place', (tester) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      remembered: gone,
+      answers: {
+        'fs_list_dir': {'error': 'NOT_FOUND'},
+      },
+    );
+    await tester.binding.handlePopRoute();
+    await frames(tester, count: 6);
+    expect(newAgentDraft?.folder, gone);
+    conn.reads.single.answer.complete(_notARepository);
+    await frames(tester);
+
+    await tester.tap(find.text('focus'));
+    await frames(tester);
+    await tapInView(tester, find.text('Start'));
+    await frames(tester);
+    conn.reads.last.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+
+    expect(
+      find.text(
+        '✗ misty-quartz is no longer on studio. Choose another project.',
+      ),
+      findsOneWidget,
+    );
+    // Not the latest harness's folder put there unasked: the sentence asks for a choice.
+    expect(row(tester, 'project'), 'Choose a project');
+    expect(conn.created, isEmpty);
+    await close(tester, app);
+  });
+
   for (final (name, listing) in [
     ('refuses another way', {'error': 'PERMISSION_DENIED'}),
     ('lists it', {'path': gone, 'entries': <Object>[]}),
