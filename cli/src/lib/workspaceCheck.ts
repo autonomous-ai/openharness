@@ -4,8 +4,10 @@ import { checkFolderAgain, type FolderAnswer } from './folderCheck.js'
 export interface WorkspaceMissing { ok: false; error: 'CWD_NOT_FOUND'; detail: string }
 
 export const WORKSPACE_GONE = 'The saved project folder is no longer available.'
-export const FOLDER_NOT_ANSWERING = 'The computer this folder is on does not answer. Try again when it does.'
-export const FOLDER_HELD = 'The computer this folder is on does not answer. This agent starts by itself when it does.'
+// A network error on a share is held as not answering, also when its computer answers and only the share is gone: the
+// words are true either way.
+export const FOLDER_NOT_ANSWERING = 'The network folder this agent works in is unavailable. Try again when it is back.'
+export const FOLDER_HELD = 'The network folder this agent works in is unavailable. It starts by itself when the folder is back.'
 
 /**
  * The refusal a relaunch gets when the row's working folder is gone.

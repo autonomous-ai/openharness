@@ -57,8 +57,9 @@ share a file.
 - Known to answer from the start: the data folder's drive (`env.ADAPTER_DATA_DIR`, `config/env.ts`) and the system drive,
   taken from `systemRoot()` (`lib/windows/powershell.ts`, asked of the file system), not `%SystemDrive%`:
   docs/windows-rules.md §2 never reads a folder of Windows from a variable whoever starts the process sets.
-- The words, exact. Restore's held row: `The computer this folder is on does not answer. This agent starts by itself when it does.`
-  A request's refusal: `CWD_NOT_FOUND` with `The computer this folder is on does not answer. Try again when it does.`
+- The words, exact. Restore's held row: `The network folder this agent works in is unavailable. It starts by itself
+  when the folder is back.` A request's refusal: `CWD_NOT_FOUND` with `The network folder this agent works in is
+  unavailable. Try again when it is back.`
   Missing stays as today at each place (`The saved project folder is no longer available.`, a bare `CWD_NOT_FOUND`,
   `OPENCLAW_FOLDER_GONE`, `SESSION_FOLDER_GONE`).
 - Logs: `[folders] a folder root does not answer` and `[folders] a folder root answers again`, once a root each time it
@@ -115,8 +116,8 @@ share a file.
    minute memory, still with one pending call per root and the two-slot limit (tasks 2 and 14).
 4. The cwd repair: a drifted row whose check is not `folder` is moved to its transcript's folder as today only when its
    check answers `missing`; on `not-answering` its cwd is never rewritten and it is never moved (task 9).
-5. Adoption on a folder whose computer does not answer: `CWD_NOT_FOUND` with `The computer this folder is on does not
-   answer. Try again when it does.` (task 11).
+5. Adoption on a folder whose computer does not answer: `CWD_NOT_FOUND` with `The network folder this agent works in is
+   unavailable. Try again when it is back.` (task 11).
 
 After review (the orchestrator, 2026-12-02):
 
@@ -165,8 +166,8 @@ export function checkFolder(path: string): Promise<FolderAnswer>   // folders.ch
 
 // lib/workspaceCheck.ts; workspaceMissing gives WORKSPACE_GONE, otherwise unchanged
 export const WORKSPACE_GONE = 'The saved project folder is no longer available.'
-export const FOLDER_NOT_ANSWERING = 'The computer this folder is on does not answer. Try again when it does.'
-export const FOLDER_HELD = 'The computer this folder is on does not answer. This agent starts by itself when it does.'
+export const FOLDER_NOT_ANSWERING = 'The network folder this agent works in is unavailable. Try again when it is back.'
+export const FOLDER_HELD = 'The network folder this agent works in is unavailable. It starts by itself when the folder is back.'
 /** A request's refusal when [cwd]'s computer does not answer, asked before any other call on the folder; null for no
  *  folder (nothing asked), `folder` and `missing`, after which the request's own checks run as today. */
 export function folderNotAnswering(cwd: string | null | undefined, check?: (path: string) => Promise<FolderAnswer>): Promise<WorkspaceMissing | null>

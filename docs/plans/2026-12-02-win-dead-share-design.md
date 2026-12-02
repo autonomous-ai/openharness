@@ -172,7 +172,7 @@ same for every folder. (A test holds this.)
   - `missing`: today's `CWD_NOT_FOUND`, today's words.
   - `not-answering`: **held**, in its waiting pane, as a launch held for a service is today (`lib/restoreAgents.ts`
     `held`, `core/agents/heldLaunches.ts`), with the service `folder` and the words:
-    `The computer this folder is on does not answer. This agent starts by itself when it does.`
+    `The network folder this agent works in is unavailable. It starts by itself when the folder is back.`
     The held passes after ready check it again (no sooner than the memory above lets a new call go: 1 minute, growing
     to 15) and launch it the moment its root answers; `missing` then fails it as today. It stays held until its
     computer answers or the person closes it: it is never failed for waiting. However many rows wait, the passes come
@@ -197,8 +197,8 @@ on the folder (the worktree guard included), and a harness's runtime paths after
 - `folder`: on as today (the synchronous calls after it run on a root that just answered).
 - `missing`: today's `CWD_NOT_FOUND`.
 - `not-answering`: refused before anything is stopped or started, with `CWD_NOT_FOUND` and the detail
-  `The computer this folder is on does not answer. Try again when it does.` (Clients already show this code; no client
-  change.)
+  `The network folder this agent works in is unavailable. Try again when it is back.` (Clients already show this code;
+  no client change.)
 
 Every person's request asks fresh (`again(path)`, `checkFolderAgain`): a call bounded at 2 s, one per root, within the
 two slots, never answered from the 1-15 minute memory or the start's look, as its computer may answer again within
@@ -288,8 +288,10 @@ external-resume retry loop, which ask every few seconds, answer from memory (`ch
   memory, still one pending call per root and two slots.
 - The cwd repair moves a drifted row to its transcript's folder as today only when its check answers `missing`; on
   `not-answering` it never rewrites its cwd and never moves it (narrowed after review: `ENOENT` only, below).
-- Adoption on a folder whose computer does not answer: `CWD_NOT_FOUND`, "The computer this folder is on does not answer.
-  Try again when it does."
+- Adoption on a folder whose computer does not answer: `CWD_NOT_FOUND`, "The network folder this agent works in is
+  unavailable. Try again when it is back."
+- After the VM run: the words name the network folder, not its computer. A network error on a share is held as not
+  answering also when its computer answers and only the share is gone, and the words are true either way.
 - After review: every person's request (resume, restart, retarget, fork, create, terminal open, adoption) asks with a
   fresh bounded call; held passes and the external-resume retry loop answer from memory.
 - After review: only `ENOENT` changes a cwd in the repair; any other error, a file or `not-answering` never moves a row
