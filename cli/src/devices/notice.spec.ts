@@ -4,7 +4,7 @@
  * The devices are a spy: the listener's side is in services/devices.spec.ts.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { NOTICE_LIST_ANSWER_MAX } from '../lib/dialNotice.js'
+import { composeNotice, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX } from '../lib/dialNotice.js'
 import { formatAge, NOTICE_USAGE, noticeCaller, runNotice, type NoticeDeps } from './notice.js'
 
 const CLAUDE = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'sess-1' }
@@ -73,6 +73,26 @@ describe('harness device notify', () => {
     expect(text).not.toMatch(/\n/)
     expect((await notify(['--force', 'push', 'needs', 'you'])).sent[0].text).toBe('--force push needs you')
     expect((await notify(['--json', 'push', '--json', 'needs', 'you', '--json'])).sent[0].text).toBe('push needs you')
+  })
+
+  it('a notice the line cut by letters sends its whole text as full', async () => {
+    const q = 'Which database should the new service use? '.repeat(7).slice(0, 300)
+    const { sent } = await notify([q, '--suggest', 'Postgres', '--waiting'])
+    expect(sent[0].text).toBe(composeNotice(q, 'Postgres', 'waiting'))
+    expect(sent[0].full).toBe(composeNotice(q, 'Postgres', 'waiting', NOTICE_FULL))
+    expect(sent[0].full).not.toBe(sent[0].text)
+  })
+
+  it('one cut by bytes alone sends full', async () => {
+    const q = '€'.repeat(100)
+    const { sent } = await notify([q])
+    expect(sent[0].text).toBe(composeNotice(q))
+    expect(sent[0].full).toBe(q)
+  })
+
+  it('one the line holds sends no full', async () => {
+    expect((await notify(['Which DB?', '--suggest', 'Postgres', '--waiting'])).sent[0])
+      .toStrictEqual({ type: 'notice', text: 'Waiting · Which DB? · Suggest: Postgres' })
   })
 
   it('--suggest and --waiting|--proceeding make one composed line, wherever they stand', async () => {
