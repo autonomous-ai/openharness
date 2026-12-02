@@ -201,6 +201,46 @@ void main() {
     await close(tester, app);
   });
 
+  // History keeps a gone folder, so New opens on it again next time: it is dropped again with the
+  // same sentence and never sent, and the next default does not take its place.
+  testWidgets('New opened again on a kept gone folder drops it again', (
+    tester,
+  ) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      remembered: gone,
+      answers: {
+        'fs_list_dir': {'error': 'NOT_FOUND'},
+      },
+    );
+    conn.reads.single.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+    expect(row(tester, 'project'), 'Choose a project');
+    await tester.binding.handlePopRoute();
+    await frames(tester, count: 6);
+    newAgentDraft = null;
+
+    await tester.tap(find.text('focus'));
+    await frames(tester);
+    expect(conn.reads.last.path, gone);
+    await tapInView(tester, find.text('Start'));
+    await frames(tester);
+    conn.reads.last.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+
+    expect(conn.reads, hasLength(2));
+    expect(
+      find.text(
+        '✗ misty-quartz is no longer on studio. Choose another project.',
+      ),
+      findsOneWidget,
+    );
+    expect(row(tester, 'project'), 'Choose a project');
+    expect(conn.created, isEmpty);
+    expect(app.projectHistory.selected('m'), gone);
+    await close(tester, app);
+  });
+
   for (final (name, listing) in [
     ('refuses another way', {'error': 'PERMISSION_DENIED'}),
     ('lists it', {'path': gone, 'entries': <Object>[]}),

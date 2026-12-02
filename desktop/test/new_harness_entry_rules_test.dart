@@ -60,6 +60,9 @@ class _Connection extends WsConn {
   /// What fs_list_dir throws for a folder, as the daemon's refusal arrives.
   final listFailures = <String, Object>{};
 
+  /// Every folder fs_list_dir was asked about, in order.
+  final listed = <Object?>[];
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -76,6 +79,7 @@ class _Connection extends WsConn {
     }
     if (type == 'dsh_list') return {'dsh': _products};
     if (type == 'fs_list_dir') {
+      listed.add(payload['path']);
       if (listFailures[payload['path']] case final failure?) throw failure;
       return {'path': payload['path'] ?? '/home/$machineId', 'entries': []};
     }
@@ -415,6 +419,49 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  // History keeps a gone folder, so the next Cmd-N opens on it again: it is
+  // dropped again with the same sentence, never sent, and no other folder of
+  // the history is put there in its place.
+  testWidgets('the next Cmd-N on a kept gone folder drops it again', (
+    tester,
+  ) async {
+    await mount(tester, workingPane: false);
+    await app.projectHistory.select('studio', '/work/helmet');
+    await app.projectHistory.select(
+      'studio',
+      '/work/gone-tree',
+      launched: true,
+    );
+    connections['studio']!.listFailures['/work/gone-tree'] =
+        const WsRequestFailure(
+          responseType: 'fs_list_dir_result',
+          code: 'NOT_FOUND',
+        );
+    const gone =
+        'gone-tree is no longer on iMac · Office. Choose another project.';
+
+    for (var open = 0; open < 2; open++) {
+      await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+      await tester.pump();
+      expect(box(tester).machineId, 'studio');
+      expect(box(tester).project.folder, isNull);
+      expect(box(tester).checking, isFalse);
+      expect(box(tester).error, gone);
+      // Asked again on each open, not a draft's answer carried over.
+      expect(
+        connections['studio']!.listed.where((p) => p == '/work/gone-tree'),
+        hasLength(open + 1),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(box(tester).project.folder, isNull);
+      expect(sentFolders(), isEmpty);
+      await dismiss(tester);
+    }
+    expect(app.projectHistory.lastLaunched?.folder, '/work/gone-tree');
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'a recent folder gone from this computer is dropped when chosen',
