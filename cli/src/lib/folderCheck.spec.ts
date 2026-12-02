@@ -956,6 +956,35 @@ describe('folderCheck', () => {
     expect(checks.map((check) => check.answer)).toEqual(['folder', 'not-answering', 'not-answering', 'not-answering'])
   })
 
+  it('Windows: a real path answers no check, and one that misses its bound quiets its root as a stat does', async () => {
+    const settles = new Map<string, (real: string) => void>()
+    const folders = rig('win32', { realpath: (path) => new Promise((resolve) => { settles.set(path, resolve) }) })
+    const a = await folders.ask('\\\\nas\\s\\a')
+    const b = await folders.ask('\\\\nas\\s\\b')
+    await folders.resolve('\\\\nas\\s\\a', 'dir')
+    expect(a.answer).toBe('folder')
+    // b waits behind a's real path, then makes its own stat: a's folder is not b's answer.
+    expect(folders.calls).toEqual(['\\\\nas\\s\\a'])
+    settles.get('\\\\nas\\s\\a')!('\\\\nas\\s\\real')
+    await flush()
+    expect(b.answer).toBeUndefined()
+    await folders.resolve('\\\\nas\\s\\b', 'file')
+    expect(b.answer).toBe('missing')
+    // A real path that never settles: the root is not answering, logged once, and asked no more for a while.
+    const c = await folders.ask('\\\\nas\\s\\c')
+    await folders.resolve('\\\\nas\\s\\c', 'dir')
+    expect(c.answer).toBe('folder')
+    const d = await folders.ask('\\\\nas\\s\\d')
+    const e = await folders.ask('\\\\nas\\s\\e')
+    await folders.advance(FOLDER_BOUND_MS)
+    expect([d.answer, e.answer]).toEqual(['not-answering', 'not-answering'])
+    expect(folders.lines).toEqual([DOES_NOT_ANSWER])
+    expect((await folders.ask('\\\\nas\\s\\f')).answer).toBe('not-answering')
+    expect(folders.calls).toEqual(['\\\\nas\\s\\a', '\\\\nas\\s\\b', '\\\\nas\\s\\c'])
+    expect(folders.canonical('\\\\nas\\s\\a')).toBe('\\\\nas\\s\\real')
+    expect(folders.canonical('\\\\nas\\s\\c')).toBeUndefined()
+  })
+
   it('Windows: a folder that answers only past its bound keeps no real path, and none is taken', async () => {
     const folders = rig()
     const slow = await folders.ask('C:\\work')
