@@ -157,8 +157,9 @@ WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCo
 # WINDOWS_SPECS: engineCommand.windows.real.spec.ts (cli/src/lib/windows/) is their one proof on Windows.
 WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines.ts",
                         "cli/src/testing/fakeEngineProgram.ts")
-# windows-e2e: what a cli/src/lib/windows/*.windows.real.spec.ts imports or loads from outside that folder that no other
-# rule selects: the spec, run by windows.yml with the folder, is its one proof on Windows. test_ci_plan walks the imports.
+# windows-e2e: what a cli/src/lib/windows/*.windows.real.spec.ts runs from outside that folder (its imports but types,
+# and what it loads by new URL) that no other rule selects: the spec, run by windows.yml with the folder, proves it on
+# Windows. test_ci_plan walks the specs.
 WINDOWS_REAL_SPEC_IMPORTS = (
     "cli/src/cloud/bridge.ts", "cli/src/engines/claude/lists.ts", "cli/src/engines/providerMoves.ts",
     *(f"cli/src/lib/{name}.ts" for name in ("codexRateLimits", "connectors/agents", "connectors/bridge",
@@ -576,7 +577,7 @@ def windows_only(path):
 def windows_e2e(path):
     """What windows-e2e tests: Windows-only code, cross-platform code with win32 branches that broke only on Windows
     (#4513: the devices, the cable, the engines' hook scripts, the dial plugins), the TUI and the flasher windows.yml
-    runs, its specs with the modules they test, what its real specs in cli/src/lib/windows/ import from outside it, the
+    runs, its specs with the modules they test, what its real specs in cli/src/lib/windows/ run from outside it, the
     inbox follower its install check runs, what starts an engine's command, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
     windows.yml's e2e config run."""
