@@ -495,6 +495,25 @@ it('backs off a hold nothing else wakes, and climbs again from the start once so
   } finally { vi.useRealTimers() }
 })
 
+it('more rows held for good than flights: the passes back off as for one, each tries every row, and are said once', async () => {
+  vi.useFakeTimers()
+  try {
+    const FOLDER: AgentLaunch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+    const h = setup(Array.from({ length: 8 }, (_, index) => row(String(index), FOLDER)))
+    // A flight asks the pty host and the folder check: a second here, as a wait for a slot can take two.
+    h.restore.mockImplementation((only) => new Promise(resolve => { setTimeout(() => resolve(summary({ held: [...only] })), 1_000) }))
+    await h.held.boot(async () => {})
+    void h.held.restoreHeld()
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    // 2 s, 4 s, 8 s, 16 s, then every 30 s: some 23 passes in ten minutes. The rows the four full flights turned away
+    // were tried again every 500 ms, which never backed off, and each pass counted only the rows not in a flight when
+    // it began: on Windows eight rows ran a pass every 500 ms for good, said 8 and 6 in turn (VM, 2026-12-02).
+    expect(h.restore.mock.calls.length).toBeLessThanOrEqual(8 * 25)
+    for (let index = 0; index < 8; index++) expect(timesOf(h, String(index)).length).toBeGreaterThanOrEqual(15)
+    expect(lines(h, '[restore] held ·')).toEqual(['[restore] held · every service · launched 0 of 8 · 8 still waiting · 8 for a folder'])
+  } finally { vi.useRealTimers() }
+})
+
 it('climbs again from the start once a pass launches an agent, and when a person restarts a held one', async () => {
   vi.useFakeTimers()
   try {
