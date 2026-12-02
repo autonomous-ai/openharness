@@ -3931,6 +3931,13 @@ static void needs_once_checks(void) {
         else needs_drag(11000,290,233,180,233);
         assert(needs_page_is("a") && bell()==0);
     }
+    // A drag across several pages: only the one the pages settle on was turned to. Those they passed (b under the finger
+    // as it let go, a jumped) were on the glass for a moment, and still count (the PM's answer d).
+    once_up("xabc","xabc",false); assert(needs_page_is("x"));
+    needs_drag(11000,440,233,190,233);
+    assert(needs_page_is("c") && !ht_needs_counts(&needs,"c") && !ht_needs_counts(&needs,"x"));
+    assert(ht_needs_counts(&needs,"a"));
+    assert(ht_needs_counts(&needs,"b"));
     // A touch or a press in its first 0.7 s was for what was there before: nobody saw it.
     for(int way=0;way<4;way++) {
         once_up("A","a",true); uint32_t t=10000+HT_NEEDS_DEAD_MS-1;
