@@ -73,11 +73,11 @@ describe('the dial skill', () => {
     expect(file).not.toBeNull()
     expect(parse(file![1])).toEqual({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
     expect(DIAL_SKILL.split('\n')[3]).toBe(MARKER)
-    expect(file![2]).toContain('\n    harness device notify "<the ask, in one line>" --suggest "<your recommendation, a few words>" --waiting\n')
+    expect(file![2]).toContain('\n    harness device notify "<the ask: what you need and why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting\n')
   })
 
   it('the skill is its text, byte for byte', () => {
-    expect(DIAL_SKILL_DESCRIPTION).toBe('Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, one line]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.')
+    expect(DIAL_SKILL_DESCRIPTION).toBe('Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.')
     expect(DIAL_SKILL).toBe(`---
 name: dial
 description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
@@ -88,7 +88,7 @@ The person has a Harness dial on their desk. It tells them an agent needs them, 
 
 Before you end a turn that leaves the person something to decide, answer or do, run once:
 
-    harness device notify "<the ask, in one line>" --suggest "<your recommendation, a few words>" --waiting
+    harness device notify "<the ask: what you need and why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting
 
 When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
 working.
@@ -116,7 +116,7 @@ working.
     const bullets = DIAL_SKILL.split('\n- ')
     expect(bullets[bullets.length - 1]).toMatch(/^When the person's answer to an ask you rang reaches you, close that card: `harness device notify --done <id>`/)
     expect(bullets[bullets.length - 2]).toMatch(/^In your answer, /)
-    expect(DIAL_SKILL_DESCRIPTION).toBe('Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, one line]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.')
+    expect(DIAL_SKILL_DESCRIPTION).toBe('Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.')
   })
 
   it('the description is one JSON-quoted line of at most 600 characters', () => {
