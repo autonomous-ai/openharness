@@ -38,7 +38,7 @@ const stopBackgroundJob = vi.fn(async (_engine: string, _ask: unknown, _log: (li
 let latest: { backend: never; runtime: never }
 const place = () => latest
 
-function setup(row: RegisteredSession | null = session()) {
+function setup(row: RegisteredSession | null = session(), over: Partial<PaneSwapDeps> = {}) {
   const tmuxBackend = {
     holdOpen: vi.fn(async () => ({ state: 'succeeded' })),
     respawn: vi.fn(async () => ({ state: 'succeeded' })),
@@ -52,6 +52,7 @@ function setup(row: RegisteredSession | null = session()) {
     keepAbandonedConversation: vi.fn(),
     stopNative: vi.fn(async () => {}),
     stopBackgroundJob: stopBackgroundJob,
+    ...over,
   }
   return { deps, tmuxBackend, swap: createPaneSwap(deps) }
 }
@@ -404,6 +405,43 @@ describe('the pane-process swap', () => {
     expect(buildEngineLaunchArgv).toHaveBeenLastCalledWith('claude', { agentId: 'a1', cwd: '/work' })
     grid.log('swapped')
     expect(log).toHaveBeenCalledWith('swapped')
+  })
+
+  describe('the relaunch mark', () => {
+    const RECORDS = '{"type":"user"}\n{"type":"assistant"}\n'
+    let folder: string
+    let transcriptPath: string
+    beforeEach(() => {
+      folder = mkdtempSync(join(tmpdir(), 'swap-mark-'))
+      transcriptPath = join(folder, 'transcript.jsonl')
+      writeFileSync(transcriptPath, RECORDS)
+    })
+    afterEach(() => { rmSync(folder, { recursive: true, force: true }) })
+
+    it.each(['grok', 'commandcode', 'cursor', 'copilot', 'pi'])('marks where the new %s engine\'s writing begins, for a restart, a retarget and a host move alike', (engine) => {
+      const note = vi.fn()
+      const row = session({ engine: engine as RegisteredSession['engine'], transcriptPath })
+      const { swap } = setup(row, { relaunchMarks: { note } })
+      swap.paneSwapDeps(row, latest).relaunching!()
+      expect(note).toHaveBeenCalledExactlyOnceWith('s1', RECORDS.length, true)
+    })
+
+    it.each(['claude', 'codex', 'opencode', 'hermes'])('marks nothing for %s: its attach stays as it is today', (engine) => {
+      const note = vi.fn()
+      const row = session({ engine: engine as RegisteredSession['engine'], transcriptPath })
+      const { swap } = setup(row, { relaunchMarks: { note } })
+      swap.paneSwapDeps(row, latest).relaunching?.()
+      expect(note).not.toHaveBeenCalled()
+    })
+
+    it('marks nothing for a row with no conversation or no transcript on disk', () => {
+      const note = vi.fn()
+      for (const row of [session({ engine: 'grok', sessionId: '', transcriptPath }), session({ engine: 'grok', transcriptPath: undefined }),
+        session({ engine: 'grok', transcriptPath: join(folder, 'missing.jsonl') })]) {
+        setup(row, { relaunchMarks: { note } }).swap.paneSwapDeps(row, latest).relaunching?.()
+      }
+      expect(note).not.toHaveBeenCalled()
+    })
   })
 
   it('reads the live process\'s bypass flag, and says no when it cannot find the process', async () => {
