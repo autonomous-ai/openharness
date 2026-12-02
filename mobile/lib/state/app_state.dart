@@ -365,9 +365,10 @@ class MachineState {
   // clones for itself, rather than one the client names with `cwd`.
   //
   // ⚠️ False is not "the feature is off", it is "this machine would MISREPORT the failure". An
-  // older CLI ignores the keys, finds no `cwd`, and refuses with INVALID_CWD — which reaches the
-  // person as "the project folder is unavailable, choose another folder", advice about a folder
-  // they never chose and that has nothing to do with what went wrong.
+  // older CLI ignores the keys, finds no `cwd`, and refuses with INVALID_CWD — which used to reach
+  // the person as "the project folder is unavailable, choose another folder", advice about a folder
+  // they never chose. `AppNotifier._creationFailureMessage` now names the update, but nothing should
+  // be offered that can only fail.
   bool projectFolderAvailable = false;
   // Whether this machine's CLI honours `takeover: false` on `terminal_open` — open only a terminal
   // no other app is driving, refused with CONTROL_LEASE_HELD otherwise. See

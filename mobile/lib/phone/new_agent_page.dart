@@ -669,12 +669,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
 
   /// Whether this machine can make a folder of its own — a fresh project, or a clone.
   ///
-  /// ⚠️ Gated because an older CLI fails in a way that BLAMES THE PERSON. It ignores
-  /// `projectSource`, finds no `cwd`, and refuses with INVALID_CWD, which the app renders as "the
-  /// project folder is unavailable on this machine, choose another folder and try again" — advice
-  /// about a folder they never chose, for a problem that is not theirs to fix.
-  ///
-  /// ⚠️ The desktop offers both unconditionally and has the same hole. Worth carrying over there.
+  /// ⚠️ Gated because an older CLI cannot. It ignores `projectSource`, finds no `cwd`, and refuses
+  /// with INVALID_CWD, which the app used to render as "the project folder is unavailable on this
+  /// machine, choose another folder and try again": advice about a folder they never chose. That
+  /// refusal now names the update (`AppNotifier._creationFailureMessage`), but a row that can only
+  /// fail is better not offered.
   bool get _canMakeProject => _machine?.projectFolderAvailable ?? false;
 
   /// Why the two rows are unavailable, or null while they are not.

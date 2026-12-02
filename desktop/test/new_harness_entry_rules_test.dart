@@ -320,8 +320,8 @@ void main() {
   );
 
   // Phone New Harness, 2026-12-02: a folder the phone remembered was gone
-  // from the computer and Start failed on it. New Harness here opens on a
-  // fresh project; a folder chosen before is only offered, never the default.
+  // from the computer and Start failed on it. Here only the folder last
+  // started in is the default; one only chosen is offered, never opened on.
   testWidgets('a remembered folder is not the project New Harness opens on', (
     tester,
   ) async {

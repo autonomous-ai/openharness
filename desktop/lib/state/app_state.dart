@@ -15863,8 +15863,8 @@ class AppNotifier extends ChangeNotifier {
           _creationFailureMessage(
             failure['code'] as String,
             failure['detail'] is String ? failure['detail'] as String : null,
-            choices: choices,
             machineName,
+            choices: choices,
           ),
         );
       case 'created':
