@@ -105,7 +105,7 @@ it('keeps both files when the reviewed alias moves between final acquisition and
 it.each(['shared conversation', 'saved binding'])('keeps history when %s changes during the worktree await', async change => {
   const worktrees = await import('./worktreeDeletion.js')
   const tree = { path: join(root, 'tree'), main: cwd, branch: 'fixture', head: 'fixture', bytes: 1,
-    dirty: false, changes: [], signature: 'fixture', dev: 1, ino: 2 }
+    dirty: false, changes: [], signature: 'fixture', dev: '1', ino: '2' }
   vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
   const { registry } = await import('./registry.js')
   const ctx = await setup({ sessions: () => [...ctx.live.values(), ...ctx.saved.values(), ...registry.list()] })
@@ -221,9 +221,9 @@ it.each(['failed removal', 'unavailable header'])('keeps Pi history through %s a
 
 it('does not earn Pi absent-workspace authority before removal has completed', async () => {
   const { nativeHistoryEvidence } = await import('./nativeHistoryEvidence.js')
-  const tree = piWorktree('nested'), info = fs.statSync(tree)
+  const tree = piWorktree('nested'), info = fs.statSync(tree, { bigint: true })
   const proof = nativeHistoryEvidence('pi', ID, path, undefined, row.cwd)
-  proof.prepareWorkspaceRemoval!({ path: tree, dev: info.dev, ino: info.ino })
+  proof.prepareWorkspaceRemoval!({ path: tree, dev: String(info.dev), ino: String(info.ino) })
   fs.rmSync(tree, { recursive: true })
   expect(() => proof.verify()).toThrow(expect.objectContaining({ code: 'IDENTITY_UNAVAILABLE' }))
   expect(fs.existsSync(path)).toBe(true)
@@ -236,8 +236,8 @@ it.each(['recreated root', 'changed ancestor', 'changed alias', 'changed header'
   const piPath = join(root, 'PI_HOME', 'agent', 'sessions', 'fixture', `${ID}.jsonl`)
   const header = (folder: string) => JSON.stringify({ type: 'session', version: 3, id: ID, cwd: folder }) + '\n'
   write(piPath, header(workspace))
-  const proof = nativeHistoryEvidence('pi', ID, piPath, undefined, alias), info = fs.statSync(tree)
-  const removed = proof.prepareWorkspaceRemoval!({ path: tree, dev: info.dev, ino: info.ino })
+  const proof = nativeHistoryEvidence('pi', ID, piPath, undefined, alias), info = fs.statSync(tree, { bigint: true })
+  const removed = proof.prepareWorkspaceRemoval!({ path: tree, dev: String(info.dev), ino: String(info.ino) })
   fs.rmSync(tree, { recursive: true }); removed()
   if (change === 'recreated root') fs.mkdirSync(tree)
   if (change === 'changed ancestor') { fs.renameSync(dirname(tree), dirname(tree) + '.original'); fs.mkdirSync(dirname(tree)) }

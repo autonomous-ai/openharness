@@ -78,7 +78,7 @@ it('workspace inspection is read-only and binds the selected session identity', 
 describe('selected session and worktree cleanup', () => {
   const choices = (sessionData: boolean, worktreeData: boolean) => ({ sessionData, worktreeData })
   const treeReview = () => ({ path: join(root, 'temporary'), main: session.cwd!, branch: 'feature', head: 'commit',
-    bytes: 1e9, dirty: false, changes: [], signature: 'tree-review', dev: 1, ino: 2 })
+    bytes: 1e9, dirty: false, changes: [], signature: 'tree-review', dev: '1', ino: '2' })
   it('deletes both real selected stores while keeping the main checkout and committed branch', async () => {
     const main = session.cwd!, tree = join(root, 'real-worktree')
     const git = (...args: string[]) => execFileSync('git', ['-C', main, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
@@ -366,7 +366,7 @@ it('can explicitly review remaining checkpoints after an interrupted partial del
 })
 it('binds worktree deletion to the reviewed path and dirty consent, blocking concurrent lifecycle work', async () => {
   const path = join(root, 'temporary')
-  const inspect = vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue({ path, main: session.cwd!, branch: 'feature', head: 'commit', bytes: 1e9, dirty: true, changes: ['?? draft'], signature: 'review', dev: 1, ino: 2 })
+  const inspect = vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue({ path, main: session.cwd!, branch: 'feature', head: 'commit', bytes: 1e9, dirty: true, changes: ['?? draft'], signature: 'review', dev: '1', ino: '2' })
   const erase = vi.spyOn(worktrees, 'removeReviewedWorktree').mockImplementation(async () => {
     expect(service.busy(session.agentId)).toBe(true)
     expect(service.blocksFolder(join(path, 'src'))).toBe(true)
