@@ -58,7 +58,7 @@ const GUARDED: Record<string, Reviewed[]> = {
   'engines/claude/runtimeProfile.ts': [],
   'engines/discoveries.ts': [],
   'engines/kit/projectFolder.ts': [
-    ['realpathSync', "projectMatches, on a row's folder lib/cwdRepair.ts has checked"],
+    ['realpathSync', "projectMatches, on a folder lib/cwdRepair.ts or lib/registry.ts (answeringFolders) has checked"],
     ['readSync', "a transcript in the engine's home, not an agent folder"],
   ],
   'lib/agentHandoff.ts': [
@@ -79,6 +79,16 @@ const GUARDED: Record<string, Reviewed[]> = {
   'lib/mediaPreview.ts': [],
   'lib/pathContainment.ts': [],
   'lib/projectPreview.ts': [],
+  'lib/registry.ts': [
+    ['existsSync', "checkTranscriptPath, a transcript in the engine's home, not an agent folder"],
+    ['realpathSync', "checkTranscriptPath, a transcript's folder in the engine's home, not an agent folder"],
+    ['realpathSync', "checkTranscriptPath, a transcript in the engine's home, not an agent folder"],
+    ['realpathSync', "checkTranscriptPath, a transcript root in the engine's home, not an agent folder"],
+    ['statSync', "checkTranscriptPath, a transcript in the engine's home, not an agent folder"],
+    ['existsSync', 'the own-modes marker in the Harness home, not an agent folder'],
+    ['existsSync', 'the registry file in the Harness home, not an agent folder'],
+    ['existsSync', "a held row's transcript in the engine's home, not an agent folder"],
+  ],
   'lib/purgeAgentService.ts': [
     ['lstatSync', "a session data file in the engine's home, not an agent folder"],
     ['realpathSync', "a session data file in the engine's home, not an agent folder"],

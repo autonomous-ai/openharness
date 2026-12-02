@@ -17,6 +17,7 @@ import { DSH_ID_RE } from '../dsh/id.js'
 import { AGENT_NAME_RE } from './engineLaunch.js'
 import { namingTitle } from './sessionTitle.js'
 import { reportedProfileHome, transcriptProject } from '../engines/discoveries.js'
+import { checkFolder } from './folderCheck.js'
 import { automaticAgentName, engineLabel, isAutomaticName } from './agentNames.js'
 import {
   existsSync,
@@ -1240,6 +1241,17 @@ function writeBoot(bootId: string): void {
   } catch { /* registry load will remain conservative on the next restart */ }
 }
 
+/** Of a bind's [folders], those whose name is not its transcript's project folder and that the folder check says answer:
+ *  only theirs is resolved (`belongs`, a realpathSync). On Windows that call on a folder whose computer does not answer
+ *  holds the core's loop for about 43 s (lib/folderCheck.ts). */
+async function answeringFolders(engine: AgentEngine, transcriptPath: string | undefined, folders: Array<string | null | undefined>): Promise<ReadonlySet<string>> {
+  const project = transcriptProject(engine)
+  if (!transcriptPath || !project?.isProjectTranscript(transcriptPath)) return new Set()
+  const drifted = new Set(folders.filter((folder): folder is string => !!folder && project.directoryOf(folder) !== basename(dirname(transcriptPath))))
+  const answers = await Promise.all([...drifted].map(async (folder) => [folder, await checkFolder(folder)] as const))
+  return new Set(answers.filter(([, answer]) => answer !== 'not-answering').map(([folder]) => folder))
+}
+
 class Registry {
   /** agentId → record. The store. */
   private agents = new Map<string, RegisteredSession>()
@@ -2229,11 +2241,14 @@ class Registry {
         .find((agent): agent is RegisteredSession => !!agent))
     const agentId = processAgent?.agentId ?? ''
     const verifyOwner = this.ownerGuard(agentId, options.current)
+    const transcriptPath = input.transcriptPath
+    const sessionId = input.sessionId || (transcriptPath ? basename(transcriptPath).replace(/\.jsonl$/, '') : '')
+    // Asked before the write, which every other write waits behind.
+    const answering = processAgent?.sessionId === sessionId ? new Set<string>()
+      : await answeringFolders(engine, transcriptPath, [input.cwd, processAgent?.cwd])
     return this.writer.run(async deadline => {
       verifyOwner()
       if (this.writeBlocked) throw new IdentityReadUnavailable('the saved session registry is unavailable')
-      const transcriptPath = input.transcriptPath
-      const sessionId = input.sessionId || (transcriptPath ? basename(transcriptPath).replace(/\.jsonl$/, '') : '')
       // An inert adoption pane cannot bind a hook before core has admitted its external conversation.
       if (processAgent?.externalResume && processAgent.externalResume.phase !== 'admitted') return null
       const admittedAlias = this.list().find(row => row.agentId !== agentId && row.externalResume?.phase === 'admitted'
@@ -2352,9 +2367,13 @@ class Registry {
       // is kept when it does, else the transcript names the folder itself (`projectFolder` in Claude Code's
       // discovery contract, engines/kit/projectFolder.ts).
       const project = !sameSession && effectiveTranscriptPath && input.cwd ? transcriptProject(engine) : null
+      // A folder not asked, or that does not answer, is not resolved: as one whose real path cannot be read.
+      const belongs = (folder: string): boolean | null =>
+        project!.directoryOf(folder) === basename(dirname(effectiveTranscriptPath!))
+        || (answering.has(folder) ? project!.belongs(folder, effectiveTranscriptPath!) : null)
       const cwd = project && effectiveTranscriptPath && input.cwd
-          && project.isProjectTranscript(effectiveTranscriptPath) && !project.belongs(input.cwd, effectiveTranscriptPath)
-        ? (existing?.cwd && project.belongs(existing.cwd, effectiveTranscriptPath) ? existing.cwd
+          && project.isProjectTranscript(effectiveTranscriptPath) && !belongs(input.cwd)
+        ? (existing?.cwd && belongs(existing.cwd) ? existing.cwd
           : project.cwdOf(effectiveTranscriptPath) ?? input.cwd)
         : baseCwd
       const retainEvidence = sameSession && existing.engine === engine && existing.transcriptPath === effectiveTranscriptPath
