@@ -378,6 +378,12 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     log(`[turn] ${sid(handle.sessionId)} closed by the core itself · the other engines' worker did not answer`)
     return true
   }
+  /** The stream reads another transcript now: a byte of the one it left says nothing of it, and folded there it would
+   *  close whatever turn happened to be open at that byte. */
+  const moveTo = (handle: Handle, path: string | null): void => {
+    if (handle.path !== path) handle.abandonAt = undefined
+    handle.path = path
+  }
   const forgetHandle = (handle: Handle): void => {
     byToken.delete(handle.token)
     if (!handle.orphan) forgetToken(handle.token)
@@ -472,7 +478,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     },
     async tail(sessionId: string, path: string, fromStart: boolean): Promise<void> {
       const handle = handles.get(sessionId)
-      if (handle && await op(handle, 'tail', { path, fromStart })) handle.path = path
+      if (handle && await op(handle, 'tail', { path, fromStart })) moveTo(handle, path)
     },
     /** Command Code's turn opened from outside its transcript; nothing when the worker does not answer. */
     async openTurn(sessionId: string, text?: string): Promise<LiveEvent[]> {
@@ -535,7 +541,8 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
           session: { agentId: session.agentId, sessionId: session.sessionId, engine: session.engine, transcriptPath: session.transcriptPath ?? null, store: handle.store } }, () => !stopped && at === generation && handles.get(handle.sessionId) === handle && transcriptReadIdentity(deps.bySession(handle.sessionId)) === identity)
         if (!opened) return
         byToken.delete(handle.token)
-        Object.assign(handle, { token, applied: 0, orphan: false, turn: opened.turn, path: session.transcriptPath, offset: opened.offset ?? handle.offset, stamp: opened.stamp })
+        Object.assign(handle, { token, applied: 0, orphan: false, turn: opened.turn, offset: opened.offset ?? handle.offset, stamp: opened.stamp })
+        moveTo(handle, session.transcriptPath)
         byToken.set(token, handle)
         held(session, false)
         if (!apply(handle, opened.frames)) return
