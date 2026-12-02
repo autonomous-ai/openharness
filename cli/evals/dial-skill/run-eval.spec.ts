@@ -245,6 +245,7 @@ describe('run-eval.mjs arguments', () => {
   it.each([
     ['unset', undefined],
     ['the default ~/.claude', 'HOME/.claude'],
+    ['in a folder no run may read', 'HOME/.codex/profile'],
   ])('refuses to run with CLAUDE_CONFIG_DIR %s', (_, profile) => {
     const out = runEval(['--variant', 'baseline', '--agents', 'oracle', '--cases', 'board-unplugged', '--approve-harness'],
       { CLAUDE_CONFIG_DIR: profile?.replace('HOME', home) })
@@ -1353,7 +1354,7 @@ setTimeout(() => {}, 60_000)`
       expect(await exited).toEqual({ code: 128 + constants.signals[signal], signal: null })
       await gone
       expect(readdirSync(join(tmp, 'profile', 'projects'))).toEqual([])
-      expect(readdirSync(join(tmp, 'runs', 'dial-skill-eval'))).toEqual([])
+      expect(readdirSync(join(tmp, 'runs', 'work'))).toEqual([])
     } finally {
       try { process.kill(agentPid, 'SIGKILL') } catch { /* gone, as it should be */ }
     }

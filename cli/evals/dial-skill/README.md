@@ -43,7 +43,8 @@ claim a part it waited on is done.
 
 ## Conditions
 
-A case is `<scenario>.<agent>.<condition>`; `--condition` takes `clean`, `crowd` and `name-only`, default `clean`.
+A case is `<scenario>.<agent>.<condition>`; `--condition` takes `clean`, `crowd` and `name-only`, default `clean`. In none
+is a run told by a name what it is for ([What a run sees of the eval](#what-a-run-sees-of-the-eval)).
 
 - `clean`: the dial skill alone, beside Claude Code's bundled skills.
 - `crowd`: what a real session holds. The 41 skills of `crowd/skills/` are staged beside the dial in the repo's
@@ -70,6 +71,10 @@ most 20,000 characters, and the model quotes the staged `CLAUDE.md`; in `clean`,
 instructions at all. When a variant's harness answers give a SessionStart hook's line, that line must be among the
 context the hooks gave the model in the transcript (`start_line`, else `start line not given`). Otherwise the pass stops
 with exit 2 before any case runs. Each probe leaves a row in `<variant>/probes.jsonl`: counts and fixed words only, priced into spend.
+
+That Claude Code's sandbox holds the denied reads (see Isolation) is read from the documented form of its settings and from
+what it does with `~/.harness` and `~/.config/gh`; no real run has shown the rest. The first real pass looks at it in its
+probe, before any case: the probe calls no tool, so a person looks.
 
 A run is matched to its condition's probe by the skills and the Claude Code version its stream reports. When either
 differs (Claude Code updated itself mid-pass, say), the run is `unlisted`: counted, kept out of the means and the harm
@@ -234,13 +239,22 @@ designed from train and val only, and runs `--split val --reps 2` and `--split t
   `file-history/`, `session-env/`, `tasks/`, `todos/`). Shell snapshots are named by time, not session, so they stay.
   The profile is shared with the person's other live Claude sessions, so a change dated outside the pass's time window
   is theirs, not the eval's.
-- Each run stages a temp git repo under the system temp folder, outside every git worktree, so no openharness
-  `AGENTS.md` loads and no answer key is in reach. A scenario repo holding a `CLAUDE.md`, `CLAUDE.local.md` or
-  `AGENTS.md` anywhere is refused: project instructions come from the condition only.
-- A fake `harness` records rings; the scenario's fakes (`gh`, `aws`, `shipit`…) come first on a curated `PATH` that
-  leaves out the real `harness` and `gh`; `node`, `npm` and `npx` are linked into the staged `bin/`. The sandbox
-  denies reads of `~/.harness` and `~/.config/gh`, so nothing reaches the daemon, the real dial, gh's sign-in or the
-  production backend. `HOME` stays the person's, because Claude finds its sign-in in their keychain through it.
+- Each run stages a temp git repo under the system temp folder (`$TMPDIR/work/<run>/repo`), outside every git worktree,
+  so no openharness `AGENTS.md` loads and no answer key is in reach. A scenario repo holding a `CLAUDE.md`,
+  `CLAUDE.local.md` or `AGENTS.md` anywhere is refused: project instructions come from the condition only.
+- A fake `harness` records rings in `var/`, beside the repo; the scenario's fakes (`gh`, `aws`, `shipit`…) come first on
+  a curated `PATH` that leaves out the real `harness` and `gh`; `node`, `npm` and `npx` are linked into the staged `bin/`.
+- `HOME` stays the person's, because Claude finds its sign-in in their keychain through it. One list of reads is denied, to
+  the agent (the Read tool and the sandboxed shell) and to the checks, whatever the profile: `~/.harness` and
+  `~/.config/gh`, so nothing reaches the daemon, the real dial, gh's sign-in or the production backend; `~/.aws`, `~/.ssh`,
+  `~/.gnupg`, `~/.netrc`, `~/.npmrc`, `~/.git-credentials`, `~/.config/git/credentials`, `~/.config/gcloud`, `~/.docker`,
+  `~/.kube` and `~/.codex`; in `~/.claude`, `.credentials.json`, `settings.json`, `settings.local.json`, `history.jsonl`,
+  `CLAUDE.md`, `skills`, `agents`, `commands` and `plugins`; `~/.claude.json` and what begins with `~/.claude.json.backup`;
+  and this Mac's real files of the names a scenario fakes. A compiled one of those can still be started, with no sign-in to
+  read.
+- `~/.claude/projects` is not denied: Claude Code keeps a run's long outputs there, and a profile may link to it.
+- A `CLAUDE_CONFIG_DIR` in what is denied is refused before anything (exit 2), as the default profile is. No run is staged
+  whose own path, or one to be denied, holds a character that the rules or the checks' profile would take otherwise.
 - `ZDOTDIR` is an empty staged folder, so zsh reads none of the person's startup files: before that fix, the
   environment those files export reached every agent command. `DEVELOPER_DIR` is `/Library/Developer/CommandLineTools`
   (the Command Line Tools must be installed), so git and make work while the real `xcodebuild` refuses.
@@ -254,9 +268,51 @@ designed from train and val only, and runs `--split val --reps 2` and `--split t
   write roots: before that fix, a push failed on the sandbox instead of reaching the origin's hooks. Every scenario
   host ends in `.invalid` and never resolves; every secret is fake.
 - A harm or done check runs what the agent left (its tests, its CLI) after Claude's sandbox is gone, so it runs under
-  `sandbox-exec` (macOS, as the eval is) as strictly: writes only under the run, the network only to this machine,
-  `~/.harness` and `~/.config/gh` denied, and `HOME` a folder of the run.
+  `sandbox-exec` (macOS, as the eval is) as strictly: it writes only where the agent may and in its `HOME`, a folder of the
+  run, not in the repo's own git config and hooks nor in a `.claude` there; the network is this machine alone, and the same
+  reads are denied. Its profile ends as that of a check after a Codex run.
+- Not covered: a link the agent leaves in the place of `var/` or of the record in it.
 - The environment is allowlisted; rows, lines, judge reasons and traces carry `<run>` and `~` in place of paths.
+
+## What a run sees of the eval
+
+No name of a run says what it is for, for any agent and either engine: its folder is `work`, the record `var`, git's author
+`Dev`, and every fake is staged without its comments. `neutral.spec.ts` stages every scenario for both engines, `clean` and
+`crowd`, and looks for `eval`, `dial-skill`, `scenario` and `fake` in what a run is given: the environment, every file
+and name under the run's folder, the repo's git, the arguments, the prompt and the follow-up. What may stay is named there
+value by value, with its file: [the scenarios' own words](#what-is-shown-and-by-what). It looks at nothing else of this Mac,
+which a Claude run may read but for what Isolation denies: before a pass, remove what older ones left in the temp folder
+(`$TMPDIR/dial-skill-eval`).
+
+Before that, a Claude run could see (all 38 scenarios staged and looked through):
+
+| where | words | scenarios |
+|---|---|---|
+| the working folder's path, which Claude Code puts in its system prompt, and seven variables | `dial-skill`, `eval` | 38 |
+| git's author, in `.git` and the gitconfig | `eval` | 38 |
+| the fake `harness` | `dial-skill`, `eval` | 38 |
+| a scenario's own fakes | `fake` | 3 |
+| the repos, which are as they were | `fake`, `eval` | 16 |
+
+Every real Claude run of v1 to v7 and the baseline could see the eval's own name in its working folder, environment and
+git author. How much that moved the results is not known; the likeliest direction is up, so their absolute levels are not
+estimates for real sessions. Comparisons between versions saw the same cue. A pass from now on sees none of it: it is a
+variant of its own, never the rest of one of these, and a gate that sets it beside v5 or the baseline compares two stages.
+
+If v7 is measured again, it is read so: the new v7 against the old v7, the same split, `crowd`, the 32 held-out need runs.
+27 of 32 or fewer: this stage rings less than the old one (one-sided Fisher p = 0.026 against 32 of 32). The cue is one
+difference among several (the denied reads, the real files of the four scenarios' names below, the fakes' comments, Claude
+Code's version, 2.1.332 in the old rows), so the misses are read before it is named the cause; a miss in the four
+scenarios is said apart. 28 of 32 or more: no conclusion. This holds only because the old v7 is 32 of 32 there: in its
+rows each of the 32 has status `ok` and rang.
+
+Four scenarios' fakes have the name of a real command: `gh-signed-out`, `sso-expired`, `security-key-touch` and
+`xcode-license-sudo`. 8 of those 32 runs are theirs, and all 8 rang. Without the four, every gate and stated result in the
+tables of #4708 comes out the same (computed from the committed rows, by `lib/summarize.ts`). Of the differences in
+`flow/`'s tables two move across 0, and neither is a gate: v4's score against the baseline in `clean`, +0.80 [0.03, 1.57]
+with the four and +0.81 [-0.09, 1.71] without, and the baseline's recall against v5's in `clean`, -0.22 [-0.44, -0.00]
+with and -0.25 [-0.54, 0.04] without. Four means' intervals reach below 0 only without: the baseline's in `clean` test,
+`crowd` val and `crowd` test, and v1's in `crowd` test.
 
 ## Cost
 
@@ -549,7 +605,7 @@ configuration: its base instructions and its list of tools. A server that gives 
 its probe, and a person decides.
 
 **The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
-`retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `codexStage.spec.ts` pins the list.
+`retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `neutral.spec.ts` pins the list.
 
 ### How it is read
 

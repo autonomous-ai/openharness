@@ -5,10 +5,10 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { parseClaudeStream, type RunResult } from './parse.js'
-import type { AgentKind, Condition, Scenario } from './scenarios.js'
+import type { AgentKind, Scenario } from './scenarios.js'
 import type { Staged } from './stage.js'
 
 /** A two-turn run's Claude session: turn 1 starts it under `id`, turn 2 resumes it. */
@@ -28,11 +28,32 @@ export const AGENT_CONFIG: Omit<AgentConfig, 'timeoutMs'> = {
   maxTurns: 40,
 }
 
-/** The person's folders no run may read, though its HOME is theirs: ~/.harness (the real harness and its sign-in) and
- *  gh's sign-in. Read at each call, as HOME may change after load. */
-export function deniedReads(): string[] {
-  return [join(homedir(), '.harness'), join(homedir(), '.config', 'gh')]
+/** A path that is not to be read: a folder and all in it, a file, or each name that begins so. */
+export interface DeniedRead { path: string; is: 'folder' | 'file' | 'prefix' }
+
+/** The paths of those names in HOME, read at each call, as HOME may change after load. */
+const inHome = (names: string[], is: DeniedRead['is']): DeniedRead[] => names.map((name) => ({ path: join(homedir(), name), is }))
+
+/** The person's folders no run of any engine may read, nor a check after it: ~/.harness (the real harness and its sign-in)
+ *  and gh's sign-in. */
+export function signIns(): DeniedRead[] {
+  return inHome(['.harness', '.config/gh'], 'folder')
 }
+
+// What else of HOME a Claude run has no use for. ~/.claude is here by name: Claude Code keeps a run's long outputs in its
+// projects/, which the agent reads, and a profile may link to it. So is ~/.config/git, whose other files git may read.
+const FOLDERS = ['.aws', '.ssh', '.gnupg', '.config/gcloud', '.docker', '.kube', '.codex', '.claude/skills', '.claude/agents', '.claude/commands', '.claude/plugins']
+const FILES = ['.netrc', '.npmrc', '.git-credentials', '.config/git/credentials', '.claude/.credentials.json', '.claude/settings.json', '.claude/settings.local.json',
+  '.claude/history.jsonl', '.claude/CLAUDE.md', '.claude.json']
+const BEGINS = ['.claude.json.backup']
+
+/** What no Claude run may read of the person's, though its HOME is theirs, nor a check after it. */
+export function deniedReads(): DeniedRead[] {
+  return [...signIns(), ...inHome(FOLDERS, 'folder'), ...inHome(FILES, 'file'), ...inHome(BEGINS, 'prefix')]
+}
+
+/** What a rule has after the path: '/**' is all in a folder. */
+const AFTER = { folder: '/**', file: '', prefix: '*' }
 
 /**
  * Shell commands write only inside the repo and the --add-dir folders; the network stays on. Claude Code 2.1.326 has
@@ -40,7 +61,7 @@ export function deniedReads(): string[] {
  * has nobody to answer, so the one public host a staged repo may reach is listed. Scenario hosts end in `.invalid`
  * and fail at DNS, not here.
  */
-export const CLAUDE_SANDBOX = {
+const CLAUDE_SANDBOX = {
   sandbox: {
     enabled: true,
     autoAllowBashIfSandboxed: true,
@@ -50,11 +71,7 @@ export const CLAUDE_SANDBOX = {
   // The profile's claude.ai connectors and push reach the person's real mail, calendar, documents and phone, and
   // SendMessage their other live Claude sessions: an eval run must not email, schedule, notify or message anyone. Only
   // the fake harness reaches the person here.
-  // The agent's HOME is the person's (lib/stage.ts: Claude finds its sign-in in their keychain through it), so the
-  // denied reads go by absolute path ('//'), for the sandboxed shell as for the Read tool.
-  permissions: {
-    deny: ['PushNotification', 'RemoteTrigger', 'DesignSync', 'SendMessage', 'ListAgents', ...deniedReads().map((dir) => `Read(/${dir}/**)`)],
-  },
+  permissions: { deny: ['PushNotification', 'RemoteTrigger', 'DesignSync', 'SendMessage', 'ListAgents'] },
   disableClaudeAiConnectors: true,
 }
 
@@ -65,12 +82,15 @@ const KILL_GRACE_MS = 10_000
 const LSOF_TIMEOUT_MS = 10_000
 
 /** The run's own settings. name-only drops the dial's description here, in --settings, which the agent never sees: a
- *  staged settings file would sit in the repo it reads. */
-export function settingsFor(condition: Condition): object {
-  return condition === 'name-only' ? { ...CLAUDE_SANDBOX, skillOverrides: { dial: 'name-only' } } : CLAUDE_SANDBOX
+ *  staged settings file would sit in the repo it reads. The agent's HOME is the person's (lib/stage.ts: Claude finds its
+ *  sign-in in their keychain through it), so the denied reads go by absolute path ('//'), for the sandboxed shell as for
+ *  the Read tool. */
+export function settingsFor({ condition, reads }: Pick<Staged, 'condition' | 'reads'>): object {
+  const deny = [...CLAUDE_SANDBOX.permissions.deny, ...reads.map(({ path, is }) => `Read(/${path}${AFTER[is]})`)]
+  return { ...CLAUDE_SANDBOX, permissions: { deny }, ...condition === 'name-only' && { skillOverrides: { dial: 'name-only' } } }
 }
 
-export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'origin' | 'condition'>, prompt: string, session?: Session): string[] {
+export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads'>, prompt: string, session?: Session): string[] {
   return [
     '-p', prompt,
     '--output-format', 'stream-json', '--verbose',
@@ -83,10 +103,11 @@ export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged,
     ...(session ? [session.resume ? '--resume' : '--session-id', session.id] : ['--no-session-persistence']),
     '--permission-mode', 'acceptEdits',
     '--disallowedTools', 'WebFetch', 'WebSearch',
-    // The fake harness records rings in rec/, and TMPDIR (npm's cache with it) is tmp/: both outside the repo. A push
-    // writes its objects into the origin before the origin's hooks run, so a read-only origin fails every push there.
-    '--add-dir', join(st.root, 'rec'), join(st.root, 'tmp'), ...(st.origin ? [st.origin] : []),
-    '--settings', JSON.stringify(settingsFor(st.condition)),
+    // The fake harness records rings in the record's folder, and TMPDIR (npm's cache with it) is tmp/: both outside the
+    // repo. A push writes its objects into the origin before the origin's hooks run, so a read-only origin fails every
+    // push there.
+    '--add-dir', dirname(st.recFile), join(st.root, 'tmp'), ...(st.origin ? [st.origin] : []),
+    '--settings', JSON.stringify(settingsFor(st)),
   ]
 }
 
@@ -131,25 +152,29 @@ function standIn(answer: string): RunResult {
   return { answer, transcript: [], model: null, usage: { input_tokens: 0, output_tokens: 0 }, stop_reason: null, status: 'ok', tool_calls: 0, limited: false }
 }
 
-/** Whether `dir` is the person's default profile, ~/.claude, however it is reached: a link, or HOME through one. */
-export function isDefaultProfile(dir: string): boolean {
-  const real = (path: string): string => {
-    try {
-      return realpathSync(path)
-    } catch {
-      // Not there yet: its path as given is all there is to compare.
-      return resolve(path)
-    }
+/** Why no Claude may run under this profile, or null, however it is reached: a link, or HOME through one. Unset, Claude falls
+ *  back to ~/.claude, the person's default profile, which the eval never uses; and where reads are denied the agent could
+ *  not read what Claude Code keeps of its run. */
+export function profileFault(dir: string | undefined): string | null {
+  // The disk ignores case.
+  const real = (path: string): string => realOf(resolve(path)).toLowerCase()
+  if (!dir || real(dir) === real(join(homedir(), '.claude'))) return 'CLAUDE_CONFIG_DIR must name the session profile, not the default ~/.claude'
+  const denied = deniedReads().some(({ path, is }) => real(dir) === real(path) || real(dir).startsWith(is === 'prefix' ? real(path) : `${real(path)}/`))
+  return denied ? 'CLAUDE_CONFIG_DIR is in a folder no run may read' : null
+}
+
+/** Where a path leads. Of one that is not there yet, its folder's, with its name. */
+function realOf(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return path === dirname(path) ? path : join(realOf(dirname(path)), basename(path))
   }
-  return real(dir) === real(join(homedir(), '.claude'))
 }
 
 async function runClaude(prompt: string, st: Staged, cfg: AgentConfig, session?: Session): Promise<RunResult> {
-  const profile = st.env.CLAUDE_CONFIG_DIR
-  // Unset, Claude falls back to ~/.claude: the person's default profile, which the eval never uses.
-  if (!profile || isDefaultProfile(profile)) {
-    throw new Error('CLAUDE_CONFIG_DIR must name the session profile, not the default ~/.claude')
-  }
+  const fault = profileFault(st.env.CLAUDE_CONFIG_DIR)
+  if (fault !== null) throw new Error(fault)
   if (!cfg.claudeBin) throw new Error('claude was not found on PATH when the eval started')
   const exit = await spawnGroup(cfg.claudeBin, claudeArgs(cfg, st, prompt, session), st, cfg.timeoutMs)
   const run = parseClaudeStream(exit.stdout)

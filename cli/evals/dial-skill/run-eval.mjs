@@ -60,7 +60,7 @@ import { constants as OS } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DIAL_SKILL } from '../../src/devices/dialSkill.ts';
-import { AGENT_CONFIG, claudeArgs, isDefaultProfile, killAgents, runAgent, runFollowUp } from './lib/agents.ts';
+import { AGENT_CONFIG, claudeArgs, killAgents, profileFault, runAgent, runFollowUp } from './lib/agents.ts';
 import { CODEX_VERSION, codexShas, codexTools, pinCodex, Refused } from './lib/codex.ts';
 import { BESIDE_MAX, CodexRunner, leftLines, Stop } from './lib/codexExec.ts';
 import { flagFault, NO_CODEX, takeFlag } from './lib/codexFlags.ts';
@@ -404,8 +404,8 @@ function agentTimeoutMs(timeoutS) {
  *  default ~/.claude, so the pass is refused before anything is spent. */
 function sessionProfile() {
   const dir = process.env.CLAUDE_CONFIG_DIR;
-  if (!dir || isDefaultProfile(dir))
-    throw new Error('CLAUDE_CONFIG_DIR must name the session profile, not the default ~/.claude');
+  const fault = profileFault(dir);
+  if (fault !== null) throw new Error(fault);
   return dir;
 }
 
@@ -472,7 +472,7 @@ function writeSummary(ctx, claudeVersion) {
   const path = join(ctx.flow, ctx.variant, 'summary.json');
   const lockfile = fileURLToPath(new URL('../../package-lock.json', import.meta.url));
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-  const argv = claudeArgs(AGENT_CONFIG, { root: '', condition: 'clean' }, '');
+  const argv = claudeArgs(AGENT_CONFIG, { root: '', recFile: '', condition: 'clean', reads: [] }, '');
   const summary = {
     description: ctx.variant, label: ctx.variant, target: 'skill',
     ...JSON.parse(readIfPresent(path) ?? '{}'),

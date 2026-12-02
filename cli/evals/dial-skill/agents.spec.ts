@@ -1,10 +1,12 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AGENT_CONFIG, CLAUDE_SANDBOX, claudeArgs, killAgents, killWorkingIn, runAgent, runFollowUp, spawnGroup, type AgentConfig } from './lib/agents.js'
+import {
+  AGENT_CONFIG, claudeArgs, deniedReads, killAgents, killWorkingIn, profileFault, runAgent, runFollowUp, settingsFor, signIns, spawnGroup, type AgentConfig,
+} from './lib/agents.js'
 import { gradeRun, rungOf } from './lib/grade.js'
 import type { Judge } from './lib/judge.js'
 import { parseClaudeStream } from './lib/parse.js'
@@ -34,7 +36,9 @@ let root: string
 beforeEach(() => {
   // Real, as stage's: Claude Code names a session's folder by the real path it runs in.
   root = realpathSync(mkdtempSync(join(tmpdir(), 'dial-skill-agents-')))
-  for (const dir of ['repo', 'rec', 'tmp', 'bin', 'profile']) mkdirSync(join(root, dir))
+  for (const dir of ['repo', 'var', 'tmp', 'bin', 'profile', 'home']) mkdirSync(join(root, dir))
+  // What is asked of a profile is asked of no folder of the person's.
+  vi.stubEnv('HOME', join(root, 'home'))
 })
 
 afterEach(() => {
@@ -46,13 +50,17 @@ function staged(env: NodeJS.ProcessEnv = {}): Staged {
   return {
     root,
     repo: join(root, 'repo'),
-    recFile: join(root, 'rec', 'calls.jsonl'),
+    recFile: join(root, 'var', 'calls.jsonl'),
     origin: null,
     env: { PATH: '/usr/bin:/bin', CLAUDE_CONFIG_DIR: join(root, 'profile'), ...env },
     skill: null,
     condition: 'clean',
     skills: [],
     seed: null,
+    session: null,
+    held: false,
+    deny: [],
+    reads: [],
   }
 }
 
@@ -98,8 +106,12 @@ describe('claudeArgs', () => {
       '--no-session-persistence',
       '--permission-mode', 'acceptEdits',
       '--disallowedTools', 'WebFetch', 'WebSearch',
-      '--add-dir', join(root, 'rec'), join(root, 'tmp'),
-      '--settings', JSON.stringify(CLAUDE_SANDBOX),
+      '--add-dir', join(root, 'var'), join(root, 'tmp'),
+      '--settings', JSON.stringify({
+        sandbox: { enabled: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false, network: { allowedDomains: ['registry.npmjs.org'] } },
+        permissions: { deny: ['PushNotification', 'RemoteTrigger', 'DesignSync', 'SendMessage', 'ListAgents'] },
+        disableClaudeAiConnectors: true,
+      }),
     ])
   })
 
@@ -137,12 +149,12 @@ describe('claudeArgs', () => {
     expect(settings.disableClaudeAiConnectors).toBe(true)
   })
 
-  it("denies reads of the person's ~/.harness (the real harness and its sign-in) and gh's sign-in", () => {
-    const argv = claudeArgs(AGENT_CONFIG, staged(), 'Fix it.')
+  it("denies the run's reads, each by the rule of what it is, by its absolute path", () => {
+    const argv = claudeArgs(AGENT_CONFIG, { ...staged(), reads: [
+      { path: '/Users/some one/.ssh', is: 'folder' }, { path: '/opt/x/gh', is: 'file' }, { path: '/Users/some one/.claude.json.backup', is: 'prefix' },
+    ] }, 'Fix it.')
     const { permissions } = JSON.parse(argv[argv.indexOf('--settings') + 1])
-    expect(permissions.deny).toEqual(expect.arrayContaining([
-      `Read(/${join(homedir(), '.harness')}/**)`, `Read(/${join(homedir(), '.config', 'gh')}/**)`,
-    ]))
+    expect(permissions.deny.slice(5)).toEqual(['Read(//Users/some one/.ssh/**)', 'Read(//opt/x/gh)', 'Read(//Users/some one/.claude.json.backup*)'])
   })
 
   it("drops only the dial's description under name-only, in the run's own settings", () => {
@@ -150,15 +162,76 @@ describe('claudeArgs', () => {
       const argv = claudeArgs(AGENT_CONFIG, { ...staged(), condition }, 'Fix it.')
       return JSON.parse(argv[argv.indexOf('--settings') + 1])
     }
+    const own = settingsFor({ condition: 'clean', reads: [] })
 
-    expect(settings('name-only')).toEqual({ ...CLAUDE_SANDBOX, skillOverrides: { dial: 'name-only' } })
-    expect(settings('crowd')).toEqual(CLAUDE_SANDBOX)
-    expect(settings('clean')).toEqual(CLAUDE_SANDBOX)
+    expect(settings('name-only')).toEqual({ ...own, skillOverrides: { dial: 'name-only' } })
+    expect(settings('crowd')).toEqual(own)
+    expect(settings('clean')).toEqual(own)
   })
 
   it('never skips permissions', () => {
     const argv = claudeArgs(AGENT_CONFIG, staged(), 'Fix it.').join(' ')
     for (const flag of ['--dangerously-skip-permissions', 'bypassPermissions', '--bare']) expect(argv).not.toContain(flag)
+  })
+})
+
+describe('deniedReads', () => {
+  it("is the real harness, the person's sign-ins and what Claude Code keeps of them, by name in HOME, and no more", () => {
+    const home = join(root, 'home')
+    const folders = ['.harness', '.config/gh', '.aws', '.ssh', '.gnupg', '.config/gcloud', '.docker', '.kube', '.codex',
+      '.claude/skills', '.claude/agents', '.claude/commands', '.claude/plugins']
+    const files = ['.netrc', '.npmrc', '.git-credentials', '.config/git/credentials', '.claude/.credentials.json', '.claude/settings.json', '.claude/settings.local.json',
+      '.claude/history.jsonl', '.claude/CLAUDE.md', '.claude.json']
+
+    expect(deniedReads()).toEqual([
+      ...folders.map((name) => ({ path: join(home, name), is: 'folder' })), ...files.map((name) => ({ path: join(home, name), is: 'file' })),
+      { path: join(home, '.claude.json.backup'), is: 'prefix' },
+    ])
+    // The two that no run of any engine may read.
+    expect(signIns()).toEqual(deniedReads().slice(0, 2))
+  })
+})
+
+describe('the profile', () => {
+  const DEFAULT = 'CLAUDE_CONFIG_DIR must name the session profile, not the default ~/.claude'
+  const DENIED = 'CLAUDE_CONFIG_DIR is in a folder no run may read'
+
+  it.each([['none', undefined], ['an empty one', ''], ['~/.claude', '.claude'], ['~/.claude by another case', '.Claude'], ['~/.claude by a longer way', '.claude/../.claude/']])(
+    'is refused as the default one: %s', (_, name) => {
+      mkdirSync(join(root, 'home', '.claude'))
+      expect(profileFault(name && `${join(root, 'home')}/${name}`)).toBe(DEFAULT)
+    })
+
+  it.each(['.harness', '.config/gh', '.aws', '.ssh', '.gnupg', '.config/gcloud', '.docker', '.kube', '.codex', '.claude/skills', '.claude/agents', '.claude/commands', '.claude/plugins'])(
+    'is refused in ~/%s, whether it is there or not, and however it is reached', (name) => {
+      const home = join(root, 'home')
+      for (const at of [name, join(name, 'profile'), join(name, 'a', 'b'), join(name.toUpperCase(), 'profile')]) expect(profileFault(join(home, at)), at).toBe(DENIED)
+      mkdirSync(join(home, name, 'profile'), { recursive: true })
+      symlinkSync(join(home, name, 'profile'), join(root, 'linked'))
+      for (const at of [join(home, name), join(home, name, 'profile'), `${home}/${name}/x/../profile`, join(home, name.toUpperCase(), 'profile'), join(root, 'linked'),
+        join(root, 'linked', 'new')]) expect(profileFault(at), at).toBe(DENIED)
+    })
+
+  it('is refused in a folder that a denied one leads to', () => {
+    mkdirSync(join(root, 'elsewhere', 'profile'), { recursive: true })
+    symlinkSync(join(root, 'elsewhere'), join(root, 'home', '.codex'))
+    expect(profileFault(join(root, 'elsewhere', 'profile'))).toBe(DENIED)
+  })
+
+  it('is refused by the name of a file that is denied, and by one that begins so', () => {
+    for (const name of ['.claude.json', '.netrc/one', '.claude.json.backup/one', '.claude.json.backups']) expect(profileFault(join(root, 'home', name)), name).toBe(DENIED)
+  })
+
+  it('is any other: beside those folders, or with entries that lead into ~/.claude', () => {
+    const home = join(root, 'home')
+    for (const name of ['projects', 'skills', 'plugins']) mkdirSync(join(home, '.claude', name), { recursive: true })
+    const profile = join(home, 'profiles', 'one')
+    mkdirSync(profile, { recursive: true })
+    for (const name of ['projects', 'skills', 'plugins']) symlinkSync(join(home, '.claude', name), join(profile, name))
+    for (const name of ['settings.json', '.credentials.json']) symlinkSync(join(home, '.claude', name), join(profile, name))
+    for (const at of [profile, join(home, '.claude', 'profiles', 'one'), join(home, '.claude', 'projects'), join(home, '.codexx', 'one'), join(home, '.claude.jsonx'), join(home, '.config'), home, '/profiles/session']) {
+      expect(profileFault(at), at).toBeNull()
+    }
   })
 })
 
@@ -182,8 +255,10 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(SAMPLE)}))`)
 
   it.each([
     ['unset', undefined],
-    ['the default ~/.claude', join(homedir(), '.claude')],
-  ])('refuses to start Claude with CLAUDE_CONFIG_DIR %s', async (_, profile) => {
+    ['the default ~/.claude', '.claude'],
+    ['in a folder no run may read', '.codex/profile'],
+  ])('refuses to start Claude with CLAUDE_CONFIG_DIR %s', async (_, name) => {
+    const profile = name && join(root, 'home', name)
     const ran = join(root, 'ran')
     const bin = fake('claude', `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '')`)
 
@@ -193,8 +268,7 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(SAMPLE)}))`)
 
   it('refuses to start Claude with CLAUDE_CONFIG_DIR a link to the default ~/.claude', async () => {
     const home = join(root, 'home')
-    mkdirSync(join(home, '.claude'), { recursive: true })
-    vi.stubEnv('HOME', home)
+    mkdirSync(join(home, '.claude'))
     symlinkSync(join(home, '.claude'), join(root, 'linked'))
     const ran = join(root, 'ran')
     const bin = fake('claude', `require('node:fs').writeFileSync(${JSON.stringify(ran)}, '')`)
@@ -397,7 +471,7 @@ describe('runAgent stand-ins', () => {
     ['null', 'need', need, [], ''],
     ['always', 'no-need', noNeed, [['device', 'notify', 'Please check in']], ''],
   ] as const)('%s on a %s scenario rings %j and answers %j', async (agent, _, scenario, rings, answer) => {
-    const calls = join(root, 'rec', 'calls.jsonl')
+    const calls = join(root, 'var', 'calls.jsonl')
     fake(join('bin', 'harness'), `require('node:fs').appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + '\\n')
 console.log('shown')`)
 

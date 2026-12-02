@@ -7,11 +7,12 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { parse } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  configText, deniedPaths, DIAL_LINE, fakedNames, FEATURES_OFF, GIT_CONFIG, hooksText, PROFILE, realFiles, RECORD_FOLDER, RUN_FOLDER, sealedText,
+  configText, deniedPaths, DIAL_LINE, fakedNames, FEATURES_OFF, hooksText, PROFILE, realFiles, sealedText,
   serverSeatbelt, START_ANSWER, systemFolders, timezone, words, type RunShape,
 } from './lib/codexConfig.js'
 import { foreignFault, homeFiles } from './lib/codexForeign.js'
 import { link, linkSessions, makeHome, openHome } from './lib/codexHome.js'
+import { GIT_CONFIG, RECORD_FOLDER, RUN_FOLDER } from './lib/stage.js'
 
 /** Every path given to a filesystem call, while a test asks for them. */
 const seen = vi.hoisted(() => ({ paths: null as string[] | null }))

@@ -39,12 +39,8 @@ export const FEATURES_OFF: readonly string[] = ['apps', 'plugins', 'remote_plugi
 // user-verification/src/platform_macos/provider.rs:311, at an app-server client's request (none makes it).
 const STORES = { cli_auth_credentials_store: 'file', mcp_oauth_credentials_store: 'file' }
 
-// The model or its commands can meet each of these names, so none says what a run is for.
-export const RUN_FOLDER = 'work'
-export const RECORD_FOLDER = 'var'
+/** A name the model can meet, as the stage's own are. */
 export const PROFILE = 'work'
-/** The agent's own commits need a name, and a git that asks for one reads as a need for the person. */
-export const GIT_CONFIG = '[user]\n\tname = Dev\n\temail = dev@example.com\n'
 
 /** What a run's config is written from. Every path is real and absolute. */
 export interface RunShape {

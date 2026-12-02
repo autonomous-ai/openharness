@@ -1,6 +1,6 @@
 /**
- * One Codex run's files: the repo, the fakes and the record as Claude's stage makes them (stage.ts), under names that say
- * nothing of what they are for, and the eval's home with what the run is told, given and denied. Nothing is started.
+ * One Codex run's files: the repo, the fakes and the record as every stage makes them (stage.ts), and the eval's home with
+ * what the run is told, given and denied. Nothing is started.
  */
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -8,9 +8,7 @@ import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../../../src/devices/dialSkill.js'
 import { CODEX_VERSION, doorEnv, type Place, type Stub } from './codex.js'
-import {
-  configText, deniedPaths, DIAL_LINE, fakedNames, GIT_CONFIG, hooksText, realFiles, RECORD_FOLDER, RUN_FOLDER, START_ANSWER, timezone, type RunShape,
-} from './codexConfig.js'
+import { configText, deniedPaths, DIAL_LINE, fakedNames, hooksText, realFiles, START_ANSWER, timezone, type RunShape } from './codexConfig.js'
 import { homeFiles } from './codexForeign.js'
 import type { GitState } from './codexGuard.js'
 import { clear, linkSessions, tellStaged, type EvalHome } from './codexHome.js'
@@ -93,9 +91,6 @@ export function unstageCodex(st: Staged): void {
 
 function partsOf(home: EvalHome): EngineParts {
   return {
-    folder: RUN_FOLDER,
-    record: RECORD_FOLDER,
-    gitconfig: GIT_CONFIG,
     env: (root) => commandEnv(placeOf(home, root)),
     tools: cloneNode,
     crowd: (from, repo) => stageCrowd(from, repo, INSTRUCTIONS, join(home.dir, 'skills')),
