@@ -899,6 +899,17 @@ describe('restoreAgents — which agents get a pane back', () => {
       expect(folderLines(log)).toEqual(['[restore] claude · agent agent-a · held in pane %0 · waiting for folder'])
     })
 
+    // A share down for hours: a pass every 30 s rewrote registry.json with the same row each time.
+    it('a held pass writes nothing for a row held again for the same reason', async () => {
+      const h = harness([row({ cwd: SHARE })], { alivePanes: ['%0'] })
+      h.deps.buildLaunch = restoreLaunch()
+      await restoreAgents(h.deps)
+      const written = h.calls.length
+      expect((await restoreAgents({ ...h.deps, only: new Set(['agent-a']) })).held).toEqual(['agent-a'])
+      expect(h.calls.slice(written).filter(call => call.startsWith('setLaunch'))).toEqual([])
+      expect(h.rows.get('agent-a')?.launch).toEqual({ state: 'held', service: 'folder', detail: FOLDER_HELD })
+    })
+
     it.each([
       ['another service', heldLaunch('store')],
       ['other words', { state: 'held', service: 'folder', detail: 'Waiting for folder.' } as const],
