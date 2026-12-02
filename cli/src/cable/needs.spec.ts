@@ -90,12 +90,19 @@ describe("a card's row", () => {
     expect(row().newAt).toBeUndefined()
   })
 
-  it('may not take the screen while the person is with its agent', () => {
-    const { state, row } = desk([card()])
+  // D1 (Diego, 2026-12-02): a notice takes the screen whoever is with its agent; one shown while the person was there rings
+  // nothing, which its quiet mark carries.
+  it('may take the screen while the person is with its agent, and keeps it quiet', () => {
+    const { state, row } = desk([card({ quiet: true })])
+    state.present.add('a1')
+    expect(row()).toMatchObject({ takes: true, quiet: true, newAt: 1_000 })
+    expect(desk([card()]).row()).not.toHaveProperty('quiet')
+  })
+
+  it('never takes the screen when its agent proceeds, the person with it or not', () => {
+    const { state, row } = desk([card({ kind: 'proceeding', quiet: true })])
     state.present.add('a1')
     expect(row().takes).toBe(false)
-    state.present.delete('a1')
-    expect(row().takes).toBe(true)
   })
 
   it('never takes the screen when its agent proceeds, and still rings', () => {
@@ -696,6 +703,35 @@ describe('what rings and may take the screen on a dial', () => {
 
   it('rings a proceeding row, which takes no screen', () => {
     expect(dial().marks([row({ takes: false })])).toEqual(['0a1b2c3d r'])
+  })
+
+  it('takes the screen with a quiet row and rings nothing, until it is new again with nothing quiet', () => {
+    const { marks } = dial()
+    expect(marks([row({ quiet: true })])).toEqual(['0a1b2c3d t'])
+    expect(marks([row({ quiet: true })])).toBeUndefined()
+    expect(marks([row({ newAt: 2_000 })])).toEqual(['0a1b2c3d r t'])
+  })
+
+  it('does neither for a quiet row that proceeds', () => {
+    expect(dial().marks([row({ quiet: true, takes: false })])).toEqual(['0a1b2c3d'])
+  })
+
+  // A frame of what a card shown while the person is with its agent is, as a dial gets it: the frame gains no field (D1).
+  it.each<[string, Partial<NeedCard>, object]>([
+    ['a waiting card', {}, { take: true }], ['a plain card', { kind: 'plain' }, { take: true }],
+    ['a proceeding card', { kind: 'proceeding' }, {}],
+  ])('gives %s shown while the person is with its agent no ring', (_, over, marked) => {
+    const { needs, state } = desk([card({ quiet: true, ...over })])
+    state.present.add('a1')
+    const [item] = dial().items(needs.rows())!
+    const { ring: _ring, take: _take, ...rest } = item
+    expect(item).toStrictEqual({ ...rest, ...marked })
+    expect(Object.keys(rest).sort()).toEqual(['act', 'ageS', 'agentId', 'engine', 'id', 'kind', 'machine', 'name', 'text', 'where'])
+  })
+
+  it('gives a card shown while the person is away both ring and take', () => {
+    const [item] = dial().items(desk([card()]).needs.rows())!
+    expect(item).toMatchObject({ ring: true, take: true })
   })
 
   it('does neither for a row that is not new', () => {

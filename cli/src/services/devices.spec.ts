@@ -11431,20 +11431,16 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(rows().map(({ where }) => where)).toEqual(['Claude'])
     })
 
-    // Read as the rows are: a card that waited behind a guard must not open over someone who is there.
-    it('may not take the screen while the person is with its agent, and may again once they left: an outside agent\'s card and wait', async () => {
+    // Read as the rows are: a wait that waited behind a guard must not open over someone who is there. A card may (D1,
+    // Diego 2026-12-02).
+    it('a wait may not take the screen while the person is with its agent, and may again once they left; an outside agent\'s card may', async () => {
       const { port, listener } = withNeeds()
       const takes = () => rows().map((row) => [row.kind, row.takes])
       port.observed(hook('session-start'))
       ring(listener, ASK)
       expect(takes()).toEqual([['card', true]])
       there(port)
-      expect(takes()).toEqual([['card', false]])
-      await vi.advanceTimersByTimeAsync(PRESENT_MS)
-      expect(takes()).toEqual([['card', false]])
-      await vi.advanceTimersByTimeAsync(1)
       expect(takes()).toEqual([['card', true]])
-      there(port)
       host().front('vscode')
       expect(takes()).toEqual([['card', true]])
       port.observed(asked())
@@ -11455,13 +11451,13 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(takes()).toEqual([['wait', true]])
     })
 
-    it('may not take the screen while the person is with its agent, and may again once they left: a Harness agent\'s card and question', () => {
+    it('a pane question may not take the screen while the person is with its agent, and may again once they left; a Harness agent\'s card may', () => {
       const { port, listener } = withNeeds()
       const takes = () => rows().map((row) => [row.kind, row.takes])
       ring(listener, ASK, 's-h1')
       port.card(processing())
       port.desk(['h1'], true)
-      expect(takes()).toEqual([['card', false]])
+      expect(takes()).toEqual([['card', true]])
       port.card(question())
       expect(takes()).toEqual([['pane', false]])
       port.desk(['h1'], false)
@@ -11470,19 +11466,20 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(takes()).toEqual([['card', true]])
     })
 
-    // The dial that moved last is the one the person is at (docs/plans/2026-11-30-pro-app-swipe-design.md §2).
+    // The dial that moved last is the one the person is at (docs/plans/2026-11-30-pro-app-swipe-design.md §2). Told by
+    // waits: a card takes the screen whoever is with its agent (D1, Diego 2026-12-02).
     it('a Pro\'s swipe decides whom the person is with, beside a round dial that says needs', async () => {
-      const { port, listener } = devices()
+      const { port } = devices()
       port.swarms(null)
       host().front('orca')
       port.observed(hook('turn-start'))
       port.observed(hook('turn-start', SESS_2))
       await vi.advanceTimersByTimeAsync(FRONT_SETTLE_MS)
       await plugged([NEEDS, POD], async ([round, pod]) => {
-        // Both rang: the person looked away for a moment.
+        // Both asked: the person looked away for a moment.
         host().front('vscode')
-        ring(listener, ASK)
-        ring(listener, ASK, 'sess-2')
+        port.observed(asked())
+        port.observed(asked({ sessionId: 'sess-2' }))
         host().front('orca')
         const takes = () => Object.fromEntries(rows().map((row) => [row.agentId, row.takes]))
         pod.say({ t: 'agent.open', agentId: ID })
@@ -11787,13 +11784,17 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         seen.host.watching!(true)
         there(port)
         const first = ring(listener, ASK)
+        const firstAt = performance.now()
         await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         const second = ring(listener, SECOND)
-        expect(rows().map(({ id, newAt }) => [id, newAt])).toEqual([[first, undefined], [second, undefined]])
+        // New all the same, so each may take the screen, and quiet, so neither rang (D1, Diego 2026-12-02).
+        expect(rows().map(({ id, newAt, quiet }) => [id, newAt, quiet]))
+          .toEqual([[first, firstAt, true], [second, performance.now(), true]])
         host().front('vscode')
         await stop(port)
         const newAt = performance.now()
-        expect(rows().map((row) => [row.id, row.newAt, row.takes])).toEqual([[first, newAt, true], [second, newAt, true]])
+        expect(rows().map((row) => [row.id, row.newAt, row.quiet, row.takes]))
+          .toEqual([[first, newAt, undefined, true], [second, newAt, undefined, true]])
         expect(ids().map((id) => id.slice('shown:'.length, 'shown:'.length + 8))).toEqual([first])
       })
 
@@ -11825,9 +11826,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         const first = ring(listener, ASK)
         await vi.advanceTimersByTimeAsync(NOTICE_AGENT_MS)
         const second = ring(listener, SECOND)
+        const secondAt = performance.now()
         host().front('vscode')
         await stop(port)
-        expect(rows().map(({ id, newAt }) => [id, newAt])).toEqual([[first, performance.now()], [second, undefined]])
+        // The one with no ring left stays as it was shown: new then, and quiet.
+        expect(rows().map(({ id, newAt, quiet }) => [id, newAt, quiet]))
+          .toEqual([[first, performance.now(), undefined], [second, secondAt, true]])
         expect(ids()).toHaveLength(20)
       })
     })

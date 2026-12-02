@@ -1891,7 +1891,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       say(rig, W(1))
       rig.state.present.add('a')
       expect(say(rig, line).card?.rang).toBe(false)
-      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), undefined]])
+      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), MIN]])
       expect(hourLeft(rig)).toBe(19)
       expect(rig.notices.quiet('a')).toBe(true)
       expect(rig.notices.quiet('b')).toBe(false)
@@ -1906,6 +1906,47 @@ describe('a card\'s own need, for a dial that says needs', () => {
     say(rig, W(1))
     expect(say(rig, P(2)).card).toEqual({ id: cid(2), kind: 'proceeding', quiet: false, rang: true })
     expect(rig.notices.needCards().map(({ kind, newAt }) => [kind, newAt])).toEqual([['waiting', 0], ['proceeding', MIN]])
+  })
+
+  // D1 (Diego, 2026-12-02): shown while the person is with its agent, a card is new all the same, so it may take the screen
+  // there; it rings nothing, which its quiet mark says, and a proceeding one takes no screen anyway (needs.ts).
+  describe('a card shown while the person is with its agent', () => {
+    /** Each row's card, since when it is new there, and whether it rings nothing. */
+    const marks = ({ notices }: Rig) => notices.needCards().map(({ id, newAt, quiet }) => [id, newAt, quiet])
+
+    it.each([['a waiting card', W(1)], ['a plain one', VPN], ['a proceeding one', P(1)]])(
+      '%s is new, quiet, and takes none of the hour', (_, line) => {
+        const rig = desk({ needs: true })
+        rig.state.present.add('a')
+        expect(say(rig, line).card?.rang).toBe(false)
+        expect(marks(rig)).toEqual([[cid(1), 0, true]])
+        expect(hourLeft(rig)).toBe(20)
+      })
+
+    it('one shown while the person is away is new and not quiet', () => {
+      const rig = desk({ needs: true })
+      say(rig, W(1))
+      expect(marks(rig)).toEqual([[cid(1), 0, undefined]])
+    })
+
+    it('roused at its turn\'s end, it is new again and no longer quiet, so it rings', () => {
+      const rig = desk({ needs: true })
+      rig.state.present.add('a')
+      say(rig, W(1))
+      say(rig, W(2))
+      rig.state.present.clear()
+      expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting', present: true })
+      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
+      expect(marks(rig)).toEqual([[cid(1), 2 * MIN, undefined], [cid(2), 2 * MIN, undefined]])
+      expect(hourLeft(rig)).toBe(18)
+    })
+
+    it('with no such dial it is not new', () => {
+      const rig = desk()
+      rig.state.present.add('a')
+      say(rig, W(1))
+      expect(news(rig)).toEqual([[cid(1), undefined]])
+    })
   })
 
   describe('a quiet card at its turn\'s end', () => {
@@ -1973,7 +2014,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       }
       expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
       expect(rig.notices.rouseNeeds('a')).toEqual([])
-      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), 3 * MIN], [cid(3), undefined]])
+      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), 3 * MIN], [cid(3), 2 * MIN]])
       expect(rig.notices.quiet('a')).toBe(true)
       rig.state.at += 3_600_000
       expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(3), kind: 'waiting', present: false }])
@@ -2046,16 +2087,18 @@ describe('a card\'s own need, for a dial that says needs', () => {
       expect(news(rig)).toEqual([[cid(1), undefined], [cid(2), MIN]])
     })
 
-    it('a quiet card stays quiet as that question closes', () => {
+    // D1: it may take the screen as any card, and still rings nothing, so the hour and the waits opened are as before.
+    it('a quiet card is new as that question closes, stays quiet, and takes none of the hour', () => {
       const rig = desk({ needs: true })
       rig.state.held.add('a')
       rig.state.present.add('a')
       say(rig, W(1))
       rig.state.held.delete('a')
       rig.state.present.clear()
-      rig.notices.reask('a')
-      expect(news(rig)).toEqual([[cid(1), undefined]])
+      expect(rig.notices.reask('a')).toEqual([])
+      expect(rig.notices.needCards().map(({ id, newAt, quiet }) => [id, newAt, quiet])).toEqual([[cid(1), MIN, true]])
       expect(rig.notices.quiet('a')).toBe(true)
+      expect(hourLeft(rig)).toBe(20)
     })
   })
 
