@@ -11,6 +11,7 @@ import 'package:harness/devices/device_hosts.dart';
 import 'package:harness/devices/devices_controller.dart';
 import 'package:harness/devices/devices_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/shared/widgets/app_select_field.dart';
 import 'package:harness/state/dial_status.dart';
 
 import 'devices_controller_test.dart' show deviceStatus, report;
@@ -560,6 +561,66 @@ void main() {
       await controller.settled;
       expect(storage.values.values.single, contains('Office Pro'));
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+      dial.dispose();
+    },
+  );
+
+  testWidgets('Voice language: a person picks Deutsch and the dial is sent de', (
+    tester,
+  ) async {
+    final dial = DialState();
+    final sent = <(String, Map<String, Object?>)>[];
+    final controller = DevicesController(
+      dial: dial,
+      accountId: 'a',
+      sendSettings: (id, patch) async {
+        sent.add((id, patch));
+        return true;
+      },
+    );
+    await controller.load();
+    report(dial, [deviceStatus('a')]);
+    await pump(tester, controller);
+    final key = controller.devices.single.key;
+    await tester.tap(find.byKey(ValueKey('device-card-$key')));
+    await tester.pumpAndSettle();
+    final field = find.byWidgetPredicate((w) => w is AppSelectField<String>);
+    await tester.ensureVisible(field);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Deutsch').last);
+    await tester.pump();
+    expect(sent, hasLength(1));
+    expect(sent.single.$1, 'a');
+    expect(sent.single.$2, {'voiceLang': 'de'});
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+    dial.dispose();
+  });
+
+  testWidgets(
+    'Voice language: a dial holding de shows Deutsch when it cannot be changed',
+    (tester) async {
+      final dial = DialState();
+      final controller = DevicesController(
+        dial: dial,
+        accountId: 'a',
+        sendSettings: (_, _) async => true,
+      );
+      await controller.load();
+      report(dial, [deviceStatus('a', voiceLang: 'de', updating: '0.0.102')]);
+      await pump(tester, controller);
+      final key = controller.devices.single.key;
+      await tester.tap(find.byKey(ValueKey('device-card-$key')));
+      await tester.pumpAndSettle();
+      expect(find.text('Deutsch'), findsOneWidget);
+      expect(find.text('de'), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is AppSelectField<String>),
+        findsNothing,
+      );
       await tester.pumpWidget(const SizedBox());
       controller.dispose();
       dial.dispose();
