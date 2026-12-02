@@ -1398,6 +1398,7 @@ static void surface_tick(uint32_t now)
         // with whatever wakes the glass. They stay on the page they are at, which counts as it did (C7).
         ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
         s.needs_turned = false;
+        ht_needs_settled(&needs);   // at rest all the same: a page turned from is back at 0
         change();
     } else if (s.view == NEEDS && needs_carousel.animating) {
         if (ht_tab_carousel_tick(&needs_carousel, now)) change();
