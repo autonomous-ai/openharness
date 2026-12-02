@@ -42,7 +42,7 @@ words on the notice page, scrolled to read.
 | # | Point | Decision |
 |---|---|---|
 | N1 | `Again` after a recording that heard nothing | stays `Again`: it says what the button does next |
-| N2 | The daemon's one line (`Not sent. Try again.`, `No answer. Check your computer.`, a route's sentence) sat in the machine · age row, which is gone | it stands in the name row (top y 54, Inter 20, `#eaeaf0`) until the page is left or the next press, as it stood in the machine row |
+| N2 | The daemon's one line (`Not sent. Try again.`, `No answer. Check your computer.`, a route's sentence) sat in the machine · age row, which is gone | it stands in the name row (top y 54, Inter 16, `#eaeaf0`; the name stays Inter 20) until the page is left or the next press, as it stood in the machine row. Inter 16 because the row is only ~276 px wide: at Inter 20 both `No answer. Check your computer.` (327 px) and `Not sent. Its session changed.` (293 px) would be cut, and no copy changes without Diego. A rarer, longer line is cut with `…` (PM, 2026-12-02) |
 | N3 | How the text moves | pixel by pixel under the finger, as the mockup; the compositor gains a vertical clip and a fade (below) |
 | N4 | Edge gestures | the notice page has no pull from the top today (that pull is on an agent's face, `ui_habitat.c:3730`); it has a swipe up from the bottom edge (`start_y >= 400`) that sets the page aside (`:3736`). Both stay as they are. Only a vertical drag that begins on the text's target scrolls; the target grows to the window (x 60..406, y 94..352; today y 110..351, `inbox_arrows`), and a tap there still opens the app |
 | N5 | `harness device notify --list` | prints the short line, as today: its answer is capped at 8 KB (`NOTICE_LIST_ANSWER_MAX`) and six long cards would not fit |
@@ -151,7 +151,7 @@ Positions are the mockup's (`NEW`, `BTN`). The list behind the bell (`render_foc
 | Part | Where | What |
 |---|---|---|
 | ✕ | x 203, y 16, 60 × 32 | as today |
-| mark and name | row top y 54, 32 tall, centred | as today's second row, but fitted to the glass's chord at that row (`focus_chord`, about 290 px; the glass is ~298 px wide at y 54) where today it was 340 px near y 135; never moves with the text. N2's line stands here, fitted the same way, while it shows |
+| mark and name | row top y 54, 32 tall, centred | as today's second row, but fitted to its own run box at that row (276 px, inside the glass's ~288 px chord there, so a 39-letter name stays inside the glass; PM, 2026-12-02) where today it was 340 px near y 135; never moves with the text. N2's line stands here in Inter 16, fitted the same way, while it shows |
 | text window | y 94..352, 340 px, centred lines | Inter 30 on 43 px lines, `#d6d6d2` (`#8a8a99` offline), word-wrapped as `ht_lv_label` wraps; the whole text when the dial holds it, else the row's line |
 | fades | 28 px at the window's top edge, at its bottom edge | the top one once the text is scrolled more than 1 px; the bottom one while more than 1 px is left below |
 | pills | y 362, as today | `Reply` (was `Voice`) and `Clarify`; `Again` and `Sending` as today; the touch areas as today |
@@ -204,7 +204,7 @@ cable).
   returns the clipped box. The clip is in run space: a line run sits 4 px above its line box (`css_line`), so the window
   94..352 is the clip 90..348, and the first line's accents are not cut at rest. A new **fade** run darkens what is
   under it toward the ground over its height (28 px, linear), dispatched in `ht_raster` (`:1856`) and blended over the
-  strip with the panel's byte order as `:1766` does; it has a fixed slot after the text runs, an empty run when hidden.
+  strip with the panel's byte order as `:1766` does; it has a fixed slot after the text runs, an empty run painted `BG, BG` when hidden, so it never paints over the text (PM, 2026-12-02).
   No cache is keyed by a proportional run's content. A scroll moves every line's `y`, which takes the banded damage path
   (`:1155`).
 - Runs: every page draws 7 line runs (a scrolled window shows parts of 7 lines; a page at rest leaves the seventh
