@@ -1353,6 +1353,12 @@ static void needs_turn_face_checks(void) {
     fake_ms+=3000; ui_project_emit("a","","processing","Reading",NULL); assert(face_asks("a","Merge it?"));
     ui_project_emit("a","","done","",NULL); ui_project_emit("a","","processing","",NULL); scene_take();
     assert(!is_question("a") && !drawn_anywhere("Merge it?"));
+    // A turn.started past the busy fuse is a new turn as the face counts one: the dial holds none under way by then.
+    reset(); fake_ms=50000; ui_project_emit("a","","processing","",NULL);
+    rows[0].ring=true; ui_needs_replace(rows,1,1); assert(face_asks("a","Merge it?"));
+    fake_ms+=BUSY_FUSE_MS; ui_project_emit("a","","processing","",NULL); assert(face_asks("a","Merge it?"));
+    fake_ms+=BUSY_FUSE_MS+1; ui_project_emit("a","","processing","",NULL); scene_take();
+    assert(!is_question("a") && !drawn_anywhere("Merge it?"));
     reset();
     puts("needs: a turn's start takes its agent's cards off its face, a ring or a new card brings one back PASS");
 }
