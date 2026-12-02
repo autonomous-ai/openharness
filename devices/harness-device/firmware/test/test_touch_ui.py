@@ -4540,6 +4540,13 @@ static void needs_scroll_checks(void) {
         needs_over_ends(BY_TAP,13000);
         assert(needs_page_is("a") && scrolled("a")==100 && page_draws(whole_text('a'),100));
     }
+    // A Clarify that reached turns the page to the next by itself, and the row stays: the page left is back at 0 when the
+    // screen is on the next page again, as when the pages come to rest on another.
+    scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+    needs_speaks=true; s.active=1; needs_touch(11500,300,386); needs_work(last_queued); assert(clarifying("a"));
+    clarify_said("a",true,NULL,12000); assert(s.view==MESSAGE);
+    needs_over_ends(BY_TAP,13000);
+    assert(s.view==NEEDS && needs_page_is("b") && scrolled("a")==0 && scrolled("b")==0);
     reset();
     puts("needs: a vertical drag on the text scrolls it, by its row, held to its window PASS");
 }
