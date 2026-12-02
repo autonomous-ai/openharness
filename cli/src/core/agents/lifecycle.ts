@@ -9,6 +9,7 @@ import { PurgeAgentService, type PurgeDeps } from '../../lib/purgeAgentService.j
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import { createResumeAgentService, type ResumeAgentServiceDeps } from '../../lib/resumeAgentService.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
+import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import type { SessionCheckpointStore } from '../../lib/sessionCheckpoint.js'
 import type { StoppedAgentStore } from '../../lib/stoppedAgents.js'
 import { AgentStopError, createStopAgentService, type StopAgentServiceDeps } from '../../lib/stopAgentService.js'
@@ -140,10 +141,15 @@ export function createAgentLifecycle({
     }
     return resumeChecked(id, permissionMode, launchArgs)
   }
-  const resumeChecked: ResumeAgent = (id, permissionMode, launchArgs) => (stoppedAgents.get(id) ?? registry.byAgent(id))?.guest
-    ? Promise.resolve(GUEST_HARNESS_REFUSAL)
-    : purgeAgentService.busy(id) || purgeAgentService.blocksFolder(stoppedAgents.get(id)?.cwd)
-      ? Promise.resolve({ ok: false, error: 'AGENT_BUSY' }) : resume(id, permissionMode, launchArgs)
+  const resumeChecked: ResumeAgent = async (id, permissionMode, launchArgs) => {
+    if ((stoppedAgents.get(id) ?? registry.byAgent(id))?.guest) return GUEST_HARNESS_REFUSAL
+    if (purgeAgentService.busy(id)) return { ok: false, error: 'AGENT_BUSY' }
+    // Before the worktree guard, whose look at the folder would be the first call on a share that does not answer.
+    const refused = await folderNotAnswering(stoppedAgents.get(id)?.cwd)
+    if (refused) return refused
+    if (purgeAgentService.blocksFolder(stoppedAgents.get(id)?.cwd)) return { ok: false, error: 'AGENT_BUSY' }
+    return resume(id, permissionMode, launchArgs)
+  }
   return { stopJobs, stopAgent, purgeAgentService, resumeAgent }
 }
 

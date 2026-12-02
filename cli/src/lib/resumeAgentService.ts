@@ -15,7 +15,7 @@ import { engineBin, enginePathOverride } from './engineBin.js'
 import { engineInstallRecipe } from './engineInstall.js'
 import type { ClearBackgroundJob } from '../engines/facets/backgroundJob.js'
 import { buildEngineLaunchArgv, dropPermissionFlagIfUnsupported, engineLaunchEnv, permissionModeApproves, permissionModeFlags, refusePermissionFlagIfUnsupported } from './engineLaunch.js'
-import { workspaceMissing } from './workspaceCheck.js'
+import { folderNotAnswering, workspaceMissing } from './workspaceCheck.js'
 import { buildHarnessSessionLabel } from './harnessSessionLabel.js'
 import { createAndRegisterPane, type CreateAgentPaneDeps } from './createAgentPane.js'
 import type { LaunchOverrides, LaunchOverridesResult } from './launchOverrides.js'
@@ -291,6 +291,9 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
       if (saved.dsh && !installedDsh(saved.dsh)) return { ok: false, error: 'INVALID_DSH', detail: 'Install this harness from the Harness Store before resuming it.' }
       if (!saved.cwd) return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The saved project folder is no longer available.' }
       const cwd = saved.cwd
+      const refused = await folderNotAnswering(cwd)
+      if (!current()) return resumeChanged
+      if (refused) return refused
       const missing = workspaceMissing(cwd)
       if (missing) return missing
       // Only for an engine whose conversation IS a file. opencode, kilo, hermes and devin keep
