@@ -67,7 +67,7 @@ vi.mock('node:fs/promises', async original => {
 })
 vi.mock('./paneEngineProcess.js', async original => ({ ...await original<object>(), resolvePaneEngineProcess: vi.fn() }))
 vi.mock('./deleteAgentFallback.js', async original => ({ ...await original<object>(), checkPidRuntime: async () => ({ state: 'gone', reason: 'fixture terminated' }) }))
-vi.mock('./workspaceCheck.js', () => ({ workspaceMissing: () => null, folderNotAnswering: async () => null }))
+vi.mock('./workspaceCheck.js', async original => ({ ...await original<object>(), workspaceMissing: () => null, folderNotAnswering: async () => null }))
 vi.mock('./captureResumeIdentity.js', () => ({ captureResumeIdentity: async (row: RegisteredSession) => row }))
 vi.mock('./launchOverrides.js', async original => ({ ...await original<object>(), validateLaunchOverrides: async () => ({ ok: true }) }))
 vi.mock('./engineLaunch.js', async original => ({ ...await original<object>(), commandAvailableInInteractiveShell: async () => true }))
