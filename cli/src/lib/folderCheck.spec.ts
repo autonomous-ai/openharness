@@ -70,6 +70,7 @@ function rig(platform: NodeJS.Platform = 'win32', { stat: realStat, known = [], 
     warm: (paths: Iterable<string | null | undefined>) => folders.warm(paths),
     endWarm: () => folders.endWarm(),
     canonical: (path: string) => folders.canonical(path),
+    answered: (path: string) => folders.answered(path),
     /** Starts a check, as a held pass makes one; `answer` is undefined while it is pending. */
     ask: (path: string) => started(() => folders.check(path)),
     /** Starts a check as a person's request makes one: never answered from memory. */
@@ -923,6 +924,27 @@ describe('folderCheck', () => {
     settle('\\\\nas\\s\\real')
     await flush()
     expect(folders.canonical('\\\\nas\\s\\p')).toBe('\\\\nas\\s\\real')
+  })
+
+  it('Windows: a folder is answered once its real path is kept, until its root stops answering; elsewhere always, with no call', async () => {
+    let settle!: (real: string) => void
+    const folders = rig('win32', { realpath: () => new Promise((resolve) => { settle = resolve }) })
+    const nas = '\\\\nas\\s\\p'
+    expect(folders.answered(nas)).toBe(false)
+    await folders.ask(nas)
+    await folders.resolve(nas, 'dir')
+    expect(folders.answered(nas)).toBe(false)
+    settle('\\\\nas\\s\\real')
+    await flush()
+    expect(folders.answered(nas)).toBe(true)
+    await folders.ask(nas)
+    await folders.advance(FOLDER_BOUND_MS)
+    expect(folders.answered(nas)).toBe(false)
+    expect(folders.calls).toEqual([nas, nas])
+
+    const mac = rig('darwin')
+    expect(mac.answered('/work')).toBe(true)
+    expect(mac.calls).toEqual([])
   })
 
   it('Windows: the real paths of a share that stops answering once its folders answered hold one pool thread, and C: still answers', async () => {
