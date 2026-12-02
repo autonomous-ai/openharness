@@ -628,8 +628,8 @@ before any synchronous call on it), and the tests (task 1's and 2's names).
 1. **Unit, per task:** its command above and `npm run typecheck`, on the final head. No full suite on this Mac: PR CI runs
    it.
 2. **Local gates PR CI does not run:** from a clean tree at the final commit, `python3 scripts/local-checks.py --run`. It
-   runs `cli-core` (`npm run test:core`: the changed files under `src/core/` at 100 % each) and `cli-resume`
-   (`test:resume`: `lib/resumeAgentService.ts`); `--list` on the diff names nothing else (`src/harnessd/` is untouched, so
+   runs `cli-core` (`npm run test:core`: the changed files under `src/core/` at 100 % each), `cli-resume`
+   (`test:resume`: `lib/resumeAgentService.ts`) and `cli-portability` (`test:portability`); `--list` on the diff names nothing else (`src/harnessd/` is untouched, so
    no `test:harnessd`). Its fences go into the pull request before it is marked ready.
 3. **End to end, this Mac** (fake engines, each daemon in a throwaway home with its own data folder, port and tmux
    server, signed out; the person's own daemon, tmux, `~/.claude` and `~/.codex` never touched):
@@ -675,5 +675,6 @@ before any synchronous call on it), and the tests (task 1's and 2's names).
      not exist on a computer that answers: its code and time. Expected `ENOENT` (then `missing`, as today). Any network code stops the merge: report it to the
      orchestrator (Review Focus 1).
    - **g. Held for a while:** with 3 rows held, the core's CPU over 5 minutes (one held pass every 30 s, the 1-minute
-     memory's calls on two roots at most), beside 0 rows: within the daemon's at-rest target (≤ 1 % of one core).
+     memory's calls on two roots at most), beside 0 rows: ≤ 0.5 % of one core above the 0-row run, on the same VM
+     boot, alternating (the orchestrator's decision).
    The numbers of a-g go into the pull request, base and branch side by side.

@@ -274,12 +274,16 @@ Claude Code's plugins on Windows (Claude Code 2.1.328 and 2.1.329, VM, 2026-11-2
   few starts later the core was in safe mode. Measured 2026-12-02: a synchronous `stat`, `realpath` or `exists` on a new
   such computer took 43 s and blocked the whole core; the next on the same computer took 3 ms, as Windows remembers the
   failure for a while. An asynchronous `stat` frees the event loop but holds one of libuv's four pool threads for those
-  43 s, so from the fourth such computer on a `stat` on `C:` waited 43 s too. A folder an agent works in is asked
-  through `checkFolder` (`cli/src/lib/folderCheck.ts`) before any synchronous call on it: on Windows it bounds each
-  caller at 2 s, makes one call per root, holds at most two pool threads on roots not known to answer, and remembers a
-  root that did not answer. Tests: the "Windows" cases of `cli/src/lib/folderCheck.spec.ts`, among them "a share that
-  does not answer is not-answering at the bound", "one call per root" and "at most two calls on roots not known to
-  answer".
+  43 s, so from the fourth such computer on a `stat` on `C:` waited 43 s too. The services run in the core's process on
+  Windows, so any code there that touches an agent's folder or its repository's git folder asks the folder check
+  (`cli/src/lib/folderCheck.ts`) before any synchronous call on it: `checkFolder` for a background or periodic read,
+  which answers from memory, and `checkFolderAgain` or `folderNotAnswering` (`cli/src/lib/workspaceCheck.ts`) for a
+  person's request, which asks with a fresh call. On Windows the check bounds each caller at 2 s, makes one call per
+  root, holds at most two pool threads on roots not known to answer, and remembers a root that did not answer. Tests:
+  the "Windows" cases of `cli/src/lib/folderCheck.spec.ts`, among them "a share that does not answer is not-answering
+  at the bound", "one call per root" and "at most two calls on roots not known to answer"; and
+  `cli/src/folderReads.spec.ts`, which lists the reviewed synchronous fs and child_process calls in the files that ask
+  the check, each with its reason, and fails on a new one.
 
 ## 4. Screens a person sees
 
