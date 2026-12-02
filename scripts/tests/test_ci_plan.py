@@ -592,7 +592,8 @@ class SelectionTests(unittest.TestCase):
     def test_what_a_windows_folder_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
         # `import { type A }` is erased with its names, as `import type` is. A file outside cli/ it loads is one too:
-        # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest leaves out is not walked.
+        # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest.config.ts's include leaves out is
+        # not walked, and one it takes is, whatever its name: the config says what vitest collects, not the walk.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -609,16 +610,26 @@ class SelectionTests(unittest.TestCase):
                                                                 "typed", "dynamic", "actual", "windows/here")),
                        "cli/src/loaded.ts", "store/tools/script.sh"]
             workflow = "      run: |\n          $paths = @('src/lib/ptyHost/', 'src/lib/windows/')\n"
+            config = "export default defineConfig({ test: { include: ['src/**/*.spec.ts', 'src/**/*.check.ts'] } })\n"
             for path, text in [(spec, "\n".join(lines) + "\n"), *((module, "export {}\n") for module in modules),
                                ("cli/src/lib/windows/helper.ts", "import '../helped.js'\n"),
-                               ("cli/src/lib/helped.ts", "export {}\n"), (".github/workflows/windows.yml", workflow)]:
+                               ("cli/src/lib/helped.ts", "export {}\n"), (".github/workflows/windows.yml", workflow),
+                               ("cli/vitest.config.ts", config),
+                               ("cli/src/lib/windows/left.test.ts", "import '../left.js'\n"),
+                               ("cli/src/lib/left.ts", "export {}\n"),
+                               ("cli/src/lib/windows/taken.check.ts", "import '../taken.js'\n"),
+                               ("cli/src/lib/taken.ts", "export {}\n")]:
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text)
             subprocess.run(["git", "init", "-q"], cwd=root, check=True)
             subprocess.run(["git", "add", "-A"], cwd=root, check=True)
             self.assertEqual(windows_folder_spec_imports(root), {spec: {
                 "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
-                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"}})
+                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
+                "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"}})
+            # A glob the walk cannot read whole fails, rather than take no file.
+            with self.assertRaises(ValueError):
+                vitest_glob("src/**/*.{spec,test}.ts")
 
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
