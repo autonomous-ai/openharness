@@ -5,12 +5,13 @@
  * in the core's process, where each call on a share whose computer does not answer holds one of libuv's four pool
  * threads for 43 s (lib/folderCheck.ts): none may be made.
  */
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { listDir } from './fsBrowse.js'
-import { readGitProject } from './gitProject.js'
+import { prepareGitProject, readGitProject } from './gitProject.js'
 import { readMediaPreviewChunk } from './mediaPreview.js'
 import { withinRoots } from './pathContainment.js'
 import { projectPreview } from './projectPreview.js'
@@ -81,6 +82,41 @@ describe('a folder on a computer that does not answer (Windows), asked of the pr
       dead.add(HOST)
       expect(await withinRoots(folder, [AWAY, folder])).toBe(true)
       expect(await withinRoots(join(AWAY, 'src'), [AWAY])).toBe(false)
+      expect(onAway()).toEqual([])
+    } finally { await rm(folder, { recursive: true, force: true }) }
+  })
+})
+
+describe('a worktree on a computer that does not answer (Windows), listed by its repository', () => {
+  /** A repository with two linked worktrees: one on the local drive, one in a folder the check says does not answer. */
+  async function repository() {
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'harness-trees-')))
+    const main = join(folder, 'main'), local = join(folder, 'local'), away = join(folder, HOST, 'w')
+    const git = (...args: string[]) => execFileSync('git', ['-C', main, '-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { stdio: 'pipe' })
+    await mkdir(main)
+    await mkdir(join(folder, HOST))
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'initial')
+    git('worktree', 'add', '-q', '-b', 'away', away)
+    git('worktree', 'add', '-q', '-b', 'local', local)
+    dead.add(HOST)
+    return { folder, main, local }
+  }
+
+  it('is not resolved when another worktree\'s Git shape names its main checkout', async () => {
+    // git lists worktrees by path, the one that does not answer before the one asked.
+    const { folder, main, local } = await repository()
+    try {
+      expect(await readGitProject(local, { knownRoots: [folder] })).toMatchObject({ isGit: true, mainFolder: main })
+      expect(onAway()).toEqual([])
+    } finally { await rm(folder, { recursive: true, force: true }) }
+  })
+
+  it('is not opened for its branch: the folder switches as with a worktree that is not there', async () => {
+    const { folder, main } = await repository()
+    try {
+      await expect(prepareGitProject(main, { root: join(folder, 'harnesses'), worktree: false, ref: 'refs/heads/away' }))
+        .rejects.toMatchObject({ code: 'BRANCH_SWITCH_FAILED' })
       expect(onAway()).toEqual([])
     } finally { await rm(folder, { recursive: true, force: true }) }
   })
