@@ -81,7 +81,7 @@ static struct {
     int draft_drag, tab_drag, start_x, start_y, last_x, last_y, tab_count, machine_count, model_count, notice_count, pet_pose;
     int touch_far2;
     uint32_t touch_started, last_touch, coast_until, character_activity, pet_until, nap_until, last_celebration;
-    view_t needs_from; int needs_offset; bool needs_news, needs_under, needs_turned;
+    view_t needs_from; int needs_offset; bool needs_news, needs_under, needs_turned; int needs_scroll_from;
     view_t boot_view; uint32_t boot_began;
     uint32_t voice_retry_until, error_until;
     char clarify_request[24], clarify_where[24]; uint32_t clarify_ms; bool clarify_shut;
@@ -1716,12 +1716,27 @@ static void needs_page_checks(const char *dir) {
     printf("needs: the page, %u states of %d runs PASS\n",states,runs);
 }
 static int us_order(const void *a, const void *b) { long x=*(const long *)a, y=*(const long *)b; return (x>y)-(x<y); }
+// One frame as the dial makes it, timed: the scene, its damage against the frame before (none for the first), and the
+// damaged rects rastered.
+static long needs_frame_us(ht_scene_t *previous, bool first) {
+    static uint16_t patch[466*466];
+    struct timespec start, end; clock_gettime(CLOCK_MONOTONIC,&start);
+    scene_take();
+    ht_damage_t damage; ht_damage(first ? NULL : previous,&scene,&damage);
+    for(int i=0;i<damage.count;i++) ht_raster(&scene,damage.rect[i],patch);
+    clock_gettime(CLOCK_MONOTONIC,&end);
+    *previous=scene;
+    return (end.tv_sec-start.tv_sec)*1000000L+(end.tv_nsec-start.tv_nsec)/1000;
+}
+static void needs_frames_print(const char *what, long *frame_us, int frames) {
+    qsort(frame_us,(size_t)frames,sizeof *frame_us,us_order);
+    printf("needs page: %s %ld us a frame, %ld us max, %d frames\n",what,frame_us[frames/2],frame_us[frames-1],frames);
+}
 // Rule 4's numbers for the needs page, with no dial: what the dial does each frame, timed. It prints, never fails;
 // the harness builds at -O1 with UBSan, so a number is only compared with one from the same machine and flags.
 static void needs_timing(void) {
-    enum { PASSES=10, STEPS=(HT_TAB_PITCH+16)/17+1 };
-    static uint16_t patch[466*466];
-    static long frame_us[PASSES*STEPS];
+    enum { PASSES=10, STEPS=(HT_TAB_PITCH+16)/17+1, END=602, SCROLLS=2*(END/7)+1 };
+    static long frame_us[PASSES*SCROLLS];
     static const char words[]="Keep the Safari 15 cookie fallback, or delete it? ";
     ht_need_t rows[5]; ht_scene_t previous={0}; int frames=0;
     // Today's line at its limit, 239 bytes: the opening and the suggestion around a grown question.
@@ -1735,16 +1750,24 @@ static void needs_timing(void) {
     needs_show(rows,5,5); needs_carousel.touching=true;
     for(int pass=0;pass<PASSES;pass++) for(int step=0;step<STEPS;step++) {
         needs_carousel.position=step*17<HT_TAB_PITCH ? step*17 : HT_TAB_PITCH;
-        struct timespec start, end; clock_gettime(CLOCK_MONOTONIC,&start);
-        scene_take();
-        ht_damage_t damage; ht_damage(frames ? &previous : NULL,&scene,&damage);
-        for(int i=0;i<damage.count;i++) ht_raster(&scene,damage.rect[i],patch);
-        clock_gettime(CLOCK_MONOTONIC,&end);
-        frame_us[frames++]=(end.tv_sec-start.tv_sec)*1000000L+(end.tv_nsec-start.tv_nsec)/1000;
-        previous=scene;
+        frame_us[frames]=needs_frame_us(&previous,!frames);
+        frames++;
     }
-    qsort(frame_us,(size_t)frames,sizeof *frame_us,us_order);
-    printf("needs page: slide %ld us a frame, %ld us max, %d frames\n",frame_us[frames/2],frame_us[frames-1],frames);
+    needs_frames_print("slide",frame_us,frames);
+    // The middle page holding a 20-line whole text, its scroll from 0 to its end in 7 px steps and back.
+    static char text[HT_NEEDS_TEXT_BYTES]="Waiting \xc2\xb7";
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    while(ht_lv_lines(&ht_lv_inter_30.base,text,340,laid,HT_NEEDS_TEXT_LINES)<20) strcat(text," Keep it on?");
+    needs_show(rows,5,5); host_features|=CABLE_FEATURE_NEEDS_TEXT; needs_texts_sync(); ui_needs_text(rows[0].id,text);
+    const ht_need_text_t *whole=ht_need_texts_of(&need_texts,rows[0].id);
+    assert(whole && whole->lines==20 && ht_needs_scroll_end(whole->lines)==END);
+    frames=0;
+    for(int pass=0;pass<PASSES;pass++) for(int step=0;step<SCROLLS;step++) {
+        needs.row[0].scroll=(uint16_t)(step<=END/7 ? step*7 : (SCROLLS-1-step)*7);
+        frame_us[frames]=needs_frame_us(&previous,!frames);
+        frames++;
+    }
+    needs_frames_print("scroll",frame_us,frames);
     reset();
 }
 static bool notice_has(const char *id, bool question) {
@@ -4313,6 +4336,133 @@ static void needs_text_checks(void) {
     reset();
     puts("needs: the whole texts of the page and the next, asked, retried once, drawn, kept under the page's own screens PASS");
 }
+/*
+ * THE SCROLL (the long-text spec's "Scrolling"): a vertical drag that begins on the text's target moves the page's text
+ * 1:1 with the finger from where the contact began, held to the window it is drawn in. The scroll is its row's, by id.
+ */
+// The screen on card a of "abc" from the bell, with a's and b's whole texts landed. Returns a's lines; `end` its furthest
+// scroll in the six-line window.
+static int scroll_up(int *end) {
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    texts_up("abc","ccc",true); text_lands('a'); text_lands('b'); scene_take();
+    int n=ht_lv_lines(&ht_lv_inter_30.base,whole_text('a'),340,laid,HT_NEEDS_TEXT_LINES);
+    *end=ht_needs_scroll_end(n);
+    assert(n==19 && *end==19*43-258);
+    return n;
+}
+// A vertical drag: down at (x, y0), through the middle to y1, and let go there.
+static void scroll_drag(uint32_t t, int x, int y0, int y1) {
+    needs_finger(true,x,y0,t); needs_finger(true,x,(y0+y1)/2,t+30); needs_finger(true,x,y1,t+60);
+    needs_finger(false,x,y1,t+90); scene_take();
+}
+static int scrolled(const char *id) {
+    for(int i=0;i<needs.count;i++) if(!strcmp(needs.row[i].id,id)) return needs.row[i].scroll;
+    return -1;
+}
+// The pages come to rest.
+static void scroll_settle(uint32_t t) { for(uint32_t i=1;i<=8;i++) { needs_tick(t+i*30); scene_take(); } }
+static void needs_scroll_checks(void) {
+    int end;
+    // 1:1 from where the contact began: nothing within 12 px, then the whole travel at once; held at both ends. A scroll
+    // opens nothing.
+    scroll_up(&end);
+    needs_finger(true,233,300,11000); needs_finger(true,233,292,11010); assert(scrolled("a")==0);
+    needs_finger(true,233,280,11020); assert(scrolled("a")==20);
+    needs_finger(true,233,200,11040); assert(scrolled("a")==100 && page_draws(whole_text('a'),100) && fades()==2);
+    needs_finger(true,233,230,11050); assert(scrolled("a")==70);
+    needs_finger(false,233,230,11060); scene_take(); assert(scrolled("a")==70 && needs_page_is("a"));
+    scroll_drag(11200,233,340,0); assert(scrolled("a")==410);
+    scroll_drag(11400,233,340,0); assert(scrolled("a")==end && page_draws(whole_text('a'),end) && fades()==1);
+    scroll_drag(11600,233,100,460); assert(scrolled("a")==end-360);
+    scroll_drag(11800,233,100,460); assert(scrolled("a")==0 && page_draws(whole_text('a'),0) && fades()==1);
+    assert(needs_page_is("a") && !desktop_opens && !presses && !starts);
+    // The reversed setting turns it round.
+    scroll_up(&end); scroll_reversed=true;
+    scroll_drag(11000,233,200,300); assert(scrolled("a")==100);
+    scroll_drag(11200,233,300,200); assert(scrolled("a")==0);
+    scroll_reversed=false;
+    // A text that fits does not move: the line, before the whole text lands.
+    texts_up("abc","ccc",true); scroll_drag(11000,233,300,100);
+    assert(scrolled("a")==0 && page_draws(needs.row[0].text,0) && !desktop_opens);
+    // A horizontal drag turns the page; the scrolled page slides at its own scroll; at rest the page left is back at 0.
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    char first[HT_TEXT_BYTES];
+    ht_lv_lines(&ht_lv_inter_30.base,whole_text('a'),340,laid,HT_NEEDS_TEXT_LINES);
+    inbox_copy(first,sizeof first,whole_text('a'),&laid[0]);
+    scroll_up(&end); scroll_drag(11000,233,300,270); assert(scrolled("a")==30);
+    needs_finger(true,290,233,11200); needs_finger(true,250,233,11230); scene_take();
+    const ht_run_t *r=NULL;
+    for(int i=0;i<scene.count;i++) if(!strcmp(scene.runs[i].text,first)) r=&scene.runs[i];
+    assert(r && r->y==css_line(&ht_lv_inter_30.base,30,94-30,43) && r->x+r->w/2<233-10 && scrolled("a")==30);
+    needs_finger(true,180,233,11260); needs_finger(false,180,233,11290); scene_take(); scroll_settle(11290);
+    assert(needs_page_is("b") && scrolled("a")==0 && page_draws(whole_text('b'),0));
+    // A drag that goes and comes back keeps the place: up and down again, or sideways and back.
+    scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+    needs_finger(true,233,300,11200); needs_finger(true,233,200,11230); assert(scrolled("a")==200);
+    needs_finger(true,233,300,11260); needs_finger(false,233,300,11290); scene_take(); scroll_settle(11290);
+    assert(scrolled("a")==100 && needs_page_is("a") && !desktop_opens);
+    needs_finger(true,233,233,11600); needs_finger(true,150,233,11630); needs_finger(true,233,233,11660);
+    needs_finger(false,233,233,11690); scene_take(); scroll_settle(11690);
+    assert(scrolled("a")==100 && needs_page_is("a") && page_draws(whole_text('a'),100) && !desktop_opens);
+    // A tap on the scrolled text still opens the app.
+    needs_touch(12000,233,233); assert(desktop_opens==1 && !strcmp(opened_agent,"a"));
+    // A drag that begins on a pill, on the cross (down, into the text) or on an arrow's strip scrolls nothing and does
+    // what it does today; the one up from the bottom edge sets the page aside.
+    for(int spot=0;spot<4;spot++) {
+        static const int at[4][3]={{160,386,286},{233,32,132},{436,233,133},{233,440,340}};
+        scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+        scroll_drag(11200,at[spot][0],at[spot][1],at[spot][2]); scroll_settle(11290);
+        assert(scrolled("a")==100 && !presses && !desktop_opens && (s.view==NEEDS)==(spot<3));
+        if(spot<3) assert(needs_page_is("a") && page_draws(whole_text('a'),100));
+    }
+    // A scroll is a touch on the page: it marks it seen (C7). One in the first 0.7 s of a page that came by itself scrolls
+    // nothing (P2).
+    for(int late=0;late<2;late++) {
+        needs_at(HOME); host_features|=CABLE_FEATURE_NEEDS_TEXT; needs_rows_once("A","a",10000); needs_tick(10000);
+        text_lands('a'); scene_take(); assert(needs_page_is("a") && needs.by_itself && bell()==1);
+        scroll_drag(10000+HT_NEEDS_DEAD_MS-1+(uint32_t)late,233,300,200);
+        assert(scrolled("a")==(late ? 100 : 0) && bell()==(unsigned)!late && needs_page_is("a") && !desktop_opens);
+    }
+    // A frame that moves the row mid-drag: the drag goes on with its row, by its id. One that removes it scrolls no other.
+    scroll_up(&end); needs_finger(true,233,300,11000); needs_finger(true,233,200,11030); assert(scrolled("a")==100);
+    text_rows("dabc","cccc",11040); assert(needs_page_is("a") && needs.index==1);
+    needs_finger(true,233,150,11060); assert(scrolled("a")==150 && scrolled("d")==0);
+    needs_finger(false,233,150,11090); scene_take(); scroll_settle(11090);
+    assert(needs_page_is("a") && scrolled("a")==150 && scrolled("d")==0 && page_draws(whole_text('a'),150));
+    scroll_up(&end); needs_finger(true,233,300,11000); needs_finger(true,233,200,11030); assert(scrolled("a")==100);
+    text_rows("bc","cc",11040); assert(needs_page_is("b"));
+    needs_finger(true,233,100,11060); needs_finger(false,233,100,11090); scene_take(); scroll_settle(11090);
+    assert(needs_page_is("b") && scrolled("b")==0 && scrolled("c")==0 && !desktop_opens);
+    // The whole text landing mid-drag: the drag goes on from where it began, to the new end.
+    texts_up("ab","cc",true); needs_finger(true,233,300,11000); needs_finger(true,233,200,11030); assert(scrolled("a")==0);
+    text_lands('a'); needs_finger(true,233,190,11060); assert(scrolled("a")==110);
+    needs_finger(true,233,-600,11090); assert(scrolled("a")==end);
+    needs_finger(false,233,-600,11120); assert(page_draws(whole_text('a'),end));
+    // While N2's line shows, the window is five lines from 137: its furthest scroll is a line further. A drag that begins
+    // on the line scrolls too, the text's target being y 94..352. Once the line goes, the window is back at 94, and the
+    // text drawn at that window's end; the next drag goes on from there.
+    scroll_up(&end); COPY(needs.line_id,"a"); COPY(needs.line,"Not sent. Try again."); scene_take();
+    scroll_drag(11000,233,110,10); assert(scrolled("a")==100 && page_draws_in(137,whole_text('a'),100));
+    scroll_drag(11200,233,340,-400); assert(scrolled("a")==end+43 && page_draws_in(137,whole_text('a'),end+43));
+    assert(fades()==1);
+    needs.line_id[0]=0; assert(page_draws(whole_text('a'),end));
+    scroll_drag(11400,233,200,300); assert(scrolled("a")==end-100);
+    // A scrolled page closed with the cross, the swipe up from the bottom edge or the button opens again at 0 (Q4).
+    for(int how=0;how<WAYS_ASIDE;how++) {
+        scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+        needs_put_aside(how,11500); assert(!needs_here());
+        ui_notif_open(); scene_take(); assert(needs_page_is("a") && scrolled("a")==0);
+    }
+    // Back from its own Reply recording, or from a message over it, a scrolled page keeps its place (Q4).
+    for(int what=0;what<OVERS;what++) {
+        scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+        fake_ms=11500; needs_over(what); text_rows("abc","ccc",12000);
+        needs_over_ends(BY_TAP,13000);
+        assert(needs_page_is("a") && scrolled("a")==100 && page_draws(whole_text('a'),100));
+    }
+    reset();
+    puts("needs: a vertical drag on the text scrolls it, by its row, held to its window PASS");
+}
 int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
     notification_read_checks(argc>1 ? argv[1] : NULL);
@@ -6051,6 +6201,7 @@ int main(int argc, char **argv) {
     needs_button_checks();
     needs_once_checks();
     needs_text_checks();
+    needs_scroll_checks();
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''
