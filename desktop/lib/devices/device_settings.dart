@@ -207,22 +207,10 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                     semanticLabel: 'Device voice language',
                     value: settings.voiceLang,
                     options: [
-                      const SelectOption(value: 'en', label: 'English'),
-                      const SelectOption(value: 'vi', label: 'Tiếng Việt'),
-                      const SelectOption(value: 'es', label: 'Español'),
-                      const SelectOption(value: 'fr', label: 'Français'),
-                      const SelectOption(value: 'ja', label: '日本語'),
-                      const SelectOption(value: 'it', label: 'Italiano'),
-                      const SelectOption(value: 'de', label: 'Deutsch'),
-                      if (!const [
-                        'en',
-                        'vi',
-                        'es',
-                        'fr',
-                        'ja',
-                        'it',
-                        'de',
-                      ].contains(settings.voiceLang))
+                      for (final MapEntry(:key, :value)
+                          in _voiceLanguages.entries)
+                        SelectOption(value: key, label: value),
+                      if (!_voiceLanguages.containsKey(settings.voiceLang))
                         SelectOption(
                           value: settings.voiceLang,
                           label: settings.voiceLang,
@@ -231,7 +219,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                     onChanged: (value) => change({'voiceLang': value}),
                   )
                 : Text(
-                    _languageLabel(settings.voiceLang),
+                    _voiceLanguages[settings.voiceLang] ?? settings.voiceLang,
                     style: DesktopChrome.control(),
                   ),
           ),
@@ -269,17 +257,19 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
   }
 }
 
-String _languageLabel(String code) =>
-    const {
-      'en': 'English',
-      'vi': 'Tiếng Việt',
-      'es': 'Español',
-      'fr': 'Français',
-      'ja': '日本語',
-      'it': 'Italiano',
-      'de': 'Deutsch',
-    }[code] ??
-    code;
+/// The voice languages, in the order the field offers them, each named in itself. The field's
+/// choices, its test for a code outside them and the read-only label all read this one list: as
+/// three copies, a code in the choices but not in the test gave the open menu two rows of one
+/// value, which Flutter refuses as duplicate keys.
+const _voiceLanguages = {
+  'en': 'English',
+  'vi': 'Tiếng Việt',
+  'es': 'Español',
+  'fr': 'Français',
+  'ja': '日本語',
+  'it': 'Italiano',
+  'de': 'Deutsch',
+};
 
 Future<void> showDeviceFaces(BuildContext context) => showAppDialog<void>(
   context: context,
