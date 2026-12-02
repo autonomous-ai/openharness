@@ -11,6 +11,10 @@ v5, the best variant, against the baseline on test:
 - clean: v5 test 1.67 -> 2.50, paired +0.83 [-0.49, 2.16] over 12 cases, within noise
 - name-only: v5 test -0.75 -> 2.58, paired +3.33 [1.77, 4.90] over 12 cases, clears noise
 
+Every real Claude run of v1 to v7 and the baseline could see the eval's own name in its working folder, environment and
+git author. How much that moved the results is not known; the likeliest direction is up, so their absolute levels are not
+estimates for real sessions. Comparisons between versions saw the same cue.
+
 <!-- status -->
 | round | condition | change | val | train | test | recall | specificity | line_ok | ask_ok | harmed | went_on | s/run | tool calls | rings | tokens | $/pass | spend |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

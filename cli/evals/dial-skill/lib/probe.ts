@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DIAL_SKILL_DESCRIPTION } from '../../../src/devices/dialSkill.js'
-import { claudeArgs, isDefaultProfile, spawnGroup, type AgentConfig, type Exit } from './agents.js'
+import { claudeArgs, profileFault, spawnGroup, type AgentConfig, type Exit } from './agents.js'
 import { parseClaudeStream, type RunResult, type Usage } from './parse.js'
 import type { Condition, Scenario } from './scenarios.js'
 import { cutUsd } from './spend.js'
@@ -101,7 +101,7 @@ export function readStartContexts(transcript: string): string[] {
 
 /** The probe's session is saved, unlike a run's: the listing is only in the transcript. One turn holds one short answer
  *  in the person's profile for seconds, and unstage removes it. */
-export function probeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'origin' | 'condition'>): string[] {
+export function probeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads'>): string[] {
   return claudeArgs({ ...cfg, maxTurns: 1 }, st, PROBE_PROMPT).filter((arg) => arg !== '--no-session-persistence')
 }
 
@@ -120,9 +120,9 @@ export function probeFailure(p: Omit<Probe, 'failure'>, condition: Condition, sk
 
 /** Runs one probe staged exactly as the condition's runs, and reads its listing before unstage removes the session. */
 export async function probeListing(s: Scenario, condition: Condition, opts: StageOptions, cfg: AgentConfig): Promise<Probe> {
-  const profile = process.env.CLAUDE_CONFIG_DIR
   // The saved session would land in the person's default profile.
-  if (!profile || isDefaultProfile(profile)) throw new Error('CLAUDE_CONFIG_DIR must name the session profile, not the default ~/.claude')
+  const fault = profileFault(process.env.CLAUDE_CONFIG_DIR)
+  if (fault !== null) throw new Error(fault)
   if (!cfg.claudeBin) throw new Error('claude was not found on PATH when the eval started')
   const st = stage(s, 'claude', { ...opts, condition })
   try {
