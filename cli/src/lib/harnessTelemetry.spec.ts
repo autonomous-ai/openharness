@@ -4,6 +4,19 @@ import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { createHarnessStorageReader, parseProcessGpuMemory, parseProcessGpuUsage, parseProcessIo } from './harnessTelemetry.js'
 
+/** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path
+ *  resolved: the rest is the real one. */
+const dead = vi.hoisted(() => new Set<string>())
+const resolved = vi.hoisted((): string[] => [])
+vi.mock('./folderCheck.js', async (real) => {
+  const actual = await real<typeof import('./folderCheck.js')>()
+  return { ...actual, checkFolder: async (path: string) => [...dead].some((host) => path.includes(host)) ? 'not-answering' as const : actual.checkFolder(path) }
+})
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  return { ...actual, realpath: (path: string) => { resolved.push(path); return actual.realpath(path) } }
+})
+
 it('keeps Linux physical I/O distinct from logical byte counts, preserving zero and unknown', () => {
   expect(parseProcessIo('rchar: 99999\nwchar: 50000\nread_bytes: 0\nwrite_bytes: 8192\n')).toEqual({ readBytes: 0, writeBytes: 8192 })
   expect(parseProcessIo('read_bytes: -1\nwrite_bytes: 999999999999999999999')).toEqual({ readBytes: null, writeBytes: null })
@@ -19,6 +32,16 @@ it('reads per-process GPU compute utilization by header, not device-level utiliz
   const result = parseProcessGpuUsage('# gpu pid type sm mem enc dec command\n# Idx # C/G % % % % name\n0 10 C 25 90 0 0 python\n1 10 C 40 10 0 0 python\n0 20 C - - - - model\n0 30 C 0 0 0 0 model')
   expect([...result]).toEqual([[10, 65], [20, null], [30, 0]])
   expect(parseProcessGpuUsage('unavailable').size).toBe(0)
+})
+it('resolves no workspace on a computer that does not answer (Windows), and keeps it as it was saved', async () => {
+  // Harness Monitor reads every agent's workspace at once: on Windows in the core's process, where a realpath of a share
+  // whose computer does not answer holds a pool thread for 43 s.
+  dead.add('192.0.2.1')
+  try {
+    const read = await createHarnessStorageReader()([{ agentId: 'a', cwd: '//192.0.2.1/x/p' }])
+    expect(read.get('a')).toMatchObject({ workspacePath: '//192.0.2.1/x/p' })
+    expect(resolved.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+  } finally { dead.clear() }
 })
 it('storage sampling coalesces shared paths, bounds concurrency and never stalls inventory', async () => {
   let now = 100_000
