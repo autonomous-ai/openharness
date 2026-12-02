@@ -2,7 +2,9 @@
 // other, the dial showing one of them. The devices process holds them; the core knows nothing of notices.
 
 import { truncateUtf8 } from '../lib/deviceRecentTrim.js'
-import { NOTICE_LINE_MAX_BYTES, NoticeLimits, noticeKind, type NoticeAsk, type NoticeKind, type NoticeResult } from '../lib/dialNotice.js'
+import {
+  NOTICE_FULL_MAX_BYTES, NOTICE_LINE_MAX_BYTES, NoticeLimits, noticeKind, type NoticeAsk, type NoticeKind, type NoticeResult,
+} from '../lib/dialNotice.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { localDay } from '../lib/notifyTier.js'
 import { NOTICE_KEY, SHOWN_ONLY_PREFIX } from './cableSession.js'
@@ -75,6 +77,8 @@ export interface StoredNotice {
   keys: string[]
   id: string
   line: string
+  /** Its whole text, when the line cut it. None on one an older CLI showed. */
+  full?: string
   host: string
   who?: NoticeCaller['who']
   at: number
@@ -140,10 +144,10 @@ const CARD_ID_CHARS = 8
  *  its file (noticeFile.ts) read it the same way. */
 export const cardId = (questionId: string): string => questionId.slice(SHOWN_ONLY_PREFIX.length, SHOWN_ONLY_PREFIX.length + CARD_ID_CHARS)
 
-/** The line, then [place], within NOTICE_LINE_MAX_BYTES: the line cut between letters, with `…`, when they do not fit. */
-const fitBytes = (line: string, place = ''): string => Buffer.byteLength(line + place) <= NOTICE_LINE_MAX_BYTES
+/** The line, then [place], within [max] bytes: the line cut between letters, with `…`, when they do not fit. */
+const fitBytes = (line: string, place = '', max = NOTICE_LINE_MAX_BYTES): string => Buffer.byteLength(line + place) <= max
   ? line + place
-  : `${truncateUtf8(line, NOTICE_LINE_MAX_BYTES - Buffer.byteLength(`…${place}`))}…${place}`
+  : `${truncateUtf8(line, max - Buffer.byteLength(`…${place}`))}…${place}`
 
 /** The line a card shows: its own, with its place when its agent holds [m] cards, more than one. */
 const placed = (line: string, m: number): string => m > 1 ? fitBytes(line, ` (1/${m})`) : line
@@ -155,7 +159,8 @@ const noticeQuestions = (line: string, host: string): unknown =>
 interface Pending {
   agentId: string
   id: string; line: string; kind: NoticeKind; host: string; who?: NoticeCaller['who']; keys: readonly string[]; at: number
-  /** As its file keeps it (StoredNotice). */
+  /** As its file keeps them (StoredNotice). */
+  full?: string
   prompted?: boolean
   /** Back from the file: a drawer row whose question is held, never asked, for it rang before the restart. */
   restored?: true
@@ -185,9 +190,10 @@ interface Pending {
 
 /** A card as a dial that says `needs` shows it: a row of its own. `session` is its first key when that names a session of
  *  Claude Code or Codex. `newAt` is the monotonic time it last became new, when it rings and may take the screen: none
- *  while quiet, restored, or held back behind another question and not rung. */
+ *  while quiet, restored, or held back behind another question and not rung. `full` is its whole text when the line cut
+ *  it, for what answers or quotes the card; every row and frame shows the line. */
 export interface NeedCard {
-  id: string; agentId: string; line: string; kind: NoticeKind; host: string
+  id: string; agentId: string; line: string; full?: string; kind: NoticeKind; host: string
   engine?: 'claude' | 'codex'; session?: string; who?: NoticeCaller['who']; at: number; newAt?: number
 }
 
@@ -195,14 +201,17 @@ const rousedCard = ({ id, kind, present }: Pending): RousedCard => ({ id: cardId
 
 const REPLY_SESSION = /^(claude|codex):./
 
-const needCard = ({ id, agentId, line, kind, host, keys, who, at, newAt }: Pending): NeedCard => {
+const needCard = ({ id, agentId, line, full, kind, host, keys, who, at, newAt }: Pending): NeedCard => {
   const engine = REPLY_SESSION.exec(keys[0] ?? '')?.[1] as NeedCard['engine']
-  return { id: cardId(id), agentId, line, kind, host, engine, session: engine && keys[0], who, at, newAt }
+  return { id: cardId(id), agentId, line, ...(full !== undefined && { full }), kind, host, engine, session: engine && keys[0],
+    who, at, newAt }
 }
 
 /** What a press on a card answers, fixed as it begins (Diego, 2026-11-30): its words are for the session that rang, with
- *  that line quoted, whatever becomes of the card meanwhile. `session` is the whole key (NeedCard). */
-export interface ReplyPin { id: string; agentId: string; engine: 'claude' | 'codex'; session: string; line: string; at: number }
+ *  that card's text quoted, whatever becomes of the card meanwhile. `session` is the whole key (NeedCard). */
+export interface ReplyPin {
+  id: string; agentId: string; engine: 'claude' | 'codex'; session: string; line: string; full?: string; at: number
+}
 
 /** `gone`: no card to answer. `sending`: an answer to it is on its way. */
 export type PinAnswer = { ok: true; pin: ReplyPin } | { ok: false; why: 'gone' | 'sending' }
@@ -248,10 +257,10 @@ export class Notices {
     this.limits = new NoticeLimits(deps.now)
     const now = deps.clock()
     let aged = 0
-    for (const { agentId, keys, id, line, host, who, at, prompted } of deps.restored) {
+    for (const { agentId, keys, id, line, full, host, who, at, prompted } of deps.restored) {
       const kind = noticeKind(line)
       const card: Pending = { agentId, id, line, kind, host, who, keys, at, restored: true, ...(!who && { unfound: true as const }),
-        ...(kind === 'waiting' && { prompted }) }
+        ...(full !== undefined && { full }), ...(kind === 'waiting' && { prompted }) }
       if (now - at >= NOTICE_MAX_AGE_MS) { aged += 1; this.gone(card, 'expired'); continue }
       this.cards.set(cardId(id), card)
     }
@@ -281,7 +290,8 @@ export class Notices {
     // ask with the person away still rings.
     const present = this.deps.present(caller.agentId)
     const rang = this.deps.needs() ? !present : reaches && !present
-    if (!this.limits.take(caller.agentId, ask.text, rang)) return answer('limited')
+    // By the whole text: two long notices whose lines are the same 120 letters are two notices.
+    if (!this.limits.take(caller.agentId, ask.full ?? ask.text, rang)) return answer('limited')
     // Drawn again while its first characters name a pending card: its agent closes it by them.
     let uuid = this.deps.uuid()
     while (this.cards.has(uuid.slice(0, CARD_ID_CHARS))) uuid = this.deps.uuid()
@@ -289,6 +299,7 @@ export class Notices {
     const kind = noticeKind(line)
     const card: Pending = {
       agentId: caller.agentId, id: SHOWN_ONLY_PREFIX + uuid, line, kind, host: caller.host, who: caller.who,
+      ...(ask.full !== undefined && { full: fitBytes(roundDrawable(ask.full), '', NOTICE_FULL_MAX_BYTES) }),
       keys: caller.keys, at: this.deps.clock(), ...(kind === 'waiting' && { prompted: false }),
       ...(reaches && present && { quiet: true as const, present: true as const }), ...(!reaches && { silent: true as const }),
       ...(present && { needQuiet: true as const }), ...(rang && { rang: true as const }),
@@ -368,10 +379,10 @@ export class Notices {
     if (!card || card.unfound || card.agentId !== agentId || card.kind === 'proceeding' || !this.heardHere(card)) {
       return { ok: false, why: 'gone' }
     }
-    const { engine, session, line, at } = needCard(card)
+    const { engine, session, line, full, at } = needCard(card)
     if (!engine || !session) return { ok: false, why: 'gone' }
     if (this.claims.has(id)) return { ok: false, why: 'sending' }
-    return { ok: true, pin: { id, agentId, engine, session, line, at } }
+    return { ok: true, pin: { id, agentId, engine, session, line, ...(full !== undefined && { full }), at } }
   }
 
   /** One send answers that card, until it lets go: its release, or none while another's is on its way. By the id alone: a
@@ -541,8 +552,10 @@ export class Notices {
 
   /** Every pending card as its file keeps it, oldest first. */
   stored(): StoredNotice[] {
-    return [...this.cards.values()].map(({ agentId, keys, id, line, host, who, at, prompted }) =>
-      ({ agentId, keys: [...keys], id, line, host, ...(who && { who }), at, ...(prompted !== undefined && { prompted }) }))
+    return [...this.cards.values()].map(({ agentId, keys, id, line, full, host, who, at, prompted }) => ({
+      agentId, keys: [...keys], id, line, ...(full !== undefined && { full }), host, ...(who && { who }), at,
+      ...(prompted !== undefined && { prompted }),
+    }))
   }
 
   /** Who the caller of the card shown is, when no list holds it. */

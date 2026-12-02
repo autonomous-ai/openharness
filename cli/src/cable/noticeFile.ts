@@ -3,7 +3,7 @@
 // It is this computer's, so it lives in the daemon's data folder beside dial-notify.json. One writer: the devices'
 // process.
 import { closeSync, openSync, readSync } from 'node:fs'
-import { NOTICE_LINE_MAX_BYTES, noticeKind } from '../lib/dialNotice.js'
+import { NOTICE_FULL_MAX_BYTES, NOTICE_LINE_MAX_BYTES, noticeKind } from '../lib/dialNotice.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
 import { SHOWN_ONLY_PREFIX } from './cableSession.js'
@@ -12,8 +12,10 @@ import {
 } from './notices.js'
 
 export const NOTICES_FILE = 'dial-notices.json'
-/** Twenty cards are about 10 KB; anything much larger is not ours, and reading it whole would cost the start. */
-export const NOTICES_FILE_MAX_BYTES = 32 * 1024
+/** Twenty of the largest cards the desk makes (every field at its widest, the line and the whole text all quotes, each
+ *  written as two bytes) are under 80 KB, so a write never leaves one out for its size; anything much larger is not
+ *  ours, and reading it whole would cost the start. */
+export const NOTICES_FILE_MAX_BYTES = 96 * 1024
 /** Changes that come close together (a card ended and the next shown, an agent's lists) are one write. */
 export const NOTICES_WRITE_MS = 1_000
 
@@ -41,11 +43,12 @@ const isWho = (who: unknown): boolean => {
 /** The reader's and the writer's one check, so a card written is a card read back. */
 const isStoredNotice = (card: unknown): card is StoredNotice => {
   if (typeof card !== 'object' || card === null) return false
-  const { agentId, keys, id, line, host, who, at, prompted } = card as Record<string, unknown>
+  const { agentId, keys, id, line, full, host, who, at, prompted } = card as Record<string, unknown>
   return sized(agentId, 1, 64)
     && Array.isArray(keys) && keys.length <= NOTICE_KEYS_MAX && keys.every((key) => sized(key, 1, NOTICE_KEY_MAX_CHARS))
     && sized(id, 0, 64) && id.startsWith(SHOWN_ONLY_PREFIX)
     && typeof line === 'string' && line !== '' && Buffer.byteLength(line) <= NOTICE_LINE_MAX_BYTES
+    && (full === undefined || (typeof full === 'string' && full !== '' && Buffer.byteLength(full) <= NOTICE_FULL_MAX_BYTES))
     && sized(host, 0, 32)
     && (who === undefined || isWho(who))
     && typeof at === 'number' && Number.isSafeInteger(at) && at >= 0
@@ -64,8 +67,8 @@ const fitsDesk = (cards: readonly StoredNotice[]): boolean => {
 }
 
 /** A card of its known fields only: what another build added is not carried. */
-const known = ({ agentId, keys, id, line, host, who, at, prompted }: StoredNotice): StoredNotice => ({
-  agentId, keys: [...keys], id, line, host,
+const known = ({ agentId, keys, id, line, full, host, who, at, prompted }: StoredNotice): StoredNotice => ({
+  agentId, keys: [...keys], id, line, ...(full !== undefined && { full }), host,
   ...(who && { who: { name: who.name, engine: who.engine, machine: who.machine } }),
   at, ...(prompted !== undefined && { prompted }),
 })
