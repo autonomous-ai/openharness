@@ -306,6 +306,26 @@ it('a held lock is busy 2 s after it is first found held, not 2 s after the call
   expect(lockEntries()).toEqual(['registry.json.lock'])
 })
 
+// Run 46889845591 (Linux CI): under 2 s of deadline, the busy window ends with it, and a writer descheduled between
+// the deadline's clock read and the busy window's answered busy for what was its caller's deadline.
+it('a busy window that ends with the deadline fails as the deadline, not as busy', async () => {
+  mkdirSync(lock, { mode: 0o700 })
+  publish('held')
+  const begun = performance.now(), expires = begun + 1_000
+  let elapsed = 0, looked = false
+  vi.spyOn(performance, 'now').mockImplementation(() => begun + elapsed)
+  interleave.stat = async (path, value) => { if (path === lock) looked = true; return value }
+  // Once the held lock is seen, a check passes and the writer is then held until the deadline.
+  const limit = { expires, check: () => {
+    if (performance.now() >= expires) throw new Error('fixture deadline')
+    if (looked) elapsed = 1_000
+  } }
+  const apply = vi.fn(async () => {})
+  expect(await registryFileLock(directory, limit, apply).catch(error => error))
+    .toMatchObject({ message: 'fixture deadline' })
+  expect(apply).not.toHaveBeenCalled()
+})
+
 it('a lock is never there without its owner', async () => {
   const violations: string[] = []
   const look = (at: string) => {
