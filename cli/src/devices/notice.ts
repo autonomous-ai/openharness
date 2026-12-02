@@ -87,7 +87,7 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
   // The whole text, for a dial that shows more than the line: sent only when the line cut it.
   const full = composeNotice(question, suggest, state, NOTICE_FULL)
   let reason: string | undefined
-  const answer = await ask({ type: 'notice', text, ...(full !== text && { full }), ...caller },{ why: (said) => { reason = said } })
+  const answer = await ask({ type: 'notice', text, ...(full !== text && { full }), ...caller }, { why: (said) => { reason = said } })
   const said = typeof answer === 'object' ? answer?.result : undefined
   // The listener's own rate (429) refuses a loop of notices before the devices hear them: over a limit all the same.
   const result = answer === 429 ? 'limited' : isNoticeResult(said) ? said : 'no dial'
