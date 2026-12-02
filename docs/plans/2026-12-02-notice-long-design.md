@@ -269,8 +269,8 @@ it go from the new turn on.
 - A dial that says `needs` is never sent the card as a question frame: its face draws the card from the card's `needs`
   row (`question_prompt` and `is_question` in `ui_habitat.c` fall back to `ht_needs_of`). So D2 is the firmware's alone;
   the daemon does not change and no row gains a field (PM, 2026-12-02, after T20 found the first design could not work).
-- When the dial hears `turn.started` for an agent, that agent's face stops drawing the `needs` cards it holds then; the
-  dial keeps their ids (at most 8 of 16 B). One comes back on the face only when its row rings again (the rouse at a
+- When the dial hears `turn.started` for an agent, that agent's face stops drawing the `needs` cards it holds then: each
+  such row carries an `off` flag in `needs.c`, kept by id across frames. One comes back on the face only when its row rings again (the rouse at a
   turn's end with the person gone) or as a new row (a new id). The bell's count and the notice page do not change. A mark
   goes with its row: when the row leaves a frame, on a replug, or at `ui_needs_forget`. Only a new turn marks: the daemon
   sends `turn.started` again within a turn (each processing card, the footer, `remind`), and those do not mark. One
