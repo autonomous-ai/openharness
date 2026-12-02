@@ -4,9 +4,11 @@ import { mkdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import type { AgentEngine } from '../engines/types.js'
+import { checkFolder, checkFolderAgain } from '../lib/folderCheck.js'
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile, readPrivateStateFile, secureStateDirectory } from '../lib/secureState.js'
 import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import { FOLDER_NOT_ANSWERING } from '../lib/workspaceCheck.js'
 import { materializeInputs, snapshotArtifacts } from './artifacts.js'
 import { OrchestratorError, Run, RunId, StartSpec, TaskSpec, requireThat, validatePlan, type Task } from './model.js'
 import { directorPrompt, workerPrompt, type HarnessChoice } from './prompts.js'
@@ -177,6 +179,10 @@ export class OrchestratorService {
     let parent = this.deps.workspaceDir
     if (spec.cwd) {
       requireThat(isAbsolute(spec.cwd) && !/[\x00-\x1f]/.test(spec.cwd), 'INVALID_CWD', 'Choose an absolute project folder.')
+      // A person's request, asked with a call before the stat and the synchronous checks and writes after it: on Windows
+      // in the core's process, where a call on a share whose computer does not answer holds it for 43 s
+      // (lib/folderCheck.ts).
+      requireThat(await checkFolderAgain(spec.cwd) !== 'not-answering', 'INVALID_CWD', FOLDER_NOT_ANSWERING)
       const folder = await stat(spec.cwd).catch(() => null)
       requireThat(folder?.isDirectory(), 'INVALID_CWD', 'Choose an existing project folder.')
       parent = join(await realpath(spec.cwd), '.harness-projects')
@@ -260,6 +266,9 @@ export class OrchestratorService {
   private async launchTask(run: Run, task: Task, inputs: Task[]): Promise<void> {
     let creating = false
     try {
+      // The project's folder may be on a share whose computer stopped answering since its start: asked first, as the
+      // inputs' copies and the prompt's synchronous write follow (lib/folderCheck.ts). A retry asks again.
+      requireThat(await checkFolder(run.root) !== 'not-answering', 'ORCHESTRATOR_FAILED', FOLDER_NOT_ANSWERING)
       await mkdir(task.cwd, { recursive: true, mode: 0o700 })
       for (const input of inputs) await materializeInputs(this.artifactRoot(run, input), join(task.cwd, 'inputs', input.id), input.artifacts)
       if (task.state !== 'launching' || run.state !== 'active') return
