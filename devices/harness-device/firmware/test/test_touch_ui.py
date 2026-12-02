@@ -4361,8 +4361,10 @@ static void needs_text_checks(void) {
         if(over) needs_over(TOAST);
         fake_ms=10500; ui_needs_forget(); needs_tick(11000); needs_tick(12000); assert(texts_asked("","") && texts_free());
     }
+    // The page is drawn again with its line.
     texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a');
-    host_features&=~(uint32_t)CABLE_FEATURE_NEEDS_TEXT; needs_tick(11000);
+    needs_tick(10900); drawn=changes; needs_tick(10950); assert(changes==drawn);   // nothing else draws it
+    host_features&=~(uint32_t)CABLE_FEATURE_NEEDS_TEXT; needs_tick(11000); assert(changes!=drawn);
     assert(texts_asked("","") && texts_free() && page_draws(needs.row[0].text,0));
     text_rows("ab","cc",12000); needs_tick(13000); assert(texts_asked("","") && texts_free());
 

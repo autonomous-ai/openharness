@@ -946,12 +946,12 @@ static void texts_forget(void)
 {
     texts_start("ab", "a");
     assert(sync_at(true, 20000) == 2);
-    ht_need_texts_forget(&t);
+    assert(ht_need_texts_forget(&t));   // it freed some: the caller draws the page again
     assert(!slot("a") && !slot("b") && ht_need_texts_tick(&t, 21000, asked) == 0);
     assert(ht_need_texts_due(&t, 21000) == UINT32_MAX);
     // Free slots stay as they are: it writes nothing.
     memset(t.slot[0].text, 'z', 4);
-    ht_need_texts_forget(&t);
+    assert(!ht_need_texts_forget(&t));
     assert(!t.slot[0].id[0] && !t.slot[1].id[0] && t.slot[0].text[0] == 'z');
     // Opened again, asked again.
     assert(sync_at(true, 21000) == 2);
