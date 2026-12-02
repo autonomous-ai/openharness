@@ -1060,8 +1060,8 @@ static bool is_question(const char *id)
             return true;
     return face_need(id) != NULL;
 }
-// D2 (Diego 2026-12-02): a turn of that agent began, so its face lets go of the cards it has. Again for a turn under way
-// (at attach) marks nothing new. Each mark has its row's id, and the rows' ids are distinct: there is always a free slot.
+// D2 (Diego 2026-12-02): a new turn of that agent began, so its face lets go of the cards it has. Each mark has its row's
+// id, and the rows' ids are distinct: there is always a free slot.
 static void needs_turn_started(const char *agent)
 {
     for (int i = 0; i < needs.count; i++) {
@@ -4461,7 +4461,8 @@ static void event(const char *id, const char *session, const char *kind, const c
     }
     if (kind && (!strcmp(kind, "processing") || !strcmp(kind, "summarizing"))) {
         if (!restore) {
-            needs_turn_started(id);
+            // A new turn, as the face counts one: the daemon sends turn.started again all through a turn under way.
+            if (!m->busy || ms() - m->last_busy > BUSY_FUSE_MS) needs_turn_started(id);
             if (!m->busy) {
                 m->busy_ms = ms();
                 m->activity[0] = 0;
