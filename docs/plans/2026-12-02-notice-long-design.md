@@ -121,7 +121,7 @@ An older daemon reading the new file drops `full` (`known` keeps its own fields)
 ## The cable
 
 All in `cable/needs.ts`, `cableSession.ts` and the firmware; `CABLE_PROTO_VERSION` stays 3, the hello does not change,
-and the `needs` row gains no field: today's worst `needs` frame is 7,931 B of its 7,936 (`needs.spec.ts:836-846`), so
+and the `needs` row gains no field: today's worst `needs` frame is 7,921 B of its 7,936 (`needs.spec.ts:836-846`), so
 even a one-letter flag would pass the cap.
 
 **`welcome.features`** gains `needsText`, only beside `needs` (a dial that said `needs: "v1"`, to a daemon that answers

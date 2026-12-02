@@ -30,7 +30,7 @@ plan", Q1..Q7). Read it beside this plan.
   the end of both. Opening (`Waiting · `, `Proceeding · `) and label (` · Suggest: `, ` · Doing: `) are the same in both.
 - `full` is sent only when it differs from the line. One composition, two limits: no second way to compose.
 - `NOTICE_MAX_BYTES` 2,048 → **4,096**. `NOTICES_FILE_MAX_BYTES` 32 KiB → **96 KiB**.
-- `CABLE_PROTO_VERSION` stays 3, the hello does not change, the `needs` row gains no field (worst frame 7,931 B of
+- `CABLE_PROTO_VERSION` stays 3, the hello does not change, the `needs` row gains no field (worst frame 7,921 B of
   7,936).
 - `welcome.features` gains `needsText` only beside `needs`: **11 names at most to a round dial** (10 today), **13 for any
   welcome**, of the 16 the firmware reads.
@@ -324,7 +324,7 @@ emptied by `greeted()`.
   pane's rows carry none'`; `"a dial's frame keeps its cards' texts"` (`text(id)` → `full`, else the row's `text`;
   a wait's, a pane's, a ninth row's and an unknown id → `undefined`); `'a frame not sent keeps the last one's'`;
   `'a greeting empties them'`; in `"a frame's bytes"`: the worst case with `full: '"'.repeat(956)` on all eight rows →
-  the same frame, byte for byte, as the same rows without `full` (today's worst case, 7,931 B of 7,936), and no item
+  the same frame, byte for byte, as the same rows without `full` (today's worst case, 7,921 B of 7,936), and no item
   has a `full` key.
 - [ ] **Step 2:** `cd cli && npx vitest run src/cable/needs.spec.ts` → FAIL. Commit the red test.
 - [ ] **Step 3:** as the Interfaces say.
