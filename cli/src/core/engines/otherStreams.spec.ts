@@ -199,6 +199,20 @@ describe('the other engines\' streams, as the core holds them', () => {
     run.streams.stop()
   })
 
+  it('lets the boundary go once the new engine\'s own turn starts: a fold of the transcript ends the dead turn at that prompt', async () => {
+    const run = setup()
+    const sent = () => run.answers.open.mock.calls.at(-1)![0]
+    // What its tail read after the boundary, a reply's text: the dead turn is still the transcript's last.
+    run.answers.open.mockResolvedValueOnce(ok(opened({ frames: [frame(1)] })))
+    await run.streams.open(row(), { ...OPEN, end: 40, abandonAt: 40 })
+    run.answers.open.mockResolvedValueOnce(ok(opened({ frames: [frame(1, { events: [{ type: 'turn_started', payload: { userMessage: 'new' } }] })] })))
+    await run.streams.open(row(), OPEN)
+    expect(sent()).toMatchObject({ abandonAt: 40 })
+    await run.streams.open(row(), OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.streams.stop()
+  })
+
   it('a stream moved to another transcript, by its tail or by its worker\'s reopen, keeps no boundary of the one it left', async () => {
     vi.useFakeTimers()
     const run = setup(), moved = { ...row(), transcriptPath: '/t/moved.jsonl' }
