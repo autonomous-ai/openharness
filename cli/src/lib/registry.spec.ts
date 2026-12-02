@@ -2703,8 +2703,8 @@ describe('registry across a reboot and pane loss', () => {
     expect(registry.byAgent(original.agentId)).toMatchObject(row)
   })
 
-  // Allowed inside a pass, a resume still never commits a half-done pane swap, and its line says so without the words of
-  // anything outside the registry.
+  // Allowed inside a pass, a resume still never commits a half-done pane swap, and its line names the hold by its label,
+  // never by an error's words (architecture.failureLogs.spec.ts).
   it('refuses a resume while the discovery batch holds an incomplete route swap, naming the refusal', async () => {
     const { registry } = await loadRegistryModule()
     registry.load()
@@ -2723,7 +2723,7 @@ describe('registry across a reboot and pane loss', () => {
       })
     } finally { refusals.stop() }
     expect(refusals.lines()).toEqual(['[registry] resume admission failed · IdentityReadUnavailable IDENTITY_UNAVAILABLE'
-      + ' · Conversation identity is held: the registry observation batch is incomplete.'])
+      + ' · registry batch incomplete'])
     expect(registry.byAgent(original.agentId)).toBeUndefined()
   })
 
