@@ -1,12 +1,14 @@
 /**
  * Harness's own restart of a file engine in the middle of a turn: the turn ends once, as abandoned, when the new process
  * announces itself, and a message waiting behind it is typed into that new process within 2 s. Before, grok and Command
- * Code refolded the old turn as open at the new attach and the message waited until the turn's Stop (60 s in the probe
- * of 2026-12-02, `[inject] queued · depth=1`). A SessionStart again, the other engines' worker restarting, a core
- * restart and a new engine that writes on in the old turn close nothing; Claude Code and Codex are as before.
+ * Code refolded the old turn as open at the new attach, Cursor's and Copilot's input kept it, and the message waited
+ * until the turn's Stop (60 s in the probe of 2026-12-02, `[inject] queued · depth=1`). A SessionStart again, the other
+ * engines' worker restarting, a core restart and a new engine that writes on in the old turn close nothing; Claude Code
+ * and Codex are as before.
  *
- * An isolated daemon with stand-in grok and Command Code that note each key and each submitted line, with their pid and
- * the time, in typed.log, and hooks the test posts as the engine would; Claude Code and Codex are the fake engines.
+ * An isolated daemon with stand-in grok, Command Code, Copilot and Cursor that note each key and each submitted line,
+ * with their pid and the time, in typed.log (a C-u clears the line, as Cursor's composer before each paste,
+ * sessionInput.ts), and hooks the test posts as the engine would; Claude Code and Codex are the fake engines.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -18,14 +20,15 @@ import { IsolatedDaemon, until } from './harness/daemon.js'
 import { harnessdProcesses } from './harness/endurance.js'
 
 type Row = Record<string, any>
-type StandIn = 'grok' | 'commandcode'
+type StandIn = 'grok' | 'commandcode' | 'copilot' | 'cursor'
 const SESSION = 'aaaaaaaa-1111-4222-8333-444444444444'
 const MESSAGE = 'hello there'
 const WITHIN = 2_000
 
-/** What each stand-in writes: where, a prompt, and what ends its turn (records, then the Stop hook's own fields). A typed
- *  message starts Command Code's turn at its paste: it writes its turn only at the end (commandcode/contract.ts). */
-const ENGINES: Record<StandIn, { path: (home: string, cwd: string) => string; user: (text: string) => object; end: object[]; stop: object; pasteStarts: boolean }> = {
+/** What each stand-in writes: where, its first record, a prompt, and what ends its turn (records, then the Stop hook's own
+ *  fields). A typed message starts Command Code's turn at its paste: it writes its turn only at the end
+ *  (commandcode/contract.ts). Copilot's conversation names its folder in its first record (copilot/contract.ts). */
+const ENGINES: Record<StandIn, { path: (home: string, cwd: string) => string; first?: (cwd: string) => object; user: (text: string) => object; end: object[]; stop: object; pasteStarts: boolean }> = {
   grok: {
     path: (home, cwd) => join(home, 'sessions', encodeURIComponent(cwd), SESSION, 'updates.jsonl'),
     user: (text) => ({ params: { update: { sessionUpdate: 'user_message_chunk', content: { text } } } }),
@@ -39,6 +42,21 @@ const ENGINES: Record<StandIn, { path: (home: string, cwd: string) => string; us
     end: [{ type: 'message', id: 'a-ok', message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }], meta: { source: 'model' } } }],
     stop: {},
     pasteStarts: true,
+  },
+  copilot: {
+    path: (home) => join(home, 'session-state', SESSION, 'events.jsonl'),
+    first: (cwd) => ({ type: 'session.start', data: { context: { cwd } } }),
+    user: (text) => ({ type: 'user.message', id: `u-${text}`, parentId: '', data: { content: text } }),
+    end: [{ type: 'assistant.turn_end', id: 'e-ok', parentId: '', data: {} }],
+    stop: {},
+    pasteStarts: false,
+  },
+  cursor: {
+    path: (home) => join(home, 'projects', 'p', 'agent-transcripts', SESSION, `${SESSION}.jsonl`),
+    user: (text) => ({ role: 'user', message: { content: [{ type: 'text', text }] } }),
+    end: [{ role: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] } }],
+    stop: {},
+    pasteStarts: false,
   },
 }
 const GROK_MORE = { params: { update: { sessionUpdate: 'agent_message_chunk', content: { text: 'still on it' } } } }
@@ -75,7 +93,7 @@ async function standIn(engine: StandIn) {
   d.env[`${engine.toUpperCase()}_PATH`] = bin
   mkdirSync(dirname(path), { recursive: true })
   mkdirSync(cwd, { recursive: true })
-  writeFileSync(path, '')
+  writeFileSync(path, kind.first ? lines([kind.first(cwd)]) : '')
   writeFileSync(bin, `#!${process.execPath}
 if (process.argv.includes('--version') || process.argv.includes('--help')) { console.log('1.0.0 --force'); process.exit(0) }
 if (!process.stdin.isTTY) process.exit(0);
@@ -87,7 +105,7 @@ process.stdin.on('data', (keys) => {
   if (keys.includes(3)) { note('CTRL-C'); return }
   const text = keys.toString('utf8').replace(/\\x1b\\[20[01]~/g, '');
   note('KEYS ' + JSON.stringify(text));
-  for (const ch of text) { if (ch === '\\r' || ch === '\\n') { if (line.trim()) note('SUBMIT ' + JSON.stringify(line)); line = '' } else line += ch }
+  for (const ch of text) { if (ch === '\\r' || ch === '\\n') { if (line.trim()) note('SUBMIT ' + JSON.stringify(line)); line = '' } else if (ch === '\\x15') line = ''; else line += ch }
 });
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
 console.log('fixture-ready'); setInterval(() => {}, 1000);
@@ -184,9 +202,10 @@ async function grokDone(rig: Rig) {
   await rig.c.waitFor(isTurn('turn_ended', rig.id), 15_000, 'the new turn ending', from)
 }
 
-it.each(['grok', 'commandcode'] as const)('%s: restarted mid-turn, a message is typed within 2 s of the new process announcing itself, and the old turn ends once', async (engine) => {
+it.each(['grok', 'commandcode', 'copilot', 'cursor'] as const)('%s: restarted mid-turn, a message is typed within 2 s of the new process announcing itself, and the old turn ends once', async (engine) => {
   const rig = await standIn(engine)
-  // Grok's message waits behind the turn before the restart; Command Code's comes after its new process announces itself.
+  // Grok's message waits behind the turn before the restart; the others' come after their new process announces itself.
+  // Cursor's and Copilot's SessionStart resets nothing (agents/bind.ts): its attach folds only up to the restart's mark.
   // Two messages are never typed at once: the second waits for the first's prompt (sessionInput.ts awaitingFingerprint).
   const { log, end, state } = await restartedMidTurn(rig, engine === 'grok')
   // The end leaves the agent out of the killed turn; once the message is typed its own turn may be working, never unknown.
