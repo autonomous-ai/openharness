@@ -321,8 +321,10 @@ describe('the core\'s request gate (core/main.ts)', () => {
     const logged = at("console.log('[cli] ready')", ready)
     const tail = source.slice(opened, from + text.length).split('\n').map((line) => line.trim()).filter(Boolean)
     // Readiness never waits on a service: held agents and saved manual requests
-    // start their dependency recovery only after the master knows core is ready.
+    // start their dependency recovery only after the master knows core is ready. The Windows folder pass is
+    // background work too: it is never awaited, so nothing before ready or after it waits on a folder.
     expect(tail).toEqual(['backend.openRequests()', 'daemonBoot.openRequests = null', 'coreLink.ready()', "console.log('[cli] ready')",
+      'void checkListedFolders(registry.list().map((row) => row.cwd))',
       'installedHooks = env.DISABLE_HOOK_INSTALL ? undefined',
       ': installEngineHooks(hookPort, { only: env.HOOK_INSTALL_ENGINES, loginShell: loginShellEnvPromise })',
       'void heldLaunches.restoreHeld()', 'externalResumes.open()', 'launches.open()'])
