@@ -1362,7 +1362,13 @@ static void surface_tick(uint32_t now)
         s.offset = row < 0 ? page : row;   // the page it settles on, rendered or not; past the last, the render's to bound
         change();
     }
-    if (s.view == NEEDS && !display_is_asleep() && needs_carousel.animating) {
+    if (s.view == NEEDS && display_is_asleep() && needs_carousel.animating) {
+        // Dark before they came to rest: nobody saw the page they were on their way to, and the settle would end on it
+        // with whatever wakes the glass. They stay on the page they are at, which counts as it did (C7).
+        ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+        s.needs_turned = false;
+        change();
+    } else if (s.view == NEEDS && needs_carousel.animating) {
         if (ht_tab_carousel_tick(&needs_carousel, now)) change();
         needs_follow();   // also as they come to rest on the page already in the middle
     }
