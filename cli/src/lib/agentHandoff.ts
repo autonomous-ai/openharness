@@ -34,6 +34,7 @@ import { readNativeHandoff, type SummaryRead } from './nativeHandoffRead.js'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { checkFolderAgain } from './folderCheck.js'
 import { handoffGitRoute } from './handoffGit.js'
 import { readHandoffFile } from './handoffFiles.js'
 export { HandoffError, handoffBaseName } from './handoffAuthority.js'
@@ -613,7 +614,11 @@ export function prepareAgentHandoff(deps: HandoffDeps, req: HandoffRequest): Pro
       throw new HandoffError('IDENTITY_UNAVAILABLE', session.identityHold === REPLACED_PROGRAM ? 'PROGRAM_REPLACED' : undefined)
     }
     const cwd = session.cwd
-    if (!cwd || !isAbsolute(cwd) || !isDirectory(cwd)) throw new HandoffError('NO_PROJECT')
+    // Its folder asked with a call before the stat, git and writes there (lib/folderCheck.ts): on Windows in the core's
+    // process, where a stat of a share whose computer does not answer holds the whole core for 43 s. That call shares
+    // the deadline, as the core's answer does: past it, the work holds no place in flight.
+    if (!cwd || !isAbsolute(cwd) || await checkFolderAgain(cwd) === 'not-answering' || !isDirectory(cwd)) throw new HandoffError('NO_PROJECT')
+    if (expired()) throw new HandoffError('TIMEOUT')
     const running = inFlight.get(session.agentId)
     if (running) {
       if (running.changeId !== req.changeId) throw new HandoffError('BUSY')
