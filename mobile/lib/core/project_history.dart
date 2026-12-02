@@ -64,6 +64,21 @@ class ProjectHistory {
         ...?_recent[machine]?.where((item) => item != path),
       ].take(40).toList();
     }
+    await _save();
+  }
+
+  /// Drops [path] from [machine]'s choices once the machine says it is not there. Phone New
+  /// Harness, 2026-12-02: a deleted worktree stayed the default, read as "not a repository", and
+  /// every Start sent it and failed on CWD_NOT_FOUND.
+  Future<void> forget(String machine, String path) async {
+    await load();
+    _revision++;
+    if (_selected[machine] == path) _selected[machine] = null;
+    _recent[machine]?.remove(path);
+    await _save();
+  }
+
+  Future<void> _save() async {
     final snapshot = jsonEncode({
       for (final id in _selected.keys.toList().reversed.take(64))
         id: {'selected': _selected[id], 'recent': _recent[id] ?? []},

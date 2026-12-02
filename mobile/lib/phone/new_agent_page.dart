@@ -525,6 +525,27 @@ class _NewAgentPageState extends State<NewAgentPage> {
         root: checkout,
       );
     }
+    // ⚠️ **"Not a repository" is also what a GONE folder answers** (`cli/src/lib/gitProject.ts`).
+    // Phone New Harness, 2026-12-02: the remembered folder was a deleted worktree, Start sent it as
+    // `cwd`, and the machine refused with CWD_NOT_FOUND. Asked inside this read, so Start, which
+    // waits for it, never sends the folder while the check is out. Only an explicit NOT_FOUND drops
+    // it: a machine that could not say leaves the folder as it was.
+    if (!info.isGit && !info.unavailable) {
+      final listing = await widget.notifier.listRemoteFolder(machineId, folder);
+      if (!mounted || machineId != _machineId || folder != _folder) return;
+      if (listing['error'] == 'NOT_FOUND') {
+        final machine = _machine?.machine.displayName ?? 'the computer';
+        setState(() {
+          _gitLoading = false;
+          _gitFolder = null;
+          _folder = null;
+          _error =
+              '${_basename(folder)} is no longer on $machine. Choose another project.';
+        });
+        unawaited(widget.notifier.projectHistory.forget(machineId, folder));
+        return;
+      }
+    }
     setState(() {
       _gitLoading = false;
       _gitFailed = info.unavailable;
