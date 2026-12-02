@@ -284,7 +284,7 @@ void ui_notif_replace(const cable_notif_t *rows, int count);
 bool ui_needs_replace(const ht_need_t *rows, int count, int total);
 // The rows belonged to a daemon that is gone, or to one that no longer says it takes an answer to them.
 void ui_needs_forget(void);
-// The answer to cable_client_clarify. `message`, when there is one, is shown verbatim in the row of the machine and the age.
+// The answer to cable_client_clarify. `message`, when there is one, is shown verbatim at the top of the page's text (N2).
 void ui_clarify_result(const char *id, const char *request, bool ok, const char *message);
 // The answer to cable_client_needs_text: a row's whole text, copied. Safe from the reader task.
 void ui_needs_text(const char *id, const char *text);
