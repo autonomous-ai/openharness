@@ -17,12 +17,14 @@
  * keep.
  *
  * A folder is asked whether it is there before anything resolves it, all at once (lib/folderCheck.ts): on Windows a
- * `realpathSync` of a folder on a computer that does not answer holds the core's start for about 43 s.
+ * `realpathSync` of a folder on a computer that does not answer holds the core's start for about 43 s. A row is moved
+ * only from a folder that answers, or one whose stat failed with ENOENT: any other error (UNKNOWN on a local drive,
+ * EACCES, EPERM), a file, or a computer that does not answer proves nothing, and the row stays until a start that does.
  */
 import { basename, dirname } from 'node:path'
 import type { RegisteredSession } from './registry.js'
 import { transcriptProject } from '../engines/discoveries.js'
-import { checkFolder, type FolderAnswer } from './folderCheck.js'
+import { folders, type FolderFinding } from './folderCheck.js'
 
 export interface CwdRepairDeps {
   registry: {
@@ -36,10 +38,14 @@ export interface CwdRepairDeps {
     patch(agentId: string, patch: { cwd: string }): boolean
   }
   log: (message: string) => void
-  checkFolder?: (path: string) => Promise<FolderAnswer>
+  checkFolder?: (path: string) => Promise<FolderFinding>
 }
 
 export interface CwdRepairSummary { registry: number; archived: number }
+
+/** Whether a folder's answer can move its row: one that answers, or one whose stat failed with ENOENT. A folder that was
+ *  not asked (undefined) never can. */
+const proves = (answer: FolderFinding | undefined): boolean => answer === 'folder' || answer === 'gone'
 
 /** Whether the repair needs to know if a row's folder is there: its folder's name is not its transcript's project
  *  folder, or it is a transcript-less fork that may move with its source. */
@@ -53,13 +59,13 @@ function asks(row: RegisteredSession): boolean {
 /** The folder a row should be in, or null when the row is fine or nothing can prove otherwise. A folder not in
  *  [answers] (a row whose folder changed, or that came, after they were asked) is left as is until a start asks it:
  *  resolved unasked, it is a call on a computer that may not answer. With no [answers], every folder answers. */
-export function repairedCwd(row: RegisteredSession, log: (message: string) => void, answers?: ReadonlyMap<string, FolderAnswer>): string | null {
+export function repairedCwd(row: RegisteredSession, log: (message: string) => void, answers?: ReadonlyMap<string, FolderFinding>): string | null {
   const project = transcriptProject(row.engine)
   if (!project || !row.cwd || !row.transcriptPath || !project.isProjectTranscript(row.transcriptPath)) return null
   if (project.directoryOf(row.cwd) === basename(dirname(row.transcriptPath))) return null
   const answer = answers ? answers.get(row.cwd) ?? 'not-answering' : 'folder'
-  // Until its computer answers, nothing tells its folder from a link to the transcript's: never moved on a guess.
-  if (answer === 'not-answering') return null
+  // Nothing tells its folder from a link to the transcript's: never moved on a guess.
+  if (!proves(answer)) return null
   // Only a folder that answers is resolved: a gone one is moved, as its failed `realpathSync` was.
   if (answer === 'folder' && project.belongs(row.cwd, row.transcriptPath)) return null
   const folder = project.cwdOf(row.transcriptPath)
@@ -72,9 +78,9 @@ export function repairedCwd(row: RegisteredSession, log: (message: string) => vo
 
 export async function repairProjectCwds(deps: CwdRepairDeps): Promise<CwdRepairSummary> {
   const summary: CwdRepairSummary = { registry: 0, archived: 0 }
-  const check = deps.checkFolder ?? checkFolder
-  const folders = new Set([...deps.registry.list(), ...deps.stoppedAgents.list()].filter(asks).map((row) => row.cwd!))
-  const answers = new Map(await Promise.all([...folders].map(async (folder) => [folder, await check(folder)] as const)))
+  const check = deps.checkFolder ?? ((path: string) => folders.checkGone(path))
+  const asked = new Set([...deps.registry.list(), ...deps.stoppedAgents.list()].filter(asks).map((row) => row.cwd!))
+  const answers = new Map(await Promise.all([...asked].map(async (folder) => [folder, await check(folder)] as const)))
   // Folders proved so far, by agent: what a transcript-less fork (its history lives in the source's
   // file, not one of its own) inherits from the row it was forked from.
   const proved = new Map<string, string>()
@@ -82,8 +88,8 @@ export async function repairProjectCwds(deps: CwdRepairDeps): Promise<CwdRepairS
   const inherit = (row: RegisteredSession): string | null => {
     const source = row.forkedFrom?.agentId
     if (!source || row.transcriptPath || !transcriptProject(row.engine) || !row.cwd) return null
-    // Its own folder may be where it belongs; that is known only once its computer answers.
-    if (answers.get(row.cwd) === 'not-answering') return null
+    // Its own folder may be where it belongs: it follows only from one that answers or is gone, as a drifted row moves.
+    if (!proves(answers.get(row.cwd))) return null
     const folder = proved.get(source)
     return folder && folder !== row.cwd ? folder : null
   }

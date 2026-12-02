@@ -15,6 +15,9 @@ import { systemRoot } from './windows/powershell.js'
  * that did not answer is not asked again for a while. On macOS and Linux it is today's stat, awaited.
  */
 export type FolderAnswer = 'folder' | 'missing' | 'not-answering'
+/** The cwd repair's answer: `gone` is a `missing` whose stat failed with ENOENT, the one proof a folder is not there
+ *  (lib/cwdRepair.ts moves a row on nothing else). Every other caller is answered `missing` for it, as before. */
+export type FolderFinding = FolderAnswer | 'gone'
 
 /** A local drive answers in under a millisecond; a computer that does not answer, in about 43 s. */
 export const FOLDER_BOUND_MS = 2_000
@@ -31,6 +34,12 @@ export const CANONICAL_KEPT = 1024
 /** What Windows answers for a computer that does not answer: its second call on a dead host fails in 3 ms with
  *  `UNKNOWN`, from its own memory of the failure, and that is still a computer that does not answer. */
 export const NETWORK_ERRORS: ReadonlySet<string> = new Set(['UNKNOWN', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNREFUSED', 'ECONNRESET'])
+
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException | null)?.code ?? ''
+/** A stat that failed and is no computer that does not answer: ENOENT is gone, any other error missing, as before. */
+const gone = (error: unknown): 'gone' | 'missing' => codeOf(error) === 'ENOENT' ? 'gone' : 'missing'
+/** Every caller but the cwd repair: a folder that is gone is `missing`, as every error was before. */
+const plain = (found: FolderFinding): FolderAnswer => found === 'gone' ? 'missing' : found
 
 const SHARE = /^\\\\(?:\?\\unc\\)?(?![.?]\\)([^\\]+\\[^\\]+)/
 const DRIVE = /^(?:\\\\\?\\)?([a-z]:)/
@@ -59,6 +68,8 @@ export interface FolderCheckDeps {
 
 export interface FolderCheck {
   check(path: string): Promise<FolderAnswer>
+  /** check, with `gone` told apart from `missing`: the cwd repair's. */
+  checkGone(path: string): Promise<FolderFinding>
   /** The start's one look: the first path of each distinct root, all at once. Resolves within one bound; never rejects.
    *  A root it got no answer from (past the bound, or no slot) is not-answering, with no call, until endWarm; so is,
    *  at once, a check that finds no slot. Windows only. */
@@ -74,7 +85,7 @@ export interface FolderCheck {
 interface Call {
   path: string
   /** What it answered, for the checks waiting on it. */
-  answer: Promise<FolderAnswer>
+  answer: Promise<FolderFinding>
   /** When its stat began; undefined while it waits for a slot. */
   started?: number
 }
@@ -198,8 +209,8 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
 
   /** This check's own stat, the root's one call until it settles. Past its bound it goes on until Windows ends it,
    *  and what it then says is what the root is known by. [wait]: for a slot, within [deadline]. */
-  async function call(root: Root, path: string, deadline: number, fresh: boolean, wait: boolean): Promise<FolderAnswer> {
-    let answered!: (found: FolderAnswer) => void
+  async function call(root: Root, path: string, deadline: number, fresh: boolean, wait: boolean): Promise<FolderFinding> {
+    let answered!: (found: FolderFinding) => void
     const pending: Call = { path, answer: new Promise((resolve) => { answered = resolve }) }
     root.call = pending
     let slotted = !root.known
@@ -216,8 +227,8 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     let late = false
     const answer = deps.stat(path).then(
       (found) => found.isDirectory() ? 'folder' as const : 'missing' as const,
-      (error: unknown) => NETWORK_ERRORS.has((error as NodeJS.ErrnoException | null)?.code ?? '') ? 'network' as const : 'missing' as const,
-    ).then((kind): FolderAnswer => {
+      (error: unknown) => NETWORK_ERRORS.has(codeOf(error)) ? 'network' as const : gone(error),
+    ).then((kind): FolderFinding => {
       root.call = undefined
       if (slotted) release()
       // A network error is no answer, however fast: Windows' memory of a failure lapses, and its next call may take 43 s.
@@ -251,7 +262,7 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     return await within(answer, deadline) ?? 'not-answering'
   }
 
-  async function onWindows(root: Root, path: string, fresh: boolean, wait: boolean): Promise<FolderAnswer> {
+  async function onWindows(root: Root, path: string, fresh: boolean, wait: boolean): Promise<FolderFinding> {
     const deadline = deps.now() + FOLDER_BOUND_MS
     for (;;) {
       if (!fresh && (root.missedLook || deps.now() < root.quietUntil)) return 'not-answering'
@@ -271,12 +282,13 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
   /** [fresh]: a person's request. A check waits for a slot, but not from the start's look to endWarm: the start asks its
    *  rows one after another, and each on a root its look never saw would wait a bound. It is answered as the look would
    *  be, with nothing kept. */
-  const ask = (path: string, fresh: boolean): Promise<FolderAnswer> => deps.platform === 'win32'
+  const ask = (path: string, fresh: boolean): Promise<FolderFinding> => deps.platform === 'win32'
     ? onWindows(rootOf(path), path, fresh, !starting)
-    : deps.stat(path).then((found) => found.isDirectory() ? 'folder' : 'missing', () => 'missing')
+    : deps.stat(path).then((found) => found.isDirectory() ? 'folder' : 'missing', gone)
 
   return {
-    check: (path) => ask(path, false),
+    check: (path) => ask(path, false).then(plain),
+    checkGone: (path) => ask(path, false),
     async warm(paths) {
       if (deps.platform !== 'win32') return
       starting = true
@@ -291,7 +303,7 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
       starting = false
       for (const root of roots.values()) root.missedLook = false
     },
-    again: (path) => ask(path, true),
+    again: (path) => ask(path, true).then(plain),
     canonical: (path) => canonicals.get(path),
   }
 }
