@@ -119,6 +119,15 @@ describe('the other engines\' live streams, in their worker', () => {
     expect(await run.ask(STREAMS_WAIT, { acks: 'no' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
   })
 
+  it('refuses a core that asks in stream protocol 1', async () => {
+    const run = setup()
+    const session = { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }
+    expect(await run.ask(STREAM_OPEN, { version: 1, token: 't', session, live: false, abandon: false, held: false }))
+      .toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAM_OP, { version: 1, op: 'drain' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAMS_WAIT, { version: 1, acks: {} })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+  })
+
   it('folds a transcript silently, starts its tail after, and hands each later line to the core as a frame', async () => {
     const run = setup()
     const path = file([{ events: [started('old')], open: true, model: 'm1' }])

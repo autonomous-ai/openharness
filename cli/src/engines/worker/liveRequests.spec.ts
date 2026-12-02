@@ -8,7 +8,7 @@ import { openTranscript } from '../kit/transcriptOpen.js'
 import { inChild } from '../../testing/inChild.js'
 import type { ServiceRequests } from '../../core/api.js'
 import type { LivePage, LiveSession } from './liveProtocol.js'
-import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_WAIT_MS } from './liveProtocol.js'
+import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_VERSION, LIVE_WAIT_MS } from './liveProtocol.js'
 import { engineLiveRequests, type LiveRequestDeps } from './liveRequests.js'
 
 // Watched, and as it is: what is refused by name is not opened.
@@ -33,7 +33,7 @@ async function setup(engine: 'claude' | 'codex' = 'claude', lines = '', limits?:
     cwd: dir, model: null, cliVersion: null, codexHome: dir }
   const fresh = () => engineLiveRequests(engine, { limits })
   let worker = fresh()
-  const payload = { version: 1, token: 'binding', session, cursor: null as LivePage['cursor'] | null, fromStart: false, replay: false }
+  const payload = { version: LIVE_VERSION, token: 'binding', session, cursor: null as LivePage['cursor'] | null, fromStart: false, replay: false }
   const send = (type = payload.cursor ? LIVE_READ : LIVE_PREPARE, overrides: Record<string, unknown> = {}) => worker[type]({ ...payload, ...overrides }, who) as Promise<Record<string, any>>
   const page = async (overrides: Record<string, unknown> = {}): Promise<LivePage> => {
     const reply = await send(undefined, overrides)
@@ -304,7 +304,7 @@ describe('engine live checkpoints', () => {
       notAFile(closed.file)
       out.closed = await within(closed.send)
       say(out)`, [dir, engine, prompt(engine, 'one')])
-    const refused = { value: { version: 1, error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false } }
+    const refused = { value: { version: LIVE_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED', retryable: false } }
     expect({ ended: run.ended, said: run.said }).toEqual({ ended: true, said: { read: refused, readAfter: 1, empty: refused, emptyAfter: 1,
       attach: refused, first: refused, closed: refused } })
   })
@@ -430,7 +430,7 @@ describe('engine live checkpoints', () => {
     const adapter = new Promise<NonNullable<ReturnType<typeof liveFor>>>(r => { resolve = r })
     const recycle = vi.fn()
     const requests = engineLiveRequests('claude', { load: () => adapter, recycle })
-    const payload = { version: 1, token: 'one', cursor: null, fromStart: false, replay: false,
+    const payload = { version: LIVE_VERSION, token: 'one', cursor: null, fromStart: false, replay: false,
       session: { agentId: 'agent', sessionId: 'one', engine: 'claude', transcriptPath: null, cwd: null, model: null, cliVersion: null } }
     const first = requests[LIVE_PREPARE](payload, who)
     expect(await requests[LIVE_PREPARE](payload, who)).toMatchObject({ error: 'ENGINE_BUSY' })
@@ -444,11 +444,11 @@ describe('engine live checkpoints', () => {
     const t = await setup()
     const load = vi.fn(async () => liveFor('claude')!)
     const requests: ServiceRequests = engineLiveRequests('claude', { load })
-    expect(await requests[LIVE_CAPABILITIES]({ version: 1 }, who)).toEqual({ version: 1, live: 1, engine: 'claude' })
+    expect(await requests[LIVE_CAPABILITIES]({ version: LIVE_VERSION }, who)).toEqual({ version: LIVE_VERSION, live: LIVE_VERSION, engine: 'claude' })
     for (const caller of [{ ...who, owner: false }, { ...who, local: false }, { ...who, connection: 'public' }]) {
       expect(await requests[LIVE_PREPARE](t.payload, caller)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
-    for (const fields of [{ version: 2 }, { token: '' }, { cursor: {} }, { session: { ...t.session, engine: 'codex' } },
+    for (const fields of [{ version: LIVE_VERSION + 1 }, { token: '' }, { cursor: {} }, { session: { ...t.session, engine: 'codex' } },
       { session: { ...t.session, transcriptPath: 'relative' } }, { fromStart: 'yes' }, { end: -1 },
       ...[null, {}, [null], [{ offset: -1, reason: 'cancel' }], [{ offset: 0, reason: 'unknown' }],
         [{ offset: 2, reason: 'cancel' }, { offset: 1, reason: 'cancel' }],
@@ -458,6 +458,15 @@ describe('engine live checkpoints', () => {
       ].map(closes => ({ closes }))]) {
       expect(await requests[LIVE_PREPARE]({ ...t.payload, ...fields }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('refuses a core that asks in live protocol 1, before a parser loads', async () => {
+    const t = await setup()
+    const load = vi.fn(async () => liveFor('claude')!)
+    const requests: ServiceRequests = engineLiveRequests('claude', { load })
+    expect(await requests[LIVE_CAPABILITIES]({ version: 1 }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await requests[LIVE_PREPARE]({ ...t.payload, version: 1 }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     expect(load).not.toHaveBeenCalled()
   })
 })
