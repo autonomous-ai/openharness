@@ -74,8 +74,8 @@ export interface AttachDeps {
   wholeReadCapBytes?: number
   /** The session attached with its last turn already over (core/turns/recaps.ts `settled`). */
   settled?: (sessionId: string) => void
-  /** Whether the funnel has a turn open in the session (its `turnStartedAt`, as the recaps read it). */
-  turnRunning?: (sessionId: string) => boolean
+  /** When the funnel opened the turn open in the session (its `turnStartedAt`), or undefined while none is. */
+  turnStarted?: (sessionId: string) => number | undefined
   /** A read in this process was refused, or a turn control's boundary; the engine worker's link tells its own. Whether
    *  the row is held now is the core's (core/transcripts/ingest.ts): while it is not, a recovery is tried again at its
    *  usual second. */
@@ -85,7 +85,7 @@ export interface AttachDeps {
 export function createAttach({
   liveFor, resolve, remoteLive, terminalGone, normalizers, others, watcher, cursorDiscovery, device, runtimeProfiles, captureTerminal, emit,
   tokenUsage, questionWatcher, terminalLabel, storeOf, concurrency, relaunchMarks,
-  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, turnRunning, setInterpretationHold, announceSession, refused,
+  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, turnStarted, setInterpretationHold, announceSession, refused,
 }: AttachDeps) {
   const { liveParsers } = normalizers
   const sideRead = createSideReads()
@@ -279,7 +279,9 @@ export function createAttach({
     // Only the other engines: Claude Code and Codex end that turn at the next prompt's record. A resume follows a stop
     // and a restore a new core, so neither follows a running turn. The old engine was gone before the mark was taken,
     // so a transcript grown past it holds the new engine's records, and those decide the turn: one stat, before the read.
-    const replaced = other && !!relaunch?.engineStarted && !!turnRunning?.(session.sessionId)
+    // The turn is the one open now, by its start: the end below closes it, never one the new engine opened since.
+    const followed = other && relaunch?.engineStarted ? turnStarted?.(session.sessionId) : undefined
+    const replaced = followed !== undefined
     const wroteOn = replaced && !!session.transcriptPath && (transcriptSize(session.transcriptPath) ?? 0) > relaunch!.offset
     const abandons = !!relaunch?.engineStarted && !wroteOn
     const remote = remoteLive?.handles(session.engine) ? remoteLive : undefined
@@ -668,12 +670,13 @@ export function createAttach({
     // The turn the core followed died with the engine Harness replaced, and nothing else ends it. In the probe of
     // 2026-12-02 (18 runs) the attach opened it again for grok, Command Code and pi, the input kept it for Cursor and
     // Copilot, and a message sent then sat `[inject] queued · depth=1` for 60 s. So it ends here, once: told, it is no
-    // longer running for a later attach of the same mark, nor is one a Cancel ended meanwhile. A recovery's ends are its
-    // replacement's. A record the new engine wrote that reached agy's stream while its pane was read decides as well.
+    // longer running for a later attach of the same mark, nor is one a Cancel ended meanwhile, and a turn the person began
+    // in the new engine meanwhile is not that one. A recovery's ends are its replacement's. A record the new engine wrote
+    // that reached agy's stream while its pane was read decides as well.
     let told = false
     if (!session.interpretationHold && replaced) {
       if (wroteOn) console.log(`[agent] ${sid(session.agentId)} kept the turn open at attach · its new engine wrote after the restart`)
-      else if (!historySuperseded && turnRunning!(session.sessionId)) {
+      else if (!historySuperseded && turnStarted!(session.sessionId) === followed) {
         console.log(`[agent] ${sid(session.agentId)} ended the turn its engine was replaced in · abandoned`)
         emit(session.sessionId, [{ type: 'turn_ended', payload: { aborted: true } }])
         told = true

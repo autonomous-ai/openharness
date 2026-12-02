@@ -2251,13 +2251,13 @@ describe('a turn the core followed when Harness started a new engine under it', 
   const following = () => {
     const turn: { startedAt?: number } = { startedAt: 1 }
     const emit = vi.fn<AttachDeps['emit']>((_id, events) => { if (events.some(event => event.type === 'turn_ended')) delete turn.startedAt })
-    return { turn, emit, turnRunning: () => turn.startedAt !== undefined }
+    return { turn, emit, turnStarted: () => turn.startedAt }
   }
   /** A session at work when Harness replaced its engine (a restart, a retarget, a move): the old process is gone, and
    *  the mark is where the new one's writing begins. */
   const relaunched = (engine: string, lines: unknown[] = [{ events: [started('old')], open: true }], over: Partial<AttachDeps> = {}, engineStarted = true) => {
     const marks = createRelaunchMarks(), core = following()
-    const run = setup({ relaunchMarks: marks, emit: core.emit, turnRunning: core.turnRunning, settled: vi.fn(), ...over })
+    const run = setup({ relaunchMarks: marks, emit: core.emit, turnStarted: core.turnStarted, settled: vi.fn(), ...over })
     const s = session(engine, transcript(lines))
     marks.note(s.sessionId, statSync(s.transcriptPath!).size, engineStarted)
     const open = vi.spyOn(run.others.streams, 'open')
@@ -2284,7 +2284,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     // A transcript that cannot be read has not grown: a row with no file yet, or none on disk.
     for (const transcriptPath of [undefined, '/nowhere/session.jsonl']) {
       const marks = createRelaunchMarks(), core = following()
-      const run = setup({ relaunchMarks: marks, emit: core.emit, turnRunning: core.turnRunning })
+      const run = setup({ relaunchMarks: marks, emit: core.emit, turnStarted: core.turnStarted })
       const s = session('grok', transcriptPath)
       marks.note(s.sessionId, 0, true)
       await run.attach.attachSession(s)
@@ -2302,7 +2302,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     await cc.run.attach.attachSession(cc.s)
     expect(cc.run.deps.settled).not.toHaveBeenCalled()
     // A resume follows a stop: no turn is running, and the worker closes the one its fold left open.
-    const resume = relaunched('pi', undefined, { turnRunning: () => false })
+    const resume = relaunched('pi', undefined, { turnStarted: () => undefined })
     await resume.run.attach.attachSession(resume.s)
     expect(resume.open).toHaveBeenCalledWith(resume.s, expect.objectContaining({ abandonAt: expect.any(Number) }))
     expect(inWorker(resume.run, resume.s.sessionId)?.normalizer?.turnOpen).toBe(false)
@@ -2329,7 +2329,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
   it('tells no end for a turn that ended before the restart, for an idle agent, a resume or a restore', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     for (const lines of [[{ events: [started('old')], open: true }], FINISHED]) {
-      const { run, s, open } = relaunched('pi', lines, { turnRunning: () => false })
+      const { run, s, open } = relaunched('pi', lines, { turnStarted: () => undefined })
       await run.attach.attachSession(s)
       expect(open).toHaveBeenCalledWith(s, expect.objectContaining({ abandonAt: expect.any(Number) }))
       expect(inWorker(run, s.sessionId)?.normalizer?.turnOpen).toBe(false)
@@ -2345,7 +2345,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     expect(vi.mocked(restored.run.deps.emit).mock.calls).toEqual([[restored.s.sessionId, [started('old')], { resumed: true }]])
     // A reset with no mark: the engine announced its session again.
     const core = following()
-    const run = setup({ emit: core.emit, turnRunning: core.turnRunning })
+    const run = setup({ emit: core.emit, turnStarted: core.turnStarted })
     const s = session('pi', transcript([{ events: [started('old')], open: true }]))
     await run.attach.attachSession(s)
     await run.attach.attachSession(s, true)
@@ -2402,7 +2402,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     const core = following()
     const s = session('pi', transcript([{ events: [started('old')], open: true }]))
     const mark = { offset: statSync(s.transcriptPath!).size, engineStarted: true }
-    const run = setup({ relaunchMarks: { read: () => mark, complete: vi.fn() }, emit: core.emit, turnRunning: core.turnRunning })
+    const run = setup({ relaunchMarks: { read: () => mark, complete: vi.fn() }, emit: core.emit, turnStarted: core.turnStarted })
     await run.attach.attachSession(s)
     await run.attach.attachSession(s, true)
     expect(ends(run)).toEqual([[s.sessionId, [ABORTED]]])
