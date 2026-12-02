@@ -833,4 +833,7 @@ New with Clarify's new meaning, each written above as the pick, and taken with t
   untouched; a turn marks only the page the pages come to rest on with the glass lit, not those a drag passed (the PM's
   answer d); `once` is the stamp of the row's last newness on every frame, and another stamp under the same id makes it
   count again, rung or not, as the frame that rang may be lost (the PM's answer e); the pull from the top opens the rows
-  at a bell of 0.
+  at a bell of 0. Known limits, left so by the PM: a list that adds or drops rows between the page and the one the pages
+  are sliding to can rest them on another row than the person aimed at, which then counts as seen; the glass turned off
+  and on again within one tick (about 16 ms) of a slide still finishes that slide and marks the page it rests on. After an
+  unplug or a reboot every such row counts again.
