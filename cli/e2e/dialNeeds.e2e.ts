@@ -192,12 +192,20 @@ describe('the Needs you rows of a round dial', () => {
   }
   const listed = (dial: FakeDial, agentId: string, since = 0): Promise<DialMessage> =>
     dial.next((m) => m.t === 'agent' && m.id === agentId, SEEN_MS, 'the agent listed', since)
-  /** Claude Code in Ghostty, outside Harness, and how its shell calls the daemon. */
-  const startOutside = async (d: IsolatedDaemon, dial: FakeDial): Promise<{ engine: Outside; caller: Record<string, string>; cwd: string }> => {
+  /** Claude Code in Ghostty, outside Harness. */
+  const claudeOutside = async (d: IsolatedDaemon): Promise<Outside> => {
     const engine = await Outside.start(d, 'fix-login', { TERM_PROGRAM: 'ghostty' })
     outside.push(engine)
+    return engine
+  }
+  /** How that Claude Code's shell calls the daemon. */
+  const shellOf = (d: IsolatedDaemon, engine: Outside): { caller: Record<string, string>; cwd: string } =>
+    ({ caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }, cwd: join(d.projectsDir, engine.folder) })
+  /** Claude Code in Ghostty, outside Harness, listed on the dial, and how its shell calls the daemon. */
+  const startOutside = async (d: IsolatedDaemon, dial: FakeDial): Promise<{ engine: Outside; caller: Record<string, string>; cwd: string }> => {
+    const engine = await claudeOutside(d)
     await listed(dial, engine.id)
-    return { engine, caller: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: engine.sessionId }, cwd: join(d.projectsDir, 'fix-login') }
+    return { engine, ...shellOf(d, engine) }
   }
 
   /** The command as an agent's shell runs it: the daemon's environment, the caller's variables, in its folder. */
@@ -587,8 +595,19 @@ describe('the Needs you rows of a round dial', () => {
   // its own app, and the turn those words start rings nothing.
   it('Clarify on a Claude Code card: its words reach the mod with the whole text quoted, the card closes before the dial is told, a request sent again goes once, and a notice of its turn is not needed', async () => {
     const { d, desk } = await fresh()
+    // Clarify's turn is told by its agent's process record, which the devices find in their look at the machine, kept
+    // 5 s (OpenSessions, lib/sessionSearch/external.ts). A card is pressed long after its session started, so that look
+    // holds the session; one started after the dial's plug and pressed within the 5 s, as a test does, is in no look yet,
+    // and its turn is not known to be Clarify's (observed.ts recordBusy). So Claude Code is open before the dial is
+    // plugged in, and the devices, which start with the dial, look at the machine after it. Its start reached no devices:
+    // the turn it works since places it.
+    const engine = await claudeOutside(d)
     const dial = await plugged(desk)
-    const { engine, caller, cwd } = await startOutside(d, dial)
+    engine.type('before the card')
+    await listed(dial, engine.id)
+    // Its end told before the card's press, so the summary of Clarify's turn is the one after it.
+    await dial.next((m) => m.t === 'summary' && m.agentId === engine.id && m.restore === undefined, SEEN_MS, 'its turn told done')
+    const { caller, cwd } = shellOf(d, engine)
     const listening = mod(d, engine.sessionId)
     const shown = await notify(d, caller, cwd, [LONG, '--suggest', SUGGEST, '--waiting'])
     expect(shown).toMatchObject({ code: 0, out: expect.stringMatching(/^shown [0-9a-f]{8}$/) })
