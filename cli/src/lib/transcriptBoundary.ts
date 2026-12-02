@@ -41,8 +41,10 @@ export function recoveryBoundary(file: string, at?: RecoveryBoundary): RecoveryB
     }
     if (offset && last[bytes - 1] !== 10) throw new Error('the transcript boundary is an incomplete record')
     const after = fstatSync(fd, { bigint: true }), path = lstatSync(file, { bigint: true })
+    // In nanoseconds: a bigint stat's mtimeMs and ctimeMs are whole milliseconds, and drop a write within one that a
+    // Number stat's fraction kept.
     if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size
-      || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+      || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs
       || path.dev !== after.dev || path.ino !== after.ino || path.isSymbolicLink()) {
       throw new Error('the transcript changed while its boundary was read')
     }
