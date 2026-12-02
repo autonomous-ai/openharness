@@ -244,9 +244,10 @@ describe('the Needs you rows of a round dial', () => {
     words.catch(() => {})
     return { taken, words }
   }
-  /** The row once Voice reaches its agent. */
-  const withVoice = (dial: FakeDial, id: string, since = 0): Promise<Row> =>
-    row(dial, (each) => each.id === id && each.act === 'v', 'Voice on the row', since)
+  /** The row once Voice reaches its agent, with [act] its buttons: `vc` where Clarify is beside it, on a Claude Code card
+   *  its hooks placed (D3), `v` elsewhere. */
+  const withVoice = (dial: FakeDial, id: string, act: 'v' | 'vc', since = 0): Promise<Row> =>
+    row(dial, (each) => each.id === id && each.act === act, 'Voice on the row', since)
 
   /** How many cards the daemon's log says went for [reason]. */
   const went = (d: IsolatedDaemon, reason: string): number =>
@@ -267,12 +268,12 @@ describe('the Needs you rows of a round dial', () => {
     const listening = mod(d, engine.sessionId)
 
     const id = await rung(d, caller, cwd)
-    // Voice is there once its mod's poll is held, which may be after its first frame.
+    // Voice and Clarify are there once its mod's poll is held, which may be after its first frame.
     expect(await row(dial, (each) => each.id === id, 'the row')).toEqual({
       id, agentId: engine.id, name: 'fix-login', machine: expect.any(String), engine: 'claude', text: WAITING,
-      ageS: expect.any(Number), kind: 'card', act: expect.stringMatching(/^v?$/), where: 'Ghostty', ring: true, take: true,
+      ageS: expect.any(Number), kind: 'card', act: expect.stringMatching(/^(vc)?$/), where: 'Ghostty', ring: true, take: true,
     })
-    await withVoice(dial, id)
+    await withVoice(dial, id, 'vc')
 
     const pressed = dial.messages.length
     const heard = await reply(dial, engine.id, id, 'reply-1')
@@ -304,7 +305,7 @@ describe('the Needs you rows of a round dial', () => {
     const id = await rung(d, caller, codex.cwd)
     expect(await row(dial, (each) => each.id === id, 'the row'))
       .toMatchObject({ agentId: codex.id, name: 'api', engine: 'codex', text: WAITING, kind: 'card', where: 'Ghostty', ring: true, take: true })
-    await withVoice(dial, id)
+    await withVoice(dial, id, 'v')
     expect(await reply(dial, codex.id, id, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId: codex.id, text: WORDS })
 
     const ledger = join(d.root, 'codex-queue')
@@ -425,11 +426,11 @@ describe('the Needs you rows of a round dial', () => {
     // The Pro's frames are numbered, and nothing else of them is its own.
     expect(await pro.next(isAsked, SEEN_MS, 'the notice on the Pro'))
       .toEqual({ ...asked(engine.id, 'fix-login'), id: question.id, seq: expect.any(Number) })
-    await withVoice(dial, id)
+    await withVoice(dial, id, 'vc')
 
     const later = await plugged(desk, ROUND, 'E2E-C', 'e2:e0:00:00:00:0d')
     expect(await row(later, (each) => each.id === id, 'the row on the dial plugged in later'))
-      .toMatchObject({ agentId: engine.id, text: WAITING, kind: 'card', act: 'v' })
+      .toMatchObject({ agentId: engine.id, text: WAITING, kind: 'card', act: 'vc' })
     // The old dial's drawer holds the card as its row, as today.
     const since = old.messages.length
     old.send({ t: 'agents.list' })
@@ -528,7 +529,8 @@ describe('the Needs you rows of a round dial', () => {
 
     await listed(dial, engine.id, back)
     const listening = mod(d, engine.sessionId)
-    await withVoice(dial, plainRow, back)
+    // The scan found it after the restart, and no hook of it came since to place it: no Clarify until one does.
+    await withVoice(dial, plainRow, 'v', back)
     const pressed = dial.messages.length
     expect(await reply(dial, engine.id, plainRow, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
     expect(ageless(await listening.words)).toBe(quoted(plainRow, plain))
@@ -553,7 +555,7 @@ describe('the Needs you rows of a round dial', () => {
     const { engine, caller, cwd } = await startOutside(d, dial)
     const asking = mod(d, engine.sessionId)
     const id = await rung(d, caller, cwd)
-    await withVoice(dial, id)
+    await withVoice(dial, id, 'vc')
 
     beginReply(dial, engine.id, id, 'reply-1')
     // The read answered now is the barrier: the devices have handled the press, and pinned its card, by then.
@@ -647,7 +649,7 @@ describe('the Needs you rows of a round dial', () => {
     await codex.hook('SessionStart', { source: 'startup' })
     await listed(dial, codex.id)
     const id = await rung(d, { CODEX_THREAD_ID: codex.sessionId }, codex.cwd)
-    await withVoice(dial, id)
+    await withVoice(dial, id, 'v')
     // The list asked for now is the barrier: every frame of the row is in by then.
     expect(await listAgain(dial)).toMatchObject([{ id, engine: 'codex', act: 'v' }])
     expect(needsFrames(dial).flatMap(rowsOf).filter((each) => each.id === id && each.act === 'vc')).toEqual([])
@@ -691,7 +693,7 @@ describe('the Needs you rows of a round dial', () => {
     const [card, age, kind, ...words] = list.out.split(' ')
     expect({ card, age, kind, line: words.join(' ') }).toEqual({ card: id, age: expect.stringMatching(/^\d+[smh]$/), kind: 'waiting', line })
 
-    await withVoice(dial, id)
+    await withVoice(dial, id, 'vc')
     expect(await reply(dial, engine.id, id, 'reply-1')).toMatchObject({ t: 'voice.transcript', agentId: engine.id, text: WORDS })
     expect(ageless(await listening.words)).toBe(quoted(id, full))
     expect(await open(d, caller, cwd)).toEqual([])
