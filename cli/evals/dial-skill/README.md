@@ -213,6 +213,10 @@ A round runs only when a gate fails: `flow/v8/` (then `v9`, only if the money is
 designed from train and val only, and runs `--split val --reps 2` and `--split train --reps 1`, then its test once,
 `--split test --reps 2`. Test rows are read as counts only.
 
+v9: shipped, not measured (`flow/v9/change.md`): v7's text with the ask in a few sentences, what the agent needs and
+why, in place of one line (Diego, 2026-12-02). v8 is in use on another branch. v7's numbers and those before it were
+measured with the one-line ask, so they are not v9's.
+
 ## Isolation
 
 - Claude runs under the `CLAUDE_CONFIG_DIR` already set (the session's profile, never the default `~/.claude`), with
