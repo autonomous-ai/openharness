@@ -354,7 +354,10 @@ export async function registryFileLock<T>(directory: string, deadline: RegistryW
   let expires = deadline.expires, busy = false
   const check = () => {
     deadline.check()
-    if (busy && performance.now() >= expires) throw new RegistryPersistenceUnavailable('registry lock is busy')
+    if (!busy || performance.now() < expires) return
+    // The clock moved since the deadline's read: a window ending with the deadline is the deadline's (run 46889845591).
+    deadline.check()
+    throw new RegistryPersistenceUnavailable('registry lock is busy')
   }
   await privateRegistryDirectory(directory)
   check()
