@@ -41,7 +41,10 @@ export function createRestoreLaunch(deps: RestoreLaunchDeps): RestoreAgentsDeps[
     // the guest's conversation as the owner, with the owner's keys (core/guestPolicy.ts GUEST_HARNESS_REFUSAL).
     // On Windows the pane also belonged to the guest's own host, whose task may be gone.
     if (given.guest) return { error: GUEST_HARNESS_REFUSAL.error, detail: GUEST_HARNESS_REFUSAL.detail }
-    if (externalResumePending(given.externalResume)) return { held: 'search', holdScope: 'workspace',
+    // One the adoption held for its folder stays held for it (externalResume.ts): the start counts it with the rows held
+    // for a folder, and a person's restart asks its folder with a call (heldLaunches.ts).
+    if (externalResumePending(given.externalResume)) return {
+      held: given.launch?.state === 'held' && given.launch.service === 'folder' ? 'folder' : 'search', holdScope: 'workspace',
       detail: given.launch?.state === 'held' ? given.launch.detail : 'Waiting to verify this external conversation.' }
     // Asked before anything else touches the folder: on Windows a synchronous call on a share whose computer does not
     // answer holds the whole core (lib/folderCheck.ts). Such a row waits alone, held for its folder, and a later held
