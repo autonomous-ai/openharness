@@ -3,6 +3,7 @@
 // the other dials, which it neither reads nor moves.
 
 import { createHash } from 'node:crypto'
+import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
 import type { NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
@@ -27,6 +28,9 @@ export interface NeedRow {
    *  counts these on its bell only until their page was shown, and keeps them on the list (C7, Diego 2026-12-02). Dropped
    *  once a pane's card can close by typing. */
   once?: true
+  /** A card's whole text, cleaned as `text`; none for a wait or a pane. The daemon's alone: no frame carries it, a dial
+   *  asks for it by `needs.text` (PM, 2026-12-02). */
+  full?: string
 }
 
 export interface NeedsDeps {
@@ -136,6 +140,7 @@ export class Needs {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
       act, where: proceeds ? '' : where, newAt, takes: !proceeds && !this.deps.present(agentId),
       ...(card.host === 'harness' && !proceeds && { once: true as const }),
+      ...(card.full !== undefined && { full: dialText(card.full, NOTICE_FULL_MAX_BYTES) }),
     }
   }
 
@@ -192,6 +197,8 @@ export class NeedsDial {
   private greetedAt?: number
   /** What the last frame held, but for its ages and its rings. */
   private last?: string
+  /** The texts of the last frame's cards, by id: a dial asks only for a card it was shown. */
+  private texts = new Map<string, string>()
   /** By row: the `newAt` it was last told with, which it rang for, and that one again once it left the list. The dial
    *  forgets a row as it goes, with whether it opened it or the person set it aside: one that came back with a take would
    *  open by itself (Diego, 2026-11-30: never). New again, as the same dialog asked again in a pane is under its one id,
@@ -202,7 +209,13 @@ export class NeedsDial {
   greeted(now: number): void {
     this.greetedAt = now
     this.last = undefined
+    this.texts = new Map()
     this.leave(new Set())
+  }
+
+  /** The answer to `needs.text`: a card of the last frame sent, its whole text else its line. */
+  text(id: string): string | undefined {
+    return this.texts.get(id)
   }
 
   /** The whole list as this dial shows it, the eight newest and those that ring; nothing when only ages changed, unless
@@ -231,6 +244,7 @@ export class NeedsDial {
     const list = JSON.stringify([total, items.map(({ ageS: _age, ring: _ring, ...rest }) => rest)])
     if (!always && list === this.last && !shown.some((row) => this.rings(row))) return undefined
     this.last = list
+    this.texts = new Map(shown.filter(({ kind }) => kind === 'card').map((row) => [row.id, row.full ?? row.text]))
     this.leave(new Set(shown.map(({ id }) => id)))
     for (const row of shown) this.tell(row)
     return { t: 'needs', total, items }
