@@ -391,6 +391,8 @@ it.each(['inline', 'worker', 'copilot'] as const)('%s: a Stop and a drain while 
   await heldStopAndDrain(mode)
 })
 
+// Not copilot: an other engine's reader cannot yet replay a Cancel's boundary, so its row stays held after one
+// ('cannot yet replay ordered cancellation boundaries', attach.ts).
 it.each(['inline', 'worker'] as const)('%s: a Stop and a drain while its recovery is held close no turn and tell nothing, and after its Cancel the next turn is told once', async mode => {
   const t = await heldStopAndDrain(mode)
   await t.cancel(t.row.agentId)
