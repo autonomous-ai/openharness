@@ -1095,6 +1095,8 @@ class NewHarnessController extends ChangeNotifier {
     // it as cwd. Asked inside this read, which Start waits for, and only an
     // explicit "not there" counts: the local read's own existence check, or
     // fs_list_dir's NOT_FOUND. A machine that could not say keeps the folder.
+    // Directory.exists is false only for a missing path; one it may not look
+    // in throws, which is UNAVAILABLE above.
     if (app.stateOf(key.$1) case final machine? when !refresh) {
       final folder = key.$2!;
       final gone = machine.isLocalMachine
@@ -1683,12 +1685,6 @@ class NewHarnessController extends ChangeNotifier {
             ? NewHarnessField.harness
             : NewHarnessField.agent,
         message: '$agentLabel is unavailable. Choose an agent.',
-      );
-    }
-    if (gitError == 'PROJECT_UNAVAILABLE') {
-      return (
-        field: NewHarnessField.projectMenu,
-        message: 'This project is unavailable. Choose a project.',
       );
     }
     if (!checkingGit &&

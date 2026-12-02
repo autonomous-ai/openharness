@@ -161,29 +161,6 @@ void main() {
     },
   );
 
-  test('an unavailable saved folder requires choosing a project', () async {
-    final connection = _Connection()
-      ..answers['/missing'] = {'error': 'PROJECT_UNAVAILABLE'};
-    final app = createApp(
-      connectionForTest: (_) => connection,
-      connected: true,
-    );
-    final box = NewHarnessController(
-      app,
-      machineId: 'm',
-      engine: 'codex',
-      folder: '/missing',
-    );
-    addTearDown(app.dispose);
-    addTearDown(box.dispose);
-    await settle();
-    expect(await box.create(), NewHarnessOutcome.failed);
-    expect(box.field, NewHarnessField.projectMenu);
-    expect(box.error, contains('Choose a project'));
-    expect(box.project.folder, '/missing');
-    expect(connection.starts, isEmpty);
-  });
-
   test('Branch opens immediately, discovers remote matches, and never queries on typing', () async {
     final connection = _Connection()..refreshing = Completer();
     final app = createApp(
