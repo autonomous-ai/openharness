@@ -75,11 +75,15 @@ def imports_from(root, sources, within):
     return seen
 
 
-# What a Windows real spec runs by a relative path: a static import but `import type`, an `import('...')` but inside
-# `typeof`, and a `new URL('...', import.meta.url)` its child process loads. A type is erased and runs nothing.
-REAL_SPEC_IMPORT = re.compile(r"""(?m)^\s*import\s+(?!type\s)[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]"""
+# A named import's names when each is a type, `{ type A, type B as C }`: the import is erased with them.
+TYPE_NAMES = r"\{\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?(?:\s*,\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?)*\s*,?\s*\}"
+# What a Windows real spec runs by a relative path: a static import but `import type` and one whose names are all
+# types, an `import('...')` but inside `typeof`, a `vi.importActual('...')`, which runs the real module vitest.setup.ts
+# stands in for, and a `new URL('...', import.meta.url)` its child process loads. A type is erased and runs nothing.
+REAL_SPEC_IMPORT = re.compile(r"""(?m)^\s*import(?!\s+type\s)(?!\s*""" + TYPE_NAMES + r"""\s*from\b)"""
+                              r"""\s+[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]"""
                               r"""|^\s*import\s+['"](\.{1,2}/[^'"]+)['"]"""
-                              r"""|(?<!typeof )\bimport\s*\(\s*['"](\.{1,2}/[^'"]+)['"]"""
+                              r"""|(?<!typeof )\b(?:import|vi\.importActual(?:<[^>]*>)?)\s*\(\s*['"](\.{1,2}/[^'"]+)['"]"""
                               r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
 
 
