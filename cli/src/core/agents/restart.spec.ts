@@ -7,7 +7,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import { AgentRestartCoordinator, bypassPermissionFor, restartAgent } from '../../lib/restartAgent.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { processLaunchArgs } from '../../lib/processTable.js'
-import { workspaceMissing } from '../../lib/workspaceCheck.js'
+import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import { commitRelaunchedEngine, createAgentRestarter, type RestartDeps } from './restart.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
@@ -32,7 +32,7 @@ vi.mock('../../lib/processTable.js', async (real) => ({
   ...await real<object>(),
   processLaunchArgs: vi.fn(async () => '/bin/claude --model opus -c model_provider=grid'),
 }))
-vi.mock('../../lib/workspaceCheck.js', () => ({ workspaceMissing: vi.fn(() => null) }))
+vi.mock('../../lib/workspaceCheck.js', () => ({ workspaceMissing: vi.fn(() => null), folderNotAnswering: vi.fn(async () => null) }))
 vi.mock('../../lib/paneEngineProcess.js', async (real) => ({ ...await real<object>(), resolvePaneEngineProcess: vi.fn() }))
 
 const runtime = { backend: 'tmux' as const, paneId: '%4' }
@@ -648,6 +648,29 @@ describe('restarting an agent', () => {
       expect(await run.restart('a1')).toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: 'gone' })
       expect(workspaceMissing).toHaveBeenCalledWith('/work')
       expect(run.deps.relaunchOverrides).not.toHaveBeenCalled()
+      expect(restartAgent).not.toHaveBeenCalled()
+    })
+
+    it('for a folder whose computer does not answer, before the engine is stopped', async () => {
+      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' } as const
+      vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
+      const run = setup()
+      expect(await run.restart('a1')).toEqual(refusal)
+      expect(folderNotAnswering).toHaveBeenCalledWith('/work')
+      expect(workspaceMissing).not.toHaveBeenCalled()
+      expect(run.deps.agentReconciler.holdRoute).not.toHaveBeenCalled()
+      expect(run.tmuxBackend.respawn).not.toHaveBeenCalled()
+      expect(restartAgent).not.toHaveBeenCalled()
+    })
+
+    it('the harness changed while its folder was asked', async () => {
+      const run = setup()
+      vi.mocked(folderNotAnswering).mockImplementationOnce(async () => {
+        run.state.live = false
+        return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' }
+      })
+      expect(await run.restart('a1')).toEqual(changed)
+      expect(run.deps.agentReconciler.holdRoute).not.toHaveBeenCalled()
       expect(restartAgent).not.toHaveBeenCalled()
     })
 

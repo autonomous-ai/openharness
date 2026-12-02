@@ -7,7 +7,7 @@ import { validateLaunchOverrides } from '../../lib/launchOverrides.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { AgentRestartCoordinator, bypassPermissionFor, restartAgent } from '../../lib/restartAgent.js'
 import { parseRuntimeProfile } from '../../lib/runtimeProfileWire.js'
-import { workspaceMissing } from '../../lib/workspaceCheck.js'
+import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
@@ -43,7 +43,7 @@ vi.mock('../../lib/processTable.js', async (real) => ({
   ...await real<object>(),
   processLaunchArgs: vi.fn(async () => 'codex -c model_providers.grid.base_url=http://grid.local/v1'),
 }))
-vi.mock('../../lib/workspaceCheck.js', () => ({ workspaceMissing: vi.fn(() => null) }))
+vi.mock('../../lib/workspaceCheck.js', () => ({ workspaceMissing: vi.fn(() => null), folderNotAnswering: vi.fn(async () => null) }))
 
 const pane = { backend: 'tmux' as const, paneId: '%4' }
 const grid = { networkId: 'g1', networkName: 'Home', baseUrl: 'http://g', model: 'big', apiKey: 'k' }
@@ -340,6 +340,33 @@ describe('retargeting an agent', () => {
       expect(await setup(agent({ engine: 'opencode' } as Partial<RegisteredSession>)).retarget({ agentId: 'a1', grid })).not.toMatchObject({ error: 'OPENCODE_SQLITE_MISSING' })
       vi.mocked(workspaceMissing).mockReturnValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'gone' } as never)
       expect(await setup().retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: 'gone' })
+    })
+
+    it('for a folder whose computer does not answer, before the engine is inspected or the pane touched', async () => {
+      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' } as const
+      vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
+      vi.mocked(workspaceMissing).mockClear()
+      const native = vi.fn()
+      const run = setup(agent(), { launchOverridesDeps: { native } as never })
+      expect(await run.retarget({ agentId: 'a1', grid })).toEqual(refusal)
+      expect(folderNotAnswering).toHaveBeenCalledWith('/work')
+      expect(native).not.toHaveBeenCalled()
+      expect(workspaceMissing).not.toHaveBeenCalled()
+      expect(run.deps.acquireTerminalControl).not.toHaveBeenCalled()
+      expect(run.tmux.respawn).not.toHaveBeenCalled()
+    })
+
+    it('the harness changed while its folder was asked', async () => {
+      const row = agent()
+      const native = vi.fn()
+      vi.mocked(folderNotAnswering).mockImplementationOnce(async () => {
+        row.sessionId = 'replacement'
+        return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' }
+      })
+      const run = setup(row, { launchOverridesDeps: { native } as never })
+      expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during retarget.' })
+      expect(native).not.toHaveBeenCalled()
+      expect(run.deps.acquireTerminalControl).not.toHaveBeenCalled()
     })
 
     it('for a turn in progress, said so, without reading the screen', async () => {
