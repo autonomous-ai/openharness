@@ -1,6 +1,6 @@
 /** Explicit core decisions replay at their original byte boundary, before any later record. */
 import { rethrowRefused } from '../engines/kit/transcriptOpen.js'
-import { boundaryChanged, recoveryBoundary, type RecoveryBoundary } from './transcriptBoundary.js'
+import { boundaryChanged, fileId, recoveryBoundary, type RecoveryBoundary } from './transcriptBoundary.js'
 
 /** What a row says from when its transcript, replaced, is one again until it is read (lib/registry.ts): its turn may have
  *  ended meanwhile, with nobody told. */
@@ -17,8 +17,8 @@ export function transcriptCloses(value: unknown): value is readonly TranscriptCl
     item !== null && typeof item === 'object' && Number.isSafeInteger(item.offset) && item.offset >= 0
     && ['cancel', 'abandoned', 'hook'].includes(item.reason)
     && (item.boundary === undefined || (item.boundary !== null && typeof item.boundary === 'object'
-      && item.boundary.offset === item.offset && Number.isSafeInteger(item.boundary.device)
-      && Number.isSafeInteger(item.boundary.inode) && typeof item.boundary.digest === 'string'
+      && item.boundary.offset === item.offset && fileId(item.boundary.device)
+      && fileId(item.boundary.inode) && typeof item.boundary.digest === 'string'
       && /^[a-f0-9]{64}$/.test(item.boundary.digest)))
     && (!index || value[index - 1].offset <= item.offset))
 }

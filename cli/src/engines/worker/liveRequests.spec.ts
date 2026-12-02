@@ -453,8 +453,8 @@ describe('engine live checkpoints', () => {
       ...[null, {}, [null], [{ offset: -1, reason: 'cancel' }], [{ offset: 0, reason: 'unknown' }],
         [{ offset: 2, reason: 'cancel' }, { offset: 1, reason: 'cancel' }],
         Array.from({ length: 129 }, () => ({ offset: 0, reason: 'cancel' })),
-        [{ offset: 1, reason: 'cancel', boundary: { offset: 2, device: 1, inode: 1, digest: 'a'.repeat(64) } }],
-        [{ offset: 1, reason: 'cancel', boundary: { offset: 1, device: 1, inode: 1, digest: 'unknown' } }],
+        [{ offset: 1, reason: 'cancel', boundary: { offset: 2, device: '1', inode: '1', digest: 'a'.repeat(64) } }],
+        [{ offset: 1, reason: 'cancel', boundary: { offset: 1, device: '1', inode: '1', digest: 'unknown' } }],
       ].map(closes => ({ closes }))]) {
       expect(await requests[LIVE_PREPARE]({ ...t.payload, ...fields }, who)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
