@@ -42,19 +42,19 @@ words on the notice page, scrolled to read.
 | # | Point | Decision |
 |---|---|---|
 | N1 | `Again` after a recording that heard nothing | stays `Again`: it says what the button does next |
-| N2 | The daemon's one line (`Not sent. Try again.`, `No answer. Check your computer.`, a route's sentence) sat in the machine · age row, which is gone | it stands in the name row (top y 54, Inter 16, `#eaeaf0`; the name stays Inter 20) until the page is left or the next press, as it stood in the machine row. Inter 16 because the row is only ~276 px wide: at Inter 20 both `No answer. Check your computer.` (327 px) and `Not sent. Its session changed.` (293 px) would be cut, and no copy changes without Diego. A rarer, longer line is cut with `…` (PM, 2026-12-02) |
+| N2 | The daemon's one line (`Not sent. Try again.`, `No answer. Check your computer.`, a route's sentence) sat in the machine · age row, which is gone | while it shows, it stands at the top of the text window: row top y 94, Inter 20, `#eaeaf0`, 340 px wide like the text's lines, until the page is left or the next press, as it stood in the machine row. The scrolled text window then starts one line (43 px) lower, y 137..352, five lines, and its clip and fades move down with it; the text scrolls in what is left, and goes back to y 94 when the line goes. The name row keeps the agent's name. Not the name row: it is only ~276 px wide there, and both `No answer. Check your computer.` (327 px) and `Not sent. Its session changed.` (293 px) fit only lower down (the glass is ~374 px wide at y 94). No font is added and no copy changes. A rarer line wider than 340 px is cut with `…` (PM, 2026-12-02) |
 | N3 | How the text moves | pixel by pixel under the finger, as the mockup; the compositor gains a vertical clip and a fade (below) |
 | N4 | Edge gestures | the notice page has no pull from the top today (that pull is on an agent's face, `ui_habitat.c:3730`); it has a swipe up from the bottom edge (`start_y >= 400`) that sets the page aside (`:3736`). Both stay as they are. Only a vertical drag that begins on the text's target scrolls; the target grows to the window (x 60..406, y 94..352; today y 110..351, `inbox_arrows`), and a tap there still opens the app |
 | N5 | `harness device notify --list` | prints the short line, as today: its answer is capped at 8 KB (`NOTICE_LIST_ANSWER_MAX`) and six long cards would not fit |
 | N6 | Waits (an outside agent's hook) and pane questions | keep the short line; only a `notify` card has a long text |
-| N7 | Where a short notice's text starts | always at y 94, under the name, as the mockup draws it (`drawLong`); no longer centred on the glass |
+| N7 | Where a short notice's text starts | at y 94, under the name, as the mockup draws it (`drawLong`); no longer centred on the glass. While N2's line shows, at y 137 under it |
 
 ### Decided by the PM for the plan (2026-12-02)
 
 | # | Point | Decision |
 |---|---|---|
 | Q1 | The draw-time numbers | a timing pass in `test_touch_ui.py` prints µs a frame of the needs page while scrolling, run on #4711's head and on this branch; no dial needed |
-| Q2 | Where the fades sit | at the clip's edges (90..118, 320..348), so no clipped row shows unfaded |
+| Q2 | Where the fades sit | at the clip's edges (90..118, 320..348; 133..161 at the top while N2's line shows), so no clipped row shows unfaded |
 | Q3 | Whole texts while the page is off the glass | both slots kept while the page's own Reply recording, draft or message covers it; both freed when the notice screen closes (✕, set aside); asked again when it opens |
 | Q4 | A scrolled page shown again | back at 0 after ✕ or set aside; its place kept when it comes back from its own Reply or message screen |
 | Q5 | `needs.text` rate | an ask for an unknown id counts toward the 4 a second; each log word at most one line a second |
@@ -151,7 +151,7 @@ Positions are the mockup's (`NEW`, `BTN`). The list behind the bell (`render_foc
 | Part | Where | What |
 |---|---|---|
 | ✕ | x 203, y 16, 60 × 32 | as today |
-| mark and name | row top y 54, 32 tall, centred | as today's second row, but fitted to its own run box at that row (276 px, inside the glass's ~288 px chord there, so a 39-letter name stays inside the glass; PM, 2026-12-02) where today it was 340 px near y 135; never moves with the text. N2's line stands here in Inter 16, fitted the same way, while it shows |
+| mark and name | row top y 54, 32 tall, centred | as today's second row, but fitted to its own run box at that row (276 px, inside the glass's ~288 px chord there, so a 39-letter name stays inside the glass; PM, 2026-12-02) where today it was 340 px near y 135; never moves with the text, and stays while N2's line shows |
 | text window | y 94..352, 340 px, centred lines | Inter 30 on 43 px lines, `#d6d6d2` (`#8a8a99` offline), word-wrapped as `ht_lv_label` wraps; the whole text when the dial holds it, else the row's line |
 | fades | 28 px at the window's top edge, at its bottom edge | the top one once the text is scrolled more than 1 px; the bottom one while more than 1 px is left below |
 | pills | y 362, as today | `Reply` (was `Voice`) and `Clarify`; `Again` and `Sending` as today; the touch areas as today |
