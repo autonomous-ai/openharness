@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants, type BigIntStats } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, extname, isAbsolute, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { agentTmpRoot } from './agentTmp.js'
 import { checkFolderAgain } from './folderCheck.js'
@@ -136,9 +136,11 @@ export async function readMediaPreviewChunk(
     fail('MEDIA_INVALID_REQUEST')
   }
   const { path: requestedPath, workspaceOnly } = resolveTarget(root, target)
-  // A file in the agent's folder is asked of its folder with a call first: on Windows in the core's process, where a call
-  // on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
-  if (within(root, requestedPath) && await checkFolderAgain(root) === 'not-answering') fail('MEDIA_READ_FAILED')
+  // The folder of the file is asked with a call first, its agent's own for one inside it: on Windows in the core's
+  // process, where a call on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts). A
+  // file named by its full path elsewhere is resolved before the fence, so its own folder is asked too.
+  const folder = within(root, requestedPath) ? root : dirname(requestedPath)
+  if (await checkFolderAgain(folder) === 'not-answering') fail('MEDIA_READ_FAILED')
   try {
     const canonicalPath = await realpath(requestedPath)
     if (!(await withinRoots(canonicalPath, workspaceOnly ? [root] : [root, ...extraRoots]))) fail('MEDIA_INVALID_REQUEST')
