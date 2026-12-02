@@ -75,6 +75,31 @@ def imports_from(root, sources, within):
     return seen
 
 
+# What a Windows real spec runs by a relative path: a static import but `import type`, an `import('...')` but inside
+# `typeof`, and a `new URL('...', import.meta.url)` its child process loads. A type is erased and runs nothing.
+REAL_SPEC_IMPORT = re.compile(r"""(?m)^\s*import\s+(?!type\s)[^'"]*?\bfrom\s+['"](\.{1,2}/[^'"]+)['"]"""
+                              r"""|^\s*import\s+['"](\.{1,2}/[^'"]+)['"]"""
+                              r"""|(?<!typeof )\bimport\s*\(\s*['"](\.{1,2}/[^'"]+)['"]"""
+                              r"""|\bnew URL\(\s*['"](\.{1,2}/[^'"]+)['"]\s*,\s*import\.meta\.url""")
+
+
+def windows_real_spec_imports(root):
+    """Each tracked cli/src/lib/windows/*.windows.real.spec.ts with the tracked files outside that folder it runs."""
+    tracked = set(subprocess.check_output(["git", "ls-files", "-z", "--", "cli"], cwd=root, text=True).split("\0"))
+    imports = {}
+    for spec in sorted(path for path in tracked
+                       if re.fullmatch(r"cli/src/lib/windows/[^/]+\.windows\.real\.spec\.ts", path)):
+        found = set()
+        for groups in REAL_SPEC_IMPORT.findall((root / spec).read_text()):
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(spec), next(group for group in groups if group)))
+            source = re.sub(r"\.js$", ".ts", path)
+            path = source if source in tracked else path
+            if path in tracked and not path.startswith("cli/src/lib/windows/"):
+                found.add(path)
+        imports[spec] = found
+    return imports
+
+
 def config_list(config, key):
     """The single-quoted entries of a vitest config's `key: [...]` list. A list read in part drops entries silently, so
     a second `key:`, or anything in the brackets besides those entries (a spread, a variable), fails instead."""
@@ -518,6 +543,29 @@ class SelectionTests(unittest.TestCase):
                 self.assertTrue(path in tracked)
                 self.assertIn("windows-e2e", planner.select([path])[0])
                 self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
+
+    def test_what_the_windows_real_specs_import_runs_windows_e2e_on_x64_alone(self):
+        # windows.yml runs all of cli/src/lib/windows/, and a module only a real spec there tests from outside has that
+        # run as its one Windows proof: a change to codexRateLimits.ts alone planned no windows-e2e.
+        full_checkout(self, "cli/src/lib/windows")
+        imports = windows_real_spec_imports(REPOSITORY)
+        # An empty walk would pass.
+        self.assertIn("cli/src/lib/codexRateLimits.ts",
+                      imports.get("cli/src/lib/windows/codexRateLimits.windows.real.spec.ts", set()))
+        for spec, paths in imports.items():
+            for path in sorted(paths):
+                with self.subTest(spec=spec, path=path):
+                    self.assertTrue(planner.windows_e2e(path))
+                    self.assertIn("windows-e2e", planner.select([path])[0])
+                    self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
+
+    def test_every_windows_real_spec_import_listed_is_one(self):
+        # A module the specs stop running would select windows-e2e for nothing.
+        full_checkout(self, "cli/src/lib/windows")
+        run = set().union(*windows_real_spec_imports(REPOSITORY).values())
+        for path in planner.WINDOWS_REAL_SPEC_IMPORTS:
+            with self.subTest(path=path):
+                self.assertIn(path, run)
 
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
@@ -2353,6 +2401,8 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_every_path_the_app_eval_covers_is_in_the_checkout",
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
+             "SelectionTests.test_what_the_windows_real_specs_import_runs_windows_e2e_on_x64_alone",
+             "SelectionTests.test_every_windows_real_spec_import_listed_is_one",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
              "SelectionTests.test_store_tools_files_are_its_own_exactly_when_store_checks_runs_or_reads_them",
