@@ -146,6 +146,6 @@ try {
       process.exitCode = 1
     }
     const deleted = await daemon.rpc('agent_delete', { agentId: id }, 60_000).catch((error) => ({ error: error.message }))
-    say(`deleted ${id}: ${JSON.stringify(deleted).slice(0, 200)}`)
+    say(`${deleted.error ? 'not deleted' : 'deleted'} ${id}: ${JSON.stringify(deleted).slice(0, 200)}`)
   }
 } finally { daemon.close() }
