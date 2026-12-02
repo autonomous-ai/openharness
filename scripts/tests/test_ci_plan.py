@@ -566,13 +566,16 @@ class SelectionTests(unittest.TestCase):
                     self.assertIn("windows-e2e", planner.select([path])[0])
                     self.assertFalse(planner.e2e_plan([path], {"windows-e2e"})["windows_arm64"])
 
-    def test_every_windows_real_spec_import_listed_is_one(self):
-        # A module the specs stop running would select windows-e2e for nothing.
+    def test_every_windows_real_spec_import_listed_is_one_only_the_list_selects(self):
+        # A module the specs stop running would select windows-e2e for nothing, and one another rule selects would be
+        # selected by two.
         full_checkout(self, "cli/src/lib/windows")
         run = set().union(*windows_real_spec_imports(REPOSITORY).values())
         for path in planner.WINDOWS_REAL_SPEC_IMPORTS:
             with self.subTest(path=path):
                 self.assertIn(path, run)
+                with mock.patch.object(planner, "WINDOWS_REAL_SPEC_IMPORTS", ()):
+                    self.assertFalse(planner.windows_e2e(path))
 
     def test_what_a_windows_real_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
@@ -2433,7 +2436,7 @@ class FullCheckoutTests(unittest.TestCase):
              "SelectionTests.test_the_harness_the_app_eval_files_run_runs_them",
              "SelectionTests.test_what_the_windows_e2e_harness_imports_is_listed",
              "SelectionTests.test_what_the_windows_real_specs_import_runs_windows_e2e_on_x64_alone",
-             "SelectionTests.test_every_windows_real_spec_import_listed_is_one",
+             "SelectionTests.test_every_windows_real_spec_import_listed_is_one_only_the_list_selects",
              "SelectionTests.test_what_the_store_pipe_test_imports_is_listed",
              "SelectionTests.test_every_declared_input_exists",
              "SelectionTests.test_store_tools_files_are_its_own_exactly_when_store_checks_runs_or_reads_them",
