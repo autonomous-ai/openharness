@@ -319,10 +319,15 @@ const ht_need_text_t *ht_need_texts_of(const ht_need_texts_t *t, const char *id)
     int at = slot_of(t, id);
     return at >= 0 && t->slot[at].held ? &t->slot[at] : NULL;
 }
-void ht_need_texts_forget(ht_need_texts_t *t)
+bool ht_need_texts_forget(ht_need_texts_t *t)
 {
-    for (int i = 0; i < 2; i++)
-        if (t->slot[i].id[0]) memset(&t->slot[i], 0, sizeof t->slot[i]);
+    bool freed = false;
+    for (int i = 0; i < 2; i++) {
+        if (!t->slot[i].id[0]) continue;
+        memset(&t->slot[i], 0, sizeof t->slot[i]);
+        freed = true;
+    }
+    return freed;
 }
 int ht_needs_scroll_end(int lines)
 {

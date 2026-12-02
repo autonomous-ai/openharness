@@ -1373,8 +1373,9 @@ static void surface_tick(uint32_t now)
         change();
     }
     needs_closed();
-    // A welcome without needsText: that daemon answers no ask, so none is held or retried.
-    if (!cable_client_supports(CABLE_FEATURE_NEEDS_TEXT)) ht_need_texts_forget(&need_texts);
+    // A welcome without needsText: that daemon answers no ask, so none is held or retried, and the page draws its line.
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS_TEXT) && ht_need_texts_forget(&need_texts) && s.view == NEEDS)
+        change();
     char ask[2][16];
     needs_texts_ask(ask, ht_need_texts_tick(&need_texts, now, ask));
     if (ht_needs_tick(&needs, now)) change();

@@ -113,7 +113,8 @@ uint32_t ht_need_texts_due(const ht_need_texts_t *, uint32_t now);   // ms to th
 ht_need_text_t *ht_need_texts_land(ht_need_texts_t *, const char *id, const char *text);
 const ht_need_text_t *ht_need_texts_of(const ht_need_texts_t *, const char *id);   // held only
 // Both slots freed. Writes nothing when both are free already: the caller runs it on every tick the screen is closed.
-void ht_need_texts_forget(ht_need_texts_t *);
+// True: it freed one, and a page that drew its text draws its line now.
+bool ht_need_texts_forget(ht_need_texts_t *);
 int ht_needs_scroll_end(int lines);                                   // max(0, lines * 43 - 258)
 // The page's scroll: from + travel, held to 0..ht_needs_scroll_end(lines).
 void ht_needs_scroll(ht_needs_t *, int from, int travel, int lines);
