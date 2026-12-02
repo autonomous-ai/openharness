@@ -73,7 +73,8 @@ named pipe.
    opened in a folder (`services/shell.ts`); Harness Monitor's storage measure (`lib/harnessTelemetry.ts`); a session's
    migrate (`services/sessionMigrate.ts`); Change agent, with the folders its repository's `.git` names and a fork
    parent's folder (`lib/agentHandoff.ts`, `lib/handoffGit.ts`); the orchestrator's start, tasks and artifacts
-   (`orchestrator/service.ts`, `orchestrator/artifacts.ts`).
+   (`orchestrator/service.ts`, `orchestrator/artifacts.ts`); the registry's hook bind (`lib/registry.ts`), with the real
+  path of a hook's folder that drifted from its transcript's project folder.
 
 After a check says the folder is there, the launch enters it in the pane's shell, in the pty host's process, not the
 core's. The transcript reads were made safe by #4691.
@@ -173,6 +174,11 @@ On Windows:
   person's request (Requests, below). A call that settles with an answer that is not a network error clears it (the
   computer answered, slowly), and the next time starts at 1 minute again. The root is logged as answering again only
   when a call answers within its bound: one that answers only past it misses again at its next call.
+- **Real path.** A folder's real path (for the lists, below) is its root's one call, as a stat is: started right after
+  its folder answered `folder` within its bound, bounded at 2 s, and in the slots as a stat (on a root not known to
+  answer it takes a slot; on one that answers, only once it misses its own bound). It does not wait for a slot: when
+  none is free it is not taken, and a later `folder` answer tries again. It answers no check, so a check waiting behind
+  it makes its own stat. A miss is remembered as a stat's miss.
 
 On macOS and Linux the check is the same stat as today, awaited, with no bound and no grouping: the result is the
 same for every folder. (A test holds this.)
@@ -234,8 +240,8 @@ external-resume retry loop, which ask every few seconds, answer from memory (`ch
 ### Lists and discovery
 
 - `storeAgents` on Windows: a row's canonical path is the one the check took in the background (an asynchronous
-  `realpath`, off the core's loop, once per folder) after its folder answered `folder` within its bound, kept in
-  memory by the check; a row never checked, or whose real path is still being taken, is given as saved. No call on a folder is
+  `realpath`, off the core's loop, its root's one call, bounded and in the slots as above) after its folder answered
+  `folder` within its bound, kept in memory by the check; a row never checked, or whose real path is still being taken, is given as saved. No call on a folder is
   made from a list, so a computer that stops answering after start never holds a list. After ready, on Windows, one
   background pass checks each row's folder not kept yet, one at a time within the bound and slots
   (`core/wifiAgents.ts` `checkListedFolders`), so a pane that outlived the core and a discovered agent get their real
@@ -244,12 +250,17 @@ external-resume retry loop, which ask every few seconds, answer from memory (`ch
 - The worktree guard (`blocksFolder`) answers "not blocked" without touching the folder when no worktree job runs (its
   answer today in that case), and asks `checkFolder` first when one does.
 - Discovery's adoption asks `checkFolder` instead of `existsSync`.
+- The registry's hook bind (`lib/registry.ts`): when a hook's cwd, or the row's saved one, drifted from its
+  transcript's project folder by name, the bind never waits on a folder: only a folder whose `folder` answer is
+  already in the check's memory is compared by its real path, as today. Any other (its root not yet heard from, or not
+  answering) is compared as saved at once, and its check runs in the background; its answer is used from the next bind
+  on. The start and a person's requests keep their 2 s bound.
 - The workspaces' reads (8) ask `checkFolder` before any call on the folder: one that does not answer is what was
   read there last, or a folder with no Git facts, and its branch keeps its name, named at a later pass. The other
   readers (9) ask before any call on the folder or the repository's git folder too: `checkFolder` for a background
   or periodic read, `checkFolderAgain` or `folderNotAnswering` for a person's request. Off Windows the check is a
   `stat`, and every answer is as today.
-- `folderReads.spec.ts` lists, for each file that asks the check, the synchronous fs and child_process calls left in
+- `folderReads.spec.ts` lists, for each file that asks the check (`lib/registry.ts` among them), the synchronous fs and child_process calls left in
   it with why each may run, and fails on a new one.
 
 ### What is seen and logged
@@ -278,6 +289,7 @@ external-resume retry loop, which ask every few seconds, answer from memory (`ch
   taken.
 - A Change agent refused for a folder that does not answer shows the client's own text for `HANDOFF_UNAVAILABLE`,
   not the folder words.
+- Other checks on a share wait behind its real-path call: a few round trips on a healthy share.
 
 ## Constraints
 
