@@ -460,32 +460,44 @@ static int lv_width(const ht_font_t *f, const char *txt, size_t len)
     }
     return w;
 }
-static int lv_layout(ht_lv_label_t *l, const ht_font_t *f, int width, int lines, bool dots)
+// Lays `text` out into its first `cap` lines; returns how many it needs and their widest in `wide`.
+static int lv_layout(const char *text, ht_lv_line_t *line, int cap, int *wide, const ht_font_t *f, int width,
+                     int lines, bool dots)
 {
-    l->lines = l->w = 0;
-    for (const char *p = l->text; *p;) {
-        bool last = dots && l->lines == lines - 1;
+    int n = 0;
+    *wide = 0;
+    for (const char *p = text; *p;) {
+        bool last = dots && n == lines - 1;
         const char *end = lv_next_line(p, width, f, last);
-        if (l->lines < HT_LV_LINES) {
-            ht_lv_line_t *ln = &l->line[l->lines];
-            ln->at = (uint16_t)(p - l->text);
+        if (n < cap) {
+            ht_lv_line_t *ln = &line[n];
+            ln->at = (uint16_t)(p - text);
             ln->len = (uint16_t)(end - p);
             ln->w = (int16_t)lv_width(f, p, ln->len);
             ln->x = (int16_t)((width - ln->w) / 2);
-            if (ln->w > l->w) l->w = ln->w;
+            if (ln->w > *wide) *wide = ln->w;
         }
-        l->lines++;
+        n++;
         p = end;
     }
-    return l->lines;
+    return n;
+}
+static int lv_label_layout(ht_lv_label_t *l, const ht_font_t *f, int width, int lines, bool dots)
+{
+    return l->lines = lv_layout(l->text, l->line, HT_LV_LINES, &l->w, f, width, lines, dots);
+}
+int ht_lv_lines(const ht_font_t *font, const char *text, int width, ht_lv_line_t *line, int max)
+{
+    int wide;
+    return lv_layout(text ? text : "", line, max, &wide, font, width, 0, false);
 }
 int ht_lv_label(ht_lv_label_t *l, const ht_font_t *font, const char *text, int width, int lines,
                 bool dots)
 {
     snprintf(l->text, sizeof l->text, "%s", text ? text : "");
     if (lines > HT_LV_LINES) lines = HT_LV_LINES;
-    int need = lv_layout(l, font, width, lines, false);
-    if (dots) lv_layout(l, font, width, lines, true);
+    int need = lv_label_layout(l, font, width, lines, false);
+    if (dots) lv_label_layout(l, font, width, lines, true);
     size_t cps = 0;
     for (const char *p = l->text; *p; ht_utf8_next(&p)) cps++;
     /*
@@ -509,7 +521,7 @@ int ht_lv_label(ht_lv_label_t *l, const ht_font_t *font, const char *text, int w
         size_t k = 0;
         for (; k < 3 && l->text[id + k]; k++) l->text[id + k] = '.';
         l->text[id + k] = 0;
-        lv_layout(l, font, width, lines, dots);
+        lv_label_layout(l, font, width, lines, dots);
     }
     if (l->lines > lines) l->lines = lines;
     return need;
@@ -607,6 +619,21 @@ bool ht_box(ht_scene_t *s, int x, int y, int w, int h, int radius, uint16_t fill
     if (radius > w / 2) radius = w / 2;
     if (radius > h / 2) radius = h / 2;
     r->box.h = (uint16_t)h; r->box.fill = fill; r->box.border = border; r->box.radius = (uint8_t)radius;
+    return true;
+}
+void ht_clip(ht_run_t *r, int y0, int y1)
+{
+    r->clip.y0 = (int16_t)y0;
+    r->clip.y1 = (int16_t)y1;
+}
+bool ht_fade(ht_scene_t *s, int x, int y, int w, int h, bool up)
+{
+    if (s->count >= HT_RUNS || w <= 0 || h <= 0 || h > 255) return false;
+    ht_run_t *r = &s->runs[s->count++];
+    memset(r, 0, sizeof *r);
+    // Not text, but the rest of the compositor reads every run's font; it is never drawn.
+    r->x = x; r->y = y; r->w = w; r->font = &ht_mono_16;
+    r->fade.h = (uint8_t)h; r->fade.up = up;
     return true;
 }
 
@@ -1012,6 +1039,7 @@ ht_rect_t ht_run_bounds(const ht_run_t *r)
     if (r->ring.set) return r->ink ? r->ink_box : (ht_rect_t){0, 0, 0, 0};
     if (r->sprite.width) return (ht_rect_t){r->x,r->y,r->sprite.width,r->sprite.height};
     if (r->box.h) return (ht_rect_t){r->x, r->y, r->w, (int16_t)r->box.h};
+    if (r->fade.h) return (ht_rect_t){r->x, r->y, r->w, r->fade.h};
     if (r->arc && ht_pfont(r->font)) {
         if (r->ink) return r->ink_box;   // laid out once, by arc_text
         // A hand-built run (no stored bounds): lay it out here.
@@ -1033,6 +1061,11 @@ ht_rect_t ht_run_bounds(const ht_run_t *r)
         int bottom = 233 - (205 * cs >> 14) + half_h + 1;
         return (ht_rect_t){left, r->arc == 2 ? HT_HEIGHT - bottom : HT_ARC_Y,
             2 * (233 - left), bottom - HT_ARC_Y};
+    }
+    if (ht_pfont(r->font) && r->clip.y1 > r->clip.y0) {
+        int top = imax(r->y, r->clip.y0), bottom = imin(r->y + r->font->height, r->clip.y1);
+        if (top >= bottom) return (ht_rect_t){0, 0, 0, 0};
+        return (ht_rect_t){r->x, top, r->w, bottom - top};
     }
     return (ht_rect_t){r->x, r->y, r->w, r->font->height};
 }
@@ -1183,9 +1216,10 @@ void ht_damage(const ht_scene_t *a, const ht_scene_t *b, ht_damage_t *d)
                     continue;
                 }
                 // Fixed-cell text only: a proportional run's glyphs move when one before them
-                // changes width, and a box has no cells. Both repaint their whole bounds instead.
+                // changes width, and a box or a fade has no cells. Each repaints its whole bounds instead.
                 if (!old->sprite.width && !next->sprite.width && !old->arc && !next->arc &&
-                    !old->ring.set && !next->ring.set && !old->box.h && !next->box.h && !ht_pfont(old->font) && !ht_pfont(next->font) &&
+                    !old->ring.set && !next->ring.set && !old->box.h && !next->box.h &&
+                    !old->fade.h && !next->fade.h && !ht_pfont(old->font) && !ht_pfont(next->font) &&
                     old->x == next->x && old->y == next->y && old->w == next->w &&
                     old->font == next->font && old->fg == next->fg && old->bg == next->bg) {
                     const char *p = old->text, *q = next->text;
@@ -1739,13 +1773,14 @@ static uint16_t lv_mix24_16(uint16_t src, uint16_t dst, unsigned a)
  * `top + (line - base) - box_h - ofs_y` (precomputed as oy), its 4-bit coverage as opacity v * 17,
  * blended into whatever is already on the frame — so text laid on a card blends into the card. The
  * pen moves by the pair advance, kerning included. Nothing is filled behind the run. Clipped to the
- * run's bounds, which are also its damage.
+ * run's bounds, which are also its damage, and to its own vertical clip.
  */
 static void prop_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     const ht_pfont_t *f = ht_pfont(r->font);
     int x1 = imax(clip.x, r->x), x2 = imin(clip.x + clip.w, r->x + r->w);
     int y1 = imax(clip.y, r->y), y2 = imin(clip.y + clip.h, r->y + f->base.height);
+    if (r->clip.y1 > r->clip.y0) { y1 = imax(y1, r->clip.y0); y2 = imin(y2, r->clip.y1); }
     if (x1 >= x2 || y1 >= y2) return;
     int pen = r->x;
     for (const char *p = r->text; *p && pen < x2;) {
@@ -1767,6 +1802,22 @@ static void prop_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
             }
         }
         pen += adv;
+    }
+}
+/*
+ * A FADE: each row of its box mixed toward the ground by its distance from the dark edge, all ground on that row and
+ * 1/h of it on the far one, blended in the panel's byte order as a proportional run's glyphs are.
+ */
+static void fade_raster(const ht_run_t *r, uint16_t ground, ht_rect_t clip, uint16_t *out)
+{
+    int h = r->fade.h;
+    int x1 = imax(clip.x, r->x), x2 = imin(clip.x + clip.w, r->x + r->w);
+    int y1 = imax(clip.y, r->y), y2 = imin(clip.y + clip.h, r->y + h);
+    for (int y = y1; y < y2; y++) {
+        int from_dark = r->fade.up ? y - r->y : r->y + h - 1 - y;
+        uint8_t m = (uint8_t)(255 * (h - from_dark) / h);
+        uint16_t *dst = out + (y - clip.y) * clip.w + x1 - clip.x;
+        for (int x = x1; x < x2; x++, dst++) *dst = panel16(lv_mix16(ground, panel16(*dst), m));
     }
 }
 static uint32_t isqrt(uint32_t v)
@@ -1866,6 +1917,7 @@ void ht_raster(const ht_scene_t *s, ht_rect_t clip, uint16_t *out)
         if (r->ring.set) { ring_raster(r, clip, out); continue; }
         if (r->box.h) { box_raster(r, clip, out); continue; }
         if (r->arc) { arc_raster(r, clip, out); continue; }
+        if (r->fade.h) { fade_raster(r, s->background, clip, out); continue; }
         if (ht_pfont(f)) { prop_raster(r, clip, out); continue; }
         int y1 = imax(clip.y, r->y), y2 = imin(clip.y + clip.h, r->y + f->height),
             x1 = imax(clip.x, r->x), x2 = imin(clip.x + clip.w, r->x + r->w);

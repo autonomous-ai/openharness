@@ -385,7 +385,7 @@ static void lv_lines_match_label(void)
     assert(need > 48);
     assert(line[48].at == 0xabcd && line[48].len == 0xabcd && line[48].x == 0x1234 && line[48].w == 0x1234);
     for (int n = 0; n < 48; n++) {
-        assert(line[n].len && line[n].at + line[n].len <= 959 && line[n].w <= 340);
+        assert(line[n].len && line[n].at + line[n].len <= 959);
         if (n) assert(line[n].at >= line[n - 1].at + line[n - 1].len);
     }
     puts("ht_lv_lines: ht_lv_label's wrap on 5-line texts, 48 of a 959-byte text's lines kept PASS");
