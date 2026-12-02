@@ -20,9 +20,11 @@ typedef struct {
     char id[16], agent[48], name[40], engine[12], machine[40], text[240], where[24];
     uint32_t received_ms, age_s;
     uint8_t act, kind, state;
-    // once: the bell counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02). `seen` is of its id,
-    // as `state` is, and a ring clears it.
+    // once: the bell counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02), and `stamp` is the
+    // daemon's of its last newness, 0: never new. `seen` is of its id, as `state` is, for as long as `once` and its stamp
+    // stay as they were: another stamp is a new need under the same id, whether or not its frame rang.
     bool ring, take, once, seen;
+    uint64_t stamp;
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];

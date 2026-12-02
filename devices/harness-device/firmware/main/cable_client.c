@@ -1205,7 +1205,12 @@ static void handle_needs(const cJSON *p)
         }
         row->ring = bool_of(it, "ring");
         row->take = bool_of(it, "take");
-        row->once = bool_of(it, "once");
+        // `once` is the stamp of the row's last newness, 0 if it was never new (C7). Any value but a whole number up to
+        // 999999999999 is no `once`: the row counts as an older daemon's does, whatever was seen of it (on doubt, ring).
+        const cJSON *once = cJSON_GetObjectItemCaseSensitive(it, "once");
+        row->once = cJSON_IsNumber(once) && once->valuedouble >= 0 && once->valuedouble <= 999999999999.0 &&
+                    once->valuedouble == (double)(uint64_t)once->valuedouble;
+        if (row->once) row->stamp = (uint64_t)once->valuedouble;
         n++;
     }
     if (ui_needs_replace(rows, n, count_of(p, "total"))) audio_notify_done();

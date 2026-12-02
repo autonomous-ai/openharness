@@ -34,12 +34,15 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
     uint8_t old_state[HT_NEEDS_MAX] = {0};
-    bool old_seen[HT_NEEDS_MAX] = {false};
+    bool old_seen[HT_NEEDS_MAX] = {false}, old_once[HT_NEEDS_MAX] = {false};
+    uint64_t old_stamp[HT_NEEDS_MAX] = {0};
     int old_count = n->count, page = n->index;
     for (int i = 0; i < old_count; i++) {
         memcpy(old_id[i], n->row[i].id, sizeof old_id[i]);
         old_state[i] = n->row[i].state;
         old_seen[i] = n->row[i].seen;
+        old_once[i] = n->row[i].once;
+        old_stamp[i] = n->row[i].stamp;
     }
     bool rings = false;
     n->count = 0;
@@ -50,11 +53,12 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         row->received_ms = now;
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
         row->seen = false;
-        // Once on the glass, it is never ahead again, whatever the list says, a ring too; and what a person saw
-        // stays seen until it rings again: that is a new need under the same id, and the bell counts it (C7).
+        // Once on the glass, it is never ahead again, whatever the list says, a ring too; and what a person saw stays
+        // seen while its `once` stamp is the one it had. Another is a new need under the same id, and the bell counts it,
+        // rung or not: every frame of the row has its stamp, and the one that rang may be lost (C7, the PM's answer e).
         for (int j = 0; j < old_count; j++) {
             if (strcmp(old_id[j], row->id)) continue;
-            row->seen = old_seen[j] && !row->ring;
+            row->seen = old_seen[j] && old_once[j] == row->once && (!row->once || old_stamp[j] == row->stamp);
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
         }
         rings |= row->ring;
