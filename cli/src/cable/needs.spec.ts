@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { cardAct, Needs, NeedsDial, type NeedRow } from './needs.js'
-import type { NoticeRules } from './noticeRules.js'
+import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 
 const CLOCK = 1_700_000_000_000
@@ -10,7 +10,7 @@ const card = (over: Partial<NeedCard> = {}): NeedCard => ({
   session: 'claude:S1', at: CLOCK, newAt: 1_000, ...over,
 })
 
-/** The rules as they ship, and with Clarify on. */
+/** The rules with Clarify off by its switch, and on. */
 const OFF: NoticeRules = { clarify: false }
 const ON: NoticeRules = { clarify: true }
 /** No agent whose prompt came in Clarify's turn. */
@@ -167,7 +167,7 @@ describe("a card's button", () => {
   const CLAUDE: Partial<NeedCard> = { engine: 'claude', session: 'claude:S1' }
   const CODEX: Partial<NeedCard> = { engine: 'codex', session: 'codex:S1' }
 
-  // Diego, 2026-11-30: written, and off until he turns it on.
+  // Kept so it can be turned off fast (Diego, 2026-12-02).
   it.each<[string, Partial<NeedCard>]>([
     ['Claude Code', CLAUDE], ['Codex', CODEX], ['no engine', { engine: undefined, session: undefined }],
   ])('is never Clarify while it is off: %s', (_, caller) => {
@@ -215,6 +215,12 @@ describe("a card's button", () => {
     const acts = (rules: NoticeRules) => desk(cards, rules).needs.rows().map((each) => each.act)
     expect(acts(OFF)).toEqual(['v', 'v', ''])
     expect(acts(ON)).toEqual(['vc', 'v', ''])
+  })
+
+  // Diego, 2026-12-02: Clarify is on.
+  it('is Voice and Clarify on a Claude Code card by the rules as they ship, Voice alone on a Codex one', () => {
+    const cards = [card(), card({ id: 'bbbbbbbb', agentId: 'a2', ...CODEX })]
+    expect(desk(cards, NOTICE_RULES).needs.rows().map(({ act }) => act)).toEqual(['vc', 'v'])
   })
 
   it('asks for a route at most once a second an agent, over all its cards and all the dials', () => {

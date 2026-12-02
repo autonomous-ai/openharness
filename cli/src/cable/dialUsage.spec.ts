@@ -1717,9 +1717,7 @@ describe('the dial skill\'s use', () => {
 // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Outcomes": each waiting card shown becomes one of these, by its
 // kind of agent.
 describe('a waiting card: what it became', () => {
-  // Every end but Clarify's, which asks the agent back and is told to no count (Diego, 2026-12-01).
-  type WaitingEnd = Exclude<NoticeEnd, 'clarified'>
-  type Outcomes = Record<WaitingEnd, readonly [prompted: WaitingOutcome, notPrompted: WaitingOutcome]>
+  type Outcomes = Record<NoticeEnd, readonly [prompted: WaitingOutcome, notPrompted: WaitingOutcome]>
   /** What each end is, prompted and not, for an agent whose prompts the devices hear. */
   const HEARD = {
     done: ['answered_under_30s', 'unprompted'],
@@ -1735,11 +1733,14 @@ describe('a waiting card: what it became', () => {
     // The person's words, which may answer another of its agent's asks.
     spoken: ['maybe', 'maybe'],
     said: ['maybe', 'maybe'],
-    // No waiting card has these.
+    // No waiting card has these; Clarify's is Claude Code's alone.
     prompted: ['maybe', 'none'],
     turned: ['maybe', 'none'],
     replaced: ['maybe', 'none'],
+    clarified: ['maybe', 'none'],
   } as const satisfies Outcomes
+  /** Claude Code's: Clarify asked it back, which is no answer, whoever prompted it (D3 of the notice-long design). */
+  const CLAUDE = { ...HEARD, clarified: ['clarified', 'clarified'] } as const satisfies Outcomes
   /** The same for one whose prompts they do not: its agent's word alone. */
   const UNHEARD = {
     done: ['answered_under_30s', 'answered_under_30s'],
@@ -1756,11 +1757,12 @@ describe('a waiting card: what it became', () => {
     prompted: ['unknown', 'unknown'],
     turned: ['unknown', 'unknown'],
     replaced: ['unknown', 'unknown'],
+    clarified: ['unknown', 'unknown'],
   } as const satisfies Outcomes
-  const KINDS = { claude: HEARD, codex: HEARD, claude_pane: UNHEARD, codex_pane: UNHEARD, other: UNHEARD } as const satisfies
+  const KINDS = { claude: CLAUDE, codex: HEARD, claude_pane: UNHEARD, codex_pane: UNHEARD, other: UNHEARD } as const satisfies
     Record<DialWaitingAgent, Outcomes>
   const ROWS = (Object.entries(KINDS) as Array<[DialWaitingAgent, Outcomes]>).flatMap(([agent, ends]) =>
-    (Object.entries(ends) as Array<[WaitingEnd, Outcomes[WaitingEnd]]>).flatMap(([end, [prompted, notPrompted]]) =>
+    (Object.entries(ends) as Array<[NoticeEnd, Outcomes[NoticeEnd]]>).flatMap(([end, [prompted, notPrompted]]) =>
       [[agent, end, true, prompted], [agent, end, false, notPrompted]] as const))
   /** From its showing to its agent's close; a clock set back in between is the first. */
   const TIMES: Array<[number, DialWaitingTime]> = [
@@ -1820,14 +1822,20 @@ describe('a waiting card: what it became', () => {
     expect(added).toEqual(['dial_notice_waiting_claude_pane_installation_days', 'dial_notice_waiting_claude_pane_unknown'])
   })
 
-  it('what the table gives, each shown and each flag are exactly the contract\'s forty-four names', () => {
+  it('a Claude Code card Clarify ended adds its kind\'s flag and one clarified, and no other end', () => {
+    const { usage, added } = rig()
+    usage.waitingEnded('claude', waitingOutcome('claude', 'clarified', false, 0))
+    expect(added).toEqual(['dial_notice_waiting_claude_installation_days', 'dial_notice_waiting_claude_clarified'])
+  })
+
+  it('what the table gives, each shown and each flag are exactly the contract\'s forty-five names', () => {
     const { usage, added } = rig()
     for (const agent of Object.keys(KINDS) as DialWaitingAgent[]) usage.waitingShown(agent)
     for (const [agent, end, prompted] of ROWS) {
       for (const [ms] of TIMES) usage.waitingEnded(agent, waitingOutcome(agent, end, prompted, ms))
     }
     const names = DIAL_DEVICE_METRICS.filter((metric) => metric.startsWith('dial_notice_waiting_')).sort()
-    expect(names).toHaveLength(44)
+    expect(names).toHaveLength(45)
     expect([...new Set(added)].sort()).toEqual(names)
   })
 })
