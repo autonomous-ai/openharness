@@ -198,17 +198,35 @@ static void other_fields(void) {
         unsigned before = beeps;
         assert(kept("ring", not_true[i]) && !rows[1].ring && beeps == before);
         assert(kept("take", not_true[i]) && !rows[1].take);
-        assert(kept("once", not_true[i]) && !rows[1].once);
     }
     unsigned before = beeps;
     assert(kept("ring", "true") && rows[1].ring && !rows[1].take && !rows[1].once && beeps == before + 1);
     assert(kept("take", "true") && rows[1].take && !rows[1].ring && !rows[1].once && beeps == before + 1);
-    // `once` (C7): a bell mark, never a ring, and never a `seen` of the frame's own.
-    assert(kept("once", "true,\"seen\":true") && rows[1].once && !rows[1].ring && !rows[1].take && beeps == before + 1);
-    assert(!needs.row[1].seen);
+    // `once` (C7, the PM's answer e): the stamp of the row's last newness, 0 if it was never new. A bell mark, never a
+    // ring, and never a `seen` of the frame's own.
+    static const struct { const char *json; uint64_t stamp; } stamps[] = {
+        {"0", 0}, {"1", 1}, {"7.0", 7}, {"1e3", 1000}, {"999999999999", 999999999999u}};
+    for (unsigned i = 0; i < sizeof stamps / sizeof *stamps; i++)
+        assert(kept("once", stamps[i].json) && rows[1].once && rows[1].stamp == stamps[i].stamp && !rows[1].ring &&
+               !rows[1].take && beeps == before + 1);
+    assert(kept("once", "5,\"seen\":true") && rows[1].once && !needs.row[1].seen);
+    // Any other is no `once` (on doubt, ring): the row counts as an older daemon's does, whatever was seen of it.
+    static const char *const no_stamp[] = {"true", "false", "-1", "0.5", "999999999999.5", "1000000000000", "1e999",
+                                           "-1e999", "\"5\"", "null", "[]", "{}", "-"};
+    for (unsigned i = 0; i < sizeof no_stamp / sizeof *no_stamp; i++) {
+        assert(kept("once", "5"));
+        needs.row[1].seen = true;
+        assert(kept("once", no_stamp[i]) && !rows[1].once && !rows[1].stamp && !needs.row[1].seen);
+    }
+    // What a person saw stays seen with the stamp it had, and not with another.
+    assert(kept("once", "5"));
+    needs.row[1].seen = true;
+    assert(kept("once", "5") && needs.row[1].seen);
+    assert(kept("once", "6") && !needs.row[1].seen);
     // A row that rings and does not fit rings nothing: an id of 16, with its ring behind it.
     assert(!kept("id", "\"0123456789abcdef\",\"ring\":true") && beeps == before + 1);
 }
+static size_t fullest;
 static void lists(void) {
     static const struct { const char *json; int total; } totals[] = {
         {"0", 0}, {"2", 2}, {"999", 999}, {"1000", 999}, {"1e999", 999}, {"-1", 0}, {"\"7\"", 0}, {"null", 0}};
@@ -247,11 +265,13 @@ static void lists(void) {
         for (int c = 0; c < 239; c++) strcat(wire, "\\\"");
         n = strlen(wire);
         snprintf(wire + n, sizeof wire - n, "\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"where\":\"%023d\","
-            "\"ring\":true,\"take\":true,\"once\":true}", i);
+            "\"ring\":true,\"take\":true,\"once\":999999999999}", i);
     }
-    assert(strlen(wire) + 2 <= 7936);
+    fullest = strlen(wire) + 2;
+    assert(fullest <= 7936);
     before = beeps; end();
-    assert(row_count == 8 && row_total == 999 && beeps == before + 1 && strlen(rows[7].text) == 239 && rows[7].once);
+    assert(row_count == 8 && row_total == 999 && beeps == before + 1 && strlen(rows[7].text) == 239 && rows[7].once &&
+           rows[7].stamp == 999999999999u);
     // Out of memory at any point of the parse: no row of it is taken, and the ones there stay.
     begin("2"); row("one", NULL, NULL); strcat(wire, ","); row("two", "ring", "true"); strcat(wire, "]}");
     unsigned first = allocations; deliver(); unsigned count = allocations - first;
@@ -325,7 +345,8 @@ int main(void) {
     capability(); text_fields(); other_fields(); lists(); clarify();
     assert(!s_unknown);
     printf("Needs off the wire: each field at and over its limit, nine rows, lists that are none, every allocation failure, "
-           "the capability and the session's end; %u lists and %u results PASS\n", replaces, results);
+           "the capability and the session's end; %u lists and %u results, the fullest %zu B PASS\n", replaces, results,
+           fullest);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-cable-needs-') as folder:

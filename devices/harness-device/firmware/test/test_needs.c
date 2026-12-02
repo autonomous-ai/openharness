@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(ht_need_t) < 448, "one row");
+_Static_assert(sizeof(ht_need_t) <= 448, "one row");   // 436 B before `once` carried its stamp (C7)
 _Static_assert(sizeof(ht_needs_t) < 4096, "every row and the screen");
 
 static ht_needs_t n;
@@ -713,12 +713,18 @@ static void once(void)
     assert(ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
     ht_needs_replace(&n, rows, 3, 3, 14000);
     assert(!ht_needs_counts(&n, "x"));
-    // The daemon sends it without `once` again: it counts as any row does.
+    // The daemon sends it without `once` again: it counts as any row does, and with it again it is new (stamps()).
     rows[0].once = rows[1].once = false;
     ht_needs_replace(&n, rows, 3, 3, 15000);
     assert(ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
     rows[0].once = rows[1].once = true;
     ht_needs_replace(&n, rows, 3, 3, 16000);
+    assert(!n.row[0].seen && !n.row[1].seen && ht_needs_counts(&n, "x"));
+    ht_needs_open(&n, "a", false, 16500);
+    ht_needs_saw(&n);
+    assert(ht_needs_turn(&n, 1));
+    ht_needs_saw(&n);
+    ht_needs_aside(&n);
     assert(!ht_needs_counts(&n, "x"));
     // Gone and back, it is new; so is every row after a replug or a reboot.
     ht_needs_replace(&n, rows + 1, 2, 2, 17000);
@@ -727,8 +733,8 @@ static void once(void)
     ht_needs_forget(&n);
     ht_needs_replace(&n, rows, 3, 3, 19000);
     assert(!n.row[0].seen && !n.row[1].seen && !n.row[2].seen && ht_needs_agents(&n) == 2);
-    // Rung again under its id, as a quiet card is when its turn ends with the person gone: it is new, and counts until a
-    // person sees its page again.
+    // New again under its id, as a quiet card is when its turn ends with the person gone: its stamp is another, its frame
+    // rings, and it counts until a person sees its page again.
     ht_needs_open(&n, "a", false, 20000);
     ht_needs_saw(&n);
     assert(ht_needs_turn(&n, 1));
@@ -736,6 +742,7 @@ static void once(void)
     ht_needs_aside(&n);
     assert(!ht_needs_counts(&n, "x"));
     rows[0].ring = rows[0].take = true;
+    rows[0].stamp = 21000;
     assert(ht_needs_replace(&n, rows, 3, 3, 21000));
     assert(!n.row[0].seen && n.row[1].seen && ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 2);
     // Its page was on the glass, so it does not open by itself again, `take` or not: the bell is how it is found.
@@ -743,6 +750,67 @@ static void once(void)
     rows[0].ring = false;
     ht_needs_replace(&n, rows, 3, 3, 22000);
     assert(!n.row[0].seen && ht_needs_counts(&n, "x"));
+}
+// Every row's page on the glass and seen, and the screen closed.
+static void see_all(uint32_t now)
+{
+    assert(ht_needs_open(&n, n.row[0].id, false, now));
+    ht_needs_saw(&n);
+    while (ht_needs_turn(&n, 1)) ht_needs_saw(&n);
+    ht_needs_aside(&n);
+    for (int i = 0; i < n.count; i++) assert(n.row[i].seen);
+}
+// The PM's answer e (2026-12-02): `once` carries a stamp of the row's last newness, 0 if it was never new. What a person saw
+// stays seen while the stamp is the one it had; another is a new need under the same id. A ring has no say: the one frame
+// that rang may be lost on the cable, and every frame of the row has its stamp.
+static void stamps(void)
+{
+    ht_need_t rows[2] = {row("a", "x", false), row("b", "y", false)};
+    rows[0].once = rows[1].once = true;
+    rows[0].stamp = 999999999999u;
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, rows, 2, 2, 10000);
+    see_all(11000);
+    assert(!ht_needs_agents(&n));
+    // The same stamps, 0 as well: still seen.
+    ht_needs_replace(&n, rows, 2, 2, 12000);
+    assert(n.row[0].seen && n.row[1].seen && !ht_needs_agents(&n));
+    // Rung with the stamp it had: it beeps, and stays seen.
+    rows[0].ring = true;
+    assert(ht_needs_replace(&n, rows, 2, 2, 13000));
+    assert(n.row[0].seen && !ht_needs_counts(&n, "x"));
+    // New again, and the frame that rang was lost: the next one has the new stamp and no ring, and it counts.
+    rows[0].ring = false;
+    rows[0].stamp = 999999999998u;
+    assert(!ht_needs_replace(&n, rows, 2, 2, 14000));
+    assert(!n.row[0].seen && ht_needs_counts(&n, "x") && n.row[1].seen && ht_needs_agents(&n) == 1);
+    ht_needs_replace(&n, rows, 2, 2, 15000);
+    assert(!n.row[0].seen && ht_needs_agents(&n) == 1);   // and stays so until a person sees it
+    // From 0, the stamp of a row never new, to any other.
+    see_all(16000);
+    rows[1].stamp = 1;
+    ht_needs_replace(&n, rows, 2, 2, 17000);
+    assert(n.row[0].seen && !n.row[1].seen && ht_needs_counts(&n, "y"));
+    // Its `once` gone, then back with the stamp it had: neither is the row that was seen, so it counts.
+    see_all(18000);
+    rows[1].once = false;
+    ht_needs_replace(&n, rows, 2, 2, 19000);
+    assert(!n.row[1].seen && ht_needs_counts(&n, "y"));
+    see_all(20000);
+    rows[1].once = true;
+    ht_needs_replace(&n, rows, 2, 2, 21000);
+    assert(!n.row[1].seen && ht_needs_counts(&n, "y"));
+    // A row with no `once` on either side, as every row of an older daemon: what was seen stays seen, and it counts.
+    see_all(22000);
+    rows[1].once = false;
+    ht_needs_replace(&n, rows, 2, 2, 23000);
+    see_all(24000);
+    ht_needs_replace(&n, rows, 2, 2, 25000);
+    assert(n.row[1].seen && ht_needs_counts(&n, "y") && !ht_needs_counts(&n, "x"));
+    // Kept by id, in whatever order the list comes.
+    ht_need_t moved[2] = {rows[1], rows[0]};
+    ht_needs_replace(&n, moved, 2, 2, 26000);
+    assert(!strcmp(n.row[1].id, "a") && n.row[1].seen && n.row[0].seen);
 }
 static void forgotten(void)
 {
@@ -844,6 +912,7 @@ int main(void)
     ages();
     agents();
     once();
+    stamps();
     forgotten();
     anything();
     printf("needs: PASS (states by id, twelve guards, 2 s and 0.7 s, pages, one send at a time, 80 s, ages); "
