@@ -1446,6 +1446,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     relaunchMarks,
     // Built further down: told when an attach finds its last turn already over, never now.
     settled: (sessionId) => mirror.settled(sessionId),
+    // Built further down: asked when an attach follows Harness's relaunch of an engine, never now.
+    turnRunning: (sessionId) => turnStartedAt.has(sessionId),
     // Built further down: asked when an attach has folded a transcript, never now.
     tokenUsage: { changed: target => usageLink.port.changed(target) },
   })
