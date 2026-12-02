@@ -7,6 +7,7 @@ import { NOTICE_FULL_MAX_BYTES, NOTICE_LINE_MAX_BYTES, noticeKind } from '../lib
 import { errorKind } from '../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
 import { SHOWN_ONLY_PREFIX } from './cableSession.js'
+import { dialText } from './dialText.js'
 import {
   cardId, NOTICE_KEY_MAX_CHARS, NOTICE_KEYS_MAX, NOTICE_WAITING_MAX, NOTICES_PENDING_MAX, type StoredNotice,
 } from './notices.js'
@@ -34,6 +35,11 @@ type Dropped = 'long' | 'json' | 'version' | 'shape' | 'unreadable'
 const sized = (value: unknown, min: number, max: number): value is string =>
   typeof value === 'string' && value.length >= min && value.length <= max
 
+/** A text the dial draws something of, within [max] bytes: one of spaces and line breaks alone cleans to '', and no card
+ *  the desk makes is like that. */
+const drawn = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && Buffer.byteLength(value) <= max && dialText(value, max) !== ''
+
 const isWho = (who: unknown): boolean => {
   if (typeof who !== 'object' || who === null) return false
   const { name, engine, machine } = who as Record<string, unknown>
@@ -47,8 +53,8 @@ const isStoredNotice = (card: unknown): card is StoredNotice => {
   return sized(agentId, 1, 64)
     && Array.isArray(keys) && keys.length <= NOTICE_KEYS_MAX && keys.every((key) => sized(key, 1, NOTICE_KEY_MAX_CHARS))
     && sized(id, 0, 64) && id.startsWith(SHOWN_ONLY_PREFIX)
-    && typeof line === 'string' && line !== '' && Buffer.byteLength(line) <= NOTICE_LINE_MAX_BYTES
-    && (full === undefined || (typeof full === 'string' && full !== '' && Buffer.byteLength(full) <= NOTICE_FULL_MAX_BYTES))
+    && drawn(line, NOTICE_LINE_MAX_BYTES)
+    && (full === undefined || drawn(full, NOTICE_FULL_MAX_BYTES))
     && sized(host, 0, 32)
     && (who === undefined || isWho(who))
     && typeof at === 'number' && Number.isSafeInteger(at) && at >= 0
