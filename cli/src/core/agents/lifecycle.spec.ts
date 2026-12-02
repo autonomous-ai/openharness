@@ -312,6 +312,16 @@ describe('stopping, purging and resuming an agent', () => {
       expect(await busy.lifecycle.resumeAgent('a1')).toEqual({ ok: false, error: 'AGENT_BUSY' })
       expect(folderNotAnswering).not.toHaveBeenCalled()
     })
+
+    // The folder's ask can take 2 s, and resume joins no job until it runs: a delete started meanwhile passed its
+    // own check, so the second look is what keeps the two apart.
+    it('waits when a purge begins while the folder is asked', async () => {
+      const { lifecycle } = setup()
+      const busy = vi.spyOn(lifecycle.purgeAgentService, 'busy').mockReturnValue(false)
+      vi.mocked(folderNotAnswering).mockImplementationOnce(async () => { busy.mockReturnValue(true); return null })
+      expect(await lifecycle.resumeAgent('a1')).toEqual({ ok: false, error: 'AGENT_BUSY' })
+      expect(vi.mocked(createResumeAgentService).mock.results.at(-1)!.value).not.toHaveBeenCalled()
+    })
   })
 })
 

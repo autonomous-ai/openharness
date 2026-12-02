@@ -65,3 +65,25 @@ it('the conversation\'s folder is asked after the search answers; nothing is ask
   expect(await inspect(request)).toEqual(externalUnavailable())
   expect(checkFolder).not.toHaveBeenCalled()
 })
+
+// The final read before an admission: its folder, which can take 2 s, is asked first, so the owner and turn the
+// admission acts on are the search's latest. A read naming another folder asks that one too: the caller admits nothing on it.
+it('a read given the folder it was read in before asks that folder first, and again only for another folder', async () => {
+  const session = { ...request, cwd: '/work/proj', title: '', origin: 'terminal' as const, mtime: 1, transcriptPath: null }
+  let answer!: (value: FolderAnswer) => void
+  const checkFolder = vi.fn((_: string) => new Promise<FolderAnswer>(resolve => { answer = resolve }))
+  const call = vi.fn(async (): Promise<ExternalSessionAnswer> => ({ ...free, session }))
+  const inspect = createExternalInspector({ call, generation: () => 1, checkFolder })
+  const reading = inspect(request, '/work/proj')
+  await Promise.resolve()
+  expect(checkFolder).toHaveBeenCalledExactlyOnceWith('/work/proj')
+  expect(call).not.toHaveBeenCalled()
+  answer('folder')
+  expect(await reading).toEqual({ ...free, session, folder: 'folder' })
+  expect(checkFolder).toHaveBeenCalledOnce()
+
+  checkFolder.mockClear()
+  checkFolder.mockResolvedValueOnce('folder').mockResolvedValueOnce('missing')
+  expect(await inspect(request, '/work/old')).toEqual({ ...free, session, folder: 'missing' })
+  expect(checkFolder.mock.calls).toEqual([['/work/old'], ['/work/proj']])
+})

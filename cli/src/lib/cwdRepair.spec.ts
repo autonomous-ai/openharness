@@ -184,6 +184,30 @@ describe('repairProjectCwds on a folder whose computer may not answer', () => {
     expect(check.asked).toContain(dead)
   })
 
+  // A row whose folder changed after the ask: resolved unasked, on a computer that does not answer, it held the start.
+  it('a row whose folder was not asked is left as is, its folder never resolved', async () => {
+    const resolved: string[] = []
+    vi.doMock('node:fs', async (original) => {
+      const fs = await original<typeof import('node:fs')>()
+      const realpathSync = Object.assign((path: Parameters<typeof fs.realpathSync>[0], options?: Parameters<typeof fs.realpathSync>[1]) => {
+        resolved.push(String(path))
+        return fs.realpathSync(path, options)
+      }, { native: fs.realpathSync.native })
+      return { ...fs, realpathSync }
+    })
+    const { registry, store, repairClaudeCwd, project, open, bind, log } = await fixture()
+    const cli = join(project, 'cli')
+    const unasked = join(project, 'web')
+    mkdirSync(unasked)
+    const row = await bind(await open('a', '%1', project), 'sess-a', [cli, project])
+    registry.setCwd(row.agentId, cli)
+    const checkFolder = async (_: string): Promise<FolderAnswer> => { registry.setCwd(row.agentId, unasked); return 'folder' }
+
+    expect(await repairClaudeCwd({ registry, stoppedAgents: store, log, checkFolder })).toEqual({ registry: 0, archived: 0 })
+    expect(registry.byAgent(row.agentId)?.cwd).toBe(unasked)
+    expect(resolved).not.toContain(unasked)
+  })
+
   it('a fork whose folder answers or is missing inherits as today', async () => {
     const { registry, store, repairClaudeCwd, project, open, bind, log } = await fixture()
     const gone = join(project, 'gone')
