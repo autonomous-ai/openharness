@@ -193,8 +193,10 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       }
       handle.applied = frame.serial
       // The dead turn is the transcript's last only until the new engine's own prompt, at which every fold ends it. Kept
-      // past it, the byte outlived what it marked: a transcript rewritten since closed the turn found open there.
-      if (handle.abandonAt !== undefined && frame.events.some(event => event.type === 'turn_started')) handle.abandonAt = undefined
+      // past it, the byte outlived what it marked: a transcript rewritten since closed the turn found open there. Not a
+      // turn begun with no prompt: amp opens one when its prompt record is missing, and with no record to end it at, a
+      // fold without the byte runs the dead turn on into the new one.
+      if (handle.abandonAt !== undefined && frame.events.some(event => event.type === 'turn_started' && event.payload.userMessage)) handle.abandonAt = undefined
       if (frame.offset !== undefined) { handle.offset = frame.offset; handle.stamp = frame.stamp }
       if (!handle.closing || frame.turn.identity !== handle.turn.identity) handle.turn = frame.turn
       handle.quietUntil = 0
