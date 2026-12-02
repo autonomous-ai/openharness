@@ -535,6 +535,138 @@ describe('Watcher.hold and release', () => {
   })
 })
 
+describe('Watcher, while its delivery is off', () => {
+  // In the child: the tail of `file` for `engine`, delivered while `on` is true. Only what is said goes to its output, so
+  // the tail's own log line is not read as what it said.
+  const TAILED = `const { Watcher } = await src('watcher/watcher.ts'), fs = await import('node:fs'), [file, engine] = args
+    console.log = () => {}
+    let on = true
+    const tailed = async (options = {}) => {
+      const watcher = new Watcher(options), lines = []
+      watcher.on('line', (event) => lines.push(event.text))
+      await watcher.addSession({ sessionId: 's1', engine, transcriptPath: file }, { deliveryAllowed: () => on })
+      return { watcher, lines, drain: () => watcher.pollSession('s1') }
+    }
+    const append = (text) => fs.appendFileSync(file, text)
+  `
+  // Each case runs in a process of its own, bounded: a drain that never returns must not stop this one.
+  const inTail = async (body: string, engine = 'codex') => {
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-off-'))
+    cleanup.push(dir)
+    const transcriptPath = join(dir, 'session.jsonl')
+    await writeFile(transcriptPath, '{"n":0}\n')
+    return inChild(TAILED + body, [transcriptPath, engine], 10_000)
+  }
+
+  it.each(['codex', 'cursor'])('%s: a drain asked during a hold returns once the hold lets go with delivery off, and so does the next, delivering nothing', async (engine) => {
+    const run = await inTail(`const { watcher, lines, drain } = await tailed()
+      const hold = await watcher.hold('s1', file)
+      append('{"n":1}\\n')
+      await watcher.pollAll()
+      let settled = false
+      const during = drain().then(() => { settled = true })
+      await new Promise((done) => setImmediate(done))
+      const settledWhileHeld = settled
+      on = false
+      hold.release()
+      await during
+      await drain()
+      say({ settledWhileHeld, lines })`, engine)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ settledWhileHeld: false, lines: [] })
+  })
+
+  it('a drain asked during a hold while delivery is off waits for the hold, and reads on if delivery is back on by then', async () => {
+    const run = await inTail(`const { watcher, lines, drain } = await tailed()
+      const hold = await watcher.hold('s1', file)
+      append('{"n":1}\\n')
+      on = false
+      let settled = false
+      const during = drain().then(() => { settled = true })
+      await new Promise((done) => setImmediate(done))
+      const settledWhileHeld = settled
+      on = true
+      hold.release()
+      await during
+      say({ settledWhileHeld, lines })`)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ settledWhileHeld: false, lines: ['{"n":1}'] })
+  })
+
+  it.each(['codex', 'cursor'])('%s: a drain returns while delivery is off and its watch asked for a read', async (engine) => {
+    const run = await inTail(`const { watcher, lines, drain } = await tailed()
+      watcher.start()
+      on = false
+      watcher.watcher.emit('unlink', file)
+      await drain()
+      say({ lines })
+      await watcher.stop()`, engine)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ lines: [] })
+  })
+
+  it('lines written while delivery is off are delivered once each, in order, a line cut across the switch whole, once it is on and the tail drained', async () => {
+    const run = await inTail(`const { watcher, lines, drain } = await tailed()
+      append('{"n":1}\\n{"n":2')
+      await drain()
+      const hold = await watcher.hold('s1', file)
+      await watcher.pollAll()
+      on = false
+      hold.release()
+      append('}\\n{"n":3}\\n')
+      await drain()
+      const whileOff = [...lines]
+      append('{"n":4}\\n')
+      on = true
+      await drain()
+      await drain()
+      say({ whileOff, lines })`)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ whileOff: ['{"n":1}'], lines: ['{"n":1}', '{"n":2}', '{"n":3}', '{"n":4}'] })
+  })
+
+  it('lines written while delivery is off are delivered once each, in order, when a hold lets go with delivery back on', async () => {
+    const run = await inTail(`const { watcher, lines, drain } = await tailed()
+      const first = await watcher.hold('s1', file)
+      append('{"n":1}\\n')
+      await watcher.pollAll()
+      on = false
+      first.release()
+      append('{"n":2}\\n')
+      await drain()
+      const whileOff = [...lines]
+      const second = await watcher.hold('s1', file)
+      append('{"n":3}\\n')
+      on = true
+      const after = drain()
+      second.release()
+      await after
+      await drain()
+      say({ whileOff, lines })`)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ whileOff: [], lines: ['{"n":1}', '{"n":2}', '{"n":3}'] })
+  })
+
+  it('a drain while delivery is off does not wait on a read in progress, and that read delivers nothing', async () => {
+    const run = await inTail(`const { open } = await import('node:fs/promises'), asked = Promise.withResolvers(), opening = Promise.withResolvers()
+      const { lines, drain } = await tailed({ openFile: async (path) => { asked.resolve(); await opening.promise; return open(path, 'r') } })
+      append('{"n":1}\\n')
+      const reading = drain()
+      // The read has passed its first look at the gate.
+      await asked.promise
+      on = false
+      const off = await within(() => drain())
+      opening.resolve()
+      await reading
+      const whileOff = [...lines]
+      on = true
+      await drain()
+      say({ off, whileOff, lines })`)
+    expect(run.ended, 'the drain did not return').toBe(true)
+    expect(run.said).toEqual({ off: {}, whileOff: [], lines: ['{"n":1}'] })
+  })
+})
+
 describe('Watcher, at its edges', () => {
   const fresh = async (content = '') => {
     const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-edges-'))
