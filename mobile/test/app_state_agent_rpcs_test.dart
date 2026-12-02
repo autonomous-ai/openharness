@@ -2035,6 +2035,20 @@ void main() {
       },
     );
 
+    // The machine's `{error}` arrives as a refusal (ws_conn.dart `_dispatch`). Read as UNREACHABLE,
+    // New never heard NOT_FOUND for a folder gone from the computer, and kept sending it as `cwd`.
+    test('a folder the machine refuses to list says why', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['fs_list_dir'] = (_) => throw refusal('NOT_FOUND');
+
+      expect(await rig.app.listRemoteFolder('m', '/gone'), {
+        'error': 'NOT_FOUND',
+      });
+    });
+
     test(
       'a model subscription reading asks only its selected computer',
       () async {

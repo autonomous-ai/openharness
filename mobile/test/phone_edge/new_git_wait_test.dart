@@ -7,6 +7,7 @@ import 'package:harness_mobile/phone/new_agent_draft.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
 import 'package:harness_mobile/phone/tty_controls.dart' show TtyFormRow;
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
 
 import 'edge_fixture.dart';
 
@@ -28,9 +29,18 @@ class _SlowGitConn extends EdgeConn {
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) {
+  }) async {
     if (type != 'git_project_info') {
-      return super.request(type, payload: payload, timeout: timeout);
+      final answer = await super.request(
+        type,
+        payload: payload,
+        timeout: timeout,
+      );
+      // The real connection throws an answer that carries `error` (ws_conn.dart `_dispatch`).
+      if (answer['error'] case final String code) {
+        throw WsRequestFailure(responseType: '${type}_result', code: code);
+      }
+      return answer;
     }
     requests.add(type);
     (payloads[type] ??= []).add(payload);
@@ -157,7 +167,7 @@ void main() {
   });
 
   for (final (name, listing) in [
-    ('could not say', {'error': 'UNREACHABLE'}),
+    ('refuses another way', {'error': 'PERMISSION_DENIED'}),
     ('lists it', {'path': gone, 'entries': <Object>[]}),
   ]) {
     testWidgets('a folder that is not a repository, which the computer '
