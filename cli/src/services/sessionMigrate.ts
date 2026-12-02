@@ -20,6 +20,7 @@ import { claudeSessionPath, codexRolloutPath, convertSession, MIGRATE_ENGINES, w
 import { launchCodexHome, sessionClaudeHome } from '../lib/engineHomes.js'
 import { commandOutputInInteractiveShell } from '../lib/engineLaunch.js'
 import { probeEngines } from '../lib/engineProbe.js'
+import { checkFolderAgain } from '../lib/folderCheck.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { errorKind } from '../lib/log.js'
 import { isSubagentTranscript } from '../lib/subagentTranscript.js'
@@ -121,8 +122,11 @@ async function migrate(deps: MigrateDeps, agentId: string, target: MigrateEngine
   const from = session.engine
   if (!(MIGRATE_ENGINES as readonly string[]).includes(from) || from === target) throw new MigrateError('BAD_ENGINE')
   const cwd = session.cwd
-  // A row bound to a subagent's file holds the subagent's session, not this agent's own (lib/agentHandoff.ts).
-  if (!session.sessionId || session.identityHold || !cwd || !isAbsolute(cwd) || !isFolder(cwd)
+  // A row bound to a subagent's file holds the subagent's session, not this agent's own (lib/agentHandoff.ts). Its
+  // folder is asked with a call before the stat (lib/folderCheck.ts): on Windows in the core's process, where a stat of a
+  // share whose computer does not answer holds the whole core for 43 s.
+  if (!session.sessionId || session.identityHold || !cwd || !isAbsolute(cwd)
+    || await checkFolderAgain(cwd) === 'not-answering' || !isFolder(cwd)
     || session.transcriptPath && isSubagentTranscript(session.transcriptPath)) throw new MigrateError('NO_SESSION')
   // The same evidence the handoff reads a transcript on: a path the core vouches is this engine's file.
   const home = session.codexHome ?? null
