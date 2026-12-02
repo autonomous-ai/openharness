@@ -17,7 +17,7 @@
 
 import type { LiveEvent, TurnState } from '../../lib/normalize.js'
 import { newTurnState } from '../../lib/normalize.js'
-import { oversizeRow, readStorePages, utf8Bytes, type PageColumn } from '../../lib/sqlitePage.js'
+import { oversizeRow, readStorePages, utf8Bytes, unseededLog, type PageColumn, type UnseededLog } from '../../lib/sqlitePage.js'
 import { devinMessageToEvents, type DvMessage } from './normalizer.js'
 import { DevinErrorTail } from './errorLog.js'
 
@@ -135,9 +135,11 @@ export class DevinReader {
   private state: TurnState = newTurnState()
   private lastMessageAt: string | null = null
   private readonly errors: DevinErrorTail
+  private readonly unseeded: UnseededLog
 
   constructor(private readonly deps: DevinReaderDeps) {
     this.errors = new DevinErrorTail(deps.devinHome, deps.sessionId)
+    this.unseeded = unseededLog('devin', deps.sessionId)
   }
 
   get turnOpen(): boolean { return this.state.turnOpen }
@@ -167,8 +169,9 @@ export class DevinReader {
    */
   private async seed(): Promise<void> {
     const all = await loadDevinMessages(this.deps.dbPath, this.deps.sessionId)
-    if (!all) return
+    if (!all) { this.unseeded.unanswered(); return }
     this.hydrated = true
+    this.unseeded.seeded()
     this.hydrate(all)
     // The one case where replaying matters: we attached to a turn that is ALREADY stuck open because it died before
     // the daemon (re)started. Its failure is in the log but behind our offset, so look back explicitly — otherwise a

@@ -168,6 +168,31 @@ d('DevinReader turn close', () => {
     expect(JSON.stringify(events)).toContain('a new prompt')
     expect(JSON.stringify(events)).not.toContain('old')
   })
+
+  // #4187: a store that never answers left the reader unseeded and its history unloaded, with nothing in the log.
+  it('says once after 30 unanswered tries that it is unseeded, and once when the store answers', async () => {
+    const f = fixture()
+    insert(f, userRow('m-1', 'a prompt'))
+    const actual = await vi.importActual<typeof import('../../lib/sqliteRead.js')>('../../lib/sqliteRead.js')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    vi.mocked(sqliteReadAll).mockResolvedValue({ ok: false, reason: 'transient' })
+    const reader = new DevinReader({ dbPath: f.db, devinHome: f.home, sessionId: f.sessionId, pollMs: 3_600_000, onEvents: () => undefined })
+    try {
+      await reader.start() // the first try
+      for (let tries = 2; tries < 30; tries++) await reader.poll()
+      expect(said).not.toHaveBeenCalled()
+      await reader.poll()
+      for (let more = 0; more < 3; more++) await reader.poll()
+      expect(said.mock.calls).toEqual([['[devin] tested-c unseeded · store unanswered for 30 tries']])
+      vi.mocked(sqliteReadAll).mockImplementation(actual.sqliteReadAll)
+      await reader.poll(); await reader.poll()
+      expect(said.mock.calls.slice(1)).toEqual([['[devin] tested-c seeded · store answered']])
+    } finally {
+      reader.stop()
+      vi.mocked(sqliteReadAll).mockImplementation(actual.sqliteReadAll)
+      said.mockRestore()
+    }
+  })
 })
 
 // #4188: a session past the read's 32 MiB was refused on every poll, so it never seeded and its history never loaded.
