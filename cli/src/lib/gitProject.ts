@@ -149,7 +149,7 @@ export async function readGitProject(requested: string, options: { refresh?: boo
   // report (exit 128) — a deleted folder is not a malformed request.
   try { path = await realpath(requested) } catch { return { isGit: false, branches: [] } }
   // Same word and same roots as projectPreview's fence, so the two read alike.
-  if (!(await withinRoots(path, [homedir(), ...(options.knownRoots ?? [])]))) return { error: 'FORBIDDEN' }
+  if (!(await withinRoots(path, [homedir(), ...(options.knownRoots ?? [])], checkFolder))) return { error: 'FORBIDDEN' }
   // A folder with no `.git` in it or above it is not a Git project, and saying so needs no git. On a
   // Mac without the Command Line Tools, `/usr/bin/git` is Apple's installer stub: it exits 1 (not
   // git's 128), so every new harness in an existing folder failed with "Could not check Git" on a

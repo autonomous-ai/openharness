@@ -1,7 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'os'
 import { isAbsolute, resolve } from 'path'
-import { checkFolderAgain } from './folderCheck.js'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { withinRoots } from './pathContainment.js'
 
 export interface DirEntry { name: string; isDir: true }
@@ -38,7 +38,7 @@ export function listDir(path: string): Promise<ListDirResult | ListDirError> {
  *  Measured on the REAL path: a link inside the home folder is named inside it while pointing
  *  anywhere, so the caller resolves before asking (lib/pathContainment.ts). */
 function isAllowed(real: string): Promise<boolean> {
-  return withinRoots(real, [homedir()])
+  return withinRoots(real, [homedir()], checkFolder)
 }
 
 /** The apps drop a project folder on NOT_FOUND (2026-12-02), so it must mean the folder is gone:

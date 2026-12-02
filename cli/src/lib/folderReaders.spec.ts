@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { checkFolder } from './folderCheck.js'
 import { listDir } from './fsBrowse.js'
 import { prepareGitProject, readGitProject } from './gitProject.js'
 import { readMediaPreviewChunk } from './mediaPreview.js'
@@ -80,8 +81,8 @@ describe('a folder on a computer that does not answer (Windows), asked of the pr
     const folder = await realpath(await mkdtemp(join(tmpdir(), 'harness-fence-')))
     try {
       dead.add(HOST)
-      expect(await withinRoots(folder, [AWAY, folder])).toBe(true)
-      expect(await withinRoots(join(AWAY, 'src'), [AWAY])).toBe(false)
+      expect(await withinRoots(folder, [AWAY, folder], checkFolder)).toBe(true)
+      expect(await withinRoots(join(AWAY, 'src'), [AWAY], checkFolder)).toBe(false)
       expect(onAway()).toEqual([])
     } finally { await rm(folder, { recursive: true, force: true }) }
   })

@@ -13,7 +13,7 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative } from 'node:path'
 import { env } from '../config/env.js'
-import { checkFolder } from './folderCheck.js'
+import type { FolderAnswer } from './folderCheck.js'
 
 /**
  * Whether `path` IS `root` or sits below it. Both are compared as text, so both must already be real
@@ -41,12 +41,14 @@ export function staysInside(rel: string): boolean {
  * A root that cannot be resolved is dropped rather than compared, which makes an empty or entirely
  * unresolvable set refuse everything — the failure of this check is always a refusal, never an
  * allowance. `HARNESS_FS_BROWSE_UNRESTRICTED=1` is the same opt-out the folder browser has always had.
+ *
+ * A root [check] says does not answer is dropped unresolved too: the roots are every agent's folder, and on Windows a
+ * realpath of a share whose computer does not answer holds a pool thread of the core's for 43 s (lib/folderCheck.ts),
+ * one for each such agent at every request. The caller gives it (`checkFolder`), so the helpers here that resolve
+ * nothing (`within`, `staysInside`) load none of the check's code where they are used.
  */
-export async function withinRoots(target: string, roots: readonly string[]): Promise<boolean> {
+export async function withinRoots(target: string, roots: readonly string[], check: (path: string) => Promise<FolderAnswer>): Promise<boolean> {
   if (env.HARNESS_FS_BROWSE_UNRESTRICTED === '1') return true
-  // A root on a computer that does not answer is dropped unresolved too: the roots are every agent's folder, and on
-  // Windows a realpath of a share whose computer does not answer holds a pool thread of the core's for 43 s
-  // (lib/folderCheck.ts), one for each such agent at every request.
-  const resolved = await Promise.all(roots.map(async (root) => await checkFolder(root) === 'not-answering' ? '' : realpath(root).catch(() => '')))
+  const resolved = await Promise.all(roots.map(async (root) => await check(root) === 'not-answering' ? '' : realpath(root).catch(() => '')))
   return resolved.some((root) => root && within(root, target))
 }
