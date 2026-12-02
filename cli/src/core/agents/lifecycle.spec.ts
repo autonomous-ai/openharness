@@ -9,12 +9,15 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 import { WORKSPACES_OFF, type WorkspacesPort } from '../api.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
 
 vi.mock('../../lib/stopAgentService.js', async (real) => ({ ...await real<object>(), createStopAgentService: vi.fn(() => vi.fn(async () => {})) }))
 vi.mock('../../lib/resumeAgentService.js', async (real) => ({
   ...await real<object>(),
   createResumeAgentService: vi.fn(() => vi.fn(async () => ({ ok: true }))),
 }))
+// The real checks, but whether the folder's computer answers, which each test settles (folderCheck.spec.ts pins the check).
+vi.mock('../../lib/workspaceCheck.js', async (real) => ({ ...await real<object>(), folderNotAnswering: vi.fn(async () => null) }))
 // The real purge service, recording what it was built with so its callbacks can be driven directly.
 vi.mock('../../lib/purgeAgentService.js', async (real) => {
   const actual = await real<typeof import('../../lib/purgeAgentService.js')>()
@@ -291,6 +294,23 @@ describe('stopping, purging and resuming an agent', () => {
       expect(await folder.lifecycle.resumeAgent('a1')).toEqual({ ok: false, error: 'AGENT_BUSY' })
       expect(blocks).toHaveBeenCalledWith('/work/tree')
       expect(vi.mocked(createResumeAgentService).mock.results[1].value).not.toHaveBeenCalled()
+    })
+
+    it('a stopped harness whose folder\'s computer does not answer is refused before the worktree guard looks at it', async () => {
+      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } as const
+      vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
+      const dead = setup({ stoppedAgents: { list: () => [], get: vi.fn(() => row({ cwd: '\\\\nas\\share\\proj' })) } as never })
+      const blocks = vi.spyOn(dead.lifecycle.purgeAgentService, 'blocksFolder')
+      expect(await dead.lifecycle.resumeAgent('a1')).toEqual(refusal)
+      expect(folderNotAnswering).toHaveBeenCalledWith('\\\\nas\\share\\proj')
+      expect(blocks).not.toHaveBeenCalled()
+      expect(vi.mocked(createResumeAgentService).mock.results.at(-1)!.value).not.toHaveBeenCalled()
+
+      vi.mocked(folderNotAnswering).mockClear()
+      const busy = setup()
+      vi.spyOn(busy.lifecycle.purgeAgentService, 'busy').mockReturnValue(true)
+      expect(await busy.lifecycle.resumeAgent('a1')).toEqual({ ok: false, error: 'AGENT_BUSY' })
+      expect(folderNotAnswering).not.toHaveBeenCalled()
     })
   })
 })
