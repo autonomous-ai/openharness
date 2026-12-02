@@ -81,7 +81,7 @@ share a file.
   as any held row and launches it at its next pass, through the old check.
 - Tests red first, at the layer of the behavior. Time and the stat are injected: a manual clock (`now`, `after`,
   `advance(ms)`) and a stat whose answer each test settles. Never the developer's `~/.harness`, `~/.claude`, `~/.codex`,
-  daemon (18473) or tmux.
+  daemon or tmux.
 - Gates: `test:core` holds every changed file under `src/core/` (all but `main.ts`) at 100 %; `test:resume` holds
   `lib/resumeAgentService.ts` at 100 %. Each new branch below has its test.
 
@@ -596,7 +596,7 @@ before any synchronous call on it), and the tests (task 1's and 2's names).
    (`test:resume`: `lib/resumeAgentService.ts`); `--list` on the diff names nothing else (`src/harnessd/` is untouched, so
    no `test:harnessd`). Its fences go into the pull request before it is marked ready.
 3. **End to end, this Mac** (fake engines, each daemon in a throwaway home with its own data folder, port and tmux
-   server, signed out; the person's daemon 18473, tmux, `~/.claude` and `~/.codex` never touched):
+   server, signed out; the person's own daemon, tmux, `~/.claude` and `~/.codex` never touched):
    `cd cli && TMPDIR=/tmp E2E_BUNDLE=1 npx vitest run --config vitest.e2e.config.ts e2e/folders.e2e.ts e2e/machine.e2e.ts e2e/heldLaunchRecovery.e2e.ts e2e/restartIdentity.e2e.ts e2e/resumeRepair.e2e.ts e2e/forks.e2e.ts e2e/modelSwitch.e2e.ts e2e/adopt.e2e.ts e2e/core.e2e.ts`.
    Seen: all pass, as on the base (restore, a folder deleted while the daemon is down, held relaunches, restart, resume,
    fork, retarget, adoption).
@@ -614,19 +614,11 @@ before any synchronous call on it), and the tests (task 1's and 2's names).
    `cli/src/lib/folderCheck.windows.real.spec.ts` in `WINDOWS_SPECS` (`scripts/ci-plan.py`), a stat of `\\192.0.2.1\x` on
    the runner held to the bound with a `C:` stat under 100 ms beside it, so later pull requests that touch the check run
    it on Windows.
-6. **Windows VM** (UTM, Windows 11 ARM64, `ssh admin@192.168.64.7`, key auth), booked through the orchestrator; one VM at
-   a time, one tester at a time. Nothing of the VM's own install, firewall, Smart App Control or Defender is touched; no
-   reboot. Rig ([docs/testing/windows-cli-e2e.md](../testing/windows-cli-e2e.md)): the bundle of each tree (base
-   `17e2dbdd24`, branch head), Node 24.22.2 and harness-pty 0.7.7 from the project's runtime manifests (with Node 24.3.0
-   the core waits for ever at its named pipe), a sealed daemon (`e2e/harness/windowsDaemon.ts` `startWindowsDaemon`: a
-   throwaway root holding the profile, the data folder, every engine home and the pty home, its own port and pipes,
-   signed out, no hooks, engines named but absent) driven by a scratch script. Saved rows are written into its data
-   folder's `registry.json` from its `prepare` hook, by hand in the shape `lib/registry.ts` parses (seeding through
-   `agent_create` timed out on this VM): `terminal` rows, no engine, a pty host runtime that no longer runs, so the boot's
-   restore rebuilds each. Dead computers are TEST-NET-1 addresses (`\\192.0.2.<n>\x\proj`), which no machine on any network
-   answers. No account, real engine or person's login is used; no check needs the user. Base and branch alternate, on the
-   same VM boot. `close()` removes the root and ends its pty host.
-   - **a. Red on the base:** 1 row on a dead share: the master ends the core (`hung` or `did-not-bind`) or it is not ready
+6. **Windows VM** (Windows 11 ARM64), booked through the orchestrator; one VM at a time, one tester at a time. Nothing of
+   the VM's own install, firewall, Smart App Control or Defender is touched; no reboot. Base (`17e2dbdd24`) and branch
+   head, a sealed, signed-out daemon with saved rows, no account, real engine or person's login; no check needs the user.
+   Base and branch alternate, on the same VM boot.
+   - **a. Red on the base:** 1 row whose folder's computer does not answer: the master ends the core (`hung` or `did-not-bind`) or it is not ready
      within 60 s; 3 rows on 3 dead computers: the same, then safe mode or a core that keeps restarting.
    - **b. Green on the branch:** 0, 1 and 3 such rows: `[cli] ready`, no core restart in the master's lines, the health
      endpoint 200 at every 1 s poll from spawn to 2 min after ready, the start at most 2.5 s longer than with 0 rows. The
@@ -635,16 +627,16 @@ before any synchronous call on it), and the tests (task 1's and 2's names).
      pass's `[restore] held · every service · launched 0 of N · N still waiting · N for a folder`, and no address or path
      on a `[folders]` line. A restart of one held row through the local API, inside its 1-minute memory: answered within
      2.5 s, `SERVICE_UNAVAILABLE` with the held words, and the health endpoint still 200 meanwhile (decision 3).
-   - **c. Healthy rows:** 50 rows on `C:\work\<n>`: start time, median of 5 runs each, base and branch alternating; the
+   - **c. Healthy rows:** 50 rows on `C:`: start time, median of 5 runs each, base and branch alternating; the
      branch's median within 5 % or 1 s of the base's, whichever is larger.
    - **d. The pool:** while the core asks 1, 4 and 8 dead computers (rows on them, just after ready), the time a terminal
-     opened in `C:\work` takes to answer (its folder check is a pool stat on `C:`): under 100 ms on the branch; on the
+     opened on `C:` takes to answer (its folder check is a pool stat on `C:`): under 100 ms on the branch; on the
      base measured as it is (43 s from the fourth, or no core to ask).
-   - **e. A mapped drive:** in a new ssh session, a saved mapping that is not connected (`HKCU\Network\Z`, `RemotePath`
-     `\\192.0.2.9\s`) and a row on `Z:\proj`: measured as in b if Windows tries to connect it at the first touch, else
-     noted "read in the code, not measured". The key is deleted after, by its exact name.
-   - **f. A share gone on a computer that answers:** from the branch's Node, `fs.promises.stat('\\\\localhost\\noshare\\proj')`:
-     its code and time. Expected `ENOENT` (then `missing`, as today). Any network code stops the merge: report it to the
+   - **e. A mapped drive:** a row on a mapped drive letter whose computer does not answer, the mapping saved but not
+     connected: measured as in b if Windows tries to connect it at the first touch, else noted "read in the code, not
+     measured".
+   - **f. A share gone on a computer that answers:** from the branch's Node, an asynchronous stat of a share that does
+     not exist on a computer that answers: its code and time. Expected `ENOENT` (then `missing`, as today). Any network code stops the merge: report it to the
      orchestrator (Review Focus 1).
    - **g. Held for a while:** with 3 rows held, the core's CPU over 5 minutes (one held pass every 30 s, the 1-minute
      memory's calls on two roots at most), beside 0 rows: within the daemon's at-rest target (≤ 1 % of one core).

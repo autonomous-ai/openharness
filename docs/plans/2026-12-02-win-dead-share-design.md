@@ -202,10 +202,7 @@ on the folder (the worktree guard included), and a harness's runtime paths after
 
 ## Verification (red on the base, green on the branch; Windows VM, the same boot, base and branch alternating)
 
-Rig: the bundle of each tree, the project's Node (24.22.2) and harness-pty from the runtime manifests, a sealed
-daemon (`e2e/harness/windowsDaemon.ts`), signed out, saved rows written into its `registry.json` before it starts.
-
-- **Red on the base:** with 1 row on `\\192.0.2.x\x\proj`, the core is killed by its master (`hung` or
+- **Red on the base:** with 1 row whose folder's computer does not answer, the core is killed by its master (`hung` or
   `did-not-bind`) or is not ready within 60 s; with 3 rows on 3 such computers, the same, and safe mode is reached or
   the core keeps restarting.
 - **Green on the branch:** with 0, 1 and 3 such rows: ready, no core restart, health 200 throughout, the start at most
@@ -215,8 +212,8 @@ daemon (`e2e/harness/windowsDaemon.ts`), signed out, saved rows written into its
   within 5 % or 1 s of the base's, whichever is larger (the VM's own spread is several seconds).
 - **The pool:** a `stat` on `C:` while 1, 4 and 8 such computers are being asked by the core (rows on them): under
   100 ms on the branch; on the base, measured as it is (43 s from the fourth).
-- **A mapped drive:** a saved mapping that is not connected (`HKCU\Network\Z`, `RemotePath` `\\192.0.2.x\s`, in
-  a new ssh session) and a row on `Z:\proj`: measured if Windows tries to connect it on the first touch; otherwise
+- **A mapped drive:** a row on a mapped drive letter whose computer does not answer, the mapping saved but not
+  connected: measured if Windows tries to connect it on the first touch; otherwise
   noted "read in the code, not measured".
 - **Mac:** the e2e restore and resume suites as they are, and the unit tests below; numbers of a 50-row start on the
   Mac before and after.
