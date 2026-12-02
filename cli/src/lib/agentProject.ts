@@ -194,7 +194,7 @@ async function inspect(cwd: string): Promise<AgentProject> {
  * nested repositories created under a previously inspected directory. Git still
  * resolves all values; these stamps only avoid repeating it when nothing moved.
  * Untracked config includes are covered by the bounded full-refresh interval. */
-async function metadataStamp(cwd: string, project: AgentProject): Promise<string | null> {
+async function metadataStamp(cwd: string, project: AgentProject, check: (path: string) => Promise<FolderAnswer>): Promise<string | null> {
   try {
     if (project.root && !project.branch) return null
     const physical = await realpath(cwd)
@@ -224,12 +224,19 @@ async function metadataStamp(cwd: string, project: AgentProject): Promise<string
         const markerText = await smallFile(marker)
         if (!markerText?.startsWith('gitdir: ')) return null
         gitDir = resolve(project.root, markerText.slice(8))
+        // A worktree on the local drive may name its repository on a share: asked first, as the agent's folder is, or
+        // each refresh's stamp holds a pool thread there for 43 s when that computer does not answer (Windows).
+        if (await check(gitDir) === 'not-answering') return null
       }
       paths.add(join(gitDir, 'HEAD'))
       paths.add(join(gitDir, 'config'))
       paths.add(join(gitDir, 'config.worktree'))
       const common = await smallFile(join(gitDir, 'commondir'))
-      if (common) paths.add(join(resolve(gitDir, common), 'config'))
+      if (common) {
+        const commonDir = resolve(gitDir, common)
+        if (await check(commonDir) === 'not-answering') return null
+        paths.add(join(commonDir, 'config'))
+      }
     }
     paths.add(process.env.GIT_CONFIG_GLOBAL || join(homedir(), '.gitconfig'))
     paths.add(join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'git', 'config'))
@@ -281,13 +288,13 @@ export function createAgentProjectReader(lookup: (cwd: string) => Promise<AgentP
       // (lib/folderCheck.ts). Three such agents and the start's look filled the pool, and the registry's writes timed
       // out (Windows VM, 2026-12-02). Nothing can be read there now: what was read last stands.
       if (await check(cwd) === 'not-answering') return previous ?? plainFolder(cwd)
-      const before = previous ? await metadataStamp(cwd, previous) : null
+      const before = previous ? await metadataStamp(cwd, previous, check) : null
       if (found?.stamp && before === found.stamp && now - found.gitAt < 60_000) {
         entry.stamp = before
         return previous!
       }
       const value = await lookup(cwd)
-      const after = await metadataStamp(cwd, value)
+      const after = await metadataStamp(cwd, value, check)
       // Only reuse a snapshot if its inputs stayed stable across the Git read.
       // A first lookup has no resolved Git directory yet and warms this on the
       // next refresh; a checkout racing a lookup never becomes a cached fact.
