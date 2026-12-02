@@ -125,7 +125,7 @@ const NOTIFY_ANSWER_MS = 12_000
 const CODE = /^[A-Z][A-Z0-9_]{0,31}$/
 // The languages the dial's voice is heard in: the backend's `VOICE_LANGS` (backend/src/lib/deepgram.ts), which the CLI
 // cannot import, and the ones Desktop offers (desktop/lib/devices/device_settings.dart). A Voice language line names one.
-const VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it'] as const
+const VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'] as const
 type VoiceLang = (typeof VOICE_LANGS)[number]
 const isVoiceLang = (value: unknown): value is VoiceLang => (VOICE_LANGS as readonly unknown[]).includes(value)
 
@@ -419,7 +419,7 @@ export function runDialWatch(argv: string[], deps: DialWatchDeps): Promise<numbe
       }
       // The Sound item's click: exactly one boolean `muted`, so no other line, nor a key beside it, changes the dial.
       if (typeof value?.muted === 'boolean' && Object.keys(value).length === 1) return sound.change(value.muted)
-      // A Voice language item's click, held to the same: exactly one of the six, alone.
+      // A Voice language item's click, held to the same: exactly one of the seven, alone.
       if (isVoiceLang(value?.voiceLang) && Object.keys(value).length === 1) return voice.change(value.voiceLang)
       // A Notifications item's click, held to the same: exactly one known mode, alone.
       if (isNotifyMode(value?.notify) && Object.keys(value).length === 1) return notify(value.notify)
