@@ -21,10 +21,11 @@ export const FOLDER_BOUND_MS = 2_000
 /** How long a root that did not answer is answered from memory, doubling each time it is asked and still does not. */
 export const QUIET_FIRST_MS = 60_000
 export const QUIET_MAX_MS = 900_000
-/** Pending calls on roots not known to answer: each may hold a pool thread for 43 s, and libuv has four, so the core's
- *  own file work (transcripts, the registry, a stat on `C:`) keeps two. */
+/** Pending calls on roots not known to answer, and calls past their bound: each may hold a pool thread for 43 s, and
+ *  libuv has four, so the core's own file work (transcripts, the registry, a stat on `C:`) keeps two. */
 export const SLOTS = 2
-/** The memory's bounds: a computer has a few drives and shares, and the core a few hundred saved folders. */
+/** The memory's bounds: a computer has a few drives and shares, and the core a few hundred saved folders (each kept
+ *  apart on a root known() names). */
 export const ROOTS_KEPT = 256
 export const CANONICAL_KEPT = 1024
 /** What Windows answers for a computer that does not answer: its second call on a dead host fails in 3 ms with
@@ -59,35 +60,48 @@ export interface FolderCheckDeps {
 export interface FolderCheck {
   check(path: string): Promise<FolderAnswer>
   /** The start's one look: the first path of each distinct root, all at once. Resolves within one bound; never rejects.
-   *  A root it got no answer from (past the bound, or no slot) is not-answering, with no call, until endWarm. Windows
-   *  only. */
+   *  A root it got no answer from (past the bound, or no slot) is not-answering, with no call, until endWarm; so is,
+   *  at once, a check that finds no slot. Windows only. */
   warm(paths: Iterable<string | null | undefined>): Promise<void>
   endWarm(): void
-  /** A person asked again: the next check on [path]'s root is not answered from its memory (its quiet period or the
+  /** A person asked again: the next check of [path] itself is not answered from its memory (its quiet period or the
    *  start's look) but makes a call, bounded as any. Windows only. */
   again(path: string): void
   /** Windows: the real path taken when [path] last answered `folder`; undefined when never, and always off Windows. */
   canonical(path: string): string | undefined
 }
 
+interface Call {
+  path: string
+  /** What it answered, for the checks waiting on it. */
+  answer: Promise<FolderAnswer>
+  /** When its stat began; undefined while it waits for a slot. */
+  started?: number
+}
+
+/** A root, or a folder on a root known() names. */
 interface Root {
   share: boolean
-  /** Its calls take no slot: known() names it, or its last call settled within the bound and answered. A missed bound
-   *  ends it, so a NAS that answered at start and then stopped holds a pool thread without a slot for one call only. */
+  /** known() names its root: the drive the core runs from. Its memory is per folder (one folder under `C:` that is a
+   *  link to a share whose computer does not answer quiets that folder, not the drive) and it never needs a slot. */
+  fromStart: boolean
+  /** Its calls take no slot: fromStart, or its last call settled within its bound with an answer that is not a network
+   *  error. */
   known: boolean
-  /** The call pending on this root, resolved with whether the root answered: every other check of it waits for it
-   *  instead of holding another pool thread on the same computer. */
-  call?: Promise<boolean>
-  /** A call on it once passed the bound: a network error on it is a computer that does not answer, not a gone folder. */
+  /** The call pending on it: every other check of it waits for it instead of holding another pool thread on the same
+   *  computer. */
+  call?: Call
+  /** A call on it passed its bound and it has not answered since: a network error on it is a computer that does not
+   *  answer, not a gone folder. */
   slow: boolean
-  /** Logged as not answering, and not answered since. */
+  /** Logged as not answering, and not answered within the bound since. */
   down: boolean
   quietUntil: number
   quietMs: number
   /** The start's look got no answer from it: the restore pass asks it no more. */
   missedLook: boolean
-  /** A person asked again: its next check is not answered from memory. */
-  again: boolean
+  /** The paths a person asked again: the next check of each is not answered from memory. */
+  again: Set<string>
 }
 
 /** Calls none of its deps before the first check. */
@@ -95,19 +109,29 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
   const roots = new Map<string, Root>()
   const canonicals = new Map<string, string>()
   let known: ReadonlySet<string> | undefined
+  /** Below zero while calls past their bound that took no slot still hold their pool threads. */
   let free = SLOTS
   /** In the order they began to wait. */
   const waiting = new Set<() => void>()
+  /** From the start's look to endWarm. */
+  let starting = false
+
+  const keyOf = (path: string): string => {
+    const name = folderRoot(path)
+    return known?.has(name) ? path : name
+  }
 
   const rootOf = (path: string): Root => {
-    const name = folderRoot(path)
-    let root = roots.get(name)
-    if (root) return root
     known ??= new Set(deps.known())
+    const key = keyOf(path)
+    let root = roots.get(key)
+    if (root) return root
     if (roots.size >= ROOTS_KEPT) {
-      for (const [old, kept] of roots) if (!kept.call && !known.has(old)) { roots.delete(old); break }
+      for (const [old, kept] of roots) if (!kept.call) { roots.delete(old); break }
     }
-    roots.set(name, root = { share: SHARE.test(name), known: known.has(name), slow: false, down: false, quietUntil: 0, quietMs: 0, missedLook: false, again: false })
+    const name = folderRoot(path)
+    const fromStart = known.has(name)
+    roots.set(key, root = { share: SHARE.test(name), fromStart, known: fromStart, slow: false, down: false, quietUntil: 0, quietMs: 0, missedLook: false, again: new Set() })
     return root
   }
 
@@ -119,10 +143,14 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     if (!root.down) deps.log('[folders] a folder root does not answer')
     root.down = true
   }
-  const clear = (root: Root): void => {
+  /** It answered; [inBound]: within its call's own bound. */
+  const clear = (root: Root, inBound: boolean): void => {
     root.quietUntil = 0
     root.quietMs = 0
     root.missedLook = false
+    root.slow = false
+    // One that answers only past the bound misses it again at its next call: it is not said to answer until it does.
+    if (!inBound) return
     if (root.down) deps.log('[folders] a folder root answers again')
     root.down = false
   }
@@ -147,38 +175,46 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
   }
   /** Given back when the stat settles, not at the bound: until Windows ends the call it holds its pool thread. */
   const release = (): void => {
+    free++
+    // A call past its bound took a slot without waiting for one: handed over only once one is free.
+    if (free <= 0) return
     const [next] = waiting
-    if (!next) {
-      free++
-      return
-    }
+    if (!next) return
     waiting.delete(next)
+    free--
     next()
   }
 
   const keep = (path: string): void => {
-    let real: string
-    // Not readable now: the path taken when it last was stays.
-    try { real = deps.realpath(path) } catch { return }
+    // Taken once: a realpath is a synchronous call, and a folder that answers is checked again and again.
+    let real = canonicals.get(path)
+    if (real === undefined) {
+      // Not readable now: nothing is kept, and its next answer tries again.
+      try { real = deps.realpath(path) } catch { return }
+    }
+    // Moved to the end: the one that leaves is the one that answered least recently.
+    canonicals.delete(path)
     canonicals.set(path, real)
     if (canonicals.size > CANONICAL_KEPT) canonicals.delete(canonicals.keys().next().value!)
   }
 
-  /** This check's own stat, the root's one call until it settles. Past the bound it goes on until Windows ends it,
-   *  and what it then says is what the root is known by. */
-  async function call(root: Root, path: string, deadline: number, fresh: boolean): Promise<FolderAnswer> {
-    let answered!: (yes: boolean) => void
-    root.call = new Promise((resolve) => { answered = resolve })
-    const slotted = !root.known
+  /** This check's own stat, the root's one call until it settles. Past its bound it goes on until Windows ends it,
+   *  and what it then says is what the root is known by. [wait]: for a slot, within [deadline]. */
+  async function call(root: Root, path: string, deadline: number, fresh: boolean, wait: boolean): Promise<FolderAnswer> {
+    let answered!: (found: FolderAnswer) => void
+    const pending: Call = { path, answer: new Promise((resolve) => { answered = resolve }) }
+    root.call = pending
+    let slotted = !root.known
     if (slotted) {
       if (free > 0) free--
-      else if (!await freed(deadline)) {
+      else if (!wait || !await freed(deadline)) {
         // Not asked: nothing was learnt of the root, so nothing is remembered.
         root.call = undefined
-        answered(false)
+        answered('not-answering')
         return 'not-answering'
       }
     }
+    const started = pending.started = deps.now()
     let late = false
     const answer = deps.stat(path).then(
       (found) => found.isDirectory() ? 'folder' as const : 'missing' as const,
@@ -186,69 +222,79 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     ).then((kind): FolderAnswer => {
       root.call = undefined
       if (slotted) release()
+      // A network error is no answer, however fast: Windows' memory of a failure lapses, and its next call may take 43 s.
+      root.known = root.fromStart || (!late && kind !== 'network')
       if (kind === 'network' && (root.share || root.slow)) {
         if (!late) quiet(root, fresh)
         return 'not-answering'
       }
-      // On a drive that never passed the bound it is a folder that is not there, as every error was before: a folder
-      // that answers keeps today's answer.
+      // On a drive with no call past its bound since it last answered it is a folder that is not there, as every error
+      // was before: a folder that answers keeps today's answer.
       if (kind === 'network') return 'missing'
-      clear(root)
+      clear(root, !late)
+      if (kind === 'folder' && !late) keep(path)
       return kind
     })
-    void answer.then((found) => { answered(found !== 'not-answering') })
-    const found = await within(answer, deadline)
-    if (found === undefined) {
+    void answer.then(answered)
+    // The root is judged on the call's own bound, from its stat's start: one that began late in its caller's bound
+    // (after a slot, or behind another call) and answers in time is a root that answers.
+    void within(answer, started + FOLDER_BOUND_MS).then((found) => {
+      if (found !== undefined) return
       late = true
       root.slow = true
-      root.known = false
+      root.known = root.fromStart
       quiet(root, fresh)
-      return 'not-answering'
-    }
-    root.known = found !== 'not-answering'
-    if (found === 'folder') keep(path)
-    return found
+      // Until Windows ends it, it holds a pool thread as a call on a root not known to answer does.
+      if (!slotted) {
+        slotted = true
+        free--
+      }
+    })
+    return await within(answer, deadline) ?? 'not-answering'
   }
 
-  async function onWindows(root: Root, path: string, fresh: boolean): Promise<FolderAnswer> {
+  async function onWindows(root: Root, path: string, fresh: boolean, wait: boolean): Promise<FolderAnswer> {
     const deadline = deps.now() + FOLDER_BOUND_MS
     for (;;) {
       if (!fresh && (root.missedLook || deps.now() < root.quietUntil)) return 'not-answering'
-      if (!root.call) return call(root, path, deadline, fresh)
-      const answered = await within(root.call, deadline)
-      if (answered === undefined) {
-        quiet(root, fresh)
+      const pending = root.call
+      if (!pending) return call(root, path, deadline, fresh, wait)
+      const found = await within(pending.answer, deadline)
+      if (found === undefined) {
+        // A call is judged on its own bound: a check waiting on it counts a miss only once the call has run it.
+        if (pending.started !== undefined && deps.now() - pending.started >= FOLDER_BOUND_MS) quiet(root, fresh)
         return 'not-answering'
       }
-      if (!answered) return 'not-answering'
+      // The same folder's answer is this check's own; any other answer means the root answers, and its own stat follows.
+      if (found === 'not-answering' || pending.path === path) return found
     }
   }
 
-  const ask = (root: Root, path: string): Promise<FolderAnswer> => {
-    const fresh = root.again
-    root.again = false
-    return onWindows(root, path, fresh)
-  }
+  /** [wait]: for a slot. From the start's look to endWarm a check does not: the start asks its rows one after another,
+   *  and each on a root its look never saw would wait a bound. It is answered as the look would be, with nothing kept. */
+  const ask = (root: Root, path: string, wait: boolean): Promise<FolderAnswer> =>
+    onWindows(root, path, root.again.delete(path), wait)
 
   return {
     check: (path) => deps.platform === 'win32'
-      ? ask(rootOf(path), path)
+      ? ask(rootOf(path), path, !starting)
       : deps.stat(path).then((found) => found.isDirectory() ? 'folder' : 'missing', () => 'missing'),
     async warm(paths) {
       if (deps.platform !== 'win32') return
+      starting = true
       const firsts = new Map<string, string>()
       for (const path of paths) if (path && !firsts.has(folderRoot(path))) firsts.set(folderRoot(path), path)
       await Promise.all([...firsts.values()].map(async (path) => {
         const root = rootOf(path)
-        if (await ask(root, path) === 'not-answering') root.missedLook = true
+        if (await ask(root, path, true) === 'not-answering') root.missedLook = true
       }))
     },
     endWarm() {
+      starting = false
       for (const root of roots.values()) root.missedLook = false
     },
     again(path) {
-      const root = roots.get(folderRoot(path))
-      if (root) root.again = true
+      roots.get(keyOf(path))?.again.add(path)
     },
     canonical: (path) => canonicals.get(path),
   }
