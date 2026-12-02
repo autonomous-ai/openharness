@@ -1343,10 +1343,17 @@ static void needs_turn_face_checks(void) {
     ui_project_emit("a","","processing","",NULL); ui_needs_replace(rows,3,3);
     assert(face_asks("a","Tag it?") && !drawn_anywhere("Merge it?"));
     // A mark goes with its row: a list without it, or a replug.
-    ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
+    ui_project_emit("a","","done","",NULL); ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
     ui_needs_replace(rows+1,1,1); ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
-    ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
+    ui_project_emit("a","","done","",NULL); ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
     ui_needs_forget(); ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    // Only a new turn lets go: the daemon sends turn.started again through a turn under way (each card it works on, the
+    // footer's beat, the 20 s reminder). A card rung in a turn stays on the face through it, and goes at the next.
+    reset(); fake_ms=50000; ui_project_emit("a","","processing","",NULL);
+    rows[0].ring=true; ui_needs_replace(rows,1,1); assert(face_asks("a","Merge it?"));
+    fake_ms+=3000; ui_project_emit("a","","processing","Reading",NULL); assert(face_asks("a","Merge it?"));
+    ui_project_emit("a","","done","",NULL); ui_project_emit("a","","processing","",NULL); scene_take();
+    assert(!is_question("a") && !drawn_anywhere("Merge it?"));
     reset();
     puts("needs: a turn's start takes its agent's cards off its face, a ring or a new card brings one back PASS");
 }
