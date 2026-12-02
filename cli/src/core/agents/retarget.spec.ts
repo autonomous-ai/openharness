@@ -169,6 +169,14 @@ describe('retargeting an agent', () => {
     expect(restartAgent).not.toHaveBeenCalled()
   })
 
+  it('stops when the harness changes while its engine is inspected', async () => {
+    const row = agent()
+    const held = { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native', detail: 'Waiting for native evidence.' } as const
+    const run = setup(row, { launchOverridesDeps: { native: async () => { row.sessionId = 'replacement'; return held } } as never })
+    expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during retarget.' })
+    expect(validateLaunchOverrides).not.toHaveBeenCalled()
+  })
+
   it.each(['ready', 'permission', 'snapshot'] as const)('keeps retarget native write and dispatch on one snapshot: %s', async mode => {
     let nativeCurrent = true
     const launch = { current: () => nativeCurrent, executable: '/fixture/native/opencode', environment: { HOME: '/fixture/home' }, opencodeMajor: 2 } as unknown as NativeLaunch
