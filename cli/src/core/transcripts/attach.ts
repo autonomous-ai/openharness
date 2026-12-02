@@ -29,7 +29,7 @@ import type { ProfileHydration } from '../engines/runtimeProfiles.js'
 import { tailFileCapped, WHOLE_READ_CAP_BYTES } from '../../lib/transcriptTail.js'
 import type { TailHold, Watcher } from '../../watcher/watcher.js'
 import type { SessionNormalizers } from './normalizers.js'
-import type { RelaunchMarks } from './relaunch.js'
+import { transcriptSize, type RelaunchMarks } from './relaunch.js'
 import { createSideReads } from './sideReads.js'
 import { paneReadIdentity } from './readIdentity.js'
 import type { LiveSessions, PreparedLive } from '../engines/liveSessions.js'
@@ -74,6 +74,8 @@ export interface AttachDeps {
   wholeReadCapBytes?: number
   /** The session attached with its last turn already over (core/turns/recaps.ts `settled`). */
   settled?: (sessionId: string) => void
+  /** When the funnel opened the turn open in the session (its `turnStartedAt`), or undefined while none is. */
+  turnStarted?: (sessionId: string) => number | undefined
   /** A read in this process was refused, or a turn control's boundary; the engine worker's link tells its own. Whether
    *  the row is held now is the core's (core/transcripts/ingest.ts): while it is not, a recovery is tried again at its
    *  usual second. */
@@ -83,7 +85,7 @@ export interface AttachDeps {
 export function createAttach({
   liveFor, resolve, remoteLive, terminalGone, normalizers, others, watcher, cursorDiscovery, device, runtimeProfiles, captureTerminal, emit,
   tokenUsage, questionWatcher, terminalLabel, storeOf, concurrency, relaunchMarks,
-  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, setInterpretationHold, announceSession, refused,
+  wholeReadCapBytes = WHOLE_READ_CAP_BYTES, settled, turnStarted, setInterpretationHold, announceSession, refused,
 }: AttachDeps) {
   const { liveParsers } = normalizers
   const sideRead = createSideReads()
@@ -273,6 +275,15 @@ export function createAttach({
     // attach before installing anything; the next attach must still know the old engine's turn died.
     const relaunch = relaunchMarks?.read(session.sessionId)
     const relaunchedAt = relaunch?.offset
+    // Harness started a new engine under a turn the core follows: a restart, a retarget or a move (agents/swap.ts).
+    // Only the other engines: Claude Code and Codex end that turn at the next prompt's record. A resume follows a stop
+    // and a restore a new core, so neither follows a running turn. The old engine was gone before the mark was taken,
+    // so a transcript grown past it holds the new engine's records, and those decide the turn: one stat, before the read.
+    // The turn is the one open now, by its start: the end below closes it, never one the new engine opened since.
+    const followed = other && relaunch?.engineStarted ? turnStarted?.(session.sessionId) : undefined
+    const replaced = followed !== undefined
+    const wroteOn = replaced && !!session.transcriptPath && (transcriptSize(session.transcriptPath) ?? 0) > relaunch!.offset
+    const abandons = !!relaunch?.engineStarted && !wroteOn
     const remote = remoteLive?.handles(session.engine) ? remoteLive : undefined
     if (!relaunch && !reset && normalizers.hasState(session.sessionId) && (!remote || remote.current(session))) {
       if (session.transcriptPath) {
@@ -503,8 +514,10 @@ export function createAttach({
         console.warn(`[${session.engine}] ${sid(session.sessionId)} not a session its store holds · not read`)
         return true
       }
-      opened = await others.open(session, { live: replayLive, abandon: !closes && !!relaunch?.engineStarted,
-        held: !!session.interpretationHold, store })
+      // Its history ends where its new engine began, as Claude Code's and Codex's does (`historyEnd`). A core's own start
+      // started no engine, and its mark still folds to the file's end.
+      opened = await others.open(session, { live: replayLive, held: !!session.interpretationHold, store,
+        ...(relaunch?.engineStarted ? { end: relaunch.offset } : {}), ...(!closes && abandons ? { abandonAt: relaunch!.offset } : {}) })
       if (!current()) return movedOn()
       if (!opened) {
         console.warn(`[agent] ${sid(session.agentId)} transcript held · engine=${session.engine} · its live stream is unavailable`)
@@ -569,7 +582,7 @@ export function createAttach({
         if (others.get(session.sessionId)?.turn.identity !== turn) historySuperseded = true
         else if (capture && agyPaneIdle(capture)) await closeHistory()
         // Closed as history only now: until its pane was read its fold could not say the turn was over.
-        if (historyTurnOpen && !historySuperseded && !closes && relaunch?.engineStarted && await closeHistory()) abandonedByCore = true
+        if (historyTurnOpen && !historySuperseded && !closes && abandons && await closeHistory()) abandonedByCore = true
         // What its tail delivered meanwhile is in before the history is said: a newer record supersedes it.
         const settledTurn = others.get(session.sessionId)?.turn.identity
         await others.drain(session.sessionId)
@@ -654,6 +667,21 @@ export function createAttach({
       emit(session.sessionId, initialEvents, { over: true })
       console.log(`[agent] ${sid(session.agentId)} replayed the first turn its transcript already held · ${initialEvents.length} events`)
     }
+    // The turn the core followed died with the engine Harness replaced, and nothing else ends it. In the probe of
+    // 2026-12-02 (18 runs) the attach opened it again for grok, Command Code and pi, the input kept it for Cursor and
+    // Copilot, and a message sent then sat `[inject] queued · depth=1` for 60 s. So it ends here, once: told, it is no
+    // longer running for a later attach of the same mark, nor is one a Cancel ended meanwhile, and a turn the person began
+    // in the new engine meanwhile is not that one. A recovery's ends are its replacement's. A record the new engine wrote
+    // that reached agy's stream while its pane was read decides as well.
+    let told = false
+    if (!session.interpretationHold && replaced) {
+      if (wroteOn) console.log(`[agent] ${sid(session.agentId)} kept the turn open at attach · its new engine wrote after the restart`)
+      else if (!historySuperseded && turnStarted!(session.sessionId) === followed) {
+        console.log(`[agent] ${sid(session.agentId)} ended the turn its engine was replaced in · abandoned`)
+        emit(session.sessionId, [{ type: 'turn_ended', payload: { aborted: true } }])
+        told = true
+      }
+    }
     console.log(`[agent] ${sid(session.agentId)} attached · engine=${session.engine} · terminal=${terminalLabel(session)} · session=${sid(session.sessionId)} · lines=${fromEnd ? fromEnd.records : opened ? opened.lines : lines.length}`)
     // A first prompt that lands while this attach is running is already in the transcript we just
     // folded, so its turn_started was consumed as history and the live turn would end up untracked.
@@ -687,8 +715,10 @@ export function createAttach({
     // such a turn as history, once; one they already hold is left alone.
     // A fold from the end keeps only the last turn's start as history (lib/normalize.ts TranscriptFold), so a turn
     // that is no longer open is one that ended; a fold from the start keeps its end too, and says if it was killed.
+    // Nor a turn this attach closed or told as abandoned: what its killed engine wrote of it is no answer to recap.
     const last = historyEvents.findLast((event) => event.type === 'turn_started' || event.type === 'turn_ended')
-    if (!historyExplicitlyClosed && !historySuperseded && !historyTurnOpen && last && !(last.type === 'turn_ended' && last.payload.aborted)) settled?.(session.sessionId)
+    if (!historyExplicitlyClosed && !historySuperseded && !historyTurnOpen && !abandonedHistory && !told && last
+      && !(last.type === 'turn_ended' && last.payload.aborted)) settled?.(session.sessionId)
     // What this attach folded was never delivered as a line, and the usage is read again only for a line delivered
     // live (ingest.ts): an agent listed before its first usage record was folded here kept no usage until its next
     // live line (e2e/usageProcess.e2e.ts, "explicit inline usage follows the same aggregate boundary", 6 runs of 6

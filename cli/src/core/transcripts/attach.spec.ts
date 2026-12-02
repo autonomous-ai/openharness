@@ -2244,3 +2244,229 @@ it.each(['store-hold', 'binding', 'removed'])('keeps an initial worker reader on
   expect(forget).toHaveBeenCalledTimes(change === 'store-hold' ? 0 : 1)
   run.attach.forget(row.sessionId)
 })
+
+describe('a turn the core followed when Harness started a new engine under it', () => {
+  const ABORTED = { type: 'turn_ended' as const, payload: { aborted: true } }
+  /** The core's turn as the funnel keeps it, by when it opened: an end told ends it. */
+  const following = () => {
+    const turn: { startedAt?: number } = { startedAt: 1 }
+    const emit = vi.fn<AttachDeps['emit']>((_id, events) => { if (events.some(event => event.type === 'turn_ended')) delete turn.startedAt })
+    return { turn, emit, turnStarted: () => turn.startedAt }
+  }
+  /** A session at work when Harness replaced its engine (a restart, a retarget, a move): the old process is gone, and
+   *  the mark is where the new one's writing begins. */
+  const relaunched = (engine: string, lines: unknown[] = [{ events: [started('old')], open: true }], over: Partial<AttachDeps> = {}, engineStarted = true) => {
+    const marks = createRelaunchMarks(), core = following()
+    const run = setup({ relaunchMarks: marks, emit: core.emit, turnStarted: core.turnStarted, settled: vi.fn(), ...over })
+    const s = session(engine, transcript(lines))
+    marks.note(s.sessionId, statSync(s.transcriptPath!).size, engineStarted)
+    const open = vi.spyOn(run.others.streams, 'open')
+    return { run, s, marks, core, open }
+  }
+  const ends = (run: { deps: AttachDeps }) => vi.mocked(run.deps.emit).mock.calls.filter(([, events]) => events.some(event => event.type === 'turn_ended'))
+  const logged = (log: { mock: { calls: unknown[][] } }, words: string) => log.mock.calls.filter(([line]) => String(line).includes(words))
+  const FINISHED = [{ events: [started('earlier')], open: true }, { events: [{ type: 'turn_ended', payload: {} }], close: true }]
+
+  it('ends once, as abandoned, a turn the core followed when Harness started a new engine under it, and never announces it again', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const pi = relaunched('pi')
+    await pi.run.attach.attachSession(pi.s)
+    expect(pi.open).toHaveBeenCalledWith(pi.s, expect.objectContaining({ abandonAt: expect.any(Number) }))
+    expect(pi.run.deps.emit).toHaveBeenCalledExactlyOnceWith(pi.s.sessionId, [ABORTED])
+    expect(logged(log, 'ended the turn its engine was replaced in · abandoned')).toHaveLength(1)
+    await pi.run.attach.attachSession(pi.s)
+    expect(vi.mocked(pi.run.deps.emit).mock.calls.some((call) => call[2]?.resumed)).toBe(false)
+    expect(pi.run.deps.emit).toHaveBeenCalledOnce()
+    // Command Code writes a turn only once it ends: its fold left no turn open, and the core's is still running.
+    const cc = relaunched('commandcode', FINISHED)
+    await cc.run.attach.attachSession(cc.s)
+    expect(cc.run.deps.emit).toHaveBeenCalledExactlyOnceWith(cc.s.sessionId, [ABORTED])
+    // A transcript that cannot be read has not grown: a row with no file yet, or none on disk.
+    for (const transcriptPath of [undefined, '/nowhere/session.jsonl']) {
+      const marks = createRelaunchMarks(), core = following()
+      const run = setup({ relaunchMarks: marks, emit: core.emit, turnStarted: core.turnStarted })
+      const s = session('grok', transcriptPath)
+      marks.note(s.sessionId, 0, true)
+      await run.attach.attachSession(s)
+      expect(run.deps.emit, String(transcriptPath)).toHaveBeenCalledExactlyOnceWith(s.sessionId, [ABORTED])
+    }
+  })
+
+  it('asks no catch-up recap of a turn it closed as abandoned', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const restart = relaunched('pi')
+    await restart.run.attach.attachSession(restart.s)
+    expect(restart.run.deps.settled).not.toHaveBeenCalled()
+    // Told although its fold closed nothing: the turn the core followed is not recapped as one that ended unseen.
+    const cc = relaunched('commandcode', FINISHED)
+    await cc.run.attach.attachSession(cc.s)
+    expect(cc.run.deps.settled).not.toHaveBeenCalled()
+    // A resume follows a stop: no turn is running, and the worker closes the one its fold left open.
+    const resume = relaunched('pi', undefined, { turnStarted: () => undefined })
+    await resume.run.attach.attachSession(resume.s)
+    expect(resume.open).toHaveBeenCalledWith(resume.s, expect.objectContaining({ abandonAt: expect.any(Number) }))
+    expect(inWorker(resume.run, resume.s.sessionId)?.normalizer?.turnOpen).toBe(false)
+    expect(resume.run.deps.emit).not.toHaveBeenCalled()
+    expect(resume.run.deps.settled).not.toHaveBeenCalled()
+  })
+
+  it.each([['claude', CLAUDE_PROMPT], ['codex', { open: true }]] as const)('%s: a new engine under a running turn changes nothing at attach', async (engine, prompt) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const closes: Array<ReturnType<typeof vi.fn>> = []
+    const wrapped: AttachDeps['liveFor'] = (name) => {
+      const real = liveFor(name)!
+      return { ...real, create: (s) => { const parser = real.create(s); closes.push(vi.spyOn(parser, 'closeTurn')); return parser } }
+    }
+    const { run, s, open } = relaunched(engine, [prompt], { liveFor: wrapped })
+    await run.attach.attachSession(s)
+    expect(open).not.toHaveBeenCalled()
+    expect(closes).toHaveLength(1)
+    expect(closes[0]).toHaveBeenCalledExactlyOnceWith('abandoned')
+    expect(run.normalizers.liveParsers.get(s.sessionId)?.turnOpen).toBe(false)
+    expect(run.deps.emit).not.toHaveBeenCalled()
+  })
+
+  it('tells no end for a turn that ended before the restart, for an idle agent, a resume or a restore', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const lines of [[{ events: [started('old')], open: true }], FINISHED]) {
+      const { run, s, open } = relaunched('pi', lines, { turnStarted: () => undefined })
+      await run.attach.attachSession(s)
+      expect(open).toHaveBeenCalledWith(s, expect.objectContaining({ abandonAt: expect.any(Number) }))
+      expect(inWorker(run, s.sessionId)?.normalizer?.turnOpen).toBe(false)
+      expect(ends(run)).toEqual([])
+    }
+  })
+
+  it('keeps a running turn when no new engine was started: a core restart, a SessionStart again, a compaction', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const restored = relaunched('pi', undefined, {}, false)
+    await restored.run.attach.attachSession(restored.s)
+    expect(restored.open.mock.calls[0][1]).not.toHaveProperty('abandonAt')
+    expect(vi.mocked(restored.run.deps.emit).mock.calls).toEqual([[restored.s.sessionId, [started('old')], { resumed: true }]])
+    // A reset with no mark: the engine announced its session again.
+    const core = following()
+    const run = setup({ emit: core.emit, turnStarted: core.turnStarted })
+    const s = session('pi', transcript([{ events: [started('old')], open: true }]))
+    await run.attach.attachSession(s)
+    await run.attach.attachSession(s, true)
+    expect(ends(run)).toEqual([])
+    expect(core.turn.startedAt).toBe(1)
+  })
+
+  it('leaves the turn to what the new engine wrote after the restart, when it wrote before its attach', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s, open } = relaunched('pi')
+    appendFileSync(s.transcriptPath!, JSON.stringify({ events: [{ type: 'text_delta', payload: { content: 'on' } }] }) + '\n')
+    await run.attach.attachSession(s)
+    expect(open.mock.calls[0][1]).not.toHaveProperty('abandonAt')
+    expect(ends(run)).toEqual([])
+    expect(logged(log, 'kept the turn open at attach · its new engine wrote after the restart')).toHaveLength(1)
+    expect(logged(log, 'ended the turn its engine was replaced in')).toEqual([])
+  })
+
+  it('asks the other engines\' worker to stop its fold at the mark, and to close the turn there only when it abandons', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const restart = relaunched('pi'), mark = statSync(restart.s.transcriptPath!).size
+    await restart.run.attach.attachSession(restart.s)
+    expect(restart.open.mock.calls[0][1]).toMatchObject({ end: mark, abandonAt: mark })
+    // Its new engine wrote on: the fold still ends at the mark, and what came after it is live.
+    const grown = relaunched('pi'), at = statSync(grown.s.transcriptPath!).size
+    appendFileSync(grown.s.transcriptPath!, JSON.stringify({ events: [{ type: 'text_delta', payload: { content: 'on' } }] }) + '\n')
+    await grown.run.attach.attachSession(grown.s)
+    expect(grown.open.mock.calls[0][1]).toMatchObject({ end: at })
+    expect(grown.open.mock.calls[0][1]).not.toHaveProperty('abandonAt')
+    // The core's own start started no engine: its fold goes on to the file's end, as before.
+    const restored = relaunched('pi', undefined, {}, false)
+    await restored.run.attach.attachSession(restored.s)
+    expect(restored.open.mock.calls[0][1]).not.toHaveProperty('end')
+    expect(restored.open.mock.calls[0][1]).not.toHaveProperty('abandonAt')
+  })
+
+  it('a SessionStart again after the close tells the turn not again', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s, marks } = relaunched('pi')
+    await run.attach.attachSession(s)
+    expect(ends(run)).toEqual([[s.sessionId, [ABORTED]]])
+    expect(marks.read(s.sessionId)).toBeUndefined()
+    // The new engine announces its session again: a reset attach, with no mark, of a transcript that still ends in the
+    // turn its old engine died in.
+    await run.attach.attachSession(s, true)
+    expect(vi.mocked(run.deps.emit).mock.calls.some((call) => call[2]?.resumed)).toBe(false)
+    expect(logged(log, 'resumed the turn already open at attach')).toEqual([])
+    expect(ends(run)).toHaveLength(1)
+    expect(run.deps.settled).not.toHaveBeenCalled()
+  })
+
+  it('a SessionStart again once the new engine\'s own turn is over reads that turn as any finished one', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s } = relaunched('pi')
+    await run.attach.attachSession(s)
+    appendFileSync(s.transcriptPath!, FINISHED.map(line => `${JSON.stringify(line)}\n`).join(''))
+    await run.attach.attachSession(s, true)
+    // The first attach's close only: the turn the second one found last is the new engine's, and over.
+    expect(logged(log, 'left the turn open at attach as history')).toHaveLength(1)
+    expect(run.deps.settled).toHaveBeenCalledExactlyOnceWith(s.sessionId)
+    expect(ends(run)).toHaveLength(1)
+  })
+
+  it('tells the end once however many attaches read the mark', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const core = following()
+    const s = session('pi', transcript([{ events: [started('old')], open: true }]))
+    const mark = { offset: statSync(s.transcriptPath!).size, engineStarted: true }
+    const run = setup({ relaunchMarks: { read: () => mark, complete: vi.fn() }, emit: core.emit, turnStarted: core.turnStarted })
+    await run.attach.attachSession(s)
+    await run.attach.attachSession(s, true)
+    expect(ends(run)).toEqual([[s.sessionId, [ABORTED]]])
+    // A second restart noted while the first one's attach still reads.
+    const twice = relaunched('pi')
+    let finish!: () => void
+    vi.mocked(twice.run.deps.runtimeProfiles.ingestConfig).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(false) }))
+    const first = twice.run.attach.attachSession(twice.s)
+    await vi.waitFor(() => expect(twice.run.deps.runtimeProfiles.ingestConfig).toHaveBeenCalled())
+    twice.marks.note(twice.s.sessionId, statSync(twice.s.transcriptPath!).size, true)
+    finish()
+    await first
+    await twice.run.attach.attachSession(twice.s, true)
+    expect(ends(twice.run)).toEqual([[twice.s.sessionId, [ABORTED]]])
+    expect(twice.marks.size).toBe(0)
+  })
+
+  it('tells no end for a turn a Cancel ended while its attach read', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s, core } = relaunched('pi')
+    vi.mocked(run.deps.runtimeProfiles.ingestConfig).mockImplementationOnce(async () => { delete core.turn.startedAt; return false })
+    await run.attach.attachSession(s)
+    expect(ends(run)).toEqual([])
+  })
+
+  it('ends the turn it found open, never one the new engine began while its attach read', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s, core } = relaunched('pi')
+    // The person typed into the new engine's terminal at once, and its start reached the core before this end.
+    vi.mocked(run.deps.runtimeProfiles.ingestConfig).mockImplementationOnce(async () => { core.turn.startedAt = 2; return false })
+    await run.attach.attachSession(s)
+    expect(ends(run)).toEqual([])
+    expect(core.turn.startedAt).toBe(2)
+  })
+
+  it('leaves the ends of a recovery attach to its replacement', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s } = relaunched('pi')
+    Object.assign(s, { evidenceRevision: 2, interpretationHold: 'pending' })
+    await run.attach.attachSession(s)
+    expect(s.interpretationHold).toBeUndefined()
+    expect(ends(run)).toEqual([])
+    run.attach.forget(s.sessionId)
+  })
+
+  it.each(['accepted', 'superseded'])('agy, whose pane says whether its turn is over: tells the end only when its worker close is %s', async result => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s } = relaunched('agy', undefined, { captureTerminal: async () => 'working\n esc to interrupt' })
+    // Superseded: a record the new engine wrote reached the stream while its pane was read.
+    if (result === 'superseded') vi.spyOn(run.others.streams, 'closeIf').mockResolvedValueOnce(false)
+    await run.attach.attachSession(s)
+    expect(ends(run)).toEqual(result === 'accepted' ? [[s.sessionId, [ABORTED]]] : [])
+    run.attach.forget(s.sessionId)
+  })
+})

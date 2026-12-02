@@ -102,6 +102,18 @@ describe('one completed-result decision for desktop and device', () => {
     expect(desktop[0].dbSessionId).toBe('finished')
   })
 
+  // A restart, retarget or move ends the replaced engine's turn as aborted, in a batch of its own.
+  it('a turn whose engine Harness replaced, ended as aborted in a batch of its own, sends no recap and no Finished notice: only the bare done that clears Working', async () => {
+    const { mirror, device, desktop, summarize } = setup()
+    mirror.ingest([turn[0], turn[1]], 's')
+    mirror.ingest([{ type: 'turn_ended', payload: { aborted: true } }], 's')
+    await vi.runAllTimersAsync()
+    expect(summarize).not.toHaveBeenCalled()
+    expect(desktop.filter(f => f.payload.notification)).toEqual([])
+    expect(device.filter(f => f.payload.kind === 'summary')).toEqual([])
+    expect(device.at(-1)?.payload).toEqual({ kind: 'done', text: 'done' })
+  })
+
   it('announces a live completion after attaching midway through the turn', async () => {
     const { mirror, desktop } = setup()
     mirror.ingest([turn[0]], 's', { replay: true })

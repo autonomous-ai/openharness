@@ -12,6 +12,7 @@ interface Overrides {
   buildArgv?: RestartAgentDeps['buildArgv']
   prepareResume?: RestartAgentDeps['prepareResume']
   stopConflictingJob?: RestartAgentDeps['stopConflictingJob']
+  relaunching?: RestartAgentDeps['relaunching']
 }
 
 /** Every primitive records its own call, even when overridden — so `calls` always reflects the real
@@ -27,6 +28,7 @@ function deps(over: Overrides = {}): RestartAgentDeps & { calls: string[] } {
     calls,
     ...(over.prepareResume ? { prepareResume: async () => { calls.push('prepareResume'); await over.prepareResume!() } } : {}),
     ...(over.stopConflictingJob ? { stopConflictingJob: async () => { calls.push('stopConflictingJob'); await over.stopConflictingJob!() } } : {}),
+    ...(over.relaunching ? { relaunching: () => { calls.push('relaunching'); over.relaunching!() } } : {}),
     holdOpen: async () => { calls.push('holdOpen'); return holdOpenImpl() },
     terminate: async (checkAfterMs) => { calls.push('terminate'); return terminateImpl(checkAfterMs) },
     respawn: async (argv) => { calls.push('respawn'); return respawnImpl(argv) },
@@ -91,6 +93,34 @@ describe('restartAgent', () => {
     const d = deps({ stopConflictingJob, waitForProcess: async () => null })
     await restartAgent({ engine: 'claude', sessionId: '' }, false, d)
     expect(stopConflictingJob).not.toHaveBeenCalled()
+  })
+
+  it('tells the relaunch once the old engine is stopped and its conversation prepared, before the first respawn', async () => {
+    const d = deps({ prepareResume: vi.fn(), stopConflictingJob: vi.fn(), relaunching: vi.fn() })
+    await restartAgent({ engine: 'grok', sessionId: 's1' }, false, d)
+    expect(d.calls).toEqual(['holdOpen', 'terminate', 'prepareResume', 'stopConflictingJob', 'relaunching', 'buildArgv', 'respawn', 'waitForProcess'])
+  })
+
+  it('tells no relaunch when nothing was stopped, or there is no conversation to reopen', async () => {
+    const refused = { ...deps({ relaunching: vi.fn() }), respawnRefusal: async () => 'too old' }
+    await restartAgent({ engine: 'grok', sessionId: 's1' }, false, refused)
+    const notOurs = deps({ relaunching: vi.fn(), terminate: async () => 'not-ours' })
+    await restartAgent({ engine: 'grok', sessionId: 's1' }, false, notOurs)
+    const fresh = deps({ relaunching: vi.fn() })
+    await restartAgent({ engine: 'grok', sessionId: '' }, false, fresh)
+    // Stopped while the conversation was prepared: nothing is relaunched, so nothing is told.
+    let current = true
+    const cancelled = deps({ relaunching: vi.fn(), prepareResume: () => { current = false } })
+    await restartAgent({ engine: 'grok', sessionId: 's1' }, false, { ...cancelled, isCurrent: () => current })
+    for (const d of [refused, notOurs, fresh, cancelled]) expect(d.calls).not.toContain('relaunching')
+  })
+
+  it('tells the relaunch once, not again before the fresh fallback', async () => {
+    let attempt = 0
+    const d = deps({ relaunching: vi.fn(), waitForProcess: async () => ++attempt === 1 ? null : IDENTITY })
+    expect(await restartAgent({ engine: 'grok', sessionId: 's1' }, false, d)).toMatchObject({ ok: true, resumed: false })
+    expect(d.calls.filter((c) => c === 'relaunching')).toHaveLength(1)
+    expect(d.calls.filter((c) => c === 'respawn')).toHaveLength(2)
   })
 
   it('does nothing extra for an engine with no background-job check wired (the dep is simply absent)', async () => {

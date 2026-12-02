@@ -1447,6 +1447,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     relaunchMarks,
     // Built further down: told when an attach finds its last turn already over, never now.
     settled: (sessionId) => mirror.settled(sessionId),
+    // Built further down: asked when an attach follows Harness's relaunch of an engine, never now.
+    turnStarted: (sessionId) => turnStartedAt.get(sessionId),
     // Built further down: asked when an attach has folded a transcript, never now.
     tokenUsage: { changed: target => usageLink.port.changed(target) },
   })
@@ -2942,6 +2944,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     stopBackgroundJob: backgroundJobs.stop,
     keepAbandonedConversation,
     stopNative: (session, current) => nativeControls.stop(session, current),
+    relaunchMarks,
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)

@@ -23,6 +23,8 @@ import { sameProcessIdentity } from '../../lib/terminalRuntime.js'
 import { signalAgentProcess } from '../../lib/processSignals.js'
 import type { StopAgentServiceDeps } from '../../lib/stopAgentService.js'
 import { paneReadIdentity } from '../transcripts/readIdentity.js'
+import { transcriptSize, type RelaunchMarks } from '../transcripts/relaunch.js'
+import { isOtherEngine, keepsStore } from '../../engines/otherEngines.js'
 
 export interface PaneSwapDeps {
   restartJobs?: AgentRestartCoordinator
@@ -34,9 +36,11 @@ export interface PaneSwapDeps {
   stopNative: StopAgentServiceDeps['stopNative']
   /** Stops a Claude Code background job holding the session before it is resumed, in its worker (core/engines/backgroundJobs.ts). */
   stopBackgroundJob?: ClearBackgroundJob
+  /** Where a new engine's writing begins in its conversation, for the attach that follows (core/transcripts/relaunch.ts). */
+  relaunchMarks?: Pick<RelaunchMarks, 'note'>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -184,6 +188,12 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         // into it), and `engineLaunchEnv` adds Windows's own-process variables.
         stopBackgroundJob(session.engine, { bin: engineBin(session.engine), sessionId: session.sessionId,
           env: { ...process.env, ...launch.env, ...engineLaunchEnv(session.engine, launch.native) } }, line => console.log(`[resume] ${line}`)) } : {}),
+      // A file engine only: at a mark Claude Code's and Codex's parser closes the old turn silently, so the next prompt's
+      // record, which tells its end today, would not. A store engine's worker reads no bytes to mark.
+      ...(relaunchMarks && isOtherEngine(session.engine) && !keepsStore(session.engine) ? { relaunching: () => {
+        const offset = session.sessionId && session.transcriptPath ? transcriptSize(session.transcriptPath) : null
+        if (offset !== null) relaunchMarks.note(session.sessionId, offset, true)
+      } } : {}),
       log: (message) => console.log(message),
     }
   }

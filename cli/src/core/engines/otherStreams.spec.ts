@@ -11,7 +11,7 @@ const frame = (serial: number, over: Partial<StreamFrame> = {}): StreamFrame => 
 const opened = (over: Partial<StreamOpened> = {}): StreamOpened => ({ turn: turn(), historyTurnOpen: false, lastStarted: null, lastEnded: null,
   initial: [], lines: 0, evidence: [], abandoned: false, frames: [], ...over })
 const ok = (answer: unknown) => ({ version: STREAM_VERSION, answer })
-const OPEN = { live: false, abandon: false, held: false, store: null }
+const OPEN = { live: false, held: false, store: null }
 const REFUSED = { version: STREAM_VERSION, error: 'ENGINE_TRANSCRIPT_REFUSED' }
 const refusedFrame = (serial = 1) => frame(serial, { events: [], refused: true })
 function stopReservation() {
@@ -157,9 +157,9 @@ describe('the other engines\' streams, as the core holds them', () => {
     expect(run.deps.reattach).toHaveBeenCalledTimes(5)
   })
 
-  it('does not take an open a worker answers in stream protocol 1; the row waits for its reader', async () => {
+  it.each([1, 2])('does not take an open a worker answers in stream protocol %i; the row waits for its reader', async version => {
     const run = setup({ held: vi.fn() })
-    run.answers.open.mockResolvedValueOnce({ version: 1, answer: opened() })
+    run.answers.open.mockResolvedValueOnce({ version, answer: opened() })
     expect(await run.streams.open(row(), OPEN)).toBeNull()
     expect(run.deps.held).toHaveBeenCalledWith(row(), true)
     run.streams.stop()
@@ -173,6 +173,87 @@ describe('the other engines\' streams, as the core holds them', () => {
     expect(run.answers.op.mock.calls.map(([payload]) => [payload.op, payload.token])).toEqual([['forget', first]])
     run.streams.stop()
     expect(await run.streams.open(row(), OPEN)).toBeNull()
+  })
+
+  it('opens a conversation again with the boundary its last open closed a turn at', async () => {
+    const run = setup()
+    const sent = () => run.answers.open.mock.calls.at(-1)![0]
+    await run.streams.open(row(), { ...OPEN, end: 40, abandonAt: 40 })
+    expect(sent()).toMatchObject({ end: 40, abandonAt: 40 })
+    await run.streams.open(row(), OPEN)
+    expect(sent()).toMatchObject({ abandonAt: 40 })
+    expect(sent()).not.toHaveProperty('end')
+    // Kept by the handle that opened it: the open after this one is told it too.
+    await run.streams.open(row(), OPEN)
+    expect(sent()).toMatchObject({ abandonAt: 40 })
+    // A byte of one transcript says nothing of another.
+    const moved = { ...row(), transcriptPath: '/t/y.jsonl' }
+    run.sessions.set('s1', moved)
+    await run.streams.open(moved, OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.sessions.set('s1', row())
+    await run.streams.open(row(), { ...OPEN, abandonAt: 40 })
+    run.streams.forget('s1')
+    await run.streams.open(row(), OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.streams.stop()
+  })
+
+  it('lets the boundary go once the new engine\'s own turn starts: a fold of the transcript ends the dead turn at that prompt', async () => {
+    const run = setup()
+    const sent = () => run.answers.open.mock.calls.at(-1)![0]
+    // What its tail read after the boundary, a reply's text: the dead turn is still the transcript's last.
+    run.answers.open.mockResolvedValueOnce(ok(opened({ frames: [frame(1)] })))
+    await run.streams.open(row(), { ...OPEN, end: 40, abandonAt: 40 })
+    run.answers.open.mockResolvedValueOnce(ok(opened({ frames: [frame(1, { events: [{ type: 'turn_started', payload: { userMessage: 'new' } }] })] })))
+    await run.streams.open(row(), OPEN)
+    expect(sent()).toMatchObject({ abandonAt: 40 })
+    await run.streams.open(row(), OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.streams.stop()
+  })
+
+  it('keeps the boundary past a turn begun with no prompt: amp opens one when its prompt record is missing, which no fold without the boundary ends the dead turn at', async () => {
+    const run = setup()
+    run.sessions.set('s1', row('s1', 'amp'))
+    const sent = () => run.answers.open.mock.calls.at(-1)![0]
+    await run.streams.open(row('s1', 'amp'), { ...OPEN, end: 40, abandonAt: 40 })
+    run.answers.open.mockResolvedValueOnce(ok(opened({ frames: [frame(1, { events: [{ type: 'turn_started', payload: { userMessage: '' } }] })] })))
+    await run.streams.open(row('s1', 'amp'), OPEN)
+    await run.streams.open(row('s1', 'amp'), OPEN)
+    expect(sent()).toMatchObject({ abandonAt: 40 })
+    run.streams.stop()
+  })
+
+  it('a stream moved to another transcript, by its tail or by its worker\'s reopen, keeps no boundary of the one it left', async () => {
+    vi.useFakeTimers()
+    const run = setup(), moved = { ...row(), transcriptPath: '/t/moved.jsonl' }
+    const sent = () => run.answers.open.mock.calls.at(-1)![0]
+    await run.streams.open(row(), { ...OPEN, abandonAt: 40 })
+    run.sessions.set('s1', moved)
+    await run.streams.tail('s1', '/t/moved.jsonl', false)
+    await run.streams.open(moved, OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.sessions.set('s1', row())
+    await run.streams.open(row(), { ...OPEN, abandonAt: 40 })
+    run.sessions.set('s1', moved)
+    run.streams.disconnected(); run.streams.connected()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent()).toMatchObject({ resume: { turnOpen: true }, session: { transcriptPath: '/t/moved.jsonl' } })
+    await run.streams.open(moved, OPEN)
+    expect(sent()).not.toHaveProperty('abandonAt')
+    run.streams.stop()
+  })
+
+  it('the worker given up a stream: the reattach that follows opens it with its boundary', async () => {
+    const run = setup()
+    await run.streams.open(row(), { ...OPEN, end: 40, abandonAt: 40 })
+    run.answers.op.mockResolvedValueOnce({ version: STREAM_VERSION, error: 'ENGINE_STREAM_GONE' })
+    await run.streams.drain('s1')
+    await vi.waitFor(() => expect(run.deps.reattach).toHaveBeenCalledOnce())
+    await run.streams.open(row(), OPEN)
+    expect(run.answers.open.mock.calls.at(-1)![0]).toMatchObject({ abandonAt: 40 })
+    run.streams.stop()
   })
 
   it('closes for a Stop with what the worker\'s parser emits, and itself, said, when the worker does not answer', async () => {
@@ -345,7 +426,7 @@ describe('the other engines\' streams, as the core holds them', () => {
   it('holds its streams while their worker is gone, says so, and opens each again where it took it once it is back', async () => {
     const run = setup()
     run.answers.open.mockResolvedValueOnce(ok(opened({ offset: 12, turn: turn('t:1', true) })))
-    await run.streams.open(row(), OPEN)
+    await run.streams.open(row(), { ...OPEN, end: 12, abandonAt: 12 })
     run.sessions.set('s2', row('s2'))
     run.answers.open.mockResolvedValueOnce({ error: 'SERVICE_UNAVAILABLE' })
     await run.streams.open(row('s2'), OPEN)
@@ -363,7 +444,10 @@ describe('the other engines\' streams, as the core holds them', () => {
     run.streams.connected()
     run.streams.connected()
     await vi.waitFor(() => expect(run.answers.open).toHaveBeenCalledTimes(3))
-    expect(run.answers.open.mock.calls[2][0]).toMatchObject({ resume: { turnOpen: false, offset: 12 }, live: false, abandon: false, held: false })
+    // Its worker reopens it where the core took it, the turn as the core holds it: no boundary is folded again.
+    expect(run.answers.open.mock.calls[2][0]).toMatchObject({ resume: { turnOpen: false, offset: 12 }, live: false, held: false })
+    expect(run.answers.open.mock.calls[2][0]).not.toHaveProperty('end')
+    expect(run.answers.open.mock.calls[2][0]).not.toHaveProperty('abandonAt')
     await vi.waitFor(() => expect(run.deps.frame).toHaveBeenCalledOnce())
     expect(run.streams.get('s1')!.turn.identity).toBe('t:9')
     // The session whose open was not answered is attached again.

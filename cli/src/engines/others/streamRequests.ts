@@ -23,17 +23,20 @@ const OPS: readonly StreamOp[] = ['close', 'abort', 'cancel', 'open', 'drain', '
 /** What is wrong with the transcript itself: the core answers each its own way. Anything else is this worker's failure. */
 const OPEN_ERRORS = ['ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_TRANSCRIPT_REFUSED']
 const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200
+/** A byte of a transcript, when one is named. */
+const byte = (value: unknown): value is number | undefined => value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0)
 /** What a Task hook's input may hold: Cursor's own, as its hook sent it, bounded. */
 const TASK_INPUT_BYTES = 256 * 1024
 
 function openOf(payload: Record<string, unknown>): StreamOpen | null {
-  const s = payload.session, resume = payload.resume
+  const s = payload.session, resume = payload.resume, { end, abandonAt } = payload
   if (!id(payload.token) || !record(s) || !id(s.agentId) || !id(s.sessionId) || typeof s.engine !== 'string' || !isOtherEngine(s.engine)
     || (s.transcriptPath !== null && !readerPath(s.transcriptPath)) || (s.store !== null && !readerPath(s.store))
-    || typeof payload.live !== 'boolean' || typeof payload.abandon !== 'boolean' || typeof payload.held !== 'boolean'
+    || typeof payload.live !== 'boolean' || typeof payload.held !== 'boolean' || !byte(end) || !byte(abandonAt)
     || (resume !== undefined && !(record(resume) && typeof resume.turnOpen === 'boolean'
-      && (resume.offset === undefined || (Number.isSafeInteger(resume.offset) && (resume.offset as number) >= 0)) && (resume.stamp === undefined || liveStamp(resume.stamp))))) return null
-  return { token: payload.token, live: payload.live, abandon: payload.abandon, held: payload.held,
+      && byte(resume.offset) && (resume.stamp === undefined || liveStamp(resume.stamp))))) return null
+  return { token: payload.token, live: payload.live, held: payload.held,
+    ...(end !== undefined ? { end } : {}), ...(abandonAt !== undefined ? { abandonAt } : {}),
     session: { agentId: s.agentId, sessionId: s.sessionId, engine: s.engine, transcriptPath: s.transcriptPath as string | null, store: s.store as string | null },
     ...(resume !== undefined ? { resume: resume as StreamOpen['resume'] } : {}) }
 }

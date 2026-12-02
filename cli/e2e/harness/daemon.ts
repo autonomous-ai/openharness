@@ -877,6 +877,19 @@ esac
   }
 
   /**
+   * Resolves once no transcript is being attached or queued for it (`/api/status`). An engine that starts is attached
+   * 2-3 times, ~50 ms apart once the other engines' worker is up: a prompt written before the last is folded by it and
+   * told as a turn resumed at attach, a replay, never live (core/transcripts/attach.ts).
+   */
+  async noAttachLeft(what: string): Promise<void> {
+    await until(`no attach left ${what}`, async () => {
+      const response = await fetch(`http://127.0.0.1:${this.port}/api/status`, { headers: this.localHeaders(), signal: AbortSignal.timeout(10_000) })
+      const status = await response.json() as { attaching: unknown[]; attachQueue: number }
+      return (!status.attaching.length && !status.attachQueue) || null
+    }, 30_000, 25)
+  }
+
+  /**
    * What every pane on this daemon's tmux server shows, for a failing test's artifacts: its command, how
    * it started, and its screen with some history. A pane is the one thing the daemon's log cannot say:
    * the suite's first Linux run failed on a setup menu zsh drew in every agent's pane, and the logs said

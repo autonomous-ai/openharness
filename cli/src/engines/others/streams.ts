@@ -48,8 +48,11 @@ export interface StreamOpen {
   session: StreamSession
   /** The transcript is the conversation's live first turn, not its history: its fold is emitted (attach's `replayLive`). */
   live: boolean
-  /** A turn the fold leaves open began before its engine was started again (core/transcripts/relaunch.ts): history. */
-  abandon: boolean
+  /** Where its engine was started again (core/transcripts/relaunch.ts): the fold stops at this byte and the tail starts
+   *  there, since what was written after it is the new engine's, and live. */
+  end?: number
+  /** A turn open at this byte began before its engine was started again: it is over, and what follows it is folded on. */
+  abandonAt?: number
   /** Nothing is delivered until the core lets it go (`release`): it is recovering the session's interpretation. */
   held: boolean
   /** Opened again after this process restarted: nothing replays, the tail goes on from where the core took it, and
@@ -160,8 +163,9 @@ function keepEvidence(list: ProfileEvidence[], next: ProfileEvidence | null): vo
   if (list.length > STREAM_EVIDENCE) list.shift()
 }
 
-/** The lines of a transcript up to `end`, the newest `cap` bytes of them: what a stream opened again folds. */
-async function readFold(path: string, cap: number, end?: number, whole = false): Promise<{ lines: string[]; offset: number; stamp: LiveStamp | null }> {
+/** The lines of a transcript up to `end`, the newest `cap` bytes of them: what a stream opened again folds. `before`
+ *  counts those that end at or before `splitAt`. */
+async function readFold(path: string, cap: number, end?: number, whole = false, splitAt?: number): Promise<{ lines: string[]; before: number; offset: number; stamp: LiveStamp | null }> {
   const handle = await openTranscript(path)
   try {
     const info = await handle.stat({ bigint: true }), size = Number(info.size)
@@ -174,16 +178,26 @@ async function readFold(path: string, cap: number, end?: number, whole = false):
     const last = buffer.subarray(0, bytesRead).lastIndexOf(10)
     if (last < 0 && start > 0) throw new Error('ENGINE_TRANSCRIPT_RECORD_TOO_LARGE')
     const offset = last < 0 ? 0 : start + last + 1
-    const lines = buffer.subarray(0, Math.max(0, last)).toString('utf8').split('\n')
-    if (start > 0) lines.shift()
+    const pieces = buffer.subarray(0, Math.max(0, last)).toString('utf8').split('\n')
+    // The nth piece ends at the nth newline: those before `splitAt` end at or before it.
+    let ends = 0
+    if (splitAt !== undefined) for (let at = buffer.indexOf(10); at >= 0 && at < splitAt - start; at = buffer.indexOf(10, at + 1)) ends++
+    const lines: string[] = []
+    let before = 0
+    for (const [index, piece] of pieces.entries()) {
+      const line = piece.replace(/\r$/, '')
+      // A window that starts past the file's start begins in a record it does not hold whole.
+      if ((start > 0 && index === 0) || !line.trim()) continue
+      lines.push(line)
+      if (index < ends) before = lines.length
+    }
     const bytes = Math.min(offset, 512)
     const first = Buffer.alloc(bytes), lastBytes = Buffer.alloc(bytes)
     if (start === 0) buffer.copy(first, 0, 0, bytes)
     else await handle.read(first, 0, bytes, 0)
     if (offset - start >= bytes) buffer.copy(lastBytes, 0, offset - start - bytes, offset - start)
     else await handle.read(lastBytes, 0, bytes, offset - bytes)
-    return { lines: lines.map(line => line.replace(/\r$/, '')).filter(line => line.trim()), offset,
-      stamp: offset ? stampOf(info.dev, info.ino, first, lastBytes) : null }
+    return { lines, before, offset, stamp: offset ? stampOf(info.dev, info.ino, first, lastBytes) : null }
   } finally { await handle.close() }
 }
 
@@ -481,10 +495,10 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     } else {
       const normalizer = stream.normalizer = normalizerOf(session.engine as FileEngine, code, session.sessionId)
       const path = session.transcriptPath
-      let read: string[] = []
+      let read: string[] = [], before = 0
       if (path) {
-        const folded = await readFold(path, deps.limits?.foldBytes ?? WHOLE_READ_CAP_BYTES, resume?.offset, session.engine === 'cursor').catch((error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') return { lines: [], offset: 0, stamp: null }
+        const folded = await readFold(path, deps.limits?.foldBytes ?? WHOLE_READ_CAP_BYTES, resume?.offset ?? ask.end, session.engine === 'cursor', ask.abandonAt).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return { lines: [], before: 0, offset: 0, stamp: null }
           throw error
         })
         if (!current()) { forget(ask.token); return null }
@@ -493,32 +507,45 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
           throw new Error('ENGINE_TRANSCRIPT_CHANGED')
         }
         read = folded.lines
+        before = folded.before
         stream.offset = folded.offset
         stream.stamp = folded.stamp
       }
       lines = read.length
       for (const line of read) keepEvidence(evidence, evidenceOf(code, line))
       const live = ask.live && !resume
-      const folded = foldTranscript((line) => normalizer.ingest(line), read, () => normalizer.turnOpen, { live })
-      historyTurnOpen = folded.turnOpen
+      const fold = (part: string[]) => foldTranscript((line) => normalizer.ingest(line), part, () => normalizer.turnOpen, { live })
+      // A turn still open where Harness started the engine again died with the engine before, and what follows that byte
+      // is the new engine's (core/transcripts/relaunch.ts). So it is closed there, before the rest is folded and the tail
+      // starts: closed at the file's end instead, a turn the new engine had begun was the one closed. The core sends the
+      // same byte to every later open of the file, which otherwise folded the dead turn as running and announced it again
+      // (a SessionStart again, a stream its worker gave up). agy's pane says whether its turn is over (core/transcripts/attach.ts).
+      const split = ask.abandonAt !== undefined && !resume && session.engine !== 'agy'
+      const upTo = fold(split ? read.slice(0, before) : read)
+      const closedThere = split && upTo.turnOpen
+      if (closedThere) normalizer.closeTurn()
+      const after = split ? fold(read.slice(before)) : null
+      const folded = after ? { history: upTo.history.concat(after.history), live: upTo.live.concat(after.live), turnOpen: after.turnOpen } : upTo
+      // The dead turn is the history's last only while no turn began after it: a later open of a kept boundary finds the
+      // new engine's own turns there, and the last of them, over, is history as any (the core recaps it, `settled`).
+      abandoned = closedThere && !folded.turnOpen && !after!.history.some(event => event.type === 'turn_started')
+      historyTurnOpen = abandoned || folded.turnOpen
       initial = folded.live
       lastStarted = folded.history.findLast(event => event.type === 'turn_started') ?? null
       const boundary = folded.history.findLast(event => event.type === 'turn_started' || event.type === 'turn_ended')
       lastEnded = boundary?.type === 'turn_ended' ? { aborted: !!boundary.payload.aborted } : null
       // Copilot's turn lifecycle comes from the agentStop hook, not the file: `copilot --resume` replays a finished
       // conversation, the fold opens a turn on its last `user.message`, and no hook is coming to close it. Its records
-      // say where the last activity actually ended.
+      // say where the last activity actually ended: a turn over by them did not die with its engine either.
       if (session.engine === 'copilot' && historyTurnOpen && !(code as InProcessModules['copilot']).copilotHistoryTurnOpen(read)) {
         normalizer.closeTurn()
         historyTurnOpen = false
+        abandoned = false
       }
       // agy's transcript has no end-of-turn record, only its Stop hook does: a fold of a FINISHED conversation still
       // reports its last turn open, and after a restart nothing is coming to close it. The pane is the one place the
       // answer exists: the core reads it (core/transcripts/attach.ts).
       if (session.engine === 'agy' && historyTurnOpen && !resume) paneCheck = true
-      // Close the old engine's turn before starting the tail: the tail may deliver a new turn written after the resume
-      // at once, and closing it afterward would abandon that new turn instead.
-      if (ask.abandon && historyTurnOpen && !resume && !paneCheck) { normalizer.closeTurn(); abandoned = true }
       if (resume && normalizer.turnOpen && !resume.turnOpen) normalizer.closeTurn()
       stream.moved([])
       if (path) {
