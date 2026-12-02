@@ -149,6 +149,9 @@ export function startViewers(core: CoreApi, ports: CorePorts): void {
           console.warn(`[dsh] ${s.dsh} viewer failed to start · ${errorKind(error)}`)
         })
       }
+    }).catch((error) => {
+      // Off the look that asked the folder, nothing else hears a throw of the watch's: unhandled, it ends this process.
+      console.warn(`[dsh] ${s.dsh} verdict watch failed · ${errorKind(error)}`)
     })
   }
   const detachDsh = (agentId: string): void => {
