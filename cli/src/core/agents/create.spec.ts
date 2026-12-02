@@ -376,6 +376,8 @@ describe('creating an agent', () => {
       const native = vi.fn<NonNullable<CreateAgentDeps['native']>>()
       expect(await setup({ native }).create.prepare(request({ engine: 'openclaw', openclawLocal: local }), { ...authority, current: () => current }))
         .toMatchObject({ ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      // Stale at once: the request's own folder is never asked.
+      expect(folderNotAnswering).toHaveBeenCalledExactlyOnceWith(local)
       expect(native).not.toHaveBeenCalled()
       expect(createAndRegisterPane).not.toHaveBeenCalled()
     })
