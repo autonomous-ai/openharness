@@ -2584,7 +2584,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const prepareSessionResume = launchHelpers.prepareSessionResume
 
   // The start's one look at every saved folder's root (Windows), begun first so the repair's own asks join its calls.
-  const warmed = folders.warm(registry.list().map((row) => row.cwd))
+  // Not of a row the restore leaves (a failed or a guest's): two on computers that do not answer took both slots.
+  const warmed = folders.warm(registry.list().filter((row) => !row.guest && row.launch?.state !== 'failed').map((row) => row.cwd))
 
   // Rows that drifted out of their project folder while `register` still took the hook's cwd on
   // every prompt are put back BEFORE anything relaunches them: restore below `cd`s into `entry.cwd`,
