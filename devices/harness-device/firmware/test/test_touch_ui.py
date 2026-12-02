@@ -4466,6 +4466,14 @@ static void needs_scroll_checks(void) {
     fake_asleep=true; needs_tick(11300); assert(!needs_carousel.animating);
     fake_asleep=false; scroll_settle(12000);
     assert(needs_page_is("b") && scrolled("a")==0 && page_draws(whole_text('b'),0));
+    // A touch on the page they slide to, before they come to rest: where they rest is that contact's, and the page left
+    // is back at 0 all the same.
+    scroll_up(&end); scroll_drag(11000,233,300,270); assert(scrolled("a")==30);
+    needs_finger(true,290,233,11200); needs_finger(true,250,233,11230); needs_finger(true,180,233,11260);
+    needs_finger(false,180,233,11290); scene_take(); assert(needs_carousel.animating && needs_page_is("b"));
+    needs_finger(true,233,233,11300); needs_finger(false,233,233,11330); scene_take(); scroll_settle(11330);
+    assert(s.view==NEEDS && needs_page_is("b") && !needs_carousel.animating);
+    assert(scrolled("a")==0);
     // A drag that goes and comes back keeps the place: up and down again, or sideways and back.
     scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
     needs_finger(true,233,300,11200); needs_finger(true,233,200,11230); assert(scrolled("a")==200);
