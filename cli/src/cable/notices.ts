@@ -118,9 +118,10 @@ export interface RousedCard { id: string; kind: NoticeKind; present: boolean }
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
 export type NoticeReason = 'done' | 'typed' | 'voice' | 'clarify' | 'turn' | 'gone' | 'expired' | 'dropped'
+// 'detached' is quoted: the Windows no-window scan reads an identifier key `detached` as a spawn option.
 export const NOTICE_REASON: Readonly<Record<NoticeEnd, NoticeReason>> = {
   done: 'done', prompted: 'typed', said: 'voice', spoken: 'voice', replied: 'voice', clarified: 'clarify', turned: 'turn',
-  gone: 'gone', detached: 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped',
+  gone: 'gone', 'detached': 'gone', tapped: 'gone', cleared: 'gone', expired: 'expired', sixth: 'dropped', full: 'dropped',
   replaced: 'dropped',
 }
 
