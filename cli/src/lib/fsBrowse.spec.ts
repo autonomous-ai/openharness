@@ -92,6 +92,24 @@ describe('listDir', () => {
     expect(await listDir(filePath)).toEqual({ error: 'NOT_A_DIRECTORY' })
   })
 
+  it('reports NOT_FOUND for a path under a file', async () => {
+    const filePath = join(root, 'a-parent-file.txt')
+    writeFileSync(filePath, 'x')
+    expect(await listDir(join(filePath, 'child'))).toEqual({ error: 'NOT_FOUND' })
+  })
+
+  // The apps forget a folder on NOT_FOUND, so a read that fails on a folder that is still
+  // there (a macOS privacy block gives EPERM) must not answer it.
+  it('maps EPERM from a read to PERMISSION_DENIED', async () => {
+    vi.mocked(fsAsync.readdir).mockRejectedValueOnce(Object.assign(new Error('blocked'), { code: 'EPERM' }))
+    expect(await listDir(join(root, 'Projects'))).toEqual({ error: 'PERMISSION_DENIED' })
+  })
+
+  it('maps an unknown read error to UNAVAILABLE', async () => {
+    vi.mocked(fsAsync.readdir).mockRejectedValueOnce(Object.assign(new Error('io'), { code: 'EIO' }))
+    expect(await listDir(join(root, 'Projects'))).toEqual({ error: 'UNAVAILABLE' })
+  })
+
   // Skipped when running as root (e.g. some CI containers), where chmod 000 doesn't block reads.
   it.skipIf(typeof process.getuid === 'function' && process.getuid() === 0)(
     'maps EACCES to PERMISSION_DENIED',
