@@ -169,12 +169,7 @@ console.log('fixture-ready'); setInterval(() => {}, 1000);
   rig.pane = String(made.agent.terminal?.runtimes?.[0]?.paneId ?? made.agent.tmuxPane)
   await until('the stand-in', async () => (await d.capture(rig.pane)).includes('fixture-ready') || null, 20_000, 100)
   await rig.announce()
-  // It is attached 2-3 times as it starts, ~50 ms apart once the other engines' worker is up: a prompt written before
-  // the last is folded by it and told as a turn resumed at attach, a replay, never live (core/transcripts/attach.ts).
-  await until('no attach of it left', async () => {
-    const status = await (await fetch(`http://127.0.0.1:${d.port}/api/status`, { headers: d.localHeaders(), signal: AbortSignal.timeout(10_000) })).json() as { attaching: unknown[]; attachQueue: number }
-    return (!status.attaching.length && !status.attachQueue) || null
-  }, 30_000, 25)
+  await d.noAttachLeft('of its start')
   await rig.prompts('first')
   // Its first record sets off attaches again (lines=1) for a few hundred ms, each of which announces the turn anew: a
   // step taken before they are over races them.

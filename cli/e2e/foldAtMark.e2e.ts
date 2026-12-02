@@ -101,11 +101,12 @@ console.log('fixture-ready'); setInterval(() => {}, 1000);
       })
       return reply.status === 202 && (await reply.json() as { retry?: boolean }).retry ? null : reply.status
     }, 30_000, 100)),
-    /** The current process's SessionStart, answered 200, and the attach it starts logged. */
+    /** The current process's SessionStart, answered 200, the attach it starts logged, and no later attach of it left. */
     announce: async () => {
       const attached = rig.said(`attached · engine=${engine}`)
       expect(await rig.hook('session-start', 'SessionStart')).toBe(200)
       await until('the attach of its SessionStart', () => rig.said(`attached · engine=${engine}`) > attached || null, 30_000, 25)
+      await d.noAttachLeft('of its start')
     },
     /** The turn [text] opens, live, by the prompt the engine writes. */
     prompts: async (text: string): Promise<Frame> => {
