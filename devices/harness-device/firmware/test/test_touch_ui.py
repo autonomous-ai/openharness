@@ -3938,6 +3938,16 @@ static void needs_once_checks(void) {
     assert(needs_page_is("c") && !ht_needs_counts(&needs,"c") && !ht_needs_counts(&needs,"x"));
     assert(ht_needs_counts(&needs,"a"));
     assert(ht_needs_counts(&needs,"b"));
+    // A fling let go over x, the pages on their way to a, and the glass turned off before they came to rest: nobody saw a
+    // at rest, so it counts once the glass is back, whatever wakes it.
+    once_up("xab","xab",false); assert(needs_page_is("x"));
+    needs_finger(true,290,233,11000); needs_finger(true,270,233,11030); needs_finger(true,250,233,11060);
+    needs_finger(false,250,233,11090); scene_take();
+    assert(needs_carousel.animating && needs_page_is("x"));
+    fake_asleep=true; needs_tick(11100); needs_tick(11400);
+    fake_asleep=false; for(uint32_t i=1;i<=8;i++) { needs_tick(12000+i*30); scene_take(); }
+    assert(s.view==NEEDS && !needs_carousel.animating);
+    assert(ht_needs_counts(&needs,"a"));
     // A touch or a press in its first 0.7 s was for what was there before: nobody saw it.
     for(int way=0;way<4;way++) {
         once_up("A","a",true); uint32_t t=10000+HT_NEEDS_DEAD_MS-1;
