@@ -223,6 +223,9 @@ const CLARIFY_LINE_MAX = 119
 const CLARIFY_EVERY_MS = 1_000
 /** The answers kept for a request sent again: a dial has one under way. */
 const CLARIFIES_MAX = 16
+/** A dial's asks for a card's whole text, answered a second: each answer is a frame of up to 2.1 KB, and the dial asks
+ *  for two pages at a time. An ask for an unknown id counts too, so a loop of them costs no more (Q5). */
+const NEEDS_TEXT_PER_SECOND = 4
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
 const SWARMS_MAX = 24
@@ -885,6 +888,10 @@ export class CableSession {
    *  drawer row (isRow). Off with a host that has no rows: the dial then draws what it always did. */
   private needs = false
   private readonly needsDial = new NeedsDial()
+  /** When the `needs.text` asks not dropped were taken, by performance.now(), oldest first: the last four. */
+  private readonly needsTextAsks: number[] = []
+  /** When each `needs.text` log word was last written, by performance.now(): a dial that loops writes a line a second. */
+  private readonly needsTextLogged = new Map<'fast' | 'unknown', number>()
   /** Each press of Clarify's answer and the agent it reached, by its request, oldest first: one sent again gets the answer
    *  and presses nothing. Kept past the port, as an answer lost with it is why a dial would ask again. */
   private readonly clarifies = new Map<string, Promise<{ frame: Message; agentId?: string }>>()
@@ -1638,8 +1645,9 @@ export class CableSession {
             // The dial files a `tier: 'list'` question silently only when told, so a daemon that does not name it never
             // mutes a ring: such a frame stays an alert.
             ...(this.questionTier ? ['question.tier'] : []),
-            // The dial takes the rows, and leaves its own screens for them, only when told.
-            ...(this.needs ? ['needs'] : []),
+            // The dial takes the rows, and leaves its own screens for them, only when told. It asks a card's whole text
+            // only when told this daemon answers it.
+            ...(this.needs ? ['needs', 'needsText'] : []),
             // The desktop will carry this device's preferences. A device that does not see this keeps
             // its own settings screens and never reports.
             'settings',
@@ -2065,6 +2073,9 @@ export class CableSession {
         return
       case 'clarify':
         await this.clarify(str('id') ?? '', str('requestId') ?? '')
+        return
+      case 'needs.text':
+        await this.needsText(msg.id)
         return
       case 'voice.begin': {
         this.dropRecording()
@@ -2664,6 +2675,32 @@ export class CableSession {
     const { frame, agentId } = await answer
     if (this.link === link) await this.send(frame)
     if (asks && agentId) void this.bringClarified(agentId)
+  }
+
+  /** A card's whole text, asked by a dial that says `needs` for a card of the last frame it was sent (the page on its glass
+   *  and the next): its `full`, else its line, so a short card is asked no more. Read from that frame alone, so the host is
+   *  asked nothing. The log says fixed words, never the id. */
+  private async needsText(id: unknown): Promise<void> {
+    if (!this.needs) return
+    const now = performance.now()
+    if (this.needsTextAsks.length === NEEDS_TEXT_PER_SECOND && now - this.needsTextAsks[0] < 1_000) {
+      this.logNeedsText('fast', now)
+      return
+    }
+    this.needsTextAsks.push(now)
+    if (this.needsTextAsks.length > NEEDS_TEXT_PER_SECOND) this.needsTextAsks.shift()
+    const text = typeof id === 'string' ? this.needsDial.text(id) : undefined
+    if (text === undefined) {
+      this.logNeedsText('unknown', now)
+      return
+    }
+    await this.send({ t: 'needs.text', id, text })
+  }
+
+  private logNeedsText(word: 'fast' | 'unknown', now: number): void {
+    if (now - (this.needsTextLogged.get(word) ?? -Infinity) < 1_000) return
+    this.needsTextLogged.set(word, now)
+    this.log(`cable: needs.text · ${word}`)
   }
 
   /** What came of it is the log's alone: Clarify was sent. */
