@@ -589,9 +589,16 @@ function rowFingerprint(row: unknown): string {
 /** The new image is visible, but its directory has not confirmed durability yet. */
 const BINDING_RECOVERY_HOLD = 'Waiting for native evidence after a concurrent binding write.'
 export class RegistryOwnershipChanged extends IdentityReadUnavailable {}
-/** Two reasons a binding's publication is held, which a restart's log names by a fixed label (core/agents/restart.ts). */
+/** Two reasons a binding's publication is held, each of which a log line names by its fixed label, never by its words: a
+ *  restart's (core/agents/restart.ts) and a resume's admission (Registry.resumePendingAgent). */
 export const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
 export const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
+export const REGISTRY_HOLDS = [
+  [OBSERVATION_BATCH_INCOMPLETE, 'registry batch incomplete'],
+  [SAVED_BINDING_CHANGED, 'saved binding changed'],
+] as const
+/** Which hold refused a write, told by comparing its error's words with each hold's. */
+const HELD_BY = REGISTRY_HOLDS.map(([reason, label]) => ({ message: new IdentityReadUnavailable(reason).message, label }))
 /** A strict write made while a discovery batch is uncommitted, refused before anything of it was written. */
 class RegistryTransactionOpen extends Error {
   constructor() { super('Cannot acknowledge a close intent inside an uncommitted registry transaction') }
@@ -619,14 +626,6 @@ function persistenceFailure(error: unknown, names = false): Error {
             : code === 'ELOOP' ? 'has an unsafe file type' : 'write failed'
   const failure = new RegistryPersistenceUnavailable(`${subject} ${category}`, typeof code === 'string' ? code : undefined)
   return error instanceof AtomicWriteUnconfirmed ? new AtomicWriteUnconfirmed(failure) : failure
-}
-
-/** Why a strict write was refused, for its log line: its class alone (`· Error`) left a refusal unexplained. The registry's
- *  own refusals are fixed words (storage errors reach them as fixed categories, above); any other error's message can
- *  quote a path, so it is not said. */
-function refusalReason(error: unknown): string {
-  const refusal = error instanceof AtomicWriteUnconfirmed ? error.cause : error
-  return refusal instanceof IdentityReadUnavailable || refusal instanceof RegistryPersistenceUnavailable ? refusal.message : 'unexpected'
 }
 
 function boundedIdentityPart(value: unknown, max = 200): value is string {
@@ -2028,7 +2027,12 @@ class Registry {
       if (!committed) return null
       this.terminalAvailableAgents.add(entry.agentId)
       return structuredClone(committed)
-    }).catch((error) => { console.error(`[registry] resume admission failed · ${errorKind(error)} · ${refusalReason(error)}`); return null })
+    }).catch((error) => {
+      // Its kind alone left an identity hold unplaced (`· Error` once, 2026-12-03): which hold, by its label.
+      console.error(`[registry] resume admission failed · ${errorKind(error)}${error instanceof IdentityReadUnavailable
+        ? ` · ${HELD_BY.find(held => held.message === error.message)?.label ?? 'other'}` : ''}`)
+      return null
+    })
   }
 
   /** Readiness, its native process and the launch words are one durable authority change. */
