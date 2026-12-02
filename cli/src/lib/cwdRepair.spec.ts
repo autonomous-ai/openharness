@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { RegisteredSession } from './registry.js'
+import type { FolderAnswer } from './folderCheck.js'
 import { inChild } from '../testing/inChild.js'
 import { notAFile } from '../testing/notAFile.js'
 
@@ -17,6 +18,7 @@ beforeEach(() => {
   vi.stubEnv('CLAUDE_PROJECTS_DIR', projects)
 })
 afterEach(() => {
+  vi.doUnmock('node:fs')
   vi.unstubAllEnvs()
   rmSync(directory, { recursive: true, force: true })
 })
@@ -115,5 +117,117 @@ describe('repairProjectCwds (Claude Code rows)', () => {
         stoppedAgents: { list: () => [row('stopped')], patch: (id) => { moved.push(id); return true } } })
       say({ summary, moved, kept: logs.filter((line) => line.includes('left as is')).length })`, [path], 8_000)
     expect(run).toMatchObject({ ended: true, said: { summary: { registry: 0, archived: 0 }, moved: [], kept: 2 } })
+  })
+})
+
+describe('repairProjectCwds on a folder whose computer may not answer', () => {
+  /** A check that answers each folder as [answers] says, and records what it was asked. */
+  const told = (answers: Record<string, FolderAnswer>) => {
+    const asked: string[] = []
+    return { asked, checkFolder: async (path: string): Promise<FolderAnswer> => { asked.push(path); return answers[path] ?? 'folder' } }
+  }
+
+  it("a drifted row whose folder's computer does not answer is never rewritten or moved", async () => {
+    const { registry, store, repairClaudeCwd, project, open, bind, logs, log } = await fixture()
+    const dead = join(project, 'cli')
+    const live = await bind(await open('a', '%1', project), 'sess-a', [dead, project])
+    registry.setCwd(live.agentId, dead)
+    const saved = await bind(await open('b', '%2', project), 'sess-b', [dead, project])
+    registry.setCwd(saved.agentId, dead)
+    store.save(registry.byAgent(saved.agentId)!); await removeRegistryAgent(registry, saved.agentId)
+    const savedBefore = store.get(saved.agentId)
+    const setCwd = vi.spyOn(registry, 'setCwd')
+    const patch = vi.spyOn(store, 'patch')
+
+    const summary = await repairClaudeCwd({ registry, stoppedAgents: store, log, ...told({ [dead]: 'not-answering' }) })
+    expect(summary).toEqual({ registry: 0, archived: 0 })
+    expect(registry.byAgent(live.agentId)?.cwd).toBe(dead)
+    expect(store.get(saved.agentId)).toEqual(savedBefore)
+    expect(setCwd).not.toHaveBeenCalled()
+    expect(patch).not.toHaveBeenCalled()
+    expect(logs.filter((l) => l.includes('cwd repaired'))).toEqual([])
+  })
+
+  it('a drifted row whose folder is missing is moved as today, its folder never resolved', async () => {
+    const resolved: string[] = []
+    vi.doMock('node:fs', async (original) => {
+      const fs = await original<typeof import('node:fs')>()
+      const realpathSync = Object.assign((path: Parameters<typeof fs.realpathSync>[0], options?: Parameters<typeof fs.realpathSync>[1]) => {
+        resolved.push(String(path))
+        return fs.realpathSync(path, options)
+      }, { native: fs.realpathSync.native })
+      return { ...fs, realpathSync }
+    })
+    const { registry, repairClaudeCwd, store, project, open, bind, log } = await fixture()
+    const gone = join(project, 'gone')
+    const row = await bind(await open('a', '%1', project), 'sess-a', [gone, project])
+    registry.setCwd(row.agentId, gone)
+
+    const summary = await repairClaudeCwd({ registry, stoppedAgents: store, log, ...told({ [gone]: 'missing' }) })
+    expect(summary).toEqual({ registry: 1, archived: 0 })
+    expect(registry.byAgent(row.agentId)?.cwd).toBe(project)
+    expect(resolved).not.toContain(gone)
+  })
+
+  it("a fork whose folder's computer does not answer never inherits its source's move", async () => {
+    const { registry, store, repairClaudeCwd, project, open, bind, log } = await fixture()
+    const gone = join(project, 'gone')
+    const source = await bind(await open('a', '%1', project), 'sess-a', [gone, project])
+    registry.setCwd(source.agentId, gone)
+    const dead = join(project, 'cli')
+    const fork = await open('b', '%2', dead, { forkedFrom: { agentId: source.agentId, name: 'a' } })
+    const check = told({ [gone]: 'missing', [dead]: 'not-answering' })
+
+    expect(await repairClaudeCwd({ registry, stoppedAgents: store, log, ...check })).toEqual({ registry: 1, archived: 0 })
+    expect(registry.byAgent(source.agentId)?.cwd).toBe(project)
+    expect(registry.byAgent(fork.agentId)?.cwd).toBe(dead)
+    expect(check.asked).toContain(dead)
+  })
+
+  it('a fork whose folder answers or is missing inherits as today', async () => {
+    const { registry, store, repairClaudeCwd, project, open, bind, log } = await fixture()
+    const gone = join(project, 'gone')
+    const source = await bind(await open('a', '%1', project), 'sess-a', [gone, project])
+    registry.setCwd(source.agentId, gone)
+    const there = join(project, 'cli')
+    const away = join(project, 'away')
+    const answers = await open('b', '%2', there, { forkedFrom: { agentId: source.agentId, name: 'a' } })
+    const missing = await open('c', '%3', away, { forkedFrom: { agentId: source.agentId, name: 'a' } })
+
+    const summary = await repairClaudeCwd({ registry, stoppedAgents: store, log, ...told({ [gone]: 'missing', [there]: 'folder', [away]: 'missing' }) })
+    expect(summary).toEqual({ registry: 3, archived: 0 })
+    expect(registry.byAgent(answers.agentId)?.cwd).toBe(project)
+    expect(registry.byAgent(missing.agentId)?.cwd).toBe(project)
+  })
+
+  it("a row named as its transcript's folder asks nothing", async () => {
+    const { registry, store, repairClaudeCwd, project, open, bind, log } = await fixture()
+    await bind(await open('a', '%1', project), 'sess-a', [project])
+    const check = told({})
+
+    expect(await repairClaudeCwd({ registry, stoppedAgents: store, log, ...check })).toEqual({ registry: 0, archived: 0 })
+    expect(check.asked).toEqual([])
+  })
+
+  it('each folder is asked once, all at once', async () => {
+    const { registry, store, repairClaudeCwd, project, open, bind, log } = await fixture()
+    const cli = join(project, 'cli')
+    const web = join(project, 'web')
+    for (const [id, pane] of [['a', '%1'], ['b', '%2']] as const) {
+      const row = await bind(await open(id, pane, project), `sess-${id}`, [cli, project])
+      registry.setCwd(row.agentId, cli)
+    }
+    const saved = await bind(await open('c', '%3', project), 'sess-c', [web, project])
+    registry.setCwd(saved.agentId, web)
+    store.save(registry.byAgent(saved.agentId)!); await removeRegistryAgent(registry, saved.agentId)
+    const asked: string[] = []
+    const settle: Array<() => void> = []
+    const checkFolder = (path: string) => new Promise<FolderAnswer>((resolve) => { asked.push(path); settle.push(() => resolve('missing')) })
+
+    const repair = repairClaudeCwd({ registry, stoppedAgents: store, log, checkFolder })
+    await new Promise(setImmediate)
+    expect(asked.toSorted()).toEqual([cli, web].toSorted())
+    for (const answer of settle) answer()
+    expect(await repair).toEqual({ registry: 2, archived: 1 })
   })
 })
