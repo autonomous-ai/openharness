@@ -79,7 +79,7 @@ only once its welcome lists `needs`, beside at most 10 other names (`needsText` 
 | `.text` | string | 1..239 B | a card's own line, never with `(1/m)` |
 | `.ageS` | int | 0..86400 | at the send |
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
-| `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too, never sent while it is off (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
+| `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
 | `.where` | string | 23 B | the app it is answered in, also the dial's for `Continue in <app>`; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, its agent not going on without the person, who is not with it now. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
@@ -114,10 +114,10 @@ session, an unknown id counting; a faster one is dropped, with `cable: needs.tex
 at most once a second and carries no id or text. An ask is not use of the dial. A dial whose welcome has no `needsText`
 asks nothing and draws the line.
 
-**`clarify` and `clarify.result`: off.** Clarify asks a card's agent to ask its question again, in full, in its own app.
-The shipped daemon refuses every one: a well-formed `clarify` gets `ok: false`, `Not sent. Try again.`, and nothing is
-sent, claimed, closed or counted. No row's `act` holds `c`, the letter that would draw its button. One constant in the
-daemon's code holds it off (`cli/src/cable/noticeRules.ts`); no setting, message or file turns it on.
+**`clarify` and `clarify.result`: on, for Claude Code.** Clarify asks a card's agent to ask its question again, in full,
+in its own app. One constant in the daemon's code turns it on (`cli/src/cable/noticeRules.ts`), so a release can turn it
+off again; no setting, message or file changes it. Off, a well-formed `clarify` gets `ok: false`, `Not sent. Try
+again.`, and nothing is sent, claimed, closed or counted, and no row's `act` holds `c`.
 
 | Message | Field | Type | Limit | Meaning |
 |---|---|---|---|---|
@@ -125,13 +125,13 @@ daemon's code holds it off (`cli/src/cable/noticeRules.ts`); no setting, message
 | | `requestId` | string | 1..23 B | the dial's own, one a press; a frame without one, or with a longer one, gets no answer |
 | `clarify.result` (daemon to dial) | `id` | string | 0..15 B | as asked, cut to what the dial can keep |
 | | `requestId` | string | 1..23 B | as asked |
-| | `ok` | bool | | `true` would mean it reached the agent: never, while off |
+| | `ok` | bool | | `true`: it reached the agent |
 | | `message` | string | 1..119 B | beside `ok: false`; absent beside `true` |
 
 A request id sent again gets the first one's result and presses nothing, among the last 16. A malformed `id`, or a press
 within 1 s of the last, is `Not sent. Try again.`.
 
-What the code would do once on, which nothing reaches now:
+What the daemon does with it on:
 
 - **The button.** `act` is `vc` for Claude Code alone, outside a Harness pane, where its own hooks and Harness's plugin
   were heard since the devices started and its route keeps the send among that agent's starts: elsewhere Clarify's turn
