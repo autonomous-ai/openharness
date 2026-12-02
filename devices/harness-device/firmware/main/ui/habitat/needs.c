@@ -307,7 +307,7 @@ ht_need_text_t *ht_need_texts_land(ht_need_texts_t *t, const char *id, const cha
 {
     int at = slot_of(t, id);
     size_t len = text ? strlen(text) : 0;
-    if (at < 0 || !text || len >= sizeof t->slot[at].text) return NULL;
+    if (at < 0 || !len || len >= sizeof t->slot[at].text) return NULL;
     ht_need_text_t *s = &t->slot[at];
     memcpy(s->text, text, len + 1);
     s->lines = 0;

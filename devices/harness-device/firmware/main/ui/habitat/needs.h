@@ -109,7 +109,7 @@ int ht_need_texts_sync(ht_need_texts_t *, const ht_needs_t *, bool shown, uint32
 int ht_need_texts_tick(ht_need_texts_t *, uint32_t now, char ask[2][16]);
 uint32_t ht_need_texts_due(const ht_need_texts_t *, uint32_t now);   // ms to the next retry; UINT32_MAX: none
 // The answer: the slot holding `id`, its text copied in and held, to be laid out again; NULL (dropped) when no slot
-// holds it or it does not fit.
+// holds it, it is empty (the row's line stays drawn, not a blank) or it does not fit.
 ht_need_text_t *ht_need_texts_land(ht_need_texts_t *, const char *id, const char *text);
 const ht_need_text_t *ht_need_texts_of(const ht_need_texts_t *, const char *id);   // held only
 // Both slots freed. Writes nothing when both are free already: the caller runs it on every tick the screen is closed.
