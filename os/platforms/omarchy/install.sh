@@ -45,7 +45,7 @@ fi
 
 say "Packages"
 # NetworkManager's shared mode (the hotspot) hands out addresses with dnsmasq.
-pacman -Sy --needed --noconfirm dnsmasq >/dev/null
+pacman -Sy --needed --noconfirm dnsmasq >/dev/null 2>&1 || fail "dnsmasq did not install"
 ok "dnsmasq"
 
 say "Harness CLI and hn"

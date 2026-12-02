@@ -1251,7 +1251,7 @@ def main():
             raise SystemExit('Could not start: ' + (started.stderr.strip() or 'systemd-run failed'))
         if reset:
             print('Resetting this computer to as it was installed: it leaves its account, and everything in '
-                  '/home/me goes — projects, sign-ins, harnesses, settings'
+                  f'{HOME} goes — projects, sign-ins, harnesses, settings'
                   + ('' if arguments.keep_wifi else '; its Wi-Fi is forgotten')
                   + '. Its password is the installation\'s again, and its setup hotspot opens for a phone '
                   'in about a minute.')
