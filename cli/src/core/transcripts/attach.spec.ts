@@ -136,7 +136,7 @@ function setup(over: Partial<AttachDeps> = {}) {
       const row = bindings.get(id)
       if (!row || row.evidenceRevision !== revision || row.identityHold || (!row.interpretationHold && !(create && reason))) return false
       if (!row.interpretationHold) row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
-      if (reason) row.interpretationHold = reason
+      if (reason) row.interpretationHold = reason.slice(0, 1024)
       else delete row.interpretationHold
       return true
     },
@@ -1920,6 +1920,78 @@ it('revokes a recovery still detaching when its session is forgotten', async () 
   expect(run.deps.terminalGone).not.toHaveBeenCalled()
   expect(run.profile.commit).not.toHaveBeenCalled()
   expect(run.deps.watcher.addSession).not.toHaveBeenCalled()
+})
+
+describe('announcing a held row', () => {
+  const WAITING = 'Waiting for transcript interpretation: '
+  /** A setup whose announces record the row's words at that moment, with the recovery's retry under fake timers. */
+  const held = () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const told: Array<string | undefined> = []
+    const run = setup({ announceSession: vi.fn((s: RegisteredSession) => { told.push(s.interpretationHold) }) })
+    const settle = async () => { do await new Promise(resolve => setImmediate(resolve)); while (run.attach.attaches.attaching().length) }
+    /** The next retry, run to its end. */
+    const next = async () => { await vi.advanceTimersByTimeAsync(1_000); await settle() }
+    return { run, told, settle, next, removed: vi.mocked(run.deps.watcher.removeSession) }
+  }
+
+  it('a held row whose recovery keeps failing in the same words is announced once, and again each time its words change or the hold clears', async () => {
+    const { run, told, next, removed } = held()
+    const row = session('claude', transcript([CLAUDE_PROMPT]), { evidenceRevision: 2, interpretationHold: 'pending' })
+    removed.mockRejectedValue(new Error('first'))
+    await run.attach.attachSession(row)
+    for (let i = 0; i < 5; i++) await next()
+    expect(removed).toHaveBeenCalledTimes(6)
+    expect(told).toEqual([`${WAITING}first`])
+    removed.mockRejectedValue(new Error('second')); await next(); await next()
+    removed.mockRejectedValue(new Error('first')); await next()
+    expect(told).toEqual([`${WAITING}first`, `${WAITING}second`, `${WAITING}first`])
+    removed.mockResolvedValue(undefined); await next()
+    expect(row.interpretationHold).toBeUndefined()
+    expect(told).toHaveLength(4)
+    expect(told.at(-1)).toBeUndefined()
+    const tries = removed.mock.calls.length
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(removed).toHaveBeenCalledTimes(tries)
+    run.attach.forget(row.sessionId)
+  })
+
+  it('long words: a held row whose words are longer than the row keeps is announced once', async () => {
+    const { run, told, next, removed } = held()
+    const row = session('claude', transcript([CLAUDE_PROMPT]), { evidenceRevision: 2, interpretationHold: 'pending' })
+    removed.mockRejectedValue(new Error('x'.repeat(2_000)))
+    await run.attach.attachSession(row)
+    for (let i = 0; i < 5; i++) await next()
+    expect(removed).toHaveBeenCalledTimes(6)
+    expect(told).toHaveLength(1)
+    run.attach.forget(row.sessionId)
+  })
+
+  it('two rows: two held rows whose recoveries keep failing are each announced once', async () => {
+    const { run, told, next, removed } = held()
+    const a = session('claude', transcript([CLAUDE_PROMPT]), { evidenceRevision: 2, interpretationHold: 'pending' })
+    const b = session('claude', transcript([CLAUDE_PROMPT]), { agentId: 'b', sessionId: 'b-s', evidenceRevision: 2, interpretationHold: 'pending' })
+    removed.mockRejectedValue(new Error('first'))
+    await Promise.all([run.attach.attachSession(a), run.attach.attachSession(b)])
+    for (let i = 0; i < 3; i++) await next()
+    expect(removed).toHaveBeenCalledTimes(8)
+    expect(told).toEqual([`${WAITING}first`, `${WAITING}first`])
+    run.attach.forget(a.sessionId); run.attach.forget(b.sessionId)
+  })
+
+  it('a row held again in the same words starts its recovery again without announcing it again', async () => {
+    const { run, told, settle, removed } = held()
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    removed.mockImplementation(() => gate)
+    const row = session('claude', transcript([CLAUDE_PROMPT]))
+    expect(run.attach.holdStop(row, true)).toBe(true)
+    expect(run.attach.holdStop(row, true)).toBe(true)
+    release(); await settle()
+    expect(told.filter(words => words?.startsWith('Stop could not be matched'))).toHaveLength(1)
+    expect(told.some((words, i) => i > 0 && words === told[i - 1])).toBe(false)
+    run.attach.forget(row.sessionId)
+  })
 })
 
 it('keeps a recovered tail paused if clearing its obligation loses registry authority', async () => {

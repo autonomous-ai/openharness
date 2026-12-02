@@ -95,7 +95,7 @@ it.each(['before Stop', 'during Stop', 'during Stop before worktree deletion'])(
   const worktreeData = moment.endsWith('worktree deletion')
   const worktrees = await import('./worktreeDeletion.js')
   const tree = { path: join(root, 'temporary'), main: cwd, branch: 'fixture', head: 'fixture-head',
-    bytes: 1, dirty: false, changes: [], signature: 'fixture-review', dev: 1, ino: 2 }
+    bytes: 1, dirty: false, changes: [], signature: 'fixture-review', dev: '1', ino: '2' }
   vi.spyOn(worktrees, 'inspectWorktree').mockResolvedValue(tree)
   const removeTree = vi.spyOn(worktrees, 'removeReviewedWorktree').mockResolvedValue()
   let live: RegisteredSession | undefined = row, saved: RegisteredSession | null = null

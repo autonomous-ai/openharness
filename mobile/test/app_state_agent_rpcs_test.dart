@@ -322,7 +322,10 @@ void main() {
         folder: '/gone',
         attempt: attempt,
       );
-      expect(error, contains('project folder is unavailable'));
+      expect(
+        error,
+        'That folder is no longer on Machine m. Choose another project.',
+      );
       expect(attempt.awaitingConfirmation, isFalse);
 
       // The same attempt again answers the same, without asking the machine.
@@ -752,6 +755,33 @@ void main() {
       expect(attempt.agentId, 'new');
     });
 
+    // A machine too old to make a project ignores `projectSource`, finds no
+    // `cwd` and refuses INVALID_CWD: the fix is on that machine, not a folder.
+    test(
+      'INVALID_CWD for a project the machine was to make names the update',
+      () async {
+        final rig = await signedInWith({'m': []});
+        addTearDown(rig.app.dispose);
+        rig.conn('m').answers['agent_create'] = (_) =>
+            throw refusal('INVALID_CWD');
+
+        expect(
+          await rig.app.createAgent(
+            'm',
+            engine: 'codex',
+            folder: '',
+            projectFolder: const ProjectFolderRequest.newProject(),
+          ),
+          'Update Harness on Machine m to create a project there.',
+        );
+        expect(
+          await rig.app.createAgent('m', engine: 'codex', folder: '/work'),
+          'The project folder is unavailable on Machine m. '
+          'Choose another folder and try again.',
+        );
+      },
+    );
+
     test('Check status never makes a harness', () async {
       final rig = await signedInWith({'m': []});
       addTearDown(rig.app.dispose);
@@ -818,7 +848,7 @@ void main() {
         {
           'failure': {'code': 'CWD_NOT_FOUND'},
         },
-        contains('project folder is unavailable'),
+        contains('is no longer on Machine m'),
       ),
       ('failed', {'failure': 'garbled'}, contains('has not confirmed')),
       ('something new', {}, contains('has not confirmed')),
@@ -2004,6 +2034,20 @@ void main() {
         });
       },
     );
+
+    // The machine's `{error}` arrives as a refusal (ws_conn.dart `_dispatch`). Read as UNREACHABLE,
+    // New never heard NOT_FOUND for a folder gone from the computer, and kept sending it as `cwd`.
+    test('a folder the machine refuses to list says why', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      rig.conn('m').answers['fs_list_dir'] = (_) => throw refusal('NOT_FOUND');
+
+      expect(await rig.app.listRemoteFolder('m', '/gone'), {
+        'error': 'NOT_FOUND',
+      });
+    });
 
     test(
       'a model subscription reading asks only its selected computer',

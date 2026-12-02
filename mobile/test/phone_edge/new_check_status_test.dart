@@ -199,10 +199,7 @@ void main() {
       await press(tester, 'Start');
       await press(tester, 'Check status');
 
-      expect(
-        find.textContaining('project folder is unavailable'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('is no longer on'), findsOneWidget);
       expect(find.text('Try Again'), findsOneWidget);
       expect(find.text('Check status'), findsNothing);
 
@@ -242,7 +239,7 @@ void main() {
     await frames(tester);
 
     expect(row(tester, 'agent'), 'Codex');
-    expect(find.textContaining('project folder is unavailable'), findsNothing);
+    expect(find.textContaining('is no longer on'), findsNothing);
     expect(find.text('Start'), findsOneWidget);
     expect(find.text('Try Again'), findsNothing);
 

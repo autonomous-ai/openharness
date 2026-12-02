@@ -525,6 +525,30 @@ class _NewAgentPageState extends State<NewAgentPage> {
         root: checkout,
       );
     }
+    // ⚠️ **"Not a repository" is also what a GONE folder answers** (`cli/src/lib/gitProject.ts`).
+    // Phone New Harness, 2026-12-02: the remembered folder was a deleted worktree, Start sent it as
+    // `cwd`, and the machine refused with CWD_NOT_FOUND. Asked inside this read, so Start, which
+    // waits for it, never sends the folder while the check is out. Only an explicit NOT_FOUND drops
+    // it from the form: a machine that could not say leaves the folder as it was. History keeps it,
+    // as an unplugged drive answers the same and comes back.
+    if (!info.isGit && !info.unavailable) {
+      final listing = await widget.notifier.listRemoteFolder(machineId, folder);
+      if (!mounted || machineId != _machineId || folder != _folder) return;
+      if (listing['error'] == 'NOT_FOUND') {
+        final machine = _machine?.machine.displayName ?? 'the computer';
+        setState(() {
+          _gitLoading = false;
+          _gitFolder = null;
+          _folder = null;
+          // The sentence asks for another project, so no default may take its place unasked —
+          // a form back from its draft has applied none yet ([_applyDefaultProject]).
+          _projectDefaulted = true;
+          _error =
+              '${_basename(folder)} is no longer on $machine. Choose another project.';
+        });
+        return;
+      }
+    }
     setState(() {
       _gitLoading = false;
       _gitFailed = info.unavailable;
@@ -648,12 +672,11 @@ class _NewAgentPageState extends State<NewAgentPage> {
 
   /// Whether this machine can make a folder of its own — a fresh project, or a clone.
   ///
-  /// ⚠️ Gated because an older CLI fails in a way that BLAMES THE PERSON. It ignores
-  /// `projectSource`, finds no `cwd`, and refuses with INVALID_CWD, which the app renders as "the
-  /// project folder is unavailable on this machine, choose another folder and try again" — advice
-  /// about a folder they never chose, for a problem that is not theirs to fix.
-  ///
-  /// ⚠️ The desktop offers both unconditionally and has the same hole. Worth carrying over there.
+  /// ⚠️ Gated because an older CLI cannot. It ignores `projectSource`, finds no `cwd`, and refuses
+  /// with INVALID_CWD, which the app used to render as "the project folder is unavailable on this
+  /// machine, choose another folder and try again": advice about a folder they never chose. That
+  /// refusal now names the update (`AppNotifier._creationFailureMessage`), but a row that can only
+  /// fail is better not offered.
   bool get _canMakeProject => _machine?.projectFolderAvailable ?? false;
 
   /// Why the two rows are unavailable, or null while they are not.

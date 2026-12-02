@@ -15,6 +15,7 @@
  */
 import { isAbsolute } from 'node:path'
 import type { WorkspaceInspection, WorktreeReview } from '../lib/worktreeDeletion.js'
+import { fileId } from '../lib/transcriptBoundary.js'
 import { safeSshAlias } from '../lib/githubRepository.js'
 import { parseScmLaunchRecord } from '../scm/types.js'
 import { WORKSPACES_OFF, type CoreApi, type PreparedFolder, type WorkspacesPort, type WorktreeAnswer } from './api.js'
@@ -51,9 +52,6 @@ const MAX_PATH = 4096
 const path = (value: unknown): value is string =>
   typeof value === 'string' && isAbsolute(value) && value.length <= MAX_PATH && !/[\x00-\x1f\x7f]/.test(value)
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
-/** A file's device or inode number: Windows gives ones past 2^53, which a number holds only roughly, but the same way
- *  each time the same file is read, which is all a review's check needs. */
-const fileId = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
 
 /** A folder the process says git made, or why not, held to the shape a create reads. Anything else is not answered. */
 export function folderAnswer(answer: Payload): PreparedFolder | null {
@@ -87,7 +85,7 @@ export function reviewAnswer(answer: Payload): WorktreeAnswer | null {
     || !Array.isArray(r.changes) || r.changes.length > 12 || !r.changes.every((line) => text(line, MAX_PATH))
     || !text(r.signature, 128) || !fileId(r.dev) || !fileId(r.ino)) return null
   const review: WorktreeReview = { path: r.path, main: r.main, branch: r.branch as string | null, head: r.head, bytes: r.bytes as number | null,
-    dirty: r.dirty, changes: [...r.changes as string[]], signature: r.signature, dev: r.dev as number, ino: r.ino as number }
+    dirty: r.dirty, changes: [...r.changes as string[]], signature: r.signature, dev: r.dev as string, ino: r.ino as string }
   return { ok: true, review }
 }
 

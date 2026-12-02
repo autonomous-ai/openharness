@@ -157,6 +157,14 @@ describe('the other engines\' streams, as the core holds them', () => {
     expect(run.deps.reattach).toHaveBeenCalledTimes(5)
   })
 
+  it('does not take an open a worker answers in stream protocol 1; the row waits for its reader', async () => {
+    const run = setup({ held: vi.fn() })
+    run.answers.open.mockResolvedValueOnce({ version: 1, answer: opened() })
+    expect(await run.streams.open(row(), OPEN)).toBeNull()
+    expect(run.deps.held).toHaveBeenCalledWith(row(), true)
+    run.streams.stop()
+  })
+
   it('replaces the stream a later open made, telling the worker to forget the old one, and opens nothing once stopped', async () => {
     const run = setup()
     await run.streams.open(row(), OPEN)
@@ -545,7 +553,7 @@ describe('the other engines\' streams, as the core holds them', () => {
   it('retains the acknowledged file stamp and exposes a rewrite during reader recovery', async () => {
     vi.useFakeTimers()
     const run = setup({ held: vi.fn() })
-    const stamp = { device: 1, inode: 2, bytes: 5, digest: 'a'.repeat(64) }
+    const stamp = { device: '1', inode: '2', bytes: 5, digest: 'a'.repeat(64) }
     run.answers.open.mockResolvedValueOnce(ok(opened({ offset: 5, stamp })))
     await run.streams.open(row(), OPEN)
     run.streams.disconnected()

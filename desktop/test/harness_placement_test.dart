@@ -802,7 +802,7 @@ void main() {
       'state': 'failed',
       'failure': {'code': 'CWD_NOT_FOUND'},
     });
-    expect(await creating, contains('folder is unavailable'));
+    expect(await creating, contains('folder is no longer on'));
     expect(app.swarms, [original]);
     expect(original.panes.single.agentId, 'a0');
   });

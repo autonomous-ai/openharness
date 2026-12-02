@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process'
+import { lstatSync, type PathLike } from 'node:fs'
+import * as promises from 'node:fs/promises'
 import { mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 import { inspectWorkspace, inspectWorktree, removeReviewedWorktree, worktreeAnswers, type WorkspaceTarget } from './worktreeDeletion.js'
 
+// Spied below, so a worktree's folder answers a file id above 2^53 here too, where the system's own ids stay far below it.
+vi.mock('node:fs/promises', async original => ({ ...await original<object>() }))
+const realLstat = promises.lstat
 const exec = promisify(execFile)
 describe('explicit worktree deletion', { timeout: 30_000 }, () => {
   let root: string, repo: string, tree: string, session: WorkspaceTarget
@@ -24,7 +30,12 @@ describe('explicit worktree deletion', { timeout: 30_000 }, () => {
     await git(repo, 'worktree', 'add', '--quiet', '-b', 'feature', tree)
     session = { cwd: tree }
   })
-  afterEach(() => rm(root, { recursive: true, force: true }))
+  afterEach(() => { vi.restoreAllMocks(); return rm(root, { recursive: true, force: true }) })
+  /** The worktree's folder, read by its name, answers the inode [ino]. */
+  const answering = (ino: bigint) => vi.spyOn(promises, 'lstat').mockImplementation((async (path: PathLike, ...rest: unknown[]) => {
+    const info = await Reflect.apply(realLstat, promises, [path, ...rest])
+    return String(path) === tree ? withIno(info, ino) : info
+  }) as typeof promises.lstat)
 
   it('describes full working, worktree and main paths without changing files, including subfolders', async () => {
     await mkdir(join(tree, 'src'))
@@ -54,6 +65,20 @@ describe('explicit worktree deletion', { timeout: 30_000 }, () => {
     expect(await exists(tree)).toBe(false)
     expect(await exists(join(repo, 'source'))).toBe(true)
     expect(await git(repo, 'show', 'feature:source')).toBe('committed feature')
+  })
+  it('a review names its worktree by its exact file id above 2^53, as decimal text, and its removal goes through', async () => {
+    answering(LARGE_INO)
+    const review = await inspectWorktree(session, [])
+    expect(review).toMatchObject({ path: tree, ino: '10414574138342295', dev: String(lstatSync(tree, { bigint: true }).dev) })
+    await removeReviewedWorktree(review, session, [], false)
+    expect(await exists(tree)).toBe(false)
+  })
+  it('refuses a removal whose review names the worktree by an id that differs only past 2^53', async () => {
+    answering(LARGE_INO)
+    const review = await inspectWorktree(session, [])
+    answering(NEAR_INO)
+    await expect(removeReviewedWorktree(review, session, [], false)).rejects.toThrow('The worktree or its changes changed')
+    expect(await exists(tree)).toBe(true)
   })
   it('refuses the main checkout, locked worktrees, overlapping harnesses and nested worktrees', async () => {
     await expect(inspectWorktree({ ...session, cwd: repo }, [])).rejects.toThrow('main project')

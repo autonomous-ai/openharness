@@ -1090,6 +1090,36 @@ class NewHarnessController extends ChangeNotifier {
       info = const GitProjectInfo(error: 'UNAVAILABLE');
     }
     if (_disposed || _gitKey != key || revision != _gitRevision) return;
+    // Phone and desktop New Harness, 2026-12-02: a gone folder read as "not a
+    // repository" (git_project_info, cli/src/lib/gitProject.ts) and Start sent
+    // it as cwd. Asked inside this read, which Start waits for, and only an
+    // explicit "not there" counts: the local read's own existence check, or
+    // fs_list_dir's NOT_FOUND. A machine that could not say keeps the folder.
+    // Directory.exists is false only for a missing path; one it may not look
+    // in throws, which is UNAVAILABLE above. History keeps the folder: an
+    // unplugged drive answers the same and comes back.
+    if (app.stateOf(key.$1) case final machine? when !refresh) {
+      final folder = key.$2!;
+      final gone = machine.isLocalMachine
+          ? info.error == 'PROJECT_UNAVAILABLE'
+          : !info.isGit &&
+                info.error == null &&
+                (await app.listRemoteFolder(key.$1, folder))['error'] ==
+                    'NOT_FOUND';
+      if (_disposed || _gitKey != key || revision != _gitRevision) return;
+      if (gone) {
+        checkingGit = false;
+        _project = _autoProject
+            ? _generatedProject()
+            : const NewHarnessProject.fresh();
+        error =
+            '${_pathsFor(key.$1, folder).basename(folder)} is no longer on '
+            '${_machineLabel(key.$1)}. Choose another project.';
+        unawaited(_refreshGeneratedProject());
+        _refresh();
+        return;
+      }
+    }
     checkingGit = false;
     refreshingBranches = false;
     if (refresh && info.error != null) {
@@ -1655,12 +1685,6 @@ class NewHarnessController extends ChangeNotifier {
             ? NewHarnessField.harness
             : NewHarnessField.agent,
         message: '$agentLabel is unavailable. Choose an agent.',
-      );
-    }
-    if (gitError == 'PROJECT_UNAVAILABLE') {
-      return (
-        field: NewHarnessField.projectMenu,
-        message: 'This project is unavailable. Choose a project.',
       );
     }
     if (!checkingGit &&
@@ -4117,6 +4141,7 @@ class NewHarnessController extends ChangeNotifier {
       _syncGitProject();
       if (gitError != null) retryGitProject();
       if (checkingGit) {
+        final folder = _project.folder;
         busy = true;
         status = 'Checking project…';
         notifyListeners();
@@ -4124,6 +4149,12 @@ class NewHarnessController extends ChangeNotifier {
         if (_disposed) return NewHarnessOutcome.failed;
         busy = false;
         status = null;
+        // The check dropped a folder gone from the machine and said so: Start
+        // was pressed for that folder, not for a new project in its place.
+        if (folder != null && _project.folder == null) {
+          notifyListeners();
+          return NewHarnessOutcome.failed;
+        }
       }
       if (requiredChoice case final choice?) {
         focusField(choice.field);

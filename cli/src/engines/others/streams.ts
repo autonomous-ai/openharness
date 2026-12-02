@@ -164,7 +164,7 @@ function keepEvidence(list: ProfileEvidence[], next: ProfileEvidence | null): vo
 async function readFold(path: string, cap: number, end?: number, whole = false): Promise<{ lines: string[]; offset: number; stamp: LiveStamp | null }> {
   const handle = await openTranscript(path)
   try {
-    const info = await handle.stat(), size = info.size
+    const info = await handle.stat({ bigint: true }), size = Number(info.size)
     if (whole && size > cap) throw new Error('ENGINE_TRANSCRIPT_TOO_LARGE')
     end = Math.min(end ?? size, size)
     const start = Math.max(0, end - cap)

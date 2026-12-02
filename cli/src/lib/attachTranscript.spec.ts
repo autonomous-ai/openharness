@@ -604,10 +604,10 @@ describe('the review of the first cut', () => {
 
   it('names a control boundary lost to a transcript that is no longer the file the boundary was taken on', async () => {
     writeFileSync(file, [codex.started('t1'), codex.user('a')].join('\n') + '\n')
-    const { dev, ino } = statSync(file)
+    const { dev, ino } = statSync(file, { bigint: true })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const boundary = { offset: 0, device: dev, inode: ino + 1, digest: 'a'.repeat(64) }
+      const boundary = { offset: 0, device: String(dev), inode: String(ino + 1n), digest: 'a'.repeat(64) }
       await attachTranscript(file, codexAttachRules(() => []), { profile: () => {}, fold: () => {}, close: () => {} },
         { fromStart: true, closes: [{ offset: 0, reason: 'cancel', boundary }] })
       expect(warn.mock.calls.map((call) => call[0])).toEqual(['[attach] a transcript could not be read: ENGINE_CONTROL_BOUNDARY_CHANGED'])
