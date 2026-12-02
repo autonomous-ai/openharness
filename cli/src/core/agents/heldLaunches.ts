@@ -91,13 +91,22 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
   const lastCode = new Map<string, string>()
   const active = new Map<string, Promise<RestoreSummary>>()
   // The rows the four full flights turned away, in turn: a flight's end starts the next. Tried again every 500 ms
-  // instead, more rows held for good than flights ran a pass every 500 ms for good (Windows VM, 2026-12-02).
-  const turnedAway = new Set<string>()
+  // instead, more rows held for good than flights ran a pass every 500 ms for good (Windows VM, 2026-12-02). Each has
+  // the flight it is given to come, which the pass that turned it away waits for: counted before, eight rows that all
+  // launched said 4 of 8.
+  const turnedAway = new Map<string, { flight: Promise<RestoreSummary>; give: (flight: Promise<RestoreSummary>) => void }>()
   let nextAgent = 0
   // Each launch the guard held, and the one timer for the earliest due of them.
   const attempts = new Map<string, Attempts>()
   let attemptTimer: ReturnType<typeof setTimeout> | undefined
   const empty = (): RestoreSummary => ({ restored: [], skipped: [], failed: [], held: [], unsurveyed: [] })
+  /** [flight], given to [agentId] if the full flights turned it away. A flight that threw gives nothing: its throw went to
+   *  whoever started it. */
+  const given = (agentId: string, flight: Promise<RestoreSummary>): Promise<RestoreSummary> => {
+    turnedAway.get(agentId)?.give(flight.catch(empty))
+    turnedAway.delete(agentId)
+    return flight
+  }
   // Why an agent stays held, once until it changes: it was dropped, so eight agents waited with nothing to say why.
   const because = (agentId: string, said: string): void => {
     if (lastCode.get(agentId) === said) return
@@ -196,16 +205,18 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     const existing = active.get(agentId)
     if (existing) return existing
     const row = registry.byAgent(agentId)
-    if (closed || !heldFor(row)) return Promise.resolve(empty())
+    if (closed || !heldFor(row)) return given(agentId, Promise.resolve(empty()))
     // A launch the guard held met with no record (held before a core restart): this is its first attempt.
     const record = guardHeld(row) ? attempts.get(agentId) ?? begin(agentId, 0) : undefined
     if (active.size >= 4) {
       // Turned away, a launch the guard held made no attempt: it stays due, and a flight's end tries it (`arm`). Any
       // other is started by a flight's end too (`startTurnedAway`).
-      if (!record) turnedAway.add(agentId)
+      if (!record && !turnedAway.has(agentId)) {
+        let give!: (flight: Promise<RestoreSummary>) => void
+        turnedAway.set(agentId, { flight: new Promise(done => { give = done }), give })
+      }
       return Promise.resolve({ ...empty(), held: [agentId] })
     }
-    turnedAway.delete(agentId)
     if (record) record.due = now() + heldRetryMs(++record.made)
     // A launch the guard held keeps its own schedule: neither its dispatch nor its hold moves the shared one.
     const flight = Promise.resolve().then(() => closed ? empty() : restore(new Set([agentId]), current)).then(summary => {
@@ -224,13 +235,12 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
       throw error
     })
     active.set(agentId, flight)
-    return flight
+    return given(agentId, flight)
   }
   /** A flight's end: the rows the full flights turned away, oldest first, while a flight is free. */
   const startTurnedAway = (): void => {
-    for (const agentId of turnedAway) {
+    for (const agentId of turnedAway.keys()) {
       if (active.size >= 4) return
-      turnedAway.delete(agentId)
       restoreOne(agentId).catch(error => because(agentId, errorKind(error)))
     }
   }
@@ -254,7 +264,8 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     const ordered = [...held.slice(offset), ...held.slice(0, offset)]
     nextAgent = (offset + 4) % held.length
     const summary = empty()
-    const outcomes = await Promise.allSettled(ordered.map(restoreOne))
+    // A row turned away is answered by the flight a flight's end gives it.
+    const outcomes = await Promise.allSettled(ordered.map(agentId => { const flight = restoreOne(agentId); return turnedAway.get(agentId)?.flight ?? flight }))
     let failure: unknown, rejected = false
     for (const outcome of outcomes) {
       if (outcome.status === 'rejected') { failure = outcome.reason; rejected = true; summary.retry = true; continue }
@@ -345,7 +356,7 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
     restoreHeld,
     restartHeld,
     startAgain,
-    close: () => { closed = true; clearTimeout(retryTimer); clearTimeout(attemptTimer); turnedAway.clear(); opened() },
+    close: () => { closed = true; clearTimeout(retryTimer); clearTimeout(attemptTimer); opened() },
   }
 }
 

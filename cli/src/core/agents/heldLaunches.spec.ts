@@ -192,6 +192,18 @@ describe('agents held until a service is ready', () => {
       await pass
       expect(lines(h, '[restore] held ·')[0]).toBe('[restore] held · every service · launched 0 of 8 · 8 still waiting · 8 for a folder')
     })
+
+    it('none once the core closes: the rows it turned away start no flight, and the pass ends', async () => {
+      const h = setup(Array.from({ length: 5 }, (_, index) => row(String(index), HELD)))
+      slow(h)
+      await h.held.boot(async () => {})
+      const pass = h.held.restoreHeld()
+      await vi.advanceTimersByTimeAsync(0)
+      h.held.close()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await pass).toMatchObject({ restored: ['0', '1', '2', '3'] })
+      expect(h.restore).toHaveBeenCalledTimes(4)
+    })
   })
 
   it('names the service a row is held for, and none for any other', () => {
