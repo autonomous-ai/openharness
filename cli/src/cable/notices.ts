@@ -176,8 +176,9 @@ interface Pending {
   /** Asked once, so it rang: sent again (another question of its agent closed, a dial attached), it is held, as the
    *  person was rung for it and may have answered it already. */
   asked?: true
-  /** Shown while the person was with its agent, and not made new since: its own state on a dial that says `needs`. Apart
-   *  from `quiet`, which a card behind another loses (settle): there no card of its agent touches it. */
+  /** Shown while the person was with its agent, and not roused since: its own state on a dial that says `needs`, where it
+   *  is new all the same and rings nothing (D1, Diego 2026-12-02). Apart from `quiet`, which a card behind another loses
+   *  (settle): there no card of its agent touches it. */
   needQuiet?: true
   /** Shown as a quiet card, which it stays told as whatever becomes of `quiet`: those alone are counted as roused, so that
    *  the roused never pass the present. */
@@ -190,21 +191,22 @@ interface Pending {
 
 /** A card as a dial that says `needs` shows it: a row of its own. `session` is its first key when that names a session of
  *  Claude Code or Codex. `newAt` is the monotonic time it last became new, when it rings and may take the screen: none
- *  while quiet, restored, or held back behind another question and not rung. `full` is its whole text when the line cut
- *  it, for what answers or quotes the card; every row and frame shows the line. */
+ *  while restored, or held back behind another question and not rung. `quiet`: shown while the person was with its
+ *  agent and not roused since, so it rings nothing as it becomes new. `full` is its whole text when the line cut it, for
+ *  what answers or quotes the card; every row and frame shows the line. */
 export interface NeedCard {
   id: string; agentId: string; line: string; full?: string; kind: NoticeKind; host: string
-  engine?: 'claude' | 'codex'; session?: string; who?: NoticeCaller['who']; at: number; newAt?: number
+  engine?: 'claude' | 'codex'; session?: string; who?: NoticeCaller['who']; at: number; newAt?: number; quiet?: true
 }
 
 const rousedCard = ({ id, kind, present }: Pending): RousedCard => ({ id: cardId(id), kind, present: present === true })
 
 const REPLY_SESSION = /^(claude|codex):./
 
-const needCard = ({ id, agentId, line, full, kind, host, keys, who, at, newAt }: Pending): NeedCard => {
+const needCard = ({ id, agentId, line, full, kind, host, keys, who, at, newAt, needQuiet }: Pending): NeedCard => {
   const engine = REPLY_SESSION.exec(keys[0] ?? '')?.[1] as NeedCard['engine']
   return { id: cardId(id), agentId, line, ...(full !== undefined && { full }), kind, host, engine, session: engine && keys[0],
-    who, at, newAt }
+    who, at, newAt, ...(needQuiet && { quiet: needQuiet }) }
 }
 
 /** What a press on a card answers, fixed as it begins (Diego, 2026-11-30): its words are for the session that rang, with
@@ -239,7 +241,7 @@ type Mine = Pick<NoticeCaller, 'agentId' | 'keys'>
 /** A dial still shows one card an agent: the protocol and the firmware hold one question an agent (`held`), so its
  *  other cards wait behind the one shown, and that one's line says how many there are. One that says `needs` shows every
  *  card (Diego, 2026-11-30), each by a need of its own beside the marks that feed the others: new (`newAt`), quiet
- *  (`needQuiet`), or neither. */
+ *  (`needQuiet`), both, or neither. */
 export class Notices {
   // Every card, oldest first, by its id: a Map keeps insertion order, and it holds NOTICES_PENDING_MAX at most, so a
   // scan of it is bounded.
@@ -416,12 +418,12 @@ export class Notices {
    *  asked, under its id, when it never was, unless one is still open. Nothing for an agent with none. One asked
    *  already, a restored, quiet or silent one, comes back held, by a drawer replace, as no question frame carries it. Each
    *  card held back and not new yet is new now; one that has not rung, only for a dial that says `needs`, and while the
-   *  hour has one left for it. Those that first ring by it, oldest first. */
+   *  hour has one left for it, unless it is quiet there, as it rings nothing. Those that first ring by it, oldest first. */
   reask(agentId: string): Array<{ id: string; kind: NoticeKind }> {
     const rung: Pending[] = []
     for (const card of this.of(agentId)) {
       if (card.newAt !== undefined || !this.renews(card)) continue
-      if (!card.rang) {
+      if (!card.rang && !card.needQuiet) {
         if (!this.deps.needs() || !this.takeHour(card)) continue
         rung.push(card)
       }
@@ -575,15 +577,17 @@ export class Notices {
     return [...this.cards.values()].filter((card) => card.agentId === agentId)
   }
 
-  /** Whether that card may be new: not one that is quiet, rang before a restart, or is behind another question of its
-   *  agent, whose close makes it so (reask). */
+  /** Whether that card may be new: not one that rang before a restart, is behind another question of its agent, whose
+   *  close makes it so (reask), or is quiet with no dial that says `needs`, where alone a quiet one may take the screen
+   *  (D1, Diego 2026-12-02). */
   private renews(card: Pending): boolean {
-    return !card.needQuiet && !card.restored && !this.deps.held(card.agentId)
+    return (!card.needQuiet || this.deps.needs()) && !card.restored && !this.deps.held(card.agentId)
   }
 
-  /** That card is new from now, if it may be. */
+  /** That card is new from now, if it may be; else it is not new until it may be, as one quiet and new already that is
+   *  roused behind another question must ring as that one closes (reask). */
   private renew(card: Pending): void {
-    if (this.renews(card)) card.newAt = this.deps.now()
+    card.newAt = this.renews(card) ? this.deps.now() : undefined
   }
 
   /** Whether that card, whose ring is not counted yet, may ring now: one of the hour's twenty. */
