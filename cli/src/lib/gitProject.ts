@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { promisify } from 'node:util'
 import { plausibleBranchName } from './agentNames.js'
 import { placeholderBranch, worktreeFolderName } from './branchNames.js'
-import { checkFolderAgain } from './folderCheck.js'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { withinRoots } from './pathContainment.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { systemProgram } from './windows/powershell.js'
@@ -67,8 +67,11 @@ async function harnessBranches(path: string): Promise<Set<string>> {
   }))
 }
 const worktrees = (path: string) => git(path, ['worktree', 'list', '--porcelain']).then(parseWorktrees, () => [])
-const real = (path: string) => realpath(path).catch(() => normalize(path))
-const isDirectory = (path: string) => stat(path).then(info => info.isDirectory(), () => false)
+// A repository's worktrees and Git folder may be on another computer than the folder asked: each is asked first
+// (lib/folderCheck.ts), as on Windows a call there holds a pool thread for 43 s when it does not answer. One that does
+// not is taken as named, and as no folder, as one that cannot be read.
+const real = async (path: string) => await checkFolder(path) === 'not-answering' ? normalize(path) : realpath(path).catch(() => normalize(path))
+const isDirectory = async (path: string) => await checkFolder(path) !== 'not-answering' && stat(path).then(info => info.isDirectory(), () => false)
 
 /** Whether `path` or a folder above it holds `.git`: a directory, or the file a linked worktree has.
  *  Checked before any `git` runs in a folder that may not be a checkout: on a Mac without the Command
