@@ -65,6 +65,16 @@ describe('a folder on a computer that does not answer (Windows), asked of the pr
     expect(onAway()).toEqual([])
   })
 
+  it('has media named by its full path refused as unreadable, from an agent working elsewhere, with no call on it', async () => {
+    // A path an agent's answer names, outside its own folder: it is resolved before the fence, so it is asked too.
+    const folder = await realpath(await mkdtemp(join(tmpdir(), 'harness-media-')))
+    try {
+      dead.add(HOST)
+      await expect(readMediaPreviewChunk(folder, `${AWAY}/render.png`, 0)).rejects.toThrow('MEDIA_READ_FAILED')
+      expect(onAway()).toEqual([])
+    } finally { await rm(folder, { recursive: true, force: true }) }
+  })
+
   it('is no root of a fence, and no call is made on it, as the folders agents run in are every agent\'s', async () => {
     const folder = await realpath(await mkdtemp(join(tmpdir(), 'harness-fence-')))
     try {
