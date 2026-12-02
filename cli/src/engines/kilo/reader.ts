@@ -15,7 +15,7 @@
  */
 
 import type { LiveEvent } from '../../lib/normalize.js'
-import { oversizeRow, readStorePages } from '../../lib/sqlitePage.js'
+import { oversizeRow, readStorePages, unseededLog, type UnseededLog } from '../../lib/sqlitePage.js'
 import {
   MAX_OUTPUT, MAX_THINKING, clip, object, str,
   kiloToolName, toolOutputText, toolResultText, toolSummary, userMessageText,
@@ -129,8 +129,9 @@ export class KiloReader {
   private readonly toolStarted = new Set<string>()
   private readonly toolEnded = new Set<string>()
   private readonly seenUser = new Set<string>()
+  private readonly unseeded: UnseededLog
 
-  constructor(private readonly deps: KiloReaderDeps) {}
+  constructor(private readonly deps: KiloReaderDeps) { this.unseeded = unseededLog('kilo', deps.sessionId) }
 
   get turnOpen(): boolean { return this.open }
   closeTurn(): void { this.open = false }
@@ -158,8 +159,9 @@ export class KiloReader {
    */
   private async seed(): Promise<void> {
     const all = await loadKiloMessages(this.deps.dbPath, this.deps.sessionId, null)
-    if (!all) return
+    if (!all) { this.unseeded.unanswered(); return }
     this.hydrated = true
+    this.unseeded.seeded()
     const opening = this.hydrate(all)
     if (opening.length) this.deps.onEvents(opening)
   }
