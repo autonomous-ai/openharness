@@ -1192,6 +1192,7 @@ static void handle_needs(const cJSON *p)
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
         memset(row, 0, sizeof *row);
+        // Nothing shows the age any more, but a row whose `ageS` is not 0..86400 is malformed and dropped whole, as before.
         const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
         const char *kind = str_of(it, "kind");
         if (!need_text(it, "id", row->id, sizeof row->id, true) ||
@@ -1206,7 +1207,6 @@ static void handle_needs(const cJSON *p)
         else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
         else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
         else continue;
-        row->age_s = (uint32_t)age->valuedouble;
         // An unknown letter is a button of a later daemon's.
         for (const char *act = str_of(it, "act"); act && *act; act++) {
             if (*act == 'v') row->act |= HT_NEED_VOICE;

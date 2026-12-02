@@ -149,7 +149,7 @@ static bool kept(const char *key, const char *json) {
     for (int i = 0; i < 2; i++, a = z)
         assert(!strcmp(a->agent, "agent") && !strcmp(a->name, "Cody") && !strcmp(a->machine, "Mac") &&
                !strcmp(a->engine, "claude") && !strcmp(a->text, "Ship it?") && !strcmp(a->where, "Orca") &&
-               a->age_s == 5 && a->kind == HT_NEED_CARD && a->act == HT_NEED_VOICE && !a->ring && !a->take && !a->once);
+               a->kind == HT_NEED_CARD && a->act == HT_NEED_VOICE && !a->ring && !a->take && !a->once);
     return row_count == 3;
 }
 static const char *drawn(const ht_need_t *r, int field) {
@@ -180,13 +180,11 @@ static void text_fields(void) {
     assert(!kept("text", json));
 }
 static void other_fields(void) {
-    static const struct { const char *json; bool fits; uint32_t age; } ages[] = {
-        {"0", true, 0}, {"1", true, 1}, {"2.9", true, 2}, {"86400", true, 86400}, {"86401", false, 0}, {"-1", false, 0},
-        {"1e999", false, 0}, {"-1e999", false, 0}, {"\"5\"", false, 0}, {"true", false, 0}, {"null", false, 0}, {"-", false, 0}};
-    for (unsigned i = 0; i < sizeof ages / sizeof *ages; i++) {
-        assert(kept("ageS", ages[i].json) == ages[i].fits);
-        if (ages[i].fits) assert(rows[1].age_s == ages[i].age);
-    }
+    // The dial keeps no age, but a row with one that is no number of 0..86400 is malformed, and dropped (Q7).
+    static const struct { const char *json; bool fits; } ages[] = {
+        {"0", true}, {"1", true}, {"2.9", true}, {"86400", true}, {"86401", false}, {"-1", false},
+        {"1e999", false}, {"-1e999", false}, {"\"5\"", false}, {"true", false}, {"null", false}, {"-", false}};
+    for (unsigned i = 0; i < sizeof ages / sizeof *ages; i++) assert(kept("ageS", ages[i].json) == ages[i].fits);
     static const struct { const char *json; uint8_t act; } acts[] = {
         {"\"\"", 0}, {"\"v\"", HT_NEED_VOICE}, {"\"vc\"", HT_NEED_VOICE | HT_NEED_CLARIFY},
         {"\"vcx\"", HT_NEED_VOICE | HT_NEED_CLARIFY}, {"\"cv\"", HT_NEED_VOICE | HT_NEED_CLARIFY},

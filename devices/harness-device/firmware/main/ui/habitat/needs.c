@@ -52,7 +52,6 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         if (!rows[i].id[0] || find(n, rows[i].id) >= 0) continue;
         ht_need_t *row = &n->row[n->count++];
         *row = rows[i];
-        row->received_ms = now;
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
         row->seen = false;
         row->scroll = 0;
@@ -217,7 +216,7 @@ bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *requ
     if (!strcmp(n->line_id, id)) n->line_id[0] = 0;
     return true;
 }
-// The send is over without its words having arrived: `line` takes the place of its machine and age.
+// The send is over without its words having arrived: `line` stands at the top of its page's text.
 static void not_sent(ht_needs_t *n, const char *line)
 {
     snprintf(n->line_id, sizeof n->line_id, "%s", n->sending);
@@ -237,13 +236,6 @@ bool ht_needs_tick(ht_needs_t *n, uint32_t now)
     not_sent(n, "No answer. Check your computer.");
     n->sending[0] = 0;
     return true;
-}
-void ht_needs_age(const ht_need_t *row, uint32_t now, char *out, size_t cap)
-{
-    unsigned age = row->age_s + (now - row->received_ms) / 1000;
-    if (age < 60) snprintf(out, cap, "just now");
-    else if (age < 3600) snprintf(out, cap, "%u min ago", age / 60);
-    else snprintf(out, cap, "%u h ago", age / 3600);
 }
 
 static int slot_of(const ht_need_texts_t *t, const char *id)

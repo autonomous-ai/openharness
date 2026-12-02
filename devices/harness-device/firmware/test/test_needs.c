@@ -75,13 +75,12 @@ static void rows_as_sent(void)
     ht_need_t r[2] = {row("0a1b2c3d", "agent-1", true), row("w12345678", "agent-2", false)};
     snprintf(r[0].name, sizeof r[0].name, "fix login");
     memset(r[0].text, 'x', sizeof r[0].text - 1);   // full: 239 bytes, its last letter kept
-    r[0].age_s = 90;
     r[1].kind = HT_NEED_WAIT; r[1].act = 0;
     r[0].state = r[1].state = HT_NEED_OPENED;       // where a row stands here is never the frame's to say
     assert(!ht_needs_replace(&n, r, 2, 2, 10000));
     assert(n.count == 2 && n.total == 2);
     assert(!strcmp(n.row[0].name, "fix login") && strlen(n.row[0].text) == 239);
-    assert(n.row[0].age_s == 90 && n.row[0].received_ms == 10000 && n.row[1].kind == HT_NEED_WAIT && !n.row[1].act);
+    assert(n.row[1].kind == HT_NEED_WAIT && !n.row[1].act);
     assert(state("0a1b2c3d") == HT_NEED_AHEAD && state("w12345678") == HT_NEED_BEHIND);
 
     // Some row rings, whichever it is, in that frame alone.
@@ -90,9 +89,7 @@ static void rows_as_sent(void)
     r[1].ring = false; r[0].ring = true;
     assert(ht_needs_replace(&n, r, 2, 2, 12000));
     r[0].ring = false;
-    r[0].age_s = 93;
     assert(!ht_needs_replace(&n, r, 2, 2, 13000));
-    assert(n.row[0].age_s == 93 && n.row[0].received_ms == 13000);   // an age is of the send it came with
 
     assert(!ht_needs_replace(&n, NULL, 0, 0, 14000));
     assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
@@ -624,34 +621,6 @@ static void lines(void)
     assert(ht_needs_tick(&n, 23000 + 80000) && state("a") == HT_NEED_ASIDE);
     assert(ht_needs_open(&n, "a", false, 110000) && !strcmp(n.line_id, "a"));
 }
-static void ages(void)
-{
-    static const struct { uint32_t age, waited_ms; const char *want; } cases[] = {
-        {0, 0, "just now"}, {59, 0, "just now"}, {60, 0, "1 min ago"}, {119, 0, "1 min ago"}, {120, 0, "2 min ago"},
-        {59 * 60, 0, "59 min ago"}, {3599, 0, "59 min ago"}, {60 * 60, 0, "1 h ago"}, {7199, 0, "1 h ago"},
-        {86399, 0, "23 h ago"}, {86400, 0, "24 h ago"},
-        // The dial counts on from the age it was sent.
-        {0, 59999, "just now"}, {0, 60000, "1 min ago"}, {59, 999, "just now"}, {59, 1000, "1 min ago"},
-        {3599, 1000, "1 h ago"}, {86400, 86400000, "48 h ago"},
-    };
-    static const uint32_t received[] = {10000, UINT32_MAX - 20};
-    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) for (int j = 0; j < 2; j++) {
-        ht_need_t r = row("a", "a", false);
-        r.age_s = cases[i].age; r.received_ms = received[j];
-        char out[16];
-        ht_needs_age(&r, received[j] + cases[i].waited_ms, out, sizeof out);
-        if (strcmp(out, cases[i].want)) {
-            fprintf(stderr, "age %u s + %u ms = \"%s\", want \"%s\"\n", (unsigned)cases[i].age,
-                    (unsigned)cases[i].waited_ms, out, cases[i].want);
-            abort();
-        }
-    }
-    ht_need_t r = row("a", "a", false);
-    char small[5] = "zzzz";
-    r.age_s = 60; r.received_ms = 0;
-    ht_needs_age(&r, 0, small, sizeof small);
-    assert(!strcmp(small, "1 mi"));
-}
 static void agents(void)
 {
     ht_needs_forget(&n);
@@ -1092,7 +1061,6 @@ int main(void)
     no_answer();
     sent_row_gone();
     lines();
-    ages();
     agents();
     once();
     stamps();
@@ -1107,7 +1075,7 @@ int main(void)
     scroll_settled();
     scroll_reset();
     anything();
-    printf("needs: PASS (states by id, twelve guards, 2 s and 0.7 s, pages, one send at a time, 80 s, ages, two whole "
+    printf("needs: PASS (states by id, twelve guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole "
            "texts, scroll by id); row=%zu state=%zu texts=%zu bytes\n",
            sizeof(ht_need_t), sizeof(ht_needs_t), sizeof(ht_need_texts_t));
 }

@@ -24,7 +24,6 @@ typedef enum { HT_NEED_BEHIND, HT_NEED_AHEAD, HT_NEED_OPENED, HT_NEED_ASIDE } ht
 enum { HT_NEED_VOICE = 1, HT_NEED_CLARIFY = 2 };
 typedef struct {
     char id[16], agent[48], name[40], engine[12], machine[40], text[240], where[24];
-    uint32_t received_ms, age_s;
     uint8_t act, kind, state;
     // once: the bell counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02), and `stamp` is the
     // daemon's of its last newness, 0: never new. `seen` is of its id, as `state` is, for as long as `once` and its stamp
@@ -39,7 +38,7 @@ typedef struct {
     uint32_t opened_ms, sending_until;   // opened_ms: the screen opened, or the page shown changed by itself
     char sending[16], request[24];   // the row whose Voice or Clarify is on its way, "" = none
     char again[16];                  // the row whose Voice heard nothing, the caller's to set; until its page is left
-    char line_id[16], line[120];     // the row with a line in its machine and age row; until its page is left or the next press
+    char line_id[16], line[120];     // the row with a line over its text; until its page is left or the next press
     uint8_t sending_kind;
     bool by_itself;
 } ht_needs_t;
@@ -94,7 +93,6 @@ bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *reque
 // False: not of the send that is on its way. A Voice that failed with no line shows none: its own screen said why.
 bool ht_needs_result(ht_needs_t *, const char *id, const char *request, bool ok, const char *line);
 bool ht_needs_tick(ht_needs_t *, uint32_t now);       // true: the 80 s are over, and its row says so
-void ht_needs_age(const ht_need_t *, uint32_t now, char *out, size_t cap);
 void ht_needs_forget(ht_needs_t *);
 
 // The ids to hold: the page's row and the next row (none past the last), each only a card, and none unless `shown`

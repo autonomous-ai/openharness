@@ -287,8 +287,8 @@ for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pag
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
 code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
-needs_page = ''.join(function(name) for name in ['inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_page', 'needs_pill', 'render_needs'])
-code += typedef('inbox_block_t', source) + defines('HT_NEEDS_LINES', source=source) + needs_page
+needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page', 'needs_pill', 'render_needs'])
+code += typedef('inbox_block_t', source) + defines('NEEDS_TOP', 'NEEDS_BOTTOM', source=source) + needs_page
 for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'notice_paged_rows', 'notice_repage', 'ui_needs_replace', 'ui_needs_forget', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
     code += function(name)
 code += '#define ui_notify_task_done(a,b,c,d) ui_notify_summary(a,b,c,d,"alert",false,false)\n'
@@ -1393,27 +1393,27 @@ static const ht_run_t *drawn(const char *words) {
     for(int i=0;i<scene.count;i++) if(!strcmp(scene.runs[i].text,words)) return &scene.runs[i];
     return NULL;
 }
-// That run is a page's one line (N2), in the name's row under the cross, fitted to the glass's chord there and in its
-// own ink.
+// That run is a page's one line (N2), at the top of the text window, in 340 px like the text's lines and in its own ink.
 static bool line_is(const ht_run_t *r, const char *words) {
-    int left,right; focus_chord(54,32,&left,&right);
-    return r && !strcmp(r->text,words) && r->font==&ht_lv_inter_20.base && r->fg==color(0xeaeaf0) && r->x>=left &&
-        r->x+r->w<=right && abs(r->x+r->w/2-233)<=1 && r->y==css_line(&ht_lv_inter_20.base,20,54,32);
+    return r && !strcmp(r->text,words) && r->font==&ht_lv_inter_20.base && r->fg==color(0xeaeaf0) && r->w<=340 &&
+        abs(r->x+r->w/2-233)<=1 && r->y==css_line(&ht_lv_inter_20.base,20,94,43);
 }
 // The middle page's seven line runs, in run order after the cross (2), the page before (9) and its mark and name.
 static const ht_run_t *page_lines(void) { return &scene.runs[2+9+2]; }
-// The page's lines at that scroll, of a text of n lines: line i on 43 px from 94 less the scroll, centred in 340 px,
-// each run clipped to the window's rows; a run with no line in the window is empty.
-static void lines_at(int scroll, int n) {
+// The page's lines at that scroll, of a text of n lines, in the window from `top` (94, or 137 under N2's line, which
+// takes the first run): line i on 43 px from the top less the scroll, centred in 340 px, each run clipped to the
+// window's rows 4 px up; a run with no line in the window is empty.
+static void lines_in(int top, int scroll, int n) {
     const ht_run_t *line=page_lines();
-    for(int k=0,i=scroll/43;k<7;k++,i++) {
-        int top=94+i*43-scroll;
-        assert(line[k].font==&ht_lv_inter_30.base && line[k].clip.y0==90 && line[k].clip.y1==348);
-        if(i>=n || top>=352) { assert(!line[k].text[0]); continue; }
-        assert(line[k].text[0] && line[k].y==css_line(&ht_lv_inter_30.base,30,top,43));
+    for(int k=top==94 ? 0 : 1,i=scroll/43;k<7;k++,i++) {
+        int y=top+i*43-scroll;
+        assert(line[k].font==&ht_lv_inter_30.base && line[k].clip.y0==top-4 && line[k].clip.y1==348);
+        if(i>=n || y>=352) { assert(!line[k].text[0]); continue; }
+        assert(line[k].text[0] && line[k].y==css_line(&ht_lv_inter_30.base,30,y,43));
         assert(line[k].x>=63 && line[k].x+line[k].w<=403 && abs(line[k].x+line[k].w/2-233)<=1);
     }
 }
+static void lines_at(int scroll, int n) { lines_in(94,scroll,n); }
 static const ht_run_t *fade_at(int y) {
     for(int i=0;i<scene.count;i++) if(scene.runs[i].fade.h && scene.runs[i].y==y) return &scene.runs[i];
     return NULL;
@@ -1558,24 +1558,22 @@ static void needs_page_checks(const char *dir) {
     assert(target_is(target_of(A_NEED_SEND,HT_NEED_CLARIFY),241,352,165,78,false) && target_of(A_NEED,0)->enabled);
     ui_clarify_result(card.id,"c-1",false,NULL); needs_portrait(dir,"needs-line");
     assert(voice_pill(97,"Reply",true) && clarify_pill("Clarify",true));
-    // N2: the daemon's line stands in the name's row, its mark's run empty; the text stays where it was. Gone when its
-    // page is left or at the next press, the mark and the name are back.
+    // N2: the daemon's line stands at the top of the text window, the name still in its row; the window is the five
+    // lines under it. Gone when its page is left or at the next press, the window is back at 94.
     r=drawn("Not sent. Try again.");
-    assert(line_is(r,"Not sent. Try again.") && r==page_lines()-1 && !r[-1].text[0] && !r[-1].sprite.width && !r[-1].box.h);
-    assert(!drawn_anywhere("fix login redirect")); lines_at(0,4);
+    assert(line_is(r,"Not sent. Try again.") && r==page_lines() && drawn("fix login redirect")==page_lines()-1);
+    lines_in(137,0,4); assert(!fades());
     COPY(needs.line_id,"another"); needs_page_holds();
-    assert(!drawn_anywhere("Not sent") && drawn("fix login redirect"));
+    assert(!drawn_anywhere("Not sent") && drawn("fix login redirect")); lines_at(0,4);
     COPY(needs.line_id,card.id); assert(ht_needs_send(&needs,card.id,HT_NEED_CLARIFY,"c-2",ms())); needs_page_holds();
-    assert(!drawn_anywhere("Not sent") && drawn("fix login redirect"));
-    // Every fixed line of the copy is fitted to the chord: whole where it fits, else cut with "…"; so is a route's own
-    // sentence that runs longer.
+    assert(!drawn_anywhere("Not sent") && drawn("fix login redirect")); lines_at(0,4);
+    // Every fixed line of the copy is drawn whole; a route's own sentence that runs longer is cut.
     static const char *const fixed[]={"Not sent. Try again.","Answered elsewhere.","No answer. Check your computer.",
         "Still sending.","Not sent. Its session changed."};
     for(unsigned i=0;i<sizeof fixed/sizeof fixed[0];i++) {
-        bool fits=ht_measure(&ht_lv_inter_20.base,fixed[i])<=right-left;
+        assert(ht_measure(&ht_lv_inter_20.base,fixed[i])<=340);
         card=needs_card(); needs_show(&card,1,1); COPY(needs.line_id,card.id); COPY(needs.line,fixed[i]); needs_page_holds();
-        r=page_lines()-1;
-        assert(fits ? line_is(r,fixed[i]) : line_is(r,r->text) && !strcmp(r->text+strlen(r->text)-3,"\xe2\x80\xa6"));
+        assert(line_is(drawn(fixed[i]),fixed[i]) && drawn(card.name));
     }
     card=needs_card(); needs_show(&card,1,1); COPY(needs.line_id,card.id);
     COPY(needs.line,"Claude Code is not listening yet. Try again in a moment, or type it."); needs_page_holds();
@@ -1616,6 +1614,16 @@ static void needs_page_checks(const char *dir) {
     needs.row[0].scroll=(uint16_t)(end-2); needs_page_holds(); assert(fades()==2);
     // A scroll past the text's end is drawn at its end; a text that fits draws at 0, whatever its row keeps.
     needs.row[0].scroll=(uint16_t)(end+500); needs_page_holds(); lines_at(end,n);
+    // Under N2's line the window is a line shorter, its clip and its top fade a line down, the name still drawn; the row
+    // keeps its scroll, drawn at the shorter window's end at most. Once the line goes, all of it is back at 94.
+    COPY(needs.line_id,needs.row[0].id); COPY(needs.line,"No answer. Check your computer.");
+    needs.row[0].scroll=(uint16_t)(end/2+5); needs_portrait(dir,"needs-long-line");
+    assert(line_is(drawn(needs.line),needs.line) && page_lines()[-1].font==&ht_lv_inter_25.base && page_lines()[-1].text[0]);
+    lines_in(137,end/2+5,n); assert(fades()==2 && fade_is(fade_at(133),133,true) && fade_is(fade_at(320),320,false));
+    needs.row[0].scroll=(uint16_t)(end+43); needs_page_holds(); lines_in(137,end+43,n);
+    assert(fades()==1 && fade_is(fade_at(133),133,true));
+    needs.line_id[0]=0; needs_page_holds(); lines_at(end,n); assert(fades()==1 && fade_is(fade_at(90),90,true));
+    needs.row[0].scroll=(uint16_t)(end/2+5); needs_page_holds(); lines_at(end/2+5,n); assert(fades()==2 && fade_at(90));
     card=needs_card(); needs_show(&card,1,1); needs.row[0].scroll=100; needs_page_holds(); lines_at(0,4); assert(!fades());
 
     // 38 runs at the worst case: three pages of seven lines, N2's line, both fades, two pills, the count, both arrows.
@@ -3338,11 +3346,15 @@ static void needs_message_checks(void) {
 static bool clarifying(const char *id) {
     return !strcmp(needs.sending,id) && needs.sending_kind==HT_NEED_CLARIFY && !needs.line_id[0];
 }
-// The page is up with both its buttons on, and that line or none.
+// The page is up with both its buttons on, its name in its row, and that line or none: a line whole at the top of the
+// text window, inside the glass, and the window a line down under it; none, the window at 94.
 static bool clarify_over(const char *id, const char *line) {
-    scene_take();
+    scene_take(); focus_inside();
+    const ht_run_t *window=page_lines();
     return needs_page_is(id) && !needs.sending[0] && voice_pill(97,"Reply",true) && clarify_pill("Clarify",true) &&
-        (line ? !!drawn(line) : !needs.line_id[0] && drawn(ht_needs_page(&needs)->name));
+        drawn(ht_needs_page(&needs)->name)==window-1 &&
+        (line ? line_is(drawn(line),line) && drawn(line)==window && window[1].clip.y0==133
+              : !needs.line_id[0] && window[0].font==&ht_lv_inter_30.base && window[0].clip.y0==90);
 }
 // The screen from the bell over SETTINGS, two rows down, on that row of the list; Clarify pressed there and sent.
 static void clarify_up(const char *letters, const char *id) {
