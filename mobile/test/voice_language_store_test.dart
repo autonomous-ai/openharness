@@ -15,8 +15,12 @@ void main() {
 
   test("the phone's language is the default, when the backend serves it", () {
     expect(store(locales: const [Locale('vi', 'VN')]).value, 'vi');
-    expect(store(locales: const [Locale('de'), Locale('fr')]).value, 'fr');
+    expect(store(locales: const [Locale('pt'), Locale('fr')]).value, 'fr');
     expect(store().value, 'en');
+  });
+
+  test('a German phone defaults to German', () {
+    expect(store(locales: const [Locale('de', 'DE')]).value, 'de');
   });
 
   test('a chosen language is remembered and restored next time', () async {
@@ -32,10 +36,10 @@ void main() {
   test('a language the backend does not serve is refused', () async {
     final languages = store();
 
-    await languages.select('de');
+    await languages.select('pt');
     expect(languages.value, 'en');
 
-    storage.values['voice_input_language'] = 'de';
+    storage.values['voice_input_language'] = 'pt';
     await languages.load();
     expect(languages.value, 'en');
   });

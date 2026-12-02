@@ -59,7 +59,8 @@ void main() {
     // `VOICE_WAV_LANGS` in backend/src/lib/deepgramWav.ts.
     expect(
       [for (final language in voiceLanguages) language.code],
-      ['en', 'vi', 'es', 'fr', 'ja', 'it'],
+      ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'],
     );
+    expect(voiceLanguageName('de'), 'Deutsch');
   });
 }
