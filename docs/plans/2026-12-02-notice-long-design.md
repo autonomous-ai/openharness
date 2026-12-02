@@ -272,6 +272,23 @@ it go from the new turn on.
 - The firmware's `question.close` leaves the needs rows and the bell's count as they are; a check in
   `test_cable_needs.py` or `test_touch_ui.py` holds it.
 
+**D3. Clarify is on (Diego, 2026-12-02 ~14:00, his pick "A").** Without running the wording trial again on a real
+Claude: the Clarify words are the ones there are (C1, the 2026-12-01 mockup), which Diego accepted. It follows task 4.6 of
+`docs/plans/2026-11-30-notice-reply-plan.md`, with one change by the PM:
+
+- `NOTICE_RULES` stays, with its `rules` door through `Needs` and `services/devices.ts`, and reads `{ clarify: true }`,
+  so turning Clarify off again is one line in one CLI release (the PM's promise to Diego). Its comment says why: on
+  without the trial, kept to turn off fast. Clarify is Claude Code's alone (C6). Typing stays off.
+- One count of its own, `dial_notice_waiting_claude_clarified`: a waiting card Clarify ended, with no answer. It is in the
+  CLI's contract (`cli/src/lib/dialUsageContract.ts`, `cable/dialUsage.ts`), the backend's allowlist
+  (`backend/src/types/dialUsage.ts`) and its daily review (`backend/src/analytics/dailyDialReview.ts`), in this branch.
+  The backend is released before the CLI (the PM's).
+- Docs: `docs/cli.md` and the plugin's README (the answer `not needed`, the second look's fifth condition), and
+  `docs/product-measurement.md` (the new count, and that #4704 counts a Stop report of a Clarify turn that asks as an
+  ask that did not ring).
+- An end-to-end case with Clarify on. No dial skill eval with a real Claude Code or Codex. The firmware does not change:
+  its Clarify button follows the row's `act`.
+
 ## Where the code goes
 
 | File | Change |
