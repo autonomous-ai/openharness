@@ -614,6 +614,14 @@ function persistenceFailure(error: unknown, names = false): Error {
   return error instanceof AtomicWriteUnconfirmed ? new AtomicWriteUnconfirmed(failure) : failure
 }
 
+/** Why a strict write was refused, for its log line: its class alone (`· Error`) left a refusal unexplained. The registry's
+ *  own refusals are fixed words (storage errors reach them as fixed categories, above); any other error's message can
+ *  quote a path, so it is not said. */
+function refusalReason(error: unknown): string {
+  const refusal = error instanceof AtomicWriteUnconfirmed ? error.cause : error
+  return refusal instanceof IdentityReadUnavailable || refusal instanceof RegistryPersistenceUnavailable ? refusal.message : 'unexpected'
+}
+
 function boundedIdentityPart(value: unknown, max = 200): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
 }
@@ -2005,13 +2013,15 @@ class Registry {
         touchedAt: Date.now(),
       }
       const verify = this.ownerGuard(entry.agentId, authority.current)
+      // Committed inside a reconcile pass's transaction too, as a new pane's admission is: refused there, its pane was
+      // closed and the person answered RESUME_UNCONFIRMED (4 of 20 Copilot resumes on a daemon, 2026-12-03).
       const receipt = await this.persist(deadline, true, false, undefined,
-        { agentId: entry.agentId, candidate: entry, verify, refresh: authority.refresh, resumed: true })
+        { agentId: entry.agentId, candidate: entry, verify, refresh: authority.refresh, resumed: true, allowTransaction: true })
       const committed = this.committedOwner(entry.agentId, receipt)
       if (!committed) return null
       this.terminalAvailableAgents.add(entry.agentId)
       return structuredClone(committed)
-    }).catch((error) => { console.error(`[registry] resume admission failed · ${errorKind(error)}`); return null })
+    }).catch((error) => { console.error(`[registry] resume admission failed · ${errorKind(error)} · ${refusalReason(error)}`); return null })
   }
 
   /** Readiness, its native process and the launch words are one durable authority change. */
@@ -2783,7 +2793,9 @@ class Registry {
         Object.assign(next, { sessionId: session.sessionId, cwd: session.cwd, title: session.title || row.title,
           transcriptPath: session.transcriptPath, resumeOnly: true })
       }
-      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify, refresh: authority.refresh })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      const receipt = await this.persist(deadline, true, false, agentId,
+        { agentId, candidate: next, verify, refresh: authority.refresh, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       return committed ? structuredClone(committed) : null
     })
@@ -2797,7 +2809,8 @@ class Registry {
       verify()
       const row = this.byAgent(agentId)
       if (row?.externalResume?.phase !== 'cancelled') return false
-      await this.persist(deadline, true, false, agentId, { agentId, candidate: null, verify })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      await this.persist(deadline, true, false, agentId, { agentId, candidate: null, verify, allowTransaction: true })
       if (this.byAgent(agentId)) return false
       this.terminalAvailableAgents.delete(agentId)
       return true
@@ -2814,7 +2827,8 @@ class Registry {
       if (row?.externalResume?.phase !== 'admitted' || row.launch?.state !== 'held') return null
       const next: RegisteredSession = { ...row, launch: { state: 'starting' }, active: true,
         externalResume: { ...row.externalResume, dispatched: true }, ...(firstTask ? { firstTask } : {}) }
-      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       if (committed && firstTask) firstTaskKept(agentId)
       return committed ? structuredClone(committed) : null
