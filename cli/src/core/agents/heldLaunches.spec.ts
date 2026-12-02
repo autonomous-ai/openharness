@@ -471,6 +471,17 @@ describe('agents held until a service is ready', () => {
       expect(folderAgain).toHaveBeenLastCalledWith('Z:\\proj')
     })
 
+    it("a person's restart of a row held for its folder whose computer answers again, every flight taken: it starts by itself", async () => {
+      const folderAgain = vi.fn(async (): Promise<FolderAnswer> => 'folder')
+      const h = setup([row('a', FOLDER, { cwd: 'Z:\\proj' }), ...['b', 'c', 'd', 'e'].map((id) => row(id, HELD))], (only) => summary({ restored: [...only] }), { folderAgain })
+      h.restore.mockImplementation(() => new Promise(() => {}))
+      await h.held.boot(async () => {})
+      void h.held.restoreHeld('models')
+      await vi.waitFor(() => expect(h.restore).toHaveBeenCalledTimes(4))
+      expect(await h.held.restartHeld('a')).toMatchObject({ ok: true, session: { agentId: 'a' }, resumed: true })
+      expect(h.restore).toHaveBeenCalledTimes(4)
+    })
+
     it('a restart of a row held for another service asks no folder again', async () => {
       const folderAgain = vi.fn()
       const h = setup([row('a', HELD, { cwd: 'C:\\work' })], (only) => summary({ held: [...only] }), { folderAgain })
