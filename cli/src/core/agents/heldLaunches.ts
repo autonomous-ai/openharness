@@ -324,6 +324,8 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
         log(`[restart] ${sid(agentId)} launched from held`)
         return { ok: true, session: after, resumed: !!after.sessionId }
       }
+      // Its folder answered that call, and the full flights turned it away: it starts by itself, as one the guard held.
+      if (fresh === 'folder' && turnedAway.has(agentId)) return { ok: true, session: after, resumed: !!after.sessionId }
       const launch = after.launch
       if (launch?.state === 'failed') return { ok: false, error: launch.error, ...(launch.detail ? { detail: launch.detail } : {}) }
       // Held again before dispatch by changing evidence, or its pane not read: it starts by itself, as the person asked.
