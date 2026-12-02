@@ -1,7 +1,7 @@
 /** Claude Code runtime metadata and model policy, extracted without changing its observations. */
 import { join } from 'node:path'
 import { sessionClaudeHome } from '../../lib/engineHomes.js'
-import { checkFolder } from '../../lib/folderCheck.js'
+import { checkFolder, checkFolderAgain, type FolderAnswer } from '../../lib/folderCheck.js'
 import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
 import { listClaudeModels, type ClaudeListedModel } from './lists.js'
 import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, parseVersion, readJson, record, showEffort, stripAnsi, text, versionAtLeast } from '../kit/runtime.js'
@@ -69,13 +69,14 @@ function availableModelMatches(model: string, allowed: string[]): boolean {
   })
 }
 
-async function claudeSettingsFiles(session: RuntimeSession): Promise<string[]> {
+/** [check]: the folder check a person's picker asks with a call (`checkFolderAgain`), an attach's from memory. */
+async function claudeSettingsFiles(session: RuntimeSession, check: (path: string) => Promise<FolderAnswer>): Promise<string[]> {
   const root = sessionClaudeHome(session)
   const files = [join(root, 'settings.json')]
   // The project's own only while its folder answers: read at every transcript's attach, on Windows in the core's
   // process, where a read of a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
   // The home's settings stand alone meanwhile.
-  if (session.cwd && await checkFolder(session.cwd) !== 'not-answering') {
+  if (session.cwd && await check(session.cwd) !== 'not-answering') {
     files.push(join(session.cwd, '.claude', 'settings.json'))
     files.push(join(session.cwd, '.claude', 'settings.local.json'))
   }
@@ -84,7 +85,7 @@ async function claudeSettingsFiles(session: RuntimeSession): Promise<string[]> {
 
 async function claudeAvailableModels(session: RuntimeSession): Promise<string[]> {
   const merged: string[] = []
-  for (const file of await claudeSettingsFiles(session)) {
+  for (const file of await claudeSettingsFiles(session, checkFolderAgain)) {
     const config = await readJson(file)
     const values = config?.availableModels
     if (!Array.isArray(values)) continue
@@ -102,7 +103,7 @@ async function claudeConfiguredEffort(session: RuntimeSession): Promise<string> 
   const launch = session.launchModel, launched = launch?.effort
   if (launched && (launch.model ? claudeEfforts(launch.model, session.cliVersion) : [...BASIC_EFFORTS]).includes(launched)) return launched
   let configured: string | null = null
-  for (const file of await claudeSettingsFiles(session)) {
+  for (const file of await claudeSettingsFiles(session, checkFolder)) {
     const config = await readJson(file)
     const raw = text(config?.effortLevel) || text(config?.effort)
     const normalized = raw.toLowerCase() === 'default' ? 'auto' : raw.toLowerCase()
