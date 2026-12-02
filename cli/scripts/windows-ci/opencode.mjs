@@ -13,9 +13,10 @@
  *
  * PORT is the daemon's port (18473 by default). Uses the installed daemon's existing local credential.
  */
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { freemem, homedir, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { WebSocket } from 'ws'
 
@@ -47,23 +48,23 @@ function installedCredential() {
   }
 }
 
-/** The loopback socket, selected as this computer: requests answered by their `<type>_result` frame. */
+/**
+ * The loopback socket, selected as this computer: requests answered by their `<type>_result` frame. Each wait is
+ * registered in the same tick as its send, before any answer can be handled, so no frame is kept for a later wait.
+ */
 async function connect() {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/local-ws`, { headers: { 'X-Harness-Local': installedCredential() } })
-  const frames = []
   const waiters = []
   ws.onmessage = (event) => {
     if (typeof event.data !== 'string') return
     const frame = JSON.parse(event.data)
-    frames.push(frame)
     for (const waiter of [...waiters]) if (waiter.test(frame)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.done(frame) }
   }
   await new Promise((resolve, reject) => { ws.once('open', resolve); ws.on('error', reject) })
   const wait = (test, ms, what) => new Promise((resolve, reject) => {
-    const hit = frames.find(test)
-    if (hit) return resolve(hit)
-    const timer = setTimeout(() => reject(new Error(`no ${what} within ${ms} ms`)), ms)
-    waiters.push({ test, done: (frame) => { clearTimeout(timer); resolve(frame) } })
+    const waiter = { test, done: (frame) => { clearTimeout(timer); resolve(frame) } }
+    const timer = setTimeout(() => { waiters.splice(waiters.indexOf(waiter), 1); reject(new Error(`no ${what} within ${ms} ms`)) }, ms)
+    waiters.push(waiter)
   })
   const send = (type, payload) => ws.send(JSON.stringify({ type, payload }))
   const machineId = readFileSync(join(root, 'computer-id'), 'utf8').trim()
@@ -77,9 +78,21 @@ async function connect() {
   return { rpc, close: () => ws.close() }
 }
 
-/** The last lines of the newest OpenCode log, and Harness's lines about OpenCode: why it did not bind. */
+/** The 5 processes using the most memory, from `tasklist`: a runner starved of memory shows here (run 46889845591). */
+function topProcesses() {
+  try {
+    const rows = execFileSync('tasklist', ['/fo', 'csv', '/nh'], { encoding: 'utf8', timeout: 10_000 }).trim().split(/\r?\n/)
+      .map((line) => line.slice(1, -1).split('","'))
+      .map(([name, pid, , , memory]) => ({ name, pid, kb: Number(String(memory).replace(/\D/g, '')) }))
+      .sort((a, b) => b.kb - a.kb).slice(0, 5)
+    return ['--- the 5 processes using the most memory', ...rows.map((row) => `${row.name} (pid ${row.pid}) ${Math.round(row.kb / 1024)} MB`)]
+  } catch (error) { return [`--- tasklist failed: ${error.message.split('\n')[0]}`] }
+}
+
+/** The last lines of the newest OpenCode log, Harness's lines about OpenCode and the machine's memory: why it did not bind. */
 function why() {
-  const lines = []
+  const lines = [`--- memory: ${Math.round(freemem() / 2 ** 20)} MB free of ${Math.round(totalmem() / 2 ** 20)} MB`]
+  if (process.platform === 'win32') lines.push(...topProcesses())
   const logs = join(homedir(), '.local', 'share', 'opencode', 'log')
   if (existsSync(logs)) {
     const newest = readdirSync(logs).map((name) => join(logs, name)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
@@ -115,15 +128,20 @@ try {
     const id = created.agent.id
     say(`created ${id} (launch ${created.agent.launch?.state ?? 'unknown'}) with the first message "${PROMPT}"`)
     const until = Date.now() + BIND_MS
-    let row
+    let row, unanswered
     while (Date.now() < until) {
-      row = ((await daemon.rpc('agents_list', { includeStopped: true })).agents ?? []).find((agent) => agent.id === id)
+      // A poll waits only for the time the bind has left, and an unanswered one ends the wait as not bound (run 46889845591).
+      const ms = Math.max(1_000, until - Date.now())
+      const listed = await daemon.rpc('agents_list', { includeStopped: true }, ms).catch(() => null)
+      if (!listed) { unanswered = ms; break }
+      row = (listed.agents ?? []).find((agent) => agent.id === id)
       if (row?.sessionId) break
       await sleep(2_000)
     }
     if (row?.sessionId) say(`bound: ${id} has session ${row.sessionId} (status ${row.status}, launch ${row.launch?.state})`)
     else {
-      say(`not bound within ${BIND_MS / 1000} s: ${row ? `status ${row.status}, launch ${row.launch?.state}, pane ${row.tmuxPane}` : 'the harness is no longer listed'}`)
+      if (unanswered) say(`not bound: the daemon did not answer agents_list within ${Math.round(unanswered / 1000)} s`)
+      else say(`not bound within ${BIND_MS / 1000} s: ${row ? `status ${row.status}, launch ${row.launch?.state}, pane ${row.tmuxPane}` : 'the harness is no longer listed'}`)
       console.log(why())
       process.exitCode = 1
     }

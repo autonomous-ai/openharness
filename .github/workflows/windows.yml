@@ -415,8 +415,12 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
           node cli/scripts/windows-ci/opencode.mjs refused "$env:RUNNER_TEMP\oc-proj"
           if ($LASTEXITCODE -ne 0) { throw 'OpenCode was not refused the way B4.12 says' }
+      # Not gating: in run 46889845591 pwsh itself crashed here ("Releasing the double mapped memory failed") before it
+      # copied a file, and failed the job; the step after it says so instead, as a crashed pwsh runs no catch.
       - name: Keep the logs before the uninstall removes them
+        id: keep-logs
         if: always()
+        continue-on-error: true
         shell: pwsh
         run: |
           # Each tree under its own path below logs\ (the same file name is in more than one), as it is under the profile:
@@ -438,6 +442,10 @@ jobs:
               Write-Host "kept    $($_.FullName) ($($_.Length) bytes)"
             }
           }
+      - name: Say the logs were not kept
+        if: always() && steps.keep-logs.outcome == 'failure'
+        shell: bash
+        run: echo '::warning::The logs were not kept before the uninstall; the install-logs artifact may be empty'
       - name: Uninstall, and check nothing is left
         shell: pwsh
         run: |
