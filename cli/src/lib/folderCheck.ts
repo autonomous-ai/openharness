@@ -335,7 +335,8 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
   }
 }
 
-function after(ms: number): { promise: Promise<void>; cancel(): void } {
+/** The core's bound: [ms] on the real event loop. */
+export function after(ms: number): { promise: Promise<void>; cancel(): void } {
   let timer: NodeJS.Timeout | undefined
   // Unref'd: a caller's bound alone never keeps a process from exiting.
   const promise = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms).unref() })

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } 
 import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CANONICAL_KEPT, ROOTS_KEPT, createFolderCheck, folderRoot, type FolderAnswer, type FolderCheckDeps, type FolderFinding } from './folderCheck.js'
+import { CANONICAL_KEPT, FOLDER_BOUND_MS, ROOTS_KEPT, after, createFolderCheck, folderRoot, type FolderAnswer, type FolderCheckDeps, type FolderFinding } from './folderCheck.js'
 
 const NETWORK_CODES = ['UNKNOWN', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNREFUSED', 'ECONNRESET']
 const DOES_NOT_ANSWER = '[folders] a folder root does not answer'
@@ -207,6 +207,36 @@ describe('folderCheck', () => {
     expect(seen.answer).toBe('not-answering')
     expect(folders.calls).toEqual(['\\\\192.0.2.1\\x\\proj'])
   })
+
+  it('Windows: past a loop held beyond the bound, a folder whose stat finished answers and one that never answers is a miss', async () => {
+    // The core's own bound, on the real event loop (Windows VM, 2026-12-02): workspaces asked every row's folder as the
+    // services started, then the start's synchronous work held the loop past the bound, and the bounds' timers ran
+    // before the poll phase delivered the stats on `C:` that had finished. Each was logged as not answering, its row held.
+    const dir = mkdtempSync(join(tmpdir(), 'harness-folders-'))
+    try {
+      const lines: string[] = []
+      const folders = createFolderCheck({
+        platform: 'win32',
+        stat: (path) => path === DEAD[0] ? new Promise(() => {}) : stat(path),
+        known: () => [],
+        realpath: (path) => path,
+        now: () => performance.now(),
+        after,
+        log: (line) => { lines.push(line) },
+      })
+      // From an I/O callback, as the start's work runs: the timers come before the next poll.
+      await stat(dir)
+      const answered = folders.check(dir)
+      const dead = folders.check(DEAD[0])
+      const until = performance.now() + FOLDER_BOUND_MS + 100
+      while (performance.now() < until) { /* the start's synchronous work */ }
+      expect(await answered).toBe('folder')
+      expect(await dead).toBe('not-answering')
+      expect(lines).toEqual([DOES_NOT_ANSWER])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 10_000)
 
   it('Windows: remembered 1 minute, doubling to 15', async () => {
     const folders = rig()
