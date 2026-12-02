@@ -1311,6 +1311,44 @@ static void needs_face_checks(const char *dir) {
     reset();
     puts("needs: the bell, the face, its words, the mood and the wake PASS");
 }
+// D2 (Diego 2026-12-02; the PM's firmware-only design): as its agent's turn starts, that agent's face lets go of the cards
+// it has. One comes back when its row rings again, or as a new card; each stays behind the bell and on its page.
+static bool face_asks(const char *agent, const char *words) {
+    scene_take();
+    const char *asked=question_prompt(agent);
+    return is_question(agent) && asked && strstr(asked,words) && drawn_anywhere(words);
+}
+static void needs_turn_face_checks(void) {
+    ht_need_t rows[3]={need("3fa91c2e","a","Waiting \xc2\xb7 Merge it?",false),need("7c0d4b19","b","Waiting \xc2\xb7 Ship it?",false),
+        need("9e2f6a01","a","Waiting \xc2\xb7 Tag it?",false)};
+    reset(); fake_ms=50000; ui_needs_replace(rows,2,2);
+    assert(face_asks("a","Merge it?") && status_is(HT_BELL " 2"));
+    // Its turn starts: its face lets the card go, and keeps it off through the turn's end, a turn.started again and a list
+    // that keeps the row as it was. The rows, the bell and the page are as they were; the other agent's card is untouched.
+    ui_project_emit("a","","processing","",NULL); scene_take();
+    assert(!is_question("a") && !question_prompt("a") && !drawn_anywhere("Merge it?") && status_is(HT_BELL " 2"));
+    assert(is_question("b") && strstr(question_prompt("b"),"Ship it?"));
+    ui_project_emit("a","","processing","Reading",NULL); ui_project_emit("a","","done","",NULL);
+    ui_needs_replace(rows,2,2); scene_take();
+    assert(!is_question("a") && !drawn_anywhere("Merge it?") && needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
+    assert(needs.count==2 && needs.row[0].state==HT_NEED_BEHIND && needs.row[1].state==HT_NEED_BEHIND);
+    ui_notif_open(); scene_take();
+    assert(s.view==NEEDS && !strcmp(ht_needs_page(&needs)->id,"3fa91c2e") && drawn_anywhere("Merge it?"));
+    view(HOME); s.active=1; assert(face_asks("b","Ship it?")); s.active=0;
+    // Its row rings again (the rouse at a turn's end with the person gone): it is back, and stays after the ring.
+    rows[0].ring=true; ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    rows[0].ring=false; ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    // A new card of that agent shows, the one it let go does not.
+    ui_project_emit("a","","processing","",NULL); ui_needs_replace(rows,3,3);
+    assert(face_asks("a","Tag it?") && !drawn_anywhere("Merge it?"));
+    // A mark goes with its row: a list without it, or a replug.
+    ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
+    ui_needs_replace(rows+1,1,1); ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
+    ui_needs_forget(); ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    reset();
+    puts("needs: a turn's start takes its agent's cards off its face, a ring or a new card brings one back PASS");
+}
 // Finger down the face, with the scroll refused: the pull that opens the bell's list by itself.
 static void pull(uint32_t t) {
     congestion=true; habitat_touch(true,233,150,t); habitat_touch(true,233,300,t+60); habitat_touch(false,233,300,t+120);
@@ -4494,6 +4532,7 @@ int main(int argc, char **argv) {
     bell_checks(argc>1 ? argv[1] : NULL);
     needs_none_checks();
     needs_face_checks(argc>1 ? argv[1] : NULL);
+    needs_turn_face_checks();
     needs_door_checks();
     needs_page_checks(argc>1 ? argv[1] : NULL);
     needs_timing();
