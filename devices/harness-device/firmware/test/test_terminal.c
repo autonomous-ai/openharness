@@ -1,5 +1,8 @@
 // The incremental DMA result must exactly match a fresh full render, including removed text.
 #include "../main/ui/habitat/terminal.h"
+// Inter, as the notice page draws it: the compositor's own build links no Focus face, so the one this test reads
+// comes in with its source.
+#include "../main/ui/habitat/focus_faces.c"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -348,8 +351,167 @@ static void display_text_checks(void)
     puts("Display fallback: all Unicode scalars, 3000 malformed-byte strings, bounded copies, fraction/math meaning, wrap/arc pixels and strict approvals PASS");
 }
 
+// The notice page's text window: Inter 30 on 340 px, its line runs clipped to 90..348, its two 28 px fades.
+static const ht_font_t *const inter30 = &ht_lv_inter_30.base;
+static uint16_t blank[HT_WIDTH * HT_HEIGHT];
+static const ht_rect_t whole = {0, 0, HT_WIDTH, HT_HEIGHT};
+
+static void lv_lines_match_label(void)
+{
+    static const char *texts[] = {
+        "", "Ship it?", "Tests pass. Ship the release to the store now, or hold it for the review?",
+        "caf\xc3\xa9 na\xc3\xafve \xc3\x81gy, \xe2\x80\x94 \xe2\x80\x9cquoted\xe2\x80\x9d words",
+        "one\ntwo\n\nfour", "Supercalifragilisticexpialidociousness is one long word here",
+        "Waiting \xc2\xb7 Merge the branch once the checks are green and the review is done? \xc2\xb7 Suggest: Yes",
+    };
+    for (unsigned i = 0; i < sizeof texts / sizeof texts[0]; i++) {
+        ht_lv_label_t label;
+        int need = ht_lv_label(&label, inter30, texts[i], 340, HT_LV_LINES, false);
+        assert(need <= HT_LV_LINES);
+        ht_lv_line_t line[48];
+        assert(ht_lv_lines(inter30, texts[i], 340, line, 48) == need);
+        for (int n = 0; n < need; n++)
+            assert(line[n].at == label.line[n].at && line[n].len == label.line[n].len &&
+                   line[n].x == label.line[n].x && line[n].w == label.line[n].w);
+    }
+    // 959 bytes that wrap at every other word: more lines than are kept, and only those are written.
+    static const char pattern[] = "WWWWWWWWWWW W ";
+    char text[960];
+    for (int i = 0; i < 959; i++) text[i] = pattern[i % 14];
+    text[959] = 0;
+    ht_lv_line_t line[49];
+    line[48] = (ht_lv_line_t){0xabcd, 0xabcd, 0x1234, 0x1234};
+    int need = ht_lv_lines(inter30, text, 340, line, 48);
+    assert(need > 48);
+    assert(line[48].at == 0xabcd && line[48].len == 0xabcd && line[48].x == 0x1234 && line[48].w == 0x1234);
+    for (int n = 0; n < 48; n++) {
+        assert(line[n].len && line[n].at + line[n].len <= 959 && line[n].w <= 340);
+        if (n) assert(line[n].at >= line[n - 1].at + line[n - 1].len);
+    }
+    puts("ht_lv_lines: ht_lv_label's wrap on 5-line texts, 48 of a 959-byte text's lines kept PASS");
+}
+
+static bool row_is(const uint16_t *a, const uint16_t *b, int y)
+{
+    return !memcmp(a + y * HT_WIDTH, b + y * HT_WIDTH, HT_WIDTH * sizeof *a);
+}
+
+static void clip_rows(void)
+{
+    ht_scene_t s;
+    ht_scene_clear(&s, ht_rgb(0x101418));
+    ht_raster(&s, whole, blank);
+    ht_text(&s, 63, 70, 340, inter30, 0xffff, s.background, "\xc3\x81gy jumps, quoted Wq");
+    ht_raster(&s, whole, full);
+    bool inked = false;
+    for (int y = 70; y < 90; y++) inked = inked || !row_is(full, blank, y);
+    assert(inked);   // the clip has something to cut
+    ht_clip(&s.runs[0], 90, 348);
+    ht_raster(&s, whole, scratch);
+    for (int y = 0; y < HT_HEIGHT; y++) assert(row_is(scratch, y < 90 ? blank : full, y));
+    ht_rect_t box = ht_run_bounds(&s.runs[0]);
+    assert(box.x == 63 && box.y == 90 && box.w == 340 && box.y + box.h == 70 + inter30->height);
+    // Wholly above or below the clip: no bounds and no pixels.
+    static const int outside[] = {20, 348, 400};
+    for (unsigned i = 0; i < sizeof outside / sizeof outside[0]; i++) {
+        ht_scene_clear(&s, ht_rgb(0x101418));
+        ht_text(&s, 63, outside[i], 340, inter30, 0xffff, s.background, "\xc3\x81gy jumps, quoted Wq");
+        ht_clip(&s.runs[0], 90, 348);
+        box = ht_run_bounds(&s.runs[0]);
+        assert(box.w <= 0 || box.h <= 0);
+        ht_raster(&s, whole, scratch);
+        assert(!memcmp(scratch, blank, sizeof blank));
+    }
+    puts("clip: an Inter 30 run clipped to 90..348 draws no row outside it; a run wholly outside has no bounds PASS");
+}
+
+static unsigned channel(uint16_t panel, int c)
+{
+    uint16_t v = (uint16_t)((panel << 8) | (panel >> 8));
+    return c == 0 ? v >> 11 : c == 1 ? (v >> 5) & 63 : v & 31;
+}
+
+// One 28 px fade at `y` over a white box: the ground at its dark edge (the top when `up`), within one of its 28 steps
+// of white at the other, never darker toward that end.
+static void fade_check(int y, bool up)
+{
+    ht_scene_t s;
+    ht_scene_clear(&s, ht_rgb(0x101418));
+    ht_raster(&s, whole, blank);
+    assert(ht_box(&s, 63, 60, 340, 320, 0, 0xffff, 0xffff));
+    assert(ht_fade(&s, 63, y, 340, 28, up));
+    ht_rect_t box = ht_run_bounds(&s.runs[1]);
+    assert(box.x == 63 && box.y == y && box.w == 340 && box.h == 28);
+    ht_raster(&s, whole, full);
+    int dark = up ? y : y + 27, light = up ? y + 27 : y, x = 233;
+    assert(full[dark * HT_WIDTH + x] == blank[dark * HT_WIDTH + x]);
+    assert(full[dark * HT_WIDTH + 63] == blank[dark * HT_WIDTH + 63]);
+    uint16_t white = (uint16_t)0xffff;
+    for (int c = 0; c < 3; c++) {
+        unsigned top = c == 1 ? 63 : 31, ground = channel(blank[x], c);
+        assert(top - channel(full[light * HT_WIDTH + x], c) <= (top - ground) / 28 + 1);
+        for (int r = y; r + 1 < y + 28; r++) {
+            unsigned a = channel(full[r * HT_WIDTH + x], c), b = channel(full[(r + 1) * HT_WIDTH + x], c);
+            assert(up ? b >= a : b <= a);
+        }
+    }
+    // Untouched outside its rows and columns.
+    assert(full[(y - 1) * HT_WIDTH + x] == white && full[(y + 28) * HT_WIDTH + x] == white);
+    assert(full[(y + 14) * HT_WIDTH + 62] == blank[(y + 14) * HT_WIDTH + 62]);
+}
+
+static void fade_ramp(void)
+{
+    fade_check(90, true);
+    fade_check(320, false);
+    puts("fade: 28 px linear ramps to the ground, at the top and mirrored at the bottom PASS");
+}
+
+static void scroll_page(ht_scene_t *s, int scroll, unsigned fades)
+{
+    static const char *lines[] = {
+        "Waiting \xc2\xb7 The release build", "failed on the signing step,", "and the retry did the same.",
+        "Should I rotate the key and", "\xc3\x81gy jumps over quoted Wq", "try again, or stop here and",
+        "leave it for the morning so", "you can look at the logs", "yourself first? \xc2\xb7 Suggest:", "Rotate",
+        "caf\xc3\xa9 na\xc3\xafve words", "", "one more line to scroll",
+    };
+    ht_scene_clear(s, 0);
+    int first = scroll / 43;
+    for (int k = 0; k < 7; k++) {
+        int n = first + k;
+        ht_text(s, 63, 90 + k * 43 - scroll % 43, 340, inter30, ht_rgb(0xd6d6d2), 0,
+                n < (int)(sizeof lines / sizeof lines[0]) ? lines[n] : "");
+        ht_clip(&s->runs[s->count - 1], 90, 348);
+    }
+    // A hidden fade keeps its slot as an empty run.
+    if (fades & 1) ht_fade(s, 63, 90, 340, 28, true); else ht_text(s, 63, 90, 340, &ht_mono_16, 0, 0, "");
+    if (fades & 2) ht_fade(s, 63, 320, 340, 28, false); else ht_text(s, 63, 320, 340, &ht_mono_16, 0, 0, "");
+}
+
+static void scroll_damage(void)
+{
+    ht_scene_t a, b;
+    int scroll = 0, end = 13 * 43 - 258;
+    scroll_page(&a, scroll, 2);
+    transition(NULL, &a);
+    for (int frame = 0; frame < 300; frame++) {
+        int step = 1 + (int)(next() % 43);
+        scroll += next() & 1 ? step : -step;
+        scroll = scroll < 0 ? 0 : scroll > end ? end : scroll;
+        unsigned fades = frame < 200 ? 3 : next() % 4;
+        scroll_page(&b, scroll, fades);
+        transition(&a, &b);
+        a = b;
+    }
+    puts("scroll: seven clipped line runs moved 1..43 px under two fades; damage-only raster equals a full one PASS");
+}
+
 int main(void)
 {
+    lv_lines_match_label();
+    clip_rows();
+    fade_ramp();
+    scroll_damage();
     arc_checks();
     punctuation_checks();
     vietnamese_checks();
