@@ -51,6 +51,7 @@ import { NativeFiles } from '../../engines/kit/nativeFiles.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
+import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { tmuxTooOldForSessionEnv } from '../../lib/tmuxVersion.js'
 import { prepareInstructionWrites, scmLaunchEnv } from '../../scm/launch.js'
@@ -126,6 +127,10 @@ export function createAgentCreator({
     if (!authority.current()) return stale()
     let { engine, cwd, bypassPermission, permissionMode, grid, codexHome, claudeHome, dsh, prompt, name, agent, scmLaunchRecord, startedBy, parentAgentId, launchModel, browser } = input
     const openclawLocal = input.openclawLocal ?? undefined
+    // Asked before any synchronous call on a folder: on a share whose computer does not answer, one holds the core.
+    const localAnswer = await folderNotAnswering(openclawLocal)
+    if (!authority.current()) return stale()
+    if (localAnswer) return localAnswer
     // Checked again here: a saved launch runs later, and a run without its folder never falls back to the shared one.
     if (openclawLocal && !isFolder(openclawLocal)) return { ok: false, error: 'OPENCLAW_FOLDER_GONE', detail: OPENCLAW_LOCAL.folderGone }
     let createBackend = initialBackend
@@ -134,6 +139,9 @@ export function createAgentCreator({
       if (!authority.current()) return stale()
     }
     if (!createBackend) return { ok: false, error: noBackendCode }
+    const folderAnswer = await folderNotAnswering(cwd)
+    if (!authority.current()) return stale()
+    if (folderAnswer) return folderAnswer
     if (blocksFolder(cwd)) return { ok: false, error: 'WORKTREE_BUSY' }
     const workspaceIdentity = () => { const info = statSync(cwd); return `${info.dev}:${info.ino}:${realpathSync(cwd)}` }
     let originalWorkspace: string

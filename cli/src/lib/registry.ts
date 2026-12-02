@@ -17,6 +17,7 @@ import { DSH_ID_RE } from '../dsh/id.js'
 import { AGENT_NAME_RE } from './engineLaunch.js'
 import { namingTitle } from './sessionTitle.js'
 import { reportedProfileHome, transcriptProject } from '../engines/discoveries.js'
+import { checkFolder, folders } from './folderCheck.js'
 import { automaticAgentName, engineLabel, isAutomaticName } from './agentNames.js'
 import {
   existsSync,
@@ -2352,9 +2353,18 @@ class Registry {
       // is kept when it does, else the transcript names the folder itself (`projectFolder` in Claude Code's
       // discovery contract, engines/kit/projectFolder.ts).
       const project = !sameSession && effectiveTranscriptPath && input.cwd ? transcriptProject(engine) : null
+      // A folder the check has not said answers is not resolved, as one whose real path cannot be read, and is checked
+      // for the next bind, unawaited: a hook has a few seconds (Codex's 5 s on Windows, PowerShell's start included), and
+      // a realpathSync of a share whose computer does not answer holds the core's loop for about 43 s (lib/folderCheck.ts).
+      const belongs = (folder: string): boolean | null => {
+        if (project!.directoryOf(folder) === basename(dirname(effectiveTranscriptPath!))) return true
+        if (folders.answered(folder)) return project!.belongs(folder, effectiveTranscriptPath!)
+        void checkFolder(folder).catch(() => {})
+        return null
+      }
       const cwd = project && effectiveTranscriptPath && input.cwd
-          && project.isProjectTranscript(effectiveTranscriptPath) && !project.belongs(input.cwd, effectiveTranscriptPath)
-        ? (existing?.cwd && project.belongs(existing.cwd, effectiveTranscriptPath) ? existing.cwd
+          && project.isProjectTranscript(effectiveTranscriptPath) && !belongs(input.cwd)
+        ? (existing?.cwd && belongs(existing.cwd) ? existing.cwd
           : project.cwdOf(effectiveTranscriptPath) ?? input.cwd)
         : baseCwd
       const retainEvidence = sameSession && existing.engine === engine && existing.transcriptPath === effectiveTranscriptPath

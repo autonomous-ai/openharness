@@ -4,7 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { agentProject, aliasRepository, canonicalRepository, createAgentProjectReader, type AgentProject } from './agentProject.js'
+import { createFolderCheck, type FolderAnswer } from './folderCheck.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+
+/** Every path a file call was made on: the calls are the real ones. */
+const asked = vi.hoisted((): string[] => [])
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  const counted = <Call extends (path: never, ...rest: never[]) => unknown>(call: Call) =>
+    ((path: string, ...rest: never[]) => { asked.push(String(path)); return call(path as never, ...rest) }) as unknown as Call
+  return { ...actual, realpath: counted(actual.realpath), stat: counted(actual.stat), readFile: counted(actual.readFile) }
+})
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
@@ -252,13 +262,62 @@ describe('owning-machine project metadata', () => {
       calls++
       await gate
       return { name: 'folder', cwd, root: null, remote: null, branch: null } satisfies AgentProject
-    })
+    }, async () => 'folder')
     const first = reader.read('/missing/harness-project-0', 0)
     const rest = Array.from({ length: 1050 }, (_, i) => reader.read(`/missing/harness-project-${i + 1}`, 0))
     expect(reader.read('/missing/harness-project-0', 90_000)).toBe(first)
-    expect(calls).toBe(1051)
+    await vi.waitFor(() => expect(calls).toBe(1051))
     finish()
     await Promise.all([first, ...rest])
+    expect(calls).toBe(1051)
+  })
+})
+
+describe('a folder on a computer that does not answer (Windows)', () => {
+  // Three rows on three computers nobody answers (TEST-NET-1), each a share root of its own.
+  const DEAD = ['//192.0.2.1/x/p', '//192.0.2.2/x/p', '//192.0.2.3/x/p']
+
+  it('is read with no call on it: with the start\'s look, two calls in all wait on such computers', async () => {
+    // On Windows the workspaces read every agent's folder in the core's process, beside the start's look
+    // (lib/folderCheck.ts `warm`). Each stat of such a folder holds one of libuv's four pool threads for 43 s: here a
+    // stat never settles, and the most pending at once is counted.
+    const pending: string[] = []
+    let most = 0
+    const stat = (path: string) => new Promise<never>(() => { pending.push(path); most = Math.max(most, pending.length) })
+    const folders = createFolderCheck({
+      platform: 'win32', stat, known: () => [], realpath: async (path) => path, now: () => 0,
+      after: () => ({ promise: new Promise(() => {}), cancel: () => {} }), log: () => {},
+    })
+    // The Git read stats its folder first (repositoryPaths).
+    const reader = createAgentProjectReader(async (cwd) => stat(cwd), (cwd) => folders.check(cwd))
+    for (const cwd of DEAD) void reader.read(cwd, 0)
+    void folders.warm(DEAD)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(most).toBe(2)
+  })
+
+  it('has no stamp of a repository on such a computer, with no call there', async () => {
+    // A worktree on the local drive whose `.git` names its repository on a share: the agent's folder answers, and the
+    // stamp, taken at each 15 s refresh beside the check of that folder, read the repository's files there.
+    const root = await mkdtemp(join(tmpdir(), 'harness-v2-project-away-')); roots.push(root)
+    await writeFile(join(root, '.git'), 'gitdir: //192.0.2.1/x/repo/.git/worktrees/w\n')
+    const away = (path: string) => path.includes('192.0.2.1')
+    const reader = createAgentProjectReader(async (cwd) => ({ name: 'repo', cwd, root, remote: null, branch: 'w', worktree: true }),
+      async (path) => away(path) ? 'not-answering' : 'folder')
+    await reader.read(root, 0)
+    await reader.read(root, 20_000)
+    expect(asked.filter(away)).toEqual([])
+  })
+
+  it('is what was read there last, or a folder with no Git facts, and nothing more is asked', async () => {
+    let answer: FolderAnswer = 'folder'
+    const lookup = vi.fn(async (cwd: string): Promise<AgentProject> => ({ name: 'p', cwd, root: '/r', remote: null, branch: 'main' }))
+    const reader = createAgentProjectReader(lookup, async () => answer)
+    const read = await reader.read(DEAD[0]!, 0)
+    answer = 'not-answering'
+    expect(await reader.read(DEAD[0]!, 20_000)).toBe(read)
+    expect(await reader.read(DEAD[1]!, 20_000)).toEqual({ name: 'p', cwd: DEAD[1], root: null, remote: null, branch: null })
+    expect(lookup).toHaveBeenCalledTimes(1)
   })
 })
 

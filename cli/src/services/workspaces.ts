@@ -32,6 +32,8 @@ export function startWorkspaces(core: CoreApi, ports: CorePorts): void {
       branchNamed.add(session.agentId)
       const cwd = session.cwd
       void renameScmProject(cwd, title).then((renamed) => {
+        // Its folder did not answer, so its branch was not looked at: a later pass asks again.
+        if (renamed === undefined) branchNamed.delete(session.agentId)
         if (!renamed || stopped) return
         // Not the branch's name: it is made of the session's title, the person's words.
         console.log(`[worktrees] agent ${sid(session.agentId)} branch named after its title`)

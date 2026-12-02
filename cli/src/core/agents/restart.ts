@@ -21,7 +21,7 @@ import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.j
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import type { HeldRestart } from './heldLaunches.js'
-import { workspaceMissing } from '../../lib/workspaceCheck.js'
+import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
 import type { RestartAgent } from './launches.js'
 import type { PaneSwap } from './swap.js'
@@ -218,6 +218,10 @@ export function createAgentRestarter({
     const current = () => operation() && sameRestartTarget(target) && matchesLaunchReceipt(registry.byAgent(target.agentId), target)
     const changed = { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' } as const
     if (!current()) return changed
+    // A folder on a computer that does not answer would hold the core in the synchronous check below: asked first, bounded.
+    const refused = await folderNotAnswering(session.cwd)
+    if (!current()) return changed
+    if (refused) return refused
     // Both branches below `cd` into the row's folder before they exec, and both have already killed
     // (or respawned over) the old process by the time that `cd` fails. Ask first, over a live agent.
     const missing = workspaceMissing(session.cwd)

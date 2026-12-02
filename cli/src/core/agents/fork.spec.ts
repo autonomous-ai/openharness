@@ -16,10 +16,15 @@ import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { createLaunchHelpers } from './launch.js'
 import { GUEST_HARNESS_REFUSAL } from '../guestPolicy.js'
 import { missingHookScript } from '../../engines/kit/notifyHooks.js'
+import { FOLDER_NOT_ANSWERING, folderNotAnswering } from '../../lib/workspaceCheck.js'
 
 // Real native preparation asks the fixture engine for its help: answered in this process (testing/engineHelpInProcess.ts).
 vi.mock('node:child_process', async (real) => (await import('../../testing/engineHelpInProcess.js')).withEngineHelp(await real<typeof import('node:child_process')>()))
 vi.mock('../../dsh/installed.js', () => ({ installedDsh: vi.fn(() => undefined) }))
+vi.mock('../../lib/workspaceCheck.js', async real => {
+  const actual = await real<typeof import('../../lib/workspaceCheck.js')>()
+  return { ...actual, folderNotAnswering: vi.fn(actual.folderNotAnswering) }
+})
 
 // OpenCode's version probe is its own code, loaded for an OpenCode launch alone; a test may say it could not be.
 vi.mock('../../engines/inProcess.js', async (real) => {
@@ -92,7 +97,7 @@ describe('forking an agent', () => {
     vi.mocked(createAndRegisterPane).mockReset().mockResolvedValue({ ok: true, spawned: { runtime: { paneId: '%3' } }, pending } as never)
   })
   // A launch or an installed harness one test queued and never used answers no other test.
-  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); launchDsh.mockReset(); vi.mocked(installedDsh).mockReset() })
+  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); launchDsh.mockReset(); vi.mocked(installedDsh).mockReset(); vi.mocked(folderNotAnswering).mockReset() })
 
   it.each(['initial', 'source', 'inspect', 'harness', 'overrides', 'hooks', 'permission', 'instructions'] as const)(
     'cannot dispatch a fork whose original owner is revoked during %s', async stage => {
@@ -285,6 +290,27 @@ describe('forking an agent', () => {
     expect(createAndRegisterPane).not.toHaveBeenCalled()
     vi.mocked(buildEngineLaunchArgv).mockImplementationOnce(() => { throw new Error('fixture') })
     await expect(setup(source()).fork({ agentId: 'a1', name: null, prompt: null })).rejects.toThrow('fixture')
+  })
+
+  it('a source folder whose computer does not answer is refused before the fork is planned', async () => {
+    const dead = join(root, 'dead')
+    vi.mocked(folderNotAnswering).mockImplementation(async path => path === dead
+      ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
+    vi.mocked(installedDsh).mockReturnValue({ manifest: { name: 'Fixture' } } as never)
+    expect(await setup(source({ cwd: dead, dsh: 'fixture/tools' })).fork({ agentId: 'a1', name: null, prompt: null }))
+      .toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING })
+    expect(planFork).not.toHaveBeenCalled()
+    expect(launchDsh).not.toHaveBeenCalled()
+    expect(createAndRegisterPane).not.toHaveBeenCalled()
+  })
+
+  it('the source changed while its folder was asked', async () => {
+    let owns = true
+    vi.mocked(folderNotAnswering).mockImplementation(async path => { if (path === work) owns = false; return null })
+    expect(await setup(source(), { authority: () => () => owns }).fork({ agentId: 'a1', name: null, prompt: null }))
+      .toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
+    expect(planFork).not.toHaveBeenCalled()
+    expect(createAndRegisterPane).not.toHaveBeenCalled()
   })
 
   it('refuses without tmux, an agent, a folder, or with a grid or a turn in progress', async () => {

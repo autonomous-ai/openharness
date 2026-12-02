@@ -34,7 +34,8 @@ import { readNativeHandoff, type SummaryRead } from './nativeHandoffRead.js'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
-import { handoffGitRoute } from './handoffGit.js'
+import { checkFolderAgain } from './folderCheck.js'
+import { askedHandoffGitRoute } from './handoffGit.js'
 import { readHandoffFile } from './handoffFiles.js'
 export { HandoffError, handoffBaseName } from './handoffAuthority.js'
 import { execFile } from 'node:child_process'
@@ -613,7 +614,11 @@ export function prepareAgentHandoff(deps: HandoffDeps, req: HandoffRequest): Pro
       throw new HandoffError('IDENTITY_UNAVAILABLE', session.identityHold === REPLACED_PROGRAM ? 'PROGRAM_REPLACED' : undefined)
     }
     const cwd = session.cwd
-    if (!cwd || !isAbsolute(cwd) || !isDirectory(cwd)) throw new HandoffError('NO_PROJECT')
+    // Its folder asked with a call before the stat, git and writes there (lib/folderCheck.ts): on Windows in the core's
+    // process, where a stat of a share whose computer does not answer holds the whole core for 43 s. That call shares
+    // the deadline, as the core's answer does: past it, the work holds no place in flight.
+    if (!cwd || !isAbsolute(cwd) || await checkFolderAgain(cwd) === 'not-answering' || !isDirectory(cwd)) throw new HandoffError('NO_PROJECT')
+    if (expired()) throw new HandoffError('TIMEOUT')
     const running = inFlight.get(session.agentId)
     if (running) {
       if (running.changeId !== req.changeId) throw new HandoffError('BUSY')
@@ -653,7 +658,7 @@ async function prepare(deps: HandoffDeps, session: RegisteredSession, cwd: strin
   // One clock for the whole preparation: once it is over, nothing more is spawned, read or written.
   const tick = (): void => { if (expired() || now() > deadline || deps.permit && !deps.permit.current(req)) throw new HandoffError('TIMEOUT') }
   const projectFiles = new NativeFiles(), project = projectFiles.locate(cwd)!
-  const facts: PreparedHandoff = { git: handoffGitRoute(project.path), request: { ...req }, sessions: [handoffSessionFact(session)], reads: [],
+  const facts: PreparedHandoff = { git: await askedHandoffGitRoute(project.path, checkFolderAgain), request: { ...req }, sessions: [handoffSessionFact(session)], reads: [],
     project: { cwd, path: project.path, fileKey: nativeFileKey(project.info), route: projectFiles.paths.snapshot() },
     result: { file: null, gitRepo: false, cwd, degraded: [] }, documents: null, exclude: null }
   const originalDeps = deps
@@ -767,8 +772,11 @@ async function safeResolve(deps: HandoffDeps, agentId: string): Promise<Register
   } catch { throw new HandoffError('IDENTITY_UNAVAILABLE') }
 }
 
-function sameFolder(a: unknown, b: unknown): boolean {
-  if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false
+/** `a` (a fork parent's folder) and `b` (the agent's, already asked) are one folder. `a` is asked first, as `b` was:
+ *  on Windows a realpath of a share whose computer does not answer holds the whole core for 43 s. */
+async function sameFolder(a: unknown, b: string): Promise<boolean> {
+  if (typeof a !== 'string' || !a || !b) return false
+  if (await checkFolderAgain(a) === 'not-answering') return false
   try { return realpathSync(a) === realpathSync(b) } catch { return false }
 }
 
@@ -904,7 +912,7 @@ async function inheritHistory(
     seen.add(link.agentId)
     const parent = await safeResolve(deps, link.agentId)
     tick()
-    if (!parent || !sameFolder(parent.cwd, cwd)) throw new HandoffError('IDENTITY_UNAVAILABLE')
+    if (!parent || !await sameFolder(parent.cwd, cwd)) throw new HandoffError('IDENTITY_UNAVAILABLE')
     if (!link.sessionId && !parent.sessionId) { node = parent; continue }
     if (DATABASE_ENGINES.has(parent.engine)) throw new HandoffError('IDENTITY_UNAVAILABLE')
     const home = parent.codexHome ?? null

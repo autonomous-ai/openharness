@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { guardHeld, type AgentLaunch, type RegisteredSession } from '../../lib/registry.js'
 import { STARTING_AGAIN } from '../../lib/engineLaunch.js'
 import { DID_NOT_START, heldLaunch, type RestoreSummary } from '../../lib/restoreAgents.js'
+import type { FolderAnswer } from '../../lib/folderCheck.js'
+import { FOLDER_HELD } from '../../lib/workspaceCheck.js'
 import { createHeldLaunches, heldFor, heldPaneArgv, heldRetryMs } from './heldLaunches.js'
 
 const running: ReturnType<typeof createHeldLaunches>[] = []
@@ -20,7 +22,7 @@ const guardRow = (agentId: string, sessionId = '') => row(agentId, GUARD(`${agen
  *  dispatch of a launch the guard held starts under a new token; with [guardMs], the guard holds that one again so
  *  long after, and the watcher that sees it asks for it (`startAgain`). */
 function setup(rows: RegisteredSession[], answer: (only: ReadonlySet<string>) => RestoreSummary = (only) => summary({ restored: [...only] }),
-  { guardMs, now }: { guardMs?: number; now?: () => number } = {}) {
+  { guardMs, now, folderAgain }: { guardMs?: number; now?: () => number; folderAgain?: (path: string) => Promise<FolderAnswer> } = {}) {
   const registry = new Map(rows.map((r) => [r.agentId, r]))
   const asked: string[][] = []
   const when: Array<[string, number]> = []
@@ -46,7 +48,7 @@ function setup(rows: RegisteredSession[], answer: (only: ReadonlySet<string>) =>
   const log = vi.fn()
   const announce = vi.fn()
   const setLaunch = (id: string, launch: AgentLaunch) => { const r = registry.get(id); if (r) r.launch = launch; return r ?? null }
-  const held = createHeldLaunches({ registry: { list: () => [...registry.values()], byAgent: (id: string) => registry.get(id), setLaunch } as never, restore, announce, log, now })
+  const held = createHeldLaunches({ registry: { list: () => [...registry.values()], byAgent: (id: string) => registry.get(id), setLaunch } as never, restore, announce, log, now, folderAgain })
   running.push(held)
   return { registry, asked, when, restore, log, announce, held }
 }
@@ -141,6 +143,69 @@ describe('agents held until a service is ready', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('says once why a row the full flights turned away could not launch when its own flight threw', async () => {
+    const h = setup(Array.from({ length: 5 }, (_, index) => row(String(index), HELD)), (only) => summary({ held: [...only] }))
+    const answer = h.restore.getMockImplementation()!
+    const release: Array<() => void> = []
+    h.restore.mockImplementation(async (only, current) => {
+      if (only.has('4')) throw new Error('the pty host has gone')
+      await new Promise<void>((done) => release.push(done))
+      return answer(only, current)
+    })
+    await h.held.boot(async () => {})
+    const pass = h.held.restoreHeld()
+    await vi.waitFor(() => expect(release).toHaveLength(4))
+    release.splice(0).forEach((done) => done())
+    await pass
+    await vi.waitFor(() => expect(lines(h, 'could not launch from held')).toEqual(['[restore] 4 · could not launch from held · Error']))
+  })
+
+  describe('a pass with more rows than flights says what every row it tried came to, those it turned away too', () => {
+    /** [h]'s restore, a second a flight, as a slot's wait can take (Windows VM, 2026-12-02). */
+    const slow = (h: ReturnType<typeof setup>) => {
+      const answer = h.restore.getMockImplementation()!
+      h.restore.mockImplementation((only, current) => new Promise((done) => { setTimeout(() => done(answer(only, current)), 1_000) }))
+    }
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('every row it launched', async () => {
+      const h = setup(Array.from({ length: 8 }, (_, index) => row(String(index), HELD)))
+      slow(h)
+      await h.held.boot(async () => {})
+      const pass = h.held.restoreHeld()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await pass
+      expect(lines(h, '[restore] held ·')).toEqual(['[restore] held · every service · launched 8 of 8'])
+    })
+
+    it('every row it held for a folder, on its first line', async () => {
+      // Eight held for another service whose folders do not answer.
+      const h = setup(Array.from({ length: 8 }, (_, index) => row(String(index), HELD)), (only) => {
+        for (const id of only) h.registry.get(id)!.launch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+        return summary({ held: [...only] })
+      })
+      slow(h)
+      await h.held.boot(async () => {})
+      const pass = h.held.restoreHeld()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await pass
+      expect(lines(h, '[restore] held ·')[0]).toBe('[restore] held · every service · launched 0 of 8 · 8 still waiting · 8 for a folder')
+    })
+
+    it('none once the core closes: the rows it turned away start no flight, and the pass ends', async () => {
+      const h = setup(Array.from({ length: 5 }, (_, index) => row(String(index), HELD)))
+      slow(h)
+      await h.held.boot(async () => {})
+      const pass = h.held.restoreHeld()
+      await vi.advanceTimersByTimeAsync(0)
+      h.held.close()
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await pass).toMatchObject({ restored: ['0', '1', '2', '3'] })
+      expect(h.restore).toHaveBeenCalledTimes(4)
+    })
+  })
+
   it('names the service a row is held for, and none for any other', () => {
     expect(heldFor(row('a', HELD))).toBe('models')
     expect(heldFor(row('a', { state: 'ready' }))).toBeNull()
@@ -200,6 +265,37 @@ describe('agents held until a service is ready', () => {
     await held.boot(async () => {})
     await held.restoreHeld('models')
     expect(log).toHaveBeenLastCalledWith('[restore] held · models · launched 0 of 2 · 2 still waiting')
+  })
+
+  describe('the rows held for their folder (the start\'s measure)', () => {
+    const FOLDER: AgentLaunch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+    const stillHeld = (only: ReadonlySet<string>) => summary({ held: [...only] })
+
+    it('the pass says how many rows wait for a folder', async () => {
+      const { held, log } = setup([row('a', FOLDER), row('b', FOLDER), row('c', HELD)], stillHeld)
+      await held.boot(async () => {})
+      await held.restoreHeld()
+      expect(log.mock.calls.map(([line]) => line)).toEqual(['[restore] held · every service · launched 0 of 3 · 3 still waiting · 2 for a folder'])
+    })
+
+    it('the same count is not said again at the next pass; a new one is', async () => {
+      const { held, log, registry } = setup([row('a', FOLDER), row('b', FOLDER), row('c', HELD)], stillHeld)
+      await held.boot(async () => {})
+      await held.restoreHeld(); await held.restoreHeld()
+      registry.get('b')!.launch = HELD
+      await held.restoreHeld()
+      expect(log.mock.calls.map(([line]) => line)).toEqual([
+        '[restore] held · every service · launched 0 of 3 · 3 still waiting · 2 for a folder',
+        '[restore] held · every service · launched 0 of 3 · 3 still waiting · 1 for a folder',
+      ])
+    })
+
+    it('no folder part when none waits for one', async () => {
+      const { held, log } = setup([row('a', HELD), row('b', HELD)], stillHeld)
+      await held.boot(async () => {})
+      await held.restoreHeld()
+      expect(log.mock.calls.map(([line]) => line)).toEqual(['[restore] held · every service · launched 0 of 2 · 2 still waiting'])
+    })
   })
 
   it.each(['prepared', 'restart'] as const)('retries transient core contention after the only %s notice, coalescing retries', async trigger => {
@@ -305,6 +401,94 @@ describe('agents held until a service is ready', () => {
       await gone.held.boot(async () => {})
       expect(await gone.held.restartHeld('c')).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
     })
+
+    const FOLDER: AgentLaunch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+
+    it("a person's restart of a row held for its folder asks its folder again before the restore", async () => {
+      const order: string[] = []
+      const folderAgain = vi.fn(async (path: string): Promise<FolderAnswer> => { order.push(`again ${path}`); return 'folder' })
+      const h = setup([row('a', FOLDER, { cwd: '\\\\192.0.2.1\\x\\proj' }), row('b', FOLDER, { cwd: null })], (only) => {
+        order.push(`restore ${[...only]}`)
+        return summary({ held: [...only] })
+      }, { folderAgain })
+      await h.held.boot(async () => {})
+      expect(await h.held.restartHeld('a')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(order).toEqual(['again \\\\192.0.2.1\\x\\proj', 'restore a'])
+      // A row with no folder has none to ask.
+      expect(await h.held.restartHeld('b')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(folderAgain).toHaveBeenCalledTimes(1)
+      // Built without one (lib/restoreAgents.spec.ts), a restart is as today.
+      const bare = setup([row('c', FOLDER, { cwd: 'C:\\work' })], (only) => summary({ held: [...only] }))
+      await bare.held.boot(async () => {})
+      expect(await bare.held.restartHeld('c')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+    })
+
+    it("a person's restart of an adoption held for its folder asks the conversation's folder: the row has none until admitted", async () => {
+      const folderAgain = vi.fn(async (): Promise<FolderAnswer> => 'not-answering')
+      const adoption = row('a', FOLDER, { cwd: null, externalResume: { session: { cwd: '\\\\192.0.2.1\\x\\proj' } } as RegisteredSession['externalResume'] })
+      const h = setup([adoption], (only) => summary({ held: [...only] }), { folderAgain })
+      await h.held.boot(async () => {})
+      expect(await h.held.restartHeld('a')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(folderAgain).toHaveBeenCalledExactlyOnceWith('\\\\192.0.2.1\\x\\proj')
+    })
+
+    // The restore a pass's flight ran asked the folder from memory before the person's call: joined, its hold would answer.
+    it("a person's restart of a row held for its folder lets a flight of it that began before its call end, and restores after it", async () => {
+      const order: string[] = []
+      let release!: () => void
+      const folderAgain = vi.fn(async (): Promise<FolderAnswer> => { order.push('again'); return 'folder' })
+      const h = setup([row('a', FOLDER, { cwd: '\\\\192.0.2.1\\x\\proj' })], (only) => { order.push('restore'); return summary({ restored: [...only] }) }, { folderAgain })
+      h.restore.mockImplementationOnce(async (only) => {
+        order.push('pass')
+        await new Promise<void>((done) => { release = done })
+        return summary({ held: [...only] })
+      })
+      await h.held.boot(async () => {})
+      const pass = h.held.restoreHeld()
+      await vi.waitFor(() => expect(order).toEqual(['pass']))
+      const restart = h.held.restartHeld('a')!
+      await vi.waitFor(() => expect(order).toEqual(['pass', 'again']))
+      release()
+      expect(await restart).toMatchObject({ ok: true, session: { agentId: 'a' } })
+      await pass
+      expect(order).toEqual(['pass', 'again', 'restore'])
+    })
+
+    it("a person's restart of a row held for its folder whose computer still does not answer is answered by its call, with no restore", async () => {
+      const folderAgain = vi.fn(async (): Promise<FolderAnswer> => 'not-answering')
+      const h = setup([row('a', FOLDER, { cwd: '\\\\192.0.2.1\\x\\proj' })], (only) => summary({ restored: [...only] }), { folderAgain })
+      await h.held.boot(async () => {})
+      expect(await h.held.restartHeld('a')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(folderAgain).toHaveBeenCalledExactlyOnceWith('\\\\192.0.2.1\\x\\proj')
+      expect(h.restore).not.toHaveBeenCalled()
+      // Every flight taken: still asked with its call, and answered by it.
+      const full = setup([row('a', FOLDER, { cwd: 'Z:\\proj' }), ...['b', 'c', 'd', 'e'].map((id) => row(id, HELD))], (only) => summary({ restored: [...only] }), { folderAgain })
+      full.restore.mockImplementation(() => new Promise(() => {}))
+      await full.held.boot(async () => {})
+      void full.held.restoreHeld('models')
+      await vi.waitFor(() => expect(full.restore).toHaveBeenCalledTimes(4))
+      expect(await full.held.restartHeld('a')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(folderAgain).toHaveBeenLastCalledWith('Z:\\proj')
+    })
+
+    it("a person's restart of a row held for its folder whose computer answers again, every flight taken: it starts by itself", async () => {
+      const folderAgain = vi.fn(async (): Promise<FolderAnswer> => 'folder')
+      const h = setup([row('a', FOLDER, { cwd: 'Z:\\proj' }), ...['b', 'c', 'd', 'e'].map((id) => row(id, HELD))], (only) => summary({ restored: [...only] }), { folderAgain })
+      h.restore.mockImplementation(() => new Promise(() => {}))
+      await h.held.boot(async () => {})
+      void h.held.restoreHeld('models')
+      await vi.waitFor(() => expect(h.restore).toHaveBeenCalledTimes(4))
+      expect(await h.held.restartHeld('a')).toMatchObject({ ok: true, session: { agentId: 'a' }, resumed: true })
+      expect(h.restore).toHaveBeenCalledTimes(4)
+    })
+
+    it('a restart of a row held for another service asks no folder again', async () => {
+      const folderAgain = vi.fn()
+      const h = setup([row('a', HELD, { cwd: 'C:\\work' })], (only) => summary({ held: [...only] }), { folderAgain })
+      await h.held.boot(async () => {})
+      expect(await h.held.restartHeld('a')).toMatchObject({ ok: false, error: 'SERVICE_UNAVAILABLE' })
+      expect(folderAgain).not.toHaveBeenCalled()
+    })
   })
 
   it('restores only rows still held when the pass runs: one stopped or closed since is left alone', async () => {
@@ -391,6 +575,25 @@ it('backs off a hold nothing else wakes, and climbs again from the start once so
     expect(await passesAfter(30_000)).toBe(9)
     expect(await passesAfter(3_999)).toBe(9)
     expect(await passesAfter(1)).toBe(10)
+  } finally { vi.useRealTimers() }
+})
+
+it('more rows held for good than flights: the passes back off as for one, each tries every row, and are said once', async () => {
+  vi.useFakeTimers()
+  try {
+    const FOLDER: AgentLaunch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+    const h = setup(Array.from({ length: 8 }, (_, index) => row(String(index), FOLDER)))
+    // A flight asks the pty host and the folder check: a second here, as a wait for a slot can take two.
+    h.restore.mockImplementation((only) => new Promise(resolve => { setTimeout(() => resolve(summary({ held: [...only] })), 1_000) }))
+    await h.held.boot(async () => {})
+    void h.held.restoreHeld()
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    // 2 s, 4 s, 8 s, 16 s, then every 30 s: some 23 passes in ten minutes. The rows the four full flights turned away
+    // were tried again every 500 ms, which never backed off, and each pass counted only the rows not in a flight when
+    // it began: on Windows eight rows ran a pass every 500 ms for good, said 8 and 6 in turn (VM, 2026-12-02).
+    expect(h.restore.mock.calls.length).toBeLessThanOrEqual(8 * 25)
+    for (let index = 0; index < 8; index++) expect(h.restore.mock.calls.filter(([only]) => only.has(String(index))).length).toBeGreaterThanOrEqual(15)
+    expect(lines(h, '[restore] held ·')).toEqual(['[restore] held · every service · launched 0 of 8 · 8 still waiting · 8 for a folder'])
   } finally { vi.useRealTimers() }
 })
 
