@@ -1,7 +1,7 @@
 # The ask in a few sentences
 
 v9 is v7, the shipped closing-cards variant, with the ask in a few sentences instead of one line: what the agent
-needs and why (Diego, 2026-12-02). It ships unmeasured; its hooks and harness answers are not set yet.
+needs and why (Diego, 2026-12-02). Its hooks and harness answers are v7's. It ships unmeasured.
 
 ## Change
 
