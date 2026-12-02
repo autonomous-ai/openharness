@@ -59,6 +59,9 @@ export interface HeldLaunchesDeps {
   /** Monotonic milliseconds; `performance.now()` unless a test gives its own. A wall-clock step (sleep, NTP) neither
    *  stalls nor bursts attempts. */
   now?: () => number
+  /** A person's restart of a row held for its folder: the next check on that folder's root makes a call rather than
+   *  answering from memory (lib/folderCheck.ts `again`). */
+  folderAgain?: (path: string) => void
 }
 
 export type HeldRestart =
@@ -71,7 +74,7 @@ function tokenOf(row: RegisteredSession | undefined): string | undefined {
   return launch?.state === 'held' || launch?.state === 'starting' ? launch.nativeToken : undefined
 }
 
-export function createHeldLaunches({ registry, restore, announce, log, now = () => performance.now() }: HeldLaunchesDeps) {
+export function createHeldLaunches({ registry, restore, announce, log, now = () => performance.now(), folderAgain }: HeldLaunchesDeps) {
   let opened!: () => void
   const ready = new Promise<void>(done => { opened = done })
   let closed = false
@@ -271,6 +274,8 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
       const before = registry.byAgent(agentId)
       if (!before || closed) return { ok: false, error: 'AGENT_NOT_FOUND' }
       if (!heldFor(before)) return { ok: true, session: before, resumed: !!before.sessionId }
+      // A person asking means now: its folder's computer may answer again within the 1-15 minutes it is remembered not to.
+      if (heldFor(before) === 'folder' && before.cwd) folderAgain?.(before.cwd)
       // A launch the guard held: an attempt now, which counts, on its own schedule. Any other is news the shared one hears.
       const guard = guardHeld(before)
       if (!guard) quietPasses = 0

@@ -555,6 +555,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // announceSession is defined below; no pass runs before it is.
     announce: (session) => announceSession(session),
     log: (line) => console.log(line),
+    folderAgain: (path) => folders.again(path),
   })
   wakeGateway({ outOfProcess: servicesTheMasterRuns(harnessd, KNOWN_SERVICES), signedIn: !!session, dataDir: env.ADAPTER_DATA_DIR, want: (service) => coreLink.want(service) })
   // …or, under a master too old to run the updater, from the updater this core runs beside itself
