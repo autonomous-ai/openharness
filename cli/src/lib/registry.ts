@@ -592,6 +592,13 @@ export class RegistryOwnershipChanged extends IdentityReadUnavailable {}
 /** Two reasons a binding's publication is held, which a restart's log names by a fixed label (core/agents/restart.ts). */
 export const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
 export const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
+/** A strict write made while a discovery batch is uncommitted, refused before anything of it was written. */
+class RegistryTransactionOpen extends Error {
+  constructor() { super('Cannot acknowledge a close intent inside an uncommitted registry transaction') }
+}
+/** How many passes in a row may refuse a write that waits for a commit (Registry.afterTransaction), each one opened while
+ *  the write waited its turn on the writer, before that refusal is its answer. */
+const AFTER_TRANSACTION_ATTEMPTS = 3
 
 /** Storage errors can quote file contents or paths. Only fixed categories cross this boundary, and the disk's
  *  code on `cause`, so the log line can say `ENOSPC` or `EROFS`. */
@@ -3289,9 +3296,20 @@ class Registry {
     }
   }
 
-  /** Run a durability-sensitive action only after the current discovery batch has committed. */
+  /**
+   * Run a durability-sensitive action only after the current discovery batch has committed. Its write can then wait on the
+   * writer behind others while the next pass opens its transaction, and is refused when its turn comes: having written
+   * nothing, it runs again after that pass commits.
+   */
   async afterTransaction<T>(action: () => T | Promise<T>): Promise<T> {
     this.writer.assertOpen()
+    for (let attempt = 1; ; attempt++) {
+      try { return await this.afterCommit(action) }
+      catch (error) { if (!(error instanceof RegistryTransactionOpen) || attempt === AFTER_TRANSACTION_ATTEMPTS) throw error }
+    }
+  }
+
+  private afterCommit<T>(action: () => T | Promise<T>): Promise<T> {
     if (this.transactionDepth === 0) return this.transactionCompletion.then(action)
     return new Promise<T>((resolve, reject) => {
       this.afterTransactionCallbacks.push({ run: () => {
@@ -3409,7 +3427,7 @@ class Registry {
     // Discovery batches observations, but a recovered binding must be durable before interpretation
     // resumes. Commit a complete batch now; an incomplete batch remains held and retries next pass.
     if (this.transactionDepth > 0 && !exiting && !bindingCommit?.allowTransaction) {
-      if (strict) throw new Error('Cannot acknowledge a close intent inside an uncommitted registry transaction')
+      if (strict) throw new RegistryTransactionOpen()
       this.savePending = true
       return
     }
