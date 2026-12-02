@@ -300,6 +300,46 @@ it('does not defer a close if its conversation changes before the discovery tran
     expect(row.closePlan).toBeUndefined()
   } finally { finish(); await transaction }
 })
+
+/** Settles once a write is left to wait for a registry transaction's commit (Registry.afterTransaction). */
+const waitingForCommit = (): Promise<void> => new Promise(resolve => {
+  const after = registry.afterTransaction.bind(registry)
+  vi.spyOn(registry, 'afterTransaction').mockImplementation((action => { resolve(); return after(action) }) as typeof after)
+})
+/** A reconcile pass applying inside its registry transaction, awaiting its handlers (lib/terminalAgentReconciler.ts). */
+function applyingPass() {
+  let finish!: () => void
+  const pass = registry.transaction(() => new Promise<void>(resolve => { finish = resolve }))
+  return { commit: () => { finish(); return pass } }
+}
+
+// Opening an agent cancels its queued Close (core/agents/update.ts), and an app opens one whenever it likes: refused while
+// a pass applied, the plan stayed, and the agent the person had just opened was closed after its task.
+it('cancels a queued close while a reconcile pass applies', async () => {
+  expect(await service.request(request('after_task'))).toEqual({ deferred: true })
+  const waiting = waitingForCommit(), pass = applyingPass()
+  const cancelled = service.request(request('cancel')).catch((error: Error) => error.message)
+  try { await Promise.race([cancelled, waiting]) } finally { await pass.commit() }
+  expect(await cancelled).toEqual({ cancelled: true })
+  expect(registry.byAgent(row.agentId)?.closePlan).toBeUndefined()
+  registry.load()
+  expect(registry.byAgent(row.agentId)?.closePlan).toBeUndefined()
+})
+
+// The cleanup's timer comes due whenever it likes too: refused while a pass applied, a failed Close was not marked failed
+// and went on being tried, and a reason was not shown.
+it.each(['result-error', 'activity-error'] as const)('records a queued close\'s %s reason while a reconcile pass applies', async path => {
+  await service.request(request('after_task'))
+  await service.tick(); time += 5_000
+  if (path === 'result-error') vi.mocked(deps.checkpoint).mockRejectedValue(new Error('Disk full'))
+  else vi.mocked(deps.activity).mockRejectedValue(new Error('Activity unavailable'))
+  const waiting = waitingForCommit(), pass = applyingPass()
+  const ticked = service.tick()
+  try { await Promise.race([ticked, waiting]) } finally { await pass.commit() }
+  await ticked
+  expect(registry.byAgent(row.agentId)?.closePlan).toMatchObject(path === 'result-error'
+    ? { state: 'failed', detail: 'Disk full' } : { state: 'waiting', detail: 'Activity unavailable' })
+})
 it('keeps questions and subsequent turns alive during a deferred close', async () => {
   await service.request(request('after_task'))
   await service.tick()
