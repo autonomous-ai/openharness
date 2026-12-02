@@ -61,8 +61,20 @@ PHONE_SETUP = Path('/run/harness-os/phone-setup.json')
 DEVICE_WAIT = 30
 HEADLESS = Path('/etc/harness-os/headless')
 DRM = Path('/sys/class/drm')
-USER = 'me'
+# The person's account: `me`, as Harness OS installs it; a computer set up on another Linux names its own
+# (os/platforms/omarchy/install.sh).
+ACCOUNT = Path('/etc/harness-os/user')
+
+
+def account_name(path=ACCOUNT):
+    return path.read_text().strip() if path.is_file() else 'me'
+
+
+USER = account_name()
 HOME = Path('/home') / USER
+# A computer whose Harness lives in the person's home, not in /usr (os/platforms/omarchy): that home as it
+# left the factory, signed out and with no computer id, which a factory reset puts back instead of the skeleton.
+FACTORY_HOME = STATE / 'factory-home.tar.zst'
 # A sign-in the backend did not answer is tried this many times in all, this many seconds apart.
 SIGN_IN_ATTEMPTS = 4
 SIGN_IN_PAUSE = 5
@@ -1161,10 +1173,13 @@ def factory_reset(keep_wifi=False, keep_ssh=False, reboot=False):
     subprocess.run(['pkill', '-KILL', '-u', USER], capture_output=True)
     time.sleep(1)
     shutil.rmtree(f'/tmp/hn-{account.pw_uid}', ignore_errors=True)
-    # Home as the installer made it: the skeleton and an empty ~/projects.
+    # Home as the installer made it: the skeleton and an empty ~/projects, or the factory's own copy.
     wipe(HOME, {})
-    subprocess.run(['cp', '-a', '/etc/skel/.', str(HOME)], check=True, timeout=120)
-    (HOME / 'projects').mkdir(exist_ok=True)
+    if FACTORY_HOME.is_file():
+        subprocess.run(['tar', '--zstd', '-xpf', str(FACTORY_HOME), '-C', str(HOME)], check=True, timeout=900)
+    else:
+        subprocess.run(['cp', '-a', '/etc/skel/.', str(HOME)], check=True, timeout=120)
+        (HOME / 'projects').mkdir(exist_ok=True)
     subprocess.run(['chown', '-R', f'{account.pw_uid}:{account.pw_gid}', str(HOME)], check=True, timeout=120)
     HOME.chmod(0o700)
     for path in (RESULT, FROM_PHONE, SCREEN):
