@@ -440,6 +440,7 @@ fn menu_id(action: MenuAction) -> &'static str {
         MenuAction::Voice(VoiceLang::Fr) => "voice_fr",
         MenuAction::Voice(VoiceLang::Ja) => "voice_ja",
         MenuAction::Voice(VoiceLang::It) => "voice_it",
+        MenuAction::Voice(VoiceLang::De) => "voice_de",
         MenuAction::Update => "update",
         MenuAction::OpenHarness => "open_harness",
         MenuAction::About => "about",

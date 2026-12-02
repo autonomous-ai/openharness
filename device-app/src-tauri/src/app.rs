@@ -1230,7 +1230,7 @@ mod tests {
             &Effect::Log("menu: Device ready | Voice language: Tiếng Việt | Export logs | About | Quit".into())
         ));
 
-        // The dial holds a code outside the six.
+        // The dial holds a code outside the seven.
         let effects = app.handle(line(Some(None)));
         assert_eq!(submenus(&effects), [checked(None)]);
         assert!(has(&effects, &Effect::Log("menu: Device ready | Voice language | Export logs | About | Quit".into())));
