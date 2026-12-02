@@ -84,6 +84,10 @@ export interface FolderCheck {
   /** Windows: the real path taken once [path] answered `folder`; undefined until that settles or when never, and always
    *  off Windows. */
   canonical(path: string): string | undefined
+  /** Whether a synchronous call may take [path]'s real path now, from memory and with no call: on Windows once it
+   *  answered `folder`, its real path is kept and its root has not stopped answering since; off Windows always, where a
+   *  call on a share that does not answer fails fast. */
+  answered(path: string): boolean
 }
 
 interface Call {
@@ -342,6 +346,7 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     },
     again: (path) => ask(path, true).then(plain),
     canonical: (path) => canonicals.get(path),
+    answered: (path) => deps.platform !== 'win32' || (canonicals.has(path) && !roots.get(keyOf(path))?.down),
   }
 }
 

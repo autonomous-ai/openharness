@@ -58,7 +58,7 @@ const GUARDED: Record<string, Reviewed[]> = {
   'engines/claude/runtimeProfile.ts': [],
   'engines/discoveries.ts': [],
   'engines/kit/projectFolder.ts': [
-    ['realpathSync', "projectMatches, on a folder lib/cwdRepair.ts or lib/registry.ts (answeringFolders) has checked"],
+    ['realpathSync', "projectMatches, on a folder lib/cwdRepair.ts or lib/registry.ts (folders.answered) has checked"],
     ['readSync', "a transcript in the engine's home, not an agent folder"],
   ],
   'lib/agentHandoff.ts': [
