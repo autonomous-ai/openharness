@@ -7,6 +7,15 @@ import { agentProject, aliasRepository, canonicalRepository, createAgentProjectR
 import { createFolderCheck, type FolderAnswer } from './folderCheck.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
+/** Every path a file call was made on: the calls are the real ones. */
+const asked = vi.hoisted((): string[] => [])
+vi.mock('node:fs/promises', async (real) => {
+  const actual = await real<typeof import('node:fs/promises')>()
+  const counted = <Call extends (path: never, ...rest: never[]) => unknown>(call: Call) =>
+    ((path: string, ...rest: never[]) => { asked.push(String(path)); return call(path as never, ...rest) }) as unknown as Call
+  return { ...actual, realpath: counted(actual.realpath), stat: counted(actual.stat), readFile: counted(actual.readFile) }
+})
+
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
 describe('owning-machine project metadata', () => {
@@ -285,6 +294,19 @@ describe('a folder on a computer that does not answer (Windows)', () => {
     void folders.warm(DEAD)
     await new Promise((resolve) => setImmediate(resolve))
     expect(most).toBe(2)
+  })
+
+  it('has no stamp of a repository on such a computer, with no call there', async () => {
+    // A worktree on the local drive whose `.git` names its repository on a share: the agent's folder answers, and the
+    // stamp, taken at each 15 s refresh beside the check of that folder, read the repository's files there.
+    const root = await mkdtemp(join(tmpdir(), 'harness-v2-project-away-')); roots.push(root)
+    await writeFile(join(root, '.git'), 'gitdir: //192.0.2.1/x/repo/.git/worktrees/w\n')
+    const away = (path: string) => path.includes('192.0.2.1')
+    const reader = createAgentProjectReader(async (cwd) => ({ name: 'repo', cwd, root, remote: null, branch: 'w', worktree: true }),
+      async (path) => away(path) ? 'not-answering' : 'folder')
+    await reader.read(root, 0)
+    await reader.read(root, 20_000)
+    expect(asked.filter(away)).toEqual([])
   })
 
   it('is what was read there last, or a folder with no Git facts, and nothing more is asked', async () => {
