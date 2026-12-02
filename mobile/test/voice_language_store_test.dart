@@ -19,9 +19,17 @@ void main() {
     expect(store().value, 'en');
   });
 
-  test('a German phone defaults to German', () {
-    expect(store(locales: const [Locale('de', 'DE')]).value, 'de');
-  });
+  test(
+    'a German phone defaults to German, and keeps a language it saved',
+    () async {
+      expect(store(locales: const [Locale('de', 'DE')]).value, 'de');
+
+      storage.values['voice_input_language'] = 'en';
+      final saved = store(locales: const [Locale('de', 'DE')]);
+      await saved.load();
+      expect(saved.value, 'en');
+    },
+  );
 
   test('a chosen language is remembered and restored next time', () async {
     await store().select('vi');
