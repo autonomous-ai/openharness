@@ -132,6 +132,7 @@ static void run(unsigned which) {
 int main(void) {
     cJSON_Hooks hooks={.malloc_fn=allocate,.free_fn=deallocate};cJSON_InitHooks(&hooks);
     answers=cJSON_Parse("{\"question\":[\"one\",\"two\"]}");assert(answers);
+    atomic_store(&s_features,CABLE_FEATURE_NEEDS|CABLE_FEATURE_NEEDS_TEXT);   // a daemon that answers needs.text
     unsigned retained=live, failures=0;
     for(unsigned which=0;which<CASES;which++) {
         sends=0;unsigned first=allocations;run(which);
@@ -185,6 +186,13 @@ int main(void) {
     sends=0;for(unsigned i=0;i<3;i++)assert(!cable_client_needs_text(ids[i]));
     assert(!sends&&cable_client_needs_text("0123456789abcde")&&sends==1);
     fail_send=true;assert(!cable_client_needs_text("0123abcd"));fail_send=false;
+    // A daemon that does not say both needs and needsText is asked nothing.
+    static const unsigned without[]={0,CABLE_FEATURE_NEEDS,CABLE_FEATURE_NEEDS_TEXT};
+    for(unsigned i=0;i<3;i++) {
+        atomic_store(&s_features,without[i]);sends=0;
+        assert(!cable_client_needs_text("0123abcd")&&!sends);
+    }
+    atomic_store(&s_features,CABLE_FEATURE_NEEDS|CABLE_FEATURE_NEEDS_TEXT);sends=0;
     // The card is handed out once, so each begin takes it once, and one with none says no replyId.
     unsigned reads=reply_reads;
     assert(cable_client_voice_begin("target-agent",NULL,NULL,16000)&&reply_reads==reads+1&&strstr(wire,"\"replyId\":\"0123abcd\""));
