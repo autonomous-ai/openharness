@@ -126,6 +126,7 @@ static action_t visit_queued;
 static int visit_sends,visit_wire;
 static char visit_wire_op[16];
 static ht_needs_t needs;
+static ht_need_texts_t need_texts;
 static bool visit_emit(const ht_visit_command_t *c,void *ctx);
 static ht_form_t form;
 static ht_draft_t draft;
@@ -244,6 +245,9 @@ static bool cable_client_clarify(const char *id, const char *request) {
     if (clarify_down) return false;
     clarifies++; COPY(clarified, id); COPY(clarify_request, request); return true;
 }
+// The whole texts asked for (A_NEED_TEXT, its text the id), and the worker's needs.text.
+static int text_asks, text_sends; static char text_asked[8][16], text_sent[16]; static action_t text_ask;
+static bool cable_client_needs_text(const char *id) { text_sends++; COPY(text_sent, id); return true; }
 static char stopped_agent[64];   // the last agent a Stop asked to stop
 static uint32_t ms(void) { return fake_ms ? fake_ms : gesture.began+75; }
 static uint32_t fake_random;   // even: the chef, odd: the builder (focus.c ht_focus_pick_working)
@@ -251,6 +255,11 @@ static uint32_t esp_random(void) { return fake_random; }
 static int queued; static action_t last_queued;   // every action but a background read receipt
 static int refused;   // of what queue() would have a message screen say
 static bool queue(action_t a) {
+    if (a.kind==A_NEED_TEXT) {   // as production's: a background ask, never a message, never the queue's last room
+        if (congestion || slots<2) return false;
+        if (text_asks<8) COPY(text_asked[text_asks], a.text);
+        text_asks++; text_ask=a; return true;
+    }
     if (congestion) { refused++; return false; }
     if (a.kind!=A_NOTICE_READ) { queued++; last_queued=a; }
     if (a.kind==A_ANSWER) question_sends++;
@@ -282,14 +291,14 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_continue', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_continue', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
 code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
-needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page', 'needs_pill', 'render_needs'])
+needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_layout', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page', 'needs_pill', 'render_needs'])
 code += typedef('inbox_block_t', source) + defines('NEEDS_TOP', 'NEEDS_BOTTOM', source=source) + needs_page
-for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'notice_paged_rows', 'notice_repage', 'ui_needs_replace', 'ui_needs_forget', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
+for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'notice_paged_rows', 'notice_repage', 'ui_needs_replace', 'ui_needs_forget', 'ui_needs_text', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
     code += function(name)
 code += '#define ui_notify_task_done(a,b,c,d) ui_notify_summary(a,b,c,d,"alert",false,false)\n'
 for name in ['ui_project_set_host_caps', 'ui_fleet_set_view', 'ui_apps_replace', 'ui_apps_forget', 'event', 'ui_project_emit', 'ui_project_restore_event', 'ui_project_clear_event', 'ui_project_set_name', 'ui_project_remove', 'ui_project_clear_all', 'ui_project_apply_order']:
@@ -436,6 +445,7 @@ static void scene_take(void) {
 static void reset(void) {
     host_features=31; fake_ms=0; fake_asleep=false; present_scene=true; fake_random=122;
     memset(&visit,0,sizeof visit); visit_sends=visit_wire=returns=0; ht_needs_forget(&needs);
+    ht_need_texts_forget(&need_texts); text_asks=text_sends=0;
     memset(&tab_carousel,0,sizeof tab_carousel); memset(&pane_carousel,0,sizeof pane_carousel); memset(&inbox_carousel,0,sizeof inbox_carousel); memset(&needs_carousel,0,sizeof needs_carousel); memset(&app_carousel,0,sizeof app_carousel); app_picks=0; app_target[0]=0;
     memset(&workspace,0,sizeof workspace); tab_switches=0; tab_target[0]=0;
     memset(&selection,0,sizeof(selection)); selections=0;
@@ -4133,6 +4143,172 @@ static void needs_once_checks(void) {
     reset();
     puts("needs: a once row counts until a person saw its page, and the pull still opens it PASS");
 }
+/*
+ * THE WHOLE TEXTS (the long-text spec's "Which text is drawn"): the dial holds the whole text of the page's card and of
+ * the next one, asked of a daemon that says needsText; a page with none yet draws its row's line, as today's dial does.
+ */
+// Rows of those letters, as needs_rows makes them; each row's kind is its letter in `kinds`: c a card, w a wait, q a
+// pane question.
+static void text_rows(const char *letters, const char *kinds, uint32_t t) {
+    ht_need_t rows[HT_NEEDS_MAX];
+    int n=0;
+    for(;letters[n];n++) {
+        rows[n]=needs_card(); snprintf(rows[n].id,sizeof rows[n].id,"%c",letters[n]);
+        COPY(rows[n].agent,rows[n].id); COPY(rows[n].name,rows[n].id);
+        rows[n].kind=kinds[n]=='w' ? HT_NEED_WAIT : kinds[n]=='q' ? HT_NEED_PANE : HT_NEED_CARD;
+        if(rows[n].kind!=HT_NEED_CARD) rows[n].act=0;
+    }
+    fake_ms=t; ui_needs_replace(rows,n,n);
+}
+// The screen on the first of them, from the bell at 10,000 ms, on a dial whose daemon says needsText, or not.
+static void texts_up(const char *letters, const char *kinds, bool says) {
+    needs_at(HOME); if(says) host_features|=CABLE_FEATURE_NEEDS_TEXT;
+    text_rows(letters,kinds,10000); ui_notif_open(); scene_take(); assert(s.view==NEEDS);
+}
+static bool text_asked_for(const char *id) {
+    for(int i=0;i<text_asks && i<8;i++) if(!strcmp(text_asked[i],id)) return true;
+    return false;
+}
+// Exactly these whole texts ("": none) were asked for since the last look.
+static bool texts_asked(const char *a, const char *b) {
+    bool ok=text_asks==(a[0]!=0)+(b[0]!=0) && (!a[0] || text_asked_for(a)) && (!b[0] || text_asked_for(b));
+    text_asks=0;
+    return ok;
+}
+// A card's whole text: its letter in the first line, some twenty lines in all, where its row's line has four.
+static const char *whole_text(char id) {
+    static char t[4][HT_NEEDS_TEXT_BYTES];
+    char *w=t[id&3];
+    snprintf(w,HT_NEEDS_TEXT_BYTES,"Waiting \xc2\xb7 Card %c:",id);
+    while(strlen(w)<440) strcat(w," Keep it on?");
+    return w;
+}
+static void text_lands(char id) { char k[2]={id,0}; ui_needs_text(k,whole_text(id)); }
+static bool texts_free(void) { return !need_texts.slot[0].id[0] && !need_texts.slot[1].id[0]; }
+// The middle page draws `text` in the window from `top` at that scroll: each line run is a line of it as it wraps.
+static bool page_draws_in(int top, const char *text, int scroll) {
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    char t[HT_TEXT_BYTES];
+    int n=ht_lv_lines(&ht_lv_inter_30.base,text,340,laid,HT_NEEDS_TEXT_LINES);
+    if(n>HT_NEEDS_TEXT_LINES) n=HT_NEEDS_TEXT_LINES;
+    scene_take(); lines_in(top,scroll,n);
+    const ht_run_t *run=page_lines();
+    for(int k=top==94 ? 0 : 1,i=scroll/43;k<7 && i<n && top+i*43-scroll<352;k++,i++) {
+        inbox_copy(t,sizeof t,text,&laid[i]);
+        if(strcmp(run[k].text,t)) return false;
+    }
+    return true;
+}
+static bool page_draws(const char *text, int scroll) { return page_draws_in(94,text,scroll); }
+static void needs_text_checks(void) {
+    const ht_run_t *last=NULL;
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    // Asked of a daemon that says needsText: the page's card and the next, each by its id, which the worker sends.
+    texts_up("abc","ccc",true); assert(texts_asked("a","b"));
+    needs_work(text_ask); assert(text_sends==1 && !strcmp(text_sent,"b"));
+    // Only a card's, not a wait's or a pane question's, and none past the last row.
+    texts_up("ab","cw",true); assert(texts_asked("a",""));
+    texts_up("ab","qc",true); assert(texts_asked("b",""));
+    texts_up("a","c",true); assert(texts_asked("a",""));
+    // A daemon that does not say it (#4710's) is asked nothing: the page draws the line.
+    texts_up("abc","ccc",false); assert(texts_asked("","") && texts_free() && page_draws(needs.row[0].text,0));
+
+    // The line until the whole text lands. It is laid out as it lands, before any frame, and the page is drawn again with
+    // it: past six lines, with the bottom fade. Under N2's line it starts a line lower.
+    texts_up("abc","ccc",true); assert(texts_asked("a","b") && page_draws(needs.row[0].text,0) && body_lines(&last)==4);
+    int n=ht_lv_lines(&ht_lv_inter_30.base,whole_text('a'),340,laid,HT_NEEDS_TEXT_LINES);
+    unsigned drawn=changes; text_lands('a');
+    const ht_need_text_t *w=ht_need_texts_of(&need_texts,"a");
+    assert(changes!=drawn && w && w->lines==n && n>6 && !memcmp(w->line,laid,(size_t)n*sizeof *laid));
+    assert(page_draws(whole_text('a'),0) && fades()==1 && texts_asked("",""));
+    COPY(needs.line_id,"a"); COPY(needs.line,"Not sent. Try again."); assert(page_draws_in(137,whole_text('a'),0));
+    needs.line_id[0]=0;
+    // The next page's lands too: turned to, it is drawn at once, and only the text after it is asked for.
+    text_lands('b'); assert(texts_asked("",""));
+    needs_drag(10100,290,233,180,233); assert(needs_page_is("b") && texts_asked("c","") && page_draws(whole_text('b'),0));
+    // A swipe back: the page before holds no text by now, so it draws its line until its answer lands.
+    needs_drag(10600,180,233,290,233); assert(needs_page_is("a") && texts_asked("a","") && page_draws(needs.row[0].text,0));
+    assert(!ht_need_texts_of(&need_texts,"c"));
+    text_lands('a'); assert(page_draws(whole_text('a'),0));
+    // An answer no slot waits for is dropped, and draws nothing.
+    drawn=changes; text_lands('c');
+    assert(changes==drawn && !ht_need_texts_of(&need_texts,"c") && page_draws(whole_text('a'),0) && texts_asked("",""));
+    // A text that lands on a scrolled page keeps its scroll.
+    texts_up("ab","cc",true); assert(texts_asked("a","b"));
+    needs.row[0].scroll=100; text_lands('a'); assert(needs.row[0].scroll==100 && page_draws(whole_text('a'),100));
+    // A text that needs more than 48 lines draws 48: at its end the 48th is the last.
+    char tall[HT_NEEDS_TEXT_BYTES]="";
+    while(strlen(tall)+9<sizeof tall-4) strcat(tall,tall[0] ? " WWWWWWWW" : "WWWWWWWW");
+    assert(ht_measure(&ht_lv_inter_30.base,"WWWWWWWW")<=340 && ht_measure(&ht_lv_inter_30.base,"WWWWWWWW WWWWWWWW")>340);
+    assert(ht_lv_lines(&ht_lv_inter_30.base,tall,340,laid,HT_NEEDS_TEXT_LINES)>48);
+    texts_up("ab","cc",true); assert(texts_asked("a","b")); ui_needs_text("a",tall);
+    w=ht_need_texts_of(&need_texts,"a"); assert(w && w->lines==48);
+    needs.row[0].scroll=(uint16_t)ht_needs_scroll_end(48); assert(page_draws(tall,ht_needs_scroll_end(48)));
+
+    // One ask in flight an id, once more after 1 s, then none until the next page change, frame or replug. The dial
+    // wakes for that retry, and not for one past it.
+    texts_up("abc","ccc",true); assert(texts_asked("a","b"));
+    fake_ms=10400; assert(habitat_next_wake_ms()==600);
+    text_rows("abc","ccc",10500); needs_tick(10999); assert(texts_asked("",""));
+    needs_tick(11000); assert(texts_asked("a","b"));
+    fake_ms=11400; assert(habitat_next_wake_ms()==1000);
+    needs_tick(12000); needs_tick(20000); assert(texts_asked("",""));
+    text_rows("abc","ccc",20000); assert(texts_asked("a","b"));
+    needs_tick(21000); assert(texts_asked("a","b")); needs_tick(25000); assert(texts_asked("",""));
+    needs_drag(30000,290,233,180,233); assert(needs_page_is("b") && texts_asked("b","c"));
+    ui_needs_forget(); needs_tick(32000); assert(texts_asked("","") && texts_free());
+    text_rows("abc","ccc",33000); assert(texts_asked("",""));
+    ui_notif_open(); assert(texts_asked("a","b"));
+    // An ask the queue has no room for waits for its retry, with no message over the page.
+    for(int room=0;room<2;room++) {
+        needs_at(HOME); host_features|=CABLE_FEATURE_NEEDS_TEXT; text_rows("ab","cc",10000);
+        if(room) slots=1; else congestion=true;
+        ui_notif_open(); scene_take(); assert(s.view==NEEDS && !refused && texts_asked("",""));
+        congestion=false; slots=8; needs_tick(11000); assert(texts_asked("a","b"));
+        needs_tick(13000); assert(texts_asked("",""));
+    }
+    // An answer asks once more for a text still missing whose last ask is 1 s old: the cable answers again.
+    texts_up("ab","cc",true); assert(texts_asked("a","b")); needs_tick(11000); assert(texts_asked("a","b"));
+    fake_ms=12500; text_lands('a'); assert(texts_asked("b",""));
+    needs_tick(13500); assert(texts_asked("b","")); needs_tick(16000); assert(texts_asked("",""));
+    // A replug in the middle of a retry, or a welcome without needsText, leaves no ask and no slot.
+    texts_up("ab","cc",true); assert(texts_asked("a","b"));
+    fake_ms=10500; ui_needs_forget(); needs_tick(11000); needs_tick(12000); assert(texts_asked("","") && texts_free());
+    texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a');
+    host_features&=~(uint32_t)CABLE_FEATURE_NEEDS_TEXT; needs_tick(11000);
+    assert(texts_asked("","") && texts_free() && page_draws(needs.row[0].text,0));
+    text_rows("ab","cc",12000); needs_tick(13000); assert(texts_asked("","") && texts_free());
+
+    // The page's own Reply recording, its draft and a message over it keep both texts, through a frame too; an answer
+    // then draws nothing. Back on the page, the whole text is drawn with no new ask (Q3).
+    for(int what=0;what<OVERS;what++) {
+        texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a'); text_lands('b');
+        fake_ms=11000; needs_over(what);
+        text_rows("ab","cc",12000);
+        for(uint32_t t=12500;t<=17000;t+=500) needs_tick(t);
+        assert(s.view==MESSAGE && ht_need_texts_of(&need_texts,"a") && ht_need_texts_of(&need_texts,"b"));
+        drawn=changes; text_lands('b'); assert(changes==drawn);
+        needs_over_ends(BY_TAP,18000);
+        assert(needs_page_is("a") && page_draws(whole_text('a'),0) && texts_asked("",""));
+    }
+    // A Clarify that reached turns the page to the next by itself: its text is kept, and the one after it asked for.
+    needs_at(SETTINGS); host_features|=CABLE_FEATURE_NEEDS_TEXT; text_rows("abc","ccc",10000); ui_notif_open();
+    assert(texts_asked("a","b")); text_lands('a'); text_lands('b');
+    needs_speaks=true; s.active=1; needs_touch(11000,300,386); needs_work(last_queued); assert(clarifying("a"));
+    clarify_said("a",true,NULL,12000);
+    assert(!strcmp(ht_needs_page(&needs)->id,"b") && texts_asked("c",""));
+    assert(ht_need_texts_of(&need_texts,"b") && !ht_need_texts_of(&need_texts,"a"));
+    // The cross, the swipe up from the bottom edge or the button frees both, and an answer after that is dropped. The
+    // screen opened again asks again, and draws the line until the answers land (Q3).
+    for(int how=0;how<WAYS_ASIDE;how++) {
+        texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a'); text_lands('b');
+        needs_put_aside(how,11000); assert(!needs_here() && texts_free() && texts_asked("",""));
+        text_lands('a'); assert(texts_free());
+        ui_notif_open(); assert(needs_page_is("a") && texts_asked("a","b") && page_draws(needs.row[0].text,0));
+    }
+    reset();
+    puts("needs: the whole texts of the page and the next, asked, retried once, drawn, kept under the page's own screens PASS");
+}
 int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
     notification_read_checks(argc>1 ? argv[1] : NULL);
@@ -5870,6 +6046,7 @@ int main(int argc, char **argv) {
     needs_thumb_checks();
     needs_button_checks();
     needs_once_checks();
+    needs_text_checks();
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''
