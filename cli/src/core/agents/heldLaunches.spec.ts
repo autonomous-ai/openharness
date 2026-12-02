@@ -21,7 +21,7 @@ const guardRow = (agentId: string, sessionId = '') => row(agentId, GUARD(`${agen
  *  dispatch of a launch the guard held starts under a new token; with [guardMs], the guard holds that one again so
  *  long after, and the watcher that sees it asks for it (`startAgain`). */
 function setup(rows: RegisteredSession[], answer: (only: ReadonlySet<string>) => RestoreSummary = (only) => summary({ restored: [...only] }),
-  { guardMs, now }: { guardMs?: number; now?: () => number } = {}) {
+  { guardMs, now, folderAgain }: { guardMs?: number; now?: () => number; folderAgain?: (path: string) => void } = {}) {
   const registry = new Map(rows.map((r) => [r.agentId, r]))
   const asked: string[][] = []
   const when: Array<[string, number]> = []
@@ -47,7 +47,7 @@ function setup(rows: RegisteredSession[], answer: (only: ReadonlySet<string>) =>
   const log = vi.fn()
   const announce = vi.fn()
   const setLaunch = (id: string, launch: AgentLaunch) => { const r = registry.get(id); if (r) r.launch = launch; return r ?? null }
-  const held = createHeldLaunches({ registry: { list: () => [...registry.values()], byAgent: (id: string) => registry.get(id), setLaunch } as never, restore, announce, log, now })
+  const held = createHeldLaunches({ registry: { list: () => [...registry.values()], byAgent: (id: string) => registry.get(id), setLaunch } as never, restore, announce, log, now, folderAgain })
   running.push(held)
   return { registry, asked, when, restore, log, announce, held }
 }
@@ -336,6 +336,35 @@ describe('agents held until a service is ready', () => {
       gone.restore.mockImplementationOnce(async () => { gone.registry.delete('c'); return summary({ restored: ['c'] }) })
       await gone.held.boot(async () => {})
       expect(await gone.held.restartHeld('c')).toEqual({ ok: false, error: 'AGENT_NOT_FOUND' })
+    })
+
+    const FOLDER: AgentLaunch = { state: 'held', service: 'folder', detail: FOLDER_HELD }
+
+    it("a person's restart of a row held for its folder asks its folder again before the restore", async () => {
+      const order: string[] = []
+      const folderAgain = vi.fn((path: string) => { order.push(`again ${path}`) })
+      const h = setup([row('a', FOLDER, { cwd: '\\\\192.0.2.1\\x\\proj' }), row('b', FOLDER, { cwd: null })], (only) => {
+        order.push(`restore ${[...only]}`)
+        return summary({ held: [...only] })
+      }, { folderAgain })
+      await h.held.boot(async () => {})
+      expect(await h.held.restartHeld('a')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(order).toEqual(['again \\\\192.0.2.1\\x\\proj', 'restore a'])
+      // A row with no folder has none to ask.
+      expect(await h.held.restartHeld('b')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+      expect(folderAgain).toHaveBeenCalledTimes(1)
+      // Built without one (lib/restoreAgents.spec.ts), a restart is as today.
+      const bare = setup([row('c', FOLDER, { cwd: 'C:\\work' })], (only) => summary({ held: [...only] }))
+      await bare.held.boot(async () => {})
+      expect(await bare.held.restartHeld('c')).toEqual({ ok: false, error: 'SERVICE_UNAVAILABLE', detail: FOLDER_HELD })
+    })
+
+    it('a restart of a row held for another service asks no folder again', async () => {
+      const folderAgain = vi.fn()
+      const h = setup([row('a', HELD, { cwd: 'C:\\work' })], (only) => summary({ held: [...only] }), { folderAgain })
+      await h.held.boot(async () => {})
+      expect(await h.held.restartHeld('a')).toMatchObject({ ok: false, error: 'SERVICE_UNAVAILABLE' })
+      expect(folderAgain).not.toHaveBeenCalled()
     })
   })
 
