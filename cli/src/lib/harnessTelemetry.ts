@@ -98,8 +98,10 @@ type StorageDeps = { now(): number; size(path: string): Promise<number | null>; 
 export function createHarnessStorageReader(deps: StorageDeps = {
   now: Date.now,
   session: async agent => agent.engine ? sessionDataBytes(agent as RegisteredSession, sessionCheckpoints) : null,
+  // Asked first, each minute: a workspace kept as saved because its folder did not answer is queued too, and `du` there
+  // waits on that computer as any call does (lib/folderCheck.ts). It has no size.
   size: async (path: string): Promise<number | null> => {
-    if (!isAbsolute(path) || path === '/') return null
+    if (!isAbsolute(path) || path === '/' || await checkFolder(path) === 'not-answering') return null
     const { stdout } = await exec('du', ['-sk', '-P', path], { timeout: 2500, maxBuffer: 4096 })
     const kb = count(/^(\d+)\s/.exec(stdout)?.[1])
     return kb == null ? null : kb * 1024
