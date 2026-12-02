@@ -729,10 +729,13 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
       await deps.respawn(pane, deps.waitingLaunch(entry, launch), { current, ...(entry.externalResume ? { expectedHeldToken: entry.externalResume.token } : {}) })
       if (!owns()) return false
     }
-    deps.registry.setLaunch(entry.agentId, launch)
+    // A held pass every 30 s would print a row held for days on every pass, and rewrite registry.json while a share is
+    // down: it logs a row only when its reason changed, and writes it only when its launch did.
+    const held = entry.launch?.state === 'held' ? entry.launch : undefined
+    const same = held?.service === service && held.detail === launch.detail
+    if (!same || held.nativeToken !== launch.nativeToken || held.startsAgain !== launch.startsAgain) deps.registry.setLaunch(entry.agentId, launch)
     summary.held.push(entry.agentId)
-    // A held pass every 30 s would print a row held for days on every pass: it logs a row only when its reason changed.
-    const again = deps.only && entry.launch?.state === 'held' && entry.launch.service === service && entry.launch.detail === launch.detail
+    const again = deps.only && same
     if (!guard && !again) deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · held in pane ${pane.paneId} · waiting for ${service}`)
     return true
   }, false)
