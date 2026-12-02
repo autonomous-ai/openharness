@@ -639,9 +639,12 @@ class SelectionTests(unittest.TestCase):
                 "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
                 "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"},
                 "cli/src/lib/windows/taken.check.ts": {"cli/src/lib/taken.ts"}})
-            # A glob the walk cannot read whole fails, rather than take no file.
-            with self.assertRaises(ValueError):
-                vitest_glob("src/**/*.{spec,test}.ts")
+            # A glob the walk cannot read whole fails, rather than take no file: braces, an extglob or a group, an
+            # escape, and a `**` inside a name, which picomatch reads as `*`.
+            for pattern in ("src/**/*.{spec,test}.ts", "src/**/*.@(spec|test).ts", "src/**/*.(spec|test).ts",
+                            "src/**/\\*.ts", "src/a**/*.ts"):
+                with self.subTest(pattern=pattern), self.assertRaises(ValueError):
+                    vitest_glob(pattern)
 
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
