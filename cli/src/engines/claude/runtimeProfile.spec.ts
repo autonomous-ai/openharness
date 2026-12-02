@@ -1,16 +1,26 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { env } from '../../config/env.js'
 import type { RuntimeSession } from '../facets/runtime.js'
 import { runtime } from './runtimeProfile.js'
 
-/** Folders the folder check says do not answer (lib/folderCheck.ts), and every file read: the rest is the real one. */
+/** Folders the folder check says do not answer (lib/folderCheck.ts), folders it remembers not answering that answer a
+ *  call again, and every file read: the rest is the real one. */
 const dead = vi.hoisted(() => new Set<string>())
+const quiet = vi.hoisted(() => new Set<string>())
 const read = vi.hoisted((): string[] => [])
 vi.mock('../../lib/folderCheck.js', async (real) => {
   const actual = await real<typeof import('../../lib/folderCheck.js')>()
-  return { ...actual, checkFolder: async (path: string) => dead.has(path) ? 'not-answering' as const : actual.checkFolder(path) }
+  return {
+    ...actual,
+    checkFolder: async (path: string) => dead.has(path) || quiet.has(path) ? 'not-answering' as const : actual.checkFolder(path),
+    checkFolderAgain: async (path: string) => dead.has(path) ? 'not-answering' as const : actual.checkFolderAgain(path),
+  }
 })
+// Claude Code itself is never asked here: its list is lists.spec.ts's.
+vi.mock('./lists.js', () => ({ listClaudeModels: async () => null }))
 vi.mock('node:fs/promises', async (real) => {
   const actual = await real<typeof import('node:fs/promises')>()
   return { ...actual, readFile: (path: string, ...rest: never[]) => { read.push(String(path)); return actual.readFile(path, ...rest) } }
@@ -28,5 +38,27 @@ describe('Claude Code\'s configured effort', () => {
     expect(await runtime.configuredEffort!(session)).toBe('auto')
     expect(read.filter((path) => path.includes('192.0.2.1'))).toEqual([])
     expect(read).toContain(join(dirname(env.CLAUDE_PROJECTS_DIR), 'settings.json'))
+  })
+})
+
+describe('the models Claude Code\'s picker offers', () => {
+  it('reads the project\'s settings in a folder whose computer answers again while it is remembered not to (Windows)', async () => {
+    // The picker is a person's: asked with a call, never from the 1 to 15 minutes a computer that did not answer is
+    // remembered (lib/folderCheck.ts `again`), as it may answer again within them.
+    const cwd = mkdtempSync(join(tmpdir(), 'claude-picker-'))
+    try {
+      mkdirSync(join(cwd, '.claude'))
+      writeFileSync(join(cwd, '.claude', 'settings.json'), JSON.stringify({ availableModels: ['sonnet'] }))
+      quiet.add(cwd)
+      const session = {
+        agentId: 'a1', sessionId: 's1', engine: 'claude', model: null, cliVersion: '2.1.212', cwd,
+        transcriptPath: join(env.CLAUDE_PROJECTS_DIR, 'p', 's1.jsonl'),
+      } as RuntimeSession
+      await runtime.models(session, undefined)
+      expect(read).toContain(join(cwd, '.claude', 'settings.json'))
+    } finally {
+      quiet.clear()
+      rmSync(cwd, { recursive: true, force: true })
+    }
   })
 })
