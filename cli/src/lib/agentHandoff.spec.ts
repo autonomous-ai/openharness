@@ -467,6 +467,16 @@ describe('prepareAgentHandoff: a repository', () => {
     disk.flushes.length = 0; disk.names.length = 0
   })
 
+  it('keeps a linked worktree\'s folder out of git in its repository\'s exclude, the repository\'s folders asked', async () => {
+    git('add', '-A')
+    git('commit', '-q', '-m', 'all')
+    const wt = join(root, 'wt')
+    git('worktree', 'add', '-q', wt)
+    const result = await prepareAgentHandoff(depsFor([session({ cwd: wt })]), request())
+    expect(result).toMatchObject({ gitRepo: true, cwd: wt })
+    expect(readFileSync(join(ws, '.git', 'info', 'exclude'), 'utf8')).toContain('**/.harness/handoff/')
+  })
+
   it('keeps the folder out of git, once, and locks the files down', async () => {
     await prepareAgentHandoff(depsFor([session()]), request(cid(1)))
     await prepareAgentHandoff(depsFor([session()]), request(cid(2)))

@@ -35,7 +35,7 @@ import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { checkFolderAgain } from './folderCheck.js'
-import { handoffGitRoute } from './handoffGit.js'
+import { askedHandoffGitRoute } from './handoffGit.js'
 import { readHandoffFile } from './handoffFiles.js'
 export { HandoffError, handoffBaseName } from './handoffAuthority.js'
 import { execFile } from 'node:child_process'
@@ -658,7 +658,7 @@ async function prepare(deps: HandoffDeps, session: RegisteredSession, cwd: strin
   // One clock for the whole preparation: once it is over, nothing more is spawned, read or written.
   const tick = (): void => { if (expired() || now() > deadline || deps.permit && !deps.permit.current(req)) throw new HandoffError('TIMEOUT') }
   const projectFiles = new NativeFiles(), project = projectFiles.locate(cwd)!
-  const facts: PreparedHandoff = { git: handoffGitRoute(project.path), request: { ...req }, sessions: [handoffSessionFact(session)], reads: [],
+  const facts: PreparedHandoff = { git: await askedHandoffGitRoute(project.path, checkFolderAgain), request: { ...req }, sessions: [handoffSessionFact(session)], reads: [],
     project: { cwd, path: project.path, fileKey: nativeFileKey(project.info), route: projectFiles.paths.snapshot() },
     result: { file: null, gitRepo: false, cwd, degraded: [] }, documents: null, exclude: null }
   const originalDeps = deps
