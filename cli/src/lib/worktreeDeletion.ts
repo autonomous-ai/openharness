@@ -9,9 +9,11 @@ import { lstat, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { env } from '../config/env.js'
+import { checkFolder, checkFolderAgain } from './folderCheck.js'
 import { inRepositoryTurn, insideGitCheckout } from './gitProject.js'
 import { gitPath } from './gitOnPath.js'
 import type { FileId } from './transcriptBoundary.js'
+import { FOLDER_NOT_ANSWERING } from './workspaceCheck.js'
 import type { WorkspacesPort } from '../core/api.js'
 
 const exec = promisify(execFile)
@@ -43,6 +45,9 @@ export async function inspectWorkspace(s: WorkspaceTarget, others: readonly stri
   let path: string | null = s.cwd ?? null
   try {
     if (!path) throw new Error('No working folder')
+    // Harness Monitor's Delete preview asks this of every harness at once: on Windows in the core's process, where a call
+    // on a share whose computer does not answer holds a pool thread for 43 s (lib/folderCheck.ts).
+    if (await checkFolderAgain(path) === 'not-answering') return { kind: 'unavailable', path, canDelete: false, reason: FOLDER_NOT_ANSWERING }
     path = await realpath(path)
     // A plain folder, said without git (insideGitCheckout): Harness Monitor's Delete preview asks this
     // of every harness, and Apple's git stub answered with an install dialog and no "not a git
@@ -79,6 +84,7 @@ export async function inspectWorkspace(s: WorkspaceTarget, others: readonly stri
 
 export async function inspectWorktree(s: WorkspaceTarget, others: readonly string[]): Promise<WorktreeReview> {
   if (!s.cwd) throw new Error('This harness has no working folder.')
+  if (await checkFolderAgain(s.cwd) === 'not-answering') throw new Error(FOLDER_NOT_ANSWERING)
   if (!(await insideGitCheckout(s.cwd))) throw new Error('No separate worktree. This folder is not a Git worktree.')
   const root = await realpath(await git(s.cwd, ['rev-parse', '--show-toplevel']))
   // The folder's ids from a bigint lstat, exact (FileId, lib/transcriptBoundary.ts): the core matches them to its own
@@ -103,7 +109,8 @@ export async function inspectWorktree(s: WorkspaceTarget, others: readonly strin
     }
   }
   for (const other of others) {
-    const path = await realpath(other).catch(() => resolve(other))
+    // Every other harness's folder, one after another: one on a computer that does not answer is compared as it was saved.
+    const path = await checkFolder(other) === 'not-answering' ? resolve(other) : await realpath(other).catch(() => resolve(other))
     if (within(root, path) || within(path, root)) throw new Error('Another harness uses this worktree or an overlapping folder. Its files must be kept.')
   }
   for (const protectedPath of [env.ADAPTER_DATA_DIR, env.CLAUDE_PROJECTS_DIR, env.CODEX_HOME,
