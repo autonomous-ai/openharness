@@ -110,8 +110,10 @@ describe('the other engines\' live streams, in their worker', () => {
     for (const bad of [{ token: '' }, { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'claude', transcriptPath: null, store: null }, live: false, abandon: false, held: false },
       { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: 'relative', store: null }, live: false, abandon: false, held: false },
       { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: 'no', abandon: false, held: false },
-      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, abandon: false, held: false, resume: { turnOpen: 'no' } }]) {
-      expect(await run.ask(STREAM_OPEN, bad)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+      { token: 't', session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, abandon: false, held: false, resume: { turnOpen: 'no' } },
+      ...[{ end: -1 }, { end: 1.5 }, { abandonAt: -1 }, { abandonAt: '4' }].map(byte => ({ token: 't',
+        session: { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }, live: false, abandon: false, held: false, ...byte }))]) {
+      expect(await run.ask(STREAM_OPEN, bad), JSON.stringify(bad)).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     }
     expect(await run.ask(STREAM_OP, { op: 'explode', token: 't' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
     expect(await run.ask(STREAM_OP, { op: 'drain' })).toEqual({ version: STREAM_VERSION, answer: { frames: [] } })
@@ -119,13 +121,13 @@ describe('the other engines\' live streams, in their worker', () => {
     expect(await run.ask(STREAMS_WAIT, { acks: 'no' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
   })
 
-  it('refuses a core that asks in stream protocol 1', async () => {
+  it.each([1, 2])('refuses a core that asks in stream protocol %i', async version => {
     const run = setup()
     const session = { agentId: 'a', sessionId: 's', engine: 'pi', transcriptPath: null, store: null }
-    expect(await run.ask(STREAM_OPEN, { version: 1, token: 't', session, live: false, abandon: false, held: false }))
+    expect(await run.ask(STREAM_OPEN, { version, token: 't', session, live: false, abandon: false, held: false }))
       .toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
-    expect(await run.ask(STREAM_OP, { version: 1, op: 'drain' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
-    expect(await run.ask(STREAMS_WAIT, { version: 1, acks: {} })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAM_OP, { version, op: 'drain' })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
+    expect(await run.ask(STREAMS_WAIT, { version, acks: {} })).toMatchObject({ error: 'ENGINE_INVALID_REQUEST' })
   })
 
   it('folds a transcript silently, starts its tail after, and hands each later line to the core as a frame', async () => {
@@ -792,11 +794,60 @@ describe('the other engines\' live streams, in their worker', () => {
   it('closes a turn the fold leaves open when its engine started again, unless its pane must say, and copilot\'s by its records', async () => {
     const run = setup()
     const open = [{ events: [started('old')], open: true }]
-    expect((await run.open('t1', 'pi', file(open), { abandon: true })).answer).toMatchObject({ historyTurnOpen: true, abandoned: true, turn: { turnOpen: false } })
-    expect((await run.open('t2', 'agy', file(open), { abandon: true })).answer).toMatchObject({ historyTurnOpen: true, abandoned: false, paneCheck: true })
+    const atItsEnd = (path: string) => ({ abandonAt: readFileSync(path).length })
+    const pi = file(open), agy = file(open), copilot = file(open)
+    expect((await run.open('t1', 'pi', pi, atItsEnd(pi))).answer).toMatchObject({ historyTurnOpen: true, abandoned: true, turn: { turnOpen: false } })
+    expect((await run.open('t2', 'agy', agy, atItsEnd(agy))).answer).toMatchObject({ historyTurnOpen: true, abandoned: false, paneCheck: true })
     expect((await run.open('t3', 'copilot', file(open))).answer).toMatchObject({ historyTurnOpen: false })
+    // A turn its records say was over is no turn that died with its engine.
+    expect((await run.open('t5', 'copilot', copilot, atItsEnd(copilot))).answer).toMatchObject({ historyTurnOpen: false, abandoned: false })
     // A live first turn is emitted as the fold, and is no history.
     expect((await run.open('t4', 'pi', file(open), { live: true })).answer).toMatchObject({ historyTurnOpen: false, initial: [started('old')] })
+  })
+
+  const reply = { events: [{ type: 'text_delta', payload: { content: 'part' } }] }
+  const relaunchedAt = (session: { engine: string; transcriptPath: string }) => ({ agentId: 'a', sessionId: 's', store: null, ...session })
+
+  it('folds a relaunched conversation only up to its mark, closes the turn open there, and tails what the new engine wrote after it', async () => {
+    const path = file([{ events: [started('old')], open: true }, reply])
+    const mark = readFileSync(path).length
+    appendFileSync(path, written('new'))
+    const run = tailing('pi', path)
+    try {
+      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, abandon: false, held: false, end: mark, abandonAt: mark,
+        session: relaunchedAt({ engine: 'pi', transcriptPath: path }) })
+      expect(answer).toMatchObject({ abandoned: true, historyTurnOpen: true, lastStarted: started('old'), offset: mark, lines: 2, turn: { turnOpen: false } })
+      expect((await run.drained('t')).map(frame => frame.events)).toEqual([[started('new')]])
+    } finally { await run.close() }
+  })
+
+  it('closes the turn open at a kept boundary again on a later open, and folds on past it as history', async () => {
+    const run = setup()
+    const path = file([{ events: [started('old')], open: true }])
+    const boundary = readFileSync(path).length
+    appendFileSync(path, `${JSON.stringify(reply)}\n`)
+    const { answer } = await run.open('t1', 'pi', path, { abandonAt: boundary })
+    expect(answer).toMatchObject({ abandoned: true, historyTurnOpen: true, lastStarted: started('old'), offset: readFileSync(path).length, lines: 2, turn: { turnOpen: false } })
+    expect(answer.frames.flatMap((frame: { events: LiveEvent[] }) => frame.events)).toEqual([])
+  })
+
+  it('leaves open a turn begun after the boundary: it is the new engine\'s', async () => {
+    const run = setup()
+    const path = file([{ events: [started('old')], open: true }])
+    const boundary = readFileSync(path).length
+    appendFileSync(path, written('new'))
+    expect((await run.open('t1', 'pi', path, { abandonAt: boundary })).answer)
+      .toMatchObject({ abandoned: false, historyTurnOpen: true, lastStarted: started('new'), turn: { turnOpen: true } })
+  })
+
+  it('opened again after its worker restarted, a turn closed at the boundary stays closed', async () => {
+    const path = file([{ events: [started('old')], open: true }, reply]), run = tailing('pi', path)
+    try {
+      const { answer } = await run.ask(STREAM_OPEN, { token: 't', live: false, abandon: false, held: false,
+        resume: { turnOpen: false, offset: readFileSync(path).length }, session: relaunchedAt({ engine: 'pi', transcriptPath: path }) })
+      expect(answer).toMatchObject({ turn: { turnOpen: false }, frames: [] })
+      expect(await run.drained('t')).toEqual([])
+    } finally { await run.close() }
   })
 
   it('makes the turn ops a Stop, a cancel and a message make, each fenced to the turn it names', async () => {
