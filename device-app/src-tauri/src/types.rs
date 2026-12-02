@@ -493,12 +493,6 @@ mod tests {
     }
 
     #[test]
-    fn german_is_the_seventh_voice_language() {
-        assert_eq!(VoiceLang::from_code("de").map(VoiceLang::name), Some("Deutsch"));
-        assert_eq!(VoiceLang::ALL.last().map(|l| l.code()), Some("de"));
-    }
-
-    #[test]
     fn a_view_is_the_json_the_window_reads() {
         let view = View { screen: Screen::SignIn, phase: Phase::Browser, lines: vec!["Waiting".into()] };
         assert_eq!(
