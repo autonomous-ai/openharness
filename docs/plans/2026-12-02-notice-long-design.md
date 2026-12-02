@@ -239,6 +239,39 @@ again. Unplugged: the slots go with the session's rows.
 
 No dial skill eval runs with a real Claude Code or Codex in this work; only the eval's suites that spend no tokens, when its files are touched.
 
+## Late decisions (Diego 2026-12-02, after trying 0.7.9 + 0.1.7)
+
+Diego tried the released CLI 0.7.9 and round firmware 0.1.7 on a real dial: the agent's face kept the notice's bubble
+(`Waiting · …`) under its name with the bell at 1, and the dial stayed on that face. Two changes, built in this branch.
+
+**D1. A Needs you notice takes the screen even when the person is with its agent.** A `--waiting` notice, or one with no
+flag, on a dial that says `needs` takes the screen also when the daemon holds the person present (`rule:present`). This
+reverses the 2026-11-30 choice ("no taking the screen while the person sits with the agent"). The sound stays as it is:
+a present notice does not ring. `--proceeding` still never takes the screen. An agent's own wait and pane rows keep
+today's present rule, as D1 names notices alone.
+
+- Today a present card is `needQuiet` and gets no `newAt`, so it neither rings nor takes, and `Needs.cardRow` sets
+  `takes: !proceeds && !present`. Now, on a dial that says `needs`, a present card is made new (`newAt`) so it may take
+  the screen, with a mark kept in the daemon's memory alone that keeps it from ringing: the frame carries `take` and no
+  `ring`, and gains no field. A card row's `takes` is `!proceeds`.
+- Unchanged: its rouse at its turn's end with the person gone rings as today, and the hour's limits count as today.
+- The firmware already takes the screen on `take` with no `ring`; a check in `test_touch_ui.py` holds it from the
+  agent's own face.
+- `docs/product-measurement.md`: `dial_notice_present` still counts a notice held quiet; on a dial that says `needs` it
+  now takes the screen with no ring. No count is added.
+
+**D2. At its agent's next turn start, the agent's face stops showing the notice's bubble.** The card stays behind the
+bell and on its page until it is answered, `--done`, or closed for any reason there is today; only the agent's face lets
+it go from the new turn on.
+
+- Today the card is shown on the agent's face as a question (`shown:`), and the round dial keeps it through every turn
+  (`cableSession.ts` `reholdNotice`: "nothing to a round dial").
+- Now, for a round dial that says `needs`, that agent's turn start sends `question.close` for the notice's question, and
+  the card is marked off the face, so `Notices.send` does not put it back. It is on the face again only when it is new
+  again (a rouse, or a new notice). A Harness Pro keeps today's behavior.
+- The firmware's `question.close` leaves the needs rows and the bell's count as they are; a check in
+  `test_cable_needs.py` or `test_touch_ui.py` holds it.
+
 ## Where the code goes
 
 | File | Change |
