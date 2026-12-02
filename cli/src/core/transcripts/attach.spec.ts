@@ -2247,11 +2247,11 @@ it.each(['store-hold', 'binding', 'removed'])('keeps an initial worker reader on
 
 describe('a turn the core followed when Harness started a new engine under it', () => {
   const ABORTED = { type: 'turn_ended' as const, payload: { aborted: true } }
-  /** The core's turn as the funnel keeps it: an end told ends it. */
+  /** The core's turn as the funnel keeps it, by when it opened: an end told ends it. */
   const following = () => {
-    const turn = { running: true }
-    const emit = vi.fn<AttachDeps['emit']>((_id, events) => { if (events.some(event => event.type === 'turn_ended')) turn.running = false })
-    return { turn, emit, turnRunning: () => turn.running }
+    const turn: { startedAt?: number } = { startedAt: 1 }
+    const emit = vi.fn<AttachDeps['emit']>((_id, events) => { if (events.some(event => event.type === 'turn_ended')) delete turn.startedAt })
+    return { turn, emit, turnRunning: () => turn.startedAt !== undefined }
   }
   /** A session at work when Harness replaced its engine (a restart, a retarget, a move): the old process is gone, and
    *  the mark is where the new one's writing begins. */
@@ -2350,7 +2350,7 @@ describe('a turn the core followed when Harness started a new engine under it', 
     await run.attach.attachSession(s)
     await run.attach.attachSession(s, true)
     expect(ends(run)).toEqual([])
-    expect(core.turn.running).toBe(true)
+    expect(core.turn.startedAt).toBe(1)
   })
 
   it('leaves the turn to what the new engine wrote after the restart, when it wrote before its attach', async () => {
@@ -2423,9 +2423,19 @@ describe('a turn the core followed when Harness started a new engine under it', 
   it('tells no end for a turn a Cancel ended while its attach read', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const { run, s, core } = relaunched('pi')
-    vi.mocked(run.deps.runtimeProfiles.ingestConfig).mockImplementationOnce(async () => { core.turn.running = false; return false })
+    vi.mocked(run.deps.runtimeProfiles.ingestConfig).mockImplementationOnce(async () => { delete core.turn.startedAt; return false })
     await run.attach.attachSession(s)
     expect(ends(run)).toEqual([])
+  })
+
+  it('ends the turn it found open, never one the new engine began while its attach read', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s, core } = relaunched('pi')
+    // The person typed into the new engine's terminal at once, and its start reached the core before this end.
+    vi.mocked(run.deps.runtimeProfiles.ingestConfig).mockImplementationOnce(async () => { core.turn.startedAt = 2; return false })
+    await run.attach.attachSession(s)
+    expect(ends(run)).toEqual([])
+    expect(core.turn.startedAt).toBe(2)
   })
 
   it('leaves the ends of a recovery attach to its replacement', async () => {
