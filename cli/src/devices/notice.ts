@@ -10,7 +10,7 @@
  */
 import { basename } from 'node:path'
 import {
-  composeNotice, isNoticeCard, isNoticeResult, NOTICE_CARD_ID, NOTICE_LIST_ANSWER_MAX, NOTICE_SESSION, noticeFolder,
+  composeNotice, isNoticeCard, isNoticeResult, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX, NOTICE_SESSION, noticeFolder,
   parseNotice, type NoticeAsk,
 } from '../lib/dialNotice.js'
 import { askDevices } from './listenerClient.js'
@@ -84,8 +84,10 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
     deps.err(NOTICE_USAGE)
     return 1
   }
+  // The whole text, for a dial that shows more than the line: sent only when the line cut it.
+  const full = composeNotice(question, suggest, state, NOTICE_FULL)
   let reason: string | undefined
-  const answer = await ask({ type: 'notice', text, ...caller }, { why: (said) => { reason = said } })
+  const answer = await ask({ type: 'notice', text, ...(full !== text && { full }), ...caller },{ why: (said) => { reason = said } })
   const said = typeof answer === 'object' ? answer?.result : undefined
   // The listener's own rate (429) refuses a loop of notices before the devices hear them: over a limit all the same.
   const result = answer === 429 ? 'limited' : isNoticeResult(said) ? said : 'no dial'
