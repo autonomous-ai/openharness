@@ -2308,7 +2308,7 @@ static int needs_lines(const ht_need_t *row, const char **text, const ht_lv_line
         *line = whole->line;
         return whole->lines;
     }
-    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];   // 384 B: off the stack
+    static EXT_RAM_BSS_ATTR ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];   // 384 B: off the stack and internal RAM
     *text = row->text[0] ? row->text : "Needs your answer";
     *line = laid;
     return needs_layout(*text, laid);
