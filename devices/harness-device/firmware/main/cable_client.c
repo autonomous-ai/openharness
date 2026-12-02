@@ -379,8 +379,9 @@ bool cable_client_clarify(const char *id, const char *request)
 
 bool cable_client_needs_text(const char *id)
 {
-    // Only an id the answer could name back whole (handle_needs_text).
-    if (!id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id) return false;
+    // Only of a daemon that answers it, and an id the answer could name back whole (handle_needs_text).
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id) return false;
     cJSON *root = msg("needs.text");
     msg_string(&root, "id", id);
     return send_json(root);
