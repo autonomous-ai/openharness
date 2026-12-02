@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { agentProject, aliasRepository, canonicalRepository, createAgentProjectReader, type AgentProject } from './agentProject.js'
+import { createFolderCheck, type FolderAnswer } from './folderCheck.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
 const roots: string[] = []
@@ -259,6 +260,41 @@ describe('owning-machine project metadata', () => {
     expect(calls).toBe(1051)
     finish()
     await Promise.all([first, ...rest])
+  })
+})
+
+describe('a folder on a computer that does not answer (Windows)', () => {
+  // Three rows on three computers nobody answers (TEST-NET-1), each a share root of its own.
+  const DEAD = ['//192.0.2.1/x/p', '//192.0.2.2/x/p', '//192.0.2.3/x/p']
+
+  it('is read with no call on it: with the start\'s look, two calls in all wait on such computers', async () => {
+    // On Windows the workspaces read every agent's folder in the core's process, beside the start's look
+    // (lib/folderCheck.ts `warm`). Each stat of such a folder holds one of libuv's four pool threads for 43 s: here a
+    // stat never settles, and the most pending at once is counted.
+    const pending: string[] = []
+    let most = 0
+    const stat = (path: string) => new Promise<never>(() => { pending.push(path); most = Math.max(most, pending.length) })
+    const folders = createFolderCheck({
+      platform: 'win32', stat, known: () => [], realpath: (path) => path, now: () => 0,
+      after: () => ({ promise: new Promise(() => {}), cancel: () => {} }), log: () => {},
+    })
+    // The Git read stats its folder first (repositoryPaths).
+    const reader = createAgentProjectReader(async (cwd) => stat(cwd), (cwd) => folders.check(cwd))
+    for (const cwd of DEAD) void reader.read(cwd, 0)
+    void folders.warm(DEAD)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(most).toBe(2)
+  })
+
+  it('is what was read there last, or a folder with no Git facts, and nothing more is asked', async () => {
+    let answer: FolderAnswer = 'folder'
+    const lookup = vi.fn(async (cwd: string): Promise<AgentProject> => ({ name: 'p', cwd, root: '/r', remote: null, branch: 'main' }))
+    const reader = createAgentProjectReader(lookup, async () => answer)
+    const read = await reader.read(DEAD[0]!, 0)
+    answer = 'not-answering'
+    expect(await reader.read(DEAD[0]!, 20_000)).toBe(read)
+    expect(await reader.read(DEAD[1]!, 20_000)).toEqual({ name: 'p', cwd: DEAD[1], root: null, remote: null, branch: null })
+    expect(lookup).toHaveBeenCalledTimes(1)
   })
 })
 
