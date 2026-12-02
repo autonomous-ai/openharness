@@ -297,6 +297,15 @@ describe('the DSH viewers service', () => {
       expect(console.warn).toHaveBeenCalledWith('[dsh] blender viewer failed to start · string')
     })
 
+    it('says why a verdict could not be watched, as nothing else hears it', async () => {
+      // The watch runs once the folder answered, off the look that asked it: a throw there would end the viewers'
+      // process as an unhandled rejection.
+      const { verdicts, attach } = setup()
+      verdicts.watch.mockImplementationOnce(() => { throw new Error('EACCES') })
+      attach(agent())
+      await vi.waitFor(() => expect(console.warn).toHaveBeenCalledWith('[dsh] blender verdict watch failed · Error'))
+    })
+
     it('detaching stops the watch and the viewer and forgets what the frame said', async () => {
       const { port, published, viewers, verdicts, attach, detach } = setup()
       viewers.deps.onUrl('a1', 'http://127.0.0.1:7000')
