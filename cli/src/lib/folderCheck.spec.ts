@@ -393,23 +393,152 @@ describe('folderCheck', () => {
     expect([system.answer, data.answer]).toEqual(['folder', 'folder'])
   })
 
-  it('Windows: a root that answered within its bound needs no slot after; one that missed a bound needs one again', async () => {
+  it('Windows: a root that answered within its bound needs no slot; past a missed bound its call holds one until it settles', async () => {
     const folders = rig()
     const nas = '\\\\nas\\s\\p'
+    const [d0, d1, d2] = DEAD
     await folders.ask(nas)
     await folders.resolve(nas, 'dir')
-    await folders.ask(DEAD[0])
-    await folders.ask(DEAD[1])
+    await folders.ask(d0)
+    await folders.ask(d1)
     await folders.ask(nas)
-    expect(folders.calls).toEqual([nas, DEAD[0], DEAD[1], nas])
-    // The NAS stops answering while the two dead calls hold both slots.
+    expect(folders.calls).toEqual([nas, d0, d1, nas])
+    // The NAS stops answering while two dead calls hold both slots: past its bound its call holds a third pool thread,
+    // so a slot is handed over only once two of the three have ended.
     await folders.advance(2_000)
+    await folders.ask(d2)
+    await folders.reject(d0, 'UNKNOWN')
+    expect(folders.calls).toEqual([nas, d0, d1, nas])
+    await folders.reject(d1, 'UNKNOWN')
+    expect(folders.calls).toEqual([nas, d0, d1, nas, d2])
+    // It is no longer known to answer: its next call waits for a slot as any.
     await folders.reject(nas, 'UNKNOWN')
     await folders.advance(60_000)
+    await folders.ask(d0)
     const next = await folders.ask(nas)
     await folders.advance(2_000)
     expect(next.answer).toBe('not-answering')
-    expect(folders.calls).toEqual([nas, DEAD[0], DEAD[1], nas])
+    expect(folders.calls).toEqual([nas, d0, d1, nas, d2, d0])
+  })
+
+  it('Windows: a network error makes no root known to answer', async () => {
+    const folders = rig()
+    // Y: answered before, Z: never did; Windows answers both from its memory of a failure.
+    await folders.ask('Y:\\p')
+    await folders.resolve('Y:\\p', 'dir')
+    for (const path of ['Y:\\p', 'Z:\\p']) {
+      const fast = await folders.ask(path)
+      await folders.reject(path, 'UNKNOWN')
+      expect(fast.answer, path).toBe('missing')
+    }
+    await folders.ask(DEAD[0])
+    await folders.ask(DEAD[1])
+    // Windows' memory lapses and the next call may take 43 s: each waits for a slot as any root not known to answer.
+    const y = await folders.ask('Y:\\p')
+    const z = await folders.ask('Z:\\p')
+    expect(folders.calls).toEqual(['Y:\\p', 'Y:\\p', 'Z:\\p', DEAD[0], DEAD[1]])
+    await folders.advance(2_000)
+    expect([y.answer, z.answer]).toEqual(['not-answering', 'not-answering'])
+  })
+
+  it('Windows: on a known drive a folder that does not answer is remembered alone, and the drive needs no slot', async () => {
+    const folders = rig('win32', { known: ['c:'] })
+    // A folder under c: that is a link to a share whose computer does not answer.
+    const linked = 'C:\\work\\nas', app = 'C:\\work\\app'
+    const dead = await folders.ask(linked)
+    await folders.advance(2_000)
+    expect(dead.answer).toBe('not-answering')
+    // Until Windows ends it, it holds a pool thread: a slot, as a call on a root not known to answer.
+    await folders.ask(DEAD[0])
+    await folders.ask(DEAD[1])
+    expect(folders.calls).toEqual([linked, DEAD[0]])
+    await folders.reject(linked, 'UNKNOWN')
+    expect(folders.calls).toEqual([linked, DEAD[0], DEAD[1]])
+    // Both slots held by computers that do not answer: another folder on c: is asked at once.
+    const healthy = await folders.ask(app)
+    expect(folders.calls).toEqual([linked, DEAD[0], DEAD[1], app])
+    await folders.resolve(app, 'dir')
+    expect(healthy.answer).toBe('folder')
+    expect((await folders.ask(linked)).answer).toBe('not-answering')
+    expect(folders.calls).toHaveLength(4)
+  })
+
+  it('Windows: a known drive: one call a folder, its folders at once', async () => {
+    const folders = rig('win32', { known: ['c:'] })
+    const first = await folders.ask('C:\\a')
+    const same = await folders.ask('C:\\a')
+    const other = await folders.ask('C:\\b')
+    expect(folders.calls).toEqual(['C:\\a', 'C:\\b'])
+    await folders.resolve('C:\\a', 'dir')
+    await folders.resolve('C:\\b', 'file')
+    expect([first.answer, same.answer, other.answer]).toEqual(['folder', 'folder', 'missing'])
+    expect(folders.calls).toEqual(['C:\\a', 'C:\\b'])
+  })
+
+  it('Windows: a network error on a known drive is missing, even on a folder of it that once passed the bound', async () => {
+    const folders = rig('win32', { known: ['c:'] })
+    // A full pool: a stat on c: waits behind calls on computers that do not answer, then answers.
+    const busy = await folders.ask('C:\\work')
+    await folders.advance(2_000)
+    expect(busy.answer).toBe('not-answering')
+    await folders.resolve('C:\\work', 'dir')
+    for (const path of ['C:\\work', 'C:\\other']) {
+      const seen = await folders.ask(path)
+      await folders.reject(path, 'UNKNOWN')
+      expect(seen.answer, path).toBe('missing')
+    }
+  })
+
+  it('Windows: a share that answers in 700 ms is judged by each call\'s own bound, not by what its callers had left', async () => {
+    const folders = rig()
+    const nas = ['a', 'b', 'c', 'd'].map((name) => `\\\\nas\\s\\${name}`)
+    const seen: { readonly answer: FolderAnswer | undefined }[] = []
+    for (const path of nas) seen.push(await folders.ask(path))
+    // One call a root: each starts when the one before it answers, the third 600 ms before its callers' bound.
+    for (const path of nas.slice(0, 3)) {
+      await folders.advance(700)
+      await folders.resolve(path, 'dir')
+    }
+    expect(seen.map((check) => check.answer)).toEqual(['folder', 'folder', 'not-answering', 'not-answering'])
+    expect(folders.lines).toEqual([])
+    // Every call answered within its own bound: known, it needs no slot.
+    await folders.ask(DEAD[0])
+    await folders.ask(DEAD[1])
+    await folders.ask('\\\\nas\\s\\e')
+    expect(folders.calls).toEqual([...nas.slice(0, 3), DEAD[0], DEAD[1], '\\\\nas\\s\\e'])
+  })
+
+  it('Windows: a slot handed over just before its caller\'s bound: the call is judged on its own', async () => {
+    const folders = rig()
+    const nas = '\\\\nas\\s\\p'
+    await folders.ask(DEAD[0])
+    await folders.ask(nas)
+    const drive = await folders.ask('E:\\work')
+    await folders.advance(1_999)
+    await folders.resolve(nas, 'dir')
+    await folders.advance(1)
+    expect(drive.answer).toBe('not-answering')
+    await folders.advance(1)
+    await folders.resolve('E:\\work', 'dir')
+    expect(folders.lines).toEqual([DOES_NOT_ANSWER])
+    // E: answered 2 ms into its call: known, it needs no slot.
+    await folders.ask(DEAD[1])
+    await folders.ask('E:\\work')
+    expect(folders.calls).toEqual([DEAD[0], nas, 'E:\\work', DEAD[1], 'E:\\work'])
+  })
+
+  it('Windows: a root that answers only past its bound is said not to answer once, and to answer again within it', async () => {
+    const folders = rig()
+    const path = '\\\\slow\\s\\p'
+    for (let pass = 0; pass < 3; pass++) {
+      await folders.ask(path)
+      await folders.advance(3_000)
+      await folders.resolve(path, 'dir')
+    }
+    expect(folders.lines).toEqual([DOES_NOT_ANSWER])
+    await folders.ask(path)
+    await folders.resolve(path, 'dir')
+    expect(folders.lines).toEqual([DOES_NOT_ANSWER, ANSWERS_AGAIN])
   })
 
   it('Windows: warm: the start waits one bound, one call a root', async () => {
@@ -451,6 +580,29 @@ describe('folderCheck', () => {
     folders.endWarm()
     await folders.ask(d3)
     expect(folders.calls).toEqual([d1, d2, 'C:\\a', 'C:\\b', d3])
+  })
+
+  it('Windows: warm: until endWarm a check that finds no slot answers at once, with no memory', async () => {
+    const folders = rig('win32', { known: ['c:'] })
+    const [d1, d2, d3] = DEAD
+    const d4 = '\\\\192.0.2.4\\x\\p'
+    const warmed = folders.warm([d1, d2])
+    await flush()
+    await folders.advance(2_000)
+    await warmed
+    // A row on a root the start's look never saw (the cwd repair moved it): the restore asks its rows one after
+    // another, so none waits a bound for a slot.
+    expect((await folders.ask(d3)).answer).toBe('not-answering')
+    expect(folders.calls).toEqual([d1, d2])
+    await folders.reject(d1, 'UNKNOWN')
+    await folders.ask(d3)
+    expect(folders.calls).toEqual([d1, d2, d3])
+    // After the start a check waits for a slot within its bound again.
+    folders.endWarm()
+    const later = await folders.ask(d4)
+    expect(later.answer).toBeUndefined()
+    await folders.reject(d2, 'UNKNOWN')
+    expect(folders.calls).toEqual([d1, d2, d3, d4])
   })
 
   it('macOS and Linux: warm asks nothing', async () => {
@@ -538,6 +690,21 @@ describe('folderCheck', () => {
     expect(full.calls).toEqual([path, DEAD[1], DEAD[2], path])
   })
 
+  it('Windows: again: only the path asked again', async () => {
+    const folders = rig()
+    const [row, other] = ['\\\\192.0.2.1\\x\\a', '\\\\192.0.2.1\\x\\b']
+    await folders.ask(row)
+    await folders.advance(2_000)
+    await folders.reject(row, 'UNKNOWN')
+    await folders.advance(8_000)
+    folders.again(row)
+    // A held pass checks another row on the same computer before the person's restart reaches its own check.
+    expect((await folders.ask(other)).answer).toBe('not-answering')
+    expect(folders.calls).toEqual([row])
+    await folders.ask(row)
+    expect(folders.calls).toEqual([row, row])
+  })
+
   it('again on a root never asked keeps nothing, on every platform', async () => {
     for (const platform of ['win32', 'darwin'] as const) {
       const folders = rig(platform)
@@ -606,29 +773,45 @@ describe('folderCheck', () => {
     expect(folders.canonical(`C:\\f${CANONICAL_KEPT}`)).toBe(`real C:\\f${CANONICAL_KEPT}`)
 
     const roots = rig('win32', { known: ['c:'] })
-    const busy = DEAD[0], quiet = '\\\\h\\s\\p'
-    // The three oldest roots: c:, which known() names and which then stops answering; one whose call never ends; one
-    // remembered as not answering.
-    await roots.ask('C:\\x')
+    const local = 'C:\\x', busy = DEAD[0], quiet = '\\\\h\\s\\p'
+    // The three oldest: a folder on c: (known() names its drive, so its memory is its own) remembered as not answering;
+    // a root whose call never ends; a root remembered as not answering.
+    await roots.ask(local)
     await roots.ask(busy)
     await roots.ask(quiet)
     await roots.reject(quiet, 'UNKNOWN')
     await roots.advance(2_000)
-    await roots.reject('C:\\x', 'UNKNOWN')
+    await roots.reject(local, 'UNKNOWN')
     for (let n = 3; n < ROOTS_KEPT; n++) {
       await roots.ask(`\\\\h${n}\\s\\p`)
       await roots.resolve(`\\\\h${n}\\s\\p`, 'dir')
     }
-    expect((await roots.ask(quiet)).answer).toBe('not-answering')
+    for (const path of [local, quiet]) expect((await roots.ask(path)).answer, path).toBe('not-answering')
     const calls = roots.calls.length
-    await roots.ask('\\\\new\\s\\p')
-    await roots.resolve('\\\\new\\s\\p', 'dir')
-    // The 257th root: the oldest idle one known() does not name leaves, and its memory with it.
+    // Two more: the two oldest idle ones leave, and their memory with them; the one with a pending call stays.
+    for (const path of ['\\\\new1\\s\\p', '\\\\new2\\s\\p']) {
+      await roots.ask(path)
+      await roots.resolve(path, 'dir')
+    }
+    await roots.ask(local)
     await roots.ask(quiet)
-    expect(roots.calls).toHaveLength(calls + 2)
-    await roots.reject(quiet, 'UNKNOWN')
-    expect((await roots.ask('C:\\y')).answer).toBe('not-answering')
+    expect(roots.calls).toHaveLength(calls + 4)
     await roots.ask(`${busy}\\q`)
-    expect(roots.calls).toHaveLength(calls + 2)
+    expect(roots.calls).toHaveLength(calls + 4)
+  })
+
+  it('Windows: a canonical path is taken once, and the one answered least recently leaves first', async () => {
+    const folders = rig('win32', { known: ['c:'] })
+    for (let n = 0; n < CANONICAL_KEPT; n++) {
+      await folders.ask(`C:\\f${n}`)
+      await folders.resolve(`C:\\f${n}`, 'dir')
+    }
+    await folders.ask('C:\\f0')
+    await folders.resolve('C:\\f0', 'dir')
+    expect(folders.realpaths.filter((path) => path === 'C:\\f0')).toEqual(['C:\\f0'])
+    await folders.ask(`C:\\f${CANONICAL_KEPT}`)
+    await folders.resolve(`C:\\f${CANONICAL_KEPT}`, 'dir')
+    expect(folders.canonical('C:\\f0')).toBe('real C:\\f0')
+    expect(folders.canonical('C:\\f1')).toBeUndefined()
   })
 })
