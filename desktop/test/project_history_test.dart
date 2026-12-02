@@ -81,4 +81,26 @@ void main() {
       expect(history.recent('local'), ['/code/project']);
     },
   );
+
+  // Cmd-N opens on the folder last started in, after a restart too: one gone
+  // from its machine must not come back as the default.
+  test('a folder gone from its machine is forgotten there, '
+      'across a restart', () async {
+    final store = _Store();
+    final history = ProjectHistory(store);
+    await history.select('local', '/code/kept');
+    await history.select('local', '/code/gone', launched: true);
+    await history.select('remote', '/code/gone');
+
+    await history.forget('remote', '/code/gone');
+    expect(history.lastLaunched?.folder, '/code/gone');
+    await history.forget('local', '/code/gone');
+
+    final restored = ProjectHistory(store);
+    await restored.load();
+    expect(restored.lastLaunched, isNull);
+    expect(restored.selected('local'), isNull);
+    expect(restored.recent('local'), ['/code/kept']);
+    expect(restored.recent('remote'), isEmpty);
+  });
 }
