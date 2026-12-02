@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/new_agent_draft.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
+import 'package:harness_mobile/phone/tty_controls.dart' show TtyFormRow;
 import 'package:harness_mobile/state/app_state.dart';
 
 import 'edge_fixture.dart';
@@ -71,10 +72,13 @@ void main() {
     String? folder,
     List<Agent>? agents,
     Map<String, Map<String, dynamic>> answers = const {},
+    String? remembered,
   }) async {
     setPhone(tester, largePhone);
     final conn = _SlowGitConn(answers);
     final app = edgeApp(conn: conn, agents: agents ?? [edgeAgent('a')]);
+    // The folder last chosen on this machine: New's default before the latest harness's.
+    if (remembered != null) await app.projectHistory.select('m', remembered);
     await tester.pumpWidget(
       phoneApp(
         Builder(
@@ -104,6 +108,75 @@ void main() {
     await tester.pump(const Duration(seconds: 3));
     app.dispose();
     await tester.pump(const Duration(seconds: 30));
+  }
+
+  /// What the form's [label] row says.
+  String row(WidgetTester tester, String label) => tester
+      .widget<TtyFormRow>(
+        find.byWidgetPredicate(
+          (widget) => widget is TtyFormRow && widget.label == label,
+        ),
+      )
+      .value;
+
+  // Phone New Harness, 2026-12-02: the remembered folder was a worktree since deleted. The
+  // machine reads a gone folder as "not a repository", so Start sent it as `cwd` and the machine
+  // refused with CWD_NOT_FOUND.
+  const gone = '/Users/x/harnesses/worktrees/repo/misty-quartz';
+
+  testWidgets('a remembered folder gone from the computer is dropped, '
+      'forgotten, and never sent', (tester) async {
+    final (:app, :conn) = await openNew(
+      tester,
+      remembered: gone,
+      answers: {
+        'fs_list_dir': {'error': 'NOT_FOUND'},
+      },
+    );
+    expect(conn.reads.single.path, gone);
+    // Start pressed while the folder is still being checked waits, then sends nothing.
+    await tapInView(tester, find.text('Start'));
+    await frames(tester);
+    conn.reads.single.answer.complete(_notARepository);
+    await frames(tester, count: 20);
+
+    expect(conn.payloads['fs_list_dir']?.single['path'], gone);
+    expect(row(tester, 'project'), 'Choose a project');
+    expect(
+      find.text(
+        '✗ misty-quartz is no longer on studio. Choose another project.',
+      ),
+      findsOneWidget,
+    );
+    expect(conn.created, isEmpty);
+    expect(app.projectHistory.selected('m'), isNull);
+    expect(app.projectHistory.recent('m'), isNot(contains(gone)));
+    // Nothing to start in: the button asks for a project instead.
+    expect(find.text('Start'), findsNothing);
+    await close(tester, app);
+  });
+
+  for (final (name, listing) in [
+    ('could not say', {'error': 'UNREACHABLE'}),
+    ('lists it', {'path': gone, 'entries': <Object>[]}),
+  ]) {
+    testWidgets('a folder that is not a repository, which the computer '
+        '$name, stays and starts plainly', (tester) async {
+      final (:app, :conn) = await openNew(
+        tester,
+        remembered: gone,
+        answers: {'fs_list_dir': listing},
+      );
+      await tapInView(tester, find.text('Start'));
+      await frames(tester);
+      conn.reads.single.answer.complete(_notARepository);
+      await frames(tester, count: 20);
+
+      expect(find.textContaining('is no longer on'), findsNothing);
+      expect(conn.created.single['cwd'], gone);
+      expect(app.projectHistory.recent('m'), contains(gone));
+      await close(tester, app);
+    });
   }
 
   testWidgets('Start during the read waits for it and starts in a worktree, '

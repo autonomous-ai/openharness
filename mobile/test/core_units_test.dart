@@ -844,6 +844,32 @@ void main() {
       expect(again.hasSelection('m'), isTrue);
     });
 
+    test('a folder gone from its machine is forgotten there, and only '
+        'there', () async {
+      final storage = MemoryKeyValueStore();
+      final history = ProjectHistory(storage);
+      await history.select('m', '/w/a');
+      await history.select('m', '/w/gone');
+      await history.select('n', '/w/gone');
+
+      await history.forget('m', '/w/gone');
+
+      expect(history.selected('m'), isNull);
+      expect(history.recent('m'), ['/w/a']);
+      expect(history.selected('n'), '/w/gone');
+      final again = ProjectHistory(storage);
+      await again.load();
+      expect(again.selected('m'), isNull);
+      expect(again.recent('m'), ['/w/a']);
+      expect(again.recent('n'), ['/w/gone']);
+
+      // Not the selection: it stays chosen.
+      await again.select('m', '/w/b');
+      await again.forget('m', '/w/a');
+      expect(again.selected('m'), '/w/b');
+      expect(again.recent('m'), ['/w/b']);
+    });
+
     test(
       'recent folders survive a store that cannot be read or written',
       () async {

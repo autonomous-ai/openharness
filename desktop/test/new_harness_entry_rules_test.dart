@@ -315,6 +315,31 @@ void main() {
     },
   );
 
+  // Phone New Harness, 2026-12-02: a folder the phone remembered was gone
+  // from the computer and Start failed on it. New Harness here opens on a
+  // fresh project; a folder chosen before is only offered, never the default.
+  testWidgets('a remembered folder is not the project New Harness opens on', (
+    tester,
+  ) async {
+    await mount(tester, store: false, workingPane: false, history: false);
+    await app.projectHistory.select('m', '/work/misty-quartz');
+    expect(app.projectHistory.selected('m'), '/work/misty-quartz');
+    expect(app.projectHistory.recent('m'), ['/work/misty-quartz']);
+
+    await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+
+    expect(box(tester).project.folder, isNull);
+    expect(box(tester).project.generated, isNotNull);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('new-harness-field-project')),
+        matching: find.textContaining('misty-quartz', findRichText: true),
+      ),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'first launch needs only Enter and saves choices when the embedded form closes',
     (tester) async {
