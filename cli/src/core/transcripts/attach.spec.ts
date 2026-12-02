@@ -2397,6 +2397,18 @@ describe('a turn the core followed when Harness started a new engine under it', 
     expect(run.deps.settled).not.toHaveBeenCalled()
   })
 
+  it('a SessionStart again once the new engine\'s own turn is over reads that turn as any finished one', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { run, s } = relaunched('pi')
+    await run.attach.attachSession(s)
+    appendFileSync(s.transcriptPath!, FINISHED.map(line => `${JSON.stringify(line)}\n`).join(''))
+    await run.attach.attachSession(s, true)
+    // The first attach's close only: the turn the second one found last is the new engine's, and over.
+    expect(logged(log, 'left the turn open at attach as history')).toHaveLength(1)
+    expect(run.deps.settled).toHaveBeenCalledExactlyOnceWith(s.sessionId)
+    expect(ends(run)).toHaveLength(1)
+  })
+
   it('tells the end once however many attaches read the mark', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const core = following()

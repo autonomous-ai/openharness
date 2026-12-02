@@ -840,6 +840,15 @@ describe('the other engines\' live streams, in their worker', () => {
       .toMatchObject({ abandoned: false, historyTurnOpen: true, lastStarted: started('new'), turn: { turnOpen: true } })
   })
 
+  it('says nothing died at a kept boundary once the new engine\'s own turn came after it: that turn is the history\'s last', async () => {
+    const run = setup()
+    const path = file([{ events: [started('old')], open: true }])
+    const boundary = readFileSync(path).length
+    appendFileSync(path, written('new') + `${JSON.stringify({ events: [{ type: 'turn_ended', payload: {} }], open: false })}\n`)
+    expect((await run.open('t1', 'pi', path, { abandonAt: boundary })).answer)
+      .toMatchObject({ abandoned: false, historyTurnOpen: false, lastStarted: started('new'), lastEnded: { aborted: false }, turn: { turnOpen: false } })
+  })
+
   it('opened again after its worker restarted, a turn closed at the boundary stays closed', async () => {
     const path = file([{ events: [started('old')], open: true }, reply]), run = tailing('pi', path)
     try {
