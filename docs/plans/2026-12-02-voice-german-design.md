@@ -24,7 +24,7 @@ on his dial: that is the live check (orchestrator, 2026-12-02).
 | Backend | `backend/src/lib/deepgramWav.ts` `VOICE_WAV_LANGS` | add `de` (its twin) |
 | Backend | `routes/cursor.ts`, `routes/voice.ts`, `lib/deviceWs.ts` | none: they gate on the two lists above |
 | CLI | `cli/src/devices/client.ts` `VOICE_LANGS` (Harness Device menu lines) | add `de`; "six" in comments becomes seven |
-| Desktop | `desktop/lib/devices/device_settings.dart` (options, the known-code list, `_languageLabel`) | add `de` / `Deutsch` |
+| Desktop | `desktop/lib/devices/device_settings.dart` (options, the known-code list, the read-only label) | add `de` / `Deutsch`; the three now read one map, `_voiceLanguages` (final review) |
 | Device app | `device-app/src-tauri/src/types.rs` `VoiceLang` | add `De` (`de`, `Deutsch`); `ALL` grows to 7 |
 | Mobile | `mobile/lib/phone/voice_language.dart` `voiceLanguages` | add `(code: 'de', name: 'Deutsch')`; a German phone then defaults to German |
 | TUI | `tui/src/hardware.rs` `LANGUAGES` | add `("de", "Deutsch")` |
