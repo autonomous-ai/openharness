@@ -43,6 +43,9 @@ export const DIAL_NOTICE_KINDS = ['proceeding', 'waiting', 'plain'] as const
 export const DIAL_WAITING_HEARD = ['claude', 'codex'] as const
 export const DIAL_WAITING_UNHEARD = ['claude_pane', 'codex_pane', 'other'] as const
 export const DIAL_WAITING_AGENTS = [...DIAL_WAITING_HEARD, ...DIAL_WAITING_UNHEARD] as const
+/** Those whose waiting card Clarify can end with no answer: Clarify is Claude Code's alone
+ * (docs/plans/2026-12-02-notice-long-design.md, D3). */
+export const DIAL_WAITING_CLARIFIED = ['claude'] as const
 /** From a waiting card's showing to its agent's close. */
 export const DIAL_WAITING_TIMES = ['under_30s', '30s_to_2m', '2m_to_10m', '10m_to_1h', 'over_1h'] as const
 /** Counted by older CLIs alone: the backend's report route takes them; this CLI sends none, no review reads one. */
@@ -108,6 +111,7 @@ export const DIAL_DEVICE_METRICS = [
   ...DIAL_WAITING_HEARD.flatMap(a => [`dial_notice_waiting_${a}_unprompted`, `dial_notice_waiting_${a}_maybe`,
     `dial_notice_waiting_${a}_none`] as const),
   ...DIAL_WAITING_UNHEARD.map(a => `dial_notice_waiting_${a}_unknown` as const),
+  ...DIAL_WAITING_CLARIFIED.map(a => `dial_notice_waiting_${a}_clarified` as const),
   // The second look (docs/plans/2026-11-26-needs-you-right-design.md, Part 5): `dial_nudge_<e>` a stop the devices said
   // yes to, `dial_nudge_<e>_rang` a notice of that agent rung while that stop was held after the yes, at most once a yes.
   ...DIAL_SKILL_ENGINES.flatMap(e => [`dial_nudge_${e}`, `dial_nudge_${e}_rang`] as const),

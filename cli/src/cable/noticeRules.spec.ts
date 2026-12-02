@@ -5,9 +5,9 @@ import { NOTICE_RULES } from './noticeRules.js'
 
 const SRC = join(__dirname, '..')
 
-describe('the rules that are written and off', () => {
-  it('Clarify is off', () => {
-    expect(NOTICE_RULES).toEqual({ clarify: false })
+describe('the rules of the notices', () => {
+  it('Clarify is on', () => {
+    expect(NOTICE_RULES).toEqual({ clarify: true })
   })
 
   // Every other unit takes the rules it is given, so one place says which ship, and its specs run each both ways.

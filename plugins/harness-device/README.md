@@ -110,13 +110,16 @@ asks. The answer asks when its last 400 characters hold a question mark (`?` or 
 continue one. Once a session has reported, the devices wait for its report, at most 6 s, before the dial hears its
 turn is done. A session's first stop does not wait.
 
-The devices say yes only when all four hold:
+The devices say yes only when all five hold:
 
 - a dial is attached;
 - the dial skill is on (the hook checks it);
 - the agent rang no notice in this turn: a notice rung in an earlier turn does not count, and another session's
   message to it starts no new turn;
-- the person is not with that agent.
+- the person is not with that agent;
+- the turn is not one the dial's Clarify started (Claude Code alone). That turn is the agent asking its question again,
+  so nothing in it rings: `harness device notify` there answers `not needed`, exits 0, writes nothing on stderr and
+  gives no id.
 
 On a yes, the hook stops the turn's end and gives the agent this reason:
 

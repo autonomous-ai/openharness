@@ -15,7 +15,7 @@ import { insideWindowsRoots } from '../lib/secureState.js'
 import { settingsText } from '../lib/settingsText.js'
 import { readSetup, readWritten, type DialEngine } from './dialSkillFiles.js'
 
-export const DIAL_SKILL_DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, one line]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.'
+export const DIAL_SKILL_DESCRIPTION = 'Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, a few sentences]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.'
 
 /** How every release's marker line opens, the one 0.6.58 wrote too: one rule knows them all, with no list of lines to
  *  keep. The period tells it from Harness's other files (`# Written by Harness,`, `:` or ` (`), none of which sits at a
@@ -36,7 +36,7 @@ The person has a Harness dial on their desk. It tells them an agent needs them, 
 
 Before you end a turn that leaves the person something to decide, answer or do, run once:
 
-    harness device notify "<the ask, in one line>" --suggest "<your recommendation, a few words>" --waiting
+    harness device notify "<the ask: what you need and why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting
 
 When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
 working.

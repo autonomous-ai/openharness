@@ -21,7 +21,7 @@ import {
   type DevicesListener, type ListenerHandler, type ListenerStream, type ListenerStreamHandler, type NoticeWho, type StreamEnd,
 } from './devicesListener.js'
 import type { TabsWrite } from '../cable/hosts/tabsLines.js'
-import type { NoticeAsk, NoticeCard, NoticeResult } from '../lib/dialNotice.js'
+import { composeNotice, NOTICE_FULL, type NoticeAsk, type NoticeCard, type NoticeResult } from '../lib/dialNotice.js'
 import { noticeCaller } from '../devices/notice.js'
 import { askDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
@@ -2670,6 +2670,16 @@ describe('notice', () => {
     ])
   })
 
+  it('a notice with its whole text hands both on', () => {
+    const asks: NoticeAsk[] = []
+    const handler = noticeHandler((ask) => { asks.push(ask); return { result: 'shown' } })
+    const question = 'a'.repeat(300)
+    const text = composeNotice(question, 'keep it', 'waiting')
+    const full = composeNotice(question, 'keep it', 'waiting', NOTICE_FULL)
+    expect(handler.handle(notice({ text, full, engine: 'claude', sessionId: 's-1' }), gone)).toStrictEqual({ result: 'shown' })
+    expect(asks[0]).toStrictEqual({ text, full, engine: 'claude', sessionId: 's-1' })
+  })
+
   it('notice answers a card\'s id only as the 8 lowercase hex the agent closes it by', () => {
     for (const id of ['3F9A1C2E', '3f9a1c2', '3f9a1c2e0', 'shown:3f9a1c2e']) {
       expect(noticeHandler(() => ({ result: 'shown', id })).handle(notice({ text: 'Connect the VPN' }), gone), id).toStrictEqual({ result: 'shown' })
@@ -2702,6 +2712,23 @@ describe('notice', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
+  // Each past one check alone: clean, within 480 letters and 956 bytes, longer than the line and of its state, but for one.
+  const cut = composeNotice('a'.repeat(300), 'keep it', 'waiting')
+  it.each<[string, unknown]>([
+    ['empty', ''],
+    ['a number', 7],
+    ['not clean', `${cut}\nb`],
+    ['481 letters', `Waiting · ${'a'.repeat(471)}`],
+    ['957 bytes', `Waiting · ${'€'.repeat(315)}a`],
+    ['the line itself', cut],
+    ['shorter than the line', cut.slice(0, -1)],
+    ['of another state', `Proceeding · ${'a'.repeat(300)}`],
+  ])('notice refuses a whole text the command would not send: %s', (_, full) => {
+    const notify = vi.fn((): { result: NoticeResult } => ({ result: 'shown' }))
+    expect(noticeHandler(notify).handle(notice({ text: cut, full, engine: 'claude', sessionId: 's-1' }), gone)).toBe(REFUSED)
+    expect(notify).not.toHaveBeenCalled()
+  })
+
   it('notice takes what harness device notify sends, from a folder whose name is cut before a space', () => {
     const asks: NoticeAsk[] = []
     const handler = noticeHandler((ask) => { asks.push(ask); return { result: 'shown' } })
@@ -2710,14 +2737,47 @@ describe('notice', () => {
     expect(asks).toStrictEqual([{ text: 'Connect the VPN', folder: 'a'.repeat(63) }])
   })
 
+  it('every pair the command composes passes', () => {
+    const asks: NoticeAsk[] = []
+    const handler = noticeHandler((ask) => { asks.push(ask); return { result: 'shown' } })
+    // For each state and suggestion one of these is a line cut by bytes alone, its one dropped letter the emoji: the line
+    // then has as many letters as its whole text.
+    const edges = Array.from({ length: 21 * 3 }, (_, i) => `${'€'.repeat(60 + Math.floor(i / 3))}${'a'.repeat(i % 3)}🙏`)
+    const questions = [...[10, 119, 121, 300, 700].map((n) => 'a'.repeat(n)), ...[10, 80, 100, 400].map((n) => '€'.repeat(n)), ...edges]
+    let sameLetters = 0
+    for (const state of [undefined, 'waiting', 'proceeding'] as const) {
+      for (const suggest of [undefined, 'keep it']) {
+        for (const question of questions) {
+          const text = composeNotice(question, suggest, state)
+          const full = composeNotice(question, suggest, state, NOTICE_FULL)
+          const ask = { text, ...(full !== text && { full }), engine: 'claude', sessionId: 's-1' }
+          expect(handler.handle(notice(ask), gone), full).toStrictEqual({ result: 'shown' })
+          expect(asks.at(-1)).toStrictEqual(ask)
+          if (full !== text && [...full].length === [...text].length) sameLetters++
+        }
+      }
+    }
+    expect(sameLetters).toBeGreaterThan(0)
+  })
+
   it('the notice handler is its two limits and handle; the longest notice fits', () => {
     const handler = noticeHandler(() => ({ result: 'shown' }))
     expect(Object.keys(handler).sort()).toEqual(['handle', 'maxBytes', 'perSecond'])
     expect(handler).toMatchObject({ maxBytes: NOTICE_MAX_BYTES, perSecond: NOTICE_PER_SECOND })
-    expect([NOTICE_MAX_BYTES, NOTICE_PER_SECOND]).toEqual([2048, 1])
+    expect([NOTICE_MAX_BYTES, NOTICE_PER_SECOND]).toEqual([4096, 1])
     const longest = notice({ text: '🙏'.repeat(120), engine: 'claude', sessionId: 'a'.repeat(128), folder: '🙏'.repeat(64) })
     expect(handler.handle(longest, gone)).toStrictEqual({ result: 'shown' })
     expect(Buffer.byteLength(JSON.stringify(longest))).toBeLessThanOrEqual(NOTICE_MAX_BYTES)
+  })
+
+  it('the longest message fits', () => {
+    // 956 quotes and backslashes: no 956 bytes of a whole text escape to more, though only 480 letters are one.
+    const text = `${'€'.repeat(79)}ab`
+    const full = '"\\'.repeat(478)
+    expect([Buffer.byteLength(text), Buffer.byteLength(full)]).toEqual([239, 956])
+    const longest = JSON.stringify(notice({ text, full, engine: 'claude', sessionId: 'a'.repeat(128), folder: '🙏'.repeat(64) }))
+    expect(Buffer.byteLength(longest)).toBeLessThan(3 * 1024)
+    expect(Buffer.byteLength(longest)).toBeLessThanOrEqual(NOTICE_MAX_BYTES)
   })
 
   describe.skipIf(process.platform === 'win32')('on a real listener', () => {

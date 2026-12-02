@@ -4,6 +4,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { NOTICE_FULL_MAX_BYTES, NOTICE_LINE_MAX_BYTES } from '../lib/dialNotice.js'
 import { NOTICES_FILE, NOTICES_FILE_MAX_BYTES, NoticeFile } from './noticeFile.js'
 import type { StoredNotice } from './notices.js'
 
@@ -85,6 +86,8 @@ const BAD_CARDS: Array<[string, Record<string, unknown>]> = [
   ['an id not shown:', { id: 'k1' }],
   ['an id of 65 letters', { id: `shown:${'k'.repeat(59)}` }],
   ['an empty line', { line: '' }],
+  ['a blank line', { line: ' ' }],
+  ['a line of spaces and line breaks', { line: ' \n\t ' }],
   ['a line of 240 bytes', { line: 'é'.repeat(120) }],
   ['a host of 33 letters', { host: 'h'.repeat(33) }],
   ['a null host', { host: null }],
@@ -97,6 +100,12 @@ const BAD_CARDS: Array<[string, Record<string, unknown>]> = [
   ['a prompted that is a string', { prompted: 'true' }],
   ['a null prompted', { prompted: null }],
   ['a prompted that is a number', { prompted: 1 }],
+  ['an empty full', { full: '' }],
+  ['a blank full', { full: ' ' }],
+  ['a full of spaces and line breaks', { full: ' \n\t ' }],
+  ['a full that is a number', { full: 7 }],
+  ['a null full', { full: null }],
+  ['a full of 957 bytes', { full: `${'é'.repeat(478)}x` }],
 ]
 
 // Not JSON, or JSON that is not an object: the shared reader's to set aside.
@@ -206,6 +215,61 @@ describe('the file of pending notices', () => {
     expect(store(file).noticeFile.load()).toStrictEqual(cards)
   })
 
+  it('a card\'s whole text is written and read back', () => {
+    const file = aFile()
+    const cards = [card(1, { full: 'Line 1, and the rest of what it asks' }), card(2)]
+    const { noticeFile, pending } = store(file, cards)
+    noticeFile.changed()
+    pending[0].run()
+    expect(store(file).noticeFile.load()).toStrictEqual(cards)
+  })
+
+  // Written by a build before the whole text: its cards read as they were, with no full.
+  it('an old file with no full reads as today', () => {
+    const file = aFile()
+    writeFileSync(file, fileOf([card(1), waiting(2)]))
+    const { noticeFile, logs } = store(file)
+    expect(noticeFile.load()).toStrictEqual([card(1), waiting(2)])
+    expect(logs).toEqual([])
+  })
+
+  // The file reads what the CLI sends (lib/dialNotice.ts): a limit of its own would drop a card the desk kept.
+  it('the limits are the CLI\'s', () => {
+    const file = aFile()
+    const widest = card(1, { line: 'x'.repeat(NOTICE_LINE_MAX_BYTES), full: 'x'.repeat(NOTICE_FULL_MAX_BYTES) })
+    writeFileSync(file, fileOf([widest]))
+    expect(store(file).noticeFile.load()).toStrictEqual([widest])
+    for (const over of [{ line: 'x'.repeat(NOTICE_LINE_MAX_BYTES + 1) }, { full: 'x'.repeat(NOTICE_FULL_MAX_BYTES + 1) }]) {
+      writeFileSync(file, fileOf([{ ...widest, ...over }]))
+      const { noticeFile, logs } = store(file)
+      expect(noticeFile.load()).toEqual([])
+      expect(logs).toEqual(['[device] notices · file dropped · shape'])
+    }
+  })
+
+  // The largest cards the desk makes: every field at its widest, the line and the whole text all quotes, each written as
+  // two bytes. Twenty of them fit, so a write never leaves a card out for its size.
+  it('twenty worst-case cards are written and read back whole', () => {
+    const file = aFile()
+    const cards = Array.from({ length: 20 }, (_, n) => card(n + 1, {
+      agentId: `a${n + 1}`.padEnd(64, 'a'),
+      keys: ['a', 'b', 'c', 'd'].map((letter) => letter.repeat(160)),
+      id: `shown:${String(n + 1).padStart(8, '0')}`.padEnd(64, '-'),
+      line: '"'.repeat(NOTICE_LINE_MAX_BYTES),
+      full: '"'.repeat(NOTICE_FULL_MAX_BYTES),
+      host: 'h'.repeat(32),
+      who: { name: 'n'.repeat(256), engine: 'e'.repeat(32), machine: 'm'.repeat(256) },
+      at: 1_800_000_000_000 + n,
+    }))
+    const { noticeFile, pending } = store(file, cards)
+    noticeFile.changed()
+    pending[0].run()
+    expect(statSync(file).size).toBeLessThan(80_000)
+    const next = store(file)
+    expect(next.noticeFile.load()).toStrictEqual(cards)
+    expect(next.logs).toEqual([])
+  })
+
   it('an empty set is an empty list', () => {
     const file = aFile()
     const { noticeFile, pending } = store(file)
@@ -264,7 +328,8 @@ describe('the file of pending notices', () => {
     expect(store(file).noticeFile.load()).toEqual([card(1)])
   })
 
-  it('a file at 32 KiB is read, one byte longer is not', () => {
+  it('a file at 96 KiB is read, one byte longer is not', () => {
+    expect(NOTICES_FILE_MAX_BYTES).toBe(96 * 1024)
     const file = aFile()
     const text = fileOf([card(1)])
     writeFileSync(file, text.padEnd(NOTICES_FILE_MAX_BYTES, ' '))
@@ -338,13 +403,15 @@ describe('the file of pending notices', () => {
     expect(store(file).noticeFile.load()).toEqual([card(1)])
   })
 
-  // Each quote is written as two bytes, so twenty of the largest cards a shape allows are past the file's limit.
+  // The desk's cards fit (above), but the shape lets a key or a name hold control characters, each written as six bytes
+  // (`\u0001`): twenty of the largest cards it allows are past the file's limit.
   it('a set too long for the file leaves its oldest cards out until it fits', () => {
     const file = aFile()
     const cards = Array.from({ length: 20 }, (_, n) => card(n + 1, {
       line: '"'.repeat(239),
-      keys: ['a', 'b', 'c', 'd'].map((letter) => letter.repeat(160)),
-      who: { name: '"'.repeat(256), engine: 'codex', machine: '"'.repeat(256) },
+      full: '"'.repeat(956),
+      keys: Array.from({ length: 4 }, () => '\u0001'.repeat(160)),
+      who: { name: '\u0001'.repeat(256), engine: 'codex', machine: '\u0001'.repeat(256) },
     }))
     const { noticeFile, pending } = store(file, cards)
     noticeFile.changed()

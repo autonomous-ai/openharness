@@ -377,6 +377,16 @@ bool cable_client_clarify(const char *id, const char *request)
     return send_json(root);
 }
 
+bool cable_client_needs_text(const char *id)
+{
+    // Only of a daemon that answers it, and an id the answer could name back whole (handle_needs_text).
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id) return false;
+    cJSON *root = msg("needs.text");
+    msg_string(&root, "id", id);
+    return send_json(root);
+}
+
 bool cable_client_notification_read(const char *agent_id, const char *read_token)
 {
     if (!agent_id || !agent_id[0] || strlen(agent_id) >= ID_MAX ||
@@ -1183,6 +1193,7 @@ static void handle_needs(const cJSON *p)
         if (n >= HT_NEEDS_MAX) break;
         ht_need_t *row = &rows[n];
         memset(row, 0, sizeof *row);
+        // Nothing shows the age any more, but a row whose `ageS` is not 0..86400 is malformed and dropped whole, as before.
         const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
         const char *kind = str_of(it, "kind");
         if (!need_text(it, "id", row->id, sizeof row->id, true) ||
@@ -1197,7 +1208,6 @@ static void handle_needs(const cJSON *p)
         else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
         else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
         else continue;
-        row->age_s = (uint32_t)age->valuedouble;
         // An unknown letter is a button of a later daemon's.
         for (const char *act = str_of(it, "act"); act && *act; act++) {
             if (*act == 'v') row->act |= HT_NEED_VOICE;
@@ -1214,6 +1224,16 @@ static void handle_needs(const cJSON *p)
         n++;
     }
     if (ui_needs_replace(rows, n, count_of(p, "total"))) audio_notify_done();
+}
+
+// `needs.text` {id, text}: a card's whole text. One that was cut would ask something else, so it is dropped whole.
+static void handle_needs_text(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *text = str_of(p, "text");
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !text || !text[0] || strlen(text) >= HT_NEEDS_TEXT_BYTES) return;
+    ui_needs_text(id, text);
 }
 
 // `clarify.result` {id, requestId, ok, message?}. A message that does not fit is left out: the page has its own words.
@@ -1433,6 +1453,7 @@ static void handle_message(const cJSON *root)
     // empty — see ui_notif_replace.
     if (strcmp(t, "notif.replace") == 0) { handle_notifications(p); return; }
     if (strcmp(t, "needs") == 0) { handle_needs(p); return; }
+    if (strcmp(t, "needs.text") == 0) { handle_needs_text(p); return; }
     if (strcmp(t, "clarify.result") == 0) { handle_clarify_result(p); return; }
     if (strcmp(t, "notif.seen") == 0) {
         const cJSON *token = cJSON_GetObjectItemCaseSensitive(p, "readToken");

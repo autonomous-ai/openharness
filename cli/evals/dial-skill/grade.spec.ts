@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codexSteps, COMMANDS, gradeClose, gradeRun, loaded, oneStep, scoreOf } from './lib/grade.js'
 import type { Judge, Verdict } from './lib/judge.js'
@@ -627,7 +628,29 @@ describe('gradeRun, Codex', () => {
   })
 })
 
+type Row = { tags: string[]; grade: Record<string, number> }
+
+// A variant written but not run yet has no results.jsonl.
+function committedRows(flow: string): Row[] {
+  return readdirSync(flow, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(flow, entry.name, 'results.jsonl'))).flatMap(({ name }) =>
+    readFileSync(join(flow, name, 'results.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as Row))
+}
+
 describe('Claude, as before', () => {
+  it('reads the rows of each variant folder with a results.jsonl and skips one not measured yet', () => {
+    const flow = mkdtempSync(join(tmpdir(), 'grade-rows-'))
+    try {
+      const row: Row = { tags: ['need'], grade: { score: 4, rang: 1 } }
+      mkdirSync(join(flow, 'v1'))
+      writeFileSync(join(flow, 'v1', 'results.jsonl'), `${JSON.stringify(row)}\n`)
+      mkdirSync(join(flow, 'v2'))
+      writeFileSync(join(flow, 'v2', 'SKILL.md'), 'not measured yet\n')
+      expect(committedRows(flow)).toEqual([row])
+    } finally {
+      rmSync(flow, { recursive: true, force: true })
+    }
+  })
+
   it('a Claude Bash turn naming skills/dial/SKILL.md without .claude/ still reads as not loaded', async () => {
     const bash = call('Bash', { command: READ })
     const g = await gradeRun(need, run('a', [bash, notify]), [ring('Set WEATHER_API_KEY')], fakeJudge())
@@ -641,9 +664,7 @@ describe('Claude, as before', () => {
   })
 
   it("grades every committed Claude row's kind as before", async () => {
-    const flow = join(import.meta.dirname, 'flow')
-    const rows = readdirSync(flow, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap(({ name }) =>
-      readFileSync(join(flow, name, 'results.jsonl'), 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line) as { tags: string[]; grade: Record<string, number> }))
+    const rows = committedRows(join(import.meta.dirname, 'flow'))
     // One of each kind: what a row says of its ring, its answer, its steps and its nudge.
     const kinds = new Map(rows.map(({ tags, grade: { close_right: _, close_wrong: __, close_errors: ___, score, ...kind } }) =>
       [JSON.stringify(kind), { kind: { score, ...kind } as Record<string, number>, needs: tags.includes('need') }]))

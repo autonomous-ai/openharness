@@ -6,6 +6,7 @@
 
 _Static_assert(sizeof(ht_need_t) <= 448, "one row");   // 436 B before `once` carried its stamp (C7)
 _Static_assert(sizeof(ht_needs_t) < 4096, "every row and the screen");
+_Static_assert(sizeof(ht_need_texts_t) <= 2816, "the two whole texts and their lines");
 
 static ht_needs_t n;
 static const ht_needs_guard_t quiet = {.connected = true};   // last touched at 0; these tests start at 10,000
@@ -17,7 +18,8 @@ static ht_need_t row(const char *id, const char *agent, bool take)
     snprintf(r.agent, sizeof r.agent, "%s", agent);
     return r;
 }
-// The whole list, one letter a row and its agent; a capital has `take`, p and q proceed. "aBc" is a, b with take, c.
+// The whole list, one letter a row and its agent; a capital has `take`, p and q proceed, w is a wait. "aBc" is a, b with
+// take, c.
 static bool frame(const char *letters, uint32_t now)
 {
     static ht_need_t rows[12];
@@ -26,6 +28,7 @@ static bool frame(const char *letters, uint32_t now)
         char id[2] = {(char)(letters[count] | 0x20), 0};
         rows[count] = row(id, id, letters[count] < 'a');
         if (id[0] >= 'p') rows[count].act = 0;
+        if (id[0] == 'w') rows[count].kind = HT_NEED_WAIT;
     }
     return ht_needs_replace(&n, rows, count, count, now);
 }
@@ -72,13 +75,12 @@ static void rows_as_sent(void)
     ht_need_t r[2] = {row("0a1b2c3d", "agent-1", true), row("w12345678", "agent-2", false)};
     snprintf(r[0].name, sizeof r[0].name, "fix login");
     memset(r[0].text, 'x', sizeof r[0].text - 1);   // full: 239 bytes, its last letter kept
-    r[0].age_s = 90;
     r[1].kind = HT_NEED_WAIT; r[1].act = 0;
     r[0].state = r[1].state = HT_NEED_OPENED;       // where a row stands here is never the frame's to say
     assert(!ht_needs_replace(&n, r, 2, 2, 10000));
     assert(n.count == 2 && n.total == 2);
     assert(!strcmp(n.row[0].name, "fix login") && strlen(n.row[0].text) == 239);
-    assert(n.row[0].age_s == 90 && n.row[0].received_ms == 10000 && n.row[1].kind == HT_NEED_WAIT && !n.row[1].act);
+    assert(n.row[1].kind == HT_NEED_WAIT && !n.row[1].act);
     assert(state("0a1b2c3d") == HT_NEED_AHEAD && state("w12345678") == HT_NEED_BEHIND);
 
     // Some row rings, whichever it is, in that frame alone.
@@ -87,9 +89,7 @@ static void rows_as_sent(void)
     r[1].ring = false; r[0].ring = true;
     assert(ht_needs_replace(&n, r, 2, 2, 12000));
     r[0].ring = false;
-    r[0].age_s = 93;
     assert(!ht_needs_replace(&n, r, 2, 2, 13000));
-    assert(n.row[0].age_s == 93 && n.row[0].received_ms == 13000);   // an age is of the send it came with
 
     assert(!ht_needs_replace(&n, NULL, 0, 0, 14000));
     assert(!n.count && !n.total && !ht_needs_page(&n) && !ht_needs_due(&n, &quiet, false, 20000));
@@ -621,34 +621,6 @@ static void lines(void)
     assert(ht_needs_tick(&n, 23000 + 80000) && state("a") == HT_NEED_ASIDE);
     assert(ht_needs_open(&n, "a", false, 110000) && !strcmp(n.line_id, "a"));
 }
-static void ages(void)
-{
-    static const struct { uint32_t age, waited_ms; const char *want; } cases[] = {
-        {0, 0, "just now"}, {59, 0, "just now"}, {60, 0, "1 min ago"}, {119, 0, "1 min ago"}, {120, 0, "2 min ago"},
-        {59 * 60, 0, "59 min ago"}, {3599, 0, "59 min ago"}, {60 * 60, 0, "1 h ago"}, {7199, 0, "1 h ago"},
-        {86399, 0, "23 h ago"}, {86400, 0, "24 h ago"},
-        // The dial counts on from the age it was sent.
-        {0, 59999, "just now"}, {0, 60000, "1 min ago"}, {59, 999, "just now"}, {59, 1000, "1 min ago"},
-        {3599, 1000, "1 h ago"}, {86400, 86400000, "48 h ago"},
-    };
-    static const uint32_t received[] = {10000, UINT32_MAX - 20};
-    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) for (int j = 0; j < 2; j++) {
-        ht_need_t r = row("a", "a", false);
-        r.age_s = cases[i].age; r.received_ms = received[j];
-        char out[16];
-        ht_needs_age(&r, received[j] + cases[i].waited_ms, out, sizeof out);
-        if (strcmp(out, cases[i].want)) {
-            fprintf(stderr, "age %u s + %u ms = \"%s\", want \"%s\"\n", (unsigned)cases[i].age,
-                    (unsigned)cases[i].waited_ms, out, cases[i].want);
-            abort();
-        }
-    }
-    ht_need_t r = row("a", "a", false);
-    char small[5] = "zzzz";
-    r.age_s = 60; r.received_ms = 0;
-    ht_needs_age(&r, 0, small, sizeof small);
-    assert(!strcmp(small, "1 mi"));
-}
 static void agents(void)
 {
     ht_needs_forget(&n);
@@ -673,6 +645,47 @@ static void agents(void)
     rows[2].kind = HT_NEED_CARD;
     ht_needs_replace(&n, rows, 3, 3, 24000);
     assert(ht_needs_of(&n, "x") == &n.row[0] && ht_needs_agents(&n) == 2);
+}
+// D2 (Diego, 2026-12-02): at its agent's new turn, that agent's face lets its cards go. They stay rows, on the bell and on
+// their pages. The mark is of the id, as where a row stands is: kept by every list that has it until the row rings again.
+static void turn_started(void)
+{
+    ht_need_t rows[4] = {row("a", "x", false), row("b", "y", false), row("c", "x", false), row("d", "x", false)};
+    rows[1].kind = HT_NEED_WAIT; rows[1].act = 0; snprintf(rows[1].agent, sizeof rows[1].agent, "x");
+    rows[0].off = rows[2].off = true;   // whether its face shows it is never the frame's to say
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, rows, 1, 1, 10000);
+    assert(!n.row[0].off && ht_needs_of(&n, "x") == &n.row[0]);
+    // Its cards go, not another agent's.
+    ht_need_t other[2] = {rows[0], row("e", "y", false)};
+    ht_needs_replace(&n, other, 2, 2, 11000);
+    ht_needs_turn_started(&n, "x");
+    assert(n.row[0].off && !n.row[1].off && !ht_needs_of(&n, "x") && ht_needs_of(&n, "y") == &n.row[1]);
+    assert(n.count == 2 && ht_needs_agents(&n) == 2 && ht_needs_counts(&n, "x") && state("a") == HT_NEED_BEHIND);
+    ht_needs_turn_started(&n, "z");
+    ht_needs_turn_started(&n, NULL);
+    assert(n.row[0].off && !n.row[1].off);
+    // Kept by id in whatever order the list comes; a row new to it is on its face, and a wait is never let go.
+    ht_need_t moved[3] = {rows[2], rows[1], rows[0]};
+    moved[2].off = false;
+    ht_needs_replace(&n, moved, 3, 3, 12000);
+    assert(!n.row[0].off && !n.row[1].off && n.row[2].off && ht_needs_of(&n, "x") == &n.row[0]);
+    ht_needs_turn_started(&n, "x");
+    assert(n.row[0].off && !n.row[1].off && n.row[2].off && ht_needs_of(&n, "x") == &n.row[1]);
+    // It rings again (the rouse at a turn's end, its person gone): on its face again, and after the ring too.
+    moved[2].ring = true;
+    assert(ht_needs_replace(&n, moved, 3, 3, 13000) && !n.row[2].off && n.row[0].off);
+    moved[2].ring = false;
+    ht_needs_replace(&n, moved, 3, 3, 14000);
+    assert(!n.row[2].off && n.row[0].off);
+    // Gone from a list and back, it is new; and a forget lets go of every mark.
+    ht_needs_replace(&n, moved + 1, 2, 2, 15000);
+    ht_needs_replace(&n, moved, 3, 3, 16000);
+    assert(!n.row[0].off);
+    ht_needs_turn_started(&n, "x");
+    ht_needs_forget(&n);
+    ht_needs_replace(&n, moved, 3, 3, 17000);
+    assert(!n.row[0].off && !n.row[2].off && ht_needs_of(&n, "x") == &n.row[0]);
 }
 // C7 (Diego, 2026-12-02): a `once` row counts on the bell until a person saw its page here, and stays a row. That mark is
 // of its id, as where it stands is: never the frame's, kept by every list that has the id, gone with the row or the session.
@@ -828,6 +841,188 @@ static void forgotten(void)
     frame("aB", 30000);
     assert(state("a") == HT_NEED_BEHIND && state("b") == HT_NEED_AHEAD);
 }
+
+static ht_need_texts_t t;
+static char asked[2][16];
+static int sync_at(bool shown, uint32_t now)
+{
+    return ht_need_texts_sync(&t, &n, shown, now, asked);
+}
+// The slot of that id, its text landed or not.
+static const ht_need_text_t *slot(const char *id)
+{
+    for (int i = 0; i < 2; i++) if (t.slot[i].id[0] && !strcmp(t.slot[i].id, id)) return &t.slot[i];
+    return NULL;
+}
+// A fresh list on the glass, its page `id`, and no whole text yet.
+static void texts_start(const char *letters, const char *id)
+{
+    ht_need_texts_forget(&t);
+    start(letters);
+    assert(ht_needs_open(&n, id, false, 11000));
+}
+static void texts_wanted(void)
+{
+    // The page and the next, each a card.
+    texts_start("abcw", "a");
+    assert(sync_at(true, 20000) == 2 && !strcmp(asked[0], "a") && !strcmp(asked[1], "b"));
+    assert(slot("a") && slot("b") && !ht_need_texts_of(&t, "a") && !ht_need_texts_of(&t, "b"));
+    // Turned to c: a and b go, and w after it is a wait.
+    assert(ht_needs_turn(&n, 2));
+    assert(sync_at(true, 20100) == 1 && !strcmp(asked[0], "c"));
+    assert(!slot("a") && !slot("b") && slot("c") && !slot("w"));
+    // On the wait, the last page: nothing to hold.
+    assert(ht_needs_turn(&n, 1));
+    assert(sync_at(true, 20200) == 0 && !slot("c") && !slot("w"));
+    // A wait's page holds the card after it.
+    texts_start("wa", "w");
+    assert(sync_at(true, 20000) == 1 && !strcmp(asked[0], "a"));
+    // The last page has no next.
+    texts_start("ab", "b");
+    assert(sync_at(true, 20000) == 1 && !strcmp(asked[0], "b") && !slot("a"));
+    // Not shown: none asked, both freed.
+    texts_start("ab", "a");
+    assert(sync_at(true, 20000) == 2);
+    assert(sync_at(false, 20100) == 0 && !slot("a") && !slot("b"));
+}
+static void texts_one_ask(void)
+{
+    texts_start("ab", "a");
+    assert(sync_at(true, 20000) == 2 && slot("a")->asks == 1);
+    assert(sync_at(true, 20999) == 0);   // two syncs within 1 s ask once
+    assert(ht_need_texts_tick(&t, 20999, asked) == 0);
+    assert(ht_need_texts_tick(&t, 21000, asked) == 2 && !strcmp(asked[0], "a") && !strcmp(asked[1], "b"));
+    assert(slot("a")->asks == 2 && slot("b")->asks == 2);
+    assert(ht_need_texts_tick(&t, 22000, asked) == 0);   // none after that
+    assert(ht_need_texts_tick(&t, 90000, asked) == 0);
+    assert(sync_at(true, 21500) == 0);   // the retry is under 1 s old
+    assert(sync_at(true, 22000) == 2 && slot("a")->asks == 1);   // the next sync asks again
+    assert(ht_need_texts_tick(&t, 23000, asked) == 2);
+}
+static void texts_land(void)
+{
+    texts_start("ab", "a");
+    assert(sync_at(true, 20000) == 2);
+    ht_need_text_t *s = ht_need_texts_land(&t, "a", "the whole text");
+    assert(s && s->held && !strcmp(s->id, "a") && !strcmp(s->text, "the whole text") && ht_need_texts_of(&t, "a") == s);
+    assert(ht_need_texts_tick(&t, 21000, asked) == 1 && !strcmp(asked[0], "b"));   // its retry stops
+    assert(sync_at(true, 23000) == 1 && !strcmp(asked[0], "b"));                   // and it is not asked again
+    // Another text for it is laid out again.
+    s->lines = 5;
+    assert(ht_need_texts_land(&t, "a", "again") == s && s->lines == 0 && !strcmp(s->text, "again"));
+    // An answer no slot waits for, or one that does not fit, is dropped.
+    assert(!ht_need_texts_land(&t, "c", "x") && !ht_need_texts_land(&t, "", "x"));
+    // A text with nothing in it, as the caller cleans it, is dropped: the page keeps the row's line, not a blank.
+    assert(!ht_need_texts_land(&t, "b", "") && !ht_need_texts_of(&t, "b"));
+    static char big[HT_NEEDS_TEXT_BYTES + 1];
+    memset(big, 'y', HT_NEEDS_TEXT_BYTES);
+    assert(!ht_need_texts_land(&t, "b", big) && !ht_need_texts_of(&t, "b"));
+    big[HT_NEEDS_TEXT_BYTES - 1] = 0;
+    s = ht_need_texts_land(&t, "b", big);
+    assert(s && ht_need_texts_of(&t, "b") == s && strlen(s->text) == HT_NEEDS_TEXT_BYTES - 1);
+}
+static void texts_due(void)
+{
+    ht_need_texts_forget(&t);
+    assert(ht_need_texts_due(&t, 0) == UINT32_MAX);
+    texts_start("abc", "a");
+    sync_at(true, 20000);
+    assert(ht_need_texts_due(&t, 20000) == 1000 && ht_need_texts_due(&t, 20400) == 600);
+    assert(ht_need_texts_due(&t, 21500) == 0);
+    // Each slot's own time: b asked at 20,000, c at 20,500.
+    assert(ht_needs_turn(&n, 1));
+    assert(sync_at(true, 20500) == 1 && !strcmp(asked[0], "c"));
+    assert(ht_need_texts_due(&t, 20600) == 400);
+    assert(ht_need_texts_tick(&t, 21000, asked) == 1 && !strcmp(asked[0], "b"));
+    assert(ht_need_texts_due(&t, 21000) == 500);
+    ht_need_texts_land(&t, "c", "landed");
+    assert(ht_need_texts_due(&t, 21000) == UINT32_MAX);   // a landed text and a second ask wait for nothing
+    // Across the clock's wrap.
+    texts_start("a", "a");
+    sync_at(true, UINT32_MAX - 200);
+    assert(ht_need_texts_due(&t, 100) == 699);
+}
+static void texts_forget(void)
+{
+    texts_start("ab", "a");
+    assert(sync_at(true, 20000) == 2);
+    assert(ht_need_texts_forget(&t));   // it freed some: the caller draws the page again
+    assert(!slot("a") && !slot("b") && ht_need_texts_tick(&t, 21000, asked) == 0);
+    assert(ht_need_texts_due(&t, 21000) == UINT32_MAX);
+    // Free slots stay as they are: it writes nothing.
+    memset(t.slot[0].text, 'z', 4);
+    assert(!ht_need_texts_forget(&t));
+    assert(!t.slot[0].id[0] && !t.slot[1].id[0] && t.slot[0].text[0] == 'z');
+    // Opened again, asked again.
+    assert(sync_at(true, 21000) == 2);
+}
+static int scroll_of(const char *id)
+{
+    for (int i = 0; i < n.count; i++) if (!strcmp(n.row[i].id, id)) return n.row[i].scroll;
+    return -1;
+}
+static void scroll_by_id(void)
+{
+    start("abc");
+    assert(ht_needs_open(&n, "a", false, 11000));
+    ht_needs_scroll(&n, 0, 100, 20);
+    assert(ht_needs_turn(&n, 1));
+    ht_needs_scroll(&n, 0, 200, 20);
+    frame("cxba", 12000);
+    assert(scroll_of("a") == 100 && scroll_of("b") == 200 && scroll_of("c") == 0 && scroll_of("x") == 0);
+    assert(page_is("b"));
+    // A row gone and back is new; and where a row's text stands is never the frame's to say.
+    frame("cb", 13000);
+    ht_need_t r[3] = {row("c", "c", false), row("b", "b", false), row("a", "a", false)};
+    r[2].scroll = 77;
+    ht_needs_replace(&n, r, 3, 3, 14000);
+    assert(scroll_of("a") == 0 && scroll_of("b") == 200);
+}
+static void scroll_clamp(void)
+{
+    assert(ht_needs_scroll_end(0) == 0 && ht_needs_scroll_end(6) == 0 && ht_needs_scroll_end(7) == 43);
+    assert(ht_needs_scroll_end(20) == 602);
+    start("a");
+    assert(ht_needs_open(&n, "a", false, 11000));
+    ht_needs_scroll(&n, 0, 700, 20);
+    assert(scroll_of("a") == 602);
+    ht_needs_scroll(&n, 0, -50, 20);
+    assert(scroll_of("a") == 0);
+    ht_needs_scroll(&n, 100, -50, 20);
+    assert(scroll_of("a") == 50);
+    ht_needs_scroll(&n, 0, 100, 6);   // six lines fit the window
+    assert(scroll_of("a") == 0);
+    start("");
+    ht_needs_scroll(&n, 0, 100, 20);   // no page, nothing to scroll
+    assert(!n.count);
+}
+static void scroll_settled(void)
+{
+    start("ab");
+    assert(ht_needs_open(&n, "a", false, 11000));
+    ht_needs_scroll(&n, 0, 120, 20);
+    assert(ht_needs_turn(&n, 1));
+    assert(scroll_of("a") == 120);   // drawn at its own scroll while the pages slide
+    ht_needs_settled(&n);
+    assert(scroll_of("a") == 0);
+    // Turned from and back before the pages settle: it keeps its place.
+    ht_needs_scroll(&n, 0, 50, 20);   // b's
+    assert(ht_needs_turn(&n, -1));
+    ht_needs_scroll(&n, 0, 120, 20);
+    assert(ht_needs_turn(&n, 1) && ht_needs_turn(&n, -1));
+    ht_needs_settled(&n);
+    assert(scroll_of("a") == 120 && scroll_of("b") == 0);
+}
+static void scroll_reset(void)
+{
+    start("ab");
+    assert(ht_needs_open(&n, "a", false, 11000));
+    ht_needs_scroll(&n, 0, 100, 20);
+    assert(ht_needs_turn(&n, 1));
+    ht_needs_scroll(&n, 0, 50, 20);
+    ht_needs_scroll_reset(&n);
+    assert(scroll_of("a") == 0 && scroll_of("b") == 0);
+}
 // Whatever comes in whatever order: an id opens by itself at most once while its row stays, the page is one of the rows,
 // no row is there twice, and nothing is kept of a row that is gone. No list puts a page on the glass but in the place of
 // one that went: one that may take the screen, or any after a Clarify. After a Voice it names one, and changes none.
@@ -909,12 +1104,22 @@ int main(void)
     no_answer();
     sent_row_gone();
     lines();
-    ages();
     agents();
+    turn_started();
     once();
     stamps();
     forgotten();
+    texts_wanted();
+    texts_one_ask();
+    texts_land();
+    texts_due();
+    texts_forget();
+    scroll_by_id();
+    scroll_clamp();
+    scroll_settled();
+    scroll_reset();
     anything();
-    printf("needs: PASS (states by id, twelve guards, 2 s and 0.7 s, pages, one send at a time, 80 s, ages); "
-           "row=%zu state=%zu bytes\n", sizeof(ht_need_t), sizeof(ht_needs_t));
+    printf("needs: PASS (states by id, twelve guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole "
+           "texts, scroll by id); row=%zu state=%zu texts=%zu bytes\n",
+           sizeof(ht_need_t), sizeof(ht_needs_t), sizeof(ht_need_texts_t));
 }

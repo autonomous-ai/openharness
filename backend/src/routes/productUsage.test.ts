@@ -467,6 +467,15 @@ it('takes the waiting cards\' names', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-02-notice-long-design.md, D3: Clarify is Claude Code's alone, so its count has no other agent.
+it('takes Claude Code\'s clarified waiting cards, and no other agent\'s', async () => {
+  const counters = { dial_notice_waiting_claude_clarified: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+  for (const name of ['dial_notice_waiting_codex_clarified', 'dial_notice_waiting_claude_pane_clarified']) {
+    expect((await submit({ ...good, context: cli, counters: { [name]: 1 } })).statusCode).toBe(400)
+  }
+})
 // Retired names (DIAL_RETIRED_METRICS): an older CLI still sends them, and a report refused for one is sent again for days.
 it.each(['dial_notice_answered_10m', 'dial_notice_present_answered_10m'])(
   'takes a report with a retired name alone, as an older CLI sends it: %s', async (name) => {

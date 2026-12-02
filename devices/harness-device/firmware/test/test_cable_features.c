@@ -37,12 +37,18 @@ int main(void)
     check("{\"features\":[\"Question.tier\",\"question.Tier\",\"question\",\"tier\",\"questionTier\",\"question.tier.2\"]}", 0);
     // The daemon's fullest round-dial welcome sets every bit.
     check("{\"features\":[\"voice.draft\",\"agents.refresh\",\"form\",\"selection\",\"visit\","
-          "\"question.review\",\"apps.switch\",\"question.tier\",\"settings\",\"needs\"]}", 1023u);
+          "\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"settings\"]}", 2047u);
+    // Every name any welcome can carry (13) is read: the two this build does not know are skipped.
+    check("{\"features\":[\"voice.draft\",\"agents.refresh\",\"player.library\",\"resync\",\"form\",\"selection\","
+          "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"settings\"]}", 2047u);
     assert(!(CABLE_FEATURE_APPS_SWITCH & (CABLE_FEATURE_SETTINGS | 63u)));
     assert(!(CABLE_FEATURE_QUESTION_TIER & 255u));
     check("{\"features\":[\"needs\"]}", CABLE_FEATURE_NEEDS);
     check("{\"features\":[\"Needs\",\"NEEDS\",\"need\",\"needs.2\",\"needs \"]}", 0);
     assert(!(CABLE_FEATURE_NEEDS & 511u));
+    check("{\"features\":[\"needsText\"]}", CABLE_FEATURE_NEEDS_TEXT);
+    check("{\"features\":[\"NeedsText\",\"needstext\",\"needs.text\",\"needsText.2\"]}", 0);
+    assert(CABLE_FEATURE_NEEDS_TEXT == 1024u);
     static const char *names[] = {"form", "selection", "visit", "voice.draft", "question.review", "agents.refresh"};
     for (unsigned mask=0; mask<64; mask++) {
         cJSON *root=cJSON_CreateObject(), *array=cJSON_AddArrayToObject(root,"features");
@@ -59,16 +65,16 @@ int main(void)
     assert(cJSON_AddItemToArray(array,cJSON_CreateString("form")));
     assert(cable_features_parse(root)==0);
     cJSON_Delete(root);
-    // A later daemon may say names this build does not know. Sixteen in all are read; a seventeenth takes all ten
+    // A later daemon may say names this build does not know. Sixteen in all are read; a seventeenth takes all eleven
     // known ones away, so the daemon holds its count under that.
     static const char *known[] = {"voice.draft","agents.refresh","form","selection","visit","question.review",
-        "apps.switch","question.tier","settings","needs"};
-    for (int unknown=6; unknown<=7; unknown++) {
+        "apps.switch","question.tier","settings","needs","needsText"};
+    for (int unknown=5; unknown<=6; unknown++) {
         root=cJSON_CreateObject(); array=cJSON_AddArrayToObject(root,"features");
         assert(root && array);
         for (int i=0;i<unknown;i++) assert(cJSON_AddItemToArray(array,cJSON_CreateString("future")));
-        for (int i=0;i<10;i++) assert(cJSON_AddItemToArray(array,cJSON_CreateString(known[i])));
-        assert(cable_features_parse(root)==(unknown==6 ? 1023u : 0));
+        for (int i=0;i<11;i++) assert(cJSON_AddItemToArray(array,cJSON_CreateString(known[i])));
+        assert(cable_features_parse(root)==(unknown==5 ? 2047u : 0));
         cJSON_Delete(root);
     }
     puts("host features: PASS (legacy default, 64 combinations, unknown/type/size bounds, no allocations)");

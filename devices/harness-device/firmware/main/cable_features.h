@@ -23,6 +23,8 @@ enum {
     // The daemon sends the Needs you rows (`needs`) and takes an answer to one: `replyId`, `clarify`, `agent.open`'s `id`.
     // Without it the dial has today's screens, with no buttons.
     CABLE_FEATURE_NEEDS = 1u << 9,
+    // The daemon answers `needs.text` with a card's whole text. Without it the page shows the row's line.
+    CABLE_FEATURE_NEEDS_TEXT = 1u << 10,
 };
 
 // Optional welcome field. Older daemons omit it and retain the core voice,

@@ -54,6 +54,7 @@ code = r'''
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
+#include <time.h>
 '''
 # Keep real protocol capacities: a larger fake buffer can hide target truncation.
 code += defines('CABLE_READ_TOKEN_MAX','ID_MAX','CABLE_NAME_MAX','SWARM_ID_MAX','SWARMS_MAX','CABLE_MAX_AGENTS','MAX_PROJECTS')
@@ -80,7 +81,7 @@ static struct {
     int draft_drag, tab_drag, start_x, start_y, last_x, last_y, tab_count, machine_count, model_count, notice_count, pet_pose;
     int touch_far2;
     uint32_t touch_started, last_touch, coast_until, character_activity, pet_until, nap_until, last_celebration;
-    view_t needs_from; int needs_offset; bool needs_news, needs_under, needs_turned;
+    view_t needs_from; int needs_offset; bool needs_news, needs_under, needs_turned; int needs_scroll_from;
     view_t boot_view; uint32_t boot_began;
     uint32_t voice_retry_until, error_until;
     char clarify_request[24], clarify_where[24]; uint32_t clarify_ms; bool clarify_shut;
@@ -125,6 +126,7 @@ static action_t visit_queued;
 static int visit_sends,visit_wire;
 static char visit_wire_op[16];
 static ht_needs_t needs;
+static ht_need_texts_t need_texts;
 static bool visit_emit(const ht_visit_command_t *c,void *ctx);
 static ht_form_t form;
 static ht_draft_t draft;
@@ -243,13 +245,22 @@ static bool cable_client_clarify(const char *id, const char *request) {
     if (clarify_down) return false;
     clarifies++; COPY(clarified, id); COPY(clarify_request, request); return true;
 }
+// The whole texts asked for (A_NEED_TEXT, its text the id), and the worker's needs.text.
+static int text_asks, text_sends; static char text_asked[8][16], text_sent[16]; static action_t text_ask;
+static bool cable_client_needs_text(const char *id) { text_sends++; COPY(text_sent, id); return true; }
 static char stopped_agent[64];   // the last agent a Stop asked to stop
 static uint32_t ms(void) { return fake_ms ? fake_ms : gesture.began+75; }
 static uint32_t fake_random;   // even: the chef, odd: the builder (focus.c ht_focus_pick_working)
 static uint32_t esp_random(void) { return fake_random; }
 static int queued; static action_t last_queued;   // every action but a background read receipt
 static int refused;   // of what queue() would have a message screen say
+static unsigned slots=8;   // the queue's room
 static bool queue(action_t a) {
+    if (a.kind==A_NEED_TEXT) {   // as production's: a background ask, never a message, never the queue's last room
+        if (congestion || slots<2) return false;
+        if (text_asks<8) COPY(text_asked[text_asks], a.text);
+        text_asks++; text_ask=a; return true;
+    }
     if (congestion) { refused++; return false; }
     if (a.kind!=A_NOTICE_READ) { queued++; last_queued=a; }
     if (a.kind==A_ANSWER) question_sends++;
@@ -263,7 +274,6 @@ static bool queue(action_t a) {
 }
 // The queue itself, which a needs page sends to.
 #define pdPASS 1
-static unsigned slots=8;
 static int actions_made, *actions=&actions_made;
 static unsigned uxQueueSpacesAvailable(int *q) { (void)q; return congestion ? 0 : slots; }
 static int xQueueSend(int *q, const action_t *a, int wait) { assert(!wait && uxQueueSpacesAvailable(q)); return queue(*a) ? pdPASS : 0; }
@@ -281,14 +291,14 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_continue', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_continue', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
 code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
-needs_page = ''.join(function(name) for name in ['inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_page', 'needs_pill', 'render_needs'])
-code += typedef('inbox_block_t', source) + defines('HT_NEEDS_LINES', source=source) + needs_page
-for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'notice_paged_rows', 'notice_repage', 'ui_needs_replace', 'ui_needs_forget', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
+needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_layout', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page_scroll', 'needs_page', 'needs_pill', 'render_needs'])
+code += typedef('inbox_block_t', source) + defines('NEEDS_TOP', 'NEEDS_BOTTOM', source=source) + needs_page
+for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'notice_paged_rows', 'notice_repage', 'ui_needs_replace', 'ui_needs_forget', 'ui_needs_text', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
     code += function(name)
 code += '#define ui_notify_task_done(a,b,c,d) ui_notify_summary(a,b,c,d,"alert",false,false)\n'
 for name in ['ui_project_set_host_caps', 'ui_fleet_set_view', 'ui_apps_replace', 'ui_apps_forget', 'event', 'ui_project_emit', 'ui_project_restore_event', 'ui_project_clear_event', 'ui_project_set_name', 'ui_project_remove', 'ui_project_clear_all', 'ui_project_apply_order']:
@@ -435,6 +445,7 @@ static void scene_take(void) {
 static void reset(void) {
     host_features=31; fake_ms=0; fake_asleep=false; present_scene=true; fake_random=122;
     memset(&visit,0,sizeof visit); visit_sends=visit_wire=returns=0; ht_needs_forget(&needs);
+    ht_need_texts_forget(&need_texts); text_asks=text_sends=0;
     memset(&tab_carousel,0,sizeof tab_carousel); memset(&pane_carousel,0,sizeof pane_carousel); memset(&inbox_carousel,0,sizeof inbox_carousel); memset(&needs_carousel,0,sizeof needs_carousel); memset(&app_carousel,0,sizeof app_carousel); app_picks=0; app_target[0]=0;
     memset(&workspace,0,sizeof workspace); tab_switches=0; tab_target[0]=0;
     memset(&selection,0,sizeof(selection)); selections=0;
@@ -603,10 +614,16 @@ static void focus_inside(void) {
     for (int i = 0; i < scene.count; i++) {
         const ht_run_t *r = &scene.runs[i];
         if (!r->text[0] || r->arc || r->box.h || r->sprite.width || r->font == &ht_wave || r->font == &ht_spark) continue;
-        int w = ht_measure(r->font, r->text), h = r->font->height;
+        int w = ht_measure(r->font, r->text), h = r->font->height, top = r->y;
         assert(w <= r->w);
+        // A clipped run (the needs page's scrolled lines) shows only its rows inside the clip.
+        if (r->clip.y1 > r->clip.y0) {
+            ht_rect_t b = ht_run_bounds(r);
+            if (!b.h) continue;
+            top = b.y; h = b.h;
+        }
         for (int k = 0; k < 4; k++) {
-            int x = r->x + (k & 1 ? w : 0) - 233, y = r->y + (k & 2 ? h : 0) - 233;
+            int x = r->x + (k & 1 ? w : 0) - 233, y = top + (k & 2 ? h : 0) - 233;
             assert(x * x + y * y <= 230 * 230);
         }
         if (r->text[0] == '[') {
@@ -1294,6 +1311,57 @@ static void needs_face_checks(const char *dir) {
     reset();
     puts("needs: the bell, the face, its words, the mood and the wake PASS");
 }
+// D2 (Diego 2026-12-02; the PM's firmware-only design): as its agent's turn starts, that agent's face lets go of the cards
+// it has. One comes back when its row rings again, or as a new card; each stays behind the bell and on its page.
+static bool face_asks(const char *agent, const char *words) {
+    scene_take();
+    const char *asked=question_prompt(agent);
+    return is_question(agent) && asked && strstr(asked,words) && drawn_anywhere(words);
+}
+static void needs_turn_face_checks(void) {
+    ht_need_t rows[3]={need("3fa91c2e","a","Waiting \xc2\xb7 Merge it?",false),need("7c0d4b19","b","Waiting \xc2\xb7 Ship it?",false),
+        need("9e2f6a01","a","Waiting \xc2\xb7 Tag it?",false)};
+    reset(); fake_ms=50000; ui_needs_replace(rows,2,2);
+    assert(face_asks("a","Merge it?") && status_is(HT_BELL " 2"));
+    // Its turn starts: its face lets the card go, and keeps it off through the turn's end, a turn.started again and a list
+    // that keeps the row as it was. The rows, the bell and the page are as they were; the other agent's card is untouched.
+    ui_project_emit("a","","processing","",NULL); scene_take();
+    assert(!is_question("a") && !question_prompt("a") && !drawn_anywhere("Merge it?") && status_is(HT_BELL " 2"));
+    assert(is_question("b") && strstr(question_prompt("b"),"Ship it?"));
+    ui_project_emit("a","","processing","Reading",NULL); ui_project_emit("a","","done","",NULL);
+    ui_needs_replace(rows,2,2); scene_take();
+    assert(!is_question("a") && !drawn_anywhere("Merge it?") && needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
+    assert(needs.count==2 && needs.row[0].state==HT_NEED_BEHIND && needs.row[1].state==HT_NEED_BEHIND);
+    ui_notif_open(); scene_take();
+    assert(s.view==NEEDS && !strcmp(ht_needs_page(&needs)->id,"3fa91c2e") && drawn_anywhere("Merge it?"));
+    view(HOME); s.active=1; assert(face_asks("b","Ship it?")); s.active=0;
+    // Its row rings again (the rouse at a turn's end with the person gone): it is back, and stays after the ring.
+    rows[0].ring=true; ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    rows[0].ring=false; ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    // A new card of that agent shows, the one it let go does not.
+    ui_project_emit("a","","processing","",NULL); ui_needs_replace(rows,3,3);
+    assert(face_asks("a","Tag it?") && !drawn_anywhere("Merge it?"));
+    // A mark goes with its row: a list without it, or a replug.
+    ui_project_emit("a","","done","",NULL); ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
+    ui_needs_replace(rows+1,1,1); ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    ui_project_emit("a","","done","",NULL); ui_project_emit("a","","processing","",NULL); scene_take(); assert(!is_question("a"));
+    ui_needs_forget(); ui_needs_replace(rows,2,2); assert(face_asks("a","Merge it?"));
+    // Only a new turn lets go: the daemon sends turn.started again through a turn under way (each card it works on, the
+    // footer's beat, the 20 s reminder). A card rung in a turn stays on the face through it, and goes at the next.
+    reset(); fake_ms=50000; ui_project_emit("a","","processing","",NULL);
+    rows[0].ring=true; ui_needs_replace(rows,1,1); assert(face_asks("a","Merge it?"));
+    fake_ms+=3000; ui_project_emit("a","","processing","Reading",NULL); assert(face_asks("a","Merge it?"));
+    ui_project_emit("a","","done","",NULL); ui_project_emit("a","","processing","",NULL); scene_take();
+    assert(!is_question("a") && !drawn_anywhere("Merge it?"));
+    // A turn.started past the busy fuse is a new turn as the face counts one: the dial holds none under way by then.
+    reset(); fake_ms=50000; ui_project_emit("a","","processing","",NULL);
+    rows[0].ring=true; ui_needs_replace(rows,1,1); assert(face_asks("a","Merge it?"));
+    fake_ms+=BUSY_FUSE_MS; ui_project_emit("a","","processing","",NULL); assert(face_asks("a","Merge it?"));
+    fake_ms+=BUSY_FUSE_MS+1; ui_project_emit("a","","processing","",NULL); scene_take();
+    assert(!is_question("a") && !drawn_anywhere("Merge it?"));
+    reset();
+    puts("needs: a turn's start takes its agent's cards off its face, a ring or a new card brings one back PASS");
+}
 // Finger down the face, with the scroll refused: the pull that opens the bell's list by itself.
 static void pull(uint32_t t) {
     congestion=true; habitat_touch(true,233,150,t); habitat_touch(true,233,300,t+60); habitat_touch(false,233,300,t+120);
@@ -1354,7 +1422,7 @@ static void needs_door_checks(void) {
     reset();
     puts("needs: the bell's and the pull's door, the rows gone, Clarify's answer PASS");
 }
-// THE NEEDS PAGE (layout A of the notice-reply mockup): the inbox's own page, 12 px up for the two pills under it.
+// THE NEEDS PAGE (the long-text mockup's NEW): the name under the cross, a six-line window of text, the pills under it.
 static const hit_t *target_of(action_kind_t action, int value) {
     for(int i=0;i<s.hit_count;i++) if(s.hits[i].action==action && s.hits[i].value==value) return &s.hits[i];
     return NULL;
@@ -1386,10 +1454,55 @@ static const ht_run_t *drawn(const char *words) {
     for(int i=0;i<scene.count;i++) if(!strcmp(scene.runs[i].text,words)) return &scene.runs[i];
     return NULL;
 }
-// That run is a page's one line, in the row of 340 px and in its own ink.
+// That run is a page's one line (N2), at the top of the text window, in 340 px like the text's lines and in its own ink.
 static bool line_is(const ht_run_t *r, const char *words) {
     return r && !strcmp(r->text,words) && r->font==&ht_lv_inter_20.base && r->fg==color(0xeaeaf0) && r->w<=340 &&
-        abs(r->x+r->w/2-233)<=1;
+        abs(r->x+r->w/2-233)<=1 && r->y==css_line(&ht_lv_inter_20.base,20,94,43);
+}
+// The middle page's seven line runs, in run order after the cross (2), the page before (9) and its mark and name.
+static const ht_run_t *page_lines(void) { return &scene.runs[2+9+2]; }
+// The page's lines at that scroll, of a text of n lines, in the window from `top` (94, or 137 under N2's line, which
+// takes the first run): line i on 43 px from the top less the scroll, centred in 340 px, each run clipped to the
+// window's rows 4 px up; a run with no line in the window is empty.
+static void lines_in(int top, int scroll, int n) {
+    const ht_run_t *line=page_lines();
+    for(int k=top==94 ? 0 : 1,i=scroll/43;k<7;k++,i++) {
+        int y=top+i*43-scroll;
+        assert(line[k].font==&ht_lv_inter_30.base && line[k].clip.y0==top-4 && line[k].clip.y1==348);
+        if(i>=n || y>=352) { assert(!line[k].text[0]); continue; }
+        assert(line[k].text[0] && line[k].y==css_line(&ht_lv_inter_30.base,30,y,43));
+        assert(line[k].x>=63 && line[k].x+line[k].w<=403 && abs(line[k].x+line[k].w/2-233)<=1);
+    }
+}
+static void lines_at(int scroll, int n) { lines_in(94,scroll,n); }
+static const ht_run_t *fade_at(int y) {
+    for(int i=0;i<scene.count;i++) if(scene.runs[i].fade.h && scene.runs[i].y==y) return &scene.runs[i];
+    return NULL;
+}
+static int fades(void) {
+    int n=0;
+    for(int i=0;i<scene.count;i++) n+=!!scene.runs[i].fade.h;
+    return n;
+}
+// A fade over the window's edge: the whole glass wide, 28 px, at the clip's edge (Q2).
+static bool fade_is(const ht_run_t *f, int y, bool up) {
+    return f && f->x==0 && f->y==y && f->w==HT_WIDTH && f->fade.h==28 && f->fade.up==up;
+}
+// Every letter of the text whole: no run holds half of one.
+static bool whole_letters(const char *t) {
+    for(const unsigned char *p=(const unsigned char *)t;*p;) {
+        int n=*p<0x80 ? 1 : (*p&0xe0)==0xc0 ? 2 : (*p&0xf0)==0xe0 ? 3 : (*p&0xf8)==0xf0 ? 4 : 0;
+        if(!n) return false;
+        for(int i=1;i<n;i++) if((p[i]&0xc0)!=0x80) return false;
+        p+=n;
+    }
+    return true;
+}
+// Every run of the scene holds whole letters, and one of them more than 120 bytes of them.
+static void runs_whole(void) {
+    bool long_run=false;
+    for(int i=0;i<scene.count;i++) { assert(whole_letters(scene.runs[i].text)); long_run|=strlen(scene.runs[i].text)>=120; }
+    assert(long_run);
 }
 static int body_lines(const ht_run_t **last) {
     int n=0;
@@ -1400,7 +1513,7 @@ static int body_lines(const ht_run_t **last) {
 // Whatever the page shows: its runs and targets in number, in Inter, every letter one its face has, all on the glass.
 static void needs_page_holds(void) {
     scene_take(); focus_only_inter(); focus_inside();
-    assert(scene.count<=31 && s.hit_count<=24);
+    assert(scene.count<=38 && s.hit_count<=24);
     for(int i=0;i<scene.count;i++) {
         const ht_run_t *r=&scene.runs[i];
         const ht_pfont_t *face=ht_pfont(r->font);
@@ -1441,36 +1554,47 @@ static void needs_show(const ht_need_t *rows, int count, int total) {
 static void needs_page_checks(const char *dir) {
     const ht_run_t *last=NULL, *r;
     ht_need_t card=needs_card(), rows[HT_NEEDS_MAX];
-    // Both pills, and every target: the cross, the text (it ends above the pills'), the two of 165 x 78.
+    int left,right; focus_chord(54,32,&left,&right);
+    // The page: the cross, the name under it, six lines from 94, Reply. Every target: the cross, the text's window (it
+    // ends above the pills'), the two of 165 x 78.
     needs_show(&card,1,1); needs_portrait(dir,"needs-vc");
-    assert(voice_pill(97,"Voice",true) && clarify_pill("Clarify",true) && pills()==2);
-    assert(target_is(target_of(A_NEED_ASIDE,0),163,0,140,68,true) && target_is(target_of(A_NEED,0),60,110,346,241,true));
+    assert(voice_pill(97,"Reply",true) && clarify_pill("Clarify",true) && pills()==2);
+    assert(target_is(target_of(A_NEED_ASIDE,0),163,0,140,68,true) && target_is(target_of(A_NEED,0),60,94,346,258,true));
     assert(target_is(target_of(A_NEED_SEND,HT_NEED_VOICE),60,352,165,78,true));
     assert(target_is(target_of(A_NEED_SEND,HT_NEED_CLARIFY),241,352,165,78,true) && s.hit_count==4);
     assert(drawn(HT_LV_CROSS) && !drawn("\xe2\x80\xb9") && !drawn("\xe2\x80\xba") && !drawn_anywhere("/"));
     assert(!drawn_anywhere("Answer in") && !drawn_anywhere("Tap to"));   // it has its buttons
-    // Machine and age, mark and name, the text: a block of four lines stands from 91 to 351.
-    r=drawn("Studio Mac \xc2\xb7 just now");
-    assert(r && r->font==&ht_lv_inter_25.base && r->fg==color(0x8a8a99) && abs(r->x+r->w/2-233)<=1);
-    assert(r->y==91+16+24*93/256-ht_lv_inter_25.ascent);
-    r=drawn("fix login redirect"); assert(r && r->font==&ht_lv_inter_25.base && r->fg==color(0x04fe08));
+    // No machine and no age: the mark and the name stand right under the cross, the text under them.
+    assert(!drawn_anywhere("Studio Mac") && !drawn_anywhere("just now") && !drawn_anywhere("ago"));
+    r=drawn("fix login redirect");
+    assert(r && r==page_lines()-1 && r->font==&ht_lv_inter_25.base && r->fg==color(0x04fe08));
+    assert(r->y==css_line(&ht_lv_inter_25.base,24,54,32) && r->x+r->w<=right);
     assert(r[-1].sprite.pixels==ht_icon_engine20[ht_focus_engine_index("claude")].px && r[-1].sprite.width==20);
+    assert(r[-1].y==54+6 && r[-1].x>=left && abs((r[-1].x+r->x+r->w)/2-233)<=1);
     assert(body_lines(&last)==4 && last->fg==color(0xd6d6d2) && !strcmp(last->text,"Suggest: keep it"));
-    assert(last->y==179+3*43+21+30*93/256-ht_lv_inter_30.ascent);
-    for(int i=0;i<scene.count;i++) if(scene.runs[i].font==&ht_lv_inter_30.base && scene.runs[i].text[0])
-        assert(scene.runs[i].x>=63 && scene.runs[i].x+scene.runs[i].w<=403);
+    lines_at(0,4); assert(!fades());
     // The mark is the row's engine, whatever the roster says of the agent; an engine with no mark has the dot.
     COPY(card.agent,"a"); needs_show(&card,1,1); COPY(s.agents[0].engine,"codex"); needs_page_holds();
     assert(drawn(card.name)[-1].sprite.pixels==ht_icon_engine20[ht_focus_engine_index("claude")].px);
     COPY(card.engine,"later"); needs_show(&card,1,1); needs_page_holds();
-    assert(drawn(card.name)[-1].box.h==8 && drawn(card.name)[-1].box.fill==color(0x04fe08));
-    // No name: the agent's id. No words: what the face says then.
+    assert(drawn(card.name)[-1].box.h==8 && drawn(card.name)[-1].box.fill==color(0x04fe08) && drawn(card.name)[-1].y==54+12);
+    // No name: the agent's id. No words: what the face says then. A short notice starts at 94 too (N7).
     card=needs_card(); card.name[0]=0; COPY(card.text," "); needs_show(&card,1,1); needs_page_holds();
-    assert(drawn("off-roster") && body_lines(&last)==1 && !strcmp(last->text,"Needs your answer"));
+    assert(drawn("off-roster") && body_lines(&last)==1 && !strcmp(last->text,"Needs your answer")); lines_at(0,1);
+    card=needs_card(); COPY(card.text,"Ready to push?"); needs_show(&card,1,1); needs_page_holds();
+    assert(body_lines(&last)==1 && !strcmp(last->text,"Ready to push?")); lines_at(0,1); assert(!fades());
+    // The name fits the glass's chord at its row, with its mark or its dot before it.
+    for(int mark=0;mark<2;mark++) {
+        card=needs_card(); memset(card.name,'W',39); card.name[39]=0; if(!mark) COPY(card.engine,"later");
+        needs_show(&card,1,1); needs_page_holds(); r=page_lines()-1;
+        assert(r->font==&ht_lv_inter_25.base && r[-1].x>=left && r->x+r->w<=right && strstr(r->text,"\xe2\x80\xa6"));
+    }
+    // No timer on the page: it tells no age.
+    card=needs_card(); needs_show(&card,1,1); needs_page_holds(); assert(!s.timer_at);
 
-    // Voice alone stands in the middle.
+    // Reply alone stands in the middle.
     card=needs_card(); card.act=HT_NEED_VOICE; needs_show(&card,1,1); needs_portrait(dir,"needs-v");
-    assert(voice_pill(169,"Voice",true) && pills()==1 && !target_of(A_NEED_SEND,HT_NEED_CLARIFY) && s.hit_count==3);
+    assert(voice_pill(169,"Reply",true) && pills()==1 && !target_of(A_NEED_SEND,HT_NEED_CLARIFY) && s.hit_count==3);
     assert(target_is(target_of(A_NEED_SEND,HT_NEED_VOICE),150,352,165,78,true));
     // No buttons: where it is answered (P20), or that a tap opens it, or nothing (P3).
     card.act=0; needs_show(&card,1,1); needs_portrait(dir,"needs-answer-in");
@@ -1487,65 +1611,101 @@ static void needs_page_checks(const char *dir) {
     // Nothing heard: Again, on that row's page alone.
     card=needs_card(); needs_show(&card,1,1); COPY(needs.again,card.id); needs_portrait(dir,"needs-again");
     assert(voice_pill(97,"Again",true) && clarify_pill("Clarify",true));
-    COPY(needs.again,"another"); needs_page_holds(); assert(voice_pill(97,"Voice",true));
+    COPY(needs.again,"another"); needs_page_holds(); assert(voice_pill(97,"Reply",true));
     // While either sends both are off and dim, and Clarify's own reads Sending; the text still opens the agent.
     needs_show(&card,1,1); assert(ht_needs_send(&needs,card.id,HT_NEED_CLARIFY,"c-1",ms())); needs_portrait(dir,"needs-sending");
-    assert(voice_pill(97,"Voice",false) && clarify_pill("Sending",false));
+    assert(voice_pill(97,"Reply",false) && clarify_pill("Sending",false));
     assert(target_is(target_of(A_NEED_SEND,HT_NEED_VOICE),60,352,165,78,false));
     assert(target_is(target_of(A_NEED_SEND,HT_NEED_CLARIFY),241,352,165,78,false) && target_of(A_NEED,0)->enabled);
     ui_clarify_result(card.id,"c-1",false,NULL); needs_portrait(dir,"needs-line");
-    assert(voice_pill(97,"Voice",true) && clarify_pill("Clarify",true));
+    assert(voice_pill(97,"Reply",true) && clarify_pill("Clarify",true));
+    // N2: the daemon's line stands at the top of the text window, the name still in its row; the window is the five
+    // lines under it. Gone when its page is left or at the next press, the window is back at 94.
     r=drawn("Not sent. Try again.");
-    // The line takes the machine's and the age's row, where 340 px are on the glass; cleared, they are back.
-    assert(line_is(r,"Not sent. Try again.") && r->y==91+16+20*93/256-ht_lv_inter_20.ascent);
-    assert(!drawn_anywhere("Studio Mac") && !drawn_anywhere("just now") && drawn("fix login redirect"));
+    assert(line_is(r,"Not sent. Try again.") && r==page_lines() && drawn("fix login redirect")==page_lines()-1);
+    lines_in(137,0,4); assert(!fades());
     COPY(needs.line_id,"another"); needs_page_holds();
-    assert(!drawn_anywhere("Not sent") && drawn("Studio Mac \xc2\xb7 just now"));
+    assert(!drawn_anywhere("Not sent") && drawn("fix login redirect")); lines_at(0,4);
     COPY(needs.line_id,card.id); assert(ht_needs_send(&needs,card.id,HT_NEED_CLARIFY,"c-2",ms())); needs_page_holds();
-    assert(!drawn_anywhere("Not sent") && drawn("Studio Mac \xc2\xb7 just now"));
-    // Every fixed line of the copy is drawn whole, with a machine or none; a route's own sentence that runs longer is cut.
+    assert(!drawn_anywhere("Not sent") && drawn("fix login redirect")); lines_at(0,4);
+    // Every fixed line of the copy is drawn whole; a route's own sentence that runs longer is cut.
     static const char *const fixed[]={"Not sent. Try again.","Answered elsewhere.","No answer. Check your computer.",
         "Still sending.","Not sent. Its session changed."};
-    for(unsigned i=0;i<sizeof fixed/sizeof fixed[0];i++) for(int named=0;named<2;named++) {
+    for(unsigned i=0;i<sizeof fixed/sizeof fixed[0];i++) {
         assert(ht_measure(&ht_lv_inter_20.base,fixed[i])<=340);
-        card=needs_card(); if(!named) card.machine[0]=0;
-        needs_show(&card,1,1); COPY(needs.line_id,card.id); COPY(needs.line,fixed[i]); needs_page_holds();
-        assert(line_is(drawn(fixed[i]),fixed[i]) && !drawn_anywhere("just now"));
+        card=needs_card(); needs_show(&card,1,1); COPY(needs.line_id,card.id); COPY(needs.line,fixed[i]); needs_page_holds();
+        assert(line_is(drawn(fixed[i]),fixed[i]) && drawn(card.name));
     }
     card=needs_card(); needs_show(&card,1,1); COPY(needs.line_id,card.id);
     COPY(needs.line,"Claude Code is not listening yet. Try again in a moment, or type it."); needs_page_holds();
     r=NULL; for(int i=0;i<scene.count;i++) if(!strncmp(scene.runs[i].text,"Claude Code is",14)) r=&scene.runs[i];
     assert(r && line_is(r,r->text) && !strcmp(r->text+strlen(r->text)-3,"\xe2\x80\xa6"));
     needs_show(&card,1,1); assert(ht_needs_send(&needs,card.id,HT_NEED_VOICE,NULL,ms())); needs_page_holds();
-    assert(voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
-    // No session: both dim, and nothing but the cross takes a touch.
+    assert(voice_pill(97,"Reply",false) && clarify_pill("Clarify",false));
+    // No session: both dim, the text in #8a8a99, and nothing but the cross takes a touch.
     needs_show(&card,1,1); s.connected=false; needs_portrait(dir,"needs-dim");
-    assert(voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
+    assert(voice_pill(97,"Reply",false) && clarify_pill("Clarify",false));
+    for(int k=0;k<4;k++) assert(page_lines()[k].fg==color(0x8a8a99));
     for(int i=0;i<s.hit_count;i++) assert(s.hits[i].enabled==(s.hits[i].action==A_NEED_ASIDE));
     // A finger on a pill shows on that pill.
     for(int side=0;side<2;side++) {
         needs_show(&card,1,1); scene_take(); habitat_touch(true,side ? 300 : 160,386,60000); needs_page_holds();
-        assert(side ? button_is(241,"Clarify",0xeaeaf0,0x3a3f4b,0x2c2c2e,true) && voice_pill(97,"Voice",true)
-                    : button_is(97,"Voice",0x00ff2f,0x00ff2f,0x2c2c2e,true) && clarify_pill("Clarify",true));
-        habitat_touch_cancel(); needs_page_holds(); assert(voice_pill(97,"Voice",true) && clarify_pill("Clarify",true));
+        assert(side ? button_is(241,"Clarify",0xeaeaf0,0x3a3f4b,0x2c2c2e,true) && voice_pill(97,"Reply",true)
+                    : button_is(97,"Reply",0x00ff2f,0x00ff2f,0x2c2c2e,true) && clarify_pill("Clarify",true));
+        habitat_touch_cancel(); needs_page_holds(); assert(voice_pill(97,"Reply",true) && clarify_pill("Clarify",true));
     }
 
-    // Past four lines the text ends in dots, above the pills (P11). A machine's name is cut, its age never.
+    // Past six lines the text scrolls, with no dots. Fades: none for six lines or fewer; the bottom one at 0; both in the
+    // middle; the top one at the end. Each shows once more than 1 px is past its edge.
     card=needs_card(); card.text[0]=0;
     while(strlen(card.text)<sizeof card.text-9) strcat(card.text,"Deploy? ");
-    COPY(card.machine,"The build machine in the corner, third"); COPY(card.name,"migrate the billing tables to the new b");
-    card.age_s=86400; needs_show(&card,1,1); needs_portrait(dir,"needs-long");
-    assert(body_lines(&last)==4 && !strcmp(last->text+strlen(last->text)-3,"...") && last->y+last->font->height<=352);
-    bool aged=false;
-    for(int i=0;i<scene.count;i++) if(strstr(scene.runs[i].text,"\xe2\x80\xa6 \xc2\xb7 24 h ago")) aged=scene.runs[i].w<=340;
-    assert(aged);
-    card=needs_card(); card.machine[0]=0; needs_show(&card,1,1); needs_page_holds(); assert(drawn("just now"));
-    // The age goes on while the page is up: the page is drawn again when its words change.
-    card=needs_card(); card.age_s=359; needs_show(&card,1,1); needs_page_holds(); assert(drawn("Studio Mac \xc2\xb7 5 min ago"));
-    surface_tick(fake_ms);
-    assert(s.timer_at==51000); fake_ms=50999; changes=0; surface_tick(fake_ms); assert(!changes);
-    fake_ms=51000; surface_tick(fake_ms); assert(changes==1); needs_page_holds(); assert(drawn("Studio Mac \xc2\xb7 6 min ago"));
-    assert(s.timer_at==111000); fake_ms=51500; needs_page_holds(); assert(s.timer_at==111000);
+    COPY(card.name,"migrate the billing tables to the new b");
+    needs_show(&card,1,1); needs_portrait(dir,"needs-long");
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    int n=ht_lv_lines(&ht_lv_inter_30.base,needs.row[0].text,340,laid,HT_NEEDS_TEXT_LINES), end=ht_needs_scroll_end(n);
+    assert(n>7 && end==n*43-258 && !drawn_anywhere("..."));
+    lines_at(0,n); assert(fades()==1 && fade_is(fade_at(320),320,false));
+    needs.row[0].scroll=(uint16_t)(end/2+5); needs_portrait(dir,"needs-long-middle");
+    lines_at(end/2+5,n); assert(fades()==2 && fade_is(fade_at(90),90,true) && fade_is(fade_at(320),320,false));
+    needs.row[0].scroll=(uint16_t)end; needs_portrait(dir,"needs-long-end");
+    lines_at(end,n); assert(fades()==1 && fade_is(fade_at(90),90,true));
+    needs.row[0].scroll=1; needs_page_holds(); lines_at(1,n); assert(fades()==1 && fade_at(320));
+    needs.row[0].scroll=2; needs_page_holds(); assert(fades()==2);
+    needs.row[0].scroll=(uint16_t)(end-1); needs_page_holds(); assert(fades()==1 && fade_at(90));
+    needs.row[0].scroll=(uint16_t)(end-2); needs_page_holds(); assert(fades()==2);
+    // A scroll past the text's end is drawn at its end; a text that fits draws at 0, whatever its row keeps.
+    needs.row[0].scroll=(uint16_t)(end+500); needs_page_holds(); lines_at(end,n);
+    // Under N2's line the window is a line shorter, its clip and its top fade a line down, the name still drawn; the row
+    // keeps its scroll, drawn at the shorter window's end at most. Once the line goes, all of it is back at 94.
+    COPY(needs.line_id,needs.row[0].id); COPY(needs.line,"No answer. Check your computer.");
+    needs.row[0].scroll=(uint16_t)(end/2+5); needs_portrait(dir,"needs-long-line");
+    assert(line_is(drawn(needs.line),needs.line) && page_lines()[-1].font==&ht_lv_inter_25.base && page_lines()[-1].text[0]);
+    lines_in(137,end/2+5,n); assert(fades()==2 && fade_is(fade_at(133),133,true) && fade_is(fade_at(320),320,false));
+    needs.row[0].scroll=(uint16_t)(end+43); needs_page_holds(); lines_in(137,end+43,n);
+    assert(fades()==1 && fade_is(fade_at(133),133,true));
+    needs.line_id[0]=0; needs_page_holds(); lines_at(end,n); assert(fades()==1 && fade_is(fade_at(90),90,true));
+    needs.row[0].scroll=(uint16_t)(end/2+5); needs_page_holds(); lines_at(end/2+5,n); assert(fades()==2 && fade_at(90));
+    card=needs_card(); needs_show(&card,1,1); needs.row[0].scroll=100; needs_page_holds(); lines_at(0,4); assert(!fades());
+
+    // 38 runs at the worst case: three pages of seven lines, N2's line, both fades, two pills, the count, both arrows.
+    for(int i=0;i<3;i++) {
+        rows[i]=needs_card(); snprintf(rows[i].id,sizeof rows[i].id,"0000000%d",i);
+        rows[i].text[0]=0; while(strlen(rows[i].text)<sizeof rows[i].text-9) strcat(rows[i].text,"Deploy? ");
+    }
+    needs_show(rows,3,3); ht_needs_turn(&needs,1); scene_take();
+    for(int i=0;i<3;i++) needs.row[i].scroll=(uint16_t)(end/2+5);
+    COPY(needs.line_id,rows[1].id); COPY(needs.line,"Not sent. Try again."); needs_page_holds();
+    assert(scene.count==38 && scene.count<=HT_RUNS && fades()==2 && pills()==2 && drawn("2/3") && line_is(drawn(needs.line),needs.line));
+    assert(drawn("\xe2\x80\xb9") && drawn("\xe2\x80\xba"));
+    needs_carousel.touching=true; needs_carousel.position+=HT_TAB_PITCH/3; scene_take(); assert(scene.count==38);
+    needs_carousel.touching=false;
+
+    // Whole letters in every run: a line of three-byte letters passes a run's 127 B, on the page and in the bell's list.
+    card=needs_card(); card.text[0]=0;
+    while(strlen(card.text)+3<sizeof card.text) strcat(card.text,"\xe1\xbb\x8b");   // ị: 7 px in Inter 30
+    needs_show(&card,1,1); needs_page_holds(); runs_whole();
+    cable_notif_t note={0}; COPY(note.agent_id,"a"); COPY(note.summary,card.text);
+    reset(); ui_notif_replace(&note,1); ui_notif_open(); assert(s.view==INBOX); scene_take(); runs_whole();
 
     // Several: the page's own place among all there are, and an arrow on a side that has another.
     for(int i=0;i<HT_NEEDS_MAX;i++) {
@@ -1560,10 +1720,10 @@ static void needs_page_checks(const char *dir) {
     assert(ht_needs_turn(&needs,1)); needs_portrait(dir,"needs-2-of-5");
     assert(drawn("2/5") && drawn("agent 2") && !drawn("agent 1") && !drawn("agent 3"));
     assert(drawn("\xe2\x80\xb9") && drawn("\xe2\x80\xba") && target_is(target_of(A_NEED,0),0,163,60,140,true));
-    assert(target_is(target_of(A_NEED,1),60,110,346,241,true) && target_is(target_of(A_NEED,2),406,163,60,140,true));
+    assert(target_is(target_of(A_NEED,1),60,94,346,258,true) && target_is(target_of(A_NEED,2),406,163,60,140,true));
     // A send dims every page and reads Sending on its own; its line is on its own page too, and the count stays.
     assert(ht_needs_send(&needs,rows[1].id,HT_NEED_CLARIFY,"c-2",ms())); ht_needs_turn(&needs,1); needs_page_holds();
-    assert(drawn("3/5") && voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
+    assert(drawn("3/5") && voice_pill(97,"Reply",false) && clarify_pill("Clarify",false));
     ui_clarify_result(rows[1].id,"c-2",false,"Still sending."); needs_page_holds(); assert(drawn("3/5") && !drawn("Still sending."));
     ht_needs_turn(&needs,-1); needs_page_holds(); assert(drawn("Still sending.") && drawn("2/5"));
     // More than the dial holds count too. The last page has no arrow on: there is no news.
@@ -1583,13 +1743,14 @@ static void needs_page_checks(const char *dir) {
     for(int act=0;act<4;act++) for(int kind=0;kind<3;kind++) for(int where=0;where<3;where++) for(int wide=0;wide<3;wide++)
     for(int sends=0;sends<4;sends++) for(int said=0;said<3;said++) for(int at=0;at<3;at++) for(int on=0;on<2;on++) {
         for(int i=0;i<3;i++) { rows[i]=needs_card(); rows[i].id[0]=(char)('0'+i); }
-        rows[at].act=(uint8_t)act; rows[at].kind=(uint8_t)kind; rows[at].age_s=(uint32_t)wide*3000;
+        rows[at].act=(uint8_t)act; rows[at].kind=(uint8_t)kind;
         COPY(rows[at].where,where==0 ? "" : where==1 ? "Claude" : "WWWWWWWWWWWWWWWWWWWWWWW");
         if(wide) {
             memset(rows[at].text,wide==1 ? 'i' : 'W',239);
             memset(rows[at].name,'W',39); rows[at].name[39]=0; memset(rows[at].machine,'W',39); rows[at].machine[39]=0;
         }
         needs_show(rows,3,said==1 ? 999 : 3); for(int i=0;i<at;i++) ht_needs_turn(&needs,1);
+        needs.row[at].scroll=(uint16_t)(wide*300);   // past a short text's end: drawn at 0
         if(sends) ht_needs_send(&needs,needs.row[sends==3 ? (at+1)%3 : at].id,sends==1 ? HT_NEED_VOICE : HT_NEED_CLARIFY,
                                 sends==1 ? NULL : "c",ms());
         if(said) {
@@ -1597,13 +1758,68 @@ static void needs_page_checks(const char *dir) {
             COPY(needs.line,said==1 ? "Not sent. Its session changed." : line);
         }
         s.connected=on; needs_page_holds(); states++;
-        assert(scene.count==runs && pills()==!!(act&HT_NEED_VOICE)+!!(act&HT_NEED_CLARIFY));
+        assert(scene.count==runs && runs==38 && pills()==!!(act&HT_NEED_VOICE)+!!(act&HT_NEED_CLARIFY));
     }
     // With no row only the cross is there. The cross closes the page.
     reset(); view(NEEDS); scene_take(); assert(scene.count==2 && s.hit_count==1);
     card=needs_card(); needs_show(&card,1,1); scene_take(); tap(60000,233,32); assert(s.view==HOME);
     reset();
     printf("needs: the page, %u states of %d runs PASS\n",states,runs);
+}
+static int us_order(const void *a, const void *b) { long x=*(const long *)a, y=*(const long *)b; return (x>y)-(x<y); }
+// One frame as the dial makes it, timed: the scene, its damage against the frame before (none for the first), and the
+// damaged rects rastered.
+static long needs_frame_us(ht_scene_t *previous, bool first) {
+    static uint16_t patch[466*466];
+    struct timespec start, end; clock_gettime(CLOCK_MONOTONIC,&start);
+    scene_take();
+    ht_damage_t damage; ht_damage(first ? NULL : previous,&scene,&damage);
+    for(int i=0;i<damage.count;i++) ht_raster(&scene,damage.rect[i],patch);
+    clock_gettime(CLOCK_MONOTONIC,&end);
+    *previous=scene;
+    return (end.tv_sec-start.tv_sec)*1000000L+(end.tv_nsec-start.tv_nsec)/1000;
+}
+static void needs_frames_print(const char *what, long *frame_us, int frames) {
+    qsort(frame_us,(size_t)frames,sizeof *frame_us,us_order);
+    printf("needs page: %s %ld us a frame, %ld us max, %d frames\n",what,frame_us[frames/2],frame_us[frames-1],frames);
+}
+// Rule 4's numbers for the needs page, with no dial: what the dial does each frame, timed. It prints, never fails;
+// the harness builds at -O1 with UBSan, so a number is only compared with one from the same machine and flags.
+static void needs_timing(void) {
+    enum { PASSES=10, STEPS=(HT_TAB_PITCH+16)/17+1, END=602, SCROLLS=2*(END/7)+1 };
+    static long frame_us[PASSES*SCROLLS];
+    static const char words[]="Keep the Safari 15 cookie fallback, or delete it? ";
+    ht_need_t rows[5]; ht_scene_t previous={0}; int frames=0;
+    // Today's line at its limit, 239 bytes: the opening and the suggestion around a grown question.
+    char question[209];
+    for(int i=0;i<208;i++) question[i]=words[i%(int)(sizeof words-1)];
+    question[208]=0;
+    for(int i=0;i<5;i++) {
+        rows[i]=needs_card(); snprintf(rows[i].id,sizeof rows[i].id,"0000000%d",i);
+        snprintf(rows[i].text,sizeof rows[i].text,"Waiting \xc2\xb7 %s \xc2\xb7 Suggest: keep it",question);
+    }
+    needs_show(rows,5,5); needs_carousel.touching=true;
+    for(int pass=0;pass<PASSES;pass++) for(int step=0;step<STEPS;step++) {
+        needs_carousel.position=step*17<HT_TAB_PITCH ? step*17 : HT_TAB_PITCH;
+        frame_us[frames]=needs_frame_us(&previous,!frames);
+        frames++;
+    }
+    needs_frames_print("slide",frame_us,frames);
+    // The middle page holding a 20-line whole text, its scroll from 0 to its end in 7 px steps and back.
+    static char text[HT_NEEDS_TEXT_BYTES]="Waiting \xc2\xb7";
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    while(ht_lv_lines(&ht_lv_inter_30.base,text,340,laid,HT_NEEDS_TEXT_LINES)<20) strcat(text," Keep it on?");
+    needs_show(rows,5,5); host_features|=CABLE_FEATURE_NEEDS_TEXT; needs_texts_sync(); ui_needs_text(rows[0].id,text);
+    const ht_need_text_t *whole=ht_need_texts_of(&need_texts,rows[0].id);
+    assert(whole && whole->lines==20 && ht_needs_scroll_end(whole->lines)==END);
+    frames=0;
+    for(int pass=0;pass<PASSES;pass++) for(int step=0;step<SCROLLS;step++) {
+        needs.row[0].scroll=(uint16_t)(step<=END/7 ? step*7 : (SCROLLS-1-step)*7);
+        frame_us[frames]=needs_frame_us(&previous,!frames);
+        frames++;
+    }
+    needs_frames_print("scroll",frame_us,frames);
+    reset();
 }
 static bool notice_has(const char *id, bool question) {
     for(int i=0;i<s.notice_count;i++)
@@ -2400,6 +2616,21 @@ static void needs_take_checks(void) {
     needs_at(STOP); needs_rows("A",10000); needs_rows("",16000); view(HOME); needs_tick(20000); assert(s.view==HOME);
     reset();
     printf("needs: it takes the screen once from %d views, and goes back there with nothing sent PASS\n",NEEDS_VIEWS);
+}
+// D1 (Diego 2026-12-02): a row with take and no ring takes the screen from its own agent's face too, where the person sits
+// with that agent; the page opens on that row and nothing beeps.
+static void needs_own_face_checks(void) {
+    static const int faces[]={HOME,AGENT};
+    for(int k=0;k<2;k++) {
+        needs_at(faces[k]); assert(!strcmp(face_id(),"a"));
+        assert(!needs_rows("A",10000) && s.view==faces[k] && !wakes);   // no beep
+        scene_take(); assert(is_question("a") && status_is(HT_BELL " 1"));   // the face shows its own card
+        needs_tick(10000);
+        assert(needs_page_is("a") && needs.by_itself && needs_state("a")==HT_NEED_OPENED && wakes==1);
+        assert(!queued && !starts && !notice_reads_sent);
+    }
+    reset();
+    puts("needs: a row with take and no ring takes the screen from its own agent's face, with no beep PASS");
 }
 // Each thing the screen waits for, alone: the row stays ahead while it holds and opens once it is over.
 static void needs_guard_checks(void) {
@@ -3214,11 +3445,15 @@ static void needs_message_checks(void) {
 static bool clarifying(const char *id) {
     return !strcmp(needs.sending,id) && needs.sending_kind==HT_NEED_CLARIFY && !needs.line_id[0];
 }
-// The page is up with both its buttons on, and that line or none.
+// The page is up with both its buttons on, its name in its row, and that line or none: a line whole at the top of the
+// text window, inside the glass, and the window a line down under it; none, the window at 94.
 static bool clarify_over(const char *id, const char *line) {
-    scene_take();
-    return needs_page_is(id) && !needs.sending[0] && voice_pill(97,"Voice",true) && clarify_pill("Clarify",true) &&
-        (line ? !!drawn(line) : !needs.line_id[0] && drawn_anywhere("just now"));
+    scene_take(); focus_inside();
+    const ht_run_t *window=page_lines();
+    return needs_page_is(id) && !needs.sending[0] && voice_pill(97,"Reply",true) && clarify_pill("Clarify",true) &&
+        drawn(ht_needs_page(&needs)->name)==window-1 &&
+        (line ? line_is(drawn(line),line) && drawn(line)==window && window[1].clip.y0==133
+              : !needs.line_id[0] && window[0].font==&ht_lv_inter_30.base && window[0].clip.y0==90);
 }
 // The screen from the bell over SETTINGS, two rows down, on that row of the list; Clarify pressed there and sent.
 static void clarify_up(const char *letters, const char *id) {
@@ -3264,14 +3499,14 @@ static void needs_clarify_checks(const char *dir) {
         needs_finger(true,300,386,11000); changes=0; needs_finger(false,300,386,11075); assert(changes); scene_take();
         assert(presses==1 && press.value==HT_NEED_CLARIFY && queued==1 && last_queued.kind==A_NEED_SEND && !strcmp(last_queued.text,id));
         assert(last_queued.id[0] && strlen(last_queued.id)<=23 && !strcmp(needs.request,last_queued.id) && clarifying(id));
-        assert(needs_page_is(id) && voice_pill(97,"Voice",false) && clarify_pill("Sending",false) && drawn("1/2"));
+        assert(needs_page_is(id) && voice_pill(97,"Reply",false) && clarify_pill("Sending",false) && drawn("1/2"));
         needs_work(last_queued);
         assert(clarifies==1 && !strcmp(clarified,id) && !strcmp(clarify_request,needs.request) && !needs.line_id[0]);
         // The next taps, on either button, here and on another page, and one that names it: nothing more.
         needs_touch(11200,300,386); needs_touch(11400,160,386); assert(presses==1);
         dispatch((action_t){.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="b"}); COPY(press.text,id); dispatch(press);
         ht_needs_turn(&needs,1); ht_tab_carousel_reset(&needs_carousel,2,1); scene_take();
-        assert(voice_pill(97,"Voice",false) && clarify_pill("Clarify",false));
+        assert(voice_pill(97,"Reply",false) && clarify_pill("Clarify",false));
         needs_touch(11600,300,386); dispatch((action_t){.kind=A_NEED_SEND,.value=HT_NEED_CLARIFY,.text="b"});
         assert(queued==1 && clarifies==1 && clarifying(id));
         // It is no use of the dial and no voice, and it moves nothing: the agent on the face, the nap, the glass.
@@ -3997,14 +4232,340 @@ static void needs_once_checks(void) {
     reset();
     puts("needs: a once row counts until a person saw its page, and the pull still opens it PASS");
 }
+/*
+ * THE WHOLE TEXTS (the long-text spec's "Which text is drawn"): the dial holds the whole text of the page's card and of
+ * the next one, asked of a daemon that says needsText; a page with none yet draws its row's line, as today's dial does.
+ */
+// Rows of those letters, as needs_rows makes them; each row's kind is its letter in `kinds`: c a card, w a wait, q a
+// pane question.
+static void text_rows(const char *letters, const char *kinds, uint32_t t) {
+    ht_need_t rows[HT_NEEDS_MAX];
+    int n=0;
+    for(;letters[n];n++) {
+        rows[n]=needs_card(); snprintf(rows[n].id,sizeof rows[n].id,"%c",letters[n]);
+        COPY(rows[n].agent,rows[n].id); COPY(rows[n].name,rows[n].id);
+        rows[n].kind=kinds[n]=='w' ? HT_NEED_WAIT : kinds[n]=='q' ? HT_NEED_PANE : HT_NEED_CARD;
+        if(rows[n].kind!=HT_NEED_CARD) rows[n].act=0;
+    }
+    fake_ms=t; ui_needs_replace(rows,n,n);
+}
+// The screen on the first of them, from the bell at 10,000 ms, on a dial whose daemon says needsText, or not.
+static void texts_up(const char *letters, const char *kinds, bool says) {
+    needs_at(HOME); if(says) host_features|=CABLE_FEATURE_NEEDS_TEXT;
+    text_rows(letters,kinds,10000); ui_notif_open(); scene_take(); assert(s.view==NEEDS);
+}
+static bool text_asked_for(const char *id) {
+    for(int i=0;i<text_asks && i<8;i++) if(!strcmp(text_asked[i],id)) return true;
+    return false;
+}
+// Exactly these whole texts ("": none) were asked for since the last look.
+static bool texts_asked(const char *a, const char *b) {
+    bool ok=text_asks==(a[0]!=0)+(b[0]!=0) && (!a[0] || text_asked_for(a)) && (!b[0] || text_asked_for(b));
+    text_asks=0;
+    return ok;
+}
+// A card's whole text: its letter in the first line, some twenty lines in all, where its row's line has four.
+static const char *whole_text(char id) {
+    static char t[4][HT_NEEDS_TEXT_BYTES];
+    char *w=t[id&3];
+    snprintf(w,HT_NEEDS_TEXT_BYTES,"Waiting \xc2\xb7 Card %c:",id);
+    while(strlen(w)<440) strcat(w," Keep it on?");
+    return w;
+}
+static void text_lands(char id) { char k[2]={id,0}; ui_needs_text(k,whole_text(id)); }
+static bool texts_free(void) { return !need_texts.slot[0].id[0] && !need_texts.slot[1].id[0]; }
+// The middle page draws `text` in the window from `top` at that scroll: each line run is a line of it as it wraps.
+static bool page_draws_in(int top, const char *text, int scroll) {
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    char t[HT_TEXT_BYTES];
+    int n=ht_lv_lines(&ht_lv_inter_30.base,text,340,laid,HT_NEEDS_TEXT_LINES);
+    if(n>HT_NEEDS_TEXT_LINES) n=HT_NEEDS_TEXT_LINES;
+    scene_take(); lines_in(top,scroll,n);
+    const ht_run_t *run=page_lines();
+    for(int k=top==94 ? 0 : 1,i=scroll/43;k<7 && i<n && top+i*43-scroll<352;k++,i++) {
+        inbox_copy(t,sizeof t,text,&laid[i]);
+        if(strcmp(run[k].text,t)) return false;
+    }
+    return true;
+}
+static bool page_draws(const char *text, int scroll) { return page_draws_in(94,text,scroll); }
+static void needs_text_checks(void) {
+    const ht_run_t *last=NULL;
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    // Asked of a daemon that says needsText: the page's card and the next, each by its id, which the worker sends.
+    texts_up("abc","ccc",true); assert(texts_asked("a","b"));
+    needs_work(text_ask); assert(text_sends==1 && !strcmp(text_sent,"b"));
+    // Only a card's, not a wait's or a pane question's, and none past the last row.
+    texts_up("ab","cw",true); assert(texts_asked("a",""));
+    texts_up("ab","qc",true); assert(texts_asked("b",""));
+    texts_up("a","c",true); assert(texts_asked("a",""));
+    // A daemon that does not say it (#4710's) is asked nothing: the page draws the line.
+    texts_up("abc","ccc",false); assert(texts_asked("","") && texts_free() && page_draws(needs.row[0].text,0));
+
+    // The line until the whole text lands. It is laid out as it lands, before any frame, and the page is drawn again with
+    // it: past six lines, with the bottom fade. Under N2's line it starts a line lower.
+    texts_up("abc","ccc",true); assert(texts_asked("a","b") && page_draws(needs.row[0].text,0) && body_lines(&last)==4);
+    int n=ht_lv_lines(&ht_lv_inter_30.base,whole_text('a'),340,laid,HT_NEEDS_TEXT_LINES);
+    unsigned drawn=changes; text_lands('a');
+    const ht_need_text_t *w=ht_need_texts_of(&need_texts,"a");
+    assert(changes!=drawn && w && w->lines==n && n>6 && !memcmp(w->line,laid,(size_t)n*sizeof *laid));
+    assert(page_draws(whole_text('a'),0) && fades()==1 && texts_asked("",""));
+    COPY(needs.line_id,"a"); COPY(needs.line,"Not sent. Try again."); assert(page_draws_in(137,whole_text('a'),0));
+    needs.line_id[0]=0;
+    // The next page's lands too: turned to, it is drawn at once, and only the text after it is asked for.
+    text_lands('b'); assert(texts_asked("",""));
+    needs_drag(10100,290,233,180,233); assert(needs_page_is("b") && texts_asked("c","") && page_draws(whole_text('b'),0));
+    // A swipe back: the page before holds no text by now, so it draws its line until its answer lands.
+    needs_drag(10600,180,233,290,233); assert(needs_page_is("a") && texts_asked("a","") && page_draws(needs.row[0].text,0));
+    assert(!ht_need_texts_of(&need_texts,"c"));
+    text_lands('a'); assert(page_draws(whole_text('a'),0));
+    // An answer no slot waits for is dropped, and draws nothing.
+    drawn=changes; text_lands('c');
+    assert(changes==drawn && !ht_need_texts_of(&need_texts,"c") && page_draws(whole_text('a'),0) && texts_asked("",""));
+    // A text that lands on a scrolled page keeps its scroll.
+    texts_up("ab","cc",true); assert(texts_asked("a","b"));
+    needs.row[0].scroll=100; text_lands('a'); assert(needs.row[0].scroll==100 && page_draws(whole_text('a'),100));
+    // A text that needs more than 48 lines draws 48: at its end the 48th is the last.
+    char tall[HT_NEEDS_TEXT_BYTES]="";
+    while(strlen(tall)+9<sizeof tall-4) strcat(tall,tall[0] ? " WWWWWWWW" : "WWWWWWWW");
+    assert(ht_measure(&ht_lv_inter_30.base,"WWWWWWWW")<=340 && ht_measure(&ht_lv_inter_30.base,"WWWWWWWW WWWWWWWW")>340);
+    assert(ht_lv_lines(&ht_lv_inter_30.base,tall,340,laid,HT_NEEDS_TEXT_LINES)>48);
+    texts_up("ab","cc",true); assert(texts_asked("a","b")); ui_needs_text("a",tall);
+    w=ht_need_texts_of(&need_texts,"a"); assert(w && w->lines==48);
+    needs.row[0].scroll=(uint16_t)ht_needs_scroll_end(48); assert(page_draws(tall,ht_needs_scroll_end(48)));
+
+    // One ask in flight an id, once more after 1 s, then none until the next page change, frame or replug. The dial
+    // wakes for that retry, and not for one past it.
+    texts_up("abc","ccc",true); assert(texts_asked("a","b"));
+    fake_ms=10400; assert(habitat_next_wake_ms()==600);
+    text_rows("abc","ccc",10500); needs_tick(10999); assert(texts_asked("",""));
+    needs_tick(11000); assert(texts_asked("a","b"));
+    fake_ms=11400; assert(habitat_next_wake_ms()==1000);
+    needs_tick(12000); needs_tick(20000); assert(texts_asked("",""));
+    text_rows("abc","ccc",20000); assert(texts_asked("a","b"));
+    needs_tick(21000); assert(texts_asked("a","b")); needs_tick(25000); assert(texts_asked("",""));
+    needs_drag(30000,290,233,180,233); assert(needs_page_is("b") && texts_asked("b","c"));
+    ui_needs_forget(); needs_tick(32000); assert(texts_asked("","") && texts_free());
+    text_rows("abc","ccc",33000); assert(texts_asked("",""));
+    ui_notif_open(); assert(texts_asked("a","b"));
+    // An ask the queue has no room for waits for its retry, with no message over the page.
+    for(int room=0;room<2;room++) {
+        needs_at(HOME); host_features|=CABLE_FEATURE_NEEDS_TEXT; text_rows("ab","cc",10000);
+        if(room) slots=1; else congestion=true;
+        ui_notif_open(); scene_take(); assert(s.view==NEEDS && !refused && texts_asked("",""));
+        congestion=false; slots=8; needs_tick(11000); assert(texts_asked("a","b"));
+        needs_tick(13000); assert(texts_asked("",""));
+    }
+    // An answer asks once more for a text still missing whose last ask is 1 s old: the cable answers again.
+    texts_up("ab","cc",true); assert(texts_asked("a","b")); needs_tick(11000); assert(texts_asked("a","b"));
+    fake_ms=12500; text_lands('a'); assert(texts_asked("b",""));
+    needs_tick(13500); assert(texts_asked("b","")); needs_tick(16000); assert(texts_asked("",""));
+    // A replug in the middle of a retry, on the page or under a message over it, or a welcome without needsText, leaves
+    // no ask and no slot.
+    for(int over=0;over<2;over++) {
+        texts_up("ab","cc",true); assert(texts_asked("a","b"));
+        if(over) needs_over(TOAST);
+        fake_ms=10500; ui_needs_forget(); needs_tick(11000); needs_tick(12000); assert(texts_asked("","") && texts_free());
+    }
+    // The page is drawn again with its line.
+    texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a');
+    needs_tick(10900); drawn=changes; needs_tick(10950); assert(changes==drawn);   // nothing else draws it
+    host_features&=~(uint32_t)CABLE_FEATURE_NEEDS_TEXT; needs_tick(11000); assert(changes!=drawn);
+    assert(texts_asked("","") && texts_free() && page_draws(needs.row[0].text,0));
+    text_rows("ab","cc",12000); needs_tick(13000); assert(texts_asked("","") && texts_free());
+
+    // The page's own Reply recording, its draft and a message over it keep both texts, through a frame too; an answer
+    // then draws nothing. Back on the page, the whole text is drawn with no new ask (Q3).
+    for(int what=0;what<OVERS;what++) {
+        texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a'); text_lands('b');
+        fake_ms=11000; needs_over(what);
+        text_rows("ab","cc",12000);
+        for(uint32_t t=12500;t<=17000;t+=500) needs_tick(t);
+        assert(s.view==MESSAGE && ht_need_texts_of(&need_texts,"a") && ht_need_texts_of(&need_texts,"b"));
+        drawn=changes; text_lands('b'); assert(changes==drawn);
+        needs_over_ends(BY_TAP,18000);
+        assert(needs_page_is("a") && page_draws(whole_text('a'),0) && texts_asked("",""));
+    }
+    // A Clarify that reached turns the page to the next by itself: its text is kept, and the one after it asked for.
+    needs_at(SETTINGS); host_features|=CABLE_FEATURE_NEEDS_TEXT; text_rows("abc","ccc",10000); ui_notif_open();
+    assert(texts_asked("a","b")); text_lands('a'); text_lands('b'); scene_take();
+    needs_speaks=true; s.active=1; needs_touch(11000,300,386); needs_work(last_queued); assert(clarifying("a"));
+    clarify_said("a",true,NULL,12000);
+    assert(!strcmp(ht_needs_page(&needs)->id,"b") && texts_asked("c",""));
+    assert(ht_need_texts_of(&need_texts,"b") && !ht_need_texts_of(&need_texts,"a"));
+    // The cross, the swipe up from the bottom edge or the button frees both, and an answer after that is dropped. The
+    // screen opened again asks again, and draws the line until the answers land (Q3).
+    for(int how=0;how<WAYS_ASIDE;how++) {
+        texts_up("ab","cc",true); assert(texts_asked("a","b")); text_lands('a'); text_lands('b');
+        needs_put_aside(how,11000); assert(!needs_here() && texts_free() && texts_asked("",""));
+        text_lands('a'); assert(texts_free());
+        ui_notif_open(); assert(needs_page_is("a") && texts_asked("a","b") && page_draws(needs.row[0].text,0));
+    }
+    reset();
+    puts("needs: the whole texts of the page and the next, asked, retried once, drawn, kept under the page's own screens PASS");
+}
+/*
+ * THE SCROLL (the long-text spec's "Scrolling"): a vertical drag that begins on the text's target moves the page's text
+ * 1:1 with the finger from where the contact began, held to the window it is drawn in. The scroll is its row's, by id.
+ */
+// The screen on card a of "abc" from the bell, with a's and b's whole texts landed. Returns a's lines; `end` its furthest
+// scroll in the six-line window.
+static int scroll_up(int *end) {
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    texts_up("abc","ccc",true); text_lands('a'); text_lands('b'); scene_take();
+    int n=ht_lv_lines(&ht_lv_inter_30.base,whole_text('a'),340,laid,HT_NEEDS_TEXT_LINES);
+    *end=ht_needs_scroll_end(n);
+    assert(n==19 && *end==19*43-258);
+    return n;
+}
+// A vertical drag: down at (x, y0), through the middle to y1, and let go there.
+static void scroll_drag(uint32_t t, int x, int y0, int y1) {
+    needs_finger(true,x,y0,t); needs_finger(true,x,(y0+y1)/2,t+30); needs_finger(true,x,y1,t+60);
+    needs_finger(false,x,y1,t+90); scene_take();
+}
+static int scrolled(const char *id) {
+    for(int i=0;i<needs.count;i++) if(!strcmp(needs.row[i].id,id)) return needs.row[i].scroll;
+    return -1;
+}
+// The pages come to rest.
+static void scroll_settle(uint32_t t) { for(uint32_t i=1;i<=8;i++) { needs_tick(t+i*30); scene_take(); } }
+static void needs_scroll_checks(void) {
+    int end;
+    // 1:1 from where the contact began: nothing within 12 px, then the whole travel at once; held at both ends. A scroll
+    // opens nothing.
+    scroll_up(&end);
+    needs_finger(true,233,300,11000); needs_finger(true,233,292,11010); assert(scrolled("a")==0);
+    needs_finger(true,233,280,11020); assert(scrolled("a")==20);
+    needs_finger(true,233,200,11040); assert(scrolled("a")==100 && page_draws(whole_text('a'),100) && fades()==2);
+    needs_finger(true,233,230,11050); assert(scrolled("a")==70);
+    needs_finger(false,233,230,11060); scene_take(); assert(scrolled("a")==70 && needs_page_is("a"));
+    scroll_drag(11200,233,340,0); assert(scrolled("a")==410);
+    scroll_drag(11400,233,340,0); assert(scrolled("a")==end && page_draws(whole_text('a'),end) && fades()==1);
+    scroll_drag(11600,233,100,460); assert(scrolled("a")==end-360);
+    scroll_drag(11800,233,100,460); assert(scrolled("a")==0 && page_draws(whole_text('a'),0) && fades()==1);
+    assert(needs_page_is("a") && !desktop_opens && !presses && !starts);
+    // The reversed setting turns it round.
+    scroll_up(&end); scroll_reversed=true;
+    scroll_drag(11000,233,200,300); assert(scrolled("a")==100);
+    scroll_drag(11200,233,300,200); assert(scrolled("a")==0);
+    scroll_reversed=false;
+    // A text that fits does not move: the line, before the whole text lands.
+    texts_up("abc","ccc",true); scroll_drag(11000,233,300,100);
+    assert(scrolled("a")==0 && page_draws(needs.row[0].text,0) && !desktop_opens);
+    // A horizontal drag turns the page; the scrolled page slides at its own scroll; at rest the page left is back at 0.
+    static ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];
+    char first[HT_TEXT_BYTES];
+    ht_lv_lines(&ht_lv_inter_30.base,whole_text('a'),340,laid,HT_NEEDS_TEXT_LINES);
+    inbox_copy(first,sizeof first,whole_text('a'),&laid[0]);
+    scroll_up(&end); scroll_drag(11000,233,300,270); assert(scrolled("a")==30);
+    needs_finger(true,290,233,11200); needs_finger(true,250,233,11230); scene_take();
+    // Its lines at its own scroll, slid off the middle: the first one cut where it leaves the glass.
+    const ht_run_t *r=page_lines();
+    assert(needs_carousel.position>0 && r->x+r->w/2<233-10 && strstr(first,r->text) && scrolled("a")==30);
+    for(int k=0;k<7;k++) assert(r[k].y==css_line(&ht_lv_inter_30.base,30,94+k*43-30,43));
+    needs_finger(true,180,233,11260); needs_finger(false,180,233,11290); scene_take(); scroll_settle(11290);
+    assert(needs_page_is("b") && scrolled("a")==0 && page_draws(whole_text('b'),0));
+    // The glass dark before they come to rest, turned past the middle: they stop on the page they are at, and the page left
+    // is back at 0 all the same.
+    scroll_up(&end); scroll_drag(11000,233,300,270); assert(scrolled("a")==30);
+    needs_finger(true,290,233,11200); needs_finger(true,250,233,11230); needs_finger(true,180,233,11260);
+    needs_finger(false,180,233,11290); scene_take();
+    assert(needs_carousel.animating && needs_page_is("b") && scrolled("a")==30);
+    fake_asleep=true; needs_tick(11300); assert(!needs_carousel.animating);
+    fake_asleep=false; scroll_settle(12000);
+    assert(needs_page_is("b") && scrolled("a")==0 && page_draws(whole_text('b'),0));
+    // A touch on the page they slide to, before they come to rest: where they rest is that contact's, and the page left
+    // is back at 0 all the same.
+    scroll_up(&end); scroll_drag(11000,233,300,270); assert(scrolled("a")==30);
+    needs_finger(true,290,233,11200); needs_finger(true,250,233,11230); needs_finger(true,180,233,11260);
+    needs_finger(false,180,233,11290); scene_take(); assert(needs_carousel.animating && needs_page_is("b"));
+    needs_finger(true,233,233,11300); needs_finger(false,233,233,11330); scene_take(); scroll_settle(11330);
+    assert(s.view==NEEDS && needs_page_is("b") && !needs_carousel.animating);
+    assert(scrolled("a")==0);
+    // A drag that goes and comes back keeps the place: up and down again, or sideways and back.
+    scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+    needs_finger(true,233,300,11200); needs_finger(true,233,200,11230); assert(scrolled("a")==200);
+    needs_finger(true,233,300,11260); needs_finger(false,233,300,11290); scene_take(); scroll_settle(11290);
+    assert(scrolled("a")==100 && needs_page_is("a") && !desktop_opens);
+    needs_finger(true,233,233,11600); needs_finger(true,150,233,11630); needs_finger(true,233,233,11660);
+    needs_finger(false,233,233,11690); scene_take(); scroll_settle(11690);
+    assert(scrolled("a")==100 && needs_page_is("a") && page_draws(whole_text('a'),100) && !desktop_opens);
+    // A tap on the scrolled text still opens the app.
+    needs_touch(12000,233,233); assert(desktop_opens==1 && !strcmp(opened_agent,"a"));
+    // A drag that begins on a pill, on the cross (down, into the text) or on an arrow's strip scrolls nothing and does
+    // what it does today; the one up from the bottom edge sets the page aside.
+    for(int spot=0;spot<4;spot++) {
+        static const int at[4][3]={{160,386,286},{233,32,132},{436,233,133},{233,440,340}};
+        scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+        scroll_drag(11200,at[spot][0],at[spot][1],at[spot][2]); scroll_settle(11290);
+        assert(!presses && !desktop_opens && (s.view==NEEDS)==(spot<3) && scrolled("a")==(spot<3 ? 100 : 0));   // Q4
+        if(spot<3) assert(needs_page_is("a") && page_draws(whole_text('a'),100));
+    }
+    // A scroll is a touch on the page: it marks it seen (C7). One in the first 0.7 s of a page that came by itself scrolls
+    // nothing (P2).
+    for(int late=0;late<2;late++) {
+        needs_at(HOME); host_features|=CABLE_FEATURE_NEEDS_TEXT; needs_rows_once("A","a",10000); needs_tick(10000);
+        text_lands('a'); scene_take(); assert(needs_page_is("a") && needs.by_itself && bell()==1);
+        scroll_drag(10000+HT_NEEDS_DEAD_MS-1+(uint32_t)late,233,300,200);
+        assert(scrolled("a")==(late ? 100 : 0) && bell()==(unsigned)!late && needs_page_is("a") && !desktop_opens);
+    }
+    // A frame that moves the row mid-drag: the drag goes on with its row, by its id. One that removes it scrolls no other.
+    scroll_up(&end); needs_finger(true,233,300,11000); needs_finger(true,233,200,11030); assert(scrolled("a")==100);
+    text_rows("dabc","cccc",11040); assert(needs_page_is("a") && needs.index==1);
+    needs_finger(true,233,150,11060); assert(scrolled("a")==150 && scrolled("d")==0);
+    needs_finger(false,233,150,11090); scene_take(); scroll_settle(11090);
+    assert(needs_page_is("a") && scrolled("a")==150 && scrolled("d")==0 && page_draws(whole_text('a'),150));
+    scroll_up(&end); needs_finger(true,233,300,11000); needs_finger(true,233,200,11030); assert(scrolled("a")==100);
+    needs_rows("BC",11040); assert(needs_page_is("b") && ht_need_texts_of(&need_texts,"b"));   // b may take its place
+    needs_finger(true,233,100,11060); needs_finger(false,233,100,11090); scene_take(); scroll_settle(11090);
+    assert(needs_page_is("b") && scrolled("b")==0 && scrolled("c")==0 && !desktop_opens);
+    // The whole text landing mid-drag: the drag goes on from where it began, to the new end.
+    texts_up("ab","cc",true); needs_finger(true,233,300,11000); needs_finger(true,233,200,11030); assert(scrolled("a")==0);
+    text_lands('a'); needs_finger(true,233,190,11060); assert(scrolled("a")==110);
+    needs_finger(true,233,-600,11090); assert(scrolled("a")==end);
+    needs_finger(false,233,-600,11120); assert(page_draws(whole_text('a'),end));
+    // While N2's line shows, the window is five lines from 137: its furthest scroll is a line further. A drag that begins
+    // on the line scrolls too, the text's target being y 94..352. Once the line goes, the window is back at 94, and the
+    // text drawn at that window's end; the next drag goes on from there.
+    scroll_up(&end); COPY(needs.line_id,"a"); COPY(needs.line,"Not sent. Try again."); scene_take();
+    scroll_drag(11000,233,110,10); assert(scrolled("a")==100 && page_draws_in(137,whole_text('a'),100));
+    scroll_drag(11200,233,340,-400); assert(scrolled("a")==end+43 && page_draws_in(137,whole_text('a'),end+43));
+    assert(fades()==1);
+    needs.line_id[0]=0; assert(page_draws(whole_text('a'),end));
+    scroll_drag(11400,233,200,300); assert(scrolled("a")==end-100);
+    // A scrolled page closed with the cross, the swipe up from the bottom edge or the button opens again at 0 (Q4).
+    for(int how=0;how<WAYS_ASIDE;how++) {
+        scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+        needs_put_aside(how,11500); assert(!needs_here());
+        ui_notif_open(); scene_take(); assert(needs_page_is("a") && scrolled("a")==0);
+    }
+    // Back from its own Reply recording, or from a message over it, a scrolled page keeps its place (Q4).
+    for(int what=0;what<OVERS;what++) {
+        scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+        fake_ms=11500; needs_over(what); text_rows("abc","ccc",12000);
+        needs_over_ends(BY_TAP,13000);
+        assert(needs_page_is("a") && scrolled("a")==100 && page_draws(whole_text('a'),100));
+    }
+    // A Clarify that reached turns the page to the next by itself, and the row stays: the page left is back at 0 when the
+    // screen is on the next page again, as when the pages come to rest on another.
+    scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
+    needs_speaks=true; s.active=1; needs_touch(11500,300,386); needs_work(last_queued); assert(clarifying("a"));
+    clarify_said("a",true,NULL,12000); assert(s.view==MESSAGE);
+    needs_over_ends(BY_TAP,13000);
+    assert(s.view==NEEDS && needs_page_is("b") && scrolled("a")==0 && scrolled("b")==0);
+    reset();
+    puts("needs: a vertical drag on the text scrolls it, by its row, held to its window PASS");
+}
 int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
     notification_read_checks(argc>1 ? argv[1] : NULL);
     bell_checks(argc>1 ? argv[1] : NULL);
     needs_none_checks();
     needs_face_checks(argc>1 ? argv[1] : NULL);
+    needs_turn_face_checks();
     needs_door_checks();
     needs_page_checks(argc>1 ? argv[1] : NULL);
+    needs_timing();
     inbox_full_checks();
     // The companion screen is gone: character, edge text and still-character are the app's now
     // (Settings > Autonomous robots). What the glass kept is actions, and Nap is the one that moved
@@ -5718,6 +6279,7 @@ int main(int argc, char **argv) {
     tap(3400,233,220); assert(stops==1 && !reviews);
     needs_never_checks();
     needs_take_checks();
+    needs_own_face_checks();
     needs_guard_checks();
     needs_dead_checks();
     needs_under_finger_checks();
@@ -5733,6 +6295,8 @@ int main(int argc, char **argv) {
     needs_thumb_checks();
     needs_button_checks();
     needs_once_checks();
+    needs_text_checks();
+    needs_scroll_checks();
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''

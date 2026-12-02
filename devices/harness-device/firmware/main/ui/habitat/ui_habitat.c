@@ -72,7 +72,6 @@
 // A turn heard nothing of for this long is over: the daemon renews a running one with turn.started, an agent outside
 // a pane every REMIND_MS (cli/src/services/devices.ts), which test_touch_ui.py keeps below this.
 #define BUSY_FUSE_MS 25000u
-#define HT_NEEDS_LINES 4   // P11: a Needs you row's words, as a notice's; past them they end in "..."
 #define CONTINUE_VIEW_MS 3000u   // Diego, 2026-12-01: how long the message says where to go on after Clarify
 typedef enum {
     HOME,
@@ -136,7 +135,8 @@ typedef enum {
     A_CARRY, A_CARRY_DROP, A_CARRY_SEND,
     A_DRAFT_EDIT, A_DRAFT_APPEND, A_DRAFT_UNDO, A_DRAFT_SEND, A_DRAFT_DISCARD,
     A_DRAFT_STATE, A_DRAFT_OPTIONS, A_DRAFT_BACK, A_DRAFT_COMMAND, A_NOTICE_READ,
-    A_NEED, A_NEED_ASIDE, A_NEED_SEND   // a page of NEEDS, by its place; leaving NEEDS; its buttons, by HT_NEED_*
+    A_NEED, A_NEED_ASIDE, A_NEED_SEND,  // a page of NEEDS, by its place; leaving NEEDS; its buttons, by HT_NEED_*
+    A_NEED_TEXT                         // a card's whole text asked of the daemon, its `text` the row's id
 } action_kind_t;
 typedef struct {
     action_kind_t kind;
@@ -213,6 +213,7 @@ static EXT_RAM_BSS_ATTR struct {
     bool needs_news;         // INBOX was come to from NEEDS, past its last page
     bool needs_under;        // NEEDS is under what shows: its voice, that voice's draft, a message
     bool needs_turned;       // its pages turned since the last contact on them let go, and have not come to rest
+    int needs_scroll_from;   // the page's drawn scroll as this contact began on its text's target; -1: it began elsewhere
     view_t boot_view;        // the button went down on it and counts as it is let go: NEEDS, a MESSAGE over it; HOME, none
     uint32_t boot_began;
     bool quiet, nap, focus_face, straight_title;
@@ -277,8 +278,7 @@ static EXT_RAM_BSS_ATTR struct {
     unsigned bell_unread;     // the bell's count at the last home render, to see a notice arrive
     uint32_t notice_ms;       // the face clock when it last went up, 0 = none since boot (the pet's alert bubble)
     ht_focus_working_pick_t working_pick;   // which working scene the shown agent's pet plays (Claude: chef or builder)
-    uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h);
-                            // on NEEDS, when the page's age does
+    uint32_t timer_at;      // when the working line's elapsed text next changes (ms() clock), 0 = never (elapsed.h)
     uint32_t pet_next_ms;   // when the pet's (or the voice screen's listening scene's) drawn frame next changes (clock_ms), 0 = never
     int start_x, start_y, last_x, last_y;
     int touch_far2;         // the largest squared distance from (start_x, start_y) this contact has reached, release included
@@ -287,6 +287,8 @@ static EXT_RAM_BSS_ATTR struct {
 } s;
 // The Needs you rows; none from a daemon that takes no `needs`, and every screen is then the one without them.
 static EXT_RAM_BSS_ATTR ht_needs_t needs;
+// The whole texts of the page's card and the next one, from a daemon that answers `needs.text`.
+static EXT_RAM_BSS_ATTR ht_need_texts_t need_texts;
 static QueueHandle_t actions;
 static _Atomic(TaskHandle_t) reload_waiter;
 static atomic_bool reload_requested;
@@ -508,6 +510,23 @@ static bool needs_here(void)
 {
     return s.view == NEEDS || s.needs_under;
 }
+// Each to the worker. One the queue has no room for waits for its retry.
+static void needs_texts_ask(char ask[2][16], int n)
+{
+    for (int i = 0; i < n; i++) {
+        action_t a = {.kind = A_NEED_TEXT};
+        COPY(a.text, ask[i]);
+        queue(a);
+    }
+}
+// On every page change, frame and answer: the whole texts the page and the next row want, kept while the page is up or
+// under its own screens (Q3), asked of a daemon that answers them and of no other.
+static void needs_texts_sync(void)
+{
+    char ask[2][16];
+    bool shown = needs_here() && cable_client_supports(CABLE_FEATURE_NEEDS_TEXT);
+    needs_texts_ask(ask, ht_need_texts_sync(&need_texts, &needs, shown, ms(), ask));
+}
 // With NEEDS off the glass its rows are set aside, whatever took it off. Asked before a row's state is read or changed,
 // so no way out of the screen (the cross, a tap, an update) has to say so.
 static void needs_closed(void)
@@ -515,6 +534,8 @@ static void needs_closed(void)
     if (needs_here()) return;
     if (ht_needs_seen(&needs)) ht_needs_aside(&needs);
     if (s.view != INBOX) s.needs_news = false;
+    ht_need_texts_forget(&need_texts);   // asked again when the screen opens (Q3)
+    ht_needs_scroll_reset(&needs);       // and drawn from the top again (Q4)
 }
 // Opens NEEDS on that row. It goes back to the view it opened over: not to the news its own last page led to, and not to
 // a failed turn's note, which leaves by itself. A view that stays (a live recording) leaves the row unopened.
@@ -527,6 +548,7 @@ static void needs_enter(const char *id, bool by_itself, uint32_t now)
     if (s.view != NEEDS) return;
     if (ht_needs_open(&needs, id, by_itself, now) && !by_itself) ht_needs_saw(&needs);   // the person asked for it
     ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    needs_texts_sync();
     if (from != NEEDS && (by_itself || !s.needs_news)) {
         s.needs_from = from;
         s.needs_offset = offset;
@@ -831,6 +853,8 @@ static void needs_return(void)
     ht_needs_open(&needs, ht_needs_page(&needs)->id, false, ms());
     needs.by_itself = true;
     ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
+    ht_needs_settled(&needs);   // at rest: a page it turned from by itself (a send that reached) is back at 0
+    needs_texts_sync();   // the page may be the next row's by now
 }
 // What was over NEEDS is over, and no words reached an agent: the page, else where the screen came from. A row that is
 // there by now and was not the person's page waits as any does. False: NEEDS is under nothing.
@@ -905,13 +929,19 @@ static void needs_follow(void)
 {
     int by = ht_tab_carousel_index(&needs_carousel) - needs.index;
     if (by) {
-        if (ht_needs_turn(&needs, by)) s.needs_turned = true;   // only a finger moves these pages
+        if (ht_needs_turn(&needs, by)) {
+            s.needs_turned = true;   // only a finger moves these pages
+            needs_texts_sync();
+        }
         s.clarify_shut = false;   // by a contact older than the last list, or on its way since
     }
     if (s.needs_turned && !needs_carousel.animating) {
         s.needs_turned = false;
         ht_needs_saw(&needs);
     }
+    // At rest the page left is back at 0, and one settled back on keeps its place. Whether this rest turned a page or not:
+    // a contact on the slide takes the turn as its own, and its rest is no turn.
+    if (!needs_carousel.animating && !needs_carousel.touching) ht_needs_settled(&needs);
 }
 // To the page beside; past the last row's is the news.
 static void needs_step(int by, uint32_t now)
@@ -1344,6 +1374,11 @@ static void surface_tick(uint32_t now)
         change();
     }
     needs_closed();
+    // A welcome without needsText: that daemon answers no ask, so none is held or retried, and the page draws its line.
+    if (!cable_client_supports(CABLE_FEATURE_NEEDS_TEXT) && ht_need_texts_forget(&need_texts) && s.view == NEEDS)
+        change();
+    char ask[2][16];
+    needs_texts_ask(ask, ht_need_texts_tick(&need_texts, now, ask));
     if (ht_needs_tick(&needs, now)) change();
     ht_needs_guard_t guard = needs_guard(now);
     const ht_need_t *due = needs_due(&guard, now);
@@ -1367,6 +1402,7 @@ static void surface_tick(uint32_t now)
         // with whatever wakes the glass. They stay on the page they are at, which counts as it did (C7).
         ht_tab_carousel_reset(&needs_carousel, needs.count, needs.index);
         s.needs_turned = false;
+        ht_needs_settled(&needs);   // at rest all the same: a page turned from is back at 0
         change();
     } else if (s.view == NEEDS && needs_carousel.animating) {
         if (ht_tab_carousel_tick(&needs_carousel, now)) change();
@@ -1377,7 +1413,7 @@ static void surface_tick(uint32_t now)
     // The voice screen's listening scene runs while the finger is down (hold-to-talk); the pets do not.
     if (s.pet_next_ms && (((s.view == HOME || s.view == AGENT) && !s.touch_down) || s.view == VOICE) &&
         (int32_t)(now - s.pet_next_ms) >= 0) { s.pet_next_ms = 0; change(); }
-    if (s.timer_at && (s.view == HOME || s.view == AGENT || s.view == NEEDS) && (int32_t)(now - s.timer_at) >= 0) { s.timer_at = 0; change(); }
+    if (s.timer_at && (s.view == HOME || s.view == AGENT) && (int32_t)(now - s.timer_at) >= 0) { s.timer_at = 0; change(); }
     bool main = s.view == HOME || s.view == AGENT;
     bool visible = !display_is_asleep() &&
         ((main && s.connected && !s.loading) || s.view == VOICE);
@@ -2083,57 +2119,70 @@ static void inbox_line(ht_scene_t *f, int x, int y, const ht_font_t *font, uint1
     if (text[0]) focus_clipped(f, x, y, font, ink, text, strlen(text), 8, 458);
     if (f->count == before) ht_text(f, 0, 0, 1, font, BG, BG, "");
 }
-// A page of the inbox or of the needs rows, as its block says it; no text, no page. `said` is a line in the machine's
-// place; `lift` raises the block from the middle.
+// A wrapped line of `text` as a run holds it: whole letters, never half of one where the line passes the run's bytes,
+// and no break or space at its end.
+static void inbox_copy(char *dst, size_t cap, const char *text, const ht_lv_line_t *ln)
+{
+    size_t len = ln->len;
+    if (len >= cap) {
+        len = cap - 1;
+        while (len && ((uint8_t)text[ln->at + len] & 0xc0) == 0x80) len--;   // back to the start of the letter it cut
+    }
+    memcpy(dst, text + ln->at, len);
+    while (len && (dst[len - 1] == '\n' || dst[len - 1] == '\r' || dst[len - 1] == ' ')) len--;
+    dst[len] = 0;
+}
+// The engine's 20 px mark or a green dot, and the agent's name in green, centred on cx in a 32 px row from `top`, the
+// two fitted to `width`. Two runs: the mark is a placeholder while too faint to show (a sprite cannot fade).
+static void inbox_name(ht_scene_t *f, int cx, int top, int width, uint8_t alpha, const char *engine_id,
+                       const char *who)
+{
+    enum { MARK = 20, MARK_GAP = 8, DOT = 8, ROW = 32 };
+    const ht_font_t *mid = &ht_lv_inter_25.base;
+    uint16_t green = ht_character_caption_ink(color(0x04fe08), BG, alpha);
+    int engine = ht_focus_engine_index(engine_id);
+    int lead = engine >= 0 ? MARK : DOT;
+    char name[HT_TEXT_BYTES];
+    ht_fit_width(name, sizeof name, who, width - lead - MARK_GAP, mid);
+    int nw = ht_measure(mid, name), row = cx - (lead + MARK_GAP + nw) / 2;
+    if (row < 8 || row + lead > 458 || (engine >= 0 && alpha < 128)) ht_text(f, 0, 0, 1, mid, BG, BG, "");
+    else if (engine >= 0) ht_icon(f, row, top + (ROW - MARK) / 2, &ht_icon_engine20[engine]);
+    else ht_box(f, row, top + (ROW - DOT) / 2, DOT, DOT, DOT / 2, green, green);
+    inbox_line(f, row + lead + MARK_GAP, css_line(mid, 24, top, ROW), mid, green, name);
+}
+// A page of the inbox, as its block says it; no text, no page.
 typedef struct {
-    const char *machine, *said, *engine, *name, *text;
+    const char *machine, *engine, *name, *text;
     const ht_font_t *body;
-    int lines, lift;
+    int lines;
 } inbox_block_t;
 static void inbox_block(ht_scene_t *f, int cx, uint8_t alpha, const inbox_block_t *b)
 {
-    enum { LINE_W = 340, MARK = 20, MARK_GAP = 8, DOT = 8, GAP = 12, ROW = 32, PITCH = 43 };
+    enum { LINE_W = 340, GAP = 12, ROW = 32, PITCH = 43 };
     // Centred on cx and the glass, every colour darkened to `alpha` (runs carry no alpha). Three runs and one a line
-    // whether or not there is a page: machine, mark or dot, name, message lines; the mark is a placeholder while too
-    // faint to show (a sprite cannot fade).
+    // whether or not there is a page: machine, mark or dot, name, message lines.
     const ht_font_t *mid = &ht_lv_inter_25.base, *body = b->body;
     if (!b->text || alpha < 8) {
         for (int k = 0; k < 3 + b->lines; k++) ht_text(f, 0, 0, 1, mid, BG, BG, "");
         return;
     }
     uint16_t muted = ht_character_caption_ink(color(0x8a8a99), BG, alpha);
-    uint16_t green = ht_character_caption_ink(color(0x04fe08), BG, alpha);
     uint16_t ink = ht_character_caption_ink(color(s.connected ? 0xd6d6d2 : 0x8a8a99), BG, alpha);
     static ht_lv_label_t label;   // 340 B: off the stack
     ht_lv_label(&label, body, b->text, LINE_W, b->lines, true);
     int lines = label.lines < b->lines ? label.lines : b->lines;
-    char name[HT_TEXT_BYTES], machine[HT_TEXT_BYTES] = "";
-    const char *first = b->said ? b->said : b->machine;
-    const ht_font_t *top_font = b->said ? &ht_lv_inter_20.base : mid;
-    if (first[0]) ht_fit_width(machine, sizeof machine, first, LINE_W, top_font);
-    int engine = ht_focus_engine_index(b->engine);
-    int lead = engine >= 0 ? MARK : DOT;
-    ht_fit_width(name, sizeof name, b->name, LINE_W - lead - MARK_GAP, mid);
-    int h = (machine[0] ? ROW + GAP : 0) + ROW + GAP + lines * PITCH, top = (HT_HEIGHT - h) / 2 - b->lift;
-    int mw = ht_measure(top_font, machine);
-    inbox_line(f, cx - mw / 2, css_line(top_font, b->said ? 20 : 24, top, ROW), top_font,
-               b->said ? ht_character_caption_ink(color(0xeaeaf0), BG, alpha) : muted, machine);
+    char machine[HT_TEXT_BYTES] = "";
+    if (b->machine[0]) ht_fit_width(machine, sizeof machine, b->machine, LINE_W, mid);
+    int h = (machine[0] ? ROW + GAP : 0) + ROW + GAP + lines * PITCH, top = (HT_HEIGHT - h) / 2;
+    inbox_line(f, cx - ht_measure(mid, machine) / 2, css_line(mid, 24, top, ROW), mid, muted, machine);
     if (machine[0]) top += ROW + GAP;
-    int nw = ht_measure(mid, name), row = cx - (lead + MARK_GAP + nw) / 2;
-    if (row < 8 || row + lead > 458 || (engine >= 0 && alpha < 128)) ht_text(f, 0, 0, 1, mid, BG, BG, "");
-    else if (engine >= 0) ht_icon(f, row, top + (ROW - MARK) / 2, &ht_icon_engine20[engine]);
-    else ht_box(f, row, top + (ROW - DOT) / 2, DOT, DOT, DOT / 2, green, green);
-    inbox_line(f, row + lead + MARK_GAP, css_line(mid, 24, top, ROW), mid, green, name);
+    inbox_name(f, cx, top, LINE_W, alpha, b->engine, b->name);
     top += ROW + GAP;
     for (int k = 0; k < b->lines; k++) {
         char t[HT_TEXT_BYTES] = "";
         int x = 0;
         if (k < lines) {
-            const ht_lv_line_t *ln = &label.line[k];
-            size_t len = ln->len < sizeof t ? ln->len : sizeof t - 1;
-            memcpy(t, label.text + ln->at, len);
-            while (len && (t[len - 1] == '\n' || t[len - 1] == '\r' || t[len - 1] == ' ')) len--;
-            t[len] = 0;
+            inbox_copy(t, sizeof t, label.text, &label.line[k]);
             x = cx - ht_measure(body, t) / 2;
         }
         inbox_line(f, x, css_line(body, 30, top + k * PITCH, PITCH), body, ink, t);
@@ -2180,15 +2229,15 @@ static int inbox_pages(ht_scene_t *f, ht_tab_carousel_t *c, int count, int at,
     }
     return current;
 }
-// The middle page's target, from y 110 for `h` px, and the arrows beside it. The needs rows and then the news are one
+// The middle page's target, from `y` for `h` px, and the arrows beside it. The needs rows and then the news are one
 // row of pages: past the last of the first, and before the first of the second, is the other's nearest.
-static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int h, action_kind_t action)
+static void inbox_arrows(ht_scene_t *f, const ht_tab_carousel_t *c, int y, int h, action_kind_t action)
 {
     enum { ARROW_X = 26, ARROW_W = 60 };
     const ht_font_t *arrow = &ht_lv_inter_44.base;
     uint16_t ink = ht_character_caption_ink(color(0x8a8a99), BG, 115);   // 45 %
     int current = ht_tab_carousel_index(c);
-    s.hits[s.hit_count++] = (hit_t){{ARROW_W, 110, HT_WIDTH - 2 * ARROW_W, h}, action, current, s.connected};
+    s.hits[s.hit_count++] = (hit_t){{ARROW_W, y, HT_WIDTH - 2 * ARROW_W, h}, action, current, s.connected};
     for (int side = -1; side <= 1; side += 2) {
         // A faint chevron on a side with another page; that side's strip pages to it (see notice_contact).
         hit_t to = {.action = action, .value = current + side};
@@ -2223,7 +2272,7 @@ static void render_focus_inbox(ht_scene_t *f)
     }
     int current = inbox_pages(f, &inbox_carousel, pages, at < pages ? at : pages - 1, inbox_page);
     s.offset = notice_row(current);
-    inbox_arrows(f, &inbox_carousel, 270, A_NOTICE);
+    inbox_arrows(f, &inbox_carousel, 110, 270, A_NOTICE);
     char count[16];
     snprintf(count, sizeof count, "%d/%d", current + 1, pages);
     int w = ht_measure(small, count);
@@ -2233,32 +2282,100 @@ static void render_focus_inbox(ht_scene_t *f)
     s.notice_frame = top->read_on_dial ? 0 : top->display_revision;
 }
 /*
- * THE NEEDS YOU ROWS (Diego, 2026-11-30: the notice-reply mockup's layout A): the inbox's page, 12 px up, with two
- * pills under its text, Voice and Clarify, or one in the middle; a row that takes neither says where it is answered.
- * Under them, the page's place among all the rows. Its one line takes the place of the machine and the age: under the
- * pills the glass is too narrow for it. The text's target ends above the pills', which are a thumb's size each and do
- * not meet. Thirty runs whatever the row is.
+ * THE NEEDS YOU ROWS (Diego, 2026-11-30: the notice-reply mockup's layout A; 2026-12-02: the long-text mockup's NEW):
+ * the agent's mark and name right under the cross, fitted to the glass's chord at their row. Under them a window of six
+ * lines of the text, y 94..352, Inter 30 on 43 px, at the row's own scroll: seven line runs clipped to the window's rows
+ * (the seventh empty at rest), a fade at each edge with more past it. While the daemon's one line shows (N2) it stands
+ * at the window's top, Inter 20 in 340 px, and the window is the five lines under it. No machine and no age. Under the
+ * window two pills, Reply and Clarify, or one in the middle; a row that takes neither says where it is answered. Under
+ * them, the page's place among all the rows. The text's target is y 94..352, which ends above the pills', a thumb's
+ * size each and apart. 38 runs whatever the row is.
  */
+#define NEEDS_TOP 94      // the text window, y 94..352. Its line runs are clipped 4 px higher, as a run sits 4 px above
+#define NEEDS_BOTTOM 352  // its line box (css_line): the first line's accents are not cut at rest
+// A text's lines in the window's 340 px, none past HT_NEEDS_TEXT_LINES. Returns how many.
+static int needs_layout(const char *text, ht_lv_line_t *line)
+{
+    int n = ht_lv_lines(&ht_lv_inter_30.base, text, 340, line, HT_NEEDS_TEXT_LINES);
+    return n < HT_NEEDS_TEXT_LINES ? n : HT_NEEDS_TEXT_LINES;
+}
+// The row's text and its lines: its whole text once that has landed, as it was laid out then, else its line. Returns
+// how many.
+static int needs_lines(const ht_need_t *row, const char **text, const ht_lv_line_t **line)
+{
+    const ht_need_text_t *whole = ht_need_texts_of(&need_texts, row->id);
+    if (whole) {
+        *text = whole->text;
+        *line = whole->line;
+        return whole->lines;
+    }
+    static EXT_RAM_BSS_ATTR ht_lv_line_t laid[HT_NEEDS_TEXT_LINES];   // 384 B: off the stack and internal RAM
+    *text = row->text[0] ? row->text : "Needs your answer";
+    *line = laid;
+    return needs_layout(*text, laid);
+}
+// The top of a row's text window: a line lower while the daemon's line stands at the window's top (N2).
+static int needs_top(const ht_need_t *row)
+{
+    return strcmp(needs.line_id, row->id) ? NEEDS_TOP : NEEDS_TOP + HT_NEEDS_PITCH;
+}
+// Where a row's text of that many lines is drawn in the window from `top`: its own scroll, held to the text's end
+// (`end`) only here, so a row keeps its place while its text or its window changes under it.
+static int needs_scroll_at(const ht_need_t *row, int lines, int top, int *end)
+{
+    *end = lines * HT_NEEDS_PITCH - (NEEDS_BOTTOM - top);
+    if (*end < 0) *end = 0;
+    return row->scroll < *end ? row->scroll : *end;
+}
+// The page's text as it is drawn: its scroll, and in `lines` its lines as ht_needs_scroll counts them for its window.
+// The window under N2's line is a line shorter, which to ht_needs_scroll's six-line window is a text a line longer.
+static int needs_page_scroll(int *lines)
+{
+    const ht_need_t *row = ht_needs_page(&needs);
+    const char *text;
+    const ht_lv_line_t *line;
+    int end, top = needs_top(row);
+    *lines = needs_lines(row, &text, &line);
+    int scroll = needs_scroll_at(row, *lines, top, &end);
+    *lines += (top - NEEDS_TOP) / HT_NEEDS_PITCH;
+    return scroll;
+}
 static void needs_page(ht_scene_t *f, int i, int cx, uint8_t alpha)
 {
-    inbox_block_t b = {.body = &ht_lv_inter_30.base, .lines = HT_NEEDS_LINES, .lift = 12};
-    char from[HT_TEXT_BYTES] = "";
-    if (i >= 0 && i < needs.count) {
+    enum { NAME_TOP = 54, ROW = 32, PITCH = HT_NEEDS_PITCH, LINE_W = 340, LINE_RUNS = 7 };
+    const ht_font_t *mid = &ht_lv_inter_25.base, *small = &ht_lv_inter_20.base, *body = &ht_lv_inter_30.base;
+    int first = f->count;
+    if (i >= 0 && i < needs.count && alpha >= 8) {
         const ht_need_t *row = &needs.row[i];
-        char age[24], when[32];
-        ht_needs_age(row, ms(), age, sizeof age);
-        snprintf(when, sizeof when, "%s%s", row->machine[0] ? " \xc2\xb7 " : "", age);
-        // A machine's name that runs long is cut, its age never.
-        ht_fit_width(from, sizeof from - sizeof when, row->machine, 340 - ht_measure(&ht_lv_inter_25.base, when),
-                     &ht_lv_inter_25.base);
-        copy(from + strlen(from), sizeof when, when);
-        b.machine = from;
-        if (!strcmp(needs.line_id, row->id)) b.said = needs.line;
-        b.engine = row->engine;
-        b.name = row->name[0] ? row->name : row->agent;
-        b.text = row->text[0] ? row->text : "Needs your answer";
+        int left, right, k = 0;
+        focus_chord(css_line(mid, 24, NAME_TOP, ROW), mid->height, &left, &right);
+        inbox_name(f, cx, NAME_TOP, right - left, alpha, row->engine, row->name[0] ? row->name : row->agent);
+        int top = needs_top(row);
+        if (top != NEEDS_TOP) {
+            // The daemon's line takes the window's first line's run: a window a line shorter shows one line less.
+            char said[HT_TEXT_BYTES];
+            ht_fit_width(said, sizeof said, needs.line, LINE_W, small);
+            inbox_line(f, cx - ht_measure(small, said) / 2, css_line(small, 20, NEEDS_TOP, PITCH), small,
+                       ht_character_caption_ink(color(0xeaeaf0), BG, alpha), said);
+            k++;
+        }
+        uint16_t ink = ht_character_caption_ink(color(s.connected ? 0xd6d6d2 : 0x8a8a99), BG, alpha);
+        const char *text;
+        const ht_lv_line_t *line;
+        int end, lines = needs_lines(row, &text, &line), scroll = needs_scroll_at(row, lines, top, &end);
+        for (int at = scroll / PITCH; k < LINE_RUNS; k++, at++) {
+            int y = top + at * PITCH - scroll, x = 0;
+            char t[HT_TEXT_BYTES] = "";
+            if (at < lines && y < NEEDS_BOTTOM) {
+                inbox_copy(t, sizeof t, text, &line[at]);
+                x = cx - ht_measure(body, t) / 2;
+            }
+            inbox_line(f, x, css_line(body, 30, y, PITCH), body, ink, t);
+            ht_clip(&f->runs[f->count - 1], top - 4, NEEDS_BOTTOM - 4);
+        }
     }
-    inbox_block(f, cx, alpha, &b);
+    // No page, or one too faint to show: its runs are there all the same, empty.
+    for (int k = f->count - first; k < 2 + LINE_RUNS; k++) ht_text(f, 0, 0, 1, mid, BG, BG, "");
 }
 static void needs_pill(ht_scene_t *f, int x, int hit_x, const char *label, int button, bool on)
 {
@@ -2279,12 +2396,20 @@ static void render_needs(ht_scene_t *f)
     inbox_close(f, A_NEED_ASIDE);
     if (!needs.count) return;
     int current = inbox_pages(f, &needs_carousel, needs.count, needs.index, needs_page);
-    inbox_arrows(f, &needs_carousel, 241, A_NEED);
     const ht_need_t *row = &needs.row[current];
+    const char *text;
+    const ht_lv_line_t *line;
+    int top = needs_top(row), end, lines = needs_lines(row, &text, &line), scroll = needs_scroll_at(row, lines, top, &end);
+    // The middle page's fades, at the clip's edges so no clipped row shows unfaded (Q2); a hidden one keeps its run.
+    if (scroll > 1) ht_fade(f, 0, top - 4, HT_WIDTH, 28, true);
+    else ht_text(f, 0, top - 4, HT_WIDTH, &ht_mono_16, BG, BG, "");
+    if (end - scroll > 1) ht_fade(f, 0, NEEDS_BOTTOM - 4 - 28, HT_WIDTH, 28, false);
+    else ht_text(f, 0, NEEDS_BOTTOM - 4 - 28, HT_WIDTH, &ht_mono_16, BG, BG, "");
+    inbox_arrows(f, &needs_carousel, NEEDS_TOP, NEEDS_BOTTOM - NEEDS_TOP, A_NEED);
     bool voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
     bool on = s.connected && !needs.sending[0];
     int pills = f->count;
-    if (voice) needs_pill(f, clarify ? 97 : 169, clarify ? 60 : 150, strcmp(needs.again, row->id) ? "Voice" : "Again",
+    if (voice) needs_pill(f, clarify ? 97 : 169, clarify ? 60 : 150, strcmp(needs.again, row->id) ? "Reply" : "Again",
                           HT_NEED_VOICE, on);
     if (clarify) needs_pill(f, 241, 241, needs.sending_kind == HT_NEED_CLARIFY && !strcmp(needs.sending, row->id) ?
                             "Sending" : "Clarify", HT_NEED_CLARIFY, on);
@@ -2299,10 +2424,6 @@ static void render_needs(ht_scene_t *f)
     char count[16] = "";
     if (needs.total > 1) snprintf(count, sizeof count, "%d/%d", current + 1, needs.total);
     focus_put(f, FACE_CX(340), css_line(small, 20, 416, 28), 340, small, color(0x8a8a99), BG, count, true);
-    // The age is told in minutes and hours: it changes at one of the row's minutes.
-    uint32_t now = ms(), into = (row->age_s % 60 * 1000 + (now - row->received_ms)) % 60000;
-    s.timer_at = now + 60000 - into;
-    if (!s.timer_at) s.timer_at = 1;
 }
 static void render_list(ht_scene_t *f)
 {
@@ -2602,9 +2723,9 @@ bool habitat_scene_take(ht_scene_t *f)
 
 static bool queue(action_t a)
 {
-    // Background read receipts must never occupy the last touch/audio slot or
-    // replace the screen with a cable-busy warning. Retry quietly next tick.
-    if (a.kind == A_NOTICE_READ)
+    // Background read receipts and whole-text asks must never occupy the last touch/audio slot or
+    // replace the screen with a cable-busy warning. A receipt retries quietly next tick, an ask at its retry.
+    if (a.kind == A_NOTICE_READ || a.kind == A_NEED_TEXT)
         return actions && uxQueueSpacesAvailable(actions) > 1 && xQueueSend(actions, &a, 0) == pdPASS;
     // A live scroll owns the final slot, so a stalled USB writer cannot drop its UP.
     if (actions && ((!scroll.live && !selection.active && !visit.id[0]) || uxQueueSpacesAvailable(actions) > 1) &&
@@ -3259,6 +3380,7 @@ static void dispatch(action_t a)
         break;   // the worker's alone: it is queued, never dispatched from a hit rect
     case A_QUESTION_READ:
     case A_NOTICE_READ:
+    case A_NEED_TEXT:
     case A_TAB_REFRESH:
     case A_NONE:
     case A_SELECT_SEND:
@@ -3329,6 +3451,9 @@ static void worker(void *unused)
             if (current && !cable_client_clarify(a.text, a.id)) ui_clarify_result(a.text, a.id, false, NULL);
             break;
         }
+        case A_NEED_TEXT:
+            cable_client_needs_text(a.text);
+            break;
         case A_TAB: {
             display_lock();
             bool valid=s.connected && workspace.phase==HT_WORKSPACE_WAIT_TAB &&
@@ -3496,6 +3621,11 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             if (s.view == INBOX) ht_tab_carousel_begin(&inbox_carousel, x, now);
             if (s.view == NEEDS) ht_tab_carousel_begin(&needs_carousel, x, now);
         }
+        // A vertical drag from the page's own text, not from an arrow's strip beside it, scrolls it from where it is drawn.
+        const ht_need_t *page = ht_needs_page(&needs);
+        int lines;
+        s.needs_scroll_from = s.view == NEEDS && pressed_action.kind == A_NEED && page &&
+            !strcmp(pressed_action.text, page->id) ? needs_page_scroll(&lines) : -1;
         ht_gesture_begin(&gesture, x, y, now, ((uint32_t)s.view << 8) | pressed_action.kind);
         if (pressed_action.kind != A_PET && pressed_action.kind != A_FORM_MAIN && pressed_action.kind != A_FORM_SAY &&
             pressed_action.kind != A_ANSWER && pressed_action.kind != A_DRAFT_SEND && pressed_action.kind != A_DRAFT_EDIT &&
@@ -3528,6 +3658,13 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
             if (gesture.axis == 2 && ht_tab_carousel_move(&inbox_carousel, x, now)) change();
         } else if (s.view == NEEDS && needs_carousel.touching) {
             if (gesture.axis == 2 && ht_tab_carousel_move(&needs_carousel, x, now)) change();
+            else if (gesture.axis == 1 && s.needs_scroll_from >= 0) {
+                // 1:1 from where the contact began, so the text catches up the travel the axis lock held back.
+                int lines, was = needs.row[needs.index].scroll;
+                needs_page_scroll(&lines);
+                ht_needs_scroll(&needs, s.needs_scroll_from, (s.start_y - y) * (scroll_reversed ? -1 : 1), lines);
+                if (needs.row[needs.index].scroll != was) change();
+            }
         } else if ((s.view == AGENTS || s.view == SETTINGS) && gesture.axis == 1) {
             tabs_move((s.last_y - y) * (scroll_reversed ? -1 : 1));
         } else if (s.view == DRAFT && gesture.axis == 1) {
@@ -3815,6 +3952,8 @@ uint32_t habitat_next_wake_ms(void)
     guard.last_touch = now - HT_NEEDS_QUIET_MS;
     if (quiet < HT_NEEDS_QUIET_MS && HT_NEEDS_QUIET_MS - quiet < delay &&
         needs_due(&guard, now)) delay = HT_NEEDS_QUIET_MS - quiet;
+    uint32_t retry = ht_need_texts_due(&need_texts, now);   // a whole text's one retry
+    if (retry < delay) delay = retry ? retry : 1;
     if (selection.pending && delay > 100) delay = 100;
     if (visit.pending && delay > 100) delay = 100;
     if (s.view == FORM && delay > 100) delay = 100;
@@ -4293,6 +4432,9 @@ static void event(const char *id, const char *session, const char *kind, const c
     }
     if (kind && (!strcmp(kind, "processing") || !strcmp(kind, "summarizing"))) {
         if (!restore) {
+            // A new turn, as the face counts one, takes its agent's cards off the face (D2). Not every turn.started: the
+            // daemon sends it again all through a turn under way.
+            if (!m->busy || ms() - m->last_busy > BUSY_FUSE_MS) ht_needs_turn_started(&needs, id);
             if (!m->busy) {
                 m->busy_ms = ms();
                 m->activity[0] = 0;
@@ -4763,6 +4905,7 @@ bool ui_needs_replace(const ht_need_t *rows, int count, int total)
         if (needs_carousel.target > last) needs_carousel.target = last;
         if (needs_carousel.target < 0) needs_carousel.target = 0;
     }
+    needs_texts_sync();
     notice_repage(news);
     if (clarify) s.clarify_shut = true;   // after all that the list moves itself
     change();
@@ -4775,10 +4918,22 @@ void ui_needs_forget(void)
     display_lock();
     uint32_t news = notice_paged_rows();
     ht_needs_forget(&needs);
+    ht_need_texts_forget(&need_texts);
     s.clarify_request[0] = 0;
     if (s.view == NEEDS) needs_back();
     notice_repage(news);
     change();
+    display_unlock();
+}
+void ui_needs_text(const char *id, const char *text)
+{
+    static EXT_RAM_BSS_ATTR char clean[HT_NEEDS_TEXT_BYTES];   // off the reader task's stack
+    display_lock();
+    recap_preview(clean, sizeof clean, text);   // as a row's text is (ui_needs_replace)
+    ht_need_text_t *slot = ht_need_texts_land(&need_texts, id, clean);
+    if (slot) slot->lines = (uint8_t)needs_layout(slot->text, slot->line);   // once: a frame draws what it keeps
+    needs_texts_sync();
+    if (slot && s.view == NEEDS) change();   // its page or the next, which a slide shows
     display_unlock();
 }
 void ui_clarify_result(const char *id, const char *request, bool ok, const char *message)

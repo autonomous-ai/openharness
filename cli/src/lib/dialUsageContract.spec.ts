@@ -75,14 +75,15 @@ describe('the dial usage vocabulary', () => {
     ].sort())
   })
 
-  // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Names": written out from it, not from the contract's lists.
-  it('names the waiting cards: forty-four names, five of them computer flags', () => {
+  // docs/plans/2026-12-01-waiting-answered-counts-design.md, "Names", and docs/plans/2026-12-02-notice-long-design.md, D3
+  // (Clarify is Claude Code's alone): written out from them, not from the contract's lists.
+  it('names the waiting cards: forty-five names, five of them computer flags', () => {
     const every = ['installation_days', 'shown', 'answered_under_30s', 'answered_30s_to_2m', 'answered_2m_to_10m',
       'answered_10m_to_1h', 'answered_over_1h']
     const named = (agents: string[], ends: string[]) => agents.flatMap((a) => ends.map((e) => `dial_notice_waiting_${a}_${e}`))
     const names = [...named(['claude', 'codex'], [...every, 'unprompted', 'maybe', 'none']),
-      ...named(['claude_pane', 'codex_pane', 'other'], [...every, 'unknown'])]
-    expect(names).toHaveLength(44)
+      ...named(['claude_pane', 'codex_pane', 'other'], [...every, 'unknown']), 'dial_notice_waiting_claude_clarified']
+    expect(names).toHaveLength(45)
     expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_notice_waiting_/.test(m)).sort()).toEqual([...names].sort())
     expect(DIAL_FLAG_METRICS.filter((m) => /^dial_notice_waiting_/.test(m)).sort()).toEqual(
       named(['claude', 'codex', 'claude_pane', 'codex_pane', 'other'], ['installation_days']).sort())

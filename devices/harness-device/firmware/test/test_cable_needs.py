@@ -19,10 +19,10 @@ def function(name):
     return match.group(0) + '\n'
 
 
-# The dispatcher's own preamble and the three messages this is about, in its order.
+# The dispatcher's own preamble and the four messages this is about, in its order.
 whole = function('handle_message')
-cases = re.findall(r'^    if \(strcmp\(t, "(?:welcome|needs|clarify\.result)"\) == 0\) [^\n]*$', whole, re.M)
-assert len(cases) == 3, f'handle_message takes no needs or no clarify.result: {cases}'
+cases = re.findall(r'^    if \(strcmp\(t, "(?:welcome|needs|needs\.text|clarify\.result)"\) == 0\) [^\n]*$', whole, re.M)
+assert len(cases) == 4, f'handle_message takes no needs, needs.text or clarify.result: {cases}'
 dispatch = whole[:whole.index('    if (strcmp(t, "welcome")')] + '\n'.join(cases) + '\n    s_unknown++;\n}\n'
 
 code = r'''
@@ -93,9 +93,15 @@ static void ui_clarify_result(const char *id, const char *request, bool ok, cons
     strcpy(result_id, id); strcpy(result_request, request); strcpy(result_line, line ? line : "");
 }
 static void audio_notify_done(void) { beeps++; }
+static unsigned texts;
+static char text_id[16], text_full[HT_NEEDS_TEXT_BYTES];
+static void ui_needs_text(const char *id, const char *text) {
+    assert(id && *id && strlen(id) < sizeof text_id && text && *text && strlen(text) < sizeof text_full);
+    texts++; strcpy(text_id, id); strcpy(text_full, text);
+}
 '''
-for name in ['cable_client_supports', 'str_of', 'bool_of', 'count_of', 'need_text', 'handle_needs', 'handle_clarify_result',
-             'session_up', 'session_down']:
+for name in ['cable_client_supports', 'str_of', 'bool_of', 'count_of', 'need_text', 'handle_needs', 'handle_needs_text',
+             'handle_clarify_result', 'session_up', 'session_down']:
     code += function(name)
 code += dispatch + function('on_frame')
 code += r'''
@@ -107,6 +113,7 @@ static void deliver(void) {
 static void say(const char *json) { assert(strlen(json) < sizeof wire); strcpy(wire, json); deliver(); }
 #define WELCOME_NEEDS "{\"t\":\"welcome\",\"features\":[\"form\",\"needs\"]}"
 #define WELCOME_OLD   "{\"t\":\"welcome\",\"features\":[\"form\"]}"
+#define WELCOME_TEXT  "{\"t\":\"welcome\",\"features\":[\"form\",\"needs\",\"needsText\"]}"
 
 enum { FIELDS = 13 };
 static const char *const KEYS[FIELDS] = {"id", "agentId", "name", "machine", "engine", "text", "where",
@@ -142,7 +149,7 @@ static bool kept(const char *key, const char *json) {
     for (int i = 0; i < 2; i++, a = z)
         assert(!strcmp(a->agent, "agent") && !strcmp(a->name, "Cody") && !strcmp(a->machine, "Mac") &&
                !strcmp(a->engine, "claude") && !strcmp(a->text, "Ship it?") && !strcmp(a->where, "Orca") &&
-               a->age_s == 5 && a->kind == HT_NEED_CARD && a->act == HT_NEED_VOICE && !a->ring && !a->take && !a->once);
+               a->kind == HT_NEED_CARD && a->act == HT_NEED_VOICE && !a->ring && !a->take && !a->once);
     return row_count == 3;
 }
 static const char *drawn(const ht_need_t *r, int field) {
@@ -173,13 +180,11 @@ static void text_fields(void) {
     assert(!kept("text", json));
 }
 static void other_fields(void) {
-    static const struct { const char *json; bool fits; uint32_t age; } ages[] = {
-        {"0", true, 0}, {"1", true, 1}, {"2.9", true, 2}, {"86400", true, 86400}, {"86401", false, 0}, {"-1", false, 0},
-        {"1e999", false, 0}, {"-1e999", false, 0}, {"\"5\"", false, 0}, {"true", false, 0}, {"null", false, 0}, {"-", false, 0}};
-    for (unsigned i = 0; i < sizeof ages / sizeof *ages; i++) {
-        assert(kept("ageS", ages[i].json) == ages[i].fits);
-        if (ages[i].fits) assert(rows[1].age_s == ages[i].age);
-    }
+    // The dial keeps no age, but a row with one that is no number of 0..86400 is malformed, and dropped (Q7).
+    static const struct { const char *json; bool fits; } ages[] = {
+        {"0", true}, {"1", true}, {"2.9", true}, {"86400", true}, {"86401", false}, {"-1", false},
+        {"1e999", false}, {"-1e999", false}, {"\"5\"", false}, {"true", false}, {"null", false}, {"-", false}};
+    for (unsigned i = 0; i < sizeof ages / sizeof *ages; i++) assert(kept("ageS", ages[i].json) == ages[i].fits);
     static const struct { const char *json; uint8_t act; } acts[] = {
         {"\"\"", 0}, {"\"v\"", HT_NEED_VOICE}, {"\"vc\"", HT_NEED_VOICE | HT_NEED_CLARIFY},
         {"\"vcx\"", HT_NEED_VOICE | HT_NEED_CLARIFY}, {"\"cv\"", HT_NEED_VOICE | HT_NEED_CLARIFY},
@@ -340,13 +345,45 @@ static void capability(void) {
     say(WELCOME_NEEDS); assert(forgets == 2);
     say(LIST); assert(needs.count == 1);
 }
+// `needs.text` {id, text}: a card's whole text, which a cut would make say something else. Whole or nothing.
+static void whole_text(const char *id, const char *text) {
+    snprintf(wire, sizeof wire, "{\"t\":\"needs.text\",\"id\":%s,\"text\":%s}", id, text);
+    deliver();
+}
+static void whole_texts(void) {
+    static char text[1000];
+    // 956 letters and a three-byte one: the 959 a slot holds.
+    memset(text, 'a', 957); strcpy(text + 957, "\xe2\x82\xac\"");
+    text[0] = '"';
+    unsigned before = texts;
+    // Without needsText, or with it but without needs, the frame is not the dial's business.
+    say(WELCOME_NEEDS); whole_text("\"0123abcd\"", "\"Ship it?\""); assert(texts == before);
+    say("{\"t\":\"welcome\",\"features\":[\"form\",\"needsText\"]}"); whole_text("\"0123abcd\"", "\"Ship it?\"");
+    assert(texts == before);
+    say(WELCOME_TEXT);
+    whole_text("\"0123abcd\"", "\"Ship it?\"");
+    assert(texts == ++before && !strcmp(text_id, "0123abcd") && !strcmp(text_full, "Ship it?"));
+    whole_text("\"0123456789abcde\"", text);
+    assert(texts == ++before && !strcmp(text_id, "0123456789abcde") && strlen(text_full) == 959 &&
+           !strcmp(text_full + 956, "\xe2\x82\xac"));
+    // One byte more is no whole text the dial could keep.
+    memset(text, 'a', 958); strcpy(text + 958, "\xe2\x82\xac\""); text[0] = '"';
+    whole_text("\"0123abcd\"", text);
+    static const char *const no_id[] = {"\"\"", "\"0123456789abcdef\"", "7", "null", "true", "[]", "{}"};
+    for (unsigned i = 0; i < sizeof no_id / sizeof *no_id; i++) whole_text(no_id[i], "\"Ship it?\"");
+    static const char *const no_text[] = {"\"\"", "7", "null", "true", "[]", "{}"};
+    for (unsigned i = 0; i < sizeof no_text / sizeof *no_text; i++) whole_text("\"0123abcd\"", no_text[i]);
+    say("{\"t\":\"needs.text\",\"id\":\"0123abcd\"}");
+    say("{\"t\":\"needs.text\",\"text\":\"Ship it?\"}");
+    assert(texts == before);
+}
 int main(void) {
     cJSON_Hooks hooks = {.malloc_fn = allocate, .free_fn = deallocate}; cJSON_InitHooks(&hooks);
-    capability(); text_fields(); other_fields(); lists(); clarify();
+    capability(); text_fields(); other_fields(); lists(); clarify(); whole_texts();
     assert(!s_unknown);
     printf("Needs off the wire: each field at and over its limit, nine rows, lists that are none, every allocation failure, "
-           "the capability and the session's end; %u lists and %u results, the fullest %zu B PASS\n", replaces, results,
-           fullest);
+           "the capability and the session's end, whole texts; %u lists and %u results, the fullest %zu B PASS\n", replaces,
+           results, fullest);
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-cable-needs-') as folder:

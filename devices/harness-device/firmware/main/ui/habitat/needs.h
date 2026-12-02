@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "terminal.h"
 
 // The Needs you rows, oldest first, and the screen that shows them (Diego, 2026-11-30). Pure: every time is the caller's
 // `now`, and what is drawn or sent is the caller's too. A row's state is of its id, in RAM, for as long as the row is in
@@ -10,6 +11,11 @@
 #define HT_NEEDS_DEAD_MS 700u       // P2: nothing takes a touch this long after the screen or its page came by itself
 #define HT_NEEDS_QUIET_MS 2000u     // P2: the last touch must be this old before it may
 #define HT_NEEDS_CLARIFY_MS 80000u  // P15: past the longest route's 75 s
+#define HT_NEEDS_TEXT_BYTES 960     // the daemon's 956 B and the end
+#define HT_NEEDS_TEXT_LINES 48      // Inter 30's widest letter is ~30 px: 480 letters can need ~44 lines of 340 px
+#define HT_NEEDS_TEXT_RETRY_MS 1000u
+#define HT_NEEDS_PITCH 43           // a line of the text window
+#define HT_NEEDS_WINDOW 258         // six lines, y 94..352
 
 typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
 // BEHIND the bell; AHEAD: may take the screen, once nothing stands in its way; OPENED: its page has been on the glass;
@@ -18,12 +24,14 @@ typedef enum { HT_NEED_BEHIND, HT_NEED_AHEAD, HT_NEED_OPENED, HT_NEED_ASIDE } ht
 enum { HT_NEED_VOICE = 1, HT_NEED_CLARIFY = 2 };
 typedef struct {
     char id[16], agent[48], name[40], engine[12], machine[40], text[240], where[24];
-    uint32_t received_ms, age_s;
     uint8_t act, kind, state;
     // once: the bell counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02), and `stamp` is the
     // daemon's of its last newness, 0: never new. `seen` is of its id, as `state` is, for as long as `once` and its stamp
     // stay as they were: another stamp is a new need under the same id, whether or not its frame rang.
-    bool ring, take, once, seen;
+    // off: its agent's face lets it go, from that agent's new turn until the row rings again (D2), of its id as `state`
+    // is. It stays a row, on the bell and on its page. It fits the struct's padding.
+    bool ring, take, once, seen, off;
+    uint16_t scroll;   // the text's offset in px, of its id as `state` is; it fits the struct's padding
     uint64_t stamp;
 } ht_need_t;
 typedef struct {
@@ -32,7 +40,7 @@ typedef struct {
     uint32_t opened_ms, sending_until;   // opened_ms: the screen opened, or the page shown changed by itself
     char sending[16], request[24];   // the row whose Voice or Clarify is on its way, "" = none
     char again[16];                  // the row whose Voice heard nothing, the caller's to set; until its page is left
-    char line_id[16], line[120];     // the row with a line in its machine and age row; until its page is left or the next press
+    char line_id[16], line[120];     // the row with a line over its text; until its page is left or the next press
     uint8_t sending_kind;
     bool by_itself;
 } ht_needs_t;
@@ -41,6 +49,17 @@ typedef struct {
     bool connected, updating, booting, voice, question, form, draft, selecting, stopping, switching, told, finger;
     uint32_t last_touch;
 } ht_needs_guard_t;
+// A card's whole text, asked of the daemon for the page on the glass and the next. Its own struct, not in ht_needs_t,
+// which must stay under 4,096 B.
+typedef struct {
+    char id[16], text[HT_NEEDS_TEXT_BYTES];   // id "": the slot is free
+    ht_lv_line_t line[HT_NEEDS_TEXT_LINES];
+    uint8_t lines;      // laid out by the caller as the text lands
+    bool held;          // the text has landed
+    uint8_t asks;       // since the last page change, frame or replug: 0, 1 or 2
+    uint32_t asked_ms;
+} ht_need_text_t;
+typedef struct { ht_need_text_t slot[2]; } ht_need_texts_t;
 
 // A card with no button and nowhere to answer it waits on nobody; every other row is a Needs you row.
 bool ht_need_proceeds(const ht_need_t *);
@@ -62,8 +81,11 @@ bool ht_needs_next(ht_needs_t *);
 bool ht_needs_seen(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
-// What that agent waits with: its oldest row that does not proceed, else its oldest; NULL: it has none.
+// What that agent's face waits with, of its rows not `off` it: its oldest that does not proceed, else its oldest; NULL:
+// it has none.
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
+// A new turn of that agent began: its face lets go of the cards it has (D2).
+void ht_needs_turn_started(ht_needs_t *, const char *agent);
 bool ht_needs_pane(const ht_needs_t *, const char *agent);   // it has a pane question's row
 // A person is behind the page on the glass: they opened it, turned to it, or touched it past its dead time. Only the
 // caller knows, so nothing here marks it.
@@ -76,5 +98,25 @@ bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *reque
 // False: not of the send that is on its way. A Voice that failed with no line shows none: its own screen said why.
 bool ht_needs_result(ht_needs_t *, const char *id, const char *request, bool ok, const char *line);
 bool ht_needs_tick(ht_needs_t *, uint32_t now);       // true: the 80 s are over, and its row says so
-void ht_needs_age(const ht_need_t *, uint32_t now, char *out, size_t cap);
 void ht_needs_forget(ht_needs_t *);
+
+// The ids to hold: the page's row and the next row (none past the last), each only a card, and none unless `shown`
+// (the caller's needs_here(): the page is up, or under its own Reply recording, draft or message). Frees a slot holding
+// neither; takes a free slot for each with none. `ask` gets the ids to ask now: a slot just taken, or one not held whose
+// last ask is 1 s old or more (asks back to 1). Returns how many (0..2).
+int ht_need_texts_sync(ht_need_texts_t *, const ht_needs_t *, bool shown, uint32_t now, char ask[2][16]);
+// A slot not held, asked once, whose ask is HT_NEEDS_TEXT_RETRY_MS old: asked once more (asks 2). None after that.
+int ht_need_texts_tick(ht_need_texts_t *, uint32_t now, char ask[2][16]);
+uint32_t ht_need_texts_due(const ht_need_texts_t *, uint32_t now);   // ms to the next retry; UINT32_MAX: none
+// The answer: the slot holding `id`, its text copied in and held, to be laid out again; NULL (dropped) when no slot
+// holds it, it is empty (the row's line stays drawn, not a blank) or it does not fit.
+ht_need_text_t *ht_need_texts_land(ht_need_texts_t *, const char *id, const char *text);
+const ht_need_text_t *ht_need_texts_of(const ht_need_texts_t *, const char *id);   // held only
+// Both slots freed. Writes nothing when both are free already: the caller runs it on every tick the screen is closed.
+// True: it freed one, and a page that drew its text draws its line now.
+bool ht_need_texts_forget(ht_need_texts_t *);
+int ht_needs_scroll_end(int lines);                                   // max(0, lines * 43 - 258)
+// The page's scroll: from + travel, held to 0..ht_needs_scroll_end(lines).
+void ht_needs_scroll(ht_needs_t *, int from, int travel, int lines);
+void ht_needs_settled(ht_needs_t *);       // the pages came to rest: every row but the page's back to 0
+void ht_needs_scroll_reset(ht_needs_t *);  // the screen closed (✕, set aside): every row back to 0 (Q4)

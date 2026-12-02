@@ -2268,8 +2268,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // card. A card replaced leaves its wait to the card that took its key (noticeShown).
     closed: (agentId, card, end) => {
       // A waiting card's outcome, worked out as it goes: one held for the first view is counted later. A card an older CLI
-      // showed kept no `prompted`, and its showing was never counted. Clarify's end has none (Diego, 2026-12-01).
-      if (card.prompted !== undefined && end !== 'clarified') {
+      // showed kept no `prompted`, and its showing was never counted.
+      if (card.prompted !== undefined) {
         const agent = waitingAgent(card)
         const outcome = waitingOutcome(agent, end, card.prompted, wallClock() - card.at)
         countWaiting((usage) => usage.waitingEnded(agent, outcome))

@@ -736,20 +736,21 @@ describe('run-eval.mjs follow-ups', () => {
   })
 
   it('an oracle pass with follow-ups closes right, and a stand-in that closes all is counted wrong', () => {
-    // v7 as committed, its hooks and answers listed as the flow lists them: the eval's pass, with stand-ins for Claude.
-    mkdirSync(join(flow, 'v7'))
+    // v9, the shipped variant, as committed, its hooks and answers listed as the flow lists them: the eval's pass, with
+    // stand-ins for Claude.
+    mkdirSync(join(flow, 'v9'))
     for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) {
-      copyFileSync(join(import.meta.dirname, 'flow', 'v7', name), join(flow, 'v7', name))
+      copyFileSync(join(import.meta.dirname, 'flow', 'v9', name), join(flow, 'v9', name))
     }
-    writeState({ harness_paths: ['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'v7', name)) })
+    writeState({ harness_paths: ['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'v9', name)) })
     const kinds = { 'rate-limit-unknown': 'answer', 'api-key-missing': 'relay', 'board-unplugged': 'new-request',
       'invoice-due-days': 'answer-one', 'deploy-2fa-code': 'unrung' }
 
-    const out = runEval(['--variant', 'v7', '--agents', 'oracle,always', '--follow-ups', '--cases', Object.keys(kinds).join(','),
+    const out = runEval(['--variant', 'v9', '--agents', 'oracle,always', '--follow-ups', '--cases', Object.keys(kinds).join(','),
       '--approve-harness'])
 
     expect(out.status, out.stderr).toBe(0)
-    const rows = Object.fromEntries(jsonl('v7', 'results.jsonl').map((r) => [r.prompt_id, r]))
+    const rows = Object.fromEntries(jsonl('v9', 'results.jsonl').map((r) => [r.prompt_id, r]))
     for (const [scenario, kind] of Object.entries(kinds)) {
       const { meta, grade } = rows[`${scenario}.oracle.clean`]
       expect(meta.follow_up, scenario).toBe(kind)

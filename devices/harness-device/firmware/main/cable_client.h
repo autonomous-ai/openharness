@@ -230,6 +230,9 @@ void cable_client_send_open(const char *agent_id, const char *reason, const char
 // Clarify on a Needs you row, answered by one `clarify.result` with the same `request`. The dial names the card and the
 // button and never a text. False: nothing went.
 bool cable_client_clarify(const char *id, const char *request);
+// Ask for a Needs you card's whole text, answered by one `needs.text` naming the same card. False: no id, one the answer
+// could not name whole, or nothing went.
+bool cable_client_needs_text(const char *id);
 
 // One report of a finger on the glass, on its way to the window on the computer.
 //

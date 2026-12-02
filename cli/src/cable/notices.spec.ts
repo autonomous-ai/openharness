@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { composeNotice, NOTICE_HOUR_MS, type NoticeAsk } from '../lib/dialNotice.js'
+import { composeNotice, NOTICE_FULL, NOTICE_HOUR_MS, type NoticeAsk } from '../lib/dialNotice.js'
 import { localDay } from '../lib/notifyTier.js'
 import {
   type GoneCard, type ListedAgent, listedAgent, NOTICE_REASON, noticeAnswered, type NoticeCaller, type NoticeEnd, noticeKeys,
@@ -1891,7 +1891,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       say(rig, W(1))
       rig.state.present.add('a')
       expect(say(rig, line).card?.rang).toBe(false)
-      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), undefined]])
+      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), MIN]])
       expect(hourLeft(rig)).toBe(19)
       expect(rig.notices.quiet('a')).toBe(true)
       expect(rig.notices.quiet('b')).toBe(false)
@@ -1906,6 +1906,47 @@ describe('a card\'s own need, for a dial that says needs', () => {
     say(rig, W(1))
     expect(say(rig, P(2)).card).toEqual({ id: cid(2), kind: 'proceeding', quiet: false, rang: true })
     expect(rig.notices.needCards().map(({ kind, newAt }) => [kind, newAt])).toEqual([['waiting', 0], ['proceeding', MIN]])
+  })
+
+  // D1 (Diego, 2026-12-02): shown while the person is with its agent, a card is new all the same, so it may take the screen
+  // there; it rings nothing, which its quiet mark says, and a proceeding one takes no screen anyway (needs.ts).
+  describe('a card shown while the person is with its agent', () => {
+    /** Each row's card, since when it is new there, and whether it rings nothing. */
+    const marks = ({ notices }: Rig) => notices.needCards().map(({ id, newAt, quiet }) => [id, newAt, quiet])
+
+    it.each([['a waiting card', W(1)], ['a plain one', VPN], ['a proceeding one', P(1)]])(
+      '%s is new, quiet, and takes none of the hour', (_, line) => {
+        const rig = desk({ needs: true })
+        rig.state.present.add('a')
+        expect(say(rig, line).card?.rang).toBe(false)
+        expect(marks(rig)).toEqual([[cid(1), 0, true]])
+        expect(hourLeft(rig)).toBe(20)
+      })
+
+    it('one shown while the person is away is new and not quiet', () => {
+      const rig = desk({ needs: true })
+      say(rig, W(1))
+      expect(marks(rig)).toEqual([[cid(1), 0, undefined]])
+    })
+
+    it('roused at its turn\'s end, it is new again and no longer quiet, so it rings', () => {
+      const rig = desk({ needs: true })
+      rig.state.present.add('a')
+      say(rig, W(1))
+      say(rig, W(2))
+      rig.state.present.clear()
+      expect(rig.notices.rouse('a')).toEqual({ id: cid(1), kind: 'waiting', present: true })
+      expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
+      expect(marks(rig)).toEqual([[cid(1), 2 * MIN, undefined], [cid(2), 2 * MIN, undefined]])
+      expect(hourLeft(rig)).toBe(18)
+    })
+
+    it('with no such dial it is not new', () => {
+      const rig = desk()
+      rig.state.present.add('a')
+      say(rig, W(1))
+      expect(news(rig)).toEqual([[cid(1), undefined]])
+    })
   })
 
   describe('a quiet card at its turn\'s end', () => {
@@ -1973,7 +2014,7 @@ describe('a card\'s own need, for a dial that says needs', () => {
       }
       expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(2), kind: 'waiting', present: false }])
       expect(rig.notices.rouseNeeds('a')).toEqual([])
-      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), 3 * MIN], [cid(3), undefined]])
+      expect(news(rig)).toEqual([[cid(1), 0], [cid(2), 3 * MIN], [cid(3), 2 * MIN]])
       expect(rig.notices.quiet('a')).toBe(true)
       rig.state.at += 3_600_000
       expect(rig.notices.rouseNeeds('a')).toEqual([{ id: cid(3), kind: 'waiting', present: false }])
@@ -2046,16 +2087,18 @@ describe('a card\'s own need, for a dial that says needs', () => {
       expect(news(rig)).toEqual([[cid(1), undefined], [cid(2), MIN]])
     })
 
-    it('a quiet card stays quiet as that question closes', () => {
+    // D1: it may take the screen as any card, and still rings nothing, so the hour and the waits opened are as before.
+    it('a quiet card is new as that question closes, stays quiet, and takes none of the hour', () => {
       const rig = desk({ needs: true })
       rig.state.held.add('a')
       rig.state.present.add('a')
       say(rig, W(1))
       rig.state.held.delete('a')
       rig.state.present.clear()
-      rig.notices.reask('a')
-      expect(news(rig)).toEqual([[cid(1), undefined]])
+      expect(rig.notices.reask('a')).toEqual([])
+      expect(rig.notices.needCards().map(({ id, newAt, quiet }) => [id, newAt, quiet])).toEqual([[cid(1), MIN, true]])
       expect(rig.notices.quiet('a')).toBe(true)
+      expect(hourLeft(rig)).toBe(20)
     })
   })
 
@@ -2623,5 +2666,82 @@ describe('a notice in Clarify\'s turn', () => {
     state.clarifying.add('S1')
     expect(notices.notify(notice(W(1), 'a')).result).toBe('shown')
     expect(notices.notify(notice(W(1), 'S1'))).toEqual(HELD)
+  })
+})
+
+// docs/plans/2026-12-02-notice-long-design.md, "The desk": a notice the line cut carries its whole text, kept beside the
+// line and cleaned as it is. What answers or quotes the card reads it; every list and frame reads the line as before.
+describe('a card\'s whole text', () => {
+  const MIN = 61_000
+  const NOW = 1_800_000_000_000
+  const WHO = { name: 'staging-api', engine: 'claude', machine: 'Mac mini' }
+  const QUESTION = 'Merge the release branch now, or wait for the nightly tests to finish first? '.repeat(4)
+  /** What the command sends for that question: the line, and the whole text it cut. */
+  const LINE = composeNotice(QUESTION, 'merge', 'waiting')
+  const FULL = composeNotice(QUESTION, 'merge', 'waiting', NOTICE_FULL)
+  const long = (full = FULL): NoticeAsk => ({ ...notice(LINE, 'a'), full })
+  const rigged = (over: Parameters<typeof desk>[0] = {}) => desk({ needs: true, clock: NOW, keys: { a: ['claude:S1'] }, ...over })
+
+  it('a card keeps its whole text beside its line, cleaned as the line is', () => {
+    const { notices, state } = rigged()
+    notices.notify(long())
+    state.at += MIN
+    // Letters the round dial cannot draw become ?, and past 956 bytes it is cut between letters, with …
+    notices.notify({ ...notice(`🙏 ${'ế'.repeat(100)}`, 'a'), full: `🙏 ${'ế'.repeat(400)}` })
+    expect(notices.needCards().map(({ line, full }) => [line, full])).toEqual([
+      [LINE, FULL],
+      [`? ${'ế'.repeat(78)}…`, `? ${'ế'.repeat(317)}…`],
+    ])
+  })
+
+  it('a card with none has no full', () => {
+    const { notices } = rigged()
+    notices.notify(notice(W(1), 'a'))
+    expect(Object.keys(notices.needCards()[0])).not.toContain('full')
+    expect(Object.keys(notices.stored()[0])).not.toContain('full')
+    expect(notices.pin(cid(1), 'a')).toStrictEqual(
+      { ok: true, pin: { id: cid(1), agentId: 'a', engine: 'claude', session: 'claude:S1', line: W(1), at: NOW } })
+  })
+
+  // Their lines are the same 120 letters: the same words within ten minutes are the whole text's.
+  it('two long notices that share their first 120 letters are two notices', () => {
+    const { notices, state } = rigged()
+    const other = composeNotice(`${QUESTION}Or ship it tonight?`, 'merge', 'waiting', NOTICE_FULL)
+    expect(notices.notify(long()).result).toBe('shown')
+    state.at += MIN
+    expect(notices.notify(long(other)).result).toBe('shown')
+    state.at += MIN
+    expect(notices.notify(long()).result).toBe('limited')
+    expect(notices.needCards().map(({ line, full }) => [line, full])).toEqual([[LINE, FULL], [LINE, other]])
+  })
+
+  it('the pin carries the whole text', () => {
+    const { notices } = rigged()
+    notices.notify(long())
+    expect(notices.pin(cid(1), 'a')).toStrictEqual(
+      { ok: true, pin: { id: cid(1), agentId: 'a', engine: 'claude', session: 'claude:S1', line: LINE, full: FULL, at: NOW } })
+  })
+
+  // N5: its answer is capped at 8 KB (NOTICE_LIST_ANSWER_MAX), which six whole texts would pass.
+  it('--list prints the line', () => {
+    const { notices } = rigged()
+    notices.notify(long())
+    expect(notices.list(by('a'))).toStrictEqual([{ id: cid(1), at: NOW, kind: 'waiting', line: LINE }])
+  })
+
+  it('the drawer and the question read the line', () => {
+    const { notices, asks } = rigged()
+    notices.notify(long())
+    expect(asks()).toEqual([['ask', 'a', qid(1), [{ key: 'notice', q: LINE, options: ['In Orca'] }]]])
+    expect(notices.rows('m')).toEqual([{ agentId: 'a', machineId: 'm', question: true, text: LINE }])
+  })
+
+  it('the whole text comes back after a restart', () => {
+    const { notices } = rigged({ who: WHO })
+    notices.notify(long())
+    const stored = notices.stored()
+    expect(stored.map(({ line, full }) => [line, full])).toEqual([[LINE, FULL]])
+    const back = desk({ needs: true, clock: NOW, restored: stored })
+    expect(back.notices.needCards().map(({ line, full }) => [line, full])).toEqual([[LINE, FULL]])
   })
 })

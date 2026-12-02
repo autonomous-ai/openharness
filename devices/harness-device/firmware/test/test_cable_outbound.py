@@ -87,11 +87,11 @@ for name in ['msg_check', 'msg_string', 'msg_number', 'msg_bool', 'msg_array', '
 for name in ['select_machine', 'select_swarm', 'send_turn', 'stop_turn', 'send_focus', 'send_open',
              'notification_read', 'send_scroll', 'answer', 'question_read', 'answer_reviewed', 'agent_update',
              'voice_begin', 'carry', 'form', 'visit', 'select_text', 'draft', 'voice_end',
-             'voice_abort', 'voice_cancel', 'voice_confirm', 'fw_error', 'fw_progress', 'pick_app', 'clarify']:
+             'voice_abort', 'voice_cancel', 'voice_confirm', 'fw_error', 'fw_progress', 'pick_app', 'clarify', 'needs_text']:
     code += function('cable_client_' + name)
 code += function('cable_client_request_agents') + function('send_hello')
 code += r'''
-enum { CASES=29 };
+enum { CASES=30 };
 static void run(unsigned which) {
     static const uint8_t choices[]={1,2,4,8};
     static const char drafts[4][48]={"Keep the quoted \"text\".","", "Line 1\nLine 2", "é ↗"};
@@ -125,12 +125,14 @@ static void run(unsigned which) {
     case 26:cable_client_pick_app("ghostty");break;
     case 27:cable_client_send_open("target-agent",NULL,"w0123abcd");break;
     case 28:cable_client_clarify("0123abcd","clarify-42");break;
+    case 29:cable_client_needs_text("0123abcd");break;
     default:assert(false);
     }
 }
 int main(void) {
     cJSON_Hooks hooks={.malloc_fn=allocate,.free_fn=deallocate};cJSON_InitHooks(&hooks);
     answers=cJSON_Parse("{\"question\":[\"one\",\"two\"]}");assert(answers);
+    atomic_store(&s_features,CABLE_FEATURE_NEEDS|CABLE_FEATURE_NEEDS_TEXT);   // a daemon that answers needs.text
     unsigned retained=live, failures=0;
     for(unsigned which=0;which<CASES;which++) {
         sends=0;unsigned first=allocations;run(which);
@@ -150,6 +152,8 @@ int main(void) {
         if(which==6) assert(!strcmp(expected,"{\"t\":\"agent.open\",\"agentId\":\"target-agent\",\"reason\":\"question\"}"));
         if(which==27) assert(!strcmp(expected,"{\"t\":\"agent.open\",\"agentId\":\"target-agent\",\"id\":\"w0123abcd\"}"));
         if(which==28) assert(!strcmp(expected,"{\"t\":\"clarify\",\"id\":\"0123abcd\",\"requestId\":\"clarify-42\"}"));
+        // needs.text names the card alone: its words come back in the answer.
+        if(which==29) assert(!strcmp(expected,"{\"t\":\"needs.text\",\"id\":\"0123abcd\"}"));
         if(which==0) {
             cJSON *begin=cJSON_Parse(expected);assert(begin);
             const cJSON *id=cJSON_GetObjectItemCaseSensitive(begin,"agentId");
@@ -178,6 +182,17 @@ int main(void) {
     for(unsigned i=0;i<3;i++)assert(!cable_client_clarify("0123abcd",requests[i]));
     assert(!sends&&cable_client_clarify("0123456789abcde",requests[2]+1)&&sends==1);
     fail_send=true;assert(!cable_client_clarify("0123abcd","clarify-42"));fail_send=false;
+    // A card the answer could not name whole is not asked for; a send that did not go says so.
+    sends=0;for(unsigned i=0;i<3;i++)assert(!cable_client_needs_text(ids[i]));
+    assert(!sends&&cable_client_needs_text("0123456789abcde")&&sends==1);
+    fail_send=true;assert(!cable_client_needs_text("0123abcd"));fail_send=false;
+    // A daemon that does not say both needs and needsText is asked nothing.
+    static const unsigned without[]={0,CABLE_FEATURE_NEEDS,CABLE_FEATURE_NEEDS_TEXT};
+    for(unsigned i=0;i<3;i++) {
+        atomic_store(&s_features,without[i]);sends=0;
+        assert(!cable_client_needs_text("0123abcd")&&!sends);
+    }
+    atomic_store(&s_features,CABLE_FEATURE_NEEDS|CABLE_FEATURE_NEEDS_TEXT);sends=0;
     // The card is handed out once, so each begin takes it once, and one with none says no replyId.
     unsigned reads=reply_reads;
     assert(cable_client_voice_begin("target-agent",NULL,NULL,16000)&&reply_reads==reads+1&&strstr(wire,"\"replyId\":\"0123abcd\""));

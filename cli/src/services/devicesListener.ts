@@ -46,7 +46,8 @@ import { TYPE_ANSWER_MS, typingLine, typingOf, wroteOf, type TabsLine, type Tabs
 import { threadTitleOf } from '../cable/hosts/threadTitle.js'
 import { isNotifyMode, type NotifyMode } from '../cable/notifyMode.js'
 import {
-  NOTICE_CARD_ID, NOTICE_SESSION, noticeFolder, noticeLine, type NoticeAsk, type NoticeCard, type NoticeResult,
+  NOTICE_CARD_ID, NOTICE_FULL_MAX_BYTES, NOTICE_FULL_MAX_CHARS, NOTICE_SESSION, noticeFolder, noticeKind, noticeLine, type NoticeAsk,
+  type NoticeCard, type NoticeResult,
 } from '../lib/dialNotice.js'
 
 /** Connections at once. Each type's rate across them is what this many could send at its rate on one, so a sender that
@@ -479,8 +480,9 @@ export function attachHandler(attach: (sessionId: string) => void): ListenerHand
 
 /** One a second on a connection: the notice desk's own limits are a minute an agent, so more would only be refused. */
 export const NOTICE_PER_SECOND = 1
-/** The longest notice, 120 four-byte letters, a 128-character session id and a 64-letter folder, is under 1 KiB. */
-export const NOTICE_MAX_BYTES = 2048
+/** The longest notice, a 239-byte line, a whole text of 956 bytes escaped to at most 1,912 by quotes and backslashes, a
+ *  128-character session id and a 64-letter folder, is under 3 KiB. */
+export const NOTICE_MAX_BYTES = 4096
 
 const NOTICE_ENGINES: ReadonlySet<unknown> = new Set(['claude', 'codex'])
 
@@ -499,6 +501,18 @@ function callerOf({ engine, sessionId, folder }: Record<string, unknown>): Notic
   if (sessionId !== undefined) caller.sessionId = sessionId
   if (folder !== undefined) caller.folder = folder
   return caller
+}
+
+/** The whole text beside [text], as `harness device notify` composes it (lib/dialNotice.ts `composeNotice`): none, or
+ *  REFUSED for one the command would not send. */
+function fullOf(full: unknown, text: string): Pick<NoticeAsk, 'full'> | typeof REFUSED {
+  if (full === undefined) return {}
+  // Cleaned and cut as the command composes it, opened with the line's state, and sent only when the line cut it, so
+  // longer, which refuses '' too. Longer in UTF-16 units: a line cut by bytes whose one dropped letter was an emoji has as
+  // many letters as its whole text.
+  if (typeof full !== 'string' || full !== noticeLine(full, NOTICE_FULL_MAX_CHARS) || Buffer.byteLength(full) > NOTICE_FULL_MAX_BYTES
+    || full.length <= text.length || noticeKind(full) !== noticeKind(text)) return REFUSED
+  return { full }
 }
 
 /** An agent that names itself: its engine and session id, and its folder when the command read one. */
@@ -546,9 +560,9 @@ export function noticeDoneHandler(done: (who: NoticeWho, id: string) => number):
   }
 }
 
-/** An agent's notice, from `harness device notify`: handed on as four typed fields, answered `{ result }`, with the id
- *  of the card it made so its agent can close that card without a list. It keeps nothing and logs nothing: the line is
- *  the agent's words. */
+/** An agent's notice, from `harness device notify`: handed on as five typed fields, answered `{ result }`, with the id
+ *  of the card it made so its agent can close that card without a list. It keeps nothing and logs nothing: the line and
+ *  the whole text are the agent's words. */
 export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult; id?: string }): ListenerHandler {
   return {
     maxBytes: NOTICE_MAX_BYTES,
@@ -557,9 +571,11 @@ export function noticeHandler(notify: (ask: NoticeAsk) => { result: NoticeResult
       const { text } = message
       // The command cleans the line before it sends: one that differs did not come from it.
       if (typeof text !== 'string' || text === '' || text !== noticeLine(text)) return REFUSED
+      const whole = fullOf(message.full, text)
+      if (whole === REFUSED) return REFUSED
       const caller = callerOf(message)
       if (caller === REFUSED) return REFUSED
-      const { result, id } = notify({ text, ...caller })
+      const { result, id } = notify({ text, ...whole, ...caller })
       return id !== undefined && NOTICE_CARD_ID.test(id) ? { result, id } : { result }
     },
   }

@@ -267,7 +267,8 @@ describe('dailyDialReview', () => {
       Object.entries({ installation_days: computers, shown: 90, ...answered, ...more })
         .map(([name, value]) => row(1, `dial_notice_waiting_${kind}_${name}`, value))
     const review = dailyDialReview([row(1, 'dial_notice_installation_days', 6), row(1, 'dial_notice_shown', 9),
-      row(1, 'dial_first_agent_first_under_1m_installations', 6), ...counts('claude', 6, { unprompted: 2, maybe: 18, none: 24 }),
+      row(1, 'dial_first_agent_first_under_1m_installations', 6),
+      ...counts('claude', 6, { unprompted: 2, maybe: 18, none: 24, clarified: 5 }),
       ...counts('claude_pane', 7, { unknown: 28 }), ...counts('other', 5, { unknown: 1 })], [], now)
     const same = (n: number) => ({ day: n, d7: n, d28: n })
     const rows = (kind: string, computers: number, events: Array<[string, number]>) =>
@@ -275,7 +276,7 @@ describe('dailyDialReview', () => {
     const first: Array<[string, number]> = [['shown', 90], ['answered, under 30 s', 4], ['answered, 30 s to 2 min', 15],
       ['answered, 2 to 10 min', 12], ['answered, 10 min to 1 h', 7], ['answered, over 1 h', 3]]
     expect(review.outsideTeam.find(s => s.name === 'Waiting cards')?.rows).toEqual([
-      ...rows('claude', 6, [...first, ['closed, no prompt', 2], ['maybe', 18], ['none', 24]]),
+      ...rows('claude', 6, [...first, ['closed, no prompt', 2], ['maybe', 18], ['none', 24], ['clarified', 5]]),
       ...rows('claude_pane', 7, [...first, ['cannot tell', 28]]),
       ...rows('other', 5, [...first, ['cannot tell', 1]]),
     ])
