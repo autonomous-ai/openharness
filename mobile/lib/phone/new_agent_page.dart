@@ -539,6 +539,9 @@ class _NewAgentPageState extends State<NewAgentPage> {
           _gitLoading = false;
           _gitFolder = null;
           _folder = null;
+          // The sentence asks for another project, so no default may take its place unasked —
+          // a form back from its draft has applied none yet ([_applyDefaultProject]).
+          _projectDefaulted = true;
           _error =
               '${_basename(folder)} is no longer on $machine. Choose another project.';
         });
