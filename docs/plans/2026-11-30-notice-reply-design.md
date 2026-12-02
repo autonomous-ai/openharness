@@ -764,8 +764,8 @@ agents are the largest group in the counts of 2026-11-30, so the first version's
 
 ## Trial of Clarify's text
 
-The trial of 2026-12-01 (v8) measured text A, which had the agent ring again: **its result is not used**. It measured what
-Clarify is no longer for, and the maintainer's side reported a hole in its grading step. Its rows stay as they are.
+The trial of 2026-12-01 (v8): **its result is not used: it measured text A, which Clarify is no longer for.** Its rows stay
+as they are.
 A new one is designed in the plan (task T.3) and **not run**: it measures that the agent acts on nothing, runs no
 `harness device notify` at all, and asks the question again in its answer, with what is going on and why it needs the
 person, each option with what it leads to, and its suggestion with a reason. Nothing sends Clarify before Diego turns it on.
