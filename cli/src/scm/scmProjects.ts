@@ -48,11 +48,12 @@ export async function describeScmProject(cwd: string | null | undefined, scms: r
   return { kind: 'none', name: basename(cwd) || cwd, cwd, root: null, remote: null, branch: null }
 }
 
-/** The session's title reaches the workspace's line of work, once (`branchNaming.ts` for git). */
-export async function renameScmProject(cwd: string, title: string | null, scms: readonly ScmProject[] = scmProjects): Promise<string | null> {
+/** The session's title reaches the workspace's line of work, once (`branchNaming.ts` for git). Undefined when the
+ *  folder did not answer: no other SCM could ask it either. */
+export async function renameScmProject(cwd: string, title: string | null, scms: readonly ScmProject[] = scmProjects): Promise<string | null | undefined> {
   for (const scm of scms) {
     const renamed = await scm.rename(cwd, title)
-    if (renamed) return renamed
+    if (renamed !== null) return renamed
   }
   return null
 }
