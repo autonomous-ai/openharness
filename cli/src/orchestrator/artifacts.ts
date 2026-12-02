@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, copyFile, mkdir, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { checkFolderAgain } from '../lib/folderCheck.js'
+import { FOLDER_NOT_ANSWERING } from '../lib/workspaceCheck.js'
 import { type Artifact, requireThat } from './model.js'
 
 function inside(root: string, file: string): boolean {
@@ -17,6 +19,9 @@ export async function hashFile(path: string): Promise<string> {
 /** Snapshot only named regular files contained in the worker's own workspace. */
 export async function snapshotArtifacts(cwd: string, destination: string, paths: string[]): Promise<Artifact[]> {
   requireThat(paths.length <= 64, 'ARTIFACT_LIMIT', 'At most 64 artifacts per task.')
+  // Asked with a call first (lib/folderCheck.ts): on Windows in the core's process, where a call on a share whose computer
+  // does not answer holds a pool thread for 43 s. The worker may finish again once it is back.
+  requireThat(await checkFolderAgain(cwd) !== 'not-answering', 'WORKSPACE_UNAVAILABLE', FOLDER_NOT_ANSWERING)
   const root = await realpath(cwd)
   const prepared: Array<{ source: string; path: string; size: number }> = []
   let bytes = 0
