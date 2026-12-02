@@ -100,21 +100,6 @@ class ProjectHistory {
     await _save();
   }
 
-  /// Drops [path] from [machine]'s choices once the machine says it is not
-  /// there. Phone and desktop New Harness, 2026-12-02: a deleted folder stayed
-  /// the default, read as "not a repository", and every Start sent it and
-  /// failed on CWD_NOT_FOUND.
-  Future<void> forget(String machine, String path) async {
-    await load();
-    _revision++;
-    if (_selected[machine] == path) _selected[machine] = null;
-    _recent[machine]?.remove(path);
-    if (lastLaunched == (machineId: machine, folder: path)) {
-      lastLaunched = null;
-    }
-    await _save();
-  }
-
   /// A worktree preference belongs to this folder on this machine. It does
   /// not change the selected project or add a worktree folder to recents.
   Future<void> selectWorktree(String machine, String path, bool enabled) async {

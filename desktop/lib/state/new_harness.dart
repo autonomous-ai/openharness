@@ -1096,7 +1096,8 @@ class NewHarnessController extends ChangeNotifier {
     // explicit "not there" counts: the local read's own existence check, or
     // fs_list_dir's NOT_FOUND. A machine that could not say keeps the folder.
     // Directory.exists is false only for a missing path; one it may not look
-    // in throws, which is UNAVAILABLE above.
+    // in throws, which is UNAVAILABLE above. History keeps the folder: an
+    // unplugged drive answers the same and comes back.
     if (app.stateOf(key.$1) case final machine? when !refresh) {
       final folder = key.$2!;
       final gone = machine.isLocalMachine
@@ -1114,7 +1115,6 @@ class NewHarnessController extends ChangeNotifier {
         error =
             '${_pathsFor(key.$1, folder).basename(folder)} is no longer on '
             '${_machineLabel(key.$1)}. Choose another project.';
-        unawaited(app.projectHistory.forget(key.$1, folder));
         unawaited(_refreshGeneratedProject());
         _refresh();
         return;

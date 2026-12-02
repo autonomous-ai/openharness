@@ -40,7 +40,7 @@ function isAllowed(real: string): Promise<boolean> {
   return withinRoots(real, [homedir()])
 }
 
-/** The apps forget a project folder on NOT_FOUND (2026-12-02), so it must mean the folder is gone:
+/** The apps drop a project folder on NOT_FOUND (2026-12-02), so it must mean the folder is gone:
  * a macOS privacy block answers EPERM on a folder that is still there. */
 function readError(e: unknown): ListDirError {
   const code = (e as NodeJS.ErrnoException).code

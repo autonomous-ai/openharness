@@ -98,7 +98,7 @@ describe('listDir', () => {
     expect(await listDir(join(filePath, 'child'))).toEqual({ error: 'NOT_FOUND' })
   })
 
-  // The apps forget a folder on NOT_FOUND, so a read that fails on a folder that is still
+  // The apps drop a folder on NOT_FOUND, so a read that fails on a folder that is still
   // there (a macOS privacy block gives EPERM) must not answer it.
   it('maps EPERM from a read to PERMISSION_DENIED', async () => {
     vi.mocked(fsAsync.readdir).mockRejectedValueOnce(Object.assign(new Error('blocked'), { code: 'EPERM' }))
