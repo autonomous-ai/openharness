@@ -4412,6 +4412,15 @@ static void needs_scroll_checks(void) {
     for(int k=0;k<7;k++) assert(r[k].y==css_line(&ht_lv_inter_30.base,30,94+k*43-30,43));
     needs_finger(true,180,233,11260); needs_finger(false,180,233,11290); scene_take(); scroll_settle(11290);
     assert(needs_page_is("b") && scrolled("a")==0 && page_draws(whole_text('b'),0));
+    // The glass dark before they come to rest, turned past the middle: they stop on the page they are at, and the page left
+    // is back at 0 all the same.
+    scroll_up(&end); scroll_drag(11000,233,300,270); assert(scrolled("a")==30);
+    needs_finger(true,290,233,11200); needs_finger(true,250,233,11230); needs_finger(true,180,233,11260);
+    needs_finger(false,180,233,11290); scene_take();
+    assert(needs_carousel.animating && needs_page_is("b") && scrolled("a")==30);
+    fake_asleep=true; needs_tick(11300); assert(!needs_carousel.animating);
+    fake_asleep=false; scroll_settle(12000);
+    assert(needs_page_is("b") && scrolled("a")==0 && page_draws(whole_text('b'),0));
     // A drag that goes and comes back keeps the place: up and down again, or sideways and back.
     scroll_up(&end); scroll_drag(11000,233,300,200); assert(scrolled("a")==100);
     needs_finger(true,233,300,11200); needs_finger(true,233,200,11230); assert(scrolled("a")==200);
