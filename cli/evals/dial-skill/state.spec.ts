@@ -130,11 +130,17 @@ describe('flow/_state.json', () => {
     }
   })
 
-  // v9 is the text that ships, v7's with the ask in a few sentences, not measured: no row of it is in the flow.
+  // v9 is the text that ships, v7's with the ask in a few sentences and v7's inputs, not measured: no row of it is in
+  // the flow.
   it('flow/v9 is the shipped text, v7 before it, and nothing measured', () => {
     expect(read('v9', 'SKILL.md')).toBe(DIAL_SKILL)
     expect(read('v9', 'SKILL.before.md')).toBe(read('v7', 'SKILL.md'))
-    expect(readdirSync(join(evalDir, 'flow', 'v9')).sort()).toEqual(['SKILL.before.md', 'SKILL.md', 'change.md'])
+    for (const name of ['hooks.json', 'harness-answers.json']) {
+      expect(read('v9', name), name).toBe(read('v7', name))
+      expect(state.harness_paths).toContain(`evals/dial-skill/flow/v9/${name}`)
+    }
+    expect(readdirSync(join(evalDir, 'flow', 'v9')).sort())
+      .toEqual(['SKILL.before.md', 'SKILL.md', 'change.md', 'harness-answers.json', 'hooks.json'])
   })
 
   it('lists every scenario file and every lib file the runner imports, and never the skill', () => {
