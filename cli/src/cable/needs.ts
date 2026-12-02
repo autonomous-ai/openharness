@@ -178,6 +178,7 @@ const WHERE_MAX = 23
 const NEEDS_ROWS = 8
 const TOTAL_MAX = 999
 const DAY_S = 86_400
+const ONCE_MAX = 999_999_999_999
 /** The rows a dial is remembered to have been told of, those that left among them. */
 const TOLD_MAX = 64
 
@@ -221,7 +222,9 @@ export class NeedsDial {
         id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
         ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
-        ...(row.once && { once: true }),
+        // The stamp of its last newness on every frame, not only the ringing one, which a lost frame takes with it (C7).
+        // 0 is never new, so one new at ms 0 is 1; 12 digits keep eight rows within the frame's bytes.
+        ...(row.once && { once: row.newAt === undefined ? 0 : Math.min(ONCE_MAX, Math.floor(row.newAt) + 1) }),
       }
     })
     const total = Math.min(TOTAL_MAX, kept.length)
