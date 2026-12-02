@@ -57,6 +57,9 @@ class _Connection extends WsConn {
   final starts = <Map<String, dynamic>>[];
   final replies = <Completer<Map<String, dynamic>>>[];
 
+  /// What fs_list_dir throws for a folder, as the daemon's refusal arrives.
+  final listFailures = <String, Object>{};
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -73,6 +76,7 @@ class _Connection extends WsConn {
     }
     if (type == 'dsh_list') return {'dsh': _products};
     if (type == 'fs_list_dir') {
+      if (listFailures[payload['path']] case final failure?) throw failure;
       return {'path': payload['path'] ?? '/home/$machineId', 'entries': []};
     }
     if (type == 'agent_create') {
@@ -337,6 +341,162 @@ void main() {
       ),
       findsNothing,
     );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // Phone and desktop New Harness, 2026-12-02: a folder gone from the
+  // computer read as "not a repository" and Start sent it as cwd, which the
+  // machine refused. Only the machine saying it is not there drops it.
+  Iterable<Object?> sentFolders() =>
+      connections.values.expand((c) => c.starts).map((start) => start['cwd']);
+
+  testWidgets(
+    'Cmd-N on a folder gone from this computer drops and forgets it',
+    (tester) async {
+      await mount(tester, workingPane: false);
+      await app.projectHistory.select('m', '/work/gone-tree', launched: true);
+      final read = Completer<Map<String, dynamic>>();
+      app.gitProjectReaderForTest = (_, path) => path == '/work/gone-tree'
+          ? read.future
+          : Future.value({'isGit': false});
+
+      await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+      expect(box(tester).project.folder, '/work/gone-tree');
+      // Start waits for the check; nothing is sent while it is out.
+      await acceptSetupOrSearch(tester);
+      // What the local read answers for a directory that does not exist.
+      read.complete({'error': 'PROJECT_UNAVAILABLE'});
+      await tester.pump();
+
+      const gone = 'gone-tree is no longer on M2. Choose another project.';
+      expect(box(tester).project.folder, isNull);
+      expect(box(tester).error, gone);
+      expect(find.text(gone), findsOneWidget);
+      expect(app.projectHistory.selected('m'), isNull);
+      expect(app.projectHistory.recent('m'), ['/work/openharness']);
+      expect(app.projectHistory.lastLaunched, isNull);
+      expect(sentFolders(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Cmd-N on a folder gone from another computer drops and forgets it',
+    (tester) async {
+      await mount(tester, workingPane: false);
+      await app.projectHistory.select(
+        'studio',
+        '/work/gone-tree',
+        launched: true,
+      );
+      connections['studio']!.listFailures['/work/gone-tree'] =
+          const WsRequestFailure(
+            responseType: 'fs_list_dir_result',
+            code: 'NOT_FOUND',
+          );
+
+      await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+      await tester.pump();
+
+      const gone =
+          'gone-tree is no longer on iMac · Office. Choose another project.';
+      expect(box(tester).machineId, 'studio');
+      expect(box(tester).project.folder, isNull);
+      expect(box(tester).error, gone);
+      expect(find.text(gone), findsOneWidget);
+      expect(app.projectHistory.selected('studio'), isNull);
+      expect(app.projectHistory.recent('studio'), isEmpty);
+      expect(app.projectHistory.lastLaunched, isNull);
+      // No folder is left to start in: the form asks for a project instead.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(sentFolders(), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a recent folder gone from this computer is dropped when chosen',
+    (tester) async {
+      await mount(tester, store: false, workingPane: false);
+      await app.projectHistory.select('m', '/work/gone-tree');
+      app.gitProjectReaderForTest = (_, path) async => path == '/work/gone-tree'
+          ? {'error': 'PROJECT_UNAVAILABLE'}
+          : {'isGit': false};
+      await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+      expect(box(tester).project.folder, '/work/openharness');
+
+      box(tester).focusField(NewHarnessField.projectMenu);
+      await tester.pump();
+      box(tester).accept(
+        box(tester).options
+            .singleWhere((option) => option.id == 'project:m:/work/gone-tree'),
+      );
+      await tester.pump();
+
+      expect(box(tester).project.folder, isNull);
+      expect(
+        box(tester).error,
+        'gone-tree is no longer on M2. Choose another project.',
+      );
+      expect(app.projectHistory.recent('m'), ['/work/openharness']);
+      expect(app.projectHistory.lastLaunched?.folder, '/work/openharness');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final (name, failure) in <(String, Object?)>[
+    ('is there', null),
+    (
+      'refuses another way',
+      const WsRequestFailure(
+        responseType: 'fs_list_dir_result',
+        code: 'PERMISSION_DENIED',
+      ),
+    ),
+    ('cannot be reached', StateError('socket closed')),
+    ('times out', TimeoutException('fs_list_dir')),
+  ]) {
+    testWidgets(
+      'a non-repository folder stays when the other computer\'s folder $name',
+      (tester) async {
+        await mount(tester, workingPane: false);
+        await app.projectHistory.select(
+          'studio',
+          '/work/helmet',
+          launched: true,
+        );
+        if (failure != null) {
+          connections['studio']!.listFailures['/work/helmet'] = failure;
+        }
+
+        await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+        await tester.pump();
+
+        expect(box(tester).project.folder, '/work/helmet');
+        expect(box(tester).error, isNull);
+        expect(app.projectHistory.recent('studio'), ['/work/helmet']);
+        expect(app.projectHistory.lastLaunched?.folder, '/work/helmet');
+        await acceptSetupOrSearch(tester);
+        expect(connections['studio']!.starts.single['cwd'], '/work/helmet');
+        connections['studio']!.created();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets('a folder this computer could not read stays', (tester) async {
+    await mount(tester, store: false, workingPane: false);
+    app.gitProjectReaderForTest = (_, _) async => {'error': 'UNAVAILABLE'};
+    await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+    await tester.pump();
+
+    expect(box(tester).project.folder, '/work/openharness');
+    expect(box(tester).error, isNull);
+    expect(app.projectHistory.recent('m'), ['/work/openharness']);
+    expect(app.projectHistory.lastLaunched?.folder, '/work/openharness');
     await tester.pumpWidget(const SizedBox());
   });
 
