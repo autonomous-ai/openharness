@@ -2566,6 +2566,21 @@ static void needs_take_checks(void) {
     reset();
     printf("needs: it takes the screen once from %d views, and goes back there with nothing sent PASS\n",NEEDS_VIEWS);
 }
+// D1 (Diego 2026-12-02): a row with take and no ring takes the screen from its own agent's face too, where the person sits
+// with that agent; the page opens on that row and nothing beeps.
+static void needs_own_face_checks(void) {
+    static const int faces[]={HOME,AGENT};
+    for(int k=0;k<2;k++) {
+        needs_at(faces[k]); assert(!strcmp(face_id(),"a"));
+        assert(!needs_rows("A",10000) && s.view==faces[k] && !wakes);   // no beep
+        scene_take(); assert(is_question("a") && status_is(HT_BELL " 1"));   // the face shows its own card
+        needs_tick(10000);
+        assert(needs_page_is("a") && needs.by_itself && needs_state("a")==HT_NEED_OPENED && wakes==1);
+        assert(!queued && !starts && !notice_reads_sent);
+    }
+    reset();
+    puts("needs: a row with take and no ring takes the screen from its own agent's face, with no beep PASS");
+}
 // Each thing the screen waits for, alone: the row stays ahead while it holds and opens once it is over.
 static void needs_guard_checks(void) {
     enum { UNPLUGGED,UPDATE_SHOWN,UPDATE_WRITTEN,BOOT,VOICE_OPEN,VOICE_SENDING,VOICE_AUDIO,ASKS,CHOICES,ANSWER,ANSWERING,FORM_UP,
@@ -6186,6 +6201,7 @@ int main(int argc, char **argv) {
     tap(3400,233,220); assert(stops==1 && !reviews);
     needs_never_checks();
     needs_take_checks();
+    needs_own_face_checks();
     needs_guard_checks();
     needs_dead_checks();
     needs_under_finger_checks();
