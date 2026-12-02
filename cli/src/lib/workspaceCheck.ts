@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs'
-import { checkFolder, type FolderAnswer } from './folderCheck.js'
+import { checkFolderAgain, type FolderAnswer } from './folderCheck.js'
 
 export interface WorkspaceMissing { ok: false; error: 'CWD_NOT_FOUND'; detail: string }
 
@@ -31,10 +31,12 @@ export function workspaceMissing(cwd: string | null | undefined): WorkspaceMissi
  * A request's refusal when [cwd]'s computer does not answer, asked before any other call on the folder: a synchronous
  * call on a share whose computer does not answer holds the whole core for 43 s on Windows. Null for no folder (nothing
  * asked), `folder` and `missing`, after which the request's own checks run as today, on a root that just answered.
+ * A person's request asks with a call, never from the 1-15 minutes a computer is remembered not to answer: it may answer
+ * again within them. A retry loop, which asks every few seconds, gives [check] `checkFolder`, the memory's.
  */
 export async function folderNotAnswering(
   cwd: string | null | undefined,
-  check: (path: string) => Promise<FolderAnswer> = checkFolder,
+  check: (path: string) => Promise<FolderAnswer> = checkFolderAgain,
 ): Promise<WorkspaceMissing | null> {
   if (!cwd || await check(cwd) !== 'not-answering') return null
   return { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING }

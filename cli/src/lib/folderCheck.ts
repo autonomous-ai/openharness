@@ -64,9 +64,9 @@ export interface FolderCheck {
    *  at once, a check that finds no slot. Windows only. */
   warm(paths: Iterable<string | null | undefined>): Promise<void>
   endWarm(): void
-  /** A person asked again: the next check of [path] itself is not answered from its memory (its quiet period or the
-   *  start's look) but makes a call, bounded as any. Windows only. */
-  again(path: string): void
+  /** A person's request: [path] asked with a call, bounded as any (one call a root, the two slots), never answered from
+   *  memory (its quiet period or the start's look), as its computer may answer again within them. Off Windows, check. */
+  again(path: string): Promise<FolderAnswer>
   /** Windows: the real path taken when [path] last answered `folder`; undefined when never, and always off Windows. */
   canonical(path: string): string | undefined
 }
@@ -100,8 +100,6 @@ interface Root {
   quietMs: number
   /** The start's look got no answer from it: the restore pass asks it no more. */
   missedLook: boolean
-  /** The paths a person asked again: the next check of each is not answered from memory. */
-  again: Set<string>
 }
 
 /** Calls none of its deps before the first check. */
@@ -131,11 +129,11 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     }
     const name = folderRoot(path)
     const fromStart = known.has(name)
-    roots.set(key, root = { share: SHARE.test(name), fromStart, known: fromStart, slow: false, down: false, quietUntil: 0, quietMs: 0, missedLook: false, again: new Set() })
+    roots.set(key, root = { share: SHARE.test(name), fromStart, known: fromStart, slow: false, down: false, quietUntil: 0, quietMs: 0, missedLook: false })
     return root
   }
 
-  /** [fresh]: a person asked again, and its missed bound counts even while the root is remembered. */
+  /** [fresh]: a person's request, whose missed bound counts even while the root is remembered. */
   const quiet = (root: Root, fresh: boolean): void => {
     if (!fresh && deps.now() < root.quietUntil) return
     root.quietMs = root.quietMs ? Math.min(2 * root.quietMs, QUIET_MAX_MS) : QUIET_FIRST_MS
@@ -270,15 +268,15 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
     }
   }
 
-  /** [wait]: for a slot. From the start's look to endWarm a check does not: the start asks its rows one after another,
-   *  and each on a root its look never saw would wait a bound. It is answered as the look would be, with nothing kept. */
-  const ask = (root: Root, path: string, wait: boolean): Promise<FolderAnswer> =>
-    onWindows(root, path, root.again.delete(path), wait)
+  /** [fresh]: a person's request. A check waits for a slot, but not from the start's look to endWarm: the start asks its
+   *  rows one after another, and each on a root its look never saw would wait a bound. It is answered as the look would
+   *  be, with nothing kept. */
+  const ask = (path: string, fresh: boolean): Promise<FolderAnswer> => deps.platform === 'win32'
+    ? onWindows(rootOf(path), path, fresh, !starting)
+    : deps.stat(path).then((found) => found.isDirectory() ? 'folder' : 'missing', () => 'missing')
 
   return {
-    check: (path) => deps.platform === 'win32'
-      ? ask(rootOf(path), path, !starting)
-      : deps.stat(path).then((found) => found.isDirectory() ? 'folder' : 'missing', () => 'missing'),
+    check: (path) => ask(path, false),
     async warm(paths) {
       if (deps.platform !== 'win32') return
       starting = true
@@ -286,16 +284,14 @@ export function createFolderCheck(deps: FolderCheckDeps): FolderCheck {
       for (const path of paths) if (path && !firsts.has(folderRoot(path))) firsts.set(folderRoot(path), path)
       await Promise.all([...firsts.values()].map(async (path) => {
         const root = rootOf(path)
-        if (await ask(root, path, true) === 'not-answering') root.missedLook = true
+        if (await onWindows(root, path, false, true) === 'not-answering') root.missedLook = true
       }))
     },
     endWarm() {
       starting = false
       for (const root of roots.values()) root.missedLook = false
     },
-    again(path) {
-      roots.get(keyOf(path))?.again.add(path)
-    },
+    again: (path) => ask(path, true),
     canonical: (path) => canonicals.get(path),
   }
 }
@@ -321,4 +317,9 @@ export const folders: FolderCheck = createFolderCheck({
 
 export function checkFolder(path: string): Promise<FolderAnswer> {
   return folders.check(path)
+}
+
+/** A person's request: asked with a call, never from memory (`again`). */
+export function checkFolderAgain(path: string): Promise<FolderAnswer> {
+  return folders.again(path)
 }

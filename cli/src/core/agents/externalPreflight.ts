@@ -2,6 +2,7 @@
 import { engineHooks } from '../../engines/hooks.js'
 import { hooksHeldDetail } from '../../engines/kit/hooksHeldDetail.js'
 import { buildEngineCommandArgv, refusePermissionFlagIfUnsupported } from '../../lib/engineLaunch.js'
+import { checkFolder, checkFolderAgain } from '../../lib/folderCheck.js'
 import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import type { ExternalResumeDeps } from './externalResume.js'
@@ -14,9 +15,10 @@ export function createExternalPreflight(deps: {
   hookPort: number
   installOpencodePlugin(port: number): Promise<boolean>
 }): ExternalResumeDeps['preflight'] {
-  return async (row, session, owner = () => true) => {
+  return async (row, session, owner = () => true, fresh = false) => {
     // Asked first: a synchronous call on a folder whose computer does not answer holds the core's thread for its timeout.
-    const notAnswering = await folderNotAnswering(session.cwd)
+    // The retry loop's passes, every 2 s, from memory; the pass a person's adoption started with a call, as theirs.
+    const notAnswering = await folderNotAnswering(session.cwd, fresh ? checkFolderAgain : checkFolder)
     if (notAnswering) return notAnswering
     const missing = workspaceMissing(session.cwd)
     if (missing) return missing

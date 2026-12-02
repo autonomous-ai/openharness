@@ -23,6 +23,7 @@
  * person acts on. Held for another service, it waits as any row held for that service does. In memory: a core restart
  * starts them again.
  */
+import type { FolderAnswer } from '../../lib/folderCheck.js'
 import { codeOrLength, errorKind, sid } from '../../lib/log.js'
 import { windowsHeldPaneArgv } from '../../lib/windows/engineStart.js'
 import { guardHeld, type registry, type RegisteredSession } from '../../lib/registry.js'
@@ -59,9 +60,9 @@ export interface HeldLaunchesDeps {
   /** Monotonic milliseconds; `performance.now()` unless a test gives its own. A wall-clock step (sleep, NTP) neither
    *  stalls nor bursts attempts. */
   now?: () => number
-  /** A person's restart of a row held for its folder: the next check on that folder's root makes a call rather than
-   *  answering from memory (lib/folderCheck.ts `again`). */
-  folderAgain?: (path: string) => void
+  /** A person's restart of a row held for its folder: its folder asked with a call, never from memory
+   *  (lib/folderCheck.ts `again`). */
+  folderAgain?: (path: string) => Promise<FolderAnswer>
 }
 
 export type HeldRestart =
@@ -270,12 +271,21 @@ export function createHeldLaunches({ registry, restore, announce, log, now = () 
   const restartHeld = (agentId: string): Promise<HeldRestart> | null => {
     if (!heldFor(registry.byAgent(agentId))) return null
     return ready.then(async () => {
+      // A person asking means now: its folder's computer may answer again within the 1-15 minutes it is remembered not
+      // to, so it is asked with a call. A flight of it already running asked before that call: it is let end, so the
+      // restore that answers this restart asks after it.
+      const asked = registry.byAgent(agentId)
+      const cwd = heldFor(asked) === 'folder' ? asked!.cwd : null
+      const fresh = cwd && folderAgain ? await folderAgain(cwd) : undefined
+      if (fresh) await Promise.allSettled([active.get(agentId)])
       // Asked again in turn: a pass before this one may have launched it, or the person closed it.
       const before = registry.byAgent(agentId)
       if (!before || closed) return { ok: false, error: 'AGENT_NOT_FOUND' }
       if (!heldFor(before)) return { ok: true, session: before, resumed: !!before.sessionId }
-      // A person asking means now: its folder's computer may answer again within the 1-15 minutes it is remembered not to.
-      if (heldFor(before) === 'folder' && before.cwd) folderAgain?.(before.cwd)
+      // Its computer still does not answer: answered by that call, with no restore to wait on it again.
+      if (fresh === 'not-answering' && before.launch?.state === 'held' && before.launch.service === 'folder') {
+        return { ok: false, error: 'SERVICE_UNAVAILABLE', detail: before.launch.detail }
+      }
       // A launch the guard held: an attempt now, which counts, on its own schedule. Any other is news the shared one hears.
       const guard = guardHeld(before)
       if (!guard) quietPasses = 0

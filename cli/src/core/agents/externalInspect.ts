@@ -1,6 +1,6 @@
 /** Bounded observation admission also applies to the inline/debug service. A hung read occupies a slot. */
 import { externalSessionAnswer, externalUnavailable, type ExternalSessionRequest, type ExternalSessionAnswer, type ExternalSessionObservation, type ExternalSessionUnavailable } from '../../lib/externalSessionWire.js'
-import { checkFolder, type FolderAnswer } from '../../lib/folderCheck.js'
+import { checkFolder, checkFolderAgain, type FolderAnswer } from '../../lib/folderCheck.js'
 
 export type InspectedAnswer = ExternalSessionUnavailable | (ExternalSessionObservation & { folder: FolderAnswer | null })
 
@@ -17,14 +17,16 @@ export function createExternalInspector(deps: {
   generation(): unknown
   timeoutMs?: number
   checkFolder?: (path: string) => Promise<FolderAnswer>
+  checkFolderAgain?: (path: string) => Promise<FolderAnswer>
 }) {
   let generation = deps.generation()
   let active = new Set<symbol>()
-  const check = deps.checkFolder ?? checkFolder
   /** [cwd]: the folder an earlier read found, asked before this read, so no wait separates the search's answer from the
    *  admission that acts on it (externalResume.ts). A read that names another folder asks that one after; its caller,
-   *  which checks the folder is unchanged, admits nothing on it. */
-  return async (request: ExternalSessionRequest, cwd?: string): Promise<InspectedAnswer> => {
+   *  which checks the folder is unchanged, admits nothing on it. [fresh]: a person's adoption, whose folder is asked
+   *  with a call, never from the memory of a computer that did not answer (lib/folderCheck.ts `again`). */
+  return async (request: ExternalSessionRequest, cwd?: string, fresh = false): Promise<InspectedAnswer> => {
+    const check = fresh ? deps.checkFolderAgain ?? checkFolderAgain : deps.checkFolder ?? checkFolder
     const asked = cwd === undefined ? undefined : await check(cwd)
     const epoch = deps.generation()
     if (epoch !== generation) { generation = epoch; active = new Set() }

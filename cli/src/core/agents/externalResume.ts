@@ -40,7 +40,8 @@ export interface ExternalResumeDeps {
   generation(): unknown
   stopped(): readonly Pick<RegisteredSession, 'sessionId' | 'externalResume'>[]
   cancelled(agentId: string): boolean
-  preflight(row: RegisteredSession, session: NonNullable<ExternalResumeIntent['session']>, current?: () => boolean): Promise<{ detail: string } | { current(): boolean } | null>
+  /** [fresh]: the pass a person's adoption started, which asks the folder with a call rather than from memory. */
+  preflight(row: RegisteredSession, session: NonNullable<ExternalResumeIntent['session']>, current?: () => boolean, fresh?: boolean): Promise<{ detail: string } | { current(): boolean } | null>
   announce(row: RegisteredSession): void
   launch(): void
   forget(agentId: string): Promise<void>
@@ -55,6 +56,9 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const running = new Map<string, Promise<void>>()
   const due = new Map<string, number>()
+  // Adoptions a person just asked for: the pass each starts is theirs, and asks the conversation's folder with calls. The
+  // passes after it, every 2 s, ask from the memory of a computer that did not answer (lib/folderCheck.ts).
+  const personal = new Set<string>()
   const held = (id: string, except?: string) => !!deps.registry.externalConflict([id], except) || deps.stopped().some(row => externalReservations(row).includes(id))
   const inspect = createExternalInspector({ call: deps.inspect, generation: deps.generation })
   const occupied = (row: RegisteredSession) => externalResumeIds(row.externalResume).some(id => held(id, row.agentId))
@@ -67,7 +71,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     const changed = deps.registry.setLaunch(row.agentId, { state: 'held', service: folder ? 'folder' : 'search', detail })
     if (changed) deps.announce(changed)
   }
-  const advance = async (initial: RegisteredSession) => {
+  const advance = async (initial: RegisteredSession, byPerson: boolean) => {
     let row = initial
     const current = () => !stopped && !deps.cancelled(row.agentId) && !occupied(row)
       && identity(deps.registry.byAgent(row.agentId)) === identity(row)
@@ -84,7 +88,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     if (occupied(row)) { hold(row, 'This conversation is already open or saved in another harness.'); return }
     if (!current() || row.launch?.state !== 'held' || row.processIdentity) return
     if (!await deps.waiting(row) || !current()) { if (current()) hold(row, 'Waiting to verify this adoption’s terminal pane.'); return }
-    let answer = await inspect(intent.request)
+    let answer = await inspect(intent.request, undefined, byPerson)
     if (!current()) return
     if (!answer.ok) { hold(row, answer.detail); return }
     const decision = adoptionDecision(intent.request.sessionId, intent.request.engine, intent.takeOver, answer, id => held(id, row.agentId))
@@ -96,7 +100,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     }
     if (!await commit({ ...intent, session, ...(owner ? { owner } : {}) })) return
     if (owner && decision.busy && intent.takeOver === 'wait') { hold(row, activityUnknown(answer) ? ACTIVITY_UNKNOWN : 'Waiting for the conversation’s current turn to finish in its terminal.'); return }
-    const refusal = await deps.preflight(row, session, current)
+    const refusal = await deps.preflight(row, session, current, byPerson)
     if (!current()) return
     if (refusal && 'detail' in refusal) { hold(row, refusal.detail); return }
     const nativeCurrent = () => !refusal || refusal.current()
@@ -108,7 +112,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
       const same = async () => {
         // The pane probe can wait on tmux. Take the decisive owner/turn evidence after it.
         if (!await deps.waiting(row) || !current()) return false
-        answer = await inspect(intent.request)
+        answer = await inspect(intent.request, undefined, byPerson)
         if (!current() || !answer.ok || !answer.session) return false
         const fresh = adoptionDecision(intent.request.sessionId, intent.request.engine, intent.takeOver, answer, id => held(id, row.agentId))
         interrupted = answer.busyConfirmed === true
@@ -139,7 +143,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     }
     // Neither an exited PID nor an earlier free answer proves this conversation is still free.
     // No asynchronous work may separate this final read from the durable admission: its folder is asked first.
-    answer = await inspect(intent.request, session.cwd)
+    answer = await inspect(intent.request, session.cwd, byPerson)
     if (!current()) return
     if (!nativeCurrent()) { hold(row, 'Waiting to confirm the prepared native launch is still current.'); return }
     const final = adoptionDecision(intent.request.sessionId, intent.request.engine, intent.takeOver, answer, id => held(id, row.agentId))
@@ -151,7 +155,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     }
     const finalSession = answer.session
     if (!await commit({ ...row.externalResume!, phase: 'admitted', session: finalSession }, async () => {
-      const refreshed = await inspect(intent.request, finalSession.cwd)
+      const refreshed = await inspect(intent.request, finalSession.cwd, byPerson)
       if (!current() || !nativeCurrent()) throw new Error('The adoption changed during persistence preparation')
       const decision = adoptionDecision(intent.request.sessionId, intent.request.engine, intent.takeOver, refreshed, id => held(id, row.agentId))
       if (!decision.ok || !refreshed.ok || !refreshed.session || refreshed.owner
@@ -168,12 +172,12 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     if (stopped || !opened) return
     if (timer) { clearTimeout(timer); timer = undefined }
     const pending = deps.registry.list().filter(row => externalResumePending(row.externalResume)).sort((a, b) => (due.get(a.agentId) ?? 0) - (due.get(b.agentId) ?? 0))
-    for (const id of due.keys()) if (!pending.some(row => row.agentId === id)) due.delete(id)
+    for (const id of [...due.keys(), ...personal]) if (!pending.some(row => row.agentId === id)) { due.delete(id); personal.delete(id) }
     for (const entry of pending) {
       if (running.size >= 4) break
       if (running.has(entry.agentId) || (due.get(entry.agentId) ?? 0) > Date.now() || deps.cancelled(entry.agentId)) continue
       due.set(entry.agentId, Date.now() + 2_000)
-      const task = advance({ ...entry }).catch(() => {
+      const task = advance({ ...entry }, personal.delete(entry.agentId)).catch(() => {
         const row = deps.registry.byAgent(entry.agentId)
         if (!stopped && !deps.cancelled(entry.agentId) && row?.externalResume && row.externalResume.token === entry.externalResume?.token && externalResumePending(row.externalResume)
           && row.externalResume.phase !== 'cancelled') hold(row, 'Waiting for a durable adoption record. No new process has been started.')
@@ -197,7 +201,8 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     }
     const heldBefore = moveHeld([request.sessionId])
     if (heldBefore) return heldBefore
-    const answer = await inspect(request)
+    // A person's request: its folder's computer may answer again within the minutes it is remembered not to.
+    const answer = await inspect(request, undefined, true)
     if (stopped) return { ok: false, error: 'CORE_NOT_READY' }
     const heldAfter = answer.ok && answer.session ? moveHeld([answer.session.sessionId, ...answer.session.aliases ?? []]) : null
     if (heldAfter) return heldAfter
@@ -216,6 +221,7 @@ export function createExternalResumes(deps: ExternalResumeDeps) {
     })
     if (!result.ok) return result
     deps.announce(result.pending)
+    personal.add(result.pending.agentId)
     wake()
     return { ok: true, session: result.pending }
   }
