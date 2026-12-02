@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { workspaceMissing } from './workspaceCheck.js'
+import type { FolderAnswer } from './folderCheck.js'
+import { folderNotAnswering, workspaceMissing } from './workspaceCheck.js'
 
 describe('workspaceMissing', () => {
   it('accepts a directory that exists', () => {
@@ -24,5 +25,20 @@ describe('workspaceMissing', () => {
     const file = join(dir, 'f')
     writeFileSync(file, '')
     try { expect(workspaceMissing(file)?.error).toBe('CWD_NOT_FOUND') } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('folderNotAnswering', () => {
+  it('refuses only a computer that does not answer', async () => {
+    const told = (answer: FolderAnswer) => vi.fn(async (_path: string) => answer)
+    const dead = told('not-answering')
+    expect(await folderNotAnswering('\\\\192.0.2.1\\x\\proj', dead)).toEqual({ ok: false, error: 'CWD_NOT_FOUND',
+      detail: 'The computer this folder is on does not answer. Try again when it does.' })
+    expect(dead).toHaveBeenCalledWith('\\\\192.0.2.1\\x\\proj')
+    expect(await folderNotAnswering('/p', told('folder'))).toBeNull()
+    expect(await folderNotAnswering('/p', told('missing'))).toBeNull()
+    const unasked = told('not-answering')
+    for (const cwd of [null, undefined, '']) expect(await folderNotAnswering(cwd, unasked)).toBeNull()
+    expect(unasked).not.toHaveBeenCalled()
   })
 })
