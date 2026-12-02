@@ -57,6 +57,14 @@ def full_checkout(test, *paths):
 RELATIVE_IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)['"](\.{1,2}/[^'"]+)['"]""")
 
 
+def imported(root, source, specifier):
+    """The file a relative import in `source` names, or None."""
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(source), specifier))
+    stem = re.sub(r"\.[mc]?js$", "", path)
+    return next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", path, stem + "/index.ts")
+                 if (root / name).is_file()), None)
+
+
 def imports_from(root, sources, within):
     """The sources and every file under the `within` folders they import, through files under those folders alone."""
     seen, todo = set(), list(sources)
@@ -66,10 +74,7 @@ def imports_from(root, sources, within):
             continue
         seen.add(source)
         for spec in RELATIVE_IMPORT.findall((root / source).read_text()):
-            path = posixpath.normpath(posixpath.join(posixpath.dirname(source), spec))
-            stem = re.sub(r"\.[mc]?js$", "", path)
-            found = next((name for name in (stem + ".ts", stem + ".tsx", stem + ".mts", path, stem + "/index.ts")
-                          if (root / name).is_file()), None)
+            found = imported(root, source, spec)
             if found and found.startswith(within):
                 todo.append(found)
     return seen
@@ -95,9 +100,7 @@ def windows_real_spec_imports(root):
                        if re.fullmatch(r"cli/src/lib/windows/[^/]+\.windows\.real\.spec\.ts", path)):
         found = set()
         for groups in REAL_SPEC_IMPORT.findall((root / spec).read_text()):
-            path = posixpath.normpath(posixpath.join(posixpath.dirname(spec), next(group for group in groups if group)))
-            source = re.sub(r"\.js$", ".ts", path)
-            path = source if source in tracked else path
+            path = imported(root, spec, next(group for group in groups if group))
             if path in tracked and not path.startswith("cli/src/lib/windows/"):
                 found.add(path)
         imports[spec] = found
