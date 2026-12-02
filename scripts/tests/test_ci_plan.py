@@ -591,7 +591,8 @@ class SelectionTests(unittest.TestCase):
 
     def test_what_a_windows_folder_spec_runs_is_its_imports_but_types_and_what_it_loads(self):
         # vi.importActual runs the real module vitest.setup.ts stands in for (claudeLists.windows.real.spec.ts), and
-        # `import { type A }` is erased with its names, as `import type` is. A file vitest leaves out is not walked.
+        # `import { type A }` is erased with its names, as `import type` is. A file outside cli/ it loads is one too:
+        # gitBashNode.spec.ts runs store/tools/runtimes.sh in Git Bash. A file vitest leaves out is not walked.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             spec = "cli/src/lib/windows/a.spec.ts"
@@ -600,12 +601,13 @@ class SelectionTests(unittest.TestCase):
                      "import { type A, type B as C } from '../inlineTypes.js'", "import { here } from './here.js'",
                      "let typed: typeof import('../typed.js')",
                      "const loaded = new URL('../../loaded.ts', import.meta.url)",
+                     "const script = new URL('../../../../store/tools/script.sh', import.meta.url)",
                      "const cli = new URL('../../..', import.meta.url)",
                      "const dynamic = await import('../dynamic.js')",
                      "const actual = await vi.importActual<typeof import('../actual.js')>('../actual.js')"]
             modules = [*(f"cli/src/lib/{name}.ts" for name in ("multi", "mixed", "effect", "typeOnly", "inlineTypes",
                                                                 "typed", "dynamic", "actual", "windows/here")),
-                       "cli/src/loaded.ts"]
+                       "cli/src/loaded.ts", "store/tools/script.sh"]
             workflow = "      run: |\n          $paths = @('src/lib/ptyHost/', 'src/lib/windows/')\n"
             for path, text in [(spec, "\n".join(lines) + "\n"), *((module, "export {}\n") for module in modules),
                                ("cli/src/lib/windows/helper.ts", "import '../helped.js'\n"),
@@ -616,7 +618,7 @@ class SelectionTests(unittest.TestCase):
             subprocess.run(["git", "add", "-A"], cwd=root, check=True)
             self.assertEqual(windows_folder_spec_imports(root), {spec: {
                 "cli/src/lib/multi.ts", "cli/src/lib/mixed.ts", "cli/src/lib/effect.ts", "cli/src/loaded.ts",
-                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts"}})
+                "cli/src/lib/dynamic.ts", "cli/src/lib/actual.ts", "store/tools/script.sh"}})
 
     def test_every_spec_windows_yml_runs_selects_windows_end_to_end(self):
         # Vitest takes each name as a filter (filterFiles): a case-insensitive substring of a test file's path from cli/,
