@@ -219,7 +219,9 @@ describe('restore preparation keeps session authority in core', () => {
     const { deps, build } = setup()
     deps.checkFolder.mockResolvedValue('not-answering')
     // Its own hold, never its pass's: the other rows' folders may answer.
-    expect(await build(heldCreate, { current: () => true })).toEqual({ held: 'folder', detail: FOLDER_HELD, holdScope: 'workspace' })
+    // True as well when its computer answers and only the share is gone: either is a network error, held alike.
+    expect(await build(heldCreate, { current: () => true })).toEqual({ held: 'folder', holdScope: 'workspace',
+      detail: 'The network folder this agent works in is unavailable. It starts by itself when the folder is back.' })
     expect(deps.receipts.firstLaunchTask).not.toHaveBeenCalled()
     expect(deps.relaunchOverrides).not.toHaveBeenCalled()
     expect(deps.launch).not.toHaveBeenCalled()

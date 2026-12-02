@@ -351,7 +351,7 @@ describe('retargeting an agent', () => {
     })
 
     it('for a folder whose computer does not answer, before the engine is inspected or the pane touched', async () => {
-      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' } as const
+      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The network folder this agent works in is unavailable. Try again when it is back.' } as const
       vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
       vi.mocked(workspaceMissing).mockClear()
       const native = vi.fn()
@@ -369,7 +369,7 @@ describe('retargeting an agent', () => {
       const native = vi.fn()
       vi.mocked(folderNotAnswering).mockImplementationOnce(async () => {
         row.sessionId = 'replacement'
-        return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' }
+        return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The network folder this agent works in is unavailable. Try again when it is back.' }
       })
       const run = setup(row, { launchOverridesDeps: { native } as never })
       expect(await run.retarget({ agentId: 'a1', grid })).toEqual({ ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during retarget.' })

@@ -652,7 +652,7 @@ describe('restarting an agent', () => {
     })
 
     it('for a folder whose computer does not answer, before the engine is stopped', async () => {
-      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' } as const
+      const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The network folder this agent works in is unavailable. Try again when it is back.' } as const
       vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
       const run = setup()
       expect(await run.restart('a1')).toEqual(refusal)
@@ -667,7 +667,7 @@ describe('restarting an agent', () => {
       const run = setup()
       vi.mocked(folderNotAnswering).mockImplementationOnce(async () => {
         run.state.live = false
-        return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' }
+        return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The network folder this agent works in is unavailable. Try again when it is back.' }
       })
       expect(await run.restart('a1')).toEqual(changed)
       expect(run.deps.agentReconciler.holdRoute).not.toHaveBeenCalled()

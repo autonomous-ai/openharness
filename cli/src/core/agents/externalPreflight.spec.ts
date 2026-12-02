@@ -30,7 +30,7 @@ it('refuses a missing or changing folder or unsupported permissions before engin
   expect(buildEngineCommandArgv).not.toHaveBeenCalled()
 })
 it('a conversation whose folder’s computer does not answer is refused with the words before the worktree guard or the engine is asked', async () => {
-  const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The computer this folder is on does not answer. Try again when it does.' } as const
+  const refusal = { ok: false, error: 'CWD_NOT_FOUND', detail: 'The network folder this agent works in is unavailable. Try again when it is back.' } as const
   vi.mocked(folderNotAnswering).mockResolvedValueOnce(refusal)
   const native = vi.fn()
   const run = setup({ native })

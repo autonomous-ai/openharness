@@ -33,7 +33,7 @@ describe('folderNotAnswering', () => {
     const told = (answer: FolderAnswer) => vi.fn(async (_path: string) => answer)
     const dead = told('not-answering')
     expect(await folderNotAnswering('\\\\192.0.2.1\\x\\proj', dead)).toEqual({ ok: false, error: 'CWD_NOT_FOUND',
-      detail: 'The computer this folder is on does not answer. Try again when it does.' })
+      detail: 'The network folder this agent works in is unavailable. Try again when it is back.' })
     expect(dead).toHaveBeenCalledWith('\\\\192.0.2.1\\x\\proj')
     expect(await folderNotAnswering('/p', told('folder'))).toBeNull()
     expect(await folderNotAnswering('/p', told('missing'))).toBeNull()
