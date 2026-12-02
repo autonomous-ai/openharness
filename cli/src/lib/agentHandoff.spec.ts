@@ -48,6 +48,8 @@ vi.mock('node:fs', async (original) => {
     renameSync: (...args: Parameters<typeof fs.renameSync>) => { fs.renameSync(...args); named(args[1]) },
     statSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.statSync(path, ...rest) }) as typeof fs.statSync,
     lstatSync: ((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.lstatSync(path, ...rest) }) as typeof fs.lstatSync,
+    realpathSync: Object.assign(((path: string, ...rest: never[]) => { statted.push(String(path)); return fs.realpathSync(path, ...rest) }) as typeof fs.realpathSync,
+      { native: fs.realpathSync.native }),
   }
 })
 /** Computers that do not answer, every folder on them as the folder check says (lib/folderCheck.ts), and every path
@@ -1314,6 +1316,17 @@ describe('prepareAgentHandoff: a fork that has no history of its own yet', () =>
     const away = forkDeps([parentOf(ptx, { cwd: outside }), fork])
     await expect(prepareAgentHandoff(away, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
     expect(existsSync(join(ws, '.harness'))).toBe(false)
+  })
+
+  it('inherits nothing from a parent whose folder is on a computer that does not answer (Windows), with no call on it', async () => {
+    // On Windows the handoff runs in the core's process: a realpath of a share whose computer does not answer holds
+    // the whole core for 43 s, and only the agent's own folder was asked first.
+    dead.add('192.0.2.1')
+    try {
+      const d = forkDeps([parentOf(parentTranscript(), { cwd: '//192.0.2.1/x/p' }), forkOf()])
+      await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
+      expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+    } finally { dead.clear() }
   })
 
   it.each([
