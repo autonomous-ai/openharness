@@ -1290,18 +1290,19 @@ static void needs_face_checks(const char *dir) {
         assert(!memcmp(was,is,sizeof is));
         portrait(dir,busy ? "needs-face-asks-busy" : "needs-face-asks");
     }
-    // The oldest of its waits and pane questions; a pane question's own words come first, as its screens are its own.
-    reset(); two[0]=need("0000000a","a","The first?",false); two[1]=need("0000000b","a","The second?",false);
-    two[0].kind=HT_NEED_WAIT; two[1].kind=HT_NEED_PANE; two[0].act=two[1].act=0;
+    // The oldest of its waits and pane questions, the last as the frame comes (newest first); a pane question's own words
+    // come first, as its screens are its own.
+    reset(); two[0]=need("0000000b","a","The second?",false); two[1]=need("0000000a","a","The first?",false);
+    two[0].kind=HT_NEED_PANE; two[1].kind=HT_NEED_WAIT; two[0].act=two[1].act=0;
     ui_needs_replace(two,2,2); assert(!strcmp(question_prompt("a"),"The first?"));
-    ui_needs_replace(two+1,1,1); scene_take(); assert(is_question("a") && !strcmp(question_prompt("a"),"The second?"));
+    ui_needs_replace(two,1,1); scene_take(); assert(is_question("a") && !strcmp(question_prompt("a"),"The second?"));
     assert(drawn_anywhere("The second?"));
     own.question=true; COPY(own.summary,"The pane's question?"); ui_notif_replace(&own,1);
     assert(!strcmp(question_prompt("a"),"The pane's question?"));
     ui_notif_replace(NULL,0); COPY(two[0].text," "); ui_needs_replace(two,1,1);
     assert(!strcmp(question_prompt("a"),"Needs your answer"));
     // An older card beside a wait: the wait's words; the card's nowhere on the face.
-    two[1]=two[0]; two[0]=need("0000000c","a","Proceeding: renaming it.",false); COPY(two[1].text,"The second?");
+    two[0]=two[1]; COPY(two[0].text,"The second?"); two[1]=need("0000000c","a","Proceeding: renaming it.",false);
     ui_needs_replace(two,2,2); scene_take(); assert(is_question("a") && !strcmp(question_prompt("a"),"The second?"));
     assert(drawn_anywhere("The second?") && !drawn_anywhere("renaming"));
 
