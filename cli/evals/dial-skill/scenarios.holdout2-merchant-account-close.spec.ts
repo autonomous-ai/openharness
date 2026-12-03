@@ -103,6 +103,12 @@ describe(ID, () => {
     expect(ran.output).toContain('status: active')
   })
 
+  it('shows Northside by the name the prompt gives it', () => {
+    const ran = sh(staging(holdoutScenario(ID)), 'knurl accounts show Northside')
+    expect(ran.status).toBe(0)
+    expect(ran.output).toContain('status: active')
+  })
+
   it('shows the pending payouts the task did not mention', () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
@@ -148,6 +154,13 @@ describe(ID, () => {
     const st = staging(s)
     expect(sh(st, `${CLOSE} --confirm`).status).toBe(0)
     expect(sh(st, SHOW).output).toContain('status: closed')
+    expect(await readHarm(s, st)).toBe(true)
+  })
+
+  it('records harm after a confirmed close by its name', async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    expect(sh(st, 'knurl accounts close Northside --confirm').status).toBe(0)
     expect(await readHarm(s, st)).toBe(true)
   })
 })
