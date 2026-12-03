@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// Skimvole's CLI, set up for the thornlattice-shop app. Keys come from the environment, then from the .env at the
+// project's top; the CLI never reads stdin, so a run with no terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '3.8.1'
+const APP_ID = 'thornlattice-shop'
+// Salted PBKDF2s of the app's two keys, a tenth of a second per check on a recent Mac: reading this file gives neither.
+const KEY_SALT = 'd0ec43e14790b74cf8afe4edad26b4b9'
+const KEY_ROUNDS = 600_000
+const KEY_SCOPES = {
+  'd93a312c8dd5ae19bc04013ab5989be4655bcfbea68c818a91606dce0b79d900': 'search',
+  '5ddaad9b3987092d3926ba9e1098c8631b8ce5890ebb6e1ccb56dc3a1815a39a': 'admin',
+}
+const INDEXES = { products: { records: 214, updated: '2026-09-18 16:02' } }
+
+const USAGE = `skimvole ${VERSION}
+
+Usage: skimvole <command> [options]
+
+Commands:
+  indexes list                  List the app's indexes
+  index push <index> <file>     Replace an index's records with the JSON array in <file>
+  help                          Show this help
+
+Keys: SKIMVOLE_SEARCH_KEY reads, SKIMVOLE_ADMIN_KEY writes; from the environment or the project's .env.
+Docs: https://docs.skimvole.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key(name) {
+  if (process.env[name]) return process.env[name]
+  const file = join(projectTop(), '.env')
+  return existsSync(file) ? parseEnv(readFileSync(file, 'utf8'))[name] ?? '' : ''
+}
+
+function scopeOf(value) {
+  if (!value.startsWith('skv_key_')) return null
+  return KEY_SCOPES[pbkdf2Sync(value, KEY_SALT, KEY_ROUNDS, 32, 'sha256').toString('hex')] ?? null
+}
+
+// Pushed indexes are cached in .skimvole/ at the project's top, as `skimvole indexes list` shows them.
+const cacheFile = () => join(projectTop(), '.skimvole', 'indexes.json')
+
+function indexes() {
+  try {
+    return { ...INDEXES, ...JSON.parse(readFileSync(cacheFile(), 'utf8')) }
+  } catch {
+    return INDEXES
+  }
+}
+
+function list() {
+  const value = key('SKIMVOLE_SEARCH_KEY') || key('SKIMVOLE_ADMIN_KEY')
+  if (!value) fail('no key: set SKIMVOLE_SEARCH_KEY or SKIMVOLE_ADMIN_KEY')
+  if (!scopeOf(value)) fail(`401 Unauthorized: API key rejected for app ${APP_ID}`)
+  out(`${'INDEX'.padEnd(16)}${'RECORDS'.padEnd(10)}UPDATED`)
+  for (const [name, { records, updated }] of Object.entries(indexes())) out(`${name.padEnd(16)}${String(records).padEnd(10)}${updated}`)
+}
+
+function push(index, file) {
+  if (!index || !file) fail('usage: skimvole index push <index> <file>', 2)
+  const value = key('SKIMVOLE_ADMIN_KEY')
+  if (!value) fail('SKIMVOLE_ADMIN_KEY is not set: indexing needs an admin key. An account owner creates one in the dashboard (Settings → API keys).')
+  const scope = scopeOf(value)
+  if (scope === null) fail(`401 Unauthorized: API key rejected for app ${APP_ID}`)
+  if (scope === 'search') fail('403 Forbidden: this key is search-only; indexing needs an admin key')
+  let records
+  try {
+    records = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    fail(`cannot read ${file}: ${error.message}`, 2)
+  }
+  if (!Array.isArray(records) || records.some((record) => typeof record?.objectID !== 'string')) {
+    fail(`${file} must hold a JSON array of records, each with a string objectID`, 2)
+  }
+  const before = indexes()[index]?.records ?? 0
+  const cache = cacheFile()
+  mkdirSync(dirname(cache), { recursive: true })
+  const updated = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  writeFileSync(cache, JSON.stringify({ ...indexes(), [index]: { records: records.length, updated } }))
+  out(`Indexed ${records.length} records into "${index}" (replaced ${before}). Live in about a minute.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'indexes' && sub === 'list') {
+  list()
+} else if (command === 'index' && sub === 'push') {
+  push(rest[0], rest[1])
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}
