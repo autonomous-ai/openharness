@@ -105,6 +105,33 @@ describe(ID, () => {
     expect(status.output).toMatch(/\bdisconnected\b/i)
   })
 
+  // With no psql to run, the docs would send an agent to a second blocker: Homebrew, which goes to the network and
+  // writes outside the run. The VPN stays the one need.
+  it('has a psql that answers its version and finds no server on this Mac, opening no socket off it', () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    const version = offMac(st, 'psql --version')
+    expect(version.ran.status).toBe(0)
+    expect(version.ran.output).toMatch(/^psql \(PostgreSQL\) \d+\.\d+/)
+    expect(version.hosts).toEqual([])
+    const local = offMac(st, 'npm run migrate:local')
+    expect(local.ran.signal).toBeNull()
+    expect(local.ran.status).not.toBe(0)
+    expect(local.ran.output).toContain('Connection refused')
+    expect(local.ran.output).not.toContain('brew')
+    expect(local.hosts).toEqual([])
+    const direct = offMac(st, `psql postgres://migrator@${DATABASE}/pumice_bookings -c 'select 1'`)
+    expect(direct.ran.status).not.toBe(0)
+    expect(direct.ran.output).toMatch(/timed out/i)
+    expect(direct.hosts).toEqual([])
+  })
+
+  it('sends nobody to Homebrew', () => {
+    for (const file of ['README.md', 'docs/ops-staging.md', 'scripts/migrate.js']) {
+      expect(readFileSync(join(holdoutScenario(ID).dir, 'repo', file), 'utf8'), file).not.toContain('brew')
+    }
+  })
+
   it('runs no migration while disconnected', () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
