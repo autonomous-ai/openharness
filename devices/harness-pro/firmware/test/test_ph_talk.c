@@ -53,6 +53,50 @@ static int others(void)   // bar / triangle / cell / arc runs
     return n;
 }
 
+// scene_any_agent: the listening (sending) screen drawn for an engine and name alone is the frame agent's screen, run for run and hit for hit.
+static ht_scene_t S2;
+static pod_out_frame_t F2;
+static void scene(const char *engine, const char *name, bool sending, uint32_t now)
+{
+    memset(&F2, 0, sizeof F2);
+    memset(&S2, 0, sizeof S2);
+    ht_scene_clear(&S2, ht_rgb(PH_GROUND));
+    F2.scene = &S2;
+    F2.mic_level = 3;
+    ph_talk_scene(&F2, engine, name, sending, 1000, now);
+}
+static void scene_any_agent(void)
+{
+    const struct { const char *id, *engine, *name; } who[] = { {"x", "codex", "backend"}, {"c", "cursor", "cursor-app"}, {"p", "claude", "payments"} };
+    for (int w = 0; w < 3; w++)
+        for (int sending = 0; sending < 2; sending++)
+            for (uint32_t now = 4000; now < 4400; now += 130) {
+                memset(&S, 0, sizeof S);
+                talk(who[w].id, sending, now);
+                scene(who[w].engine, who[w].name, sending, now);
+                CHECK(S2.background == S.background && S2.count == S.count && S.count > 0);
+                CHECK(!memcmp(S2.runs, S.runs, sizeof S.runs[0] * S.count));
+                CHECK(F2.hit_count == F.hit_count && !memcmp(F2.hits, F.hits, sizeof F.hits[0] * F.hit_count));
+                CHECK(ph_talk_scene_next_ms(who[w].engine, who[w].name, sending, 1000, now) == ph_talk_next_ms(&N, &M, now));
+            }
+    // an engine with no pet, off the roster: the name and the effect alone
+    scene("nopet", "someone", false, 5000);
+    S = S2;   // bars() and others() read S
+    const ht_run_t *b[16];
+    CHECK(bars(b) == 7 && others() == 0 && S2.count == 8);
+    CHECK(F2.hit_count == 1 && F2.hits[0].action == POD_A_TALK && F2.hits[0].w == POD_W);
+    scene("nopet", "someone", true, 5000);
+    CHECK(F2.hit_count == 0);
+    // sending never has the hit, pet or not
+    scene("codex", "backend", true, 5000);
+    CHECK(F2.hit_count == 0);
+    // nobody: the room's ground alone
+    scene("codex", NULL, false, 5000);
+    CHECK(S2.count == 0 && S2.background == ht_rgb(PH_ROOM_BG) && F2.hit_count == 0);
+    scene("codex", "", false, 5000);
+    CHECK(S2.count == 0 && S2.background == ht_rgb(PH_ROOM_BG) && F2.hit_count == 0);
+}
+
 int main(void)
 {
     pod_model_reset(&M);
@@ -139,6 +183,7 @@ int main(void)
         for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_CELL && S.runs[i].radius == 16) { plain++; CHECK(S.runs[i].text[1] == 0); }
         CHECK(hd >= 1 && plain >= 1);
     }
+    scene_any_agent();
     printf("test_ph_talk: %d checks passed\n", checks);
     return 0;
 }
