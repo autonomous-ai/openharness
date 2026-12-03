@@ -1378,6 +1378,40 @@ static void pod_model_test_status_question_keeps_the_turn(void) {
     CHECK(!strcmp(b->activity, "Writing") && pod_agent_secs(b, 10000) == 9);
 }
 
+// A tab member on an offline machine, known only from the daemon's metadata.
+static const pod_agent_t *offline_member(void) {
+    pod_model_reset(&M);
+    cable_swarm_t sw[1];
+    memset(sw, 0, sizeof sw);
+    snprintf(sw[0].id, sizeof sw[0].id, "s0");
+    sw[0].agents = 1; sw[0].panes = 1;
+    const char *ids[] = {"far"};
+    const char *const *idl[1] = {ids};
+    uint8_t cnt[1] = {1};
+    static pod_member_meta_t meta[1][POD_PANES_MAX];
+    memset(meta, 0, sizeof meta);
+    meta[0][0] = (pod_member_meta_t){"Stylist", "codex", "Diego's Mac", true, false};
+    pod_model_swarms_meta(&M, sw, idl, cnt, 1, "s0", NULL, 0, meta);
+    const pod_agent_t *far = pod_model_find(&M, "far");
+    CHECK(far && pod_model_eff(&M, far) == POD_OFFLINE);
+    return far;
+}
+
+// Asking comes before offline, needs on as off: without needs a question replaces the stored offline state; with
+// needs a row asks over it, and once no row is held the agent reads offline again.
+static void pod_model_test_offline_asks(void) {
+    const pod_agent_t *far = offline_member();
+    pod_model_question(&M, "far", "Proceed?");
+    CHECK(asks_with(far, "Proceed?"));
+    far = offline_member();
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {card("r1", "far", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 1, 100);
+    CHECK(asks_with(far, "Ship it?"));
+    pod_model_needs(&M, NULL, 0, 0, 200);
+    CHECK(not_asking(far, POD_OFFLINE));
+}
+
 // Home's count (A1): every row, then the unread entries of agents that hold no row.
 static void pod_model_test_notice_count_rows(void) {
     fresh();
@@ -1471,6 +1505,7 @@ int main(void) {
     pod_model_test_rows_outlive_turns();
     pod_model_test_stored_ask_without_row();
     pod_model_test_status_question_keeps_the_turn();
+    pod_model_test_offline_asks();
     pod_model_test_notice_count_rows();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
