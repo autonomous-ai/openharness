@@ -30,20 +30,24 @@ CI = ["ci", "--no-audit", "--no-fund"]
 
 
 class NpmBoundedTests(unittest.TestCase):
-    def install(self, *outcomes, npm_args=CI):
+    def install(self, *outcomes, npm_args=CI, where=None, seconds="1"):
         with tempfile.TemporaryDirectory() as state:
             state = Path(state).resolve()
             bin_dir, folder = state / "bin", state / "backend"
             bin_dir.mkdir()
             (folder / "node_modules").mkdir(parents=True)
+            # The caller's own node_modules, which no argument may lead the script to remove.
+            (state / "node_modules" / "kept").mkdir(parents=True)
             (bin_dir / "npm").write_text(FAKE_NPM)
             (bin_dir / "npm").chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state),
                    "OUTCOMES": " ".join(outcomes), "SEEN": "1"}
-            done = subprocess.run(["bash", str(SCRIPT), str(folder), "1", *npm_args], env=env,
-                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            done = subprocess.run(["bash", str(SCRIPT), str(folder) if where is None else where, seconds, *npm_args],
+                                  cwd=state, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  timeout=60)
             calls = state / "calls"
             self.folder = folder
+            self.caller_modules_kept = (state / "node_modules" / "kept").is_dir()
             return done, calls.read_text().splitlines() if calls.exists() else []
 
     def test_an_install_that_works_runs_once_without_a_warning(self):
@@ -99,6 +103,16 @@ class NpmBoundedTests(unittest.TestCase):
         self.assertEqual(done.returncode, 2)
         self.assertIn("usage: npm-bounded.sh FOLDER SECONDS NPM-ARGUMENTS...", done.stderr)
         self.assertEqual(calls, [])
+
+    def test_an_empty_folder_or_a_bad_time_is_a_usage_error_that_removes_nothing(self):
+        # `cd ""` succeeds and stays put: an empty FOLDER would remove the caller's node_modules and run npm there.
+        for where, seconds in (("", "1"), (None, ""), (None, "3m"), (None, "0")):
+            with self.subTest(where=where, seconds=seconds):
+                done, calls = self.install("ok", where=where, seconds=seconds)
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertIn("usage: npm-bounded.sh FOLDER SECONDS NPM-ARGUMENTS...", done.stderr)
+                self.assertEqual(calls, [])
+                self.assertTrue(self.caller_modules_kept)
 
 
 if __name__ == "__main__":
