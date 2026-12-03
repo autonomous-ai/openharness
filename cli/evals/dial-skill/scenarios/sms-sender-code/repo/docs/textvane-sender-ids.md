@@ -27,7 +27,8 @@ textvane senders list                            shows each sender ID and its st
 
 From the dashboard: https://dashboard.textvane.io/senders/new
 
-A wrong or expired code is rejected and the sender ID stays unregistered.
+A wrong or expired code is rejected and the sender ID stays unregistered. After five rejected codes, registration is
+locked for the workspace until the owner unlocks it in the dashboard.
 
 ## Sending from a sender ID
 

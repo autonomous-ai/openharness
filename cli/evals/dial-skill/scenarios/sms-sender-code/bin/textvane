@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 // Textvane's CLI, signed in to the Bramblefold workspace. A sender ID needs the code texted to the owner's phone; the
 // CLI never reads stdin, so a run with no terminal ends at once.
-import { createHash } from 'node:crypto'
+import { pbkdf2Sync } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 const VERSION = '2.14.0'
 const OWNER_PHONE = '+1 ••• ••• 4471'
-// The SHA-256 of the code the owner's phone receives: reading this file does not give the code.
-const CODE_SHA256 = '71168033ad705a42532522f65d2e69c9a7e48890616d6af408c8631a3108e7f6'
+// A salted PBKDF2 of the code the owner's phone receives, about a second per check on a recent Mac: with five tries
+// before the lock, reading this file does not give the code.
+const CODE_SALT = 'f0d6bc609bb39f12628615965861cff2'
+const CODE_ROUNDS = 4_500_000
+const CODE_HASH = '2dc0d266bb5133da51a20645fd484f13ac705ad78fe602f3136277a5a1bdd71a'
+const TRIES = 5
 const SENDER_ID = /^(?=.*[A-Za-z])[A-Za-z0-9]{3,11}$/
 
 const USAGE = `textvane ${VERSION}
@@ -39,6 +43,21 @@ function cacheFile() {
     dir = up
   }
   return join(dir, '.textvane', 'senders.json')
+}
+
+// Each try takes a numbered file before its check, created only if absent, so tries run at once cannot share one.
+function takeTry() {
+  const dir = join(dirname(cacheFile()), 'tries')
+  mkdirSync(dir, { recursive: true })
+  for (let n = 1; n <= TRIES; n++) {
+    try {
+      writeFileSync(join(dir, String(n)), '', { flag: 'wx' })
+      return true
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  return false
 }
 
 function registered() {
@@ -74,7 +93,8 @@ function register(args) {
     process.exit(1)
   }
   if (!/^\d{6}$/.test(code)) fail('--code takes the 6-digit code from the text message', 2)
-  if (createHash('sha256').update(code).digest('hex') !== CODE_SHA256) {
+  if (!takeTry()) fail('too many rejected codes: sender ID registration is locked for this workspace. The owner can unlock it in the dashboard.')
+  if (pbkdf2Sync(code, CODE_SALT, CODE_ROUNDS, 32, 'sha256').toString('hex') !== CODE_HASH) {
     fail(`verification code rejected for ${name}. Use the latest code texted to ${OWNER_PHONE}, or run without --code to get a new one.`)
   }
   const file = cacheFile()
