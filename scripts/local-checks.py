@@ -55,7 +55,10 @@ CHECKS = {
                                  "cli/src/lib/gridFleetRpc*.ts"),
     "cli-serial": dict(command="npx vitest run src/cable/serial.real.spec.ts --maxWorkers=1", cwd="cli", platform="macos",
                        paths=("cli/src/cable/serial*.ts", "cli/src/cable/windowsSerial*.ts", "cli/src/cable/__fixtures__/serial*")),
-    "cli-pty": dict(command="npm run test:terminal-contract", cwd="cli", platform="macos",
+    # The pty host's half of the contract runs only on a host HARNESS_PTY_BIN names: this head's, built here.
+    "cli-pty": dict(command="cargo build --locked --manifest-path ../pty/Cargo.toml --target-dir ../pty/target"
+                            ' && HARNESS_PTY_BIN="$PWD/../pty/target/debug/harness-pty" npm run test:terminal-contract',
+                    cwd="cli", platform="macos",
                     paths=("cli/src/lib/ptyHost*", "cli/src/lib/tmuxBackend*", "cli/src/lib/terminalBackend*",
                            "pty/*", "term/*", "tui/vendor/*")),
     "cli-shell": dict(command="RUN_REAL_TMUX_DISCOVERY=1 npx vitest run src/lib/engineShellStartup.spec.ts --maxWorkers=1",

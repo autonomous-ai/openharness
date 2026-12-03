@@ -1,7 +1,7 @@
 // The terminal contract and the host-connection lifecycle against the real Harness PTY host. Build it first, then:
 //   cd pty && cargo +stable build
 //   cd cli && HARNESS_PTY_BIN=$(pwd)/../pty/target/debug/harness-pty npm run test:terminal-contract
-import { mkdtempSync } from 'node:fs'
+import { accessSync, constants, mkdtempSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -12,8 +12,22 @@ import { PTY_PROTOCOL } from './ptyHost/protocol.js'
 import { removeTree, runTerminalBackendContract, SHELL } from './terminalBackend.contract.js'
 import type { TerminalInventoryResult } from './terminalTypes.js'
 
-const enabled = process.env.RUN_TERMINAL_CONTRACT === '1' && !!process.env.HARNESS_PTY_BIN
+const enabled = process.env.RUN_TERMINAL_CONTRACT === '1'
+// A run that asks for the contract and has no host to run it on fails: skipped, it would pass on the tmux half alone.
+if (enabled && !isProgram(process.env.HARNESS_PTY_BIN)) {
+  throw new Error('RUN_TERMINAL_CONTRACT=1 needs HARNESS_PTY_BIN to name a built harness-pty (cargo build --locked --manifest-path pty/Cargo.toml)')
+}
 const CASE_TIMEOUT_MS = process.platform === 'win32' ? 40_000 : 15_000
+
+function isProgram(path: string | undefined): boolean {
+  if (!path || !statSync(path, { throwIfNoEntry: false })?.isFile()) return false
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** A fresh `--home`: a host of its own, never the user's. */
 const freshHome = (prefix: string) => mkdtempSync(join(tmpdir(), prefix))
