@@ -1331,7 +1331,8 @@ static void needs_door_checks(void) {
     ht_need_t rows[2]={need("0000000a","off-roster","Which one?",false),need("0000000b","a","And here?",false)};
     cable_notif_t news[2]={{.agent_id="b",.name="Site",.summary="The site is up."},
         {.agent_id="c",.name="Docs",.summary="The docs are up."}};
-    // The bell, the pull and Controls' Inbox open the oldest needs row, and nothing is told to the computer.
+    // The bell, the pull and Controls' Inbox open the frame's first needs row (the daemon sends the newest first), and
+    // nothing is told to the computer.
     for(int door=0;door<4;door++) {
         reset(); ui_notif_replace(news,2); ui_needs_replace(rows,2,2); scene_take();
         if(door==0) tap(1000,233,420);

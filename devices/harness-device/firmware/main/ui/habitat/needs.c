@@ -192,12 +192,12 @@ bool ht_needs_counts(const ht_needs_t *n, const char *agent)
 {
     return counted(n, agent) >= 0;
 }
-int ht_needs_agents(const ht_needs_t *n)
+int ht_needs_bell(const ht_needs_t *n)
 {
-    int agents = 0;
-    for (int i = 0; i < n->count; i++)
-        agents += counted(n, n->row[i].agent) == i;
-    return agents;
+    // The rows past the ones sent are none of them seen here, so each counts, as the page's k/N counts it.
+    int rows = n->total - n->count;
+    for (int i = 0; i < n->count; i++) rows += counts(&n->row[i]);
+    return rows;
 }
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
 {

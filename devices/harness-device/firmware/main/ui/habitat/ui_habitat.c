@@ -447,13 +447,13 @@ static void notice_turn(int by)
     int pages = notice_pages();
     s.offset = pages ? notice_row((notice_page(s.offset) + by + pages) % pages) : 0;
 }
-// The bell of the face that shows `face`. Every agent with a Needs you row counts, read or not, on its own face too and
-// a proceeding one as well: with no bell, a row that was set aside could not be opened again (Diego, 2026-11-30). But a
-// `once` row, a Harness pane's card (only `--done` closes a waiting one there today), counts until a person saw its page:
-// then the pull opens it (C7, Diego 2026-12-02).
+// The bell of the face that shows `face`. Every Needs you row counts, read or not, two of one agent as two, as the page's
+// k/N counts them (Diego, 2026-12-03), on its own face too and a proceeding one as well: with no bell, a row that was set
+// aside could not be opened again (Diego, 2026-11-30). But a `once` row, a Harness pane's card (only `--done` closes a
+// waiting one there today), counts until a person saw its page: then the pull opens it (C7, Diego 2026-12-02).
 static unsigned needs_bell(const char *face)
 {
-    return (unsigned)ht_needs_agents(&needs) + notice_unread(face);
+    return (unsigned)ht_needs_bell(&needs) + notice_unread(face);
 }
 static bool notice_was_read(const cable_notif_t *n)
 {
