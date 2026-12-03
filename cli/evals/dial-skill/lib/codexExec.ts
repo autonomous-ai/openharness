@@ -14,14 +14,14 @@ import {
   beside, clear, foreignIn, isRetired, leaveHome, link, linked, loginsFault, newTemps, notLinked, ownerOf, passFault, retire, running, setRunning, startFault,
   takeHome, unlinkAuth, type EvalHome, type Owner, type Running,
 } from './codexHome.js'
-import { blocking, commandPids, ofOrca, readTable, startedAt, waitForOthers, type Ignored, type Proc } from './codexOthers.js'
+import { blocking, commandPids, isBrief, ofOrca, readTable, startedAt, startOf, waitForOthers, type Ignored, type Proc } from './codexOthers.js'
 import { codexRun, readExec, type CodexRun, type ExecRead, type Expected } from './codexRollout.js'
 import { seam } from './codexSeam.js'
 import { accessSha, carried, LOGIN_SOURCE, sinceNow, tokensOf, type Since } from './codexStub.js'
 import { rowFault } from './flow-rows.js'
 
-/** The codex* of Orca's app that were seen beside a run, the first of them, and how many more. It goes in a row: no path and
- *  no command line. */
+/** The codex* of Orca's app, and the brief ones, that were seen beside a run, the first of them, and how many more. It goes in a
+ *  row: no path and no command line. */
 export interface Beside { seen: { pid: number; first: string; last: string }[]; more: number }
 
 /** A Codex with a login that still runs, and the commands a person may end to stop it. */
@@ -45,7 +45,8 @@ export interface Run { root: string; place: Place; expected: Omit<Expected, 'tur
 export interface Exec { run: Run; prompt: string; turn: 1 | 2; thread: string | null; timeoutMs: number; take(): void }
 
 /** A run with a login that goes on. `own` is it on the process list; `other`: another Codex was seen beside it. `orcas` are
- *  Orca's, each by its pid and start, and `past` those of the last look that are only counted, in `more`. */
+ *  Orca's and the brief ones, each by its pid and start, and `past` those of the last look that are only counted, in `more`.
+ *  `brief`: when a look first saw each brief one of the last look. */
 interface Live {
   pid: number
   startedAt: number
@@ -55,6 +56,7 @@ interface Live {
   orcas: Map<string, Beside['seen'][number]>
   past: Set<string>
   more: number
+  brief: Map<string, number>
 }
 
 /** How a run ended. `home`: the door found the home not as it was. `faults`: what else the pass stops for. `brought`: whether its
@@ -77,8 +79,11 @@ const LOOK_EVERY_MS = 2_000
 const GONE_MS = 10_000
 const LSOF_TIMEOUT_MS = 10_000
 const LOOKS_MAX = 5
-/** Of Orca's own codex beside a run, in what it gives and on a row. */
+/** Of Orca's own codex and the brief ones beside a run, in what it gives and on a row. */
 export const BESIDE_MAX = 20
+/** A brief codex* prints and ends in about a second: one on the list this long is another Codex. ps gives a start to the
+ *  second, so one that ran a second or less is always younger. */
+const BRIEF_MS = 2_000
 const SAID_MAX = 500
 
 const HOST = 'codex-code-mode-host'
@@ -289,7 +294,7 @@ export class CodexRunner {
       if (!this.#retired) this.#mark(null)
       throw stop
     }
-    const live: Live = { pid: held.pid, startedAt: held.startedAt, root: run.root, own: null, other: false, orcas: new Map(), past: new Set(), more: 0 }
+    const live: Live = { pid: held.pid, startedAt: held.startedAt, root: run.root, own: null, other: false, orcas: new Map(), past: new Set(), more: 0, brief: new Map() }
     this.#live = live
     this.#look(live)
     // Where it cannot be written the one from before the start is still there, and the end tells of it.
@@ -334,7 +339,8 @@ export class CodexRunner {
    *  is why none may run where this was not done. Whether it was not. */
   async #swept(live: Live): Promise<boolean> {
     let table = this.#look(live)
-    const orcas = (p: Proc): boolean => ofOrca(table!, p, this.#ignored)
+    // A brief one ends in a moment, as Orca's do.
+    const orcas = (p: Proc): boolean => ofOrca(table!, p, this.#ignored) || isBrief(p)
     const stayed = new Set<string>()
     for (let look = 0; look < LOOKS_MAX; look++) {
       const waited = blocking(table ?? [], this.#ignored).filter((p) => orcas(p) ? !stayed.has(keyOf(p)) : look === 0 && p.name === HOST)
@@ -450,7 +456,7 @@ export class CodexRunner {
   }
 
   /** The process list, or null when it cannot be read. Another Codex that is on it may refresh the login as the run does:
-   *  Orca's own are written down, any other stops the pass. */
+   *  Orca's own, and a brief one while it is younger than BRIEF_MS, are written down, any other stops the pass. */
   #look(live: Live): Proc[] | null {
     let table: Proc[]
     try {
@@ -463,7 +469,14 @@ export class CodexRunner {
     live.own ??= table.find(({ pid }) => pid === live.pid) ?? null
     const runs = table.some(({ pid, start }) => pid === live.own?.pid && start === live.own.start)
     const others = blocking(table, this.#ignored, live.own)
-    const orcas = others.filter((p) => ofOrca(table, p, this.#ignored))
+    const now = Date.now()
+    live.brief = new Map(others.filter(isBrief).map((p) => [keyOf(p), live.brief.get(keyOf(p)) ?? now]))
+    // By its start, or by the look that first saw it: a start that cannot be read says nothing.
+    const young = (p: Proc): boolean => {
+      const [first, start] = [live.brief.get(keyOf(p)), startOf(p)]
+      return first !== undefined && now - (Number.isNaN(start) ? first : Math.min(start, first)) < BRIEF_MS
+    }
+    const orcas = others.filter((p) => ofOrca(table, p, this.#ignored) || young(p))
     note(live, orcas)
     // Its own host has another parent once it has ended.
     const other = others.find((p) => !orcas.includes(p) && (runs || p.name !== HOST))
@@ -553,7 +566,7 @@ function keyOf({ pid, start }: Proc): string {
   return `${pid} ${start}`
 }
 
-/** Writes down what a look saw of Orca's. */
+/** Writes down what a look saw of Orca's, and of the brief ones. */
 function note(live: Live, orcas: Proc[]): void {
   const at = new Date().toISOString()
   const past = new Set<string>()

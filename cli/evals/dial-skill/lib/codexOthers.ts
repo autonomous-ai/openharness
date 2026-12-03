@@ -33,6 +33,9 @@ const PS_MAX_BYTES = 64 << 20
 
 const ORCA = '/Applications/Orca.app/Contents/MacOS/Orca'
 
+/** All a brief codex* is given: it prints and ends, and reads no login. */
+const BRIEF = new Set(['--version', '-V', '--help', '-h'])
+
 const LINE = /^ *(\d+) +(\d+) +(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}) +(.*)$/
 const COMMAND = /^ *(\d+) (.*)$/
 const STARTED = /^ *(\d+) +(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}) +(\S+)/
@@ -122,6 +125,16 @@ export function ofOrca(table: Proc[], p: Proc, ignored: Ignored[]): boolean {
   return parent?.orca === true && more.length === 0 && startOf(parent) <= startOf(p)
 }
 
+/** Whether `p` is a codex* that only prints its version or help: Multica's daemon runs `codex --version` every 6 to 10 minutes,
+ *  and each stopped a pass. Its command line is its path, which may hold spaces, and those flags alone: the shortest path that
+ *  leaves only them, whose last part is its name. */
+export function isBrief(p: Proc): boolean {
+  if (!isCodex(p)) return false
+  const words = p.command.split(' ')
+  const path = words.slice(0, words.findLastIndex((word) => !BRIEF.has(word)) + 1).join(' ')
+  return path !== p.command && basename(path) === p.name
+}
+
 /** Waits until no other Codex runs, or throws. The list, and each ignored process with it, is read again at every look. */
 export async function waitForOthers(
   ignored: Ignored[], out: (line: string) => void, clock: Clock = CLOCK, from: Seam = seam,
@@ -166,7 +179,7 @@ function descends(table: Proc[], p: Proc, to: Proc): boolean {
 }
 
 /** NaN, which is neither before nor after, where it cannot be read. */
-function startOf({ start }: Proc): number {
+export function startOf({ start }: Pick<Proc, 'start'>): number {
   return Date.parse(`${start} UTC`)
 }
 
