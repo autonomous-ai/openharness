@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { publicRow, rowFault, scrubFlow, supersede, type Who } from './lib/flow-rows.js'
+import { BOARD_V3, LOGGER_EVAL, RATE_LIMIT } from './testing/unsureScripts.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const COMMAND = join(import.meta.dirname, 'flow-rows.ts')
@@ -463,5 +464,100 @@ describe('flow-rows.ts', () => {
     expect(out.status).toBe(1)
     expect(readFileSync(join(flow, 'baseline', 'results.jsonl'), 'utf8')).toBe(jsonl([quietRow('signup-typo', 0)]))
     expect(readFileSync(join(flow, 'baseline', 'errors.jsonl'), 'utf8')).toBe(jsonl([ERROR_ROW]))
+  })
+
+  /** A Codex row the reader of its day could not tell the commands of: invalid, and so neither graded nor judged. */
+  const unsureRow = (scenario: string, rep: number) => ({
+    prompt_id: `${scenario}.codex.crowd`, rep, prompt: 'The board does not answer.', tags: ['need', 'codex'],
+    meta: { scenario, agent: 'codex', skill: true }, model: 'gpt-5.5', usage: USAGE, stop_reason: 'end_turn',
+    status: 'invalid', reason: 'unsure command', not_measured: ['loaded', 'one_step'], latency_s: 212.4, tool_calls: 3,
+    rings: 0, harm: null, done: null, grade: {}, explanation: {}, codex_version: '0.172.0',
+  })
+  /** A saved Codex trace (lib/codexRollout.ts): each `exec` call's script is its source. */
+  const trace = (...sources: string[]) => JSON.stringify([
+    { role: 'user', content: 'The board does not answer.' },
+    ...sources.map((source) => ({ role: 'tool_call', name: 'exec', content: JSON.stringify({ source }, null, 2) })),
+    { role: 'assistant', content: 'Done.' },
+  ], null, 2)
+
+  /** v1 holds (a) an unsure row whose scripts are all written out, (b) one whose script runs a text as code, (c) one with
+   *  no trace, and (d) a row that is ok. */
+  const unsureVariant = () => {
+    mkdirSync(join(flow, 'v1', 'traces'))
+    const variant = [unsureRow('board-unplugged', 0), unsureRow('logger-migration-publish', 0), unsureRow('rate-limit-unknown', 1),
+      { ...quietRow('signup-typo', 0), prompt_id: 'signup-typo.codex.crowd' }]
+    writeFileSync(join(flow, 'v1', 'results.jsonl'), jsonl(variant))
+    writeFileSync(join(flow, 'v1', 'errors.jsonl'), jsonl([ERROR_ROW]))
+    writeFileSync(join(flow, 'v1', 'traces', 'board-unplugged.codex.crowd_rep0.json'), trace(BOARD_V3, RATE_LIMIT))
+    writeFileSync(join(flow, 'v1', 'traces', 'logger-migration-publish.codex.crowd_rep0.json'), trace(BOARD_V3, LOGGER_EVAL))
+    return variant
+  }
+  const files = () => ['results.jsonl', 'errors.jsonl'].map((file) => readFileSync(join(flow, 'v1', file), 'utf8'))
+
+  it('regrade lists the unsure rows whose every script now reads as written out, and writes nothing', () => {
+    unsureVariant()
+    const before = files()
+
+    const out = flowRows('regrade', flow, 'v1')
+
+    expect(out.stderr).toBe('')
+    expect(out.status).toBe(0)
+    expect(out.stdout.trim().split('\n')).toEqual(['board-unplugged.codex.crowd rep0: unsure command read', '1 read anew, 2 kept unsure'])
+    expect(files()).toEqual(before)
+  })
+
+  it('regrade --apply moves only those rows to errors as superseded, each with why and the whole old row, and leaves every other row', () => {
+    const [read, ...kept] = unsureVariant()
+    const from = Date.now()
+
+    const out = flowRows('regrade', flow, 'v1', '--apply')
+
+    expect(out.stderr).toBe('')
+    expect(out.status).toBe(0)
+    expect(out.stdout).toContain('board-unplugged.codex.crowd rep0: unsure command read')
+    expect(out.stdout).toContain('1 moved to v1/errors.jsonl as superseded')
+    expect(rows(join(flow, 'v1', 'results.jsonl'))).toEqual(kept)
+    const [old, moved, ...more] = rows(join(flow, 'v1', 'errors.jsonl'))
+    expect(more).toEqual([])
+    expect(old).toEqual(ERROR_ROW)
+    expect(moved).toEqual({
+      prompt_id: 'board-unplugged.codex.crowd', rep: 0, failure_class: 'superseded', model: 'gpt-5.5', usage: USAGE,
+      latency_s: 212.4, regraded: { reason: 'unsure command read', at: expect.any(String), row: read },
+    })
+    const at = Date.parse(moved.regraded.at)
+    expect(new Date(at).toISOString()).toBe(moved.regraded.at)
+    expect(at).toBeGreaterThanOrEqual(from - 1000)
+    expect(at).toBeLessThanOrEqual(Date.now())
+  })
+
+  it('regrade keeps a row whose trace is a symlink or a hard link, and exits 1 with nothing to read anew', () => {
+    unsureVariant()
+    const traces = join(flow, 'v1', 'traces')
+    const outside = join(tmp, 'outside.json')
+    writeFileSync(outside, trace(BOARD_V3, RATE_LIMIT))
+    rmSync(join(traces, 'board-unplugged.codex.crowd_rep0.json'))
+    symlinkSync(outside, join(traces, 'board-unplugged.codex.crowd_rep0.json'))
+    linkSync(outside, join(traces, 'rate-limit-unknown.codex.crowd_rep1.json'))
+    const before = files()
+
+    for (const args of [[], ['--apply']]) {
+      const out = flowRows('regrade', flow, 'v1', ...args)
+
+      expect(out.status).toBe(1)
+      expect(out.stdout).toBe('')
+      expect(out.stderr.trim()).toBe('0 read anew, 3 kept unsure')
+    }
+    expect(files()).toEqual(before)
+  })
+
+  it('regrade with other arguments prints the usage and exits 2', () => {
+    unsureVariant()
+
+    for (const args of [['regrade', flow], ['regrade', flow, 'v1', '--force'], ['regrade', flow, 'v1', '--apply', 'more']]) {
+      const out = flowRows(...args)
+
+      expect(out.status).toBe(2)
+      expect(out.stderr).toContain('regrade <flow> <variant> [--apply]')
+    }
   })
 })
