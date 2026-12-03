@@ -259,6 +259,10 @@ const scenarioIdsOf = (flow: string): string[] => ['train_ids', 'val_ids', 'test
   .flatMap((split) => (stateOf(flow)[split] as string[] | undefined) ?? [])
   .map((id) => id.replace(/\.(claude|codex)$/, ''))
 const V9_HOOKS = ['hooks.json', 'harness-answers.json'].map((name) => `evals/dial-skill/flow-holdout/v9/${name}`)
+// `--approve-harness` writes harness_sha into a flow's _state.json, so a flow's keys are read without it.
+const keysOf = (state: Record<string, unknown>): string[] => Object.keys(state).filter((key) => key !== 'harness_sha')
+/** Every variant folder of a flow, as the runner's variantsIn names one. */
+const variantsOf = (flow: string): string[] => readdirSync(join(evalDir, flow)).filter((name) => /^(baseline|v\d+)$/.test(name)).sort()
 
 describe('the holdout flows', () => {
   it('flow-holdout tests the 12 holdout cases alone, 8 need and 4 no-need, with no train or val', () => {
@@ -293,7 +297,7 @@ describe('the holdout flows', () => {
   it("flow-holdout has flow's keys but its sha, flow's lists and loop settings, and no round, best or base", () => {
     const flow = stateOf('flow')
     const holdout = stateOf('flow-holdout')
-    expect(Object.keys(holdout)).toEqual(Object.keys(flow).filter((key) => key !== 'harness_sha'))
+    expect(keysOf(holdout)).toEqual(keysOf(flow))
     expect(holdout.harness_paths).toEqual([...flow.harness_paths, ...V9_HOOKS])
     for (const key of ['metrics', 'perf_fields', 'goal', 'reps', 'approve_each_round']) expect(holdout[key], key).toEqual(flow[key])
     expect(holdout.current_round).toBe(0)
@@ -304,13 +308,12 @@ describe('the holdout flows', () => {
   it("flow-codex-holdout has flow-codex's keys and lists", () => {
     const codex = stateOf('flow-codex')
     const holdout = stateOf('flow-codex-holdout')
-    expect(Object.keys(holdout)).toEqual(Object.keys(codex))
+    expect(keysOf(holdout)).toEqual(keysOf(codex))
     for (const key of ['engine', 'reps', 'harness_paths', 'metrics', 'perf_fields']) expect(holdout[key], key).toEqual(codex[key])
     // Nothing of a flow folder: not flow/'s variants, nor flow-holdout/'s.
     expect((holdout.harness_paths ?? []).filter((path: string) => /^evals\/dial-skill\/flow[^/]*\//.test(path))).toEqual([])
-    // No variant folder before a pass: a Codex holdout pass is --variant baseline, the Codex text dialSkill.ts ships.
-    const dirs = readdirSync(join(evalDir, 'flow-codex-holdout'), { withFileTypes: true }).filter((entry) => entry.isDirectory())
-    expect(dirs.map((entry) => entry.name)).toEqual([])
+    // A Codex holdout pass is --variant baseline, the Codex text dialSkill.ts ships: no other variant folder.
+    expect(variantsOf('flow-codex-holdout').filter((name) => name !== 'baseline')).toEqual([])
   })
 
   // Buffer.equals, never a string compare: a failure names the file and shows none of its text.
@@ -320,8 +323,14 @@ describe('the holdout flows', () => {
     expect(readFileSync(holdout).equals(readFileSync(join(evalDir, 'flow', 'v9', name))), name).toBe(true)
   })
 
-  it("flow-holdout/v9 holds the shipped text's inputs and its table, and nothing measured", () => {
-    expect(readdirSync(join(evalDir, 'flow-holdout', 'v9')).sort()).toEqual(['SKILL.md', 'harness-answers.json', 'hooks.json', 'table.md'])
+  // A pass adds the runner's row files and its summary.json; git keeps out the rest it writes (private.jsonl, traces).
+  it("flow-holdout/v9 commits the shipped text's inputs, its table, and only the rows a pass writes", () => {
+    const git = spawnSync('/usr/bin/git', ['ls-files', '--', '.'], { cwd: join(evalDir, 'flow-holdout', 'v9'), encoding: 'utf8' })
+    const held = git.stdout.split('\n').filter(Boolean)
+    const inputs = ['SKILL.md', 'harness-answers.json', 'hooks.json', 'table.md']
+    expect(inputs.filter((name) => !held.includes(name))).toEqual([])
+    const ran = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl', 'summary.json']
+    expect(held.filter((name) => !inputs.includes(name) && !ran.includes(name))).toEqual([])
     const listed: string[] = stateOf('flow-holdout').harness_paths ?? []
     expect(V9_HOOKS.filter((path) => !listed.includes(path))).toEqual([])
   })
@@ -332,10 +341,8 @@ describe('the holdout flows', () => {
     expect(variantHooks('flow-holdout').filter((path) => !listed.has(path))).toEqual([])
   })
 
-  it.each<[string, string[]]>([
-    ['flow-holdout', ['v9']],
-    ['flow-codex-holdout', []],
-  ])('summarize runs on %s with no rows, and what it writes is what is committed', (name, variants) => {
+  it.each(['flow-holdout', 'flow-codex-holdout'])('summarize runs on %s, and what it writes is what is committed', (name) => {
+    const variants = variantsOf(name)
     const dir = mkdtempSync(join(tmpdir(), `${name}-`))
     try {
       const flow = join(dir, name)
@@ -344,7 +351,7 @@ describe('the holdout flows', () => {
       for (const file of ['_state.json', 'metrics.md', 'narrative.md', ...variants]) cpSync(join(committed, file), join(flow, file), { recursive: true })
       const { headline, warnings } = writeSummaries(flow)
       expect(warnings).toEqual([])
-      // v9 is named before its first pass; the Codex flow has no variant to name.
+      // v9 is named before its first pass; the Codex flow has no variant to name before its own.
       expect(headline === 'no variants', headline).toBe(variants.length === 0)
       for (const file of ['metrics.md', 'narrative.md', ...variants.map((v) => `${v}/table.md`)]) {
         expect(readFileSync(join(flow, file), 'utf8'), file).toBe(readFileSync(join(committed, file), 'utf8'))
