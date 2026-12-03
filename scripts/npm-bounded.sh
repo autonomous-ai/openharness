@@ -25,7 +25,8 @@ for attempt in $(seq "$ATTEMPTS"); do
   timeout -k 10 "$seconds" npm "$@"
   code=$?
   [ "$code" -eq 0 ] && exit 0
-  if [ "$code" -eq 124 ]; then
+  # 124: the TERM ended it; 137: it needed the KILL.
+  if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
     why="timed out after ${seconds}s"
   else
     why="failed (exit $code)"
