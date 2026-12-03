@@ -70,6 +70,8 @@ const PRO = {
 }
 /** For a frame or a row: the devices' restart and a process scan are in it. */
 const SEEN_MS = 60_000
+/** How long after its last stop, or a change of its state, an agent counts as at rest for a Clarify (observed.ts). */
+const SETTLES_MS = 2_000
 
 // The run's bundle when there is one (E2E_BUNDLE), as the daemon runs. Run from the caller's folder, where a bare
 // `--import tsx` would not resolve: tsx and the sources by their paths.
@@ -607,6 +609,9 @@ describe('the Needs you rows of a round dial', () => {
     await listed(dial, engine.id)
     // Its end told before the card's press, so the summary of Clarify's turn is the one after it.
     await dial.next((m) => m.t === 'summary' && m.agentId === engine.id && m.restore === undefined, SEEN_MS, 'its turn told done')
+    // Clarify goes in any state, and its turn is held quiet only where it reached an agent at rest, 2 s from its last change
+    // (observed.ts TURN_SETTLE_MS), told before that summary (Diego, 2026-12-03). Pressed sooner, its turn rings as any.
+    const restsAt = Date.now() + SETTLES_MS
     const { caller, cwd } = shellOf(d, engine)
     const listening = mod(d, engine.sessionId)
     const shown = await notify(d, caller, cwd, [LONG, '--suggest', SUGGEST, '--waiting'])
@@ -619,6 +624,7 @@ describe('the Needs you rows of a round dial', () => {
     const full = String((await dial.next((m) => m.t === 'needs.text' && m.id === id, SEEN_MS, 'the whole text', since)).text)
     expect(full).not.toBe(line)
 
+    await until('its agent at rest', () => Date.now() >= restsAt, SETTLES_MS + 1_000, 50)
     const pressed = dial.messages.length
     dial.send({ t: 'clarify', id, requestId: 'clarify-1' })
     const answer = await dial.next((m) => m.t === 'clarify.result', SEEN_MS, 'the answer to Clarify', pressed)
