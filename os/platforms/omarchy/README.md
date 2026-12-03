@@ -9,6 +9,7 @@ over its hotspot, reset from its power button, used from the Harness app. Harnes
 | | Harness OS | Omarchy |
 |---|---|---|
 | Harness CLI and hn | `/usr`, from the OS package | the person's home (`~/.local/bin`), from the CLI's installer; it updates itself there |
+| OpenCode, the default agent | `/usr/bin/opencode`, from the OS package | `~/.opencode/bin`, installed by `install.sh` with the CLI's own recipe, so the first harness starts at once |
 | Daemon | `/usr/lib/systemd/user/harness-daemon.service` | `~/.config/systemd/user/harness-daemon.service` (this folder) |
 | Account | `me` | the one Omarchy's installer made, named in `/etc/harness-os/user` |
 | Firewall | none | UFW: the hotspot's DHCP, DNS and setup page opened on the Wi-Fi only |

@@ -59,6 +59,27 @@ ok "$("$UHOME/.local/bin/harness" --version)"
 printf '#!/bin/sh\nexec %s/.local/bin/harness "$@"\n' "$UHOME" > /usr/bin/harness
 chmod 755 /usr/bin/harness
 
+say "OpenCode"
+# The default agent, ready before the person's first harness, as Harness OS ships it: otherwise that
+# harness installs it first, a long wait on the phone. The CLI's own recipe (cli/src/lib/engineInstall.ts),
+# in the home, so the factory copy below keeps it.
+opencode_bin() {
+  for f in "$UHOME/.opencode/bin/opencode" "$UHOME/.local/bin/opencode" /usr/bin/opencode; do
+    [ -x "$f" ] && { echo "$f"; return 0; }
+  done
+  return 1
+}
+if ! opencode_bin >/dev/null; then
+  log=/var/log/harness-opencode-install.log
+  asuser_sh() { runuser -u "$U" -- env HOME="$UHOME" USER="$U" LOGNAME="$U" npm_config_prefix="$UHOME/.local" bash -c "$1" </dev/null >>"$log" 2>&1; }
+  : >"$log"
+  asuser_sh 'curl -fsSL https://opencode.ai/install | bash' || true
+  # Its installer downloads from GitHub Releases, which some networks cannot reach: npm carries the same binary.
+  opencode_bin >/dev/null || ! command -v npm >/dev/null || asuser_sh 'npm install -g opencode-ai' || true
+  opencode_bin >/dev/null || { tail -20 "$log"; fail "OpenCode did not install (log: $log)"; }
+fi
+ok "$("$(opencode_bin)" --version 2>/dev/null | head -1) at $(opencode_bin)"
+
 say "Phone setup and power button"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 fetch() { curl -fsSL "$RAW/$1" -o "$tmp/$(basename "$1")" || fail "Could not download os/$1 ($REF)"; }
