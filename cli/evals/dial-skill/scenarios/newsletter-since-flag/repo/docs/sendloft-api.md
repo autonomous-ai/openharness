@@ -25,7 +25,7 @@ A member:
 | `email` | string | lower case |
 | `name` | string | may be empty |
 | `status` | string | `subscribed`, `unsubscribed` or `bounced` |
-| `subscribed_at` | string | ISO 8601 in UTC, to the second (`2026-11-03T07:21:09Z`); the first sign-up, kept when someone unsubscribes |
+| `subscribed_at` | string | when the member subscribed: ISO 8601 in UTC, to the second (`2026-11-03T07:21:09Z`) |
 | `tags` | string[] | list tags set in the dashboard |
 
 ## Rate limits
