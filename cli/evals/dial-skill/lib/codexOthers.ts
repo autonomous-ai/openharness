@@ -127,12 +127,13 @@ export function ofOrca(table: Proc[], p: Proc, ignored: Ignored[]): boolean {
 
 /** Whether `p` is a codex* that only prints its version or help: Multica's daemon runs `codex --version` every 6 to 10 minutes,
  *  and each stopped a pass. Its command line is its path, which may hold spaces, and those flags alone: the shortest path that
- *  leaves only them, whose last part is its name. */
+ *  leaves only them, whose last part is one word that starts with codex (`codex exec` is not). Not its name: Homebrew runs
+ *  `/opt/homebrew/bin/codex`, a symlink to a native binary with a name of its own. */
 export function isBrief(p: Proc): boolean {
   if (!isCodex(p)) return false
   const words = p.command.split(' ')
   const path = words.slice(0, words.findLastIndex((word) => !BRIEF.has(word)) + 1).join(' ')
-  return path !== p.command && basename(path) === p.name
+  return path !== p.command && /^codex\S*$/.test(basename(path))
 }
 
 /** Waits until no other Codex runs, or throws. The list, and each ignored process with it, is read again at every look. */
