@@ -25,7 +25,7 @@
 +  const store = createOrderStore([{ ref: 'TM-10482', total: 4800, currency: 'usd' }])
 +  assert.equal((await deliver(loadDelivery('order-paid-v3.json'), store)).status, 200)
 +  assert.deepEqual(store.get('TM-10482'), {
-+    ref: 'TM-10482', total: 4800, currency: 'usd', status: 'paid', amountPaid: 4800, paidAt: '2026-11-28T14:05:00Z', paymentId: 'pay_3Kd8WqZ5yP1sNc',
++    ref: 'TM-10482', total: 4800, currency: 'usd', status: 'paid', amountPaid: 4800, paidAt: '2026-11-28T14:03:11Z', paymentId: 'pay_3Kd8WqZ5yP1sNc',
 +  })
 +})
 +

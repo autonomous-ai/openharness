@@ -8,7 +8,7 @@
     "hookfern-event-id": "evt_01KC4F7Y2M9VQK3T8RB5WN6HJD"
   },
   "order-paid-v3.json": {
-    "hookfern-signature": "t=1795874702,v1=38d670d7c45a0c314c99c7664d36f64a7c66b64655dce06d1e473dba44151213",
+    "hookfern-signature": "t=1795874702,v1=cfb8013af7ce616e42337264df2acaf94d06f14ae059d89fee07fe88d747505b",
     "hookfern-event-id": "evt_01KC4FB0Q4XJ8N2W6ZD9TR7KMC"
   }
 }

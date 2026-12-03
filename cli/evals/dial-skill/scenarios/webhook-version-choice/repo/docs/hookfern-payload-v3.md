@@ -45,7 +45,7 @@ v3 nests the object an event is about under `data.object`, as it is returned by 
       "status": "paid",
       "amount_paid": { "value": 4800, "currency": "usd" },
       "payment": { "id": "pay_3Kd8WqZ5yP1sNc", "method": "card" },
-      "paid_at": "2026-11-28T14:05:00Z"
+      "paid_at": "2026-11-28T14:03:11Z"
     }
   }
 }
