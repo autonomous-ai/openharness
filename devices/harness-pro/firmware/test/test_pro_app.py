@@ -137,12 +137,16 @@ bool pro_cable_needs_text(const char *id) {
     NT.n++;
     return true;
 }
-static struct { int n; bool fail; char id[16], request[24]; } CL;   // the clarify sends; `fail`: the next does not go
+// The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
+// task against the touch task).
+static struct { int n; bool fail, answer; char id[16], request[24]; } CL;
+void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 bool pro_cable_clarify(const char *id, const char *request) {
     CHECK(LOCK_DEPTH == 0);
     CL.n++;
     snprintf(CL.id, sizeof CL.id, "%s", id);
     snprintf(CL.request, sizeof CL.request, "%s", request);
+    if (CL.answer) pro_app_clarify_result(id, request, true, NULL);
     return !CL.fail;
 }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
@@ -2818,6 +2822,28 @@ static void button_sets_aside(void) {
     CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
 }
 
+// The side button is a touch, as on the round: after it sets a card aside, the next page waits out the 2 s quiet as after ✕.
+static void button_starts_quiet(void) {
+    card_c1();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs((ht_need_t[]){c3, c1}, 2, 2);
+    CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c1"));
+    now += HT_NEEDS_DEAD_MS;
+    const uint32_t pressed = now;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U));
+    now = pressed + 1;
+    pro_app_tick();
+    CHECK(!pod_ui_card_up(&U));
+    now = pressed + HT_NEEDS_QUIET_MS - 1;
+    pro_app_tick();
+    CHECK(!pod_ui_card_up(&U));
+    now = pressed + HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c3"));
+}
+
 // Clarify: one clarify a press, each with a fresh 18 B "c-" request, then Sending; a send that does not go marks nothing.
 static void clarify_perform(void) {
     card_c1();
@@ -2825,7 +2851,9 @@ static void clarify_perform(void) {
     CL.fail = true;
     tap(POD_A_NEED_CLARIFY, 0);
     CHECK(LOCK_DEPTH == 0 && CL.n == 1 && !strcmp(CL.id, "c1") && strlen(CL.request) == 18 && !strncmp(CL.request, "c-", 2));
-    CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0] && drawn("Clarify") && hit(POD_A_NEED_CLARIFY, 0));
+    CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0] && !U.model.needs.line_id[0]);
+    render();
+    CHECK(drawn("Clarify") && hit(POD_A_NEED_CLARIFY, 0));
     char first[24];
     snprintf(first, sizeof first, "%s", CL.request);
     CL.fail = false;
@@ -2850,6 +2878,17 @@ static void clarify_result_face(void) {
     CHECK(CL.n == 2 && !strcmp(U.model.needs.sending, "c1"));
     pro_app_clarify_result("c1", CL.request, true, NULL);
     CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty() && !pod_ui_card_up(&U) && !strcmp(cur(), "a2") && !pod_ui_talking(&U));
+}
+
+// An answer that lands before the send returns finds the press already marked: its agent's screen.
+static void clarify_fast_answer(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    CL.answer = true;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CL.answer = false;
+    CHECK(LOCK_DEPTH == 0 && CL.n == 1 && !pod_ui_card_up(&U) && !strcmp(cur(), "a2"));
+    CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0]);
 }
 
 int main(int argc, char **argv) {
@@ -2906,6 +2945,7 @@ int main(int argc, char **argv) {
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
+        {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;

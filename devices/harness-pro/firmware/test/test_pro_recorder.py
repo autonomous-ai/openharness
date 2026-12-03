@@ -179,6 +179,8 @@ static void start(unsigned m, char id[24]) {
 }
 int main(void) {
     assert(pro_rec_init() && s_storage && s_capture_task && s_sender_task);
+    // A row id the sender cannot hold whole starts nothing, as pro_cable_send_open refuses it: cut, it names another row.
+    assert(!pro_rec_start("agent", "en", "0000000000000000", "0123456789abcdef") && !pro_rec_active());
     for (unsigned round = 0; round < 100; round++) {
         char recorded[24], ended[24], next[24];
         const unsigned base = atomic_load(&cancels);

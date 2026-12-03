@@ -703,6 +703,38 @@ static void button_cancels_reply(void) {
     sender_done();
     CHECK(wire_is("begin abort"));
 }
+// The side button while a Reply starts, its voice not open yet, ends it as one whose voice is open: back on the page, and
+// the voice that opens after is an orphan the next tick discards.
+static void aside_under_reply(void) {
+    situation();
+    card_for("zz");
+    STEP_AT = 1; STEP_DO = pro_app_button_press;
+    reply();
+    STEP_AT = 0;
+    CHECK(LOCK_DEPTH == 0 && on_page());
+    pro_app_tick();
+    CHECK(!pro_voice_open() && REC.aborts == 1 && on_page());
+    sender_done();
+    CHECK(wire_is("begin abort"));
+}
+// A tick between the tap that starts a voice and pro_voice_begin opening it finds no voice yet, which is not none: neither a
+// Reply nor Talk ends there.
+static void tick_before_begin(void) {
+    situation();
+    card_for("zz");
+    STEP_AT = 1; STEP_DO = pro_app_tick;
+    reply();
+    STEP_AT = 0;
+    CHECK(recording_for("zz") && pod_ui_replying(&U) && pod_ui_card_up(&U) && REC.aborts == 0);
+    now += 1000;
+    pro_app_tick();
+    CHECK(recording_for("zz") && pod_ui_replying(&U) && pod_ui_card_up(&U) && REC.aborts == 0);
+    situation(); to_agent(0);
+    STEP_AT = 1; STEP_DO = pro_app_tick;
+    press();
+    STEP_AT = 0;
+    CHECK(recording_for("a1") && top() == POD_V_TALK && REC.aborts == 0);
+}
 
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
@@ -721,7 +753,8 @@ int main(int argc, char **argv) {
         {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
         {"reply_needs_off", reply_needs_off},
         {"reply_reached", reply_reached}, {"reply_unheard", reply_unheard}, {"reply_error", reply_error},
-        {"button_cancels_reply", button_cancels_reply},
+        {"button_cancels_reply", button_cancels_reply}, {"aside_under_reply", aside_under_reply},
+        {"tick_before_begin", tick_before_begin},
     };
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++)
         if (argc == 1 || !strcmp(argv[1], tests[i].name)) { tests[i].run(); printf("PASS %s\n", tests[i].name); }

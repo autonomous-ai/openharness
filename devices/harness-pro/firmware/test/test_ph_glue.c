@@ -2620,6 +2620,121 @@ static void talk_over_ends_reply(void) {
     }
 }
 
+// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits a minute and a
+// Reply's listening scene steps at its own rate.
+static void reply_scene_wakes(void) {
+    needs_fresh();
+    calm();   // Home under the card: no pet, no equaliser (the row's agent is not held, so no tab asks)
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);   // REPLY_TAP is Reply's spot beside Clarify
+    feed(1, &z, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    pod_ui_needs_text(&U, "z1", "Ship it?");   // no text retry to wake for
+    render(2000);
+    CHECK(top()->view == POD_V_TABS && !pod_ui_pet_on_screen(&U));
+    CHECK(pod_ui_wake_ms(&U, 2000) == 60000);
+    reply_up();
+    for (uint32_t t = 2100; t < 3100; t += 7) CHECK(pod_ui_wake_ms(&U, t) == ph_need_next_ms(&U.nav, &U.model, t));
+    uint32_t mn;
+    CHECK(wakes_in(2100, 1000, &mn) > 10 && mn < 100);
+}
+
+// News of the agent whose room is under the card is not looked at, as the card covers it: it alerts and stays unread.
+static void news_under_card(void) {
+    needs_fresh();
+    calm();
+    to_agent(0, 2);   // a3's recap under the card
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1500));
+    CHECK(pod_model_unread_find(&U.model, "a3"));
+}
+
+// Q4 over that agent's own screen: the card goes, and its agent.open goes out all the same, as a Notices row's tap.
+static void tap_pane_row_own_agent(void) {
+    needs_fresh();
+    calm();
+    to_agent(0, 2);   // a3's screen under the card
+    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    pod_out_t o = tap_(360, LETTER_Y, 2000);
+    CHECK(!pod_ui_card_up(&U) && o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && o.row[0] == 0);
+    CHECK(on_agent("a3"));
+}
+
+// Since the Clarify's row went, a host focus, the window's tab, a page that took the screen, the start or an app's ring
+// moved what is on the glass: its answer moves nothing. A focus on the Clarify's own agent ends there all the same.
+static void clarify_focus_moves_nothing(void) {
+    static const char *const at[] = {"a3", "a4", "a1", "a2"};
+    for (int k = 0; k < 4; k++) {
+        card_short();
+        sw_select("s1");   // the window's tab, recorded
+        clarify_out(2000, REQ);
+        feed(0, NULL, 3000);   // the row goes: the card closes over a1's room
+        CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a1"));
+        if (k == 0) pod_ui_focus(&U, "a3", 7000);   // past the tap's quiet
+        if (k == 1) sw_select("s2");                // tab s2's first agent
+        if (k == 2) { feed(1, (ht_need_t[]){C3}, 7000); CHECK(pod_ui_needs_take(&U, 7000)); }
+        if (k == 3) pod_ui_focus(&U, "a2", 7000);   // the Clarify's own agent
+        pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 8000);
+        CHECK(on_agent(at[k]) && pod_ui_card_up(&U) == (k == 2));
+    }
+    // The start, on the next link.
+    feed_pets();
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true);
+    feed_roster();
+    ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    pod_ui_needs(&U, &r, 1, 1, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
+    render(2000);
+    CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
+    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && U.nav.depth == 1);
+    pod_ui_link(&U, false);
+    pod_ui_link(&U, true);
+    feed_swarms(2);
+    CHECK(pod_ui_start(&U, 4000) && !strcmp(top()->agent, "a"));
+    pod_ui_clarify_result(&U, "c9", REQ, true, NULL, 5000);
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a"));
+    // An app's ring. A pick is a tap, which clears what a Clarify's row leaves, so that is set here as it would stand.
+    pick_codex();
+    U.nav.card.clarify_shut = true;
+    strcpy(U.nav.card.clarify_request, REQ);
+    strcpy(U.nav.card.clarify_agent, "a2");
+    U.nav.card.clarify_ms = 2100;
+    ring_lands(2100);
+    CHECK(on_agent("a5"));
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 2200);
+    CHECK(on_agent("a5"));
+}
+
+// A finger down before a page came back by itself was for what was there: its lift does nothing on that page.
+static void contact_across_page_return(void) {
+    // On z1's ✕, as its Clarify reaches an agent the Pro does not hold: c3's page comes under the finger.
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){z, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "z1", "zz", REQ, 2060));
+    render(2100);
+    t_(true, X_TAP, 3000);
+    pod_ui_clarify_result(&U, "z1", REQ, true, NULL, 3050);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(t_(false, X_TAP, 3900).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    // On c1's Clarify as last drawn, the Reply sent before its scene was: nothing was heard, and the page comes back.
+    card_short();
+    reply_up();
+    CHECK(tap_(X_TAP, 3000).fx == POD_FX_VOICE_END);
+    t_(true, CLARIFY_TAP, 3100);
+    pod_ui_reply_over(&U, "Didn't catch that");
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    CHECK(t_(false, CLARIFY_TAP, 3900).fx == POD_FX_NONE && !U.model.needs.sending[0]);
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -2731,6 +2846,11 @@ int main(void) {
     clarify_timeout();
     link_down_keeps_80s();
     talk_over_ends_reply();
+    reply_scene_wakes();
+    news_under_card();
+    tap_pane_row_own_agent();
+    clarify_focus_moves_nothing();
+    contact_across_page_return();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
