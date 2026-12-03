@@ -3575,6 +3575,14 @@ static void needs_clarify_checks(const char *dir) {
         clarify_said("a",true,NULL,12000); needs_tick(13000); needs_finger(false,300,386,13060);
         assert(faced(0) && presses==1 && queued==1 && !starts);
     }
+    // Nor does one on its way to the page as the face came, as on a face the screen closed to by itself: the face takes a
+    // touch once 450 ms are over.
+    for(int none=0;none<2;none++) for(int more=0;more<2;more++) {
+        clarify_up(more ? "ab" : "a","a"); if(!none) needs_rows(more ? "b" : "",12000);
+        clarify_said("a",true,NULL,12600); assert(faced(0));
+        needs_touch(12700,160,233); assert(faced(0) && presses==1 && !starts);
+        needs_touch(13100,160,233); assert(starts==1 && s.view==VOICE && !strcmp(target,"a"));
+    }
     // It ended for another reason while it was on its way: what is said then is of a page that is gone.
     clarify_up("ab","a"); needs_rows("b",12000); clarify_said("a",false,"Answered elsewhere.",12000); assert(clarify_over("b",NULL));
 

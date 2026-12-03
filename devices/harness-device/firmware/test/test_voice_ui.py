@@ -86,7 +86,7 @@ void display_lock(void) {}
 void display_unlock(void) {}
 void display_bump_activity(void) {}
 void ht_scroll_cancel(int *value) { (void)value; }
-void ht_gesture_guard(int *value, uint32_t time) { (void)value; (void)time; }
+void ht_gesture_guard(int *value, uint32_t time) { *value = (int)time; }   // when the last guard began
 void ht_gesture_cancel(int *value) { (void)value; }
 bool audio_client_active(void) { return audio_active; }
 bool audio_client_recording(void) { return recording; }
@@ -306,7 +306,8 @@ static void needs_voice_checks(void) {
         assert(s.view == VOICE); now += 40; routed(on);
         assert(!s.voice_open && !s.voice_waiting && !confirms && !s.pending_focus[0] && !needs.again[0] && !needs.line_id[0]);
         if (reached[k].page) assert(came_back(reached[k].page) && s.active == -1);
-        else if (on) { needs_closed(); assert(s.view == AGENT && s.active == 0); }
+        // It came by itself: a finger on its way to the page starts no voice on it (the guard begins now).
+        else if (on) { needs_closed(); assert(s.view == AGENT && s.active == 0 && gesture == (int)now); }
         else assert(back_where_it_came_from() && s.active == -1);
         // A card whose list was lost is behind the bell, and does not come by itself.
         if (lost && !reached[k].page) assert(needs_row(id)->state == HT_NEED_ASIDE && !needs.sending[0]);
