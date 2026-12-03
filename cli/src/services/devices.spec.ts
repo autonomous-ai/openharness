@@ -998,6 +998,18 @@ it('waits on the fake clock: vi.waitFor only inside eventually, whose bound is n
   expect(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/vi\.waitFor\(/g)).toHaveLength(1)
 })
 
+// A VS Code stroke's settings read is real I/O raced by VSCODE_GUARD_MS on the fake clock: steps that outran real time
+// ran the guard out while a slow disk's read was still on its way.
+it('waits no faster than real time: work in real time lands before a guard on the fake clock', async () => {
+  const { setTimeout: real } = globalThis
+  vi.useFakeTimers()
+  let outcome: string | undefined
+  setTimeout(() => { outcome ??= 'slow' }, 500)
+  real(() => { outcome ??= 'read' }, 200)
+  await eventually(() => expect(outcome).toBeDefined())
+  expect(outcome).toBe('read')
+})
+
 describe('the devices, as the core starts them', () => {
   it('fill the devices port, start the dial, and stop the voice router\'s worker with the process', () => {
     const { ports, onExit } = start()
