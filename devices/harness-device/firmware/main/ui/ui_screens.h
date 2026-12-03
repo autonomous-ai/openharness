@@ -25,12 +25,15 @@ void ui_set_brightness(uint8_t level);
 // app_main drains a pending wifi switch (user tapped a saved network in the picker). Returns true once
 // and copies the chosen network into *out; app_main then remembers it (front of the list) and reboots.
 void ui_show_error(const char *title, const char *detail);
-// Brief pre-reboot splash (spinner + "New update" / "Restarting…") shown just before rebooting into the
-// dedicated OTA updater. No progress — nothing is downloading yet.
+// The update's pages (fw_update.c): "Getting ready" from the offer, before the erase; the percent of every
+// slice (a repeat draws nothing); "Restarting" once the image is written and checked.
 void ui_show_ota_restarting(void);
-// Minimal OTA boot-mode progress screen (self-contained, no ui_init needed) — used by ota_boot_check.
 void ui_ota_boot_show(const char *version);
 void ui_ota_boot_pct(int pct);
+// An update that ends without a restart: "Update stopped", then home by itself 4 s later.
+void ui_ota_stopped(void);
+// The boot that confirmed `version`: "Updated to <version>" over the home face for 3 s once it shows.
+void ui_ota_updated(const char *version);
 
 // --- Projects tileview (swipe left/right between an agent's projects) ---
 // Switch to the tileview state (shows whatever project tiles exist).
