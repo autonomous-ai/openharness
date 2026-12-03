@@ -15,6 +15,7 @@ import { readConfigText, writePluginTrust } from '../devices/codexPluginTrust.js
 import { MAX_HOMES } from '../devices/dialSkillFiles.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
 import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup, type DialCodexPluginSetupDeps } from './dialCodexPluginSetup.js'
+import { createEngineTally } from './engineTally.js'
 
 // A copy of the module, so a test can watch what the pass asks of it.
 vi.mock('../devices/codexPlugin.js', async (original) => ({ ...await original<object>() }))
@@ -1196,6 +1197,32 @@ describe('createDialCodexPluginSetup', () => {
     await vi.waitFor(() => expect(r.state.recorded).toEqual({ [home]: VERSION }))
     expect(adds()).toBe(2)
     expect(r.counted).toEqual([['failed', reason], ['set up']])
+  })
+
+  // A command past its time is not waited for, so with a dial attached a pass retries about once a minute.
+  it.each([[10, '10 min'], [1, '45 s']])('Codex busy over %i passes is said once as it starts and once as it ends, with how long', async (passes, took) => {
+    const lines: string[] = []
+    let clock = 0
+    const tally = createEngineTally('[device] codex plugin', ['codex'], CODEX_SETUP_COUNTS, (line) => { lines.push(line) }, () => clock)
+    const r = rig({ log: (line) => { lines.push(line) }, count: (kind, reason) => tally('codex', kind, reason) })
+    const home = codexHome()
+    const instead: Record<string, ClaudeAnswer> = { [ADD]: BUSY }
+    r.state.homes = [home]
+    r.options.set(home, { instead })
+    r.answerFree(false)
+    for (let pass = 0; pass < passes; pass++) {
+      r.state.now = clock = pass * 60_000
+      await r.setup.pass()
+      await settled()
+    }
+    expect(r.fake(home).calls.filter((call) => call === ADD)).toHaveLength(passes)
+    expect(lines).toEqual(['[device] codex plugin · codex · failed · busy', expect.stringMatching(/^\[device\] codex plugin · day .* failed 1 /)])
+
+    delete instead[ADD]
+    r.state.now = clock = passes === 1 ? 45_999 : passes * 60_000
+    await r.setup.pass()
+    expect(r.state.recorded).toEqual({ [home]: VERSION })
+    expect(lines.slice(2)).toEqual(['[device] codex plugin · codex · set up', expect.stringMatching(/^\[device\] codex plugin · day .* · codex set up 1 /), `[device] codex plugin · busy ended · ${took}`])
   })
 
   it('an add whose command could not be recorded waits its hour, and nothing waits for a turn', async () => {
