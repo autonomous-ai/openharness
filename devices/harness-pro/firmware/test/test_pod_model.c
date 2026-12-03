@@ -1426,6 +1426,19 @@ static void pod_model_test_notice_count_rows(void) {
     CHECK(pod_notice_count(&M) == 2);
 }
 
+// An agent that holds only a proceeding card hides its finished turn's entry; the frame that drops the card counts it again.
+static void pod_model_test_proceeding_row_goes(void) {
+    fresh();
+    pod_model_unread_add(&M, "a2", "Beta", "done two", 5, 100);
+    pod_model_needs_on(&M, true, true);
+    ht_need_t goes[] = {proceeding("r1", "a2")};
+    pod_model_needs(&M, goes, 1, 1, 200);
+    CHECK(pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1);   // the row; a2's entry waits
+    ht_need_t next[] = {card("r2", "a1", "Ship it?")};
+    pod_model_needs(&M, next, 1, 1, 300);
+    CHECK(!pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1 + 1);
+}
+
 static void pod_model_test_needs_off_forgets(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
@@ -1507,6 +1520,7 @@ int main(void) {
     pod_model_test_status_question_keeps_the_turn();
     pod_model_test_offline_asks();
     pod_model_test_notice_count_rows();
+    pod_model_test_proceeding_row_goes();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
     printf("Pod model: PASS (%d checks)\n", checks);
