@@ -422,7 +422,7 @@ describe('createDialSetup', () => {
   })
 
   /** A rig whose Codex home was set up at this version, its installed folder another than the carried copy: a re-check
-   *  says it differs. */
+   *  looks Codex up there to bring it current, so the lookups count the re-checks that ran. */
   function rechecking() {
     const r = rig()
     const root = installedRoot(r.codexHome)
@@ -432,22 +432,23 @@ describe('createDialSetup', () => {
     writeSetup(r.dataDir, {
       dial: true, plugin: '0.6.59', homes: { claude: [], codex: [] }, pluginHomes: [], codexPlugin: { [realpathSync(r.codexHome)]: '0.6.59' },
     })
-    return { ...r, said: () => r.logs.filter((line) => line === '[device] codex plugin · codex · untrusted · differs').length }
+    const home = realpathSync(r.codexHome)
+    return { ...r, rechecked: () => r.codexLooked.filter(([at]) => at === home).length }
   }
 
   it('Codex\'s re-check waits while a command of Codex runs in the data folder\'s record, not while one of Claude Code does', async () => {
     const codex = rechecking()
     const ended = recordRunning(codex.dataDir, { engine: 'codex', words: 'plugin list', inTime: true })
     await codex.setup.started()
-    expect(codex.said()).toBe(0)
+    expect(codex.rechecked()).toBe(0)
     ended()
     await codex.setup.scanned([])
-    expect(codex.said()).toBe(1)
+    expect(codex.rechecked()).toBe(1)
 
     const claude = rechecking()
     recordRunning(claude.dataDir, { engine: 'claude', words: 'plugin list', inTime: true })
     await claude.setup.started()
-    expect(claude.said()).toBe(1)
+    expect(claude.rechecked()).toBe(1)
   })
 
   it.skipIf(process.getuid?.() === 0)('Codex\'s re-check waits while the record cannot be read', async () => {
@@ -457,10 +458,10 @@ describe('createDialSetup', () => {
     writeFileSync(file, '[]')
     chmodSync(file, 0)
     await r.setup.attached()
-    expect(r.said()).toBe(0)
+    expect(r.rechecked()).toBe(0)
     chmodSync(file, 0o600)
     await r.setup.scanned([])
-    expect(r.said()).toBe(1)
+    expect(r.rechecked()).toBe(1)
     warn.mockRestore()
   })
 
