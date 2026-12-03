@@ -41,8 +41,8 @@ matches. The timestamp is part of what is signed, so it cannot be changed withou
 
 ## Responses and retries
 
-Answer with any 2xx status within 10 seconds. Brisklabel retries any other answer, or none, with backoff for up to
-24 hours, then marks the delivery failed in the dashboard's delivery log. Each attempt has its own
+Answer with any 2xx status within 10 seconds. Brisklabel retries any other answer, or none, with backoff until the
+endpoint answers with a 2xx, so no delivery is lost while an endpoint is failing. Each attempt has its own
 `Brisklabel-Delivery` id; the event's `id` in the body stays the same, so use it to drop a delivery you already
 applied.
 
