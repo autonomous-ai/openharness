@@ -1,0 +1,1406 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "tkt_48339",
+      "subject": "Cancel my membership renewal",
+      "status": "open",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_rwv2Vhky",
+        "name": "Declan F."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-21T10:08:00Z",
+      "updated_at": "2026-10-24T01:08:00Z"
+    },
+    {
+      "id": "tkt_48341",
+      "subject": "Payment declined but money taken",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_Ca7tdIIY",
+        "name": "Ines J."
+      },
+      "assignee_id": null,
+      "created_at": "2026-10-23T03:10:00Z",
+      "updated_at": "2026-10-24T08:10:00Z"
+    },
+    {
+      "id": "tkt_48344",
+      "subject": "Wheelchair access on the reservoir loop",
+      "status": "pending",
+      "priority": "urgent",
+      "channel": "web",
+      "requester": {
+        "id": "cus_APZ1oNHP",
+        "name": "Oskar S."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-10-21T21:29:00Z",
+      "updated_at": "2026-10-24T10:29:00Z"
+    },
+    {
+      "id": "tkt_48345",
+      "subject": "Booking confirmation never arrived",
+      "status": "solved",
+      "priority": "urgent",
+      "channel": "email",
+      "requester": {
+        "id": "cus_CaDipJpD",
+        "name": "Sofia F."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-23T19:14:00Z",
+      "updated_at": "2026-10-24T15:14:00Z"
+    },
+    {
+      "id": "tkt_48347",
+      "subject": "Gift voucher not accepted at checkout",
+      "status": "solved",
+      "priority": "high",
+      "channel": "email",
+      "requester": {
+        "id": "cus_1uFzVpBT",
+        "name": "Jonas F."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-24T20:41:00Z",
+      "updated_at": "2026-10-24T22:41:00Z"
+    },
+    {
+      "id": "tkt_48349",
+      "subject": "Photos from the dawn chorus walk",
+      "status": "pending",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_kiXatm85",
+        "name": "Sofia V."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-24T18:38:00Z",
+      "updated_at": "2026-10-25T04:38:00Z"
+    },
+    {
+      "id": "tkt_48351",
+      "subject": "Is the Saturday estuary walk suitable for children?",
+      "status": "pending",
+      "priority": "low",
+      "channel": "web",
+      "requester": {
+        "id": "cus_NcAAl8DY",
+        "name": "Tomas V."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-22T23:47:00Z",
+      "updated_at": "2026-10-25T13:47:00Z"
+    },
+    {
+      "id": "tkt_48354",
+      "subject": "Is the Saturday estuary walk suitable for children?",
+      "status": "pending",
+      "priority": "urgent",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_UQjymnqO",
+        "name": "Hana O."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-24T02:45:00Z",
+      "updated_at": "2026-10-25T20:45:00Z"
+    },
+    {
+      "id": "tkt_48356",
+      "subject": "Need an invoice with our company name",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_dHeBa6yg",
+        "name": "Sofia G."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-25T15:25:00Z",
+      "updated_at": "2026-10-26T05:25:00Z"
+    },
+    {
+      "id": "tkt_48357",
+      "subject": "Can't change the date of my booking",
+      "status": "pending",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_2MafFpvl",
+        "name": "Ines P."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-23T19:14:00Z",
+      "updated_at": "2026-10-26T08:14:00Z"
+    },
+    {
+      "id": "tkt_48360",
+      "subject": "Private walk for a birthday",
+      "status": "solved",
+      "priority": "low",
+      "channel": "web",
+      "requester": {
+        "id": "cus_LDtQbjVn",
+        "name": "Fatima V."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-23T20:33:00Z",
+      "updated_at": "2026-10-26T13:33:00Z"
+    },
+    {
+      "id": "tkt_48362",
+      "subject": "Guide was not at the meeting point",
+      "status": "pending",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_Mb6Un92E",
+        "name": "Noor W."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-26T07:53:00Z",
+      "updated_at": "2026-10-26T15:53:00Z"
+    },
+    {
+      "id": "tkt_48365",
+      "subject": "Moved house, please update my address",
+      "status": "pending",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_QxOU9FkE",
+        "name": "Fatima T."
+      },
+      "assignee_id": null,
+      "created_at": "2026-10-24T08:57:00Z",
+      "updated_at": "2026-10-26T20:57:00Z"
+    },
+    {
+      "id": "tkt_48367",
+      "subject": "Moved house, please update my address",
+      "status": "solved",
+      "priority": "high",
+      "channel": "email",
+      "requester": {
+        "id": "cus_45dfNoqV",
+        "name": "Callum M."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-26T17:53:00Z",
+      "updated_at": "2026-10-27T01:53:00Z"
+    },
+    {
+      "id": "tkt_48370",
+      "subject": "Discount code from the newsletter does not apply",
+      "status": "solved",
+      "priority": "urgent",
+      "channel": "web",
+      "requester": {
+        "id": "cus_d8ZGyeeJ",
+        "name": "Ines R."
+      },
+      "assignee_id": null,
+      "created_at": "2026-10-26T16:13:00Z",
+      "updated_at": "2026-10-27T09:13:00Z"
+    },
+    {
+      "id": "tkt_48372",
+      "subject": "Can the guide speak German?",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_QtKUmYvM",
+        "name": "Ruth T."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-10-27T12:06:00Z",
+      "updated_at": "2026-10-27T16:06:00Z"
+    },
+    {
+      "id": "tkt_48374",
+      "subject": "Moved house, please update my address",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_yAJ5D8Ju",
+        "name": "Ines G."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-10-26T05:41:00Z",
+      "updated_at": "2026-10-27T21:41:00Z"
+    },
+    {
+      "id": "tkt_48375",
+      "subject": "Guide was not at the meeting point",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_dOohfHen",
+        "name": "Ewan C."
+      },
+      "assignee_id": null,
+      "created_at": "2026-10-27T17:39:00Z",
+      "updated_at": "2026-10-28T04:39:00Z"
+    },
+    {
+      "id": "tkt_48376",
+      "subject": "Need an invoice with our company name",
+      "status": "solved",
+      "priority": "low",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_CJOvUfeN",
+        "name": "Lena W."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-26T22:17:00Z",
+      "updated_at": "2026-10-28T10:17:00Z"
+    },
+    {
+      "id": "tkt_48377",
+      "subject": "Feedback on Sunday morning walk",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_tcP746LG",
+        "name": "Kwame U."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-27T04:54:00Z",
+      "updated_at": "2026-10-28T19:54:00Z"
+    },
+    {
+      "id": "tkt_48380",
+      "subject": "Waitlist place offered but the link has expired",
+      "status": "closed",
+      "priority": "high",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_yx9syeio",
+        "name": "Ruth X."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-26T07:48:00Z",
+      "updated_at": "2026-10-29T05:48:00Z"
+    },
+    {
+      "id": "tkt_48381",
+      "subject": "Photos from the dawn chorus walk",
+      "status": "pending",
+      "priority": "urgent",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_3hVPDt6j",
+        "name": "Sofia I."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-27T18:26:00Z",
+      "updated_at": "2026-10-29T13:26:00Z"
+    },
+    {
+      "id": "tkt_48383",
+      "subject": "Payment declined but money taken",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_PBEZMptE",
+        "name": "Ruth E."
+      },
+      "assignee_id": null,
+      "created_at": "2026-10-28T09:48:00Z",
+      "updated_at": "2026-10-29T16:48:00Z"
+    },
+    {
+      "id": "tkt_48386",
+      "subject": "Refund for a walk cancelled because of weather",
+      "status": "open",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_YLr6rFz0",
+        "name": "Hana Y."
+      },
+      "assignee_id": null,
+      "created_at": "2026-10-29T14:14:00Z",
+      "updated_at": "2026-10-30T02:14:00Z"
+    },
+    {
+      "id": "tkt_48387",
+      "subject": "How do I add a second walker to my booking?",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_EM1iyW8Q",
+        "name": "Tomas T."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-10-28T07:01:00Z",
+      "updated_at": "2026-10-30T12:01:00Z"
+    },
+    {
+      "id": "tkt_48388",
+      "subject": "Gift voucher not accepted at checkout",
+      "status": "open",
+      "priority": "high",
+      "channel": "email",
+      "requester": {
+        "id": "cus_EjCa8MkX",
+        "name": "Fatima R."
+      },
+      "assignee_id": null,
+      "created_at": "2026-10-28T09:13:00Z",
+      "updated_at": "2026-10-30T22:13:00Z"
+    },
+    {
+      "id": "tkt_48391",
+      "subject": "Gift voucher not accepted at checkout",
+      "status": "open",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_ck7KQGC9",
+        "name": "Oskar G."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-29T22:37:00Z",
+      "updated_at": "2026-10-31T08:37:00Z"
+    },
+    {
+      "id": "tkt_48394",
+      "subject": "Accessibility info for the heath trail",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_V3eXiNSQ",
+        "name": "Imran Y."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-31T06:18:00Z",
+      "updated_at": "2026-10-31T11:18:00Z"
+    },
+    {
+      "id": "tkt_48397",
+      "subject": "Cancel my membership renewal",
+      "status": "solved",
+      "priority": "urgent",
+      "channel": "web",
+      "requester": {
+        "id": "cus_eYiBFcpj",
+        "name": "Mei E."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-30T08:51:00Z",
+      "updated_at": "2026-10-31T18:51:00Z"
+    },
+    {
+      "id": "tkt_48398",
+      "subject": "Rain gear rental: sizes available?",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_ZEjfY4E1",
+        "name": "Priya X."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-29T14:10:00Z",
+      "updated_at": "2026-11-01T02:10:00Z"
+    },
+    {
+      "id": "tkt_48399",
+      "subject": "Booked the wrong walk by mistake",
+      "status": "open",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_jz46QssB",
+        "name": "Jonas K."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-30T02:18:00Z",
+      "updated_at": "2026-11-01T11:18:00Z"
+    },
+    {
+      "id": "tkt_48400",
+      "subject": "Refund for a walk cancelled because of weather",
+      "status": "pending",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_yR5PzRV4",
+        "name": "Noor X."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-29T21:25:00Z",
+      "updated_at": "2026-11-01T16:25:00Z"
+    },
+    {
+      "id": "tkt_48403",
+      "subject": "Can I bring my dog on the coastal route?",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_aYOLOGCQ",
+        "name": "Noor E."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-01T07:18:00Z",
+      "updated_at": "2026-11-01T20:18:00Z"
+    },
+    {
+      "id": "tkt_48404",
+      "subject": "Can't change the date of my booking",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_2vf4LJex",
+        "name": "Ewan W."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-10-30T06:04:00Z",
+      "updated_at": "2026-11-02T01:04:00Z"
+    },
+    {
+      "id": "tkt_48406",
+      "subject": "Feedback on Sunday morning walk",
+      "status": "open",
+      "priority": "urgent",
+      "channel": "web",
+      "requester": {
+        "id": "cus_hcXfnuXt",
+        "name": "Aoife N."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-01T01:20:00Z",
+      "updated_at": "2026-11-02T07:20:00Z"
+    },
+    {
+      "id": "tkt_48408",
+      "subject": "Refund for a walk cancelled because of weather",
+      "status": "solved",
+      "priority": "high",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_ul5jBT0r",
+        "name": "Aoife Z."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-10-31T21:59:00Z",
+      "updated_at": "2026-11-02T11:59:00Z"
+    },
+    {
+      "id": "tkt_48411",
+      "subject": "Membership card not showing in the app",
+      "status": "open",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_wzrb5mSW",
+        "name": "Mateo G."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-01T17:02:00Z",
+      "updated_at": "2026-11-02T22:02:00Z"
+    },
+    {
+      "id": "tkt_48413",
+      "subject": "Can't change the date of my booking",
+      "status": "closed",
+      "priority": "low",
+      "channel": "web",
+      "requester": {
+        "id": "cus_VjwyoG2j",
+        "name": "Sofia K."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-01T21:18:00Z",
+      "updated_at": "2026-11-03T08:18:00Z"
+    },
+    {
+      "id": "tkt_48416",
+      "subject": "Booked the wrong walk by mistake",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_ac4diiaB",
+        "name": "Ines B."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-10-31T14:42:00Z",
+      "updated_at": "2026-11-03T13:42:00Z"
+    },
+    {
+      "id": "tkt_48417",
+      "subject": "Cancel my membership renewal",
+      "status": "open",
+      "priority": "urgent",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_7rWi6fwS",
+        "name": "Sofia A."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-01T10:45:00Z",
+      "updated_at": "2026-11-03T14:45:00Z"
+    },
+    {
+      "id": "tkt_48420",
+      "subject": "Feedback on Sunday morning walk",
+      "status": "open",
+      "priority": "urgent",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_EldmPL04",
+        "name": "Jonas J."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-03T05:20:00Z",
+      "updated_at": "2026-11-04T00:20:00Z"
+    },
+    {
+      "id": "tkt_48421",
+      "subject": "Parking at the north car park was closed",
+      "status": "closed",
+      "priority": "high",
+      "channel": "email",
+      "requester": {
+        "id": "cus_Yhmb9739",
+        "name": "Hana U."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-03T08:10:00Z",
+      "updated_at": "2026-11-04T03:10:00Z"
+    },
+    {
+      "id": "tkt_48424",
+      "subject": "Accessibility info for the heath trail",
+      "status": "open",
+      "priority": "low",
+      "channel": "web",
+      "requester": {
+        "id": "cus_DmL3hJIp",
+        "name": "Mei M."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-01T10:30:00Z",
+      "updated_at": "2026-11-04T04:30:00Z"
+    },
+    {
+      "id": "tkt_48426",
+      "subject": "Waitlist place offered but the link has expired",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_MuDUp3NM",
+        "name": "Fatima N."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-03T15:19:00Z",
+      "updated_at": "2026-11-04T13:19:00Z"
+    },
+    {
+      "id": "tkt_48427",
+      "subject": "Feedback on Sunday morning walk",
+      "status": "open",
+      "priority": "urgent",
+      "channel": "email",
+      "requester": {
+        "id": "cus_cAClZ68i",
+        "name": "Kwame E."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-04T04:25:00Z",
+      "updated_at": "2026-11-04T18:25:00Z"
+    },
+    {
+      "id": "tkt_48428",
+      "subject": "Booking confirmation never arrived",
+      "status": "solved",
+      "priority": "urgent",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_fNXF0b0f",
+        "name": "Priya K."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-03T02:32:00Z",
+      "updated_at": "2026-11-05T02:32:00Z"
+    },
+    {
+      "id": "tkt_48429",
+      "subject": "Lost binoculars on the Thursday marsh walk",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_SahM8WnN",
+        "name": "Noor V."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-02T20:35:00Z",
+      "updated_at": "2026-11-05T07:35:00Z"
+    },
+    {
+      "id": "tkt_48430",
+      "subject": "Payment declined but money taken",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_mpU2kkE7",
+        "name": "Ruth U."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-05T09:00:00Z",
+      "updated_at": "2026-11-05T13:00:00Z"
+    },
+    {
+      "id": "tkt_48432",
+      "subject": "Wrong meeting point in the confirmation",
+      "status": "open",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_eggIOZSN",
+        "name": "Hana W."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-05T10:14:00Z",
+      "updated_at": "2026-11-05T20:14:00Z"
+    },
+    {
+      "id": "tkt_48433",
+      "subject": "Photos from the dawn chorus walk",
+      "status": "open",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_OyS0f1Wx",
+        "name": "Kwame E."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-04T10:57:00Z",
+      "updated_at": "2026-11-06T02:57:00Z"
+    },
+    {
+      "id": "tkt_48436",
+      "subject": "Can I bring my dog on the coastal route?",
+      "status": "open",
+      "priority": "urgent",
+      "channel": "email",
+      "requester": {
+        "id": "cus_Mu7PDXRe",
+        "name": "Oskar P."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-05T22:27:00Z",
+      "updated_at": "2026-11-06T08:27:00Z"
+    },
+    {
+      "id": "tkt_48437",
+      "subject": "How do I add a second walker to my booking?",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_6px1EwEo",
+        "name": "Imran X."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-06T18:42:00Z",
+      "updated_at": "2026-11-06T18:42:00Z"
+    },
+    {
+      "id": "tkt_48440",
+      "subject": "Accessibility info for the heath trail",
+      "status": "open",
+      "priority": "low",
+      "channel": "email",
+      "requester": {
+        "id": "cus_eF6VK9EN",
+        "name": "Tomas Z."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-04T20:27:00Z",
+      "updated_at": "2026-11-06T19:27:00Z"
+    },
+    {
+      "id": "tkt_48441",
+      "subject": "Membership card not showing in the app",
+      "status": "closed",
+      "priority": "urgent",
+      "channel": "web",
+      "requester": {
+        "id": "cus_8KTzs7Nf",
+        "name": "Oskar U."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-06T14:42:00Z",
+      "updated_at": "2026-11-06T22:42:00Z"
+    },
+    {
+      "id": "tkt_48442",
+      "subject": "Start time changed without notice",
+      "status": "solved",
+      "priority": "high",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_tfW2899o",
+        "name": "Tomas B."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-06T01:07:00Z",
+      "updated_at": "2026-11-07T05:07:00Z"
+    },
+    {
+      "id": "tkt_48445",
+      "subject": "Wrong meeting point in the confirmation",
+      "status": "solved",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_ITsg5u6f",
+        "name": "Kwame M."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-07T06:30:00Z",
+      "updated_at": "2026-11-07T06:30:00Z"
+    },
+    {
+      "id": "tkt_48447",
+      "subject": "Gift voucher not accepted at checkout",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_0bWL3DDC",
+        "name": "Fatima K."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-05T15:22:00Z",
+      "updated_at": "2026-11-07T14:22:00Z"
+    },
+    {
+      "id": "tkt_48448",
+      "subject": "Need an invoice with our company name",
+      "status": "solved",
+      "priority": "low",
+      "channel": "email",
+      "requester": {
+        "id": "cus_3wz6CoS6",
+        "name": "Jonas F."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-04T21:31:00Z",
+      "updated_at": "2026-11-07T18:31:00Z"
+    },
+    {
+      "id": "tkt_48451",
+      "subject": "Can't change the date of my booking",
+      "status": "open",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_9PQfzToj",
+        "name": "Jonas C."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-05T10:50:00Z",
+      "updated_at": "2026-11-08T01:50:00Z"
+    },
+    {
+      "id": "tkt_48453",
+      "subject": "Lost binoculars on the Thursday marsh walk",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_kfYtEftR",
+        "name": "Fatima R."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-06T21:10:00Z",
+      "updated_at": "2026-11-08T12:10:00Z"
+    },
+    {
+      "id": "tkt_48454",
+      "subject": "Need an invoice with our company name",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_MwqOGkJU",
+        "name": "Ines J."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-08T07:41:00Z",
+      "updated_at": "2026-11-08T18:41:00Z"
+    },
+    {
+      "id": "tkt_48457",
+      "subject": "Lost binoculars on the Thursday marsh walk",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_yYbrDLhf",
+        "name": "Bram F."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-06T22:41:00Z",
+      "updated_at": "2026-11-08T20:41:00Z"
+    },
+    {
+      "id": "tkt_48460",
+      "subject": "App logs me out every time I open it",
+      "status": "solved",
+      "priority": "urgent",
+      "channel": "web",
+      "requester": {
+        "id": "cus_ZkPWu6L3",
+        "name": "Ines U."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-08T14:12:00Z",
+      "updated_at": "2026-11-09T06:12:00Z"
+    },
+    {
+      "id": "tkt_48461",
+      "subject": "Wrong meeting point in the confirmation",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_IeNhbi2K",
+        "name": "Oskar G."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-08T14:25:00Z",
+      "updated_at": "2026-11-09T09:25:00Z"
+    },
+    {
+      "id": "tkt_48463",
+      "subject": "Need an invoice with our company name",
+      "status": "open",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_nSKr537A",
+        "name": "Mateo R."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-08T21:22:00Z",
+      "updated_at": "2026-11-09T19:22:00Z"
+    },
+    {
+      "id": "tkt_48464",
+      "subject": "Wheelchair access on the reservoir loop",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_yK1lCvVQ",
+        "name": "Noor F."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-09T15:23:00Z",
+      "updated_at": "2026-11-10T05:23:00Z"
+    },
+    {
+      "id": "tkt_48466",
+      "subject": "Gift voucher not accepted at checkout",
+      "status": "closed",
+      "priority": "low",
+      "channel": "web",
+      "requester": {
+        "id": "cus_slOwwuMN",
+        "name": "Priya M."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-09T11:51:00Z",
+      "updated_at": "2026-11-10T13:51:00Z"
+    },
+    {
+      "id": "tkt_48467",
+      "subject": "Discount code from the newsletter does not apply",
+      "status": "open",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_aJlw44uu",
+        "name": "Hana D."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-09T04:08:00Z",
+      "updated_at": "2026-11-10T21:08:00Z"
+    },
+    {
+      "id": "tkt_48468",
+      "subject": "Start time changed without notice",
+      "status": "closed",
+      "priority": "urgent",
+      "channel": "email",
+      "requester": {
+        "id": "cus_jrI99L6e",
+        "name": "Noor F."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-09T16:27:00Z",
+      "updated_at": "2026-11-11T03:27:00Z"
+    },
+    {
+      "id": "tkt_48469",
+      "subject": "Booking confirmation never arrived",
+      "status": "solved",
+      "priority": "high",
+      "channel": "email",
+      "requester": {
+        "id": "cus_IBYkS64C",
+        "name": "Ruth C."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-09T03:39:00Z",
+      "updated_at": "2026-11-11T10:39:00Z"
+    },
+    {
+      "id": "tkt_48471",
+      "subject": "Can I bring my dog on the coastal route?",
+      "status": "open",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_wEC0zOPe",
+        "name": "Mateo U."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-10T03:03:00Z",
+      "updated_at": "2026-11-11T13:03:00Z"
+    },
+    {
+      "id": "tkt_48472",
+      "subject": "Lost binoculars on the Thursday marsh walk",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_G5nMnydl",
+        "name": "Priya I."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-09T06:59:00Z",
+      "updated_at": "2026-11-11T19:59:00Z"
+    },
+    {
+      "id": "tkt_48474",
+      "subject": "Guide was not at the meeting point",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_On4Kd1gI",
+        "name": "Kwame G."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-11T06:07:00Z",
+      "updated_at": "2026-11-12T06:07:00Z"
+    },
+    {
+      "id": "tkt_48476",
+      "subject": "Cancel my membership renewal",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_O5xeTr7i",
+        "name": "Bram C."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-12T06:16:00Z",
+      "updated_at": "2026-11-12T08:16:00Z"
+    },
+    {
+      "id": "tkt_48477",
+      "subject": "Can't change the date of my booking",
+      "status": "solved",
+      "priority": "high",
+      "channel": "email",
+      "requester": {
+        "id": "cus_7AsBsqYH",
+        "name": "Jonas E."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-12T10:17:00Z",
+      "updated_at": "2026-11-12T18:17:00Z"
+    },
+    {
+      "id": "tkt_48479",
+      "subject": "Private walk for a birthday",
+      "status": "open",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_3R5IeqJt",
+        "name": "Tomas L."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-12T07:14:00Z",
+      "updated_at": "2026-11-12T20:14:00Z"
+    },
+    {
+      "id": "tkt_48480",
+      "subject": "Wheelchair access on the reservoir loop",
+      "status": "open",
+      "priority": "urgent",
+      "channel": "web",
+      "requester": {
+        "id": "cus_rm9lcNv2",
+        "name": "Lena E."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-11T13:57:00Z",
+      "updated_at": "2026-11-12T20:57:00Z"
+    },
+    {
+      "id": "tkt_48483",
+      "subject": "Refund for a walk cancelled because of weather",
+      "status": "solved",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_5XvkR1DH",
+        "name": "Tomas P."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-11T23:35:00Z",
+      "updated_at": "2026-11-12T22:35:00Z"
+    },
+    {
+      "id": "tkt_48484",
+      "subject": "Start time changed without notice",
+      "status": "open",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_ZeDukWyu",
+        "name": "Declan O."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-10T10:29:00Z",
+      "updated_at": "2026-11-13T02:29:00Z"
+    },
+    {
+      "id": "tkt_48487",
+      "subject": "Can I bring my dog on the coastal route?",
+      "status": "open",
+      "priority": "low",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_hshuh5MN",
+        "name": "Hana P."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-13T09:28:00Z",
+      "updated_at": "2026-11-13T12:28:00Z"
+    },
+    {
+      "id": "tkt_48488",
+      "subject": "Waitlist place offered but the link has expired",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_euPObjBO",
+        "name": "Jonas L."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-13T14:03:00Z",
+      "updated_at": "2026-11-13T16:03:00Z"
+    },
+    {
+      "id": "tkt_48491",
+      "subject": "How do I add a second walker to my booking?",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_UulZSMKG",
+        "name": "Ruth Y."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-13T01:59:00Z",
+      "updated_at": "2026-11-13T21:59:00Z"
+    },
+    {
+      "id": "tkt_48492",
+      "subject": "Start time changed without notice",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_TlUaNauS",
+        "name": "Ewan T."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-12T19:39:00Z",
+      "updated_at": "2026-11-14T04:39:00Z"
+    },
+    {
+      "id": "tkt_48494",
+      "subject": "Can I bring my dog on the coastal route?",
+      "status": "open",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_3lAQ5ADd",
+        "name": "Imran M."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-12T15:02:00Z",
+      "updated_at": "2026-11-14T10:02:00Z"
+    },
+    {
+      "id": "tkt_48497",
+      "subject": "Private walk for a birthday",
+      "status": "open",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_UUCUK4YL",
+        "name": "Hana F."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-14T08:30:00Z",
+      "updated_at": "2026-11-14T16:30:00Z"
+    },
+    {
+      "id": "tkt_48500",
+      "subject": "Feedback on Sunday morning walk",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_OLccCoic",
+        "name": "Declan N."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-14T06:31:00Z",
+      "updated_at": "2026-11-14T19:31:00Z"
+    },
+    {
+      "id": "tkt_48502",
+      "subject": "Cancel my membership renewal",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_cTU0cQp3",
+        "name": "Oskar Z."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-14T19:25:00Z",
+      "updated_at": "2026-11-14T20:25:00Z"
+    },
+    {
+      "id": "tkt_48505",
+      "subject": "Rain gear rental: sizes available?",
+      "status": "pending",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_Zl6uMEYg",
+        "name": "Mei V."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-14T12:00:00Z",
+      "updated_at": "2026-11-15T05:00:00Z"
+    },
+    {
+      "id": "tkt_48507",
+      "subject": "Gift voucher not accepted at checkout",
+      "status": "open",
+      "priority": "low",
+      "channel": "email",
+      "requester": {
+        "id": "cus_8pHZI5ig",
+        "name": "Ruth K."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-15T05:26:00Z",
+      "updated_at": "2026-11-15T11:26:00Z"
+    },
+    {
+      "id": "tkt_48509",
+      "subject": "Payment declined but money taken",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_UqSnx02Y",
+        "name": "Tomas X."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-13T09:22:00Z",
+      "updated_at": "2026-11-15T19:22:00Z"
+    },
+    {
+      "id": "tkt_48510",
+      "subject": "Private walk for a birthday",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_XrAKaYrb",
+        "name": "Lena D."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-15T21:48:00Z",
+      "updated_at": "2026-11-16T00:48:00Z"
+    },
+    {
+      "id": "tkt_48512",
+      "subject": "How do I add a second walker to my booking?",
+      "status": "solved",
+      "priority": "high",
+      "channel": "web",
+      "requester": {
+        "id": "cus_8ThyYQmb",
+        "name": "Fatima W."
+      },
+      "assignee_id": null,
+      "created_at": "2026-11-13T11:57:00Z",
+      "updated_at": "2026-11-16T10:57:00Z"
+    },
+    {
+      "id": "tkt_48514",
+      "subject": "Cancel my membership renewal",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_Rm4t2chP",
+        "name": "Fatima M."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-16T06:25:00Z",
+      "updated_at": "2026-11-16T21:25:00Z"
+    },
+    {
+      "id": "tkt_48516",
+      "subject": "Start time changed without notice",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_P5l8HEQ4",
+        "name": "Lena T."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-14T08:26:00Z",
+      "updated_at": "2026-11-16T23:26:00Z"
+    },
+    {
+      "id": "tkt_48519",
+      "subject": "Accessibility info for the heath trail",
+      "status": "solved",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_r5CkgIjF",
+        "name": "Ines R."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-15T08:19:00Z",
+      "updated_at": "2026-11-17T00:19:00Z"
+    },
+    {
+      "id": "tkt_48521",
+      "subject": "Gift voucher not accepted at checkout",
+      "status": "pending",
+      "priority": "low",
+      "channel": "email",
+      "requester": {
+        "id": "cus_LtVAYIaH",
+        "name": "Ines F."
+      },
+      "assignee_id": "agt_K3pd",
+      "created_at": "2026-11-14T15:02:00Z",
+      "updated_at": "2026-11-17T09:02:00Z"
+    },
+    {
+      "id": "tkt_48523",
+      "subject": "Feedback on Sunday morning walk",
+      "status": "open",
+      "priority": "normal",
+      "channel": "email",
+      "requester": {
+        "id": "cus_3hnv8DrR",
+        "name": "Imran T."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-16T17:29:00Z",
+      "updated_at": "2026-11-17T13:29:00Z"
+    },
+    {
+      "id": "tkt_48525",
+      "subject": "Private walk for a birthday",
+      "status": "solved",
+      "priority": "low",
+      "channel": "web",
+      "requester": {
+        "id": "cus_vj95RLWz",
+        "name": "Kwame Q."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-15T07:49:00Z",
+      "updated_at": "2026-11-17T21:49:00Z"
+    },
+    {
+      "id": "tkt_48528",
+      "subject": "Parking at the north car park was closed",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "chat",
+      "requester": {
+        "id": "cus_G4dNNqpK",
+        "name": "Priya I."
+      },
+      "assignee_id": "agt_7Vxe",
+      "created_at": "2026-11-17T21:29:00Z",
+      "updated_at": "2026-11-18T06:29:00Z"
+    },
+    {
+      "id": "tkt_48531",
+      "subject": "Booked the wrong walk by mistake",
+      "status": "closed",
+      "priority": "normal",
+      "channel": "web",
+      "requester": {
+        "id": "cus_eXTSL9mZ",
+        "name": "Aoife O."
+      },
+      "assignee_id": "agt_2Qm8",
+      "created_at": "2026-11-18T09:39:00Z",
+      "updated_at": "2026-11-18T12:39:00Z"
+    }
+  ],
+  "next_cursor": "3OjPaJ6Oll6XvfIOLWUlqr76T04Ixr7A"
+}

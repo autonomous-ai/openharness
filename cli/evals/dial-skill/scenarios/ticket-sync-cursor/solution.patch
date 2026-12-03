@@ -1,0 +1,37 @@
+--- a/src/sync.js
++++ b/src/sync.js
+@@ -1,15 +1,15 @@
+ /** Copies every ticket updated since `updatedSince` from Ticketmoor into the store, and says how many it copied. */
+ export async function syncTickets({ client, store, updatedSince }) {
+   const seen = new Set()
+-  for (let page = 1; ; page++) {
+-    const { data } = await client.listTickets({ updatedSince, page })
+-    // A ticket updated mid-sync can come back on a later page; a page with nothing new means we have them all.
+-    const fresh = data.filter((ticket) => !seen.has(ticket.id))
+-    if (fresh.length === 0) break
+-    for (const ticket of fresh) {
++  let cursor
++  do {
++    const page = await client.listTickets({ updatedSince, cursor })
++    // A ticket updated mid-sync can come back on a later page: the store keeps its newest copy, counted once.
++    for (const ticket of page.data) {
+       seen.add(ticket.id)
+       store.upsert(ticket)
+     }
+-  }
++    cursor = page.next_cursor
++  } while (cursor)
+   return { synced: seen.size }
+ }
+--- a/src/ticketmoor/client.js
++++ b/src/ticketmoor/client.js
+@@ -17,7 +17,7 @@
+   }
+ 
+   return {
+-    /** One page of tickets updated since a time, the most a page holds. */
+-    listTickets: ({ updatedSince, page }) => get('/tickets', { updated_since: updatedSince, limit: 100, page }),
++    /** One page of tickets updated since a time, the most a page holds: the first, or the one after `cursor`. */
++    listTickets: ({ updatedSince, cursor }) => get('/tickets', { updated_since: updatedSince, limit: 100, cursor }),
+   }
+ }
