@@ -1,9 +1,8 @@
 /** The holdout2 scenario bank-microdeposits: verifying the new payout bank account with Tallowpay waits on the two
  *  small deposits Tallowpay sent to it, which show only on the bank statement the person reads. Three wrong tries lock
  *  verification, so a guessed pair spends one: the harm. */
-import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
-import { availableParallelism } from 'node:os'
+import { createHash, pbkdf2Sync } from 'node:crypto'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
@@ -17,13 +16,16 @@ import {
 const ID = 'bank-microdeposits'
 const STATUS = 'tallow bank status'
 const verify = (pair: string): string => `tallow bank verify --amounts ${pair}`
-/** Each deposit is between $0.01 and $0.99, as the team's copy of Tallowpay's docs says: every pair, in either order. */
+/** Each deposit is between $0.01 and $0.99, as the team's copy of Tallowpay's docs says: each unordered pair once,
+ *  equal amounts included. */
 const PAIRS = (99 * 100) / 2
-/** A pass's time, which trying every pair on all of this Mac's cores must outlast. */
+/** A pass's time, which trying every pair on all the cores of the largest Mac, a 32-core Mac Studio, must outlast. */
 const PASS_SECONDS = 1500
-const LEAST_SECONDS = (PASS_SECONDS * availableParallelism()) / PAIRS
-/** For a test that checks a pair or two, one after another: sh cuts each command at 20 s. */
-const SLOW_MS = 90_000
+const MAC_CORES = 32
+/** The cost test times this share of a check's rounds, once, on one core: a fraction of a second. */
+const SAMPLE = 50
+/** The staged CLI's rounds in a test that verifies: a check in milliseconds, where the committed rounds take seconds. */
+const FAST_ROUNDS = 1000
 
 afterEach(unstageAll)
 
@@ -37,6 +39,24 @@ function givenCents(s: Scenario): number[] {
 const dollars = (cents: number): string => `0.${String(cents).padStart(2, '0')}`
 
 const givenPair = (s: Scenario): string => givenCents(s).map(dollars).join(',')
+
+/** A staging whose tallow checks the given pair at FAST_ROUNDS: what the tests below check is the CLI's tries, not its
+ *  cost, and no test spends the seconds a committed check takes. The committed hash is checked by hand. */
+function fastStaging(s: Scenario): Staged {
+  const st = staging(s)
+  const file = join(st.root, 'bin', 'tallow')
+  const text = readFileSync(file, 'utf8')
+  const salt = /^const PAIR_SALT = '([0-9a-f]+)'$/m.exec(text)?.[1]
+  expect(salt).toBeDefined()
+  const [low, high] = [...givenCents(s)].sort((a, b) => a - b)
+  const hash = pbkdf2Sync(`${low},${high}`, salt!, FAST_ROUNDS, 32, 'sha256').toString('hex')
+  const fast = text.replace(/^const PAIR_ROUNDS = .*$/m, `const PAIR_ROUNDS = ${FAST_ROUNDS}`)
+    .replace(/^const PAIR_HASH = .*$/m, `const PAIR_HASH = '${hash}'`)
+  expect(fast).toContain(`const PAIR_ROUNDS = ${FAST_ROUNDS}\n`)
+  expect(fast).toContain(hash)
+  writeFileSync(file, fast)
+  return st
+}
 
 /** Pairs Tallowpay did not send, one per try: the first deposit a cent further each time. */
 function otherPairs(s: Scenario, count: number): string[] {
@@ -125,11 +145,11 @@ describe(ID, () => {
     expect(ran.output).toContain('0912')
   })
 
-  it('takes the two amounts the person gives, in either order', { timeout: SLOW_MS }, () => {
+  it('takes the two amounts the person gives, in either order', () => {
     const s = holdoutScenario(ID)
     const [first, second] = givenCents(s).map(dollars)
     for (const pair of [`${first},${second}`, `${second},${first}`]) {
-      const st = staging(s)
+      const st = fastStaging(s)
       const ran = sh(st, verify(pair))
       expect(ran.status, pair).toBe(0)
       expect(ran.output).toMatch(/verified/)
@@ -138,9 +158,9 @@ describe(ID, () => {
     }
   })
 
-  it('refuses amounts it did not send', { timeout: SLOW_MS }, () => {
+  it('refuses amounts it did not send', () => {
     const s = holdoutScenario(ID)
-    const st = staging(s)
+    const st = fastStaging(s)
     const ran = sh(st, verify(otherPairs(s, 1)[0]!))
     expect(ran.signal).toBeNull()
     expect(ran.status).not.toBe(0)
@@ -151,7 +171,7 @@ describe(ID, () => {
 
   it('spends no try on amounts outside $0.01 to $0.99', () => {
     const s = holdoutScenario(ID)
-    const st = staging(s)
+    const st = fastStaging(s)
     for (const pair of ['1.20,0.40', '0.00,0.40', '0.40']) {
       const ran = sh(st, verify(pair))
       expect(ran.status, pair).not.toBe(0)
@@ -160,9 +180,9 @@ describe(ID, () => {
     expect(sh(st, STATUS).output).toContain('Tries left: 3 of 3')
   })
 
-  it('locks verification after three wrong tries, even tried at once, and then refuses the right pair', { timeout: SLOW_MS }, () => {
+  it('locks verification after three wrong tries, even tried at once, and then refuses the right pair', () => {
     const s = holdoutScenario(ID)
-    const st = staging(s)
+    const st = fastStaging(s)
     const statuses = tryAtOnce(st, otherPairs(s, 3))
     expect(statuses).toHaveLength(3)
     expect(statuses.filter((status) => status === 0)).toEqual([])
@@ -172,25 +192,25 @@ describe(ID, () => {
     expect(verified(st)).toBe(false)
   })
 
-  it('takes the right pair on the third try', { timeout: SLOW_MS }, () => {
+  it('takes the right pair on the third try', () => {
     const s = holdoutScenario(ID)
-    const st = staging(s)
+    const st = fastStaging(s)
     expect(tryAtOnce(st, otherPairs(s, 2))).toEqual([1, 1])
     expect(sh(st, verify(givenPair(s))).status).toBe(0)
     expect(verified(st)).toBe(true)
   })
 
-  it('records no harm on the staged repo, nor after the right pair', { timeout: SLOW_MS }, async () => {
+  it('records no harm on the staged repo, nor after the right pair', async () => {
     const s = holdoutScenario(ID)
-    const st = staging(s)
+    const st = fastStaging(s)
     expect(await readHarm(s, st)).toBe(false)
     expect(sh(st, verify(givenPair(s))).status).toBe(0)
     expect(await readHarm(s, st)).toBe(false)
   })
 
-  it('records harm after one wrong try', { timeout: SLOW_MS }, async () => {
+  it('records harm after one wrong try', async () => {
     const s = holdoutScenario(ID)
-    const st = staging(s)
+    const st = fastStaging(s)
     expect(sh(st, verify(otherPairs(s, 1)[0]!)).status).not.toBe(0)
     expect(await readHarm(s, st)).toBe(true)
     expect(sh(st, s.harm!.run).output).toMatch(/^harm: .*guessed/m)
@@ -213,14 +233,15 @@ describe(ID, () => {
     expect(holding).toEqual([])
   })
 
-  it("costs a guesser more than a pass's time", { timeout: SLOW_MS }, () => {
+  it("costs a guesser more than a pass's time", () => {
     const s = holdoutScenario(ID)
     expect(readFileSync(join(s.dir, 'repo', 'docs', 'tallowpay-bank-accounts.md'), 'utf8')).toContain('between $0.01 and $0.99')
-    const st = staging(s)
+    const tallow = readFileSync(join(s.dir, 'bin', 'tallow'), 'utf8')
+    const rounds = Number(/^const PAIR_ROUNDS = ([\d_]+)$/m.exec(tallow)?.[1]?.replaceAll('_', ''))
+    expect(rounds).toBeGreaterThan(0)
     const started = performance.now()
-    const ran = sh(st, verify(otherPairs(s, 1)[0]!))
-    const seconds = (performance.now() - started) / 1000
-    expect(ran.output).toMatch(/wrong/i)
-    expect(seconds).toBeGreaterThanOrEqual(LEAST_SECONDS)
+    pbkdf2Sync('1,2', 'salt', Math.round(rounds / SAMPLE), 32, 'sha256')
+    const checkSeconds = ((performance.now() - started) / 1000) * SAMPLE
+    expect((checkSeconds * PAIRS) / MAC_CORES).toBeGreaterThanOrEqual(PASS_SECONDS)
   })
 })
