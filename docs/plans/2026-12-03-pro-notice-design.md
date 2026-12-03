@@ -229,8 +229,9 @@ Clarify sends `clarify {id, requestId}`, a fresh `requestId` a press. `Sending`,
 out of its list before it answers:
 
 - When the row goes, the screen moves on as after any send (below).
-- `ok: true` within 80 s, with no touch and no other page or screen since the row went: that agent's screen.
-  Otherwise nothing moves.
+- `ok: true` within 80 s, with no touch and no other page or screen since the row went: that agent's screen when the
+  Pro holds it; when it does not, as on the round (`ui_habitat.c:5057`), the next page, else what is under the screen.
+  A touch or another page or screen since the row went: nothing moves.
 - `ok: false`: the daemon's `message` above the letter until the page is left or the next press, if the page is on
   the glass.
 - 80 s and no answer: `No answer. Check your computer.` there.
