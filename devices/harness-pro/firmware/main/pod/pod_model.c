@@ -923,6 +923,12 @@ bool pod_model_holds_row(const pod_model_t *m, const char *agent_id) {
     return false;
 }
 
+void pod_model_need_who(const pod_model_t *m, const ht_need_t *row, const char **name, const char **engine) {
+    const pod_agent_t *a = pod_model_find(m, row->agent);
+    *name = row->name[0] ? row->name : a && a->name[0] ? a->name : row->agent;
+    *engine = row->engine[0] ? row->engine : a ? a->engine : "";
+}
+
 int pod_notice_count(const pod_model_t *m) {
     if (m->needs_on) {   // Notices lists the rows, then the entries of agents that hold none
         int n = m->needs.count;

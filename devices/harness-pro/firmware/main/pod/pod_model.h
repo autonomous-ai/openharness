@@ -257,6 +257,9 @@ void pod_model_needs_on(pod_model_t *, bool on, bool text);
 bool pod_model_needs(pod_model_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);
 // The agent holds a row, a proceeding card too: Notices lists the row and hides the agent's unread entry.
 bool pod_model_holds_row(const pod_model_t *, const char *agent_id);
+// Who a row names, for its card and its Notices line: the row's name, else its held agent's, else its agent id; the
+// row's engine, else its held agent's, else "". Never NULL; valid while the row and the roster are.
+void pod_model_need_who(const pod_model_t *, const ht_need_t *row, const char **name, const char **engine);
 // The entry of a question that was just asked (the toast needs one): like pod_model_unread_add, marked `ask`.
 void pod_model_unread_ask(pod_model_t *, const char *agent, const char *name, const char *text, uint32_t now_ms);
 // Take the queued notif.read frames (at most max); returns the count.
