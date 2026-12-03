@@ -550,6 +550,28 @@ describe('flow-rows.ts', () => {
     expect(files()).toEqual(before)
   })
 
+  it('regrade keeps a row whose trace is not JSON or has no script, or whose traces folder is a symlink', () => {
+    unsureVariant()
+    const traces = join(flow, 'v1', 'traces')
+    writeFileSync(join(traces, 'board-unplugged.codex.crowd_rep0.json'), '[{"role": "tool_call", "name": "exec", "content"')
+    writeFileSync(join(traces, 'rate-limit-unknown.codex.crowd_rep1.json'), trace())
+    const before = files()
+
+    expect(flowRows('regrade', flow, 'v1', '--apply').stderr.trim()).toBe('0 read anew, 3 kept unsure')
+
+    const outside = join(tmp, 'traces')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'board-unplugged.codex.crowd_rep0.json'), trace(BOARD_V3, RATE_LIMIT))
+    rmSync(traces, { recursive: true })
+    symlinkSync(outside, traces)
+
+    const out = flowRows('regrade', flow, 'v1', '--apply')
+
+    expect(out.status).toBe(1)
+    expect(out.stderr.trim()).toBe('0 read anew, 3 kept unsure')
+    expect(files()).toEqual(before)
+  })
+
   it('regrade with other arguments prints the usage and exits 2', () => {
     unsureVariant()
 
