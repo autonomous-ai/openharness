@@ -246,6 +246,11 @@ static pod_state_t state_of_status(const char *status) {
     if (!strcmp(status, "finished")) return POD_DONE;
     return POD_IDLE;   // idle, failed, paused, offline, anything new
 }
+// With needs on, a status `question` has no words and is mid-turn (Q1): it is stored as Working, so the turn's clock
+// runs and its activity shows. A pane question's stored words stay asking.
+static pod_state_t status_state(const pod_model_t *m, const pod_agent_t *a, pod_state_t s) {
+    return s == POD_ASKING && m->needs_on && !a->question[0] ? POD_WORKING : s;
+}
 
 // A sentence the agent has moved on from joins the turn's steps (newest first, no repeats, the oldest falls off).
 // Each keeps the seconds into the turn it arrived at (0xFFFF when no turn.started was seen: a rebuilt list has no times).
@@ -302,6 +307,7 @@ void pod_model_library_row(pod_model_t *m, const char *id, const char *name, con
     // Capped at 20 days: idle_for() compares in signed 32-bit ms (24.8 days), and an older age wrapped to "now".
     if (age_s >= 0) { a->lib_ms = now_ms - (uint32_t)(age_s < POD_LIB_AGE_MAX_S ? age_s : POD_LIB_AGE_MAX_S) * 1000u; a->has_lib = true; }
     if (before != agent_sig(a, true)) m->revision++;
+    st = status_state(m, a, st);
     if (event_ok(a, now_ms) && status && sweep_applies(a, st)) {
         uint64_t was = agent_sig(a, false);   // a fresh stamp alone is not a visible change
         set_state(m, a, st, now_ms);
@@ -489,11 +495,7 @@ static void set_state(pod_model_t *m, pod_agent_t *a, pod_state_t s, uint32_t no
 void pod_model_library_status(pod_model_t *m, const char *id, const char *status, uint32_t now_ms) {
     pod_agent_t *a = fresh_agent(m, id, now_ms);
     if (!a || !status) return;
-    pod_state_t s;
-    if (!strcmp(status, "working")) s = POD_WORKING;
-    else if (!strcmp(status, "question")) s = POD_ASKING;
-    else if (!strcmp(status, "finished")) s = POD_DONE;
-    else s = POD_IDLE;   // idle, failed, paused, offline, anything new
+    pod_state_t s = status_state(m, a, state_of_status(status));
     if (!sweep_applies(a, s)) return;
     uint64_t before = agent_sig(a, true);
     set_state(m, a, s, now_ms);
@@ -852,7 +854,7 @@ pod_state_t pod_model_state(const pod_model_t *m, const pod_agent_t *a, uint32_t
     if (!a) return POD_IDLE;
     if (m->needs_on) {
         if (pod_model_asks(m, a)) return POD_ASKING;
-        if (a->state == POD_ASKING) return POD_WORKING;   // a library status alone has no words: mid-turn (Q1)
+        if (a->state == POD_ASKING) return POD_WORKING;   // stored with no words (an empty question, a status from before needs came on): mid-turn (Q1)
     }
     if (a->state == POD_WORKING && a->sent && (int32_t)(now_ms - a->sent_ms) > (int32_t)POD_SENT_WAIT_MS) return POD_IDLE;
     return a->state;

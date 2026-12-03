@@ -1358,7 +1358,7 @@ static void pod_model_test_stored_ask_without_row(void) {
     pod_model_question(&M, "a1", "Which file?");
     CHECK(asks_with(a, "Which file?"));
     pod_model_library_status(&M, "a2", "question", 100);       // no words, no row: mid-turn
-    CHECK(b->state == POD_ASKING && not_asking(b, POD_WORKING));
+    CHECK(b->state == POD_WORKING && not_asking(b, POD_WORKING));
     ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
     pod_model_needs(&M, rows, 1, 1, 200);
     CHECK(asks_with(a, "Ship it?"));                            // a row's line over the stored words
