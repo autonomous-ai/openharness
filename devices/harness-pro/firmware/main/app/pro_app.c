@@ -64,6 +64,9 @@ static EXT_RAM_BSS_ATTR char s_alerted[POD_AGENTS_MAX][ID_MAX];
 static uint32_t s_alerted_h[POD_AGENTS_MAX];
 static EXT_RAM_BSS_ATTR cable_machine_t s_mach[CABLE_MAX_MACHINES];
 static int s_mach_n;
+// A needs frame's rows and a whole text, cleaned: static, as neither fits the cable_link task's 1 KB frames.
+static EXT_RAM_BSS_ATTR ht_need_t s_need_rows[HT_NEEDS_MAX];
+static EXT_RAM_BSS_ATTR char s_need_text[HT_NEEDS_TEXT_BYTES];
 
 static SemaphoreHandle_t s_lock;
 static TaskHandle_t s_renderer;
@@ -171,9 +174,13 @@ static void leave(void)
     s_beepq = s_wakeq = false;
     pod_read_out_t reads[POD_READS_MAX];
     const int read_n = pod_ui_take_reads(&s_pod, reads, POD_READS_MAX);   // entries read on the Pod: tell the host
+    // Whole texts to ask (needs.text), their retry included: taken at every leave, the tick's too, so it runs while the glass sleeps.
+    char asks[2][16];
+    const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
     pro_app_unlock();
     for (int i = 0; i < n; i++) perform(&q[i]);
     for (int i = 0; i < read_n; i++) pro_cable_send_notif_read(reads[i].agent, reads[i].token);
+    for (int i = 0; i < ask_n; i++) pro_cable_needs_text(asks[i]);
     if (wake) pro_app_wake();   // an alert: light a dark glass so its banner is seen
     if (beep && !pro_settings_muted() && !atomic_load(&s_updating)) audio_beep();   // and chime, unless muted
     if (lib) send_library(lib_request, lib_offset);
@@ -567,17 +574,20 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
     if (s_linked && held(id) && set_add(s_quest, id)) {
         const char *q = text && text[0] ? text : "Needs your answer";
         settle(pod_ui_question(&s_pod, id, q));
-        uint32_t h = 2166136261u;   // FNV-1a of the request id and the prompt: a lost close must not mute the next one
-        for (const char *c = request ? request : ""; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
-        h = (h ^ 0u) * 16777619u;
-        for (const char *c = q; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
-        int a = set_find(s_alerted, id);
-        const bool again = a >= 0 && s_alerted_h[a] == h;   // filed already, re-sent after a relink: no second beep
-        if (!again && set_add(s_alerted, id)) { a = set_find(s_alerted, id); s_alerted_h[a] = h; }
-        // A question is an alert unless the daemon tells it again; filed again after a relink it is the same one, and only
-        // the row returns.
-        const pod_tier_t tier = list ? POD_TIER_LIST : POD_TIER_ALERT;
-        if (pod_ui_notify_text(&s_pod, id, tier, q, true, !pro_app_asleep(), ms()) && !again) alert_locked();
+        // With needs on, the question's row is listed and rings (Q1): the stored question alone, no entry, toast or beep.
+        if (!s_pod.model.needs_on) {
+            uint32_t h = 2166136261u;   // FNV-1a of the request id and the prompt: a lost close must not mute the next one
+            for (const char *c = request ? request : ""; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+            h = (h ^ 0u) * 16777619u;
+            for (const char *c = q; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
+            int a = set_find(s_alerted, id);
+            const bool again = a >= 0 && s_alerted_h[a] == h;   // filed already, re-sent after a relink: no second beep
+            if (!again && set_add(s_alerted, id)) { a = set_find(s_alerted, id); s_alerted_h[a] = h; }
+            // A question is an alert unless the daemon tells it again; filed again after a relink it is the same one, and
+            // only the row returns.
+            const pod_tier_t tier = list ? POD_TIER_LIST : POD_TIER_ALERT;
+            if (pod_ui_notify_text(&s_pod, id, tier, q, true, !pro_app_asleep(), ms()) && !again) alert_locked();
+        }
         change();
     }
     leave();
@@ -607,6 +617,42 @@ void pro_app_focus(const char *id)
     if (!id_ok(id)) return;
     pro_app_lock();
     settle(pod_ui_focus(&s_pod, id, ms()));   // the 4 s / 0.8 s / 5 s timers are the glue's (R7, owner decision 8)
+    leave();
+}
+
+// ---- Needs you ------------------------------------------------------------------------------------------
+
+void pro_app_needs_on(bool needs, bool text)
+{
+    pro_app_lock();
+    pod_ui_needs_on(&s_pod, needs, text);
+    settle((pod_out_t){0});
+    leave();
+}
+
+// The rows, their lines cleaned as the round's ui_needs_replace cleans them. A ring is an alert (mute, the update and the
+// beep's coalescing as for any other); a page that takes the screen lights a dark glass.
+void pro_app_needs(const ht_need_t *rows, int count, int total)
+{
+    if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
+    pro_app_lock();
+    const uint32_t now = ms();
+    for (int i = 0; i < count; i++) {
+        s_need_rows[i] = rows[i];
+        recap_preview(s_need_rows[i].text, sizeof s_need_rows[i].text, rows[i].text);
+    }
+    if (pod_ui_needs(&s_pod, s_need_rows, count, total, now)) alert_locked();
+    if (pod_ui_needs_take(&s_pod, now)) s_wakeq = true;
+    settle((pod_out_t){0});
+    leave();
+}
+
+void pro_app_needs_text(const char *id, const char *text)
+{
+    pro_app_lock();
+    recap_preview(s_need_text, sizeof s_need_text, text);
+    pod_ui_needs_text(&s_pod, id, s_need_text);
+    settle((pod_out_t){0});
     leave();
 }
 
@@ -656,7 +702,9 @@ static const char *block_reason(const char *agent_id, bool *see_it)
         if (!strcmp(pa->engine, "terminal")) why = "Choose an agent pane.";
         else if (mach && !strcmp(mach->state, "offline")) why = "This computer is offline.";
         else if (mach && !strcmp(mach->state, "needs-link")) why = "Link this computer in Harness.";
-        else if (set_find(s_quest, agent_id) >= 0) why = "Answer its question first.";
+        // With needs on, who asks is the model's (a row, or a pane question's words; a library status alone is not asking).
+        else if (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : set_find(s_quest, agent_id) >= 0)
+            why = "Answer its question first.";
     }
     pro_app_unlock();
     return why;   // a literal, valid after the unlock
@@ -864,6 +912,11 @@ void pro_app_tick(void)
     // A cross-task abort (link lost, side button, nav sync) can land between leave() and pro_voice_begin claiming
     // s_open, leaving a recording with no Talk screen. A voice with neither Talk nor a sent clip is that orphan.
     const bool orphan = pro_voice_open() && !pro_voice_waiting() && !pod_ui_talking(&s_pod);
+    // A row held back (a touch under 2 s old, a finger, Talk) takes the screen once that clears, the glass asleep or not.
+    if (pod_ui_needs_take(&s_pod, now)) {
+        s_wakeq = true;
+        change();
+    }
     if (!pro_app_asleep() && pod_ui_clock_tick(&s_pod, now)) change();
     // R15: the library sweep (pod_glue.h). The request is pinned by its id; a request nobody answered is retried
     // after 3 s, one that could not be sent after 1 s.
