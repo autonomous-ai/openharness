@@ -4380,9 +4380,10 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
         const before = subs.length
         shells.set('w1:p2', 4000)
         attach(port)
-        // The agents' subscription of the second attach opens within a second (herdrSource.ts SUBSCRIBE_EVERY_MS).
-        await vi.advanceTimersByTimeAsync(1_000)
-        expect(subs).toHaveLength(before + 1)
+        // The agents' subscription of the second attach opens within a second (herdrSource.ts SUBSCRIBE_EVERY_MS). It opens
+        // after the attach's own work, so a step of exactly that second leaves no margin and fell short once on a loaded
+        // machine: the wait is on the subscription itself, bounded above that second.
+        await eventually(() => expect(subs).toHaveLength(before + 1), 2_000)
         subs[before].started()
         await eventually(async () => expect((await listed()).map(({ id }) => id)).toEqual([ID]))
         expect(asked).toEqual(['w1:p2', 'w1:p2'])
