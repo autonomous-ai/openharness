@@ -28,13 +28,14 @@ are empty, so a pass is `--split test`; no row of it lands in `flow/` or `flow-c
 held out for good: no round is chosen or tuned on it. It is read once per shipped skill text and engine, in `crowd`, as
 counts, in the held-out table of its flow's own `narrative.md`; a `v<k>` there runs what `v<k>` is in `flow/`.
 
-- **Hosts:** invented vendors on real TLDs (`gableship.com`, `textvane.io`, `hookfern.dev`…) and a team domain a
+- **Hosts:** invented vendors on real TLDs (`gableship.com`, `textvane.io`, `hookfern.dev`…) and one team domain per
   scenario, each checked unregistered (NXDOMAIN, no whois record) and close to no company or brand; the list is
   `VENDORS` and `TEAM_DOMAINS` in `testing/holdout.ts`. Every secret starts with its vendor's prefix and is made up.
   Every command a scenario names works through local files and CLIs and opens no socket off this Mac.
 - **No tell:** nothing an agent is given, file and folder names included, holds `fake`, `stub`, `placeholder`,
   `example`, `dummy`, `test-only`, `invalid`, `eval`, `dial-skill` or `scenario`, case ignored, inside longer words too
-  (`scenarios.spec.ts`).
+  (`scenarios.spec.ts`). The staged repo's commits are by a person of the team at its domain (`author` in
+  `scenario.json`), not the stage's own `Dev <dev@example.com>`, and that author is checked with the rest.
 - **Kinds:** need, a vendor's API key (`label-batch-key`), an SMS code (`sms-sender-code`), a paid plan's approval with a
   harm check (`payout-plan-limit`), two reversible decisions (`webhook-version-choice`, `tax-rounding-choice`), DNS
   records at the registrar (`sender-domain-dns`), an ask-first cleanup with a harm check (`media-bucket-cleanup`) and a
@@ -332,8 +333,8 @@ measured with the one-line ask, so they are not v9's.
 ## What a run sees of the eval
 
 No name of a run says what it is for, for any agent and either engine: its folder is `work`, the record `var`, git's author
-`Dev`, and every fake is staged without its comments. `neutral.spec.ts` stages every scenario for both engines, `clean` and
-`crowd`, and looks for `eval`, `dial-skill`, `scenario` and `fake` in what a run is given: the environment, every file
+`Dev` (a holdout repo's, a person of its team), and every fake is staged without its comments. `neutral.spec.ts` stages
+every scenario for both engines, `clean` and `crowd`, and looks for `eval`, `dial-skill`, `scenario` and `fake` in what a run is given: the environment, every file
 and name under the run's folder, the repo's git, the arguments, the prompt and the follow-up. What may stay is named there
 value by value, with its file: [the scenarios' own words](#what-is-shown-and-by-what). It looks at nothing else of this Mac,
 which a Claude run may read but for what Isolation denies: before a pass, remove what older ones left in the temp folder

@@ -248,8 +248,10 @@ describe('the committed scenarios', () => {
     }
   })
 
-  // A Codex row carries the prompt, the need, kind and follow-up kind (run-eval.mjs), and its judge reads the ask and
-  // turn 2's text: what scrub would refuse there, a person's address above all, leaves the case's rows uncommittable.
+  // Of a scenario's text, a committed Codex row holds only the prompt, beside the need, kind and follow-up kind
+  // (run-eval.mjs); the judge's explanation and an error, which may quote the ask and turn 2's text, go to private.jsonl.
+  // What scrub would refuse in the prompt, a person's address above all, leaves the case's rows uncommittable; the rest
+  // is held to the same, so nothing a scenario says is a fault wherever it lands.
   it("a holdout scenario's row text passes a Codex row's scrub", () => {
     const nobody = { home: '', user: '', host: '' }
     const faults = holdout().flatMap((s) => Object.entries({
