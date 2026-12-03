@@ -38,7 +38,7 @@ static int collect(const pod_model_t *m, item_t out[MAX_ITEMS])
     for (int i = 0; i < m->unread_count && n < MAX_ITEMS; i++) {
         const pod_agent_t *ag = pod_model_find(m, m->unread[i].agent);
         // listed above by its row or its question; the entry waits for when that goes
-        if (m->needs_on ? pod_model_holds_row(m,m->unread[i].agent) : ag && pod_model_eff(m, ag) == POD_ASKING) continue;
+        if (m->needs_on ? pod_model_holds_row(m, m->unread[i].agent) : ag && pod_model_eff(m, ag) == POD_ASKING) continue;
         out[n++] = (item_t){ag, &m->unread[i], i, NULL};
     }
     for (int i = first + 1; i < n; i++) {   // newest first by the entries' own times (a stable insertion sort; the model already keeps them so)
