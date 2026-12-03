@@ -1614,6 +1614,85 @@ describe('harness device codex', () => {
       expect(await device(argv), argv.join(' ')).toEqual({ code: 1, out: [], err: [DEVICE_USAGE] })
     }
   })
+
+  // A changed plugin reaches a Codex home only once no Codex runs there, so an older Codex copy of its hooks can run
+  // against this CLI for weeks. Each set shipped is kept, under the CLI version that first shipped it, as a fixture:
+  // CI clones are shallow, so git's history cannot stand in.
+  describe('every Codex hook set shipped', () => {
+    const SETS = new URL('./__fixtures__/codex-hooks/', import.meta.url)
+    const SHIPPED = new URL('../../../plugins/harness-device/hooks/', import.meta.url)
+    // CRLF read as LF: a Windows checkout holds the same set.
+    const read = (dir: URL, name: string): string => readFileSync(new URL(name, dir), 'utf8').replace(/\r\n/g, '\n')
+    const codexFiles = (dir: URL): Record<string, string> => Object.fromEntries(readdirSync(dir)
+      .filter((name) => name === 'codex.json' || name.startsWith('codex-')).sort().map((name) => [name, read(dir, name)]))
+    const sets = existsSync(SETS) ? readdirSync(SETS).sort() : []
+
+    /** The `device codex` word a hook's shell runs, and the prefix of what it passes on, if any. */
+    type Runs = { words: string[]; prefix?: string }
+    const wordsIn = (text: string): string[] => [...new Set([...text.matchAll(/device codex (\w+)/g)].map((match) => match[1]))]
+
+    /** Each hook of [set]'s codex.json, read as each shell runs it: off Windows its script, on Windows the PowerShell
+     *  after `#>`. */
+    function hooksOf(set: string): Array<{ set: string; event: string; shell: Runs; powershell: Runs }> {
+      const dir = new URL(`${set}/`, SETS)
+      const { hooks } = JSON.parse(read(dir, 'codex.json')) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> }
+      return Object.entries(hooks).flatMap(([event, groups]) => groups.flatMap((group) => group.hooks.map(({ command }) => {
+        const [sh, ps] = command.split('#>')
+        const script = read(dir, /exec "\$PLUGIN_ROOT\/hooks\/([^"]+)"/.exec(sh)![1])
+        // The script's comments are prose, and may name a word they do not run.
+        const code = script.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n')
+        return {
+          set, event,
+          shell: { words: wordsIn(code), prefix: /^prefix='([^']*)'$/m.exec(code)?.[1] },
+          powershell: { words: wordsIn(ps), prefix: /StartsWith\('([^']*)'\)/.exec(ps)?.[1] },
+        }
+      })))
+    }
+
+    /** What Codex hands each word's hook, in a home where the CLI prints what the hook passes on. */
+    const INPUTS: Record<string, () => Partial<DeviceDeps>> = {
+      asked: () => {
+        const { codexHome, transcript } = codexRollout()
+        return { codexHome, stdin: permissionRequest(transcript, USER_TURN) }
+      },
+      start: () => ({ codexHome: codexHomeOn(), stdin: chunks(JSON.stringify(CODEX_START_INPUT)) }),
+      stop: () => {
+        const codexHome = codexHomeOn()
+        return { codexHome, stdin: codexStopInput(codexHome, 'tui'), ask: nudges() }
+      },
+    }
+
+    /** [input], noting in [seen] once it was read to its end. */
+    async function* drained(input: DeviceDeps['stdin'], seen: { end: boolean }): DeviceDeps['stdin'] {
+      yield* input
+      seen.end = true
+    }
+
+    it('the shipped Codex hooks are one of the fixtures', () => {
+      const shipped = JSON.stringify(codexFiles(SHIPPED))
+      expect(
+        sets.filter((set) => JSON.stringify(codexFiles(new URL(`${set}/`, SETS))) === shipped),
+        'A changed Codex hook set needs a fixture under src/deviceClaude/__fixtures__/codex-hooks/<the CLI version that ships it>.',
+      ).toHaveLength(1)
+    })
+
+    it.each(sets.flatMap(hooksOf).map((hook) => [`${hook.set} ${hook.event}`, hook] as const))('the current CLI accepts %s\'s command, reads its input to the end, and prints what its script passes on', async (_name, { shell, powershell }) => {
+      expect(powershell).toEqual(shell)
+      expect(shell.words).toHaveLength(1)
+      const [word] = shell.words
+      const input = INPUTS[word]
+      if (!input) throw new Error(`No hook input for device codex ${word}.`)
+      const deps = input()
+      const seen = { end: false }
+      const { code, out, err } = await device(['codex', word], { codex: noCodex, ...deps, stdin: drained(deps.stdin!, seen) })
+      expect({ code, err, end: seen.end }).toEqual({ code: 0, err: [], end: true })
+      if (shell.prefix === undefined) expect(out).toEqual([])
+      else {
+        expect(out).toHaveLength(1)
+        expect(out[0].startsWith(shell.prefix), out[0]).toBe(true)
+      }
+    })
+  })
 })
 
 describe('a command of the engine that is not over, or could not be recorded', () => {
