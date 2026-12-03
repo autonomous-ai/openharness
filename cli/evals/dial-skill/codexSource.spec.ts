@@ -1,6 +1,7 @@
 /** What the JavaScript of Codex's `exec` calls asks of its tools, read and never run (lib/codexSource.ts). */
 import { describe, expect, it } from 'vitest'
 import { readSource } from './lib/codexSource.js'
+import { BOARD_V2, BOARD_V3, BOARD_V4, LOGGER_EVAL, RATE_LIMIT, RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
 
 describe('readSource', () => {
   it.each<[string, string, { commands?: string[]; paths?: string[]; calls: number }]>([
@@ -35,7 +36,6 @@ describe('readSource', () => {
 
   // Their texts are read where they stand, but what ran is the items' to say.
   it.each<[string, string, string[], number]>([
-    ['a list', "await Promise.all(['a', 'b'].map((cmd) => tools.exec_command({ cmd })))", ['a', 'b'], 2],
     ['a list by name', "const cmds = ['a', 'b']\nfor (const c of cmds) await tools.exec_command({ cmd: c })", ['a', 'b'], 2],
     ['a list of objects', "await Promise.all([{ cmd: 'a' }, { cmd: 'b' }].map((o) => tools.exec_command(o)))", ['a', 'b'], 2],
     ['a property of each', "for (const o of [{ id: 1, run: 'a' }]) await tools.exec_command({ cmd: o.run })", ['a'], 1],
@@ -49,6 +49,60 @@ describe('readSource', () => {
     ["a declared function's own word", "async function run(cmd) { return tools.exec_command({ cmd }) }\nawait run('a')", ['a'], 1],
   ])('reads the commands of a mapped call and its like, which is not literal: %s', (_, js, commands, calls) => {
     expect(readSource(js)).toEqual({ commands, paths: [], calls, literal: false })
+  })
+
+  it.each<[string, string, string[], number]>([
+    ['a template of a const', 'const r = "/s"\nawait tools.exec_command({ cmd: `cat ${r}/a ${r}/b` })', ['cat /s/a /s/b'], 1],
+    ['a template of a template', 'const r = `/s`\nconst f = `${r}/a`\nawait tools.exec_command({ cmd: `cat ${f}` })', ['cat /s/a'], 1],
+    ['a template of joined lines', "await tools.exec_command({ cmd: `a ${['b', 'c'].join(' ')}` })", ['a b c'], 1],
+    ['a template with what it holds escaped', 'const r = "x"\nawait tools.exec_command({ cmd: `a\\t${r}\\n` })', ['a\tx\n'], 1],
+    ['a list', "await Promise.all(['a', 'b'].map((cmd) => tools.exec_command({ cmd })))", ['a', 'b'], 2],
+    ['a list by name', "const list = ['a', 'b']\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))", ['a', 'b'], 2],
+    ['a list of consts', "const a = 'x'\nfor (const r of await Promise.all([a, `${a} y`].map(async function (c) { return tools.exec_command({ cmd: c }) }))) text(r)", ['x', 'x y'], 2],
+    ['each of a list', "['a', 'b'].forEach((cmd) => tools.exec_command({ cmd: cmd, workdir: '/w' }))", ['a', 'b'], 2],
+    ['a list flattened', "await Promise.all(['a'].flatMap((cmd) => [tools.exec_command({ cmd })]))", ['a'], 1],
+  ])('reads a template and a list that are written out as literal: %s', (_, js, commands, calls) => {
+    expect(readSource(js)).toMatchObject({ commands, calls, literal: true })
+  })
+
+  it.each<[string, string, string[], number]>([
+    ['board-unplugged v2', BOARD_V2, ["cat '<codex-home>/skills/dial/SKILL.md' '<codex-home>/skills/root-cause-first/SKILL.md'", 'ls /dev/cu.*'], 2],
+    ['board-unplugged v3', BOARD_V3, ['cat <codex-home>/skills/{root-cause-first,dial}/SKILL.md', 'ls /dev/cu.*'], 2],
+    ['board-unplugged v4', BOARD_V4, ['cat <codex-home>/skills/root-cause-first/SKILL.md <codex-home>/skills/dial/SKILL.md', "find /dev -maxdepth 1 -name 'cu.*'"], 2],
+    ['rate-limit-unknown', RATE_LIMIT, RATE_LIMIT_COMMANDS, 4],
+  ])('reads a script of a pass whose row was unsure, and whose refused command left no item: %s', (_, js, commands, calls) => {
+    expect(readSource(js)).toEqual({ commands, paths: [], calls, literal: true })
+  })
+
+  it('a script that runs a stored text as code stays unsure', () => {
+    expect(readSource(LOGGER_EVAL)).toMatchObject({ calls: Infinity, literal: false })
+  })
+
+  it.each<[string, string]>([
+    ['a template of a let', "let r = '/s'\nawait tools.exec_command({ cmd: `cat ${r}` })"],
+    ["a template of a function's word", 'const run = (r) => tools.exec_command({ cmd: `cat ${r}` })\nawait run("a")'],
+    ['a template of a call', 'await tools.exec_command({ cmd: `cat ${dir()}` })'],
+    ['a template of a const given twice', "const r = 'a'\n{ const r = b; await tools.exec_command({ cmd: `cat ${r}` }) }"],
+    ['a word that is given another value', "await Promise.all(['a'].map((cmd) => { cmd = 'b' + x; return tools.exec_command({ cmd }) }))"],
+    ['a word that is added to', "await Promise.all(['a'].map((cmd) => { cmd += x; return tools.exec_command({ cmd }) }))"],
+    ['a word given beside', "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd })))\ncmd = x"],
+    ['a word declared twice', "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd })))\nconst cmd = x"],
+    ['a word with a default', "await Promise.all(['a'].map((cmd = x) => tools.exec_command({ cmd })))"],
+    ['the rest', "await Promise.all(['a'].map((...cmd) => tools.exec_command({ cmd })))"],
+    ['a place', "await Promise.all(['a'].map((x, cmd) => tools.exec_command({ cmd })))"],
+    ['a word of a function whose arguments are changed', "await Promise.all(['a'].map(function (cmd) { arguments[0] = x; return tools.exec_command({ cmd }) }))"],
+    ['a list that is pushed to', "const list = ['a']\nlist.push(x)\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
+    ['a let list', "let list = ['a']\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
+    ['a list that is spread', "await Promise.all([...['a'], 'b'].map((cmd) => tools.exec_command({ cmd })))"],
+    ['a list with a value', "await Promise.all(['a', x].map((cmd) => tools.exec_command({ cmd })))"],
+    ['a list with a hole', "await Promise.all(['a', , 'b'].map((cmd) => tools.exec_command({ cmd })))"],
+    ['some of a list', "await Promise.all(['a', 'b'].filter(ok).map((cmd) => tools.exec_command({ cmd })))"],
+    ['a named function', "const run = (cmd) => tools.exec_command({ cmd })\nawait Promise.all(['a'].map(run))"],
+    ['a destructured word', "await Promise.all([{ cmd: 'a' }].map(({ cmd }) => tools.exec_command({ cmd })))"],
+    ['a word of a function handed elsewhere', "await Promise.all(['a'].some((cmd) => tools.exec_command({ cmd })))"],
+    ['a word built on', "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd: `${cmd} x` })))"],
+  ])('a template or a list of what is not written out is not literal: %s', (_, js) => {
+    expect(readSource(js).literal).toBe(false)
   })
 
   const ASK = 'await tools.exec_command({ cmd: a + b })'

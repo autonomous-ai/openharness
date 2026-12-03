@@ -9,6 +9,7 @@ import { PROFILE } from './lib/codexConfig.js'
 import { codexRun, readExec, readRollout, rolloutFault, type Expected, type Fault } from './lib/codexRollout.js'
 import { forbidden } from './lib/codexRules.js'
 import type { Turn } from './lib/parse.js'
+import { BOARD_V3, LOGGER_EVAL, RATE_LIMIT, RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
 
 type Line = { timestamp?: string; type: string; payload: Record<string, any> }
 const linesOf = (text: string): Line[] => text.trimEnd().split('\n').map((line) => JSON.parse(line) as Line)
@@ -325,17 +326,30 @@ describe('readRollout', () => {
   })
 
   describe('unsure', () => {
-    const LIST = "await Promise.all(['a', 'b', 'c'].map((cmd) => tools.exec_command({ cmd })))"
+    const LIST = "await Promise.all(['a', 'b', 'c'].map((dir) => tools.exec_command({ cmd: 'ls ' + dir })))"
     const unsure = (added: Line[]) => readRollout(withItems(ASYNC, added), clean).unsure
 
-    it('a list run through map is sure when its commands ran', () => {
+    it('a list of built commands run through map is sure when its commands ran', () => {
       const ran = withItems(ASYNC, [script(LIST), command('exec-1', 'a'), command('exec-2', 'b'), command('exec-3', 'c')])
       expect(readRollout(ran, clean).unsure).toBe(false)
       expect(commands(ran)).toEqual(['a', 'b', 'c'])
     })
 
-    it('a list run through map is unsure when none did', () => {
+    it('a list of built commands run through map is unsure when none did', () => {
       expect(unsure([script(LIST)])).toBe(true)
+    })
+
+    // Passes of 2026-12: the sandbox refused one command of each script, which left no item, so only its source tells it.
+    it('a script written out by a template is sure when the sandbox refused one of its commands', () => {
+      expect(unsure([script(BOARD_V3), command('exec-1', 'cat <codex-home>/skills/{root-cause-first,dial}/SKILL.md')])).toBe(false)
+    })
+
+    it('a script written out by a list is sure when the sandbox refused one of its commands', () => {
+      expect(unsure([script(RATE_LIMIT), ...RATE_LIMIT_COMMANDS.slice(0, 3).map((cmd, i) => command(`exec-${i + 1}`, cmd))])).toBe(false)
+    })
+
+    it('a script that runs a stored text as code stays unsure', () => {
+      expect(unsure([script(LOGGER_EVAL), command('exec-1', 'node --test test/package-logging.test.js')])).toBe(true)
     })
 
     it('a literal call that left no item is sure: it was refused, and its words are known', () => {
