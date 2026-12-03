@@ -129,6 +129,13 @@ bool pro_cable_request_library(int offset, uint32_t request) {
     return LIB.ok;
 }
 bool pro_cable_library_supported(void) { return LIB.supported; }
+static struct { int n; char id[8][16]; } NT;   // the needs.text asks, in order
+bool pro_cable_needs_text(const char *id) {
+    CHECK(LOCK_DEPTH == 0);
+    if (NT.n < 8) snprintf(NT.id[NT.n], sizeof NT.id[0], "%s", id);
+    NT.n++;
+    return true;
+}
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
@@ -2616,6 +2623,160 @@ static void console_tile_long_press_is_a_tap(void) {
     CHECK(top() == POD_V_AGENT && R.begins == 0 && !pod_ui_talking(&U));
 }
 
+// ---- Needs you rows: the cable's frames through pro_app ----------------------------------------------------------
+static ht_need_t need_row(const char *id, const char *agent, uint8_t kind, uint8_t act, bool take, bool ring) {
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.id, sizeof r.id, "%s", id);
+    snprintf(r.agent, sizeof r.agent, "%s", agent);
+    snprintf(r.name, sizeof r.name, "Bravo");
+    snprintf(r.engine, sizeof r.engine, "codex");
+    snprintf(r.text, sizeof r.text, "Ship it?");
+    r.kind = kind;
+    r.act = act;
+    r.take = take;
+    r.ring = ring;
+    return r;
+}
+// Home, linked, nothing beeped yet, and a welcome that named needs and needsText.
+static void needs_setup(void) {
+    notif_setup();
+    memset(&NT, 0, sizeof NT);
+    pro_app_needs_on(true, true);
+    CHECK(LOCK_DEPTH == 0);
+}
+static const char *asks_of(const char *agent) { return pod_model_asks(&U.model, pod_model_find(&U.model, agent)); }
+
+// A ringing row beeps once and wakes the glass; mute keeps the wake; rings within the coalescing beep once.
+static void rows_ring_beep_wake(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, true);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, true);
+    pro_app_sleep();
+    pro_app_needs(&c1, 1, 1);
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && !pro_app_asleep() && !pod_ui_card_up(&U));
+    now += 1000;
+    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    CHECK(BEEPS == 1);   // coalesced
+    // The same rows without a ring: no beep, no wake.
+    c1.ring = c2.ring = false;
+    pro_app_sleep();
+    now += POD_BEEP_COALESCE_MS;
+    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    CHECK(BEEPS == 1 && pro_app_asleep());
+    // Muted: the wake, no beep.
+    MUTED = true;
+    c1.ring = true;
+    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    CHECK(BEEPS == 1 && !pro_app_asleep());
+}
+
+// A row that may take the screen takes it and lights a dark glass, at its frame or, held back, at the tick that clears it.
+static void take_wakes_asleep(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_sleep();
+    pro_app_needs(&c1, 1, 1);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pro_app_asleep() && BEEPS == 0);
+    // A touch under 2 s old holds the next one back; the glass sleeps meanwhile and the tick still takes it.
+    needs_setup();
+    U.touched = true;
+    U.last_touch_ms = now;
+    const uint32_t touched = now;
+    pro_app_sleep();
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && pro_app_asleep());
+    now = touched + HT_NEEDS_QUIET_MS - 1;
+    pro_app_tick();
+    CHECK(!pod_ui_card_up(&U) && pro_app_asleep());
+    now = touched + HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pro_app_asleep() && pro_app_test_take_dirty());
+}
+
+// The page's whole text and the next card's are asked after the unlock; one retry a second later, the glass asleep or not.
+static void text_asks_sent(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs((ht_need_t[]){c1, c2}, 2, 2);
+    CHECK(pod_ui_card_up(&U) && NT.n == 2 && !strcmp(NT.id[0], "c1") && !strcmp(NT.id[1], "c2"));
+    pro_app_needs_text("c1", "The whole text.");
+    pro_app_sleep();
+    now += HT_NEEDS_TEXT_RETRY_MS - 1;
+    pro_app_tick();
+    CHECK(NT.n == 2);
+    now += 1;
+    pro_app_tick();
+    CHECK(NT.n == 3 && !strcmp(NT.id[2], "c2"));   // the landed one is not asked again
+    now += 5000;
+    pro_app_tick();
+    CHECK(NT.n == 3);
+}
+
+// A row's line and a whole text are cleaned as the round cleans them: whitespace collapsed, ends trimmed.
+static void text_cleaned(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    snprintf(c1.text, sizeof c1.text, "  Ship\n\n it\t now?  ");
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!strcmp(U.model.needs.row[0].text, "Ship it now?"));
+    pro_app_needs_text("c1", "The\n whole   text.\n");
+    const ht_need_text_t *t = ht_need_texts_of(&U.model.texts, "c1");
+    CHECK(t && !strcmp(t->text, "The whole text."));
+}
+
+// Q1: with needs on, a pane question's frame is the stored question alone: the face asks with its words at once, its
+// row's line once the row lands, and the row is what rings. Without needs, today's alert.
+static void pane_question_quiet(void) {
+    notif_room();
+    memset(&NT, 0, sizeof NT);
+    pro_app_needs_on(true, true);
+    pro_app_question("a3", "r1", "Which branch?", false);
+    render();
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 0 && !banner() && !pod_model_unread_find(&U.model, "a3") && U.model.unread_count == 0);
+    CHECK(asks_of("a3") && !strcmp(asks_of("a3"), "Which branch?"));
+    ht_need_t p = need_row("p1", "a3", HT_NEED_PANE, 0, false, true);
+    snprintf(p.text, sizeof p.text, "Pick a branch");
+    pro_app_needs(&p, 1, 1);
+    CHECK(asks_of("a3") && !strcmp(asks_of("a3"), "Pick a branch") && BEEPS == 1);
+    notif_room();
+    pro_app_question("a3", "r1", "Which branch?", false);
+    render();
+    CHECK(BEEPS == 1 && banner() && pod_model_unread_find(&U.model, "a3"));
+}
+
+// The gate's "Answer its question first." reads who asks: a row, or a pane question's words; a library status alone is not asking.
+static void gate_reads_rows(void) {
+    needs_setup();
+    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    pro_app_needs(NULL, 0, 0);
+    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    pro_app_question("a1", "r1", "Which?", false);
+    CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    pro_app_question_close("a1");
+    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5}};
+    pro_app_library(lib, 1, 0, 1);
+    CHECK(pro_app_voice_block_reason("a2") == NULL);
+}
+
+// A welcome without needs: the rows and the screen go, and a late frame brings none back.
+static void welcome_without_needs(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U) && U.model.needs.count == 1);
+    (void)pro_app_test_take_dirty();
+    pro_app_needs_on(false, false);
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && U.model.needs.count == 0 && pro_app_test_take_dirty());
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -2666,6 +2827,9 @@ int main(int argc, char **argv) {
         {"ota_notifications_quiet", ota_notifications_quiet}, {"updated_notice", updated_notice},
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
+        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
+        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"gate_reads_rows", gate_reads_rows},
+        {"welcome_without_needs", welcome_without_needs},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;
