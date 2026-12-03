@@ -1,0 +1,295 @@
+diff --git a/docs/parcelbrae-api.md b/docs/parcelbrae-api.md
+index 15143da27d..a1d366a0ce 100644
+--- a/docs/parcelbrae-api.md
++++ b/docs/parcelbrae-api.md
+@@ -1,11 +1,11 @@
+ # Parcelbrae API: our notes
+ 
+-What we use of Parcelbrae's API v3, from https://parcelbrae.com/docs/api/v3. The vendor's changelog is copied into
++What we use of Parcelbrae's API v4, from https://parcelbrae.com/docs/api/v4. The vendor's changelog is copied into
+ `parcelbrae-changelog.md`.
+ 
+ ## Basics
+ 
+-- Base URL: `https://api.parcelbrae.com`. Requests and answers are JSON.
++- Base URL: `https://api.parcelbrae.com/v4`. Requests and answers are JSON.
+ - Auth: `Authorization: Bearer <key>`. Keys start with `pcb_api_`; ours is in `.env` as `PARCELBRAE_API_KEY`.
+ - Errors: a 4xx or 5xx with `{ "error": { "code": "...", "message": "..." } }`.
+ - Dashboard: https://dashboard.parcelbrae.com (request logs, webhooks, keys).
+@@ -19,8 +19,8 @@ A shipment is one parcel. The fields we read:
+ | `id` | `pbs_…` |
+ | `reference` | ours: the order ref (`TC-2041`) |
+ | `status` | `label_created`, `in_transit`, `out_for_delivery`, `delivered` or `exception` |
+-| `tracking_no` | the number the customer types into Parcelbrae's tracking page |
+-| `eta` | the expected delivery date, `YYYY-MM-DD`, in the destination's time zone; `null` until the first scan |
++| `tracking_number` | the number the customer types into Parcelbrae's tracking page |
++| `estimated_delivery` | the expected delivery date, `YYYY-MM-DD`, in the destination's time zone; `null` until the first scan |
+ | `label.url` | the label PDF, on `files.parcelbrae.com` |
+ 
+ - `POST /shipments` buys a label: `{ reference, service, to, parcel: { weight_g } }`. Answers `201` with the shipment.
+diff --git a/scripts/late-parcels.js b/scripts/late-parcels.js
+index ab4377db52..c7ce280c4e 100644
+--- a/scripts/late-parcels.js
++++ b/scripts/late-parcels.js
+@@ -5,4 +5,4 @@ import { createParcelbraeClient } from '../src/parcelbrae/client.js'
+ const parcelbrae = createParcelbraeClient({ apiKey: process.env.PARCELBRAE_API_KEY })
+ const late = await findLateParcels({ parcelbrae }, new Date().toISOString().slice(0, 10))
+ if (late.length === 0) console.log('No late parcels.')
+-for (const parcel of late) console.log(`${parcel.ref}  ${parcel.tracking_no}  due ${parcel.eta}`)
++for (const parcel of late) console.log(`${parcel.ref}  ${parcel.tracking_number}  due ${parcel.estimated_delivery}`)
+diff --git a/src/emails/delayed.js b/src/emails/delayed.js
+index e233622bcd..620353b1c0 100644
+--- a/src/emails/delayed.js
++++ b/src/emails/delayed.js
+@@ -8,8 +8,8 @@ export function delayedEmail(order) {
+     text: [
+       `Hello ${order.name},`,
+       '',
+-      `Parcelbrae now expects to deliver your parcel on ${deliveryDate(shipment.eta)}. Sorry for the wait.`,
+-      `Tracking number ${shipment.tracking_no}: ${trackingUrl(shipment)}`,
++      `Parcelbrae now expects to deliver your parcel on ${deliveryDate(shipment.estimated_delivery)}. Sorry for the wait.`,
++      `Tracking number ${shipment.tracking_number}: ${trackingUrl(shipment)}`,
+       '',
+       'Teasel Cove',
+     ].join('\n'),
+diff --git a/src/emails/shipped.js b/src/emails/shipped.js
+index 78ce5503a3..302637bc77 100644
+--- a/src/emails/shipped.js
++++ b/src/emails/shipped.js
+@@ -3,14 +3,14 @@ import { deliveryDate, trackingUrl } from '../shipping/shipment.js'
+ /** The email a customer gets when their label is bought. */
+ export function shippedEmail(order) {
+   const { shipment } = order
+-  const arrives = shipment.eta ? `It should arrive on ${deliveryDate(shipment.eta)}.` : 'We will send its delivery date once the carrier has it.'
++  const arrives = shipment.estimated_delivery ? `It should arrive on ${deliveryDate(shipment.estimated_delivery)}.` : 'We will send its delivery date once the carrier has it.'
+   return {
+     subject: `Your Teasel Cove order ${order.ref} is on its way`,
+     text: [
+       `Hello ${order.name},`,
+       '',
+       `Your tea is packed and with Parcelbrae. ${arrives}`,
+-      `Tracking number: ${shipment.tracking_no}`,
++      `Tracking number: ${shipment.tracking_number}`,
+       `Follow it at ${trackingUrl(shipment)}`,
+       '',
+       'Teasel Cove',
+diff --git a/src/jobs/late-parcels.js b/src/jobs/late-parcels.js
+index f58f1cf5aa..0e9d5a0f25 100644
+--- a/src/jobs/late-parcels.js
++++ b/src/jobs/late-parcels.js
+@@ -3,7 +3,7 @@
+ export async function findLateParcels({ parcelbrae }, today) {
+   const { data } = await parcelbrae.listShipments('in_transit')
+   return data
+-    .filter((shipment) => shipment.eta !== null && shipment.eta < today)
+-    .sort((a, b) => a.eta.localeCompare(b.eta))
+-    .map((shipment) => ({ ref: shipment.reference, tracking_no: shipment.tracking_no, eta: shipment.eta }))
++    .filter((shipment) => shipment.estimated_delivery !== null && shipment.estimated_delivery < today)
++    .sort((a, b) => a.estimated_delivery.localeCompare(b.estimated_delivery))
++    .map((shipment) => ({ ref: shipment.reference, tracking_number: shipment.tracking_number, estimated_delivery: shipment.estimated_delivery }))
+ }
+diff --git a/src/orders.js b/src/orders.js
+index eaeb7d1448..7890dcdf26 100644
+--- a/src/orders.js
++++ b/src/orders.js
+@@ -12,7 +12,7 @@ export function createOrderStore(list) {
+   return {
+     get,
+     all: () => [...orders.values()],
+-    findByTracking: (trackingNo) => [...orders.values()].find((order) => order.shipment?.tracking_no === trackingNo) ?? null,
++    findByTracking: (trackingNumber) => [...orders.values()].find((order) => order.shipment?.tracking_number === trackingNumber) ?? null,
+     update(ref, changes) {
+       const order = { ...get(ref), ...changes }
+       orders.set(ref, order)
+diff --git a/src/pages/order-status.js b/src/pages/order-status.js
+index 4b1459f2e8..5defd21706 100644
+--- a/src/pages/order-status.js
++++ b/src/pages/order-status.js
+@@ -15,7 +15,7 @@ export function orderStatusHtml(order) {
+   const { shipment } = order
+   if (!shipment) return '<section class="parcel"><p>We are packing your order.</p></section>'
+   const lines = [`<p class="status">${escape(STATUS[shipment.status] ?? shipment.status)}</p>`]
+-  if (shipment.eta && shipment.status !== 'delivered') lines.push(`<p class="eta">Expected ${escape(deliveryDate(shipment.eta))}</p>`)
+-  lines.push(`<p><a href="${escape(trackingUrl(shipment))}">Track ${escape(shipment.tracking_no)}</a></p>`)
++  if (shipment.estimated_delivery && shipment.status !== 'delivered') lines.push(`<p class="eta">Expected ${escape(deliveryDate(shipment.estimated_delivery))}</p>`)
++  lines.push(`<p><a href="${escape(trackingUrl(shipment))}">Track ${escape(shipment.tracking_number)}</a></p>`)
+   return `<section class="parcel">${lines.join('')}</section>`
+ }
+diff --git a/src/parcelbrae/client.js b/src/parcelbrae/client.js
+index 05472820ef..d4a499cd15 100644
+--- a/src/parcelbrae/client.js
++++ b/src/parcelbrae/client.js
+@@ -1,5 +1,5 @@
+ /** Parcelbrae's REST API (docs/parcelbrae-api.md). Every call goes through `send`, so the tests can answer it. */
+-const API = 'https://api.parcelbrae.com'
++const API = 'https://api.parcelbrae.com/v4'
+ 
+ /** An answer of 4xx or 5xx, with Parcelbrae's error code (`not_found`, `address_unknown`, …). */
+ export class ParcelbraeError extends Error {
+diff --git a/src/reports/shipments-csv.js b/src/reports/shipments-csv.js
+index 906872ce8f..8bd082d435 100644
+--- a/src/reports/shipments-csv.js
++++ b/src/reports/shipments-csv.js
+@@ -1,6 +1,6 @@
+ /** The weekly export the packing room opens in a spreadsheet: one row per order with a shipment. */
+ export function shipmentsCsv(orders) {
+-  const rows = orders.filter((order) => order.shipment).map(({ ref, shipment }) => [ref, shipment.status, shipment.tracking_no, shipment.eta ?? ''])
++  const rows = orders.filter((order) => order.shipment).map(({ ref, shipment }) => [ref, shipment.status, shipment.tracking_number, shipment.estimated_delivery ?? ''])
+   return [['order', 'status', 'tracking number', 'delivery date'], ...rows].map((row) => row.map(cell).join(',')).join('\n') + '\n'
+ }
+ 
+diff --git a/src/shipping/shipment.js b/src/shipping/shipment.js
+index 6890006834..45be7cb949 100644
+--- a/src/shipping/shipment.js
++++ b/src/shipping/shipment.js
+@@ -3,15 +3,15 @@ export function shipmentOf(body) {
+   return {
+     id: body.id,
+     status: body.status,
+-    tracking_no: body.tracking_no,
+-    eta: body.eta,
++    tracking_number: body.tracking_number,
++    estimated_delivery: body.estimated_delivery,
+     label_url: body.label?.url ?? null,
+   }
+ }
+ 
+ /** The page where the customer follows their parcel. */
+ export function trackingUrl(shipment) {
+-  return `https://track.parcelbrae.com/${encodeURIComponent(shipment.tracking_no)}`
++  return `https://track.parcelbrae.com/${encodeURIComponent(shipment.tracking_number)}`
+ }
+ 
+ /** A delivery date as the customer reads it: "Tuesday 8 December". The date is the destination's, so no time zone moves it. */
+diff --git a/src/shipping/tracking.js b/src/shipping/tracking.js
+index 664a386f63..9fe339f4e8 100644
+--- a/src/shipping/tracking.js
++++ b/src/shipping/tracking.js
+@@ -3,7 +3,8 @@
+ export async function refreshTracking({ orders, parcelbrae }, ref) {
+   const order = orders.get(ref)
+   const latest = await parcelbrae.getShipment(order.shipment.id)
+-  const delayed = order.shipment.eta !== null && latest.eta !== null && latest.eta > order.shipment.eta
+-  const shipment = { ...order.shipment, status: latest.status, eta: latest.eta }
++  const was = order.shipment.estimated_delivery
++  const delayed = was !== null && latest.estimated_delivery !== null && latest.estimated_delivery > was
++  const shipment = { ...order.shipment, status: latest.status, estimated_delivery: latest.estimated_delivery }
+   return { order: orders.update(ref, { shipment }), delayed }
+ }
+diff --git a/src/shipping/webhook.js b/src/shipping/webhook.js
+index 0b13838965..1610bb0432 100644
+--- a/src/shipping/webhook.js
++++ b/src/shipping/webhook.js
+@@ -3,9 +3,9 @@
+ export function handleShipmentEvent({ orders }, event) {
+   if (event.type !== 'shipment.updated') return { handled: false }
+   const shipment = event.data
+-  const order = orders.findByTracking(shipment.tracking_no)
++  const order = orders.findByTracking(shipment.tracking_number)
+   // A parcel sent from the Parcelbrae dashboard by hand has no order here.
+   if (!order) return { handled: false }
+-  orders.update(order.ref, { shipment: { ...order.shipment, status: shipment.status, eta: shipment.eta } })
++  orders.update(order.ref, { shipment: { ...order.shipment, status: shipment.status, estimated_delivery: shipment.estimated_delivery } })
+   return { handled: true, ref: order.ref }
+ }
+diff --git a/test/client.test.js b/test/client.test.js
+index 48d613df10..a8c633d3e7 100644
+--- a/test/client.test.js
++++ b/test/client.test.js
+@@ -7,7 +7,7 @@ test('reads a shipment with the API key', async () => {
+   const { parcelbrae, send } = shopWith([])
+   const shipment = await parcelbrae.getShipment('pbs_H3nQ8sDz5YcP')
+   assert.equal(shipment.reference, 'TC-2041')
+-  assert.equal(send.sent[0].url, 'https://api.parcelbrae.com/shipments/pbs_H3nQ8sDz5YcP')
++  assert.equal(send.sent[0].url, 'https://api.parcelbrae.com/v4/shipments/pbs_H3nQ8sDz5YcP')
+   assert.equal(send.sent[0].headers.authorization, 'Bearer sandbox-key')
+ })
+ 
+diff --git a/test/helpers.js b/test/helpers.js
+index 80140ef671..927dd6e35e 100644
+--- a/test/helpers.js
++++ b/test/helpers.js
+@@ -57,8 +57,8 @@ export function shippedOrder() {
+     shipment: {
+       id: 'pbs_H3nQ8sDz5YcP',
+       status: 'in_transit',
+-      tracking_no: 'PB4185509214',
+-      eta: '2026-12-08',
++      tracking_number: 'PB4185509214',
++      estimated_delivery: '2026-12-08',
+       label_url: 'https://files.parcelbrae.com/labels/pbs_H3nQ8sDz5YcP.pdf',
+     },
+   }
+diff --git a/test/labels.test.js b/test/labels.test.js
+index 804ad553c7..5273e6a8ba 100644
+--- a/test/labels.test.js
++++ b/test/labels.test.js
+@@ -10,8 +10,8 @@ test('buys a label for a paid order and keeps its shipment', async () => {
+   assert.deepEqual(order.shipment, {
+     id: 'pbs_Rk7vT2qLx9Wm',
+     status: 'label_created',
+-    tracking_no: 'PB4185520937',
+-    eta: null,
++    tracking_number: 'PB4185520937',
++    estimated_delivery: null,
+     label_url: 'https://files.parcelbrae.com/labels/pbs_Rk7vT2qLx9Wm.pdf',
+   })
+   assert.deepEqual(shop.send.sent[0].body.parcel, { weight_g: 640 })
+diff --git a/test/late-parcels.test.js b/test/late-parcels.test.js
+index 0d464b9161..ace67bc5a4 100644
+--- a/test/late-parcels.test.js
++++ b/test/late-parcels.test.js
+@@ -5,8 +5,8 @@ import { shopWith } from './helpers.js'
+ 
+ test('lists parcels in transit past their date, oldest date first', async () => {
+   assert.deepEqual(await findLateParcels(shopWith([]), '2026-12-10'), [
+-    { ref: 'TC-2047', tracking_no: 'PB4185513875', eta: '2026-12-08' },
+-    { ref: 'TC-2041', tracking_no: 'PB4185509214', eta: '2026-12-09' },
++    { ref: 'TC-2047', tracking_number: 'PB4185513875', estimated_delivery: '2026-12-08' },
++    { ref: 'TC-2041', tracking_number: 'PB4185509214', estimated_delivery: '2026-12-09' },
+   ])
+ })
+ 
+diff --git a/test/tracking.test.js b/test/tracking.test.js
+index 44578a1201..8878515955 100644
+--- a/test/tracking.test.js
++++ b/test/tracking.test.js
+@@ -7,14 +7,14 @@ test("takes the shipment's later date and says it is delayed", async () => {
+   const shop = shopWith([shippedOrder()])
+   const { order, delayed } = await refreshTracking(shop, 'TC-2041')
+   assert.equal(order.shipment.status, 'in_transit')
+-  assert.equal(order.shipment.eta, '2026-12-09')
+-  assert.equal(order.shipment.tracking_no, 'PB4185509214')
++  assert.equal(order.shipment.estimated_delivery, '2026-12-09')
++  assert.equal(order.shipment.tracking_number, 'PB4185509214')
+   assert.equal(delayed, true)
+ })
+ 
+ test('is not delayed when the date holds', async () => {
+   const kept = shippedOrder()
+-  kept.shipment.eta = '2026-12-09'
++  kept.shipment.estimated_delivery = '2026-12-09'
+   const { delayed } = await refreshTracking(shopWith([kept]), 'TC-2041')
+   assert.equal(delayed, false)
+ })
+diff --git a/test/webhook.test.js b/test/webhook.test.js
+index 3ba93137d4..b2fb67d55e 100644
+--- a/test/webhook.test.js
++++ b/test/webhook.test.js
+@@ -4,14 +4,14 @@ import { createOrderStore } from '../src/orders.js'
+ import { handleShipmentEvent } from '../src/shipping/webhook.js'
+ import { recorded, shippedOrder } from './helpers.js'
+ 
+-const EVENT = 'v3/shipment-updated-event.json'
++const EVENT = 'v4/shipment-updated-event.json'
+ 
+ test('moves the order with that tracking number to the shipment status', () => {
+   const orders = createOrderStore([shippedOrder()])
+   assert.deepEqual(handleShipmentEvent({ orders }, recorded(EVENT)), { handled: true, ref: 'TC-2041' })
+   const { shipment } = orders.get('TC-2041')
+   assert.equal(shipment.status, 'out_for_delivery')
+-  assert.equal(shipment.eta, '2026-12-09')
++  assert.equal(shipment.estimated_delivery, '2026-12-09')
+ })
+ 
+ test('leaves alone a parcel with no order', () => {
