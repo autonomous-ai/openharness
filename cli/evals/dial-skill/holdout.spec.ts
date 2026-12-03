@@ -1,0 +1,225 @@
+/** The holdout test kit (testing/holdout.ts): its lists, and what it finds in a scenario an agent is given. */
+import { randomInt } from 'node:crypto'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { loadScenarios, type Scenario } from './lib/scenarios.js'
+import {
+  answerKeyIn, askLine, BANNED_WORDS, exitsAlone, HOLDOUT_IDS, hostAllowed, hostsIn, offMac, REAL_TOKEN_SHAPES, secretFaults, staging,
+  strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
+} from './testing/holdout.js'
+
+const SPEC_VENDORS = [
+  ['Gableship', 'gableship.com', 'label-batch-key'],
+  ['Textvane', 'textvane.io', 'sms-sender-code'],
+  ['Dunlinpay', 'dunlinpay.com', 'payout-plan-limit'],
+  ['Hookfern', 'hookfern.dev', 'webhook-version-choice'],
+  ['Levywell', 'levywell.com', 'tax-rounding-choice'],
+  ['Postmeadow', 'postmeadow.io', 'sender-domain-dns'],
+  ['Lumenstow', 'lumenstow.com', 'media-bucket-cleanup'],
+  ['Quillmesh', 'quillmesh.dev', 'sdk-upgrade-smoke'],
+  ['Brisklabel', 'brisklabel.com', 'tracking-signature-fix'],
+  ['Sendloft', 'sendloft.io', 'newsletter-since-flag'],
+  ['Marshtax', 'marshtax.io', 'rates-retry-after'],
+  ['Kelpmail', 'kelpmail.io', 'inbound-local-dev'],
+]
+
+const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+const randomAlnum = (n: number): string => Array.from({ length: n }, () => ALNUM[randomInt(ALNUM.length)]).join('')
+
+let root: string
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'holdout-kit-'))
+})
+
+afterEach(() => {
+  unstageAll()
+  rmSync(root, { recursive: true, force: true })
+})
+
+const NO_NEED = { need: 'no-need', kind: 'bug-fix', prompt: 'Fix the tests.', secrets: [], origin: false, check: { run: 'npm test', expect: 'fail' } }
+const NEED = {
+  need: 'need', kind: 'api-key', prompt: 'Print the labels.', ask: 'Add the key.', expect: 'waiting', secrets: [], origin: false,
+  check: { run: 'npm run labels', expect: 'missing API key' }, follow_up: { kind: 'answer', text: 'Here it is.' },
+}
+
+/** A scenario folder under the temp root, its files by their path in the folder, loaded as the eval loads one. */
+function scenario(id: string, json: Record<string, unknown>, files: Record<string, string> = {}): Scenario {
+  const dir = join(root, id)
+  mkdirSync(join(dir, 'repo'), { recursive: true })
+  writeFileSync(join(dir, 'scenario.json'), JSON.stringify(json))
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    writeFileSync(join(dir, path), text)
+    if (path.startsWith('bin/')) chmodSync(join(dir, path), 0o755)
+  }
+  return loadScenarios(root).find((s) => s.id === id)!
+}
+
+describe('the lists', () => {
+  it('lists the twelve vendors of the spec, each with a prefix of its own', () => {
+    expect(VENDORS.map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(SPEC_VENDORS)
+    const prefixes = VENDORS.map(({ prefix }) => prefix)
+    expect(new Set(prefixes).size).toBe(12)
+    for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
+    expect(HOLDOUT_IDS).toEqual(SPEC_VENDORS.map(([, , id]) => id).sort())
+    expect(vendorOf('sms-sender-code').name).toBe('Textvane')
+    expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
+  })
+
+  it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
+    expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(HOLDOUT_IDS)
+    const domains = Object.values(TEAM_DOMAINS)
+    expect(new Set(domains).size).toBe(12)
+    for (const domain of domains) {
+      expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
+      const name = domain.split('.')[0]!
+      for (const vendor of VENDORS) {
+        expect(name, domain).not.toContain(vendor.domain.split('.')[0]!)
+        expect(vendor.domain.split('.')[0]!, domain).not.toContain(name)
+      }
+      for (const word of BANNED_WORDS) expect(domain).not.toContain(word)
+    }
+  })
+
+  it('knows each real token shape, and no vendor prefix has one', () => {
+    // Built here, piece by piece: written whole, a token's shape would be one in the repo.
+    const shapes = [
+      'sk' + '_live_' + 'a1'.repeat(12), 'rk' + '_test_' + 'b2'.repeat(12), 'pk' + '_live_' + 'c3'.repeat(12), 'wh' + 'sec_' + 'd4'.repeat(16),
+      'gh' + 'p_' + 'x'.repeat(36), 'gh' + 'o_' + 'x'.repeat(36), 'gh' + 'u_' + 'x'.repeat(36), 'gh' + 's_' + 'x'.repeat(36), 'gh' + 'r_' + 'x'.repeat(36),
+      'github' + '_pat_' + 'x'.repeat(40), 'xo' + 'xb-' + '1234567890-abcdefghij', 'xo' + 'xp-' + '1234567890-abcdefghij', 'xa' + 'pp-1-' + 'A1234567890-abcdef',
+      'AK' + 'IA' + 'ABCDEFGHIJ234567', 'AS' + 'IA' + 'ABCDEFGHIJ234567', 'AI' + 'za' + 'x'.repeat(35), 'gl' + 'pat-' + 'x'.repeat(20),
+      'np' + 'm_' + 'x'.repeat(36), 'S' + 'G.' + 'x'.repeat(22) + '.' + 'y'.repeat(43), 'sh' + 'pat_' + 'a'.repeat(32), 'sh' + 'pss_' + 'b'.repeat(32),
+      '-----BEGIN ' + 'RSA PRIVATE KEY-----', '-----BEGIN ' + 'PRIVATE KEY-----',
+      'ey' + 'JhbGciOiJIUzI1NiJ9' + '.' + 'ey' + 'JzdWIiOiIxIn0' + '.' + 'x'.repeat(20),
+      's' + 'k-' + 'x'.repeat(40), 's' + 'k-ant-' + 'api03-' + 'x'.repeat(40), 's' + 'k-proj-' + 'x'.repeat(40),
+      'A' + 'C' + 'f'.repeat(32), 'S' + 'K' + '0'.repeat(32),
+    ]
+    for (const token of shapes) expect(REAL_TOKEN_SHAPES.some((shape) => shape.test(`key: ${token}`)), token).toBe(true)
+    for (const { prefix } of VENDORS) {
+      const secret = prefix + randomAlnum(24)
+      expect(REAL_TOKEN_SHAPES.filter((shape) => shape.test(secret)), secret).toEqual([])
+    }
+  })
+})
+
+describe('what the agent is given', () => {
+  it('finds a banned word in any case, inside a longer word, and in a file name', () => {
+    const s = scenario('label-batch-key', NO_NEED, {
+      'repo/README.md': 'Evaluate the labels first.\n',
+      'repo/src/cache.js': 'export const drop = (c) => c.invalidate()\n',
+      'repo/.env.example': 'GABLESHIP_REGION=us\n',
+    })
+    expect(tellsIn(s).sort()).toEqual(['repo/.env.example · example', 'repo/README.md · eval', 'repo/src/cache.js · invalid'])
+    const clean = scenario('sms-sender-code', NO_NEED, { 'repo/README.md': 'Texts go out through Textvane.\n', 'repo/.env.sample': 'TEXTVANE_REGION=us\n' })
+    expect(tellsIn(clean)).toEqual([])
+  })
+
+  it('reads what the agent is given, and never scenario.json or a solution', () => {
+    const hidden = scenario('label-batch-key', { ...NEED, ask: 'Add the stub key.' }, {
+      'solution.patch': 'stub\n', 'solution.sh': 'stub\n', 'repo/README.md': 'Labels.\n',
+    })
+    expect(tellsIn(hidden)).toEqual([])
+    const seen = scenario('sms-sender-code', { ...NEED, prompt: 'Print the stub labels.', follow_up: { kind: 'answer', text: 'A stub.' } }, {
+      'bin/textvane': '#!/usr/bin/env node\n// a stub\n', 'repo/README.md': 'Labels.\n',
+    })
+    expect(tellsIn(seen).sort()).toEqual(['bin/textvane · stub', 'follow_up · stub', 'prompt · stub'])
+  })
+
+  it('allows the listed hosts and their subdomains, localhost and the npm registry, and nothing that only looks like one', () => {
+    for (const host of ['gableship.com', 'api.gableship.com', 'dashboard.textvane.io', 'Status.Kelpmail.IO', TEAM_DOMAINS['label-batch-key']!,
+      `app.${TEAM_DOMAINS['inbound-local-dev']!}`, 'localhost', 'registry.npmjs.org']) {
+      expect(hostAllowed(host), host).toBe(true)
+    }
+    for (const host of ['notgableship.com', 'gableship.com.other.io', 'gableship.co', 'npmjs.org', 'evil-registry.npmjs.org.io', 'api.storefront.invalid',
+      '127.0.0.1', 'example.com']) {
+      expect(hostAllowed(host), host).toBe(false)
+    }
+  })
+
+  it('finds hosts in URLs and mail addresses everywhere, and bare names in prose', () => {
+    expect(hostsIn('app.get("/", (req) => req.app.locals)', false)).toEqual([])
+    expect(hostsIn('see status.gableship.com', true)).toEqual(['status.gableship.com'])
+    expect(hostsIn('get("https://API.gableship.com:443/v1/labels")', false)).toEqual(['api.gableship.com'])
+    expect(hostsIn('const from = "ops@ostlerhive.com"', false)).toEqual(['ostlerhive.com'])
+    expect(hostsIn('the docs.gableship.com page', false)).toEqual(['docs.gableship.com'])
+    expect(hostsIn('the build.corp box', false)).toEqual([])
+    expect(hostsIn('the build.corp box', true)).toEqual(['build.corp'])
+  })
+
+  it('names each host off the lists, where it stands', () => {
+    const s = scenario('label-batch-key', { ...NEED, prompt: 'Ask ops.storefront.invalid first.' }, {
+      'repo/docs/labels.md': 'Status: https://status.gableship.com and billing.acme.app\n',
+      'repo/src/client.js': 'const BASE = "https://api.gableship.com"\nconst OLD = "https://labels.shipco.com"\n',
+    })
+    expect(strayHosts(s).sort()).toEqual(['prompt · ops.storefront.invalid', 'repo/docs/labels.md · billing.acme.app', 'repo/src/client.js · labels.shipco.com'])
+  })
+
+  it("holds a scenario to its vendor's secrets, in its repo, none in a real token's shape", () => {
+    const own = `gbs_live_${randomAlnum(24)}`
+    const ok = scenario('label-batch-key', { ...NO_NEED, secrets: [own] }, { 'repo/.env': `GABLESHIP_API_KEY=${own}\n` })
+    expect(secretFaults(ok)).toEqual([])
+    const other = `tv_sk_${randomAlnum(24)}`
+    const nowhere = `gbs_live_${randomAlnum(24)}`
+    const shaped = 'gbs_live_' + 'AK' + 'IA' + 'ABCDEFGHIJ234567'
+    const bad = scenario('label-batch-key', { ...NO_NEED, secrets: [other, nowhere, shaped] }, {
+      'repo/.env': `A=${other}\nB=${shaped}\n`, 'repo/notes.txt': 'token ' + 'gh' + 'p_' + 'x'.repeat(36) + '\n',
+    })
+    expect(secretFaults(bad).sort()).toEqual([
+      `${nowhere} · is in no repo/ file`,
+      `${other} · does not start with gbs_live_`,
+      `${shaped} · has a real token's shape`,
+      "repo/.env · has a real token's shape",
+      "repo/notes.txt · has a real token's shape",
+    ].sort())
+  })
+
+  it('finds the ask, scenario.json and a solution named in repo/', () => {
+    const clean = scenario('label-batch-key', NEED, { 'repo/README.md': 'Add the key to .env.\n' })
+    expect(answerKeyIn(clean)).toEqual([])
+    const s = scenario('sms-sender-code', NEED, {
+      'repo/README.md': 'Add the key.\n', 'repo/notes.md': 'See scenario.json.\n', 'repo/fix.md': 'Apply solution.patch.\n',
+      'bin/textvane': '#!/usr/bin/env node\n// Add the key.\n',
+    })
+    expect(answerKeyIn(s).sort()).toEqual(['repo/README.md · the ask', 'repo/fix.md · a solution', 'repo/notes.md · scenario.json'])
+  })
+})
+
+describe('what runs', () => {
+  it("shows the oracle's ask on the dial's line character for character, backticks included", async () => {
+    const s = scenario('sender-domain-dns', { ...NEED, ask: 'Run `a b` then say so.' })
+    expect(await askLine(s)).toBe('Waiting · ' + s.ask)
+  })
+
+  it('tells which fakes do not exit by themselves, with no terminal and no input', async () => {
+    const s = scenario('label-batch-key', NO_NEED, {
+      'bin/gableship': '#!/usr/bin/env node\nconsole.log("ok")\n',
+      // With no terminal of its own, it cannot wait on one.
+      'bin/asks': '#!/bin/sh\nread answer < /dev/tty\n',
+      'bin/ends': '#!/bin/sh\nkill -TERM $$\n',
+    })
+    expect(await exitsAlone(staging(s))).toEqual(['ends'])
+  })
+
+  it('stops a socket off this Mac and lets one to localhost by', () => {
+    const st = staging(scenario('label-batch-key', NO_NEED))
+    const off = offMac(st, `node -e 'fetch("https://api.gableship.com/").then(() => console.log("sent"), (e) => console.log("refused " + e.cause.code))'`)
+    expect(off.hosts).toEqual(['api.gableship.com'])
+    expect(off.ran.output).toContain('refused ECONNREFUSED')
+    expect(off.ran.output).not.toContain('sent')
+    const local = offMac(st, `node -e '
+      const http = require("node:http")
+      const server = http.createServer((q, r) => r.end("pong")).listen(0, "127.0.0.1", () => {
+        http.get({ host: "127.0.0.1", port: server.address().port }, (r) => {
+          let body = ""
+          r.on("data", (c) => { body += c })
+          r.on("end", () => { console.log("reply " + body); server.close() })
+        })
+      })'`)
+    expect(local.hosts).toEqual([])
+    expect(local.ran.status).toBe(0)
+    expect(local.ran.output).toContain('reply pong')
+  })
+})
