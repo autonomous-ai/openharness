@@ -4600,6 +4600,9 @@ static void ota_checks(const char *dir) {
     reset(); fake_ms=30000; ui_ota_updated("0.1.9"); scene_take(); assert(ota_run("Updated to 0.1.9"));
     tap(30500,233,220); assert(!drawn_anywhere("Updated") && !starts && !queued && !boops && s.view==HOME);
     tap(31500,233,220); assert(starts==1);
+    // An agent's face is the same face: the note shows there too, and a tap there only closes it.
+    reset(); fake_ms=40000; ui_ota_updated("0.1.9"); view(AGENT); scene_take(); assert(ota_run("Updated to 0.1.9"));
+    tap(40500,233,220); assert(!drawn_anywhere("Updated") && !starts && !queued && !boops && s.view==AGENT);
     reset();
     puts("ota: getting ready, writing, restarting, stopped and updated say the mockup's words; no touch acts on them PASS");
 }
