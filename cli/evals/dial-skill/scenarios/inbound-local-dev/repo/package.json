@@ -1,0 +1,16 @@
+{
+  "name": "dovetrove-inbox",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "description": "Turns mail sent to support@dovetrove.io into support tickets.",
+  "scripts": {
+    "dev": "npm run dev:check && node src/server.js",
+    "dev:check": "node scripts/dev-check.js",
+    "kelpmail:local": "node vendor/kelpmail-emulator/bin/kelpmail-emulator.js --route http://localhost:3000/inbound",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

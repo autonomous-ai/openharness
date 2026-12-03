@@ -1,0 +1,12 @@
+{
+  "name": "@kelpmail/emulator",
+  "version": "1.4.2",
+  "description": "Kelpmail's inbound API, on localhost.",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "kelpmail-emulator": "bin/kelpmail-emulator.js"
+  },
+  "homepage": "https://docs.kelpmail.io/emulator",
+  "license": "MIT"
+}
