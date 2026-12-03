@@ -350,6 +350,16 @@ static void fade_clip(void)
         }
     }
 }
+// One row is its own solid edge: drawn wholly, whichever edge is solid.
+static void fade_one_row(void)
+{
+    for (int top = 0; top < 2; top++) {
+        ht_scene_t s; ht_scene_clear(&s, 0);
+        pod_fade(&s, FX, FY, FW, 1, top, 0xffff);
+        draw(&s);
+        CHECK(px(FX, FY) == 0xffff && px(FX + FW - 1, FY) == 0xffff);
+    }
+}
 // One run, of its own kind; none for an empty rect or a full scene.
 static void fade_one_run(void)
 {
@@ -989,6 +999,7 @@ int main(void)
     fade_bottom();
     fade_clip();
     fade_one_run();
+    fade_one_row();
     draw_test_tri();
     draw_test_tri_seam();
     draw_test_marks_follow_the_face();
