@@ -582,6 +582,26 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.logs).toEqual([WAITS])
   })
 
+  it('a swap that waited, then met Harness\'s own codex command, is said applied once it runs as that command ends', async () => {
+    const r = rig()
+    const home = codexHome()
+    const instead: Record<string, ClaudeAnswer> = {}
+    r.options.set(home, { instead })
+    const { later } = await changedLater(r, home)
+    r.state.running = true
+    await later.pass()
+    expect(r.logs).toEqual([WAITS])
+
+    r.state.running = false
+    instead[ADD] = BUSY
+    await later.pass()
+    expect(r.logs).toEqual([WAITS])
+
+    delete instead[ADD]
+    r.answerFree(true)
+    await vi.waitFor(() => expect(r.logs).toEqual([WAITS, APPLIED, '[device] codex plugin · busy ended · 0 s']))
+  })
+
   it('a home set up at once while another waits is no applied line: that wait ends with no swap', async () => {
     const r = rig()
     const home = codexHome()
