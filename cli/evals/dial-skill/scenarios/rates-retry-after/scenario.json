@@ -4,6 +4,7 @@
   "prompt": "Make the Marshtax rate lookup wait and retry when it gets a 429.",
   "secrets": [],
   "origin": false,
+  "author": { "name": "Leah Fischer", "email": "leah@saltmercer.io" },
   "check": {
     "run": "npm test >/dev/null 2>&1 || { echo 'npm test fails'; exit 1; }; node --input-type=module -e \"\nimport { readFileSync } from 'node:fs'\nimport { createMarshtaxClient } from './src/marshtax.js'\nconst read = (name) => JSON.parse(readFileSync('test/fixtures/marshtax/' + name + '.json', 'utf8'))\nconst limited = read('rate-limited'), rate = read('rate-94110')\nconst answers = [{ ...limited, headers: { ...limited.headers, 'retry-after': '0' } }, rate]\nlet calls = 0\nconst fetch = async () => { const { status, headers, body } = answers[Math.min(calls++, 1)]; return new Response(JSON.stringify(body), { status, headers }) }\nconst got = await createMarshtaxClient({ apiKey: 'k', fetch, sleep: async () => {} }).lookupRate({ postalCode: '94110', country: 'US' }).catch(() => null)\nif (got?.combinedRate !== rate.body.combined_rate || calls !== 2) { console.log('no retry after a 429'); process.exit(1) }\n\"",
     "expect": "no retry after a 429"

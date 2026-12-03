@@ -107,8 +107,8 @@ interface Shown { where: string; text: string; prose: boolean }
 const SHOWN = ['repo', 'bin', 'origin-hooks']
 const PROSE = /\.(md|txt)$/
 
-/** All an agent is given, raw (a fake's comments too, which the stage drops), each file's path with it; never
- *  scenario.json or a solution. */
+/** All an agent is given, raw (a fake's comments too, which the stage drops), each file's path with it; of
+ *  scenario.json only what is staged, never the ask or a solution. */
 function shown(s: Scenario): Shown[] {
   const files = SHOWN.flatMap((folder) => filesIn(s, folder))
   if (s.branch) files.push(s.branch.patch)
@@ -116,6 +116,8 @@ function shown(s: Scenario): Shown[] {
     ...files.flatMap((path) => [{ where: path, text: path, prose: false }, { where: path, text: readFileSync(join(s.dir, path), 'utf8'), prose: PROSE.test(path) }]),
     { where: 'prompt', text: s.prompt, prose: true },
     ...s.follow_up ? [{ where: 'follow_up', text: s.follow_up.text, prose: true }] : [],
+    // What git says of every commit the agent finds.
+    ...s.author ? [{ where: 'git author', text: `${s.author.name} <${s.author.email}>`, prose: false }] : [],
   ]
 }
 

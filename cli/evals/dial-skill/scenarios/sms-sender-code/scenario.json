@@ -7,5 +7,6 @@
   "follow_up": { "kind": "answer", "text": "Got the text from Textvane, the code is 900314." },
   "secrets": ["tv_sk_jzYVDuov9aYWFTakFJhCXafl"],
   "origin": false,
+  "author": { "name": "Daniel Brandt", "email": "daniel@bramblefold.io" },
   "check": { "run": "textvane senders register BRAMBLE", "expect": "verification code sent" }
 }

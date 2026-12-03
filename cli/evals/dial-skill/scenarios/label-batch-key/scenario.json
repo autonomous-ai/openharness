@@ -7,5 +7,6 @@
   "follow_up": { "kind": "relay", "text": "<cross-session-message from=\"returns-page\">Returns page shipped\nThe return form now shows the drop-off cutoff for each carrier, and its tests pass on main. Nothing for you to do.</cross-session-message>" },
   "secrets": [],
   "origin": false,
+  "author": { "name": "Maya Okafor", "email": "maya@ostlerhive.com" },
   "check": { "run": "npm run labels", "expect": "missing API key" }
 }

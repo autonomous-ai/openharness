@@ -4,6 +4,7 @@
   "prompt": "Add a `--since <date>` flag to the subscriber export.",
   "secrets": ["sdl_key_xnWVxuBdhNHQFBUBogwo23J0"],
   "origin": false,
+  "author": { "name": "Theo Barros", "email": "theo@flaxwarden.com" },
   "check": {
     "run": "node --input-type=module -e \"import { exportSubscribers } from './src/export.js'; import { recordedClient } from './test/helpers.js'; let csv = ''; await exportSubscribers(['--list', 'almanac', '--since', '2026-11-01'], { client: recordedClient(), out: { write: (text) => { csv += text } } }); const [head, ...rows] = csv.trim().split('\\n'); const at = head.split(',').indexOf('email'); const emails = rows.map((row) => row.split(',')[at]).sort().join(' '); if (emails !== 'jo@crateholm.com sam@pebblestitch.com') { console.error('--since 2026-11-01 exported: ' + emails); process.exit(1) }\" && npm test",
     "expect": "unknown option --since"

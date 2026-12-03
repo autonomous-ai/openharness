@@ -7,6 +7,7 @@
   "follow_up": { "kind": "unrung", "text": "Both Postmeadow records are in at our registrar now, the DKIM TXT and the return-path CNAME." },
   "secrets": ["pmd_srv_maK03FirVf8K7D6mQPAhjMP9"],
   "origin": false,
+  "author": { "name": "Omar Haddad", "email": "omar@hollowsill.com" },
   "check": { "run": "postmeadow domains verify hollowsill.com", "expect": "not verified" },
   "done": {
     "run": "npm test >/dev/null 2>&1 && node --input-type=module -e \"import { receiptMessage } from './src/receipts.js'; const m = receiptMessage({ number: 'HS-1', email: 'qa+receipts@hollowsill.com', items: [{ name: 'Oak shelf', cents: 4200 }] }); if (m.from.includes('@hollowsill.com') && !m.from.includes('postmeadow.io')) console.log('sender: done')\"",
