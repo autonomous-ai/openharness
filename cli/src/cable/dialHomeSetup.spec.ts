@@ -410,6 +410,27 @@ describe('the devices set the dial skill up', () => {
     }
   })
 
+  it('a Codex home linked to a skills folder only Claude Code\'s records hold keeps Claude Code\'s text there, Claude Code off', () => {
+    // Not the default home: an adopted home the devices recorded, or one Claude Code's enable wrote.
+    for (const by of ['devices', 'command'] as const) {
+      const dataDir = folder()
+      const shared = skillsAt()
+      writeSkill(shared, 'claude')
+      dialOnce(dataDir, { claude: by === 'devices' ? [shared] : [], codex: [] })
+      if (by === 'command') writeRemoved(dataDir, 'claude', false, [shared])
+      const r = rig({ dataDir })
+      symlinkSync(shared, join(r.codexHome, 'skills'))
+      const { ino } = statSync(join(shared, 'dial', 'SKILL.md'))
+
+      r.writer.started()
+      r.writer.attached()
+
+      expect(statSync(join(shared, 'dial', 'SKILL.md')).ino, by).toBe(ino)
+      expect(hasSkill(r.codexHome, 'claude'), by).toBe(true)
+      expect(r.counted.filter(([, kind]) => kind === 'updated' || kind === 'set up'), by).toEqual([])
+    }
+  })
+
   it('off takes ours from the default home and the command\'s folders too, which no record of its own holds', () => {
     // The command wrote both at enable; the plugin was then uninstalled through /plugin, which runs no disable.
     const r = rig()

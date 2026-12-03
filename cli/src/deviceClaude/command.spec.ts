@@ -948,15 +948,17 @@ describe('the dial skill', () => {
     // the devices' next pass never take turns at the file.
     const dataDir = folder()
     const claudeSkills = skillIn(claudeHome)
-    const [other, own] = [folder(), folder()]
-    const otherSkills = skillIn(other)
-    recorded(dataDir, { claude: [otherSkills], codex: [otherSkills, skillIn(own)] })
+    const [other, enabled, own] = [folder(), folder(), folder()]
+    const [otherSkills, enabledSkills] = [skillIn(other), skillIn(enabled)]
+    // Claude Code's folders as the devices recorded one and Claude Code's enable another.
+    recorded(dataDir, { claude: [otherSkills], codex: [otherSkills, enabledSkills, skillIn(own)] })
+    writeFileSync(join(dataDir, 'dial-skill.json'), JSON.stringify({ homes: { claude: [enabledSkills], codex: [] } }))
     // Codex's skills linked to Claude Code's, as a person may link them.
     const codexHome = folder()
     symlinkSync(claudeSkills, join(codexHome, 'skills'))
 
     expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
-    for (const home of [claudeHome, other]) expect(readFileSync(skillAt(home), 'utf8'), home).toBe(DIAL_SKILLS.claude)
+    for (const home of [claudeHome, other, enabled]) expect(readFileSync(skillAt(home), 'utf8'), home).toBe(DIAL_SKILLS.claude)
     expect(readFileSync(skillAt(own), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
