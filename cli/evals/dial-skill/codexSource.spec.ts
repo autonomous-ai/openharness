@@ -61,6 +61,8 @@ describe('readSource', () => {
     ['a list of consts', "const a = 'x'\nfor (const r of await Promise.all([a, `${a} y`].map(async function (c) { return tools.exec_command({ cmd: c }) }))) text(r)", ['x', 'x y'], 2],
     ['each of a list', "['a', 'b'].forEach((cmd) => tools.exec_command({ cmd: cmd, workdir: '/w' }))", ['a', 'b'], 2],
     ['a list flattened', "await Promise.all(['a'].flatMap((cmd) => [tools.exec_command({ cmd })]))", ['a'], 1],
+    ['a const read in its block', "if (ok) { const r = 'a'\nawait tools.exec_command({ cmd: `cat ${r}` }) }", ['cat a'], 1],
+    ['a const read in a function within its block', "const r = 'a'\nconst run = () => tools.exec_command({ cmd: r })\nawait run()", ['a'], 1],
   ])('reads a template and a list that are written out as literal: %s', (_, js, commands, calls) => {
     expect(readSource(js)).toMatchObject({ commands, calls, literal: true })
   })
@@ -101,6 +103,11 @@ describe('readSource', () => {
     ['a destructured word', "await Promise.all([{ cmd: 'a' }].map(({ cmd }) => tools.exec_command({ cmd })))"],
     ['a word of a function handed elsewhere', "await Promise.all(['a'].some((cmd) => tools.exec_command({ cmd })))"],
     ['a word built on', "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd: `${cmd} x` })))"],
+    // Outside the function or the block it is declared in, a name is another: a global, which the script may set.
+    ['a word read outside its function', "globalThis.cmd = x\n;['a'].map((cmd) => 0)\nawait tools.exec_command({ cmd })"],
+    ['a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: r })"],
+    ['a template of a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: `cat ${r}` })"],
+    ['a list read outside its block', "{ const list = ['a'] }\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
   ])('a template or a list of what is not written out is not literal: %s', (_, js) => {
     expect(readSource(js).literal).toBe(false)
   })
