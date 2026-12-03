@@ -76,7 +76,7 @@ static struct {
     bool coasting, touch_brake, touch_down, touch_cancelled, quiet, nap, focus_face, straight_title, muted;
     ht_rect_t pressed_rect;
     int brightness;
-    char voice_target[CABLE_NAME_MAX], voice_engine[12];
+    char voice_target[CABLE_NAME_MAX], voice_engine[12], voice_upload[24];
     int pattern_mask, pattern_len, view, voice_return, offset, active, count, pressed, hit_count;
     int draft_drag, tab_drag, start_x, start_y, last_x, last_y, tab_count, machine_count, model_count, notice_count, pet_pose;
     int touch_far2;
@@ -196,6 +196,9 @@ static bool display_is_asleep(void) { return fake_asleep; }
 static bool audio_client_active(void) { return recording; }
 static void audio_client_abort(void) { recording = false; }
 static void voice_close(void) { s.voice_open = s.voice_start_pending = s.voice_waiting = false; }
+static void audio_client_cancel(const char *id) { (void)id; }
+typedef struct { char version[32]; } esp_app_desc_t;
+static const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t me={"0.1.8"}; return &me; }
 // The driver's own word of a finger, which habitat_touch is told nothing of after a bad reading or a wake.
 typedef struct { uint32_t last_down_ms_ago; } touch_stats_t;
 static uint32_t fake_ms;
@@ -286,16 +289,18 @@ static bool scroll_emit(ht_scroll_phase_t phase, int dy, int velocity, void *ctx
     return true;
 }
 '''
+# The update screen's own state, as production keeps it beside `s`.
+code += re.search(r'^static struct \{\n(?:    .*\n)*\} ota;\n', source, re.M).group(0)
 code += function('color')
 code += function('settings_item') + function('settings_count') + function('hit_contains')
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_updated', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')
-code += function('focus_centred') + function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
+code += function('focus_centred') + function('ota_line') + function('render_ota') +function('focus_spaced') + function('focus_header') + function('focus_switch') + function('focus_clipped') + function('tabs_move') + function('tab_split') + function('tab_fade') + function('tab_neighbour') + function('focus_carousel') + function('tab_label') + function('render_focus_tabs') + function('app_label') + function('app_under') + function('render_apps') + function('pane_label') + function('render_agents') + function('render_tabs') + function('page_controls') + function('css_line') + function('inbox_line')
 needs_page = ''.join(function(name) for name in ['inbox_copy', 'inbox_name', 'inbox_block', 'inbox_close', 'inbox_pages', 'inbox_arrows', 'inbox_page', 'render_focus_inbox', 'render_list', 'needs_layout', 'needs_lines', 'needs_top', 'needs_scroll_at', 'needs_page_scroll', 'needs_page', 'needs_pill', 'render_needs'])
 code += typedef('inbox_block_t', source) + defines('NEEDS_TOP', 'NEEDS_BOTTOM', source=source) + needs_page
 for name in ['notice_drop', 'notice_remove', 'notice_remove_question', 'notice_sync_view', 'notice_selection', 'notice_restore_selection', 'notice_make_room', 'notice_add', 'notice_expire', 'notice_question_read', 'ui_question_show', 'ui_notify_summary', 'ui_turn_error', 'ui_notif_seen', 'ui_notif_read', 'ui_notif_replace', 'ui_notif_open', 'ui_question_close', 'ui_answer_receipt', 'notice_paged_rows', 'notice_repage', 'ui_needs_replace', 'ui_needs_forget', 'ui_needs_text', 'ui_clarify_result', 'needs_tap', 'ui_boot_pressed', 'ui_boot_released', 'ui_set_connected', 'ui_show_error', 'ui_service_model_picker']:
@@ -421,11 +426,13 @@ for name, then in [('character_mood', 'today_mood'), ('render_home', 'today_home
     today = today.replace(name + '(', then + '(')
 code += today
 code += function('habitat_touch') + function('habitat_touch_cancel') + function('habitat_next_wake_ms')
+for name in ['ui_ota_boot_show', 'ui_ota_boot_pct', 'ui_show_ota_restarting', 'ui_ota_stopped', 'ui_ota_updated']:
+    code += function(name)
 code += r'''
 static ht_scene_t scene;
 static void scene_take(void) {
     ht_scene_clear(&scene, BG); s.hit_count = 0; s.notice_frame = 0;
-    if (s.view == OTA) render_brand(&scene);
+    if (s.view == OTA) render_ota(&scene);
     else if (s.view == DRAFT) render_draft(&scene);
     else if (s.view == DRAFT_OPTIONS) render_draft_options(&scene);
     else if (s.view == QUESTION) render_question(&scene);
@@ -443,6 +450,7 @@ static void scene_take(void) {
     if (present_scene) habitat_scene_presented(habitat_scene_receipt());
 }
 static void reset(void) {
+    memset(&ota,0,sizeof ota);
     host_features=31; fake_ms=0; fake_asleep=false; present_scene=true; fake_random=122;
     memset(&visit,0,sizeof visit); visit_sends=visit_wire=returns=0; ht_needs_forget(&needs);
     ht_need_texts_forget(&need_texts); text_asks=text_sends=0;
@@ -4520,6 +4528,79 @@ static void needs_scroll_checks(void) {
     reset();
     puts("needs: a vertical drag on the text scrolls it, by its row, held to its window PASS");
 }
+// THE UPDATE'S PAGES (devices/harness-device/mockup/ota, Diego 2026-12-03: the bar in the middle, green). Each says the
+// mockup's words and nothing else; nothing on them takes a touch.
+static const ht_run_t *ota_run(const char *text) {
+    for (int i = 0; i < scene.count; i++) if (!strcmp(scene.runs[i].text, text)) return &scene.runs[i];
+    return NULL;
+}
+static bool ota_says(const char *const *words, int n) {
+    int drawn = 0;
+    for (int i = 0; i < scene.count; i++) drawn += scene.runs[i].text[0] != 0;
+    for (int k = 0; k < n; k++) if (!ota_run(words[k])) return false;
+    return drawn == n;
+}
+// The bar's green: its width, 0 for none, and its x.
+static int ota_green(int *x) {
+    for (int i = 0; i < scene.count; i++)
+        if (scene.runs[i].box.h == 18 && scene.runs[i].box.fill == color(HT_THEME_VOICE)) { *x = scene.runs[i].x; return scene.runs[i].w; }
+    return 0;
+}
+static void ota_checks(const char *dir) {
+    // Getting ready: up before the erase, with no percent yet; a short green piece runs along the bar, ten times a second
+    // while the glass is on. A slice before any page draws nothing.
+    reset(); fake_ms=5000; ui_ota_boot_pct(3); assert(s.view==HOME);
+    ui_ota_boot_show("0.1.9"); assert(s.view==OTA); scene_take(); portrait(dir,"ota-ready");
+    static const char *const ready[]={"Updating","0.1.8","\xe2\x86\x92","0.1.9","Getting ready\xe2\x80\xa6","Keep the cable connected"};
+    assert(ota_says(ready,6) && !s.hit_count && ota_run("\xe2\x86\x92")->font==&ht_right_24 && ota_run("Updating")->fg==FG);
+    int x, w=ota_green(&x); assert(w==60 && x>=83 && x+w<=383);
+    assert(habitat_next_wake_ms()<=100);
+    fake_asleep=true; assert(habitat_next_wake_ms()>100); fake_asleep=false;
+    unsigned before=changes; needs_tick(5100); assert(changes>before);
+    int moved; scene_take(); assert(ota_green(&moved)==60 && moved!=x);
+    // Writing: the percent, and the bar filled from the left by it. Every slice reports; the same percent draws nothing.
+    before=changes; ui_ota_boot_pct(48); assert(changes>before); scene_take(); portrait(dir,"ota-writing");
+    static const char *const writing[]={"Updating","0.1.8","\xe2\x86\x92","0.1.9","48%","Keep the cable connected"};
+    assert(ota_says(writing,6) && ota_green(&x)==144 && x==83);
+    assert(habitat_next_wake_ms()>100);
+    before=changes; ui_ota_boot_pct(48); assert(changes==before);
+    ui_ota_boot_pct(1); scene_take(); assert(ota_green(&x)==18);
+    ui_ota_boot_pct(0); scene_take(); assert(!ota_green(&x) && ota_run("0%"));
+    ui_ota_boot_pct(48); scene_take();
+    // No touch acts on it: a tap, a swipe either way, a pull up from the bottom, a hold; nor the button.
+    tap(6000,233,233);
+    habitat_touch(true,100,233,7000); habitat_touch(true,300,233,7100); habitat_touch(false,320,233,7200);
+    habitat_touch(true,360,233,8000); habitat_touch(true,150,233,8100); habitat_touch(false,120,233,8200);
+    habitat_touch(true,233,430,9000); habitat_touch(true,233,300,9100); habitat_touch(false,233,250,9200);
+    habitat_touch(true,233,233,10000); needs_tick(11000); habitat_touch(false,233,233,11000);
+    boot_tap();
+    assert(s.view==OTA && !queued && !starts && !switches && !boops && !down_reports);
+    // Restarting: written and checked, the bar full.
+    ui_show_ota_restarting(); scene_take(); portrait(dir,"ota-restarting");
+    static const char *const restarting[]={"Restarting\xe2\x80\xa6","Installed 0.1.9"};
+    assert(ota_says(restarting,2) && ota_green(&x)==300 && x==83);
+    tap(12000,233,233); boot_tap(); assert(s.view==OTA && !queued && !starts);
+    // Stopped: it says so, and goes home by itself 4 s later.
+    reset(); fake_ms=10000; ui_ota_boot_show("0.1.9"); ui_ota_boot_pct(30); ui_ota_stopped(); scene_take(); portrait(dir,"ota-stopped");
+    static const char *const stopped[]={"Update stopped","Nothing changed.","It tries again next time."};
+    assert(ota_says(stopped,3) && ota_run("Update stopped")->fg==ERROR && ota_run("Nothing changed.")->fg==FG && !ota_green(&x));
+    tap(10500,233,233); assert(s.view==OTA && !starts);
+    fake_ms=13500; assert(habitat_next_wake_ms()<=500);
+    needs_tick(13999); assert(s.view==OTA); needs_tick(14000); assert(s.view==HOME);
+    // Updated: the boot that confirmed it says so over the home face once that shows, for 3 s.
+    reset(); s.loading=true; fake_ms=20000; ui_ota_updated("0.1.9"); scene_take(); assert(!drawn_anywhere("Updated"));
+    fake_ms=21000; ui_land_after_reload(); scene_take(); portrait(dir,"ota-updated");
+    assert(ota_run("Updated to 0.1.9") && ota_run("\xe2\x9c\x93")->fg==color(HT_THEME_VOICE));
+    fake_ms=23500; assert(habitat_next_wake_ms()<=500);
+    needs_tick(23999); scene_take(); assert(ota_run("Updated to 0.1.9"));
+    needs_tick(24000); scene_take(); assert(!drawn_anywhere("Updated"));
+    // A tap closes it sooner and does nothing else; the next one talks.
+    reset(); fake_ms=30000; ui_ota_updated("0.1.9"); scene_take(); assert(ota_run("Updated to 0.1.9"));
+    tap(30500,233,220); assert(!drawn_anywhere("Updated") && !starts && !queued && !boops && s.view==HOME);
+    tap(31500,233,220); assert(starts==1);
+    reset();
+    puts("ota: getting ready, writing, restarting, stopped and updated say the mockup's words; no touch acts on them PASS");
+}
 int main(int argc, char **argv) {
     test_character = HT_CHARACTER_FOCUS;
     notification_read_checks(argc>1 ? argv[1] : NULL);
@@ -5121,8 +5202,8 @@ int main(int argc, char **argv) {
     assert(scene.count==1 && !strcmp(scene.runs[0].text,"Harness") && !s.hit_count);
     surface_tick(2000); assert(!character.motion.running);
     ui_land_after_reload(); scene_take(); assert(scene.count>1);
-    s.connected=false; s.view=OTA; scene_take(); portrait(dir,"updating");
-    assert(scene.count==1 && !strcmp(scene.runs[0].text,"Harness") && !s.hit_count);
+    s.connected=false; ui_ota_boot_show("0.1.9"); scene_take(); portrait(dir,"updating");
+    assert(drawn_anywhere("Updating") && !drawn_anywhere("Harness") && !s.hit_count);
     reset(); s.count=0; s.active=-1; scene_take();
     tap(1000,233,220); assert(!starts);
     // A missed utterance keeps the entire creature as the retry target.
@@ -6261,6 +6342,7 @@ int main(int argc, char **argv) {
     needs_once_checks();
     needs_text_checks();
     needs_scroll_checks();
+    ota_checks(dir);
     puts("touch UI: PASS (production contacts/renderers; voice start/finish/discard, target pinning, sensor cancellation, immediate scroll, swipes, round trips, congestion and holds)");
 }
 '''
