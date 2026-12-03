@@ -175,6 +175,15 @@ class Reader {
     const e = bare(from)
     if (ts.isStringLiteralLike(e)) return e.text
     if (ts.isTaggedTemplateExpression(e)) return e.tag.getText() === 'String.raw' && ts.isNoSubstitutionTemplateLiteral(e.template) ? e.template.rawText ?? null : null
+    // A template of texts that are written out is one too: a command of it that the sandbox refused leaves no item, so only
+    // its source tells what it asked.
+    if (ts.isTemplateExpression(e)) {
+      const spans = e.templateSpans.map(({ expression, literal }) => {
+        const text = this.written(expression, seen)
+        return text === null ? null : text + literal.text
+      })
+      return spans.includes(null) ? null : e.head.text + spans.join('')
+    }
     if (ts.isIdentifier(e)) {
       const is = seen.has(e.text) ? null : this.constOf(e.text)
       return is && this.written(is, new Set(seen).add(e.text))
@@ -185,6 +194,36 @@ class Reader {
     const texts = list.elements.map((one) => this.written(one, seen))
     const between = e.arguments[0] ? this.written(e.arguments[0], seen) : ','
     return between === null || texts.includes(null) ? null : texts.join(between)
+  }
+
+  /** Each text the word of an inline function a list is mapped by takes, where the list's texts are all written out and the
+   *  word is never given another: then the list is all it asks, as a refused command, which leaves no item, cannot tell. */
+  private mapped(from: ts.Expression): string[] | null {
+    const e = bare(from)
+    const at = ts.isIdentifier(e) ? this.once(e.text) : null
+    const word = at?.parent
+    if (!at || !word || !ts.isParameter(word) || word.initializer || word.dotDotDotToken || at.uses.some(isGiven)) return null
+    const fn = word.parent
+    if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || fn.parameters[0] !== word) return null
+    // Where a function is not strict, its arguments are its words by other names.
+    if (ts.isFunctionExpression(fn) && (this.named.get('arguments') ?? []).some((one) => one.pos >= fn.pos && one.end <= fn.end)) return null
+    const handed = outermost(fn)
+    const call = handed.parent
+    if (!ts.isCallExpression(call) || call.arguments[0] !== handed || !ts.isPropertyAccessExpression(call.expression) || !LISTS.test(call.expression.name.text)) return null
+    return this.texts(call.expression.expression)
+  }
+
+  /** The texts of a list that is only read, each written out: null where one is not, or the list may be longer. */
+  private texts(from: ts.Expression, seen: ReadonlySet<string> = new Set()): string[] | null {
+    if (this.lengthOf(from) === Infinity) return null
+    const e = bare(from)
+    if (ts.isIdentifier(e)) {
+      const is = seen.has(e.text) ? null : this.constOf(e.text)
+      return is && this.texts(is, new Set(seen).add(e.text))
+    }
+    if (!ts.isArrayLiteralExpression(e)) return null
+    const texts = e.elements.map((one) => ts.isSpreadElement(one) ? null : this.written(one))
+    return texts.every((one): one is string => one !== null) ? texts : null
   }
 
   /** How many a list has at most, or an object where those are listed: where it is written out, and is only read. */
@@ -311,9 +350,11 @@ class Reader {
     const add = (to: 'commands' | 'paths', value: ts.Expression): void => {
       this.steps = 0
       const text = this.written(value)
-      if (text === null) written = false
       this.steps = 0
-      this.source[to].push(...text !== null ? [text] : this.resolve(value, new Set()).flatMap((one) => this.written(one) ?? []))
+      const texts = text !== null ? [text] : this.mapped(value)
+      if (texts === null) written = false
+      this.steps = 0
+      this.source[to].push(...texts ?? this.resolve(value, new Set()).flatMap((one) => this.written(one) ?? []))
     }
     const needs = NEEDS.get(tool) ?? null
     if (!argument) {
