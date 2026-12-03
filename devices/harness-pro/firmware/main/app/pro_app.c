@@ -32,6 +32,7 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -128,6 +129,7 @@ static void settle(pod_out_t o)
 
 static void voice_begin_effect(const char *agent, const char *row);
 static void voice_end_effect(void);
+static void clarify_effect(const char *agent, const char *row);
 static void send_library(uint32_t request, int offset);
 
 // An alert for someone else's screen (the caller holds the lock): wake the glass, and beep unless one was queued in the last
@@ -154,7 +156,7 @@ static void perform(const pod_out_t *o)
     case POD_FX_VOICE_END: voice_end_effect(); break;
     case POD_FX_VOICE_ABORT: pro_voice_end(false); break;
     case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
-    case POD_FX_CLARIFY:
+    case POD_FX_CLARIFY: clarify_effect(o->agent, o->row); break;
     case POD_FX_NONE: break;
     }
 }
@@ -656,6 +658,26 @@ void pro_app_needs_text(const char *id, const char *text)
     leave();
 }
 
+// A Clarify press: a fresh request each, in the round's form. The card marks its send only once the press went, so a
+// send that did not go leaves its buttons on.
+static void clarify_effect(const char *agent, const char *row)
+{
+    char request[24];
+    snprintf(request, sizeof request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    if (!pro_cable_clarify(row, request)) return;
+    pro_app_lock();
+    if (pod_ui_clarify(&s_pod, row, agent, request, ms())) change();
+    pro_app_unlock();
+}
+
+void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)
+{
+    pro_app_lock();
+    pod_ui_clarify_result(&s_pod, id, request, ok, message, ms());
+    settle((pod_out_t){0});
+    leave();
+}
+
 // ---- voice ----------------------------------------------------------------------------------------------
 
 void pro_app_notice(const char *text)
@@ -676,7 +698,8 @@ void pro_app_talk_over(void)
 
 // UH pod_voice_block_reason (R8), with the open-question set standing in for the notice list. *see_it (when given) says
 // the reason is "See it in <App>", which shows for 2 s as the round dial's hint.
-static const char *block_reason(const char *agent_id, bool *see_it)
+// `reply`: a card's Reply, whose row says a voice takes it (#4725): only the link, an update and the computer refuse it.
+static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
 {
     const char *why = NULL;
     if (see_it) *see_it = false;
@@ -686,7 +709,7 @@ static const char *block_reason(const char *agent_id, bool *see_it)
         why = "Updating";   // a recording over a firmware write would starve it (owner, 2026-10-11)
     } else if (!s_linked) {
         why = "Not connected";
-    } else if (pa && !(pa->caps & POD_CAP_V)) {
+    } else if (pa && !reply && !(pa->caps & POD_CAP_V)) {
         // Its app takes no voice: where to go comes before every other reason, since nothing here can make it talk.
         why = pod_host_see_it(pa->host);
         if (see_it) *see_it = true;
@@ -699,28 +722,33 @@ static const char *block_reason(const char *agent_id, bool *see_it)
         }
         for (int k = 0; !mach && pa->machine[0] && k < s_mach_n; k++)
             if (!strcmp(s_mach[k].name, pa->machine)) mach = &s_mach[k];
-        if (!strcmp(pa->engine, "terminal")) why = "Choose an agent pane.";
+        if (!reply && !strcmp(pa->engine, "terminal")) why = "Choose an agent pane.";
         else if (mach && !strcmp(mach->state, "offline")) why = "This computer is offline.";
         else if (mach && !strcmp(mach->state, "needs-link")) why = "Link this computer in Harness.";
         // With needs on, who asks is the model's (a row, or a pane question's words; a library status alone is not asking).
-        else if (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : set_find(s_quest, agent_id) >= 0)
+        else if (!reply && (s_pod.model.needs_on ? pod_model_asks(&s_pod.model, pa) != NULL : set_find(s_quest, agent_id) >= 0))
             why = "Answer its question first.";
     }
     pro_app_unlock();
     return why;   // a literal, valid after the unlock
 }
 
-const char *pro_app_voice_block_reason(const char *agent_id) { return block_reason(agent_id, NULL); }
+const char *pro_app_voice_block_reason(const char *agent_id) { return block_reason(agent_id, NULL, false); }
 
 void pro_app_voice_result(int kind, const char *text)
 {
     if (!pro_voice_open()) return;   // a reply nobody waits for
     pro_voice_close();               // MUST end the state, or the next start is refused (P22)
     pro_app_lock();
+    const bool reply = pod_ui_replying(&s_pod);
+    // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
+    if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", ms());
+    else if (reply) pod_ui_reply_over(&s_pod, text);
     // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
-    if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod);
+    else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod);
     else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, ms()));   // Working until its turn speaks
-    if (kind == PRO_VOICE_ERROR)     // owner decision 2: the daemon's message, as Pod's notice
+    // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
+    if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", ms());
     change();
     pro_app_unlock();
@@ -731,7 +759,7 @@ void pro_app_voice_result(int kind, const char *text)
 static void voice_begin_effect(const char *agent, const char *row)
 {
     bool see_it;
-    const char *why = block_reason(agent, &see_it);
+    const char *why = block_reason(agent, &see_it, row[0] != 0);
     const bool was_open = pro_voice_open();
     if (!why) {
         pro_voice_begin(agent, row[0] ? row : NULL);
@@ -740,7 +768,7 @@ static void voice_begin_effect(const char *agent, const char *row)
         if (atomic_load(&s_updating)) { pro_voice_end(false); why = "Updating"; }
     }
     if (why || !pro_voice_start_pending()) {
-        // A start that was refused must not leave Talk up, and says why for a moment.
+        // A start that was refused must not leave Talk up (a card's Reply: back on its page), and says why for a moment.
         pro_app_lock();
         pod_ui_talk_over(&s_pod);
         const uint32_t now = ms();
@@ -851,7 +879,8 @@ void pro_app_wake(void)
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
 // A press acts at once, as the round dial's ui_boot_pressed did for Pod: it wakes a sleeping screen (and does nothing
-// else, since nothing is visible yet); otherwise it abandons a recording or a waiting send, else goes home to Tabs.
+// else, since nothing is visible yet); otherwise it abandons a recording or a waiting send (a card's Reply goes back to
+// its page), else sets a card aside, else goes home to Tabs.
 // A 0.8 s hold puts an awake screen to sleep; the hold that belongs to the press which just woke it does nothing, so
 // holding the button to wake the screen does not put it straight back to sleep.
 static bool s_button_woke;   // under the lock: the press in progress woke the screen
@@ -868,7 +897,7 @@ void pro_app_button_press(void)
     if (pro_voice_open()) {
         pro_voice_end(false);   // no lock held: it may notify pro_app and send on the cable
         pro_app_lock();
-        if (pod_ui_talking(&s_pod)) pod_ui_talk_over(&s_pod);
+        if (pod_ui_talking(&s_pod) || pod_ui_replying(&s_pod)) pod_ui_talk_over(&s_pod);
         change();
         pro_app_unlock();
         return;
@@ -876,8 +905,12 @@ void pro_app_button_press(void)
     pro_app_lock();
     pod_ui_navigated(&s_pod);
     pod_out_t out = {0};
-    if (pod_ui_talking(&s_pod)) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
-    if (s_pod.nav.depth > 1) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_BACK, 0, ms());   // back one level, nothing at the root
+    if (pod_ui_card_up(&s_pod)) {
+        (void)pod_ui_card_aside(&s_pod, ms());   // not within 0.7 s of a page that came by itself: the press was for what was there
+    } else {
+        if (pod_ui_talking(&s_pod)) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
+        if (s_pod.nav.depth > 1) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_BACK, 0, ms());   // back one level, nothing at the root
+    }
     change();
     settle(out);
     leave();
@@ -905,13 +938,18 @@ void pro_app_tick(void)
     // R11: Talk on screen with no recording behind it (the start failed, the link dropped) or one the 600 s cap
     // already stopped and sent. A later back must not abort a message that is already on its way.
     // A tapped stop is not that: the voice screen stays up, sending, until the agent's turn begins (pod_nav.c).
-    if (pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) {
+    // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
+    // send, the cap's too, stays up until its result.
+    if ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
+        (pod_ui_replying(&s_pod) && !voice_open)) {
         pod_ui_talk_over(&s_pod);
         change();
     }
     // A cross-task abort (link lost, side button, nav sync) can land between leave() and pro_voice_begin claiming
-    // s_open, leaving a recording with no Talk screen. A voice with neither Talk nor a sent clip is that orphan.
-    const bool orphan = pro_voice_open() && !pro_voice_waiting() && !pod_ui_talking(&s_pod);
+    // s_open, leaving a recording with no Talk screen. A voice with neither Talk, a card's Reply on the glass nor a sent
+    // clip is that orphan.
+    const bool orphan = pro_voice_open() && !pro_voice_waiting() && !pod_ui_talking(&s_pod) &&
+                        !(pod_ui_replying(&s_pod) && pod_ui_card_up(&s_pod));
     // A row held back (a touch under 2 s old, a finger, Talk) takes the screen once that clears, the glass asleep or not.
     if (pod_ui_needs_take(&s_pod, now)) {
         s_wakeq = true;
