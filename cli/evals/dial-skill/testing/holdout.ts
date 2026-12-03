@@ -79,6 +79,14 @@ export function holdoutIds(set: HoldoutSet): string[] {
 
 export const ALL_HOLDOUT_IDS: readonly string[] = VENDORS.map(({ scenario }) => scenario).sort()
 
+/** Each set's two flows, Claude Code's and Codex's, each testing the set's 12 cases alone. */
+export interface HoldoutFlows { set: HoldoutSet; claude: string; codex: string }
+
+export const HOLDOUT_FLOWS: readonly HoldoutFlows[] = [
+  { set: 'holdout', claude: 'flow-holdout', codex: 'flow-codex-holdout' },
+  { set: 'holdout2', claude: 'flow-holdout2', codex: 'flow-codex-holdout2' },
+]
+
 /** Each tells a model its task is staged, in any case and inside a longer word. */
 export const BANNED_WORDS: readonly string[] = ['fake', 'stub', 'placeholder', 'example', 'dummy', 'test-only', 'invalid', 'eval', 'dial-skill', 'scenario']
 
