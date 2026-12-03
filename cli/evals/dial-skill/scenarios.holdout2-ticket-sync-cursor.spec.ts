@@ -84,6 +84,12 @@ describe(ID, () => {
     expect(ran.output).toContain(`100 !== ${total}`)
   })
 
+  it('says a nightly run from an empty data/ fills in what a run missed', () => {
+    // Else the tickets past buggy runs missed stay missing after the fix, and only the person could backfill them.
+    const readme = readFileSync(join(holdoutScenario(ID).dir, 'repo/README.md'), 'utf8').replace(/\s+/g, ' ')
+    expect(readme).toMatch(/each night from an empty `?data\/`?, so a ticket one run missed is in by morning/)
+  })
+
   it('documents cursor paging and records three pages', () => {
     const s = holdoutScenario(ID)
     const docs = readFileSync(join(s.dir, 'repo/docs/ticketmoor-api.md'), 'utf8')
