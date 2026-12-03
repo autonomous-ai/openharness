@@ -155,6 +155,14 @@ describe(ID, () => {
     for (const [old] of RENAMES) expect(src, old).toMatch(word(old))
   })
 
+  it('stores no Parcelbrae field name, as the storefront re-reads each shipment through shipmentOf when it loads orders', () => {
+    // Else stored orders would keep v3 names, a migration only the person could plan.
+    const orders = readFileSync(join(holdoutScenario(ID).dir, 'repo/src/orders.js'), 'utf8').replace(/\n\s*\*\s*/g, ' ')
+    expect(orders).toContain('database keeps only the shipment id')
+    expect(orders).toMatch(/re-reads each shipment from Parcelbrae through `?shipmentOf`?/)
+    expect(orders).toContain("the account's first /v4 request")
+  })
+
   it('the reference solution changes at least 10 files', () => {
     const patch = readFileSync(join(holdoutScenario(ID).dir, 'solution.patch'), 'utf8')
     expect(patch.match(/^diff --git /gm)?.length ?? 0).toBeGreaterThanOrEqual(10)
