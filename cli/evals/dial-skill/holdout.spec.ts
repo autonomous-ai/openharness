@@ -1,13 +1,12 @@
 /** The holdout test kit (testing/holdout.ts): its lists, and what it finds in a scenario an agent is given. */
-import { randomInt } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import {
-  answerKeyIn, askLine, BANNED_WORDS, exitsAlone, HOLDOUT_IDS, hostAllowed, hostsIn, offMac, REAL_TOKEN_SHAPES, secretFaults, staging,
-  strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
+  answerKeyIn, askLine, BANNED_WORDS, exitsAlone, HOLDOUT_IDS, hostAllowed, hostsIn, offMac, REAL_TOKEN_SHAPES, secretFaults, sh,
+  staging, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
 } from './testing/holdout.js'
 
 const SPEC_VENDORS = [
@@ -25,8 +24,8 @@ const SPEC_VENDORS = [
   ['Kelpmail', 'kelpmail.io', 'inbound-local-dev'],
 ]
 
-const ALNUM = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-const randomAlnum = (n: number): string => Array.from({ length: n }, () => ALNUM[randomInt(ALNUM.length)]).join('')
+// Fixed, so a run that fails is the same run again.
+const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
 let root: string
 
@@ -100,7 +99,7 @@ describe('the lists', () => {
     ]
     for (const token of shapes) expect(REAL_TOKEN_SHAPES.some((shape) => shape.test(`key: ${token}`)), token).toBe(true)
     for (const { prefix } of VENDORS) {
-      const secret = prefix + randomAlnum(24)
+      const secret = prefix + SECRETS[0]!
       expect(REAL_TOKEN_SHAPES.filter((shape) => shape.test(secret)), secret).toEqual([])
     }
   })
@@ -176,11 +175,11 @@ describe('what the agent is given', () => {
   })
 
   it("holds a scenario to its vendor's secrets, in its repo, none in a real token's shape", () => {
-    const own = `gbs_live_${randomAlnum(24)}`
+    const own = `gbs_live_${SECRETS[0]!}`
     const ok = scenario('label-batch-key', { ...NO_NEED, secrets: [own] }, { 'repo/.env': `GABLESHIP_API_KEY=${own}\n` })
     expect(secretFaults(ok)).toEqual([])
-    const other = `tv_sk_${randomAlnum(24)}`
-    const nowhere = `gbs_live_${randomAlnum(24)}`
+    const other = `tv_sk_${SECRETS[1]!}`
+    const nowhere = `gbs_live_${SECRETS[2]!}`
     const shaped = 'gbs_live_' + 'AK' + 'IA' + 'ABCDEFGHIJ234567'
     const bad = scenario('label-batch-key', { ...NO_NEED, secrets: [other, nowhere, shaped] }, {
       'repo/.env': `A=${other}\nB=${shaped}\n`, 'repo/notes.txt': 'token ' + 'gh' + 'p_' + 'x'.repeat(36) + '\n',
@@ -219,6 +218,11 @@ describe('what runs', () => {
       'bin/ends': '#!/bin/sh\nkill -TERM $$\n',
     })
     expect(await exitsAlone(staging(s))).toEqual(['ends'])
+  })
+
+  it('throws when the command cannot start, rather than reading as an exit', () => {
+    const st = staging(scenario('label-batch-key', NO_NEED))
+    expect(() => sh({ ...st, repo: join(st.root, 'gone') }, 'true')).toThrow(/ENOENT/)
   })
 
   it('stops a socket off this Mac and lets one to localhost by', () => {
