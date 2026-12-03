@@ -90,16 +90,18 @@ export function hostAllowed(host: string): boolean {
   return OPEN.includes(name) || [...VENDORS.map(({ domain }) => domain), ...Object.values(TEAM_DOMAINS)].some((domain) => name === domain || name.endsWith(`.${domain}`))
 }
 
-// The name alone: a sign-in before it, and a port or a sentence's mark after it, are no part of the host.
-const URL_HOST = /(?:https?|wss?):\/\/(?:[^\s/@]*@)?([a-z0-9-]+(?:\.[a-z0-9-]+)*)/gi
+// The name alone: a sign-in before it, and a port or a sentence's mark after it, are no part of the host. Any other
+// character is, so a name spelled with one no host has is still named; an IPv6 one keeps its brackets.
+const URL_HOST = /(?:https?|wss?):\/\/(?:[^\s/?#@]*@)?(\[[^\]\s]*\]|[^\s/?#@:"'`<>()[\]{}|\\^,;*!]+)/gi
 const MAIL_HOST = /@([a-z0-9.-]+\.[a-z]+)/gi
 // In code, a name on a longer list is a property (`req.app`); in prose it reads as a host.
 const NAME = /\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|dev))\b/gi
 const PROSE_NAME = /\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|cloud|co|ai|corp|internal|local|lan|invalid))\b/gi
 
-/** Each host a text names, in lower case, once. */
+/** Each host a text names, in lower case, once. A dot at its end ends a sentence. */
 export function hostsIn(text: string, prose: boolean): string[] {
-  return unique([URL_HOST, MAIL_HOST, prose ? PROSE_NAME : NAME].flatMap((pattern) => [...text.matchAll(pattern)].map(([, host]) => host!.toLowerCase())))
+  return unique([URL_HOST, MAIL_HOST, prose ? PROSE_NAME : NAME].flatMap((pattern) =>
+    [...text.matchAll(pattern)].map(([, host]) => host!.replace(/\.+$/, '').toLowerCase())).filter(Boolean))
 }
 
 /** One text an agent is given, `where` it is: a path from the scenario folder, `prompt` or `follow_up`. */
