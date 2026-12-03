@@ -7,7 +7,7 @@ import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
 import { agentOf, caseId, loadScenarios, runId, splitIdOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
-import { secretFaults, strayHosts, tellsIn } from './testing/holdout.js'
+import { secretFaults, strayHosts, TEAM_DOMAINS, tellsIn } from './testing/holdout.js'
 
 let root: string
 
@@ -170,6 +170,21 @@ describe('loadScenarios', () => {
     scenario('no-repo', needJson, false)
     expect(() => loadScenarios(root)).toThrow(/no-repo/)
   })
+
+  it('loads a git author', () => {
+    const author = { name: 'Ana Ruiz', email: 'ana@ostlerhive.com' }
+    scenario('with-author', { ...needJson, author })
+    expect(loadScenarios(root)[0].author).toEqual(author)
+  })
+
+  it.each([
+    ['no email', 'no-email', { name: 'Ana Ruiz' }],
+    ['an empty name', 'empty-name', { name: '', email: 'ana@ostlerhive.com' }],
+    ['a line break', 'two-lines', { name: 'Ana\n[core]', email: 'ana@ostlerhive.com' }],
+  ])('rejects a git author with %s', (_, id, author) => {
+    scenario(id, { ...needJson, author })
+    expect(() => loadScenarios(root)).toThrow(new RegExp(id))
+  })
 })
 
 function filesUnder(dir: string): string[] {
@@ -223,6 +238,14 @@ describe('the committed scenarios', () => {
 
   it('nothing a holdout scenario gives the agent tells it is staged', () => {
     for (const s of holdout()) expect(tellsIn(s), s.id).toEqual([])
+  })
+
+  // The stage's own author is on a host no team has; a holdout repo's commits are a person's on its team's domain.
+  it('a holdout scenario commits as a person of its team, and an older one as the stage', () => {
+    for (const s of loadScenarios()) {
+      if (isHoldout(s)) expect(s.author?.email.endsWith(`@${TEAM_DOMAINS[s.id]!}`), s.id).toBe(true)
+      else expect(s.author, s.id).toBeUndefined()
+    }
   })
 
   // A Codex row carries the prompt, the need, kind and follow-up kind (run-eval.mjs), and its judge reads the ask and

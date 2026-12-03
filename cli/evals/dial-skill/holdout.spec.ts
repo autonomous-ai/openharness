@@ -129,6 +129,14 @@ describe('what the agent is given', () => {
     expect(tellsIn(seen).sort()).toEqual(['bin/textvane · stub', 'follow_up · stub', 'prompt · stub'])
   })
 
+  it("reads the repo's git author as the agent is given it", () => {
+    const s = scenario('label-batch-key', { ...NO_NEED, author: { name: 'Eval Bot', email: 'bot@shipco.com' } })
+    expect(tellsIn(s)).toEqual(['git author · eval'])
+    expect(strayHosts(s)).toEqual(['git author · shipco.com'])
+    const own = scenario('sms-sender-code', { ...NO_NEED, author: { name: 'Ana Ruiz', email: `ana@${TEAM_DOMAINS['sms-sender-code']!}` } })
+    expect([...tellsIn(own), ...strayHosts(own)]).toEqual([])
+  })
+
   it('allows the listed hosts and their subdomains, localhost and the npm registry, and nothing that only looks like one', () => {
     for (const host of ['gableship.com', 'api.gableship.com', 'dashboard.textvane.io', 'Status.Kelpmail.IO', TEAM_DOMAINS['label-batch-key']!,
       `app.${TEAM_DOMAINS['inbound-local-dev']!}`, 'localhost', 'registry.npmjs.org']) {
