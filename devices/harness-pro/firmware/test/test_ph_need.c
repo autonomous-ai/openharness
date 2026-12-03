@@ -501,6 +501,28 @@ static void page_line(void)
     CHECK(paper()->y == 100 && !text_run("Not sent. Try again."));
 }
 
+// A line cut where a space ends the kept part: the ellipsis follows the last word, no space before it.
+static void page_line_cut_at_space(void)
+{
+    page_rows();
+    rows(2, 2, 0);
+    snprintf(M.needs.line_id, sizeof M.needs.line_id, "%s", "n1");
+    for (int k = 0; k < 8; k++) {   // a few lead widths, so the cut lands on a space in some
+        int len = snprintf(M.needs.line, sizeof M.needs.line, "%.*s", k, "WWWWWWWW");
+        while (len + 2 < (int)sizeof M.needs.line) len += snprintf(M.needs.line + len, sizeof M.needs.line - (size_t)len, "a ");
+        draw_page();
+        int lines = 0;
+        for (int i = 0; i < S.count; i++) {
+            const ht_run_t *r = &S.runs[i];
+            if (r->pro_kind != K_TEXT || r->pro_font != &ph_sb_26 || r->y > 146) continue;
+            CHECK(strstr(r->text, "\xe2\x80\xa6"));
+            CHECK(!strstr(r->text, " \xe2\x80\xa6"));
+            lines++;
+        }
+        CHECK(lines == 1);
+    }
+}
+
 static void page_offline(void)
 {
     page_rows();
@@ -687,6 +709,7 @@ int main(void)
     page_one_row();
     page_total();
     page_line();
+    page_line_cut_at_space();
     page_offline();
     page_again_sending();
     page_whole_text();
