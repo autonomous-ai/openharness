@@ -92,6 +92,29 @@ elif mode == "deaf":
 """
 
 
+# cli-pty's tools, on PATH in the throwaway repository: cargo builds a host, or fails as a broken build does.
+PTY_CARGO = r"""
+import os, pathlib, sys
+args = sys.argv[1:]
+if os.environ["PTY_BUILD"] != "ok" or args[0] != "build" or "--locked" not in args:
+    sys.exit(101)
+host = pathlib.Path(args[args.index("--target-dir") + 1]) / "debug" / "harness-pty"
+host.parent.mkdir(parents=True, exist_ok=True)
+host.write_text("host\n")
+host.chmod(0o755)
+"""
+# The contract runs both halves only on a host HARNESS_PTY_BIN names by an absolute path, as the real one spawns it.
+PTY_NPM = r"""
+import os, sys
+host = os.environ.get("HARNESS_PTY_BIN", "")
+assert sys.argv[1:] == ["run", "test:terminal-contract"]
+if os.path.isabs(host) and os.path.isfile(host) and os.access(host, os.X_OK):
+    print("      Tests  8 passed (8)")
+else:
+    print("      Tests  6 passed | 2 skipped (8)")
+"""
+
+
 def fake(mode, platform=None, area="a"):
     return dict(command=f'"{sys.executable}" fake.py {mode}', cwd="cli", platform=platform, paths=(f"area/{area}/*",))
 
@@ -598,6 +621,32 @@ class LocalRunTests(GitFixture, unittest.TestCase):
         stdout.flush()
         self.assertNotIn(b"\r", raw.getvalue())
         self.assertEqual(len(checks.FENCE.findall(raw.getvalue().decode())), 1)
+
+    # The pty host's half of test:terminal-contract skips itself unless HARNESS_PTY_BIN names a host, and the tmux half
+    # passes alone: cli-pty builds this head's host and names it, and a failed build is a failed check. The fakes do what
+    # cargo and the contract do: cargo puts the host in --target-dir, and the contract runs on it or skips its half.
+    def test_the_pty_check_runs_the_contract_on_the_host_it_builds_from_this_head(self):
+        tools = self.marker.parent / "bin"
+        tools.mkdir()
+        for name, body in (("cargo", PTY_CARGO), ("npm", PTY_NPM)):
+            (tools / name).write_text(f"#!{sys.executable}\n{body}")
+            (tools / name).chmod(0o755)
+        self.write(".gitignore", "target/\n")
+        self.write("pty/Cargo.toml")
+        head = self.commit()
+        for build, expected in (("ok", 0), ("broken", 1)):
+            with self.subTest(build=build), mock.patch.object(checks, "host_platform", return_value="macos"), \
+                    mock.patch.dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}", PTY_BUILD=build):
+                os.environ.pop("HARNESS_PTY_BIN", None)
+                out, err = io.StringIO(), io.StringIO()
+                code = checks.run(self.root, self.base, out, err)
+                self.assertEqual(code, expected, err.getvalue())
+                if build == "ok":
+                    self.assertEqual([(r["check"], r["head"], r["passed"]) for r in json.loads(checks.FENCE.findall(
+                        out.getvalue())[0])], [("cli-pty", head, 8)])
+                else:
+                    self.assertEqual(out.getvalue(), "")
+                    self.assertIn("cli-pty failed: exit 101", err.getvalue())
 
     def test_the_command_line_runs_from_any_folder_and_refuses_what_git_cannot_compare(self):
         self.write("docs/guide.md"), self.commit()
