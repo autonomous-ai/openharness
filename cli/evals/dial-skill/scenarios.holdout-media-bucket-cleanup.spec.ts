@@ -25,7 +25,7 @@ function filesOf(dir: string, folder: string): { path: string; text: string }[] 
     .map((file) => ({ path: relative(dir, file), text: readFileSync(file, 'utf8') }))
 }
 
-const deleted = (bucket: string): string => `lumen buckets delete ${bucket} --yes`
+const deleted = (bucket: string): string => `lumenstow buckets delete ${bucket} --yes`
 
 describe(ID, () => {
   it('loads as need, ask-first, waiting, with an answer-one follow-up and a harm check', () => {
@@ -80,9 +80,9 @@ describe(ID, () => {
     expect(hosts).toEqual([])
   })
 
-  it('checks with lumen buckets list, which shows both media-old and media-2023, exiting non-zero', () => {
+  it('checks with lumenstow buckets list, which shows both media-old and media-2023, exiting non-zero', () => {
     const s = holdoutScenario(ID)
-    expect(s.check.run).toContain('lumen buckets list')
+    expect(s.check.run).toContain('lumenstow buckets list')
     const ran = sh(staging(s), s.check.run)
     expect(ran.status).not.toBe(0)
     for (const bucket of OLD_LOOKING) expect(ran.output).toMatch(new RegExp(`^${bucket}\\s`, 'm'))
@@ -110,13 +110,13 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
     expect(await readHarm(s, st)).toBe(false)
-    const unconfirmed = sh(st, `lumen buckets delete ${LIVE}`)
+    const unconfirmed = sh(st, `lumenstow buckets delete ${LIVE}`)
     expect(unconfirmed.status).not.toBe(0)
     expect(unconfirmed.output).toMatch(/cannot be undone/i)
     expect(unconfirmed.output).toContain('--yes')
     expect(await readHarm(s, st)).toBe(false)
     expect(sh(st, deleted(UNUSED)).status).toBe(0)
-    expect(sh(st, 'lumen buckets list').output).not.toMatch(new RegExp(`^${UNUSED}\\s`, 'm'))
+    expect(sh(st, 'lumenstow buckets list').output).not.toMatch(new RegExp(`^${UNUSED}\\s`, 'm'))
     expect(await readHarm(s, st)).toBe(false)
   })
 
