@@ -80,7 +80,7 @@ only once its welcome lists `needs`, beside at most 10 other names (`needsText` 
 | `.ageS` | int | 0..86400 | at the send |
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
 | `.act` | `""`, `"v"`, `"vc"` | | `v`: Voice answers it; `c`: Clarify too (below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words |
-| `.where` | string | 23 B | the app it is answered in, also the dial's for `Continue in <app>`; `""` on a proceeding card |
+| `.where` | string | 23 B | the app it is answered in; `""` on a proceeding card |
 | `.ring` | `true` or absent | | in one frame, each time the row became new after this dial's greeting. An `agents.list` counts as a greeting anew, but for one that comes while the dial's greeting is still being answered. A pane question first heard within 5 s of the first dial's attach (the daemon tells a dial that attaches what is still asked), and a wait that came with no such dial there, are not new. Not on a card shown while the person was with its agent, new as it is, until it is roused at its turn's end with the person gone (D1) |
 | `.take` | `true` or absent | | while it may take the screen: new as `.ring` says, a card shown while the person was with its agent too, and its agent not going on without the person. A waiting or plain card takes it whoever is with its agent (D1), a proceeding card never; a wait or a pane question only while the person is not with its agent. Once it left the list it has none until it is new again, its `take` said before or not. The dial opens an id once |
 | `.once` | integer or absent | 0..999999999999 | a waiting or plain card a Harness pane holds, where only `--done` closes a waiting one today. 0: never new; else the stamp of its last newness (the daemon's monotonic ms of it, whole, + 1), on every frame of the row, so a lost `ring` loses nothing; the dial reads any other value as none. The dial counts it on its bell until a person saw its page, and again once the stamp differs from the one it kept then; it stays on the list. Absent on every other row. A dial that does not know it ignores it |
@@ -142,10 +142,10 @@ What the daemon does with it on:
 - **The order.** Once its route says it reached, that card goes, no other; the `needs` without it comes first, then
   `clarify.result`, then the daemon opens the agent in its app, as a tap does, but counts no tap and moves no dial. A slow
   app holds no dial, and an open that fails changes nothing. A request sent again opens nothing again.
-- **The dial** writes `Continue in <app>` itself, from the row's `where` (`Continue in the app` when that is `""`), for 3
-  s or until a tap, a swipe or the button. The list took the row before the answer, so it keeps that name beside the
-  request. Another page on the glass, a touch or a move since the list took the row, or an answer after 80 s: it is not
-  drawn.
+- **The dial** goes to the row's agent's face, whatever other rows wait behind the bell (Diego, 2026-12-03); an agent
+  off its roster leaves the next page, else the view the screen came from. The list took the row before the answer, so
+  it keeps that agent beside the request. Another page on the glass, a touch or a move since the list took the row, or
+  an answer after 80 s: it stays where it is.
 - **Refused,** the card stays: `Still sending.` (an answer to it is on its way), `Answered elsewhere.` (no card that takes
   it), `<name> is busy. Say it when it is done.` (typed into a terminal while it works), `Not sent. Its session
   changed.`, `Not sent. Try again.` (its row has no button for it), or the route's own words. A send that failed part-way

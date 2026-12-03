@@ -46,6 +46,7 @@ glass: answering by voice with the card attached, so the agent knows which of it
 6. A typed prompt to the agent, or plain voice from its face that reached it, takes away **all** that agent's cards.
 7. `--done`, the agent off, `/clear` (also in a Harness pane and in Codex), 24 hours and the caps take a card away.
 8. After Voice, with another card waiting: the next page.
+   Changed on 2026-12-03 (Diego): Voice or Clarify that reached goes to that agent's face; other cards stay behind the bell.
 9. A permission, a plan or a question with choices: no buttons, "Answer in <app>", and it takes the screen when the
    person is away. A Harness pane keeps its own answer screens.
 10. Clarify sends the text in "The text" (2026-12-01), and its app comes to the front as it was sent, as a tap on the
@@ -175,8 +176,8 @@ Several `ahead`: the oldest first; pages run oldest first over all agents.
 The row of the page that is up goes, and no Voice or Clarify of it is on its way: the screen goes to a page that has been on
 it or that is `ahead`, the next of those, else the nearest before; with none it closes, to the view it came from. A row
 behind the bell or set aside does not come by itself there either (decisions 2 and 3). With its Voice on its way, what
-becomes of the words says which: reached, the next page ("Voice, pressed", 3); else a page that has been on the screen, else
-it closes.
+becomes of the words says which: reached, the agent's face ("Voice, pressed", 3); else a page that has been on the screen,
+else it closes.
 
 ## The screen
 
@@ -206,8 +207,11 @@ recording in which nothing was heard, until the page turns.
    600 s ends it. The recipient is the card's agent, also when it is not on the roster (name and engine come from the
    row).
 2. `voice.begin` carries `agentId` and `replyId`. The daemon pins the card then (below).
-3. Sent: the card goes. Another Needs you row open, also one set aside: the next page, same place. None: that agent's
-   face, as after any voice turn; an agent not on the roster: the view the screen came from.
+3. Sent: the card goes, and the dial shows that agent's face, as after any voice turn, also with another Needs you row
+   open; those already seen stay behind the bell (Diego, 2026-12-03). One never seen still takes the screen once the
+   last touch is 2 s old: an unseen card pushed behind the bell could be missed (Diego D1, 2026-12-02: a Needs you card
+   must pop up; the PM, 2026-12-03). An agent not on the roster: the next page, same place, also of a
+   row set aside; none, the view the screen came from.
 4. Cancelled, or "Didn't catch that": back on the same page (`Again`). Any other error: its sentence on the message
    screen, then back on the same page on a tap. 65 s without an answer: today's sentence, then the same.
 5. Reviewed first: a hold while recording opens it here too (today only from a face and the selection). The draft names
@@ -217,9 +221,10 @@ recording in which nothing was heard, until the page turns.
 ### Clarify, pressed
 
 One tap sends (Diego: no Undo). `clarify {id, requestId}`; the button reads `Sending`. `clarify.result` ok: the row is
-gone with the `needs` sent before it, and the message screen says `Continue in <app>` for 3 s or until a tap, then the
-next page, else the view it came from (an unknown app: `Continue in the app`). A new card waits behind that screen, as
-behind any message. The daemon then opens the agent in its app, by the same call as a tap on the card's text and after the
+gone with the `needs` sent before it, and the dial goes straight to that agent's face, also with another Needs you row
+open; those already seen stay behind the bell and one never seen still takes the screen, as after Voice (Diego D1,
+2026-12-02; the PM, 2026-12-03). With that list lost the face comes from the card's own page: no next page is turned to,
+and so taken as seen, on the way. An agent not on the roster: the next page, else the view it came from. The daemon then opens the agent in its app, by the same call as a tap on the card's text and after the
 result is sent, so a slow app never holds the dial. An open that fails, or an agent nothing can open, changes nothing:
 Clarify was sent. A resend of the same request opens nothing again. Not ok: the page stays with the daemon's line in the name row. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
 `No answer. Check your computer.` on that line, both buttons on again; a press while the first still holds its claim is
@@ -233,7 +238,7 @@ opened again. One an agent, plus today's news. A needs row keeps no read mark. `
 
 ### Copy
 
-`Reply`, `Clarify`, `Again`, `Sending`, `Continue in <app>`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered elsewhere.`,
+`Reply`, `Clarify`, `Again`, `Sending`, `Answer in <app>`, `Tap to open`, `Not sent. Try again.`, `Answered elsewhere.`,
 `No answer. Check your computer.`, `Still sending.` and the routes' own sentences, which exist today. No plan and no voice limit is named.
 
 ## Sending
@@ -677,8 +682,8 @@ its line. An unknown id gets nothing; at most 4 asks a second a session. The row
 
 **`voice.begin.replyId`**, dial to daemon: 8 hex digits, with `agentId`, alone of the purposes.
 
-**`clarify`**, dial to daemon: `{t, id: 8 hex, requestId: 1..23 B}`. Unchanged on 2026-12-01: the dial writes `Continue in
-<app>` from the row's `where`, and the daemon opens the app. Answered always:
+**`clarify`**, dial to daemon: `{t, id: 8 hex, requestId: 1..23 B}`. Unchanged on 2026-12-03: on ok the dial goes to
+the agent's face, and the daemon opens the app. Answered always:
 **`clarify.result`** `{t, id, requestId, ok: bool, message?: 1..119 B}`. At most one a second a dial; a faster one is
 answered `Not sent. Try again.`
 
