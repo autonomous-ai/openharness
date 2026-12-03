@@ -2769,6 +2769,39 @@ static void contact_across_page_return(void) {
     CHECK(t_(false, CLARIFY_TAP, 3900).fx == POD_FX_NONE && !U.model.needs.sending[0]);
 }
 
+// Since the Clarify's row went, a side button press (the person, as a touch is) or the stack giving way under a room
+// that went (another screen, by itself) moved what is on the glass: its answer moves nothing.
+static void clarify_button_or_gone_moves_nothing(void) {
+    // The side button, as pro_app_button_press does it: the press, then back one level (Home, from a room).
+    card_short();
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);   // the row goes: the card closes over a1's room
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a1"));
+    pod_ui_navigated(&U, 3500);
+    act(POD_A_BACK, 0);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 4000);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    // The room under the closed card went: its tab lists nobody now, and the stack gives way to Home.
+    feed_pets();
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true, 1000);
+    feed_roster();
+    feed_swarms(2);
+    CHECK(pod_ui_start(&U, 1000) && on_agent("a"));
+    ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    pod_ui_needs(&U, &r, 1, 1, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
+    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a"));
+    feed_swarms(0);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    pod_ui_clarify_result(&U, "c9", REQ, true, NULL, 4000);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -2886,6 +2919,7 @@ int main(void) {
     tap_pane_row_own_agent();
     clarify_focus_moves_nothing();
     contact_across_page_return();
+    clarify_button_or_gone_moves_nothing();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
