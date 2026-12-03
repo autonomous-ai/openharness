@@ -727,6 +727,29 @@ impl Killing {
     }
 }
 
+/// The raw code macOS's `openpty` returns while the pty slot it picked is still being recycled
+/// after another pane's master closed: XNU's kernel-internal EREDRIVEOPEN, which leaks out of the
+/// kernel. A second open succeeds. Only `tty::new`'s openpty returns a raw code; it wraps a spawn
+/// error without one.
+const EREDRIVEOPEN: i32 = -6;
+const PTY_OPEN_ATTEMPTS: u32 = 3;
+
+/// `open`, tried again at once while it fails with EREDRIVEOPEN, at most PTY_OPEN_ATTEMPTS in all.
+fn open_retrying<T>(mut open: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut attempt = 1;
+    loop {
+        match open() {
+            Err(err) if err.raw_os_error() == Some(EREDRIVEOPEN) && attempt < PTY_OPEN_ATTEMPTS => {
+                log::warn!(
+                    "pty open: a recycled pty slot (os error {EREDRIVEOPEN}) on attempt {attempt} of {PTY_OPEN_ATTEMPTS}; opening again"
+                );
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Spawn `spec`'s command on a new tty and start its reader thread.
 #[allow(clippy::too_many_arguments)]
 fn attach(
@@ -790,7 +813,7 @@ fn attach(
         env_remove: spec.clear_env.clone(),
     };
 
-    let mut pty = tty::new(&options, window_size(cols, rows), 0)?;
+    let mut pty = open_retrying(|| tty::new(&options, window_size(cols, rows), 0))?;
     #[cfg(unix)]
     let pid = Some(pty.child().id());
     #[cfg(unix)]
