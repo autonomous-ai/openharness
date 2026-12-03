@@ -7026,6 +7026,52 @@ describe('ObservedSource outer place', () => {
     expect(pagesOf(t.agent())).toEqual(['iterm', 'herdr'])
   })
 
+  // Backlog 2026-11-30, pro-app-swipe point 5: a tmux that did not answer at a turn's start took an agent off tmux's page,
+  // as a step not read answered as tmux saying the pane was not its own.
+  it('an agent confirmed in a multiplexer keeps it and its place while a lookup cannot read its maker; a real no takes it off', async () => {
+    // The pane's hints name the app its multiplexer's server started in, which a real no lands on.
+    const started = { __CFBundleIdentifier: 'com.googlecode.iterm2' }
+    const cases = [
+      [inTmux(started).hostHints, 'tmux', { ...CLIENT, pid: 4300, nest: 'tmux' }],
+      [{ HERDR_PANE_ID: 'w1:p2', ...started }, 'herdr', { ...CLIENT, pid: 4400, nest: 'herdr' }],
+    ] as const
+    for (const [hostHints, nest, place] of cases) {
+      const t = nested()
+      t.src.ingest(t.ev('session-start', { hostHints }))
+      await t.asks[0].answer(place)
+      const { id } = t.agent()
+      t.src.ingest(t.ev('turn-start', { hostHints }))
+      await t.asks[1].answer({ unread: true })
+      expect(t.agent(), nest).toMatchObject({ app: place.app, host: nest, nest })
+      expect(pagesOf(t.agent()), nest).toEqual([place.app, nest])
+      expect(t.src.tabTty(id), nest).toBe(place.tty)
+      expect(t.src.windowOf(id), nest).toEqual({ pid: place.pid, app: place.app, outer: true })
+      // The multiplexer says the caller's terminal is not its own: off its page, as before.
+      t.src.ingest(t.ev('turn-start', { hostHints }))
+      await t.asks[2].answer({})
+      expect(t.agent(), nest).not.toHaveProperty('nest')
+      expect(pagesOf(t.agent()), nest).toEqual(['iterm'])
+      expect(t.src.tabTty(id), nest).toBeUndefined()
+    }
+  })
+
+  // PM: only a confirmed multiplexer is kept; with none yet, a lookup not read lands as one that found none.
+  it('an agent with no confirmed multiplexer lands a lookup that could not read its maker as one that found none', async () => {
+    const hostHints = { TMUX_PANE: '%3', TERM_PROGRAM: 'tmux', __CFBundleIdentifier: 'com.googlecode.iterm2' }
+    const landed = async (answer: OuterAnswer) => {
+      const t = nested()
+      t.src.ingest(t.ev('session-start', { hostHints }))
+      const told = t.changes.mock.calls.length
+      await t.asks[0].answer(answer)
+      return { agent: t.agent(), pages: pagesOf(t.agent()), told: t.changes.mock.calls.length - told }
+    }
+    const none = await landed({})
+    expect(none).toMatchObject({ agent: { app: 'iterm', host: 'tmux' }, pages: ['iterm'], told: 1 })
+    expect(none.agent).not.toHaveProperty('nest')
+    expect(none.agent).not.toHaveProperty('appPending')
+    expect(await landed({ unread: true })).toEqual(none)
+  })
+
   // herdr's server keeps the environment of the client that started it, and on Windows the hook names the app from the
   // pane's parents, herdr's server: a client attached since from Windows Terminal still had VS Code's bundle id (spec
   // docs/plans/2026-11-25-dial-herdr-windows-app-design.md, "What Windows does today"; decision 4, PM 2026-11-26).

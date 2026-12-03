@@ -492,23 +492,25 @@ describe('the outer place of an agent in the person\'s tmux', () => {
     }
   })
 
-  it('a terminal started from a tmux pane (code .), a pane Harness made, a pane holding no process of the caller\'s, and facts not read answer {} with no nest', async () => {
+  // A fact not read is no answer that tmux made no terminal of the caller's: it says so (`unread`), so an agent already on
+  // tmux's page stays there (backlog 2026-11-30, pro-app-swipe point 5).
+  it('a terminal started from a tmux pane (code .), a pane Harness made, a pane holding no process of the caller\'s answer {} with no nest; facts not read answer unread', async () => {
     const started = async () => [
       { pid: 100, ppid: 96, tty: 'ttys011', executable: 'claude' }, { pid: 96, ppid: 95, tty: 'ttys011', executable: 'zsh' },
       { pid: 95, ppid: 90, executable: 'Code Helper' }, ...TABLE.filter((p) => p.pid !== 100), ...CLIENT_CHAIN,
     ]
-    const cases: Array<[string, ReturnType<typeof lookup>]> = [
-      ['a terminal started from a tmux pane', lookup({ processes: started }, [], ONE)],
-      ['a pane Harness made', lookup({}, [], { ...ONE, pane: HARNESS_PANES[0] })],
-      ['a pane holding no process of the caller\'s', lookup({}, [], { ...ONE, pane: says(4242) })],
-      ['the pane\'s facts not read', lookup({}, [1], ONE)],
-      ['the table not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE)],
-      ['the caller\'s terminal not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE)],
+    const cases: Array<[string, ReturnType<typeof lookup>, object]> = [
+      ['a terminal started from a tmux pane', lookup({ processes: started }, [], ONE), {}],
+      ['a pane Harness made', lookup({}, [], { ...ONE, pane: HARNESS_PANES[0] }), {}],
+      ['a pane holding no process of the caller\'s', lookup({}, [], { ...ONE, pane: says(4242) }), {}],
+      ['the pane\'s facts not read', lookup({}, [1], ONE), { unread: true }],
+      ['the table not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), { unread: true }],
+      ['the caller\'s terminal not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE), { unread: true }],
     ]
-    for (const [name, { outer }] of cases) {
+    for (const [name, { outer }, answer] of cases) {
       // An inherited pane id never puts the agent on tmux's page.
       const made = vi.fn()
-      expect(await outer(NESTED, 100, made), name).toStrictEqual({})
+      expect(await outer(NESTED, 100, made), name).toStrictEqual(answer)
       expect(made, name).not.toHaveBeenCalled()
     }
   })
@@ -634,17 +636,19 @@ describe('the outer place of an agent in the person\'s tmux', () => {
   it('tmux or ps that fails: no app and not read, with the step, never a rejection', async () => {
     const absent = async (): Promise<TmuxPathOutcome> => ({ state: 'absent', reason: 'tmux was not found' })
     const roots = Object.assign([], { some: () => { throw new Error('roots not read') } })
-    // Once tmux is known to have made the caller's terminal, a client step that fails still answers tmux.
+    // Once tmux is known to have made the caller's terminal, a client step that fails still answers tmux; before, a step
+    // that fails answers that it could not tell.
     const tmux = { nest: 'tmux' }
+    const unread = { unread: true }
     const cases: Array<[string, ReturnType<typeof lookup>, Call[], string[], object]> = [
-      ['no tmux is found', lookup({ tmux: absent }, [], ONE), [], notRead('tmux'), {}],
-      ['the finder throws', lookup({ tmux: async () => { throw new Error('finder under /Users/someone') } }, [], ONE), [], notRead('tmux'), {}],
-      ['tmux throws at once', lookup({ run: () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('tmux'), {}],
-      ['tmux does not start', lookup({ run: async () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('pane'), {}],
-      ['display-message fails', lookup({}, [1], ONE), [asked], notRead('pane'), {}],
-      ['display-message says no fact', lookup({}, [], { ...ONE, pane: 'abc\n' }), [asked], notRead('pane'), {}],
-      ['the table is not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), [asked], notRead('processes'), {}],
-      ['the caller\'s terminal is not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE), [asked], notRead('processes'), {}],
+      ['no tmux is found', lookup({ tmux: absent }, [], ONE), [], notRead('tmux'), unread],
+      ['the finder throws', lookup({ tmux: async () => { throw new Error('finder under /Users/someone') } }, [], ONE), [], notRead('tmux'), unread],
+      ['tmux throws at once', lookup({ run: () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('tmux'), unread],
+      ['tmux does not start', lookup({ run: async () => { throw new Error('spawn /x/bin/tmux EACCES') } }, [], ONE), [], notRead('pane'), unread],
+      ['display-message fails', lookup({}, [1], ONE), [asked], notRead('pane'), unread],
+      ['display-message says no fact', lookup({}, [], { ...ONE, pane: 'abc\n' }), [asked], notRead('pane'), unread],
+      ['the table is not read', lookup({ processes: async () => { throw new Error('process table not read') } }, [], ONE), [asked], notRead('processes'), unread],
+      ['the caller\'s terminal is not read', lookup({ tty: async () => { throw new Error('tty not read') } }, [], ONE), [asked], notRead('processes'), unread],
       ['list-clients fails', lookup({}, [0, 1], ONE), [asked, clientsAsked], notRead('clients'), tmux],
       ['the app scan throws', lookup({ roots }, [], ONE), [asked, clientsAsked], notRead('app'), tmux],
       ['a client with no activity', lookup({}, [], { ...ONE, clients: 'soon|4300|/dev/ttys004\n' }), [asked, clientsAsked], none, tmux],

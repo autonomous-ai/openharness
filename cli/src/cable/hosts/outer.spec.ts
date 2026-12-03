@@ -91,6 +91,31 @@ describe('the first lookup that finds an app', () => {
     expect(await of({}, { app: 'ghostty' })).toEqual({ app: 'ghostty' })
   })
 
+  // Backlog 2026-11-30, pro-app-swipe point 5: a lookup that could not read its maker leaves an agent on its page, so a
+  // definitive no from the other one must not hide it.
+  it('the answer says unread when it has no multiplexer and either lookup could not read its maker', async () => {
+    type Place = NonNullable<Awaited<Answer>>
+    const of = (first: Place, second: Place) =>
+      firstOuter(lookup(() => Promise.resolve(first)), lookup(() => Promise.resolve(second)))(hints, 42)
+    // herdr says no, tmux could not read: unread.
+    expect(await of({}, { unread: true })).toStrictEqual({ unread: true })
+    // herdr could not read, tmux says no: unread.
+    expect(await of({ unread: true }, {})).toStrictEqual({ unread: true })
+    expect(await of({ unread: true }, { unread: true })).toStrictEqual({ unread: true })
+    // herdr could not read, Zellij names an app with no multiplexer: still unread.
+    expect(await of({ unread: true }, { app: 'ghostty' })).toStrictEqual({ app: 'ghostty', unread: true })
+    // The first not nested: the second's as it is.
+    expect(await firstOuter(lookup(() => undefined), lookup(() => Promise.resolve({ unread: true })))(hints, 42)).toStrictEqual({ unread: true })
+    // The second not nested: the first's as it is.
+    expect(await firstOuter(lookup(() => Promise.resolve({ unread: true })), lookup(() => undefined))(hints, 42)).toStrictEqual({ unread: true })
+    // A multiplexer found by either: not unread.
+    expect(await of({ unread: true }, { nest: 'tmux' })).toStrictEqual({ nest: 'tmux' })
+    expect(await of({ unread: true }, { app: 'iterm', tty: '/dev/ttys002', pid: 4300, nest: 'tmux' })).toStrictEqual({ app: 'iterm', tty: '/dev/ttys002', pid: 4300, nest: 'tmux' })
+    expect(await of({ pid: 4400, nest: 'herdr' }, { unread: true })).toStrictEqual({ pid: 4400, nest: 'herdr' })
+    // Neither unread: no mark.
+    expect(await of({}, {})).toStrictEqual({})
+  })
+
   // A herdr pane in iTerm2 stayed on iTerm2's page while herdr's client steps ran (Mac eval IH4, 2026-11-24).
   it('the multiplexer is told as its lookup reads it made the agent\'s terminal: the first\'s, else the second\'s', async () => {
     type Place = NonNullable<Awaited<Answer>>
