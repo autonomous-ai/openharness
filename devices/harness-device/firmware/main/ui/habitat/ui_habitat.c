@@ -4942,14 +4942,16 @@ void ui_clarify_result(const char *id, const char *request, bool ok, const char 
     bool here = s.clarify_shut || (s.view == NEEDS && !strcmp(needs.row[needs.index].id, needs.sending));
     if (mine) s.clarify_request[0] = 0;
     mine = mine && ms() - s.clarify_ms < HT_NEEDS_CLARIFY_MS;
+    // Its agent asks again in its app, which the daemon brings forward: its face, from the card's page as it is. A next page
+    // turned to on the way would be taken as seen, never drawn, and its text asked for nobody. An agent off the roster
+    // leaves the page or view the list and the answer left.
+    bool face = mine && ok && here && find(s.clarify_agent) >= 0;
     needs_closed();   // what it says is for the page as it is, open or not
     if (ht_needs_result(&needs, id, request, ok, message)) {
-        if (ok) needs_clarified(id);
+        if (ok && !face) needs_clarified(id);
         change();
     }
-    // Its agent asks again in its app, which the daemon brings forward; an agent off the roster leaves the page or view the
-    // list and the answer left.
-    if (mine && ok && here) needs_face(s.clarify_agent);
+    if (face) needs_face(s.clarify_agent);
     display_unlock();
 }
 static void question_load(const cJSON *questions)

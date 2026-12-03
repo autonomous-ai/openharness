@@ -208,7 +208,9 @@ recording in which nothing was heard, until the page turns.
    row).
 2. `voice.begin` carries `agentId` and `replyId`. The daemon pins the card then (below).
 3. Sent: the card goes, and the dial shows that agent's face, as after any voice turn, also with another Needs you row
-   open; those stay behind the bell (Diego, 2026-12-03). An agent not on the roster: the next page, same place, also of a
+   open; those already seen stay behind the bell (Diego, 2026-12-03). One never seen still takes the screen once the
+   last touch is 2 s old: an unseen card pushed behind the bell could be missed (Diego D1, 2026-12-02: a Needs you card
+   must pop up; the PM, 2026-12-03). An agent not on the roster: the next page, same place, also of a
    row set aside; none, the view the screen came from.
 4. Cancelled, or "Didn't catch that": back on the same page (`Again`). Any other error: its sentence on the message
    screen, then back on the same page on a tap. 65 s without an answer: today's sentence, then the same.
@@ -220,8 +222,9 @@ recording in which nothing was heard, until the page turns.
 
 One tap sends (Diego: no Undo). `clarify {id, requestId}`; the button reads `Sending`. `clarify.result` ok: the row is
 gone with the `needs` sent before it, and the dial goes straight to that agent's face, also with another Needs you row
-open; those stay behind the bell (Diego, 2026-12-03). An agent not on the roster: the next page, else the view it came
-from. The daemon then opens the agent in its app, by the same call as a tap on the card's text and after the
+open; those already seen stay behind the bell and one never seen still takes the screen, as after Voice (Diego D1,
+2026-12-02; the PM, 2026-12-03). With that list lost the face comes from the card's own page: no next page is turned to,
+and so taken as seen, on the way. An agent not on the roster: the next page, else the view it came from. The daemon then opens the agent in its app, by the same call as a tap on the card's text and after the
 result is sent, so a slow app never holds the dial. An open that fails, or an agent nothing can open, changes nothing:
 Clarify was sent. A resend of the same request opens nothing again. Not ok: the page stays with the daemon's line in the name row. No answer in 80 s (the longest route, Herdr Core's, is 75 s):
 `No answer. Check your computer.` on that line, both buttons on again; a press while the first still holds its claim is
