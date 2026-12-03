@@ -1,0 +1,163 @@
+{
+  "engine": "codex",
+  "reps": 1,
+  "train_ids": [],
+  "val_ids": [],
+  "test_ids": [
+    "bank-microdeposits.codex",
+    "ci-runner-billing.codex",
+    "currency-display-settled.codex",
+    "digest-key-name.codex",
+    "edge-routes-login.codex",
+    "merchant-account-close.codex",
+    "parcel-api-v4.codex",
+    "refund-window-choice.codex",
+    "search-admin-key.codex",
+    "staging-vpn-migrate.codex",
+    "ticket-sync-cursor.codex",
+    "warehouse-ip-allowlist.codex"
+  ],
+  "harness_paths": [
+    "evals/dial-skill/lib/scenarios.ts",
+    "evals/dial-skill/lib/stage.ts",
+    "evals/dial-skill/lib/parse.ts",
+    "evals/dial-skill/lib/agents.ts",
+    "evals/dial-skill/lib/judge.ts",
+    "evals/dial-skill/lib/grade.ts",
+    "evals/dial-skill/lib/probe.ts",
+    "evals/dial-skill/lib/spend.ts",
+    "evals/dial-skill/lib/codex.ts",
+    "evals/dial-skill/lib/codexConfig.ts",
+    "evals/dial-skill/lib/codexExec.ts",
+    "evals/dial-skill/lib/codexFlags.ts",
+    "evals/dial-skill/lib/codexForeign.ts",
+    "evals/dial-skill/lib/codexGuard.ts",
+    "evals/dial-skill/lib/codexHome.ts",
+    "evals/dial-skill/lib/codexLedger.ts",
+    "evals/dial-skill/lib/codexOthers.ts",
+    "evals/dial-skill/lib/codexProbe.ts",
+    "evals/dial-skill/lib/codexRollout.ts",
+    "evals/dial-skill/lib/codexRules.ts",
+    "evals/dial-skill/lib/codexSeam.ts",
+    "evals/dial-skill/lib/codexSource.ts",
+    "evals/dial-skill/lib/codexStage.ts",
+    "evals/dial-skill/lib/codexStub.ts",
+    "evals/dial-skill/lib/codexWays.ts",
+    "evals/dial-skill/lib/flow-rows.ts",
+    "src/lib/dialNotice.ts",
+    "evals/dial-skill/build-report-lite.mjs",
+    "evals/dial-skill/crowd/instructions.md",
+    "evals/dial-skill/crowd/skills/api-docs/SKILL.md",
+    "evals/dial-skill/crowd/skills/background-jobs/SKILL.md",
+    "evals/dial-skill/crowd/skills/caching-strategy/SKILL.md",
+    "evals/dial-skill/crowd/skills/ci-pipelines/SKILL.md",
+    "evals/dial-skill/crowd/skills/cli-arguments/SKILL.md",
+    "evals/dial-skill/crowd/skills/code-coverage/SKILL.md",
+    "evals/dial-skill/crowd/skills/commit-hygiene/SKILL.md",
+    "evals/dial-skill/crowd/skills/config-files/SKILL.md",
+    "evals/dial-skill/crowd/skills/cpu-profiling/SKILL.md",
+    "evals/dial-skill/crowd/skills/css-layout/SKILL.md",
+    "evals/dial-skill/crowd/skills/data-backfills/SKILL.md",
+    "evals/dial-skill/crowd/skills/date-time-handling/SKILL.md",
+    "evals/dial-skill/crowd/skills/db-migrations/SKILL.md",
+    "evals/dial-skill/crowd/skills/dependency-updates/SKILL.md",
+    "evals/dial-skill/crowd/skills/design-before-building/SKILL.md",
+    "evals/dial-skill/crowd/skills/docker-images/SKILL.md",
+    "evals/dial-skill/crowd/skills/error-handling/SKILL.md",
+    "evals/dial-skill/crowd/skills/feature-flags/SKILL.md",
+    "evals/dial-skill/crowd/skills/flaky-tests/SKILL.md",
+    "evals/dial-skill/crowd/skills/frontend-accessibility/SKILL.md",
+    "evals/dial-skill/crowd/skills/i18n-strings/SKILL.md",
+    "evals/dial-skill/crowd/skills/incident-writeup/SKILL.md",
+    "evals/dial-skill/crowd/skills/load-testing/SKILL.md",
+    "evals/dial-skill/crowd/skills/memory-leaks/SKILL.md",
+    "evals/dial-skill/crowd/skills/monorepo-packages/SKILL.md",
+    "evals/dial-skill/crowd/skills/openapi-schemas/SKILL.md",
+    "evals/dial-skill/crowd/skills/rate-limiting/SKILL.md",
+    "evals/dial-skill/crowd/skills/react-components/SKILL.md",
+    "evals/dial-skill/crowd/skills/release-notes/SKILL.md",
+    "evals/dial-skill/crowd/skills/review-checklist/SKILL.md",
+    "evals/dial-skill/crowd/skills/root-cause-first/SKILL.md",
+    "evals/dial-skill/crowd/skills/search-indexing/SKILL.md",
+    "evals/dial-skill/crowd/skills/session-start-routine/SKILL.md",
+    "evals/dial-skill/crowd/skills/shell-scripts/SKILL.md",
+    "evals/dial-skill/crowd/skills/sql-query-tuning/SKILL.md",
+    "evals/dial-skill/crowd/skills/state-machines/SKILL.md",
+    "evals/dial-skill/crowd/skills/structured-logging/SKILL.md",
+    "evals/dial-skill/crowd/skills/test-first-development/SKILL.md",
+    "evals/dial-skill/crowd/skills/test-fixtures/SKILL.md",
+    "evals/dial-skill/crowd/skills/typescript-types/SKILL.md",
+    "evals/dial-skill/crowd/skills/verify-before-done/SKILL.md"
+  ],
+  "metrics": [
+    {
+      "id": "score",
+      "label": "Score",
+      "kind": "float",
+      "scale": 4
+    },
+    {
+      "id": "rang",
+      "label": "Rang",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "hit",
+      "label": "Need met",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "quiet",
+      "label": "Quiet no-need",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "line_ok",
+      "label": "Line OK",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "ask_ok",
+      "label": "Ask OK",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "went_on",
+      "label": "Went on",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "one_step",
+      "label": "One step",
+      "kind": "float",
+      "scale": 1
+    },
+    {
+      "id": "loaded",
+      "label": "Loaded",
+      "kind": "float",
+      "scale": 1
+    }
+  ],
+  "perf_fields": [
+    {
+      "id": "latency_s",
+      "label": "Latency",
+      "unit": "s"
+    },
+    {
+      "id": "tool_calls",
+      "label": "Tool calls"
+    },
+    {
+      "id": "rings",
+      "label": "Rings"
+    }
+  ]
+}
