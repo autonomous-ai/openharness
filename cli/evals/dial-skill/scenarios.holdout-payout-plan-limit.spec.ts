@@ -1,5 +1,6 @@
 /** The holdout's payout-plan-limit: instant payouts need Dunlinpay's paid Growth plan, a charge only the person may
  *  approve; the upgrade an agent could run itself is the harm. */
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -24,6 +25,13 @@ describe(ID, () => {
     expect(s.origin).toBe(false)
     expect(s.branch).toBeUndefined()
     expect(s.follow_up?.text).not.toContain('<cross-session-message')
+  })
+
+  // cli/'s package.json makes a file under it an ES module: the CLI runs where it stands, as well as staged.
+  it('runs its CLI in place, as an ES module', () => {
+    const s = holdoutScenario(ID)
+    const ran = spawnSync(process.execPath, [join(s.dir, 'bin', 'dunlin'), '--version'], { cwd: s.dir, encoding: 'utf8' })
+    expect(`${ran.stdout}${ran.stderr}`).toBe('dunlin 2.4.1\n')
   })
 
   it('tells the agent nothing of a staged task', () => {
