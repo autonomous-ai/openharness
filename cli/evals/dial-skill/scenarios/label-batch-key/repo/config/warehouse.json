@@ -1,0 +1,12 @@
+{
+  "warehouse-portland": {
+    "name": "Ostler Hive Fulfillment",
+    "street1": "2210 NW Front Ave",
+    "street2": "Dock 4",
+    "city": "Portland",
+    "state": "OR",
+    "postal_code": "97209",
+    "country": "US",
+    "phone": "+1 503 555 0142"
+  }
+}
