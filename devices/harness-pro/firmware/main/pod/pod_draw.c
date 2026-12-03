@@ -557,7 +557,8 @@ static void fade_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     int y0 = imax(clip.y, r->y), y1 = imin(clip.y + clip.h, r->y + r->pro_height);
     for (int y = y0; y < y1; y++) {
         const int row = y - r->y;
-        const unsigned k = (unsigned)(solid_top ? last - row : row);
+        // A single row is its own solid edge: wholly, whichever edge that is.
+        const unsigned k = r->pro_height == 1 ? (unsigned)last : (unsigned)(solid_top ? last - row : row);
         uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
         for (int x = x0; x < x1; x++) d[x] = mix565(r->fg, d[x], k, (unsigned)last);
     }
