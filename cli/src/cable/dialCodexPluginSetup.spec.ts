@@ -3,7 +3,7 @@
  * codex-cli 0.172.0 does (codexPlugin.spec.ts's), writing what Codex writes into that home, with a fake clock and the
  * trust writer watched. The real `codex` and ~/.codex are never touched.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -78,6 +78,14 @@ const contentHashes = (home: string): unknown[] => {
 const withoutTrust = (home: string): void => {
   const text = configOf(home)
   writeFileSync(configFile(home), text.slice(0, text.indexOf('[hooks.state')))
+}
+
+/** The carried copy written into [home] as Codex installs it, with no `codex` run. */
+const installCarried = (home: string): void => {
+  for (const [path, text] of Object.entries(DEVICE)) {
+    mkdirSync(join(installedRoot(home), path, '..'), { recursive: true })
+    writeFileSync(join(installedRoot(home), path), text)
+  }
 }
 
 let tick = 0
@@ -251,6 +259,48 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.counted).toEqual([['set up'], ['updated']])
   })
 
+  it('a CLI update that changes no plugin file runs no codex, leaves the folder, and writes nothing while trust holds', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    await r.setup.pass()
+    const calls = [...r.fake(home).calls]
+    const { ino, mtimeMs } = statSync(installedRoot(home))
+    const config = configOf(home)
+
+    await r.make({ version: '0.6.60' }).pass()
+    expect(r.fake(home).calls).toEqual(calls)
+    expect(statSync(installedRoot(home))).toMatchObject({ ino, mtimeMs })
+    expect(configOf(home)).toBe(config)
+    expect(r.records).toEqual([[home, VERSION]])
+    expect(r.counted).toEqual([['set up']])
+  })
+
+  it('a home whose trust records lack the carried copy is healed at the first pass after an update, with no codex', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    await r.setup.pass()
+    const calls = [...r.fake(home).calls]
+    withoutTrust(home)
+
+    await r.make({ version: '0.6.60' }).pass()
+    expect(contentHashes(home)).toEqual([EXPECTED, EXPECTED])
+    expect(r.fake(home).calls).toEqual(calls)
+  })
+
+  it('a home with the carried copy installed and on but no record is trusted and recorded with no codex, and counted set up', async () => {
+    const r = rig()
+    const home = codexHome(`[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(r.marketplace)}\n[plugins."${PLUGIN}"]\nenabled = true\n`)
+    installCarried(home)
+    r.state.homes = [home]
+    await r.setup.pass()
+    expect(r.looked).toEqual([])
+    expect(contentHashes(home)).toEqual([EXPECTED, EXPECTED])
+    expect(r.state.recorded).toEqual({ [home]: VERSION })
+    expect(r.counted).toEqual([['set up']])
+  })
+
   it('a pass with every home current runs no codex and computes no fingerprint while neither stat changed', async () => {
     const r = rig()
     const hashed = vi.spyOn(codexPlugin, 'carriedCodexHash')
@@ -355,36 +405,29 @@ describe('createDialCodexPluginSetup', () => {
     r.race.on = true
     await r.setup.pass()
     await r.setup.pass()
-    expect(r.counted).toEqual([['set up'], ['untrusted', 'differs']])
+    expect(r.counted).toEqual([['set up'], ['updated']])
   })
 
-  it('a folder that differs is never trusted, and said once', async () => {
+  it('a folder edited after it was trusted is added again from Harness\'s folder, then trusted', async () => {
     const r = rig()
     const home = codexHome()
     r.state.homes = [home]
+    /** config.toml as each `plugin add` starts. */
+    const atAdd: string[] = []
+    r.options.set(home, { on: (call) => { if (call === ADD) atAdd.push(configOf(home)) } })
     await r.setup.pass()
-    r.trust.mockClear()
     const config = configOf(home)
-    const readme = join(installedRoot(home), 'README.md')
-    writeFileSync(readme, 'fixture, edited\n')
-    for (let at = 0; at < 3; at++) {
-      touch(home)
-      await r.setup.pass()
-    }
-    expect(r.trust).toHaveBeenCalledTimes(3)
-    expect(configOf(home)).toBe(config)
-    expect(r.counted).toEqual([['set up'], ['untrusted', 'differs']])
+    appendFileSync(join(installedRoot(home), 'README.md'), 'edited\n')
+    touch(home)
 
-    // Put back: trusted again, so a later edit is said again.
-    writeFileSync(readme, 'fixture\n')
-    touch(home)
     await r.setup.pass()
-    expect(r.trust.mock.results.at(-1)?.value).toEqual({ ok: true, changed: false })
-    writeFileSync(readme, 'fixture, edited again\n')
-    touch(home)
-    await r.setup.pass()
-    expect(r.counted).toEqual([['set up'], ['untrusted', 'differs'], ['untrusted', 'differs']])
-    expect(r.looked).toHaveLength(1)
+    expect(r.fake(home).calls.slice(-2)).toEqual(['--version', ADD])
+    // Never trusted while it differs: config.toml is as the setup left it when the add starts.
+    expect(atAdd).toHaveLength(2)
+    expect(atAdd[1]).toBe(config)
+    expect(readFileSync(join(installedRoot(home), 'README.md'), 'utf8')).toBe(DEVICE['README.md'])
+    expect(contentHashes(home)).toEqual([EXPECTED, EXPECTED])
+    expect(r.counted).toEqual([['set up'], ['updated']])
   })
 
   it('a copy Codex installs that is not the carried one is set up untrusted, and said once', async () => {
@@ -400,13 +443,32 @@ describe('createDialCodexPluginSetup', () => {
     expect(contentHashes(home)).toEqual([])
     expect(r.state.recorded).toEqual({ [home]: VERSION })
     expect(r.counted).toEqual([['set up'], ['untrusted', 'differs']])
-    r.trust.mockClear()
+  })
 
-    touch(home)
+  it('an add that leaves the folder differing is said untrusted once and waits its hour: one add, not one a pass', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    // From the second add on, a copy that is not the carried one, as a marketplace that is not Harness's gives.
+    let theirs = false
+    r.options.set(home, { installed: (root) => { if (theirs) writeFileSync(join(root, 'README.md'), 'fixture, theirs\n') } })
     await r.setup.pass()
+    theirs = true
+    appendFileSync(join(installedRoot(home), 'README.md'), 'edited\n')
+    r.trust.mockClear()
+    const adds = (): number => r.fake(home).calls.filter((call) => call === ADD).length
+    for (let at = 0; at < 3; at++) {
+      touch(home)
+      await r.setup.pass()
+    }
+    expect(adds()).toBe(2)
     expect(r.trust).toHaveBeenCalledTimes(1)
-    expect(contentHashes(home)).toEqual([])
-    expect(r.counted).toEqual([['set up'], ['untrusted', 'differs']])
+    expect(r.counted).toEqual([['set up'], ['updated'], ['untrusted', 'differs']])
+
+    r.state.now += HOUR
+    await r.setup.pass()
+    expect(adds()).toBe(3)
+    expect(r.counted).toEqual([['set up'], ['updated'], ['untrusted', 'differs'], ['updated']])
   })
 
   it('a home whose openharness marketplace is the person\'s own is skipped: nothing installed, nothing written, said once', async () => {
@@ -419,7 +481,7 @@ describe('createDialCodexPluginSetup', () => {
       r.state.now = at * HOUR
       await r.setup.pass()
     }
-    expect(r.fake(own).calls).toEqual(['--version', '--version', '--version'])
+    expect(r.looked).not.toContain(own)
     expect(r.records.filter(([home]) => home === own)).toEqual([])
     expect(r.trust.mock.calls.filter(([home]) => home === own)).toEqual([])
     expect(configOf(own)).toBe(before)
@@ -451,7 +513,7 @@ describe('createDialCodexPluginSetup', () => {
     await r.setup.pass()
     r.state.now = 2 * HOUR
     await r.setup.pass()
-    expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD, '--version'])
+    expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
     expect(r.counted).toEqual([['set up'], ['skipped', 'own marketplace']])
     expect(r.state.recorded).toEqual({})
   })
@@ -495,10 +557,11 @@ describe('createDialCodexPluginSetup', () => {
     await r.setup.pass()
     expect(r.looked).toHaveLength(1)
 
+    // The copy that install left is the carried one: it is recorded with no codex.
     r.state.saves = true
     r.state.now = HOUR
     await r.setup.pass()
-    expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD, '--version', ADD])
+    expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
     expect(r.state.recorded).toEqual({ [home]: VERSION })
     expect(r.counted).toEqual([['failed', 'record'], ['set up']])
   })
@@ -541,24 +604,50 @@ describe('createDialCodexPluginSetup', () => {
     const r = rig()
     // Removed from config.toml, its cached copy left behind.
     const home = codexHome('model = "gpt-5"\n')
-    for (const [path, text] of Object.entries(DEVICE)) {
-      mkdirSync(join(installedRoot(home), path, '..'), { recursive: true })
-      writeFileSync(join(installedRoot(home), path), text)
-    }
+    installCarried(home)
     r.state.homes = [home]
     r.state.recorded = { [home]: '0.6.58' }
     await r.setup.pass()
-    expect(r.fake(home).calls).toEqual(['--version'])
-    expect(r.counted).toEqual([['left removed']])
-    expect(r.state.recorded).toEqual({ [home]: VERSION })
+    expect(r.fake(home).calls).toEqual([])
+    expect(r.counted).toEqual([])
+    expect(r.state.recorded).toEqual({ [home]: '0.6.58' })
 
     const config = configOf(home)
     rmSync(installedRoot(home), { recursive: true, force: true })
     await r.setup.pass()
     expect(r.trust).not.toHaveBeenCalled()
     expect(configOf(home)).toBe(config)
-    expect(r.fake(home).calls).toEqual(['--version'])
-    expect(r.counted).toEqual([['left removed']])
+    expect(r.fake(home).calls).toEqual([])
+    expect(r.counted).toEqual([])
+  })
+
+  it('a recorded home the person removed the plugin from runs no codex at a CLI update', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    await r.setup.pass()
+    await r.fake(home).run(REMOVE.split(' '), 0)
+    const calls = [...r.fake(home).calls]
+
+    await r.make({ version: '0.6.60' }).pass()
+    expect(r.fake(home).calls).toEqual(calls)
+    expect(r.counted).toEqual([['set up']])
+    expect(r.state.recorded).toEqual({ [home]: VERSION })
+  })
+
+  it('a recorded home whose installed folder is gone while the plugin is on is installed again', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    await r.setup.pass()
+    rmSync(installedRoot(home), { recursive: true, force: true })
+    withoutTrust(home)
+
+    await r.setup.pass()
+    expect(r.fake(home).calls.slice(-2)).toEqual(['--version', ADD])
+    expect(existsSync(installedRoot(home))).toBe(true)
+    expect(contentHashes(home)).toEqual([EXPECTED, EXPECTED])
+    expect(r.counted).toEqual([['set up'], ['updated']])
   })
 
   it('the re-check leaves a plugin the person turned off alone: no trust written, no differs said', async () => {
@@ -639,7 +728,7 @@ describe('createDialCodexPluginSetup', () => {
     withoutTrust(current)
     r.trust.mockClear()
     const a = codexHome(), b = codexHome()
-    r.state.homes = [current, a, b]
+    r.state.homes = [a, current, b]
     r.options.set(a, { on: (call) => { if (call === ADD) r.state.wanted = undefined } })
     await r.setup.pass()
     expect(r.looked).toEqual([current, a])
@@ -839,7 +928,8 @@ describe('createDialCodexPluginSetup', () => {
 
   // Until a setup of it is done, nobody else takes out what the add put in.
   it.each<[string, (r: Awaited<ReturnType<typeof leftAdd>>) => void]>([
-    ['its setup then failing', (r) => { r.instead[ADD] = { code: 1, stdout: '', stderr: '' } }],
+    // What it put in is the carried copy, so its setup is the trust write alone.
+    ['its setup then failing', (r) => { r.trust.mockReturnValueOnce({ ok: false, kind: 'write' }) }],
     ['its home not served any more', (r) => { r.state.homes = [] }],
   ])('a plugin add left, wanted again after it ended, %s: still owed, and a later disable takes it out', async (_name, then) => {
     const r = await leftAdd()
@@ -879,7 +969,9 @@ describe('createDialCodexPluginSetup', () => {
     r.options.set(home, { instead })
     await r.setup.pass()
     instead[ADD] = LEFT
-    const later = r.make({ version: '0.6.60' })
+    // A CLI update carrying a changed file, so the home is brought current.
+    const changed = carried({ ...DEVICE, 'README.md': 'fixture, updated\n' })
+    const later = r.make({ version: '0.6.60', plugin: { folder: r.marketplace, files: () => changed } })
     await later.pass()
     expect(r.counted).toEqual([['set up'], ['failed', 'still running']])
     expect(r.state.recorded).toEqual({ [home]: VERSION })
@@ -1018,7 +1110,7 @@ describe('createDialCodexPluginSetup', () => {
     r.state.held = false
     await r.setup.pass()
     expect(contentHashes(plain)).toEqual([EXPECTED, EXPECTED])
-    expect(r.counted.slice(setUp)).toEqual([['untrusted', 'differs'], ['skipped', 'own marketplace']])
+    expect(r.counted.slice(setUp)).toEqual([['updated'], ['skipped', 'own marketplace']])
     expect(Object.keys(r.state.recorded).sort()).toEqual([plain, differing].sort())
   })
 
@@ -1039,7 +1131,8 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [r.home, other]
     await r.setup.pass()
     await r.setup.pass()
-    await r.ends()
+    // It ended with nothing added, so the home's setup runs codex.
+    delete r.instead[ADD]
     r.trust.mockClear()
     withoutTrust(other)
     let asked = 0
@@ -1356,11 +1449,11 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [own, failing]
     r.state.now = 120_000
     await r.setup.pass()
-    expect(r.looked).toEqual([own, failing])
+    expect(r.looked).toEqual([failing])
 
     r.state.now = HOUR
     await r.setup.pass()
-    expect(r.looked).toEqual([own, failing, own, failing])
+    expect(r.looked).toEqual([failing, failing])
     expect(r.counted).toEqual([['skipped', 'own marketplace'], ['failed', 'install · exit 1'], ['failed', 'install · exit 1']])
   })
 
