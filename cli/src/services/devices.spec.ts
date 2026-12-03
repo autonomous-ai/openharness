@@ -450,8 +450,12 @@ const runOn = (clientTty: string) => async (file: string, args: string[], timeou
   const clients = (JSON.parse(listClients.gui.stdout) as object[]).map((client) => ({ ...client, focused_pane_id: weztermSays.pane }))
   return { code: listClients.gui.exitCode, stdout: JSON.stringify(clients), stderr: '' }
 }
+/** Taken before any spec fakes the timers. */
+const { setTimeout: realTimeout } = globalThis
 /** vi.waitFor's checks every 50 ms up to its timeout, counted on the fake clock when one runs: vi.waitFor bounds itself
- *  in real time, so a worker held for a second on a loaded machine timed out before the fake clock reached the check. */
+ *  in real time, so a worker held for a second on a loaded machine timed out before the fake clock reached the check.
+ *  Each step still waits 50 ms of real time, as vi.waitFor's did: real I/O (a settings read) then lands before a guard
+ *  on the fake clock (VSCODE_GUARD_MS) runs out. */
 const eventually = async <T>(check: () => T | Promise<T>, timeout = 1_000): Promise<T> => {
   if (!vi.isFakeTimers()) return vi.waitFor(check, { timeout })
   await vi.advanceTimersByTimeAsync(0)
@@ -461,6 +465,7 @@ const eventually = async <T>(check: () => T | Promise<T>, timeout = 1_000): Prom
     } catch (error) {
       if (waited >= timeout) throw error
     }
+    await new Promise((resolve) => realTimeout(resolve, 50))
     await vi.advanceTimersByTimeAsync(50)
   }
 }
