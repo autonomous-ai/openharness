@@ -4,8 +4,8 @@
 // then the text in at most two rows, the second cut with an ellipsis. Order: the asking agents (model order, their question), then the unread
 // entries newest first (the entry's first sentence). A tap on a row registers POD_A_OPEN_NOTIF with the agent id (the glue resolves it against
 // model->unread); an asking agent has no unread entry: POD_A_FOLLOW, which the glue resolves to an index in model->agents.
-// With needs on, the Needs you rows take the asking agents' place: every row in the frame's order ("asks", its line, the pet of the held agent
-// or else of the row's engine), a tap POD_A_NEED with the row's index and id; then the unread entries of agents that hold no row.
+// With needs on, the Needs you rows take the asking agents' place: every row in the frame's order ("asks", its line, its name and pet as
+// pod_model_need_who gives them), a tap POD_A_NEED with the row's index and id; then the unread entries of agents that hold no row.
 #include <stdio.h>
 #include <string.h>
 
@@ -78,9 +78,11 @@ int ph_notices_top(const pod_model_t *m, int max, ph_notice_line_t *out)
     const int n = collect(m, it);
     int k = 0;
     for (; k < n && k < max; k++) {
-        const ht_need_t *r = it[k].need;
-        out[k].engine = it[k].a ? it[k].a->engine : r ? r->engine : NULL;
-        out[k].name = r && r->name[0] ? r->name : it[k].a ? it[k].a->name : it[k].u ? it[k].u->name : "";
+        if (it[k].need) pod_model_need_who(m, it[k].need, &out[k].name, &out[k].engine);
+        else {
+            out[k].engine = it[k].a ? it[k].a->engine : NULL;
+            out[k].name = it[k].a ? it[k].a->name : it[k].u ? it[k].u->name : "";
+        }
         item_line(&it[k], out[k].text, sizeof out[k].text);
     }
     return k;
@@ -131,7 +133,7 @@ static void row(pod_out_frame_t *f, const pod_model_t *m, const item_t *it, int 
     const pod_agent_t *a = it->a;
     const ht_need_t *r = it->need;
     char text[POD_UNREAD_TEXT > 320 ? POD_UNREAD_TEXT : 320], rows[3][POD_ROW_MAX], age[12];
-    const char *name, *engine = a ? a->engine : r ? r->engine : NULL;
+    const char *name, *engine = a ? a->engine : NULL;
     if (it->u) {
         ph_first_sentence(text, sizeof text, it->u->text);
         int32_t d = (int32_t)(m->clock_ms - it->u->at_ms);
@@ -141,7 +143,8 @@ static void row(pod_out_frame_t *f, const pod_model_t *m, const item_t *it, int 
         snprintf(text, sizeof text, "%s", r ? r->text : a->question);
         for (char *c = text; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
         snprintf(age, sizeof age, "%s", "asks");
-        name = r && r->name[0] ? r->name : a && a->name[0] ? a->name : "Agent";
+        if (r) pod_model_need_who(m, r, &name, &engine);   // as its page and Home name it
+        else name = a->name[0] ? a->name : "Agent";
     }
     const int tw = BUB_W - 2 * PAD_X, n = two_rows(text, tw, rows);
     const int h = PAD_TOP + NAME_H + 4 + n * MSG_PITCH + PAD_BOT;

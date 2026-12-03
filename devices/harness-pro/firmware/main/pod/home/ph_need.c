@@ -97,9 +97,11 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
     aside_mark(s);
     if (row) {
         char name[64];
-        fit(name, sizeof name, row->name[0] ? row->name : row->agent, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
+        const char *who, *engine;
+        pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
+        fit(name, sizeof name, who, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
         const int nw = ht_pro_width(&ph_sb_32, name), x = POD_W / 2 - (LOGO + LOGO_GAP + nw) / 2;
-        ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, row->engine, PH_ROOM_BG);
+        ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_ROOM_BG);
         ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
 
         // The letter before all that sits within 18 px of it: its covers would paint over them.
