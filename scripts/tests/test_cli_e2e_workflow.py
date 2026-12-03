@@ -94,6 +94,12 @@ class CliE2eWorkflowTests(unittest.TestCase):
         self.assertIn(f"steps.{download_id[1]}.outcome == 'success'", save)
         self.assertIn("github.ref == 'refs/heads/main'", save)
 
+    def test_the_summary_warns_when_most_files_have_no_timing_hint(self):
+        summary = jobs(read(CLI_E2E)).get("e2e-summary", "")
+        self.assertIn("          sparse-checkout: |\n            scripts/verify-cli-test-shards.py\n"
+                      "            cli/ci-e2e-durations.json\n", summary)
+        self.assertIn('--hints "$GITHUB_WORKSPACE/cli/ci-e2e-durations.json"', summary)
+
     def test_the_nightly_runs_as_many_shards_as_a_full_pull_request_run(self):
         # 218 files, about 229 minutes measured (runs 46958371109, 47017827062): ten shards keep the slowest near
         # 24 minutes of tests. A pull request's full run (ci-plan.py) runs the nightly's shards.

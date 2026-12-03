@@ -175,6 +175,28 @@ class EndToEndShardTests(ShardTests):
         self.assertIn("--contracts-result", result.stderr)
         self.assertFalse(output.exists())
 
+    def test_more_than_half_of_the_files_without_a_timing_hint_warns(self):
+        # Files without a hint cost the default: with most of them so, the shards are planned blind (2026-12: 195 of 218).
+        files = [f"e2e/case-{i}.e2e.ts" for i in range(4)]
+        hints = lambda *names: {"schema": 1, "defaultDurationMs": 60000, "durationMs": {name: 1000 for name in names}}
+        self.assertIsNone(verifier.hints_warning(files, hints(*files[:2])))
+        warning = verifier.hints_warning(files, hints(files[0], "e2e/removed.e2e.ts"))
+        self.assertTrue(warning.startswith("::warning title=e2e timing hints::3 of 4 end-to-end files have no timing hint"))
+        self.assertIn("scripts/cli-e2e-durations.py", warning)
+
+    def test_the_command_warns_on_missing_hints_and_still_passes(self):
+        hints_file = self.directory / "ci-e2e-durations.json"
+        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
+                   "--tests-result", "success", "--suite", "e2e", "--output", str(self.directory / "summary.json"),
+                   "--hints", str(hints_file)]
+        for hinted, warns in ((1, True), (2, False)):
+            hints_file.write_text(json.dumps({"schema": 1, "defaultDurationMs": 60000,
+                                              "durationMs": {f"e2e/case-{i}.e2e.ts": 1000 for i in range(hinted)}}))
+            with self.subTest(hinted=hinted):
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("::warning title=e2e timing hints::" in result.stdout, warns, result.stdout)
+
 
 class SelectedFilesTests(unittest.TestCase):
     """A pull request's own e2e files: exactly the selected set ran, each collecting at least one case."""
