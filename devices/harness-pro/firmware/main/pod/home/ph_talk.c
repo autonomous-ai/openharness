@@ -64,36 +64,45 @@ static talk_who_t talk_who(const pod_nav_t *nav, const pod_model_t *m)
     return a ? (talk_who_t){ a->engine, a->name } : (talk_who_t){ NULL, NULL };
 }
 
-void ph_view_talk(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
-    const talk_who_t who = talk_who(nav, m);
-    if (!who.name) { s->background = C(PH_ROOM_BG); return; }
     s->background = C(PH_ROOM_BG);
-    ph_title(s, who.name);
-    if (!pod_pet_for(who.engine)) {   // no pet: the effect alone
-        if (nav->sending) fx_send(s, now_ms); else fx_listen(s, now_ms);
-        if (!nav->sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);
+    if (!name || !*name) return;
+    ph_title(s, name);
+    if (!pod_pet_for(engine)) {   // no pet: the effect alone
+        if (sending) fx_send(s, now_ms); else fx_listen(s, now_ms);
+        if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);
         return;
     }
     const int cx = 360, foot = PET_FOOT;
     ph_room_floor(s, cx, foot, 420);
-    const pod_scene_t scene = nav->sending ? POD_SCENE_SEND : POD_SCENE_LISTEN;
-    const uint32_t started = nav->sending ? nav->send_started_ms : nav->talk_started_ms;
-    const int side = 260, h = pod_pet_ink_h(who.engine, scene, side, 16);   // ph_room_pet's own pet, at 2x
-    if (h) pod_pet_draw(s, cx - side / 2, foot - h / 2 - side / 2, side, who.engine, scene, now_ms, started, 16);
-    if (!nav->sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);   // LAST: hits are scanned last to first, so nothing steals the send
+    const pod_scene_t scene = sending ? POD_SCENE_SEND : POD_SCENE_LISTEN;
+    const int side = 260, h = pod_pet_ink_h(engine, scene, side, 16);   // ph_room_pet's own pet, at 2x
+    if (h) pod_pet_draw(s, cx - side / 2, foot - h / 2 - side / 2, side, engine, scene, now_ms, started_ms, 16);
+    if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);   // LAST: hits are scanned last to first, so nothing steals the send
+}
+
+void ph_view_talk(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+{
+    const talk_who_t who = talk_who(nav, m);
+    ph_talk_scene(f, who.engine, who.name, nav->sending, nav->sending ? nav->send_started_ms : nav->talk_started_ms, now_ms);
 }
 
 // Ms to the voice screen's next change. The pet's own animation is all that moves, and Pets redraws on its 66 ms beat (POD_PH_ANIM_MS): a 2x
 // pet with its waves costs most of a frame, so no faster cadence is ever asked for. SEND plays once and holds its last step, then nothing moves.
+uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms)
+{
+    const bool who = name && *name;
+    uint32_t ms = 1000;
+    if (who && !pod_pet_for(engine)) return sending ? SEND_MS - now_ms % SEND_MS : WAVE_MS - now_ms % WAVE_MS;   // the effect's own steps: 80 ms wave frames, 200 ms sparkles
+    if (who) ms = pod_pet_next_beat_ms(engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, now_ms, started_ms);
+    if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // never faster than the beat, and on it
+    return ms;
+}
+
 uint32_t ph_talk_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     const talk_who_t who = talk_who(nav, m);
-    uint32_t ms = 1000;
-    if (who.name && !pod_pet_for(who.engine)) return nav->sending ? SEND_MS - now_ms % SEND_MS : WAVE_MS - now_ms % WAVE_MS;   // the effect's own steps: 80 ms wave frames, 200 ms sparkles
-    if (who.name && pod_pet_for(who.engine))
-        ms = pod_pet_next_beat_ms(who.engine, nav->sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, now_ms, nav->sending ? nav->send_started_ms : nav->talk_started_ms);
-    if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // never faster than the beat, and on it
-    return ms;
+    return ph_talk_scene_next_ms(who.engine, who.name, nav->sending, nav->sending ? nav->send_started_ms : nav->talk_started_ms, now_ms);
 }

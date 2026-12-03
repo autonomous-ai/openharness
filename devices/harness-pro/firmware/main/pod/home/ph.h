@@ -82,6 +82,10 @@ void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to its next change: the pet's next step, never sooner than the 66 ms beat (the listening scene costs a frame each).
 uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
+// Today's listening (sending) screen for that name and engine, for a voice reply to any agent; started_ms is the recording's (the send's) start. Adds the
+// full-screen POD_A_TALK hit while not sending, last. name NULL or "": the room's ground alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
+void ph_talk_scene(pod_out_frame_t *, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
+uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 // Notices: "Notices" centred at y 46, then rows newest first: the asking agents (model order, their question; POD_A_FOLLOW), then the unread entries
 // by at_ms (the first sentence; POD_A_OPEN_NOTIF). A row: a 96 px face box with the pet's REST frame (the logo or ">_" without a pet) and a
 // speech bubble with a left tail holding "name . age" (mono; asking: "asks") and the text in ph_sb_26, one or two rows. Pitch 146 from y 96,
