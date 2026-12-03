@@ -387,6 +387,29 @@ describe('the devices set the dial skill up', () => {
     }
   })
 
+  it('a skills folder both engines share keeps Claude Code\'s text once Claude Code is off: Codex never writes it over', () => {
+    // Claude Code still reads the folder, and a Harness Claude agent coming and going turns it on and off: each turn
+    // would be a write and an `updated` counted.
+    for (const off of ['turned off', 'removed'] as const) {
+      const r = rig()
+      pluginOn(r.claudeHome)
+      const shared = skillsAt(r.claudeHome)
+      symlinkSync(shared, join(r.codexHome, 'skills'))
+      r.writer.started()
+      expect(hasSkill(r.claudeHome, 'claude'), off).toBe(true)
+      const { ino } = statSync(skillFile(r.claudeHome))
+
+      if (off === 'turned off') writeFileSync(join(r.claudeHome, 'settings.json'), JSON.stringify({ enabledPlugins: { [DIAL_PLUGIN_ID]: false } }))
+      else writeRemoved(r.dataDir, 'claude', true)
+      r.writer.scanned([])
+      r.writer.attached()
+
+      expect(statSync(skillFile(r.claudeHome)).ino, off).toBe(ino)
+      expect(hasSkill(r.claudeHome, 'claude'), off).toBe(true)
+      expect(r.counted.filter(([, kind]) => kind === 'updated'), off).toEqual([])
+    }
+  })
+
   it('off takes ours from the default home and the command\'s folders too, which no record of its own holds', () => {
     // The command wrote both at enable; the plugin was then uninstalled through /plugin, which runs no disable.
     const r = rig()

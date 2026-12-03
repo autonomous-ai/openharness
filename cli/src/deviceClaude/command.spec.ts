@@ -943,6 +943,23 @@ describe('the dial skill', () => {
     expect(existsSync(skillAt(claudeHome))).toBe(false)
   })
 
+  it('codex enable leaves Claude Code\'s text in a folder Claude Code reads too, and gives Codex\'s own folders its text', async () => {
+    // As the devices write it (cable/dialHomeSetup.ts): Codex never writes over Claude Code's text, so the command and
+    // the devices' next pass never take turns at the file.
+    const dataDir = folder()
+    const claudeSkills = skillIn(claudeHome)
+    const [other, own] = [folder(), folder()]
+    const otherSkills = skillIn(other)
+    recorded(dataDir, { claude: [otherSkills], codex: [otherSkills, skillIn(own)] })
+    // Codex's skills linked to Claude Code's, as a person may link them.
+    const codexHome = folder()
+    symlinkSync(claudeSkills, join(codexHome, 'skills'))
+
+    expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
+    for (const home of [claudeHome, other]) expect(readFileSync(skillAt(home), 'utf8'), home).toBe(DIAL_SKILLS.claude)
+    expect(readFileSync(skillAt(own), 'utf8')).toBe(DIAL_SKILLS.codex)
+  })
+
   it('disable keeps the skill in a folder Claude Code holds it in with its plugin not on, once a dial attached', async () => {
     // A Harness Claude agent brings Claude Code's skill without the plugin (docs/plans/2026-11-22-needs-you-notify-design.md),
     // and the devices leave a folder emptied by Codex's disable as it is.
