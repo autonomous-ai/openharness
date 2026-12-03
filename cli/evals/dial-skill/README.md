@@ -465,6 +465,16 @@ an error row is done. `--rerun-failed` runs those with an error row again, and a
 (`supersede`) runs again by itself. The tables, `supersede` and `scrub` take `evals/dial-skill/flow-codex` as they take
 `flow`.
 
+An `invalid` run is not graded, so after a fix to how scripts are read ([How it is read](#how-it-is-read)) its case runs
+again. `regrade` lists a variant's `unsure command` rows whose saved scripts all read as written out now; a run with no
+trace, or with one script that does not, stays as it is. `--apply` supersedes the rows it lists, each with `regraded`
+(why, when, the old row), and a resume of the variant runs them:
+
+```sh
+npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2           # dry run: lists, writes nothing
+npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2 --apply
+```
+
 ### Bounds
 
 - Runs: one at a time (`--concurrency 1`). No limit on tool calls.
@@ -673,8 +683,14 @@ no pin runs nothing.
 
 By [the metrics](flow-codex/metrics.md): no gate, no base, no `nudged`, and `loaded` and `one_step` as estimates.
 `invalid` counts what is not sure, from what the calls name: a run whose commands could not be told is one, also by a
-script of the agent's with a syntax error. A list that is only read is counted; a text added with `+` is built, not
-written out, and is told by its items alone. The sandbox stops the agent, not this reading.
+script of the agent's with a syntax error. A list that is only read is counted. A template whose values are all written
+out is written out, and so is the word of an inline function that maps a list of written-out texts and takes no more
+than the text and its place; a text added with `+` is built, not written out, and is told by its items alone. A const or
+a word is read only within the block or the function it is declared in: outside, its name is a global. A script that
+runs a text as code (`eval`, `Function`, `import(...)`) stays `unsure command`: what it runs cannot be read from its source. A list's
+`map` and `join`, `String.raw` and `Object.keys` are read as the language's own, so a script that may redefine a
+built-in (a `prototype` given, deleted, handed on or named other than by a member read, `__proto__`, `defineProperty`,
+`Reflect`, `String` or `Object` replaced or read by a key it builds) is not written out. The sandbox stops the agent, not this reading.
 
 **The async tools.** Codex's stock request with this model at 0.172.0 offers `request_user_input_async` and
 `send_message_to_user_async`, and the eval leaves them as they are. With nobody there `exec` answers each
