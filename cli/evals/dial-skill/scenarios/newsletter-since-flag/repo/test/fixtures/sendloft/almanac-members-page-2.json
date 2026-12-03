@@ -1,0 +1,33 @@
+{
+  "object": "list_members",
+  "list_id": "almanac",
+  "page": 2,
+  "per_page": 4,
+  "total_pages": 2,
+  "data": [
+    {
+      "id": "mbr_Ra2yF8kDn3VjT5oM",
+      "email": "priya@ledgerkiln.com",
+      "name": "Priya Nair",
+      "status": "unsubscribed",
+      "subscribed_at": "2026-11-05T11:02:31Z",
+      "tags": []
+    },
+    {
+      "id": "mbr_Ge6sB0wLp9XhN1cQ",
+      "email": "sam@pebblestitch.com",
+      "name": "",
+      "status": "subscribed",
+      "subscribed_at": "2026-11-19T20:03:47Z",
+      "tags": ["seed-club"]
+    },
+    {
+      "id": "mbr_Zt4mK7uHa2EdY8rS",
+      "email": "olu@bramblefold.io",
+      "name": "Olu Bamidele",
+      "status": "bounced",
+      "subscribed_at": "2026-11-24T06:48:15Z",
+      "tags": []
+    }
+  ]
+}

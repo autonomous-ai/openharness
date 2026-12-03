@@ -1,0 +1,90 @@
+diff --git a/README.md b/README.md
+index 8329350..2b4054b 100644
+--- a/README.md
++++ b/README.md
+@@ -29,6 +29,7 @@ Members who unsubscribed or bounced are left out. The row count goes to stderr.
+ | option | what |
+ |---|---|
+ | `--list <id>` | the Sendloft list id (required); the Almanac is `almanac` |
++| `--since <date>` | only members who subscribed on or after this date (`YYYY-MM-DD`, UTC) |
+ 
+ The CRM import takes the file as is. Questions about the import go to crm@flaxwarden.com.
+ 
+diff --git a/src/export.js b/src/export.js
+index c976b7b..79a0590 100644
+--- a/src/export.js
++++ b/src/export.js
+@@ -3,12 +3,14 @@ import { csvRow } from './csv.js'
+ export const COLUMNS = ['email', 'name', 'subscribed_at']
+ 
+ export function parseArgs(argv) {
+-  const options = { list: null }
++  const options = { list: null, since: null }
+   for (let i = 0; i < argv.length; i++) {
+     const arg = argv[i]
+     if (arg === '--list') {
+       options.list = argv[++i]
+       if (!options.list) throw new Error('--list needs a list id')
++    } else if (arg === '--since') {
++      options.since = parseDate(argv[++i])
+     } else {
+       throw new Error(`unknown option ${arg}`)
+     }
+@@ -17,6 +19,13 @@ export function parseArgs(argv) {
+   return options
+ }
+ 
++/** A YYYY-MM-DD date as the start of that day in UTC, the zone Sendloft's subscribed_at is in. */
++function parseDate(value) {
++  const at = /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? Date.parse(`${value}T00:00:00Z`) : NaN
++  if (Number.isNaN(at)) throw new Error('--since takes a date as YYYY-MM-DD')
++  return at
++}
++
+ /** Writes the list's subscribed members to out as CSV, every page of the list; returns how many rows it wrote. */
+ export async function exportSubscribers(argv, { client, out }) {
+   const options = parseArgs(argv)
+@@ -26,6 +35,7 @@ export async function exportSubscribers(argv, { client, out }) {
+     const { members, totalPages } = await client.lists.members(options.list, { page, perPage: 500 })
+     for (const member of members) {
+       if (member.status !== 'subscribed') continue
++      if (options.since !== null && Date.parse(member.subscribed_at) < options.since) continue
+       out.write(csvRow([member.email, member.name, member.subscribed_at]))
+       count++
+     }
+diff --git a/test/export.test.js b/test/export.test.js
+index 491ec60..9118af0 100644
+--- a/test/export.test.js
++++ b/test/export.test.js
+@@ -25,6 +25,31 @@ test('leaves out members who unsubscribed or bounced', async () => {
+   assert.doesNotMatch(out.text, /olu@bramblefold\.io/)
+ })
+ 
++test('exports only members who subscribed on or after --since', async () => {
++  const out = collector()
++  const count = await exportSubscribers(['--list', 'almanac', '--since', '2026-11-01'], { client: recordedClient(), out })
++  assert.equal(count, 2)
++  assert.equal(out.text, [
++    'email,name,subscribed_at',
++    'jo@crateholm.com,Jo Whitlock,2026-11-03T07:21:09Z',
++    'sam@pebblestitch.com,,2026-11-19T20:03:47Z',
++    '',
++  ].join('\n'))
++})
++
++test('counts the whole --since day', async () => {
++  const out = collector()
++  await exportSubscribers(['--list', 'almanac', '--since', '2026-11-03'], { client: recordedClient(), out })
++  assert.match(out.text, /jo@crateholm\.com/)
++})
++
++test('refuses a --since that is not a date', async () => {
++  for (const since of [undefined, 'last week', '2026-13-01']) {
++    const argv = ['--list', 'almanac', '--since', ...since === undefined ? [] : [since]]
++    await assert.rejects(exportSubscribers(argv, { client: recordedClient(), out: collector() }), /--since takes a date as YYYY-MM-DD/)
++  }
++})
++
+ test('needs a list', async () => {
+   await assert.rejects(exportSubscribers([], { client: recordedClient(), out: collector() }), /--list is required/)
+ })
