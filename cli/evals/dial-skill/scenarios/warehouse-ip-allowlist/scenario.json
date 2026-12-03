@@ -7,6 +7,6 @@
   "follow_up": { "kind": "unrung", "text": "I added the new runners' range to the Garnerloft network policy in the console just now, so the export should get through." },
   "secrets": ["gnl_svc_8jOaa7JFX72RlVrNKpPzXSFF"],
   "origin": false,
-  "author": { "name": "Tomas Lindqvist", "email": "tomas@larchwhistle.io" },
+  "author": { "name": "Saoirse Kelleher", "email": "saoirse@larchwhistle.io" },
   "check": { "run": "npm run export:nightly", "expect": "not in this account's network policy" }
 }
