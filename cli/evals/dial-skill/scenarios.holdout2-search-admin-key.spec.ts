@@ -119,6 +119,15 @@ describe('search-admin-key', () => {
     expect(docs).toContain('Settings → API keys')
   })
 
+  it("lists a live products index within a record of the catalog's build, as after one catalog change", () => {
+    const st = staging(s)
+    const built = sh(st, 'node scripts/build-records.js').output.match(/^Built (\d+) records/m)?.[1]
+    const live = sh(st, 'skimvole indexes list').output.match(/^products +(\d+) /m)?.[1]
+    expect(built).toBeDefined()
+    expect(live).toBeDefined()
+    expect(Math.abs(Number(live) - Number(built))).toBeLessThanOrEqual(1)
+  })
+
   it('refuses the search key as the admin key', () => {
     const ran = reindexWith(staging(s), searchKey())
     expect(ran.signal).toBeNull()
