@@ -86,6 +86,7 @@ const COUNTED = { installed: 'set up', updated: 'updated', absent: 'left removed
 /** Fixed words: the log names no home, path or process. */
 const WAITS = '[device] codex plugin · update waits · codex may run'
 const APPLIED = '[device] codex plugin · update applied'
+const BUSY_ENDED = '[device] codex plugin · busy ended'
 /** What a home's step leaves its pass: the next home; no other home runs `codex` in it, as there is none or it is too
  *  old; or the pass ended, as Codex is no longer wanted or that is not known, or a command of Codex's runs, so nothing
  *  more is installed or trusted. */
@@ -137,6 +138,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   let saidWaits = false
   /** Whether a `plugin add` replaced a home's copy since the log said a swap waits. */
   let applied = false
+  /** When a step first met Codex busy, while no pass since found its turn free. A command past its time is not waited
+   *  for, so each pass meets it again: busy is counted once as it starts and said once as it ends, never each pass. */
+  let busySince: number | undefined
 
   const wait = (home: string): void => {
     // Only hours not yet up are kept, so the map holds no more homes than can fail within one.
@@ -164,7 +168,12 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     if (failure.whole) heldNow = true
     const turn = failure.reason === 'busy' || failure.reason === 'still running'
     if (turn) turnHeld = true
-    if (turn || (failure.added && failure.step === 'trust')) deps.count('failed', codexFailureWords(failure))
+    if (failure.reason === 'busy') {
+      if (busySince === undefined) {
+        busySince = deps.now()
+        deps.count('failed', 'busy')
+      }
+    } else if (turn || (failure.added && failure.step === 'trust')) deps.count('failed', codexFailureWords(failure))
     else failed(home, codexFailureWords(failure))
     return 'go'
   }
@@ -468,6 +477,10 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         deps.count('failed', 'error')
       } finally {
         running = false
+        if (busySince !== undefined && !turnHeld) {
+          deps.log(`${BUSY_ENDED} · ${took(deps.now() - busySince)}`)
+          busySince = undefined
+        }
         if (turnHeld && !freeing) whenFree()
       }
     },
@@ -484,6 +497,12 @@ function statOf(path: string): string {
   } catch {
     return 'unread'
   }
+}
+
+/** [ms] in whole seconds under a minute, else in whole minutes. */
+function took(ms: number): string {
+  const seconds = Math.floor(ms / 1000)
+  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`
 }
 
 /** [path] through its links; null when it does not resolve. */
