@@ -1658,7 +1658,7 @@ int main(void) {
 
         pod_model_needs_on(&M, true, true);
         const ht_need_t rows[] = {
-            need_row("r1", "a1", "alpha", "gemini", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),   // a held agent's pet wins over the row's engine
+            need_row("r1", "a1", "alpha", "codex", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),   // the row's engine, not its held agent's (claude)
             need_row("r2", "a2", "bravo", "codex", "Waiting on the deploy.", HT_NEED_WAIT, 0),
             need_row("r3", "h3", "harness", "claude", "Allow edits to main.c?", HT_NEED_PANE, 0)};
         pod_model_needs(&M, rows, 3, 3, now);
@@ -1681,9 +1681,38 @@ int main(void) {
         {   // home_lines_rows: Home's lines are Notices' order, and its count is Notices' N
             ph_notice_line_t line[8];
             CHECK(ph_notices_top(&M, 8, line) == 4 && pod_notice_count(&M) == 4);
-            CHECK(!strcmp(line[0].text, "Ship the release now?") && !strcmp(line[0].name, "alpha") && line[0].engine && !strcmp(line[0].engine, "claude"));
+            CHECK(!strcmp(line[0].text, "Ship the release now?") && !strcmp(line[0].name, "alpha") && line[0].engine && !strcmp(line[0].engine, "codex"));
             CHECK(!strcmp(line[1].text, "Waiting on the deploy.") && !strcmp(line[2].text, "Allow edits to main.c?") && !strcmp(line[2].name, "harness"));
             CHECK(!strcmp(line[3].text, "Shipped the docs.") && !strcmp(line[3].name, "current"));
+        }
+        {   // inbox_row_pet: a row's pet is its own engine's, not its held agent's: r1's avatar is that of a codex row whose agent the Pro does not hold
+            static uint16_t held[720 * 720], gone[720 * 720];
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, held);
+            const ht_need_t off[] = {need_row("r1", "gone", "alpha", "codex", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE)};
+            pod_model_needs(&M, off, 1, 1, now);
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, gone);
+            bool same = true;
+            for (int y = 128; y < 238; y++) same = same && !memcmp(&held[y * 720 + 60], &gone[y * 720 + 60], 110 * sizeof held[0]);   // the first avatar box
+            CHECK(same);
+        }
+        {   // nameless_row: a row with no name reads the same in Notices, on Home and on its page: its held agent's name, else its agent id
+            const ht_need_t bare[] = {
+                need_row("r1", "a1", "", "claude", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),
+                need_row("r9", "gone", "", "codex", "Pick a colour?", HT_NEED_CARD, HT_NEED_VOICE)};
+            pod_model_needs(&M, bare, 2, 2, now);
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(text_run("alpha") && text_run("gone") && !text_run("Agent"));
+            ph_notice_line_t line[8];
+            CHECK(ph_notices_top(&M, 2, line) == 2 && !strcmp(line[0].name, "alpha") && !strcmp(line[1].name, "gone"));
+            for (int k = 0; k < 2; k++) {
+                CHECK(ht_needs_open(&M.needs, bare[k].id, false, now));
+                fresh(); ph_view_need(&F, &N, &M, now);
+                CHECK(text_run(line[k].name));
+            }
         }
         {   // inbox_row_of_unknown_agent: the row's own name and engine
             const ht_need_t ghost[] = {need_row("r9", "gone", "ghost", "codex", "Pick a colour?", HT_NEED_CARD, HT_NEED_VOICE)};

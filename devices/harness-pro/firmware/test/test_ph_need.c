@@ -299,6 +299,13 @@ static const ht_run_t *text_run(const char *t)
     return NULL;
 }
 static int run_index(const ht_run_t *r) { return (int)(r - S.runs); }
+// The name row's 44 px engine logo.
+static const ht_run_t *logo_run(void)
+{
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_IMAGE && S.runs[i].bitmap.width == 44 && S.runs[i].bitmap.height == 44) return &S.runs[i];
+    return NULL;
+}
 static const ht_run_t *rect_at(int kind, int x, int y, int w, int h, unsigned rgb)
 {
     for (int i = 0; i < S.count; i++) {
@@ -370,9 +377,7 @@ static void page_two_buttons(void)
     // k/N above the buttons
     CHECK(centred(text_run("1/2"), &ph_sb_26, 0x8F8790, 546, 590));
     // the name row: the 44 px engine logo, 12 px, the name in ph_sb_32; centred as one on x 360, in y 24..80 (Q2)
-    const ht_run_t *logo = NULL, *name = text_run("billing-migrate");
-    for (int i = 0; i < S.count; i++)
-        if (S.runs[i].pro_kind == K_IMAGE && S.runs[i].bitmap.width == 44 && S.runs[i].bitmap.height == 44) logo = &S.runs[i];
+    const ht_run_t *logo = logo_run(), *name = text_run("billing-migrate");
     CHECK(logo && logo->y == 30 && name && name->pro_font == &ph_sb_32 && name->fg == ht_rgb(PH_ROOM_INK));
     CHECK(name->x == logo->x + 44 + 12 && abs(logo->x + (44 + 12 + name->w) / 2 - 360) <= 2);
     CHECK(name->y + name->pro_height / 2 > 24 && name->y + name->pro_height / 2 < 80);
@@ -390,6 +395,22 @@ static void page_two_buttons(void)
     rows(2, 2, 0);
     draw_page();
     CHECK(text_run("a1"));
+
+    // no name and no engine, its agent held: the agent's name and its engine's logo (Codex's, as R[1]'s page draws it)
+    rows(2, 2, 1);
+    draw_page();
+    const ht_run_t *codex = logo_run();
+    const ht_pro_bitmap_t codex_logo = codex ? codex->bitmap : (ht_pro_bitmap_t){0};
+    R[0].engine[0] = 0;
+    pod_model_agents_begin(&M);
+    pod_model_agent(&M, "a1", "billing", "codex", "Mac");
+    pod_model_agents_end(&M);
+    rows(2, 2, 0);
+    draw_page();
+    const ht_run_t *held = logo_run();
+    CHECK(codex && text_run("billing") && !text_run("a1") && held && held->bitmap.pixels == codex_logo.pixels && held->bitmap.asset == codex_logo.asset);
+    pod_model_agents_begin(&M);   // the roster empty again for the pages after
+    pod_model_agents_end(&M);
 }
 
 static void page_reply_alone(void)
