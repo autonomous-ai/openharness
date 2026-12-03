@@ -344,6 +344,8 @@ class Reader {
     if (this.aliasing.has(node)) return false
     // Where a script is not strict, any name within `with`, `tools` too, may be a property of what it is given.
     if (ts.isWithStatement(node)) return true
+    // import(...) runs code that is not in the source, a data: URL or a file the agent wrote, as eval does.
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) return true
     if (ts.isPropertyAccessExpression(node)) return this.toolOf(node) !== null || this.isTools(node) || (isGlobal(node.expression) && RUNS_TEXT.test(node.name.text)) || isMaker(node)
     if (ts.isElementAccessExpression(node)) return this.toolOf(node) !== null || isGlobal(node.expression)
     if (ts.isStringLiteralLike(node)) return node.text === MAKER
