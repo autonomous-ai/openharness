@@ -109,6 +109,9 @@ describe('readSource', () => {
     ['a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: r })"],
     ['a template of a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: `cat ${r}` })"],
     ['a list read outside its block', "{ const list = ['a'] }\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
+    // Where a script is not strict, `with` makes any name inside a property of what it is given.
+    ['a word read within with', "await Promise.all(['a'].map((cmd) => { with (o) return tools.exec_command({ cmd }) }))"],
+    ['a const read within with', "const r = 'a'\nwith (o) { await tools.exec_command({ cmd: `cat ${r}` }) }"],
     // A map hands its function the list too, which may change what a later round reads.
     ['a word of a function that takes the list', "await Promise.all(['a', 'b'].map((cmd, i, all) => { all[1] = x; return tools.exec_command({ cmd }) }))"],
     ['a word of a function that takes the rest', "await Promise.all(['a', 'b'].map((cmd, ...more) => { more[1][1] = x; return tools.exec_command({ cmd }) }))"],
