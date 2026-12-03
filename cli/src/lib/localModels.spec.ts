@@ -3,7 +3,7 @@ import { chmod, mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, statfs, 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import type { GpuProcess } from './gpuProcesses.js'
 import { baseModel, compatibleModels, contextLadder, fitOf, LocalModels, modelBudget, modelFamily, rankForCoding, readRunRecords, type GridInventory } from './localModels.js'
@@ -13,13 +13,14 @@ import { encryptDownFrame, encryptRpcResult } from './e2ee/applicationFrames.js'
 
 // Pass-through, recording what replaced a file and what was opened by name through fs/promises; `sync`: each rename's
 // target and each path opened through node:fs's synchronous calls, which a save that must not block its event loop never
-// makes.
-const disk = vi.hoisted(() => ({ renamed: [] as Array<[string, string]>, opened: [] as string[], sync: [] as string[] }))
+// makes. `renaming`: called as each file is renamed into place, for a test that acts while a save is in flight.
+const disk = vi.hoisted(() => ({ renamed: [] as Array<[string, string]>, opened: [] as string[], sync: [] as string[],
+  renaming: undefined as ((from: string) => void) | undefined }))
 // The coverage audit needs real filesystem work with explicit disk/read faults at the I/O boundary.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs, statfs: vi.fn(fs.statfs), readlink: vi.fn(fs.readlink),
-    rename: (...args: Parameters<typeof fs.rename>) => { disk.renamed.push([String(args[0]), String(args[1])]); return fs.rename(...args) },
+    rename: (...args: Parameters<typeof fs.rename>) => { disk.renamed.push([String(args[0]), String(args[1])]); disk.renaming?.(String(args[0])); return fs.rename(...args) },
     open: (...args: Parameters<typeof fs.open>) => { disk.opened.push(String(args[0])); return fs.open(...args) },
   }
 })
@@ -132,6 +133,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   try { await Promise.all(modelFixtures.splice(0).map(models => models.settled())) } finally {
+    disk.renaming = undefined
     vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals()
     await rm(root, { recursive: true, force: true })
   }
@@ -1319,6 +1321,24 @@ describe('a download that stops, or is cancelled', () => {
     await vi.waitFor(() => expect(calls.filter(args => args[0] === 'pull')).toHaveLength(2))
     expect(await service.act('home', 'org/Other-GGUF', 'stop')).toEqual({ error: 'Wait for the current model operation to finish.' })
     await service.act('home', 'org/Small-GGUF', 'stop'); await service.settled()
+  })
+
+  it('is cancelled by a stop that comes while its download is saved, before grid is asked for it', async () => {
+    vi.stubEnv('GRID_HOME', home)
+    vi.stubGlobal('fetch', request)
+    vi.spyOn(GridFleetRpc.prototype, 'run').mockImplementation(async (_owner, _id, options, output) => run(options.args, output))
+    service = modelFixture({ stateDir, inventory })
+    let stop: ReturnType<LocalModels['act']> | undefined
+    // The stage reads downloading from before its save: a Stop that comes while that save is written aborts the pull
+    // before its runner is even called.
+    disk.renaming = from => {
+      if (!stop && readFileSync(from, 'utf8').includes('"stage":"downloading"')) stop = service.act('home', 'org/Small-GGUF', 'stop')
+    }
+    const started = await service.act('home', 'org/Small-GGUF', 'download'); await service.settled()
+    expect((await stop)?.operation?.id).toBe(started.operation?.id)
+    expect(calls.some(args => args[0] === 'pull')).toBe(false)
+    expect(await readdir(join(home, 'models'))).toEqual([])
+    expect((await service.list('home', true)).models[0]).toMatchObject({ state: 'available', operation: { action: 'stop', phase: 'done' } })
   })
 })
 
