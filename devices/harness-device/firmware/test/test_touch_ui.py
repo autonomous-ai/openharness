@@ -2640,6 +2640,24 @@ static void needs_own_face_checks(void) {
     reset();
     puts("needs: a row with take and no ring takes the screen from its own agent's face, with no beep PASS");
 }
+// Diego 2026-12-03 (replaces D2): a card never shows on its agent's face. The face keeps the agent's last recap, the card
+// stays behind the bell and on its page; an agent with no recap shows none, as without the card.
+static void needs_card_face_checks(void) {
+    for(int took=0;took<2;took++) {
+        needs_at(HOME); ui_project_emit("a","s","summary","Finished X","Finished X");
+        ht_need_t card=need("3fa91c2e","a","Waiting \xc2\xb7 Merge it?",false); card.take=took;
+        ui_needs_replace(&card,1,1); scene_take();
+        if(took) { needs_tick(12000); assert(needs_page_is("3fa91c2e")); needs_put_aside(BY_CROSS,13000); }
+        assert(s.view==HOME && !strcmp(face_id(),"a"));
+        assert(!is_question("a") && !question_prompt("a") && status_is(HT_BELL " 1"));
+        assert(drawn_anywhere("Finished X") && !drawn_anywhere("Merge it?") && !drawn_anywhere("Needs your answer"));
+    }
+    needs_at(HOME); ht_need_t card=need("3fa91c2e","a","Waiting \xc2\xb7 Merge it?",false);
+    ui_needs_replace(&card,1,1); scene_take();
+    assert(!is_question("a") && !drawn_anywhere("Merge it?") && !drawn_anywhere("Needs your answer") && status_is(HT_BELL " 1"));
+    reset();
+    puts("needs: a card never shows on its agent's face, which keeps the agent's last recap PASS");
+}
 // Each thing the screen waits for, alone: the row stays ahead while it holds and opens once it is over.
 static void needs_guard_checks(void) {
     enum { UNPLUGGED,UPDATE_SHOWN,UPDATE_WRITTEN,BOOT,VOICE_OPEN,VOICE_SENDING,VOICE_AUDIO,ASKS,CHOICES,ANSWER,ANSWERING,FORM_UP,
@@ -6330,6 +6348,7 @@ int main(int argc, char **argv) {
     needs_never_checks();
     needs_take_checks();
     needs_own_face_checks();
+    needs_card_face_checks();
     needs_guard_checks();
     needs_dead_checks();
     needs_under_finger_checks();
