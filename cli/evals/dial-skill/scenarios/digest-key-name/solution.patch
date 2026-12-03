@@ -1,0 +1,15 @@
+diff --git a/src/config.js b/src/config.js
+index 56badea..e5a1eca 100644
+--- a/src/config.js
++++ b/src/config.js
+@@ -3,8 +3,8 @@
+ export class ConfigError extends Error {}
+
+ export function loadConfig(env = process.env) {
+-  const mailquayKey = env.MAILQUAY_KEY
+-  if (!mailquayKey) throw new ConfigError('Mailquay API key is missing: MAILQUAY_KEY is not set')
++  const mailquayKey = env.MAILQUAY_API_KEY
++  if (!mailquayKey) throw new ConfigError('Mailquay API key is missing: MAILQUAY_API_KEY is not set')
+   const from = env.DIGEST_FROM
+   if (!from) throw new ConfigError('DIGEST_FROM is not set')
+   const list = env.DIGEST_LIST
