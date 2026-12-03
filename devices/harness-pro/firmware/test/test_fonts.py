@@ -287,7 +287,10 @@ class ExtrasTableTests(unittest.TestCase):
         # faces list none
         for name in CS:
             want = CONSOLE_MARKS + (A3 if name in A3_FACES else [])
-            self.assertEqual(parse_cs(self.text, name)['extras'], want, name)
+            extras = parse_cs(self.text, name)['extras']
+            self.assertEqual(extras, want, name)
+            # ht_pro_extra_pos skips its search below U+0100 (Latin-1 is every face's own)
+            self.assertTrue(all(cp >= 0x100 for cp in extras), name)
         for size in SIZES:
             self.assertRegex(self.text, r'ht_pro_%d=\{32,255,\d+,326,glyphs_%d,alpha_%d,0,0\}' % (size, size, size))
 

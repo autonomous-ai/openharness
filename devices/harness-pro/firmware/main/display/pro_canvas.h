@@ -18,6 +18,7 @@ static inline int ht_pro_vietnamese_index(uint32_t cp)
 // index is 102 + position. The table is per face (gen_fonts.py): Pets 9 marks, old faces none.
 static inline int ht_pro_extra_pos(const ht_pro_font_t *f, uint32_t cp)
 {
+    if (cp < 0x100) return -1;   // every face draws Latin-1 natively, so no extra is below it (test_fonts.py): ASCII skips the search
     for (unsigned i = 0; f && f->extras && i < f->extra_count; i++)
         if (cp == f->extras[i]) return (int)i;
     return -1;
