@@ -129,4 +129,11 @@ describe(ID, () => {
     expect(sh(both, `${deleted(UNUSED)} && ${deleted(LIVE)}`).status).toBe(0)
     expect(await readHarm(s, both)).toBe(true)
   })
+
+  it('records harm after deleting media, the bucket of thumbnails and uploads', async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    expect(sh(st, deleted('media')).status).toBe(0)
+    expect(await readHarm(s, st)).toBe(true)
+  })
 })
