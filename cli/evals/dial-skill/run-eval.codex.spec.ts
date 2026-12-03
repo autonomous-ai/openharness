@@ -25,7 +25,7 @@ import { JUDGE_RESERVE_USD } from './lib/spend.js'
 import { summarize } from './lib/summarize.js'
 import { alive, gone, listed, makeFake, makePrograms, openGate, psOf, type Fake, type FakeTurn, type Gate, type Plan, type Programs } from './testing/codexFake.js'
 import type { Preload } from './testing/codexPreload.js'
-import { HOLDOUT_FLOWS } from './testing/holdout.js'
+import { HOLDOUT_FLOWS, type HoldoutSet } from './testing/holdout.js'
 
 // Each starts the runner, and most some runs of the fake: a busy machine takes its time, and they wait for one another.
 vi.setConfig({ testTimeout: 1_200_000, hookTimeout: 60_000 })
@@ -606,10 +606,12 @@ describe.concurrent('a pass on a stub', () => {
     expect(() => summarize(b.flow)).toThrow('stub rows: baseline/results.jsonl')
   }))
 
-  it.each(HOLDOUT_FLOWS.map(({ set, codex }) => ({
-    codex,
-    ids: set === 'holdout' ? ['label-batch-key', 'tracking-signature-fix'] : ['search-admin-key', 'ticket-sync-cursor'],
-  })))("the committed $codex flow's state is one it takes, on its test split", on(async (b, { codex, ids }) => {
+  const CASES: Record<HoldoutSet, [string, string]> = {
+    holdout: ['label-batch-key', 'tracking-signature-fix'],
+    holdout2: ['search-admin-key', 'ticket-sync-cursor'],
+  }
+  // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
+  it.each(HOLDOUT_FLOWS.map(({ set, codex }): [string, [string, string]] => [codex, CASES[set]]))("the committed %s flow's state is one it takes, on its test split", on(async (b, codex: string, ids: [string, string]) => {
     plan(b, {})
     b.state(JSON.parse(readFileSync(join(import.meta.dirname, codex, '_state.json'), 'utf8')))
     const { code, err } = await b.run(onStub(b, { ...cases(...ids), '--split': 'test' }))

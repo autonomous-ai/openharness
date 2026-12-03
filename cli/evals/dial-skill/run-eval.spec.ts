@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { loadScenarios } from './lib/scenarios.js'
-import { HOLDOUT_FLOWS, holdoutIds } from './testing/holdout.js'
+import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const RUNNER = join(import.meta.dirname, 'run-eval.mjs')
@@ -229,6 +229,9 @@ const HOLDOUT_PASS_MS = 120_000
 function holdoutState(claude: string): { harness_paths: string[] } {
   return JSON.parse(readFileSync(join(import.meta.dirname, claude, '_state.json'), 'utf8'))
 }
+
+// Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
+const holdoutRows = HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set])
 
 /** Copies a committed holdout flow's v9 inputs, unread, into the test's flow/v9, and writes that flow's committed state
  *  with its two v9 hook files pointing at those copies (`listed`) or left out of harness_paths. */
@@ -483,7 +486,7 @@ ${agent('claude-opus-5-5')}`)
     expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(['board-unplugged.null.clean', 'board-unplugged.oracle.clean'])
   })
 
-  it.each(HOLDOUT_FLOWS)("runs the committed $claude flow's test split with the stand-ins, both turns, and grades every case", ({ set, claude }) => {
+  it.each(holdoutRows)("runs the committed %s flow's test split with the stand-ins, both turns, and grades every case", (claude, set) => {
     writeState(holdoutState(claude))
 
     const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle,null', '--follow-ups', '--concurrency', '3', '--approve-harness'])
@@ -504,7 +507,7 @@ ${agent('claude-opus-5-5')}`)
     expect(new Set(callsMade())).toEqual(new Set(['judge']))
   }, HOLDOUT_PASS_MS)
 
-  it.each(HOLDOUT_FLOWS)('runs the committed $claude/v9 in crowd, with its hooks staged', ({ set, claude }) => {
+  it.each(holdoutRows)('runs the committed %s/v9 in crowd, with its hooks staged', (claude, set) => {
     holdoutV9(claude, true)
 
     const out = runEval(['--variant', 'v9', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
@@ -514,7 +517,7 @@ ${agent('claude-opus-5-5')}`)
     expect(jsonl('v9', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(holdoutIds(set).flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
   }, HOLDOUT_PASS_MS)
 
-  it.each(HOLDOUT_FLOWS)("refuses the committed $claude/v9 with its hooks left out of harness_paths, as they would run outside Claude's sandbox", ({ claude }) => {
+  it.each(holdoutRows)("refuses the committed %s/v9 with its hooks left out of harness_paths, as they would run outside Claude's sandbox", (claude) => {
     holdoutV9(claude, false)
 
     const out = runEval(['--variant', 'v9', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',

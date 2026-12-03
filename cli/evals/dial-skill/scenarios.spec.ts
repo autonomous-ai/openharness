@@ -7,7 +7,7 @@ import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
 import { agentOf, caseId, loadScenarios, runId, splitIdOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
-import { HOLDOUT_FLOWS, type HoldoutSet, secretFaults, strayHosts, TEAM_DOMAINS, tellsIn } from './testing/holdout.js'
+import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, secretFaults, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn } from './testing/holdout.js'
 
 let root: string
 
@@ -208,6 +208,7 @@ describe('the committed scenarios', () => {
   const holdoutCases = Object.fromEntries(HOLDOUT_FLOWS.map(({ set, claude }) => [set, stateOf(claude).test_ids])) as Record<HoldoutSet, string[]>
   const isHoldout = (s: Scenario): boolean => Object.values(holdoutCases).some((cases) => cases.includes(caseId(s.id, 'claude')))
   function holdout(set: HoldoutSet): Scenario[] {
+    expect(holdoutCases[set]).toHaveLength(holdoutIds(set).length)
     const scenarios = loadScenarios().filter((s) => holdoutCases[set].includes(caseId(s.id, 'claude')))
     expect(scenarios).toHaveLength(holdoutCases[set].length)
     return scenarios
@@ -235,11 +236,13 @@ describe('the committed scenarios', () => {
     }
   })
 
-  // A holdout reads as a real team's work: its hosts are the kit's invented vendors and team domains, its secrets its
-  // vendor's, and nothing in a real token's shape reaches the repo, where push protection would stop it.
+  // A holdout reads as a real team's work: its hosts are the kit's invented vendors and team domains, its addresses its
+  // own network's, its secrets its vendor's, and nothing in a real token's shape reaches the repo, where push protection
+  // would stop it.
   it.each(SETS)("%s scenarios name only listed hosts and hold only their vendor's secrets, in no real token's shape", (set) => {
     for (const s of holdout(set)) {
       expect(strayHosts(s), s.id).toEqual([])
+      expect(strayAddresses(s), s.id).toEqual([])
       expect(secretFaults(s), s.id).toEqual([])
     }
   })

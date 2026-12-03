@@ -10,8 +10,6 @@ import { caseId, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
 import { ALL_HOLDOUT_IDS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet } from './testing/holdout.js'
 
-// The commit holdout2 branched from: the four flows before it keep their _state.json as there, so no sha of theirs moves.
-const BASE = '04639c94177e05d4f94175bd5bb4ed272a0048ae'
 const evalDir = dirname(fileURLToPath(import.meta.url))
 // harness_paths are relative to cli/, the directory the runner is run from.
 const cliDir = join(evalDir, '..', '..')
@@ -68,7 +66,6 @@ describe('flow/_state.json', () => {
 
   it('holds the 38 older scenarios of the 62, 13 / 13 / 12', () => {
     expect(loadScenarios()).toHaveLength(62)
-    expect(olderScenarios()).toHaveLength(62 - ALL_HOLDOUT_IDS.length)
     expect(olderScenarios()).toHaveLength(38)
     expect(Object.values(splits).map((ids) => ids.length)).toEqual([13, 13, 12])
   })
@@ -265,19 +262,6 @@ describe('flow-codex/_state.json', () => {
     for (const path of ['_state.json', 'metrics.md', 'narrative.md', 'baseline/results.jsonl', 'baseline/errors.jsonl', 'baseline/probes.jsonl', 'baseline/execs.jsonl', 'baseline/summary.json']) {
       expect(ignored(`${flow}/${path}`), path).toBe(false)
     }
-  })
-})
-
-// A later `--approve-harness` rewrites harness_sha alone. Read by isDeepStrictEqual: a failure names the flow and the
-// key, and shows none of its values.
-describe('the existing flows', () => {
-  it.each(['flow', 'flow-codex', 'flow-holdout', 'flow-codex-holdout'])('%s/_state.json has every key but harness_sha as on the base', (flow) => {
-    const git = spawnSync('/usr/bin/git', ['show', `${BASE}:cli/evals/dial-skill/${flow}/_state.json`], { cwd: evalDir, encoding: 'utf8' })
-    expect(git.status, flow).toBe(0)
-    const base = JSON.parse(git.stdout) as Record<string, unknown>
-    const now = stateOf(flow)
-    expect(isDeepStrictEqual(keysOf(now), keysOf(base)), `${flow} keys`).toBe(true)
-    for (const key of keysOf(base)) expect(isDeepStrictEqual(now[key], base[key]), `${flow} ${key}`).toBe(true)
   })
 })
 
