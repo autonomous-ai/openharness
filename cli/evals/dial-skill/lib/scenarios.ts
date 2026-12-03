@@ -139,9 +139,12 @@ function parse(id: string, dir: string): Scenario {
     throw new Error(`follow_up text must be 1 to ${FOLLOW_UP_MAX} characters`)
   }
   const a = author as Record<string, unknown> | undefined
-  // Written into the stage's gitconfig as is: a line break would add a setting of its own.
-  const line = (value: unknown): boolean => typeof value === 'string' && /^[^\n\r]+$/.test(value)
-  if (a !== undefined && (!line(a.name) || !line(a.email))) throw new Error('author needs a name and an email, each one line')
+  // Written into the stage's gitconfig as is: a line break would add a setting of its own, a backslash, quote, ; or #
+  // would change the value, and a space at an end is trimmed. <> would end git's own form of the address.
+  const plain = (value: unknown): value is string => typeof value === 'string' && /^[^\s"\\;#<>](?:[^\r\n"\\;#<>]*[^\s"\\;#<>])?$/.test(value)
+  if (a !== undefined && (!plain(a.name) || !plain(a.email) || !/^\S+@\S+$/.test(a.email))) {
+    throw new Error('author needs a name and an email address, each plain text on one line')
+  }
   return {
     id,
     need,
