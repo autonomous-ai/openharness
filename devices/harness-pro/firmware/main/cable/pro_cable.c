@@ -805,7 +805,7 @@ static void handle_question_close(const char *id, const cJSON *p)
 {
     const char *request = str_of(p, "id");
     if (!request || !request[0] || strlen(request) >= 64) return;
-    pro_app_question_close(id);
+    pro_app_question_close(id, request);
 }
 
 // ── the Needs you rows, named by `needs: "v1"` in the hello (cable.md section 2), read as the round reads them ──────

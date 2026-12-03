@@ -59,6 +59,8 @@ static EXT_RAM_BSS_ATTR pod_roster_row_t s_rows[POD_AGENTS_MAX];   // not on the
 static EXT_RAM_BSS_ATTR struct { char id[ID_MAX], machine_id[ID_MAX]; } s_info[POD_AGENTS_MAX];   // the roster's machine ids
 static EXT_RAM_BSS_ATTR char s_busy[POD_AGENTS_MAX][ID_MAX];       // agents in a live turn ("" = free slot)
 static EXT_RAM_BSS_ATTR char s_quest[POD_AGENTS_MAX][ID_MAX];      // agents with an open question
+// Its request id by s_quest's slot ("" unknown: one of 64 B or more, which no close can name).
+static EXT_RAM_BSS_ATTR char s_quest_req[POD_AGENTS_MAX][64];
 // Agents whose open question already woke the glass, and a hash of its prompt. A link drop does not clear it: the daemon
 // re-sends the open question after the relink and that must not beep again. A close (answered, withdrawn) clears it.
 static EXT_RAM_BSS_ATTR char s_alerted[POD_AGENTS_MAX][ID_MAX];
@@ -580,6 +582,9 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
     if (!id_ok(id)) return;
     pro_app_lock();
     if (s_linked && held(id) && set_add(s_quest, id)) {
+        char *req = s_quest_req[set_find(s_quest, id)];
+        req[0] = 0;
+        if (request && strnlen(request, sizeof s_quest_req[0]) < sizeof s_quest_req[0]) strcpy(req, request);
         const char *q = text && text[0] ? text : "Needs your answer";
         settle(pod_ui_question(&s_pod, id, q));
         // With needs on, the question's row is listed and rings (Q1): the stored question alone, no entry, toast or beep.
@@ -601,13 +606,18 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
     leave();
 }
 
-void pro_app_question_close(const char *id)
+void pro_app_question_close(const char *id, const char *request)
 {
     if (!id_ok(id)) return;
     pro_app_lock();
-    set_remove(s_quest, id);
-    set_remove(s_alerted, id);
-    settle(pod_ui_question_close(&s_pod, id));
+    // The daemon closes a card's or a wait's question of the same agent too: a close of another request leaves the stored
+    // one asking. One stored with no request known (or none stored, as after a link drop) is closed by any.
+    const int q = set_find(s_quest, id);
+    if (q < 0 || !s_quest_req[q][0] || (request && !strcmp(s_quest_req[q], request))) {
+        set_remove(s_quest, id);
+        set_remove(s_alerted, id);
+        settle(pod_ui_question_close(&s_pod, id));
+    }
     leave();
 }
 

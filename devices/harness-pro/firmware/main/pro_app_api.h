@@ -95,7 +95,9 @@ void pro_app_notif_seen(const char *id, const char *token);
 // request is the question's request id: with the prompt it tells a re-sent question from a new one. list: the daemon tells
 // it again (`tier: "list"`), so it is filed as an open question with no beep, no wake and no toast.
 void pro_app_question(const char *id, const char *request, const char *text, bool list);
-void pro_app_question_close(const char *id);
+// request (1..63 B) is the closed question's: the daemon also closes a card's or a wait's question of the same agent, so a
+// close that names another request leaves the stored one asking.
+void pro_app_question_close(const char *id, const char *request);
 
 // The daemon's surface moved to this agent.
 void pro_app_focus(const char *id);
