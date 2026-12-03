@@ -1320,8 +1320,8 @@ describe('a brief codex beside a run with a login', () => {
   const MULTICA_LINE = `${MULTICA_PATH} --version`
   const AT = Date.UTC(2026, 10, 30, 10)
   /** A codex of Multica's, started so many seconds after the test's clock began, with its start as ps gives it: to the second. */
-  const brief = (pid: number, s: number, command = MULTICA_LINE, path = MULTICA_PATH): Proc =>
-    proc(pid, 'codex', { ppid: 60, start: `Mon Nov 30 10:00:${String(s).padStart(2, '0')} 2026`, path, command })
+  const brief = (pid: number, s: number, command = MULTICA_LINE, argv0 = MULTICA_PATH): Proc =>
+    proc(pid, 'codex', { ppid: 60, start: `Mon Nov 30 10:00:${String(s).padStart(2, '0')} 2026`, path: argv0, command })
   /** What is said of one that a single look saw, so many seconds after the test's clock began. */
   const once = (pid: number, s: number) => {
     const at = new Date(AT + s * 1000).toISOString()
@@ -1411,8 +1411,8 @@ describe('a brief codex beside a run with a login', () => {
 
   it('is brief with a path that holds spaces', async () => {
     const b = await hung()
-    const path = '/Applications/Some App.app/Contents/Resources/codex'
-    b.look(MULTICA, brief(77, 2, `${path} --version`, path))
+    const app = '/Applications/Some App.app/Contents/Resources/codex'
+    b.look(MULTICA, brief(77, 2, `${app} --version`, app))
     b.look(MULTICA)
     expect(await b.end()).toHaveProperty('beside', { seen: [once(77, 2)], more: 0 })
     expect(b.lines).toEqual([])

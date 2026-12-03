@@ -283,7 +283,7 @@ describe('isBrief', () => {
   it.each([
     ['codex', '--version'], ['codex', '-V'], ['codex', '--help'], ['codex', '-h'], ['codex', '--version --help'],
     ['/opt/homebrew/bin/codex', '--version'],
-    ['/opt/homebrew/Caskroom/codex/0.173.0/codex-aarch64-apple-darwin', '--version'],
+    ['/usr/local/bin/codex-aarch64-apple-darwin', '--version'],
     ['/Applications/Some App.app/Contents/Resources/codex', '--version'],
   ])('is a codex that only prints its version or help: %s %s', (path, args) => {
     expect(isBrief(ran(path, args))).toBe(true)
