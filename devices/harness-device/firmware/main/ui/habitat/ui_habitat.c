@@ -3666,8 +3666,9 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
         return;
     s.last_touch = now;
     // An update's pages take no touch: nothing on the glass stops one. The touch that closes the "Updated" note does
-    // nothing else: the rest of its contact is cancelled, as a contact is that the screen changes under.
-    bool note = s.view == HOME && s.connected && !s.loading && ota.until && ota.updated[0];
+    // nothing else: the rest of its contact is cancelled, as a contact is that the screen changes under. The note is on
+    // the face, which an agent's view draws too (render_agent).
+    bool note = (s.view == HOME || s.view == AGENT) && s.connected && !s.loading && ota.until && ota.updated[0];
     if (s.view == OTA || (down && !s.touch_down && note)) {
         if (note) { ota.until = 0; ota.updated[0] = 0; change(); }
         s.touch_down = down;
