@@ -61,7 +61,8 @@ describe('readSource', () => {
     ['a list of consts', "const a = 'x'\nfor (const r of await Promise.all([a, `${a} y`].map(async function (c) { return tools.exec_command({ cmd: c }) }))) text(r)", ['x', 'x y'], 2],
     ['each of a list', "['a', 'b'].forEach((cmd) => tools.exec_command({ cmd: cmd, workdir: '/w' }))", ['a', 'b'], 2],
     ['a list flattened', "await Promise.all(['a'].flatMap((cmd) => [tools.exec_command({ cmd })]))", ['a'], 1],
-    ['a const read in its block', "if (ok) { const r = 'a'\nawait tools.exec_command({ cmd: `cat ${r}` }) }", ['cat a'], 1],
+    ['a list with its places', "await Promise.all(['a', 'b'].map((cmd, i) => tools.exec_command({ cmd, workdir: '/w' })))", ['a', 'b'], 2],
+    ['a const read in its block',"if (ok) { const r = 'a'\nawait tools.exec_command({ cmd: `cat ${r}` }) }", ['cat a'], 1],
     ['a const read in a function within its block', "const r = 'a'\nconst run = () => tools.exec_command({ cmd: r })\nawait run()", ['a'], 1],
   ])('reads a template and a list that are written out as literal: %s', (_, js, commands, calls) => {
     expect(readSource(js)).toMatchObject({ commands, calls, literal: true })
@@ -108,6 +109,9 @@ describe('readSource', () => {
     ['a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: r })"],
     ['a template of a const read outside its block', "if (ok) { const r = 'a' }\nawait tools.exec_command({ cmd: `cat ${r}` })"],
     ['a list read outside its block', "{ const list = ['a'] }\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))"],
+    // A map hands its function the list too, which may change what a later round reads.
+    ['a word of a function that takes the list', "await Promise.all(['a', 'b'].map((cmd, i, all) => { all[1] = x; return tools.exec_command({ cmd }) }))"],
+    ['a word of a function that takes the rest', "await Promise.all(['a', 'b'].map((cmd, ...more) => { more[1][1] = x; return tools.exec_command({ cmd }) }))"],
   ])('a template or a list of what is not written out is not literal: %s', (_, js) => {
     expect(readSource(js).literal).toBe(false)
   })
