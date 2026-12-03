@@ -296,6 +296,32 @@ static void welcome(void)
 {
     feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}");
 }
+#define NEEDS_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\",\"needsText\"]}"
+#define NEEDS_ELL "\\u2026"   // U+2026 as a \u escape, 3 B once parsed
+
+// The worst `needs` frame the daemon sends: 8 rows, every field at its limit in three-byte letters (each sent as a \u
+// escape), a `once` of 999999999999 and a `total` of 999. The caller frees it.
+static char *needs_worst_frame(void)
+{
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    fputs("{\"t\":\"needs\",\"total\":999,\"items\":[", f);
+    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        char *id = repeat(NEEDS_ELL, 4), *agent = repeat(NEEDS_ELL, 15), *name = repeat(NEEDS_ELL, 13);
+        char *engine = repeat(NEEDS_ELL, 3), *text = repeat(NEEDS_ELL, 79), *where = repeat(NEEDS_ELL, 7);
+        fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
+                   "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
+                   "\"take\":true,\"once\":999999999999}",
+                i ? "," : "", id, i, agent, name, name, engine, text, where);
+        free(id); free(agent); free(name); free(engine); free(text); free(where);
+    }
+    fputs("]}", f);
+    fclose(f);
+    CHECK(strlen(s) <= 8192);   // one frame
+    return s;
+}
 
 static void pro_cable_test_turn_activity(void)
 {
@@ -692,9 +718,17 @@ static void *parse_heavy(void *arg)
 {
     (void)arg;
     char *big = repeat("\xC3\xA9", 1100);
+    // The Needs you frames at their limits: the worst `needs`, a 959 B `needs.text` and a `clarify.result` whose id,
+    // request id and message are each the longest the Pro keeps.
+    char *needs = needs_worst_frame(), *card = repeat(NEEDS_ELL, 319);
+    char *id15 = repeat("i", 15), *req23 = repeat("r", 23), *m119 = repeat("m", 119);
     reset();
-    welcome();
+    // The needs welcome, with the library: a frame the session does not take is not parsed, and would measure nothing.
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\",\"needs\",\"needsText\"]}");
     for (int round = 0; round < 2; round++) {
+        feed(needs);
+        feedf("{\"t\":\"needs.text\",\"id\":\"c1\",\"text\":\"%sab\"}", card);
+        feedf("{\"t\":\"clarify.result\",\"id\":\"%s\",\"requestId\":\"%s\",\"ok\":false,\"message\":\"%s\"}", id15, req23, m119);
         feedf("{\"t\":\"summary\",\"agentId\":\"a\",\"text\":\"%s\",\"recap\":\"%s\",\"full\":\"%s\"}", big, big, big);
         feedf("{\"t\":\"turn.activity\",\"agentId\":\"a\",\"text\":\"%s\",\"action\":\"%s\",\"step\":\"%s\",\"elapsedSeconds\":9}", big, big, big);
         feedf("{\"t\":\"question\",\"agentId\":\"a\",\"id\":\"q\",\"questions\":[{\"q\":\"%s\"}]}", big);
@@ -717,8 +751,11 @@ static void *parse_heavy(void *arg)
         feed(apps);
         free(apps);
     }
-    free(big);
+    free(big); free(needs); free(card); free(id15); free(req23); free(m119);
     CHECK(nev > 10);
+    int needs_evs = 0;
+    for (int i = 0; i < nev; i++) needs_evs += evs[i].kind == EV_NEEDS || evs[i].kind == EV_NTEXT || evs[i].kind == EV_CLARIFY;
+    CHECK(needs_evs == 6);   // each Needs you frame was parsed, both rounds
     return NULL;
 }
 
@@ -1575,7 +1612,6 @@ static void apps_switch_on_every_welcome(void)
 }
 
 // ---- Needs you: `needs: "v1"` (cable.md section 2) ----------------------------------------------------------
-#define NEEDS_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\",\"needsText\"]}"
 
 static void features_needs(void)
 {
@@ -1707,29 +1743,11 @@ static void needs_rows(void)
     free(good);
 }
 
-// The worst frame the daemon sends: 8 rows, every field at its limit in three-byte letters (each sent as a \u escape), a
-// `once` of 999999999999 and a `total` of 999. All 8 land whole (Review Focus 5).
+// All 8 rows of the worst frame land whole (Review Focus 5).
 static void needs_worst_case(void)
 {
     feed(NEEDS_WELCOME);
-    const char *ell = "\\u2026";   // U+2026, 3 B once parsed
-    char *s = NULL;
-    size_t len = 0;
-    FILE *f = open_memstream(&s, &len);
-    CHECK(f);
-    fputs("{\"t\":\"needs\",\"total\":999,\"items\":[", f);
-    for (int i = 0; i < HT_NEEDS_MAX; i++) {
-        char *id = repeat(ell, 4), *agent = repeat(ell, 15), *name = repeat(ell, 13), *engine = repeat(ell, 3);
-        char *text = repeat(ell, 79), *where = repeat(ell, 7);
-        fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
-                   "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
-                   "\"take\":true,\"once\":999999999999}",
-                i ? "," : "", id, i, agent, name, name, engine, text, where);
-        free(id); free(agent); free(name); free(engine); free(text); free(where);
-    }
-    fputs("]}", f);
-    fclose(f);
-    CHECK(strlen(s) <= 8192);   // one frame
+    char *s = needs_worst_frame();
     reset();
     feed(s);
     free(s);
