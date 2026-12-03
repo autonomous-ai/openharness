@@ -602,6 +602,40 @@ describe('createDialCodexPluginSetup', () => {
     await vi.waitFor(() => expect(r.logs).toEqual([WAITS, APPLIED, '[device] codex plugin · busy ended · 0 s']))
   })
 
+  it.each([
+    ['no codex is found', (r: ReturnType<typeof rig>) => { r.state.found = false }, (r: ReturnType<typeof rig>) => { r.state.found = true }],
+    ['the codex is too old', (_r: ReturnType<typeof rig>, options: FakeOptions) => { options.version = '0.171.9' }, (r: ReturnType<typeof rig>, options: FakeOptions) => {
+      delete options.version
+      r.state.now += HOUR
+    }],
+  ])('a swap that waited, then could not run as %s, still waits: no second waits line, said applied once it runs', async (_, stop, back) => {
+    const r = rig()
+    const home = codexHome()
+    const options: FakeOptions = {}
+    r.options.set(home, options)
+    const { later } = await changedLater(r, home)
+    const adds = (): number => r.fake(home).calls.filter((call) => call === ADD).length
+    r.state.running = true
+    await later.pass()
+    expect(r.logs).toEqual([WAITS])
+
+    r.state.running = false
+    stop(r, options)
+    await later.pass()
+    expect(adds()).toBe(1)
+    expect(r.logs).toEqual([WAITS])
+
+    back(r, options)
+    r.state.running = true
+    await later.pass()
+    expect(r.logs).toEqual([WAITS])
+
+    r.state.running = false
+    await later.pass()
+    expect(adds()).toBe(2)
+    expect(r.logs).toEqual([WAITS, APPLIED])
+  })
+
   it('a home set up at once while another waits is no applied line: that wait ends with no swap', async () => {
     const r = rig()
     const home = codexHome()
