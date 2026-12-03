@@ -339,8 +339,8 @@ export class CodexRunner {
    *  is why none may run where this was not done. Whether it was not. */
   async #swept(live: Live): Promise<boolean> {
     let table = this.#look(live)
-    // A brief one ends in a moment, as Orca's do.
-    const orcas = (p: Proc): boolean => ofOrca(table!, p, this.#ignored) || isBrief(p)
+    // A brief one ends in a moment, as Orca's do, while it is young: an older one is another Codex.
+    const orcas = (p: Proc): boolean => ofOrca(table!, p, this.#ignored) || young(live, p, Date.now())
     const stayed = new Set<string>()
     for (let look = 0; look < LOOKS_MAX; look++) {
       const waited = blocking(table ?? [], this.#ignored).filter((p) => orcas(p) ? !stayed.has(keyOf(p)) : look === 0 && p.name === HOST)
@@ -471,12 +471,7 @@ export class CodexRunner {
     const others = blocking(table, this.#ignored, live.own)
     const now = Date.now()
     live.brief = new Map(others.filter(isBrief).map((p) => [keyOf(p), live.brief.get(keyOf(p)) ?? now]))
-    // By its start, or by the look that first saw it: a start that cannot be read says nothing.
-    const young = (p: Proc): boolean => {
-      const [first, start] = [live.brief.get(keyOf(p)), startOf(p)]
-      return first !== undefined && now - (Number.isNaN(start) ? first : Math.min(start, first)) < BRIEF_MS
-    }
-    const orcas = others.filter((p) => ofOrca(table, p, this.#ignored) || young(p))
+    const orcas = others.filter((p) => ofOrca(table, p, this.#ignored) || young(live, p, now))
     note(live, orcas)
     // Its own host has another parent once it has ended.
     const other = others.find((p) => !orcas.includes(p) && (runs || p.name !== HOST))
@@ -559,6 +554,13 @@ function besideNow(h: EvalHome): string[] {
   } catch {
     throw new Refused(2, "the login's folder cannot be listed")
   }
+}
+
+/** Whether `p` is a brief one of the last look that is younger than BRIEF_MS at `now`: by its start, or by the look that first
+ *  saw it, as a start that cannot be read says nothing. */
+function young(live: Live, p: Proc, now: number): boolean {
+  const [first, start] = [live.brief.get(keyOf(p)), startOf(p)]
+  return first !== undefined && now - (Number.isNaN(start) ? first : Math.min(start, first)) < BRIEF_MS
 }
 
 /** A pid alone may be another's by now. */
