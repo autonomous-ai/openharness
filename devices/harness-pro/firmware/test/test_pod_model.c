@@ -1439,6 +1439,27 @@ static void pod_model_test_proceeding_row_goes(void) {
     CHECK(!pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1 + 1);
 }
 
+// Who a row names: its own name and engine, else its held agent's, else (no name anywhere) its agent id.
+static void pod_model_test_need_who(void) {
+    fresh();
+    const char *name, *engine;
+    ht_need_t r = card("r1", "a2", "Ship it?");
+    snprintf(r.name, sizeof r.name, "Row name");
+    snprintf(r.engine, sizeof r.engine, "gemini");
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "Row name") && !strcmp(engine, "gemini"));
+    r.name[0] = r.engine[0] = 0;                                  // the row says neither: its agent's
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "Beta") && !strcmp(engine, "codex"));
+    r = card("r2", "elsewhere", "Ship it?");                     // an agent the Pro does not hold
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "elsewhere") && !strcmp(engine, ""));
+    pod_model_agent(&M, "nameless", "", "claude", "mac");
+    r = card("r3", "nameless", "Ship it?");
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "nameless") && !strcmp(engine, "claude"));
+}
+
 static void pod_model_test_needs_off_forgets(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
@@ -1521,6 +1542,7 @@ int main(void) {
     pod_model_test_offline_asks();
     pod_model_test_notice_count_rows();
     pod_model_test_proceeding_row_goes();
+    pod_model_test_need_who();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
     printf("Pod model: PASS (%d checks)\n", checks);
