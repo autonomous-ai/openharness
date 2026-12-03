@@ -171,7 +171,7 @@ Mute stops only the sound. `quiet` (the dial's own setting) keeps its meaning: n
 For 0.7 s after the screen opened by itself nothing on it takes a touch, and a contact that began before it opened counts
 for nothing (`PROPOSED P2`, the same two numbers).
 
-Several `ahead`: the oldest first; pages run oldest first over all agents.
+Several `ahead`: the newest first, as pages run newest first over all agents (Diego, 2026-12-03).
 
 The row of the page that is up goes, and no Voice or Clarify of it is on its way: the screen goes to a page that has been on
 it or that is `ahead`, the next of those, else the nearest before; with none it closes, to the view it came from. A row
@@ -234,7 +234,8 @@ answered `Still sending.` A Voice keeps today's 65 s, which ends only the wait: 
 
 On a `needs: "v1"` session every open Needs you row counts and has its bell, read or not, also on that agent's own face.
 Today the face's agent and a read row do not count, and at zero there is no bell: a card set aside there could not be
-opened again. One an agent, plus today's news. A needs row keeps no read mark. `PROPOSED P21`.
+opened again. The bell counts each open Needs you row, plus today's news of each agent with no row counted, one an agent
+(Diego, 2026-12-03). A needs row keeps no read mark. `PROPOSED P21`.
 
 ### Copy
 
@@ -650,7 +651,7 @@ order; a change of text, `act` or `take` alone waits up to a second.
 |---|---|---|---|
 | `t` | `"needs"` | | |
 | `total` | int | 0..999 | all rows, for `n/m` past eight |
-| `items` | array | 8 | the eight newest, a ringing row always among them, sent oldest first; the oldest are dropped first when the frame would pass 7,936 B |
+| `items` | array | 8 | the eight newest, a ringing row always among them, sent newest first (Diego, 2026-12-03); the oldest are dropped first when the frame would pass 7,936 B |
 | `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex of a UUID made as it opened; a pane question: `q` and 8 hex of its request id's SHA-256 |
 | `.agentId` | string | 1..47 B | a longer one is not sent (`dialKeepsId`) |
 | `.name`, `.machine` | string | 39 B | `whoIs`, cut by `dialText` |
@@ -704,9 +705,10 @@ section 5's list of ignored messages gains `needs` and `clarify.result`.
 - Voice: `action_t.value` 8, `audio_client_start_reply(agent, card)`; `voice_return` is the needs screen. `voice_target`
   and `voice_engine` come from the row.
 - The face and the bell: `is_question`, `question_prompt` and `notice_unread` read the needs rows too, so an agent with a
-  card still looks asking. The bell counts as "The bell" says.
+  wait or a pane question still looks asking. A card never shows on the agent's face, which keeps the agent's last recap
+  (Diego, 2026-12-03, replaces D2 of `2026-12-02-notice-long-design.md`). The bell counts as "The bell" says.
 - The physical button on the needs screen sets it aside; on a recording it cancels, as today.
-- The bell opens the oldest needs row, else today's inbox. The pages are the needs rows, then today's news rows.
+- The bell opens the newest needs row (Diego, 2026-12-03), else today's inbox. The pages are the needs rows, newest first, then today's news rows.
 - Nothing is written to flash. No new setting.
 
 ## Where the code goes

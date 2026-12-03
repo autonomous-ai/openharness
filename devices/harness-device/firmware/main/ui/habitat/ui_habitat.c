@@ -447,13 +447,13 @@ static void notice_turn(int by)
     int pages = notice_pages();
     s.offset = pages ? notice_row((notice_page(s.offset) + by + pages) % pages) : 0;
 }
-// The bell of the face that shows `face`. Every agent with a Needs you row counts, read or not, on its own face too and
-// a proceeding one as well: with no bell, a row that was set aside could not be opened again (Diego, 2026-11-30). But a
-// `once` row, a Harness pane's card (only `--done` closes a waiting one there today), counts until a person saw its page:
-// then the pull opens it (C7, Diego 2026-12-02).
+// The bell of the face that shows `face`. Every Needs you row counts, read or not, two of one agent as two, as the page's
+// k/N counts them (Diego, 2026-12-03), on its own face too and a proceeding one as well: with no bell, a row that was set
+// aside could not be opened again (Diego, 2026-11-30). But a `once` row, a Harness pane's card (only `--done` closes a
+// waiting one there today), counts until a person saw its page: then the pull opens it (C7, Diego 2026-12-02).
 static unsigned needs_bell(const char *face)
 {
-    return (unsigned)ht_needs_agents(&needs) + notice_unread(face);
+    return (unsigned)ht_needs_bell(&needs) + notice_unread(face);
 }
 static bool notice_was_read(const cable_notif_t *n)
 {
@@ -564,7 +564,7 @@ static void needs_enter(const char *id, bool by_itself, uint32_t now)
     }
     s.needs_news = false;
 }
-// Opens the oldest Needs you row. False: there is none.
+// Opens the newest Needs you row, the frame's first (Diego, 2026-12-03). False: there is none.
 static bool needs_open(void)
 {
     if (!needs.count) return false;
@@ -1032,7 +1032,8 @@ static int working(void)
     return n;
 }
 // The open question's prompt for this agent, as its notice carries it, else the words of the row it waits with; NULL when
-// it has neither. A pane question has both, and the notice is what its own screens answer.
+// it has neither. A pane question has both, and the notice is what its own screens answer. A card is never one: it stays
+// behind the bell, and the face keeps the agent's last recap (Diego, 2026-12-03).
 static const char *question_prompt(const char *id)
 {
     for (int i = 0; i < s.notice_count; i++)
@@ -4538,9 +4539,6 @@ static void event(const char *id, const char *session, const char *kind, const c
     }
     if (kind && (!strcmp(kind, "processing") || !strcmp(kind, "summarizing"))) {
         if (!restore) {
-            // A new turn, as the face counts one, takes its agent's cards off the face (D2). Not every turn.started: the
-            // daemon sends it again all through a turn under way.
-            if (!m->busy || ms() - m->last_busy > BUSY_FUSE_MS) ht_needs_turn_started(&needs, id);
             if (!m->busy) {
                 m->busy_ms = ms();
                 m->activity[0] = 0;

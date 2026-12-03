@@ -578,15 +578,15 @@ describe("a dial's frame", () => {
       row({ id: 'q0011aabb', agentId: 'a3', text: 'Which scope?', at: CLOCK + 2_000, kind: 'pane', act: '', where: 'Harness', newAt: undefined }),
     ])).toStrictEqual({
       t: 'needs', total: 3, items: [
-        { id: '0a1b2c3d', agentId: 'a1', name: 'Agent a1', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 60, kind: 'card', act: 'v', where: 'Orca', ring: true, take: true },
-        { id: 'w00000001', agentId: 'a2', name: 'Agent a2', machine: 'Mac', engine: 'codex', text: 'Run it?', ageS: 59, kind: 'wait', act: '', where: 'Ghostty', ring: true },
         { id: 'q0011aabb', agentId: 'a3', name: 'Agent a3', machine: 'Mac', engine: 'claude', text: 'Which scope?', ageS: 58, kind: 'pane', act: '', where: 'Harness' },
+        { id: 'w00000001', agentId: 'a2', name: 'Agent a2', machine: 'Mac', engine: 'codex', text: 'Run it?', ageS: 59, kind: 'wait', act: '', where: 'Ghostty', ring: true },
+        { id: '0a1b2c3d', agentId: 'a1', name: 'Agent a1', machine: 'Mac', engine: 'claude', text: 'Waiting · Merge it?', ageS: 60, kind: 'card', act: 'v', where: 'Orca', ring: true, take: true },
       ],
     })
   })
 
   it('says once of a row that says it, and of no other row', () => {
-    expect(dial().items([row({ where: 'Harness', act: '', once: true }), nth(1)])).toMatchObject([{ once: 1_001 }, {}])
+    expect(dial().items([row({ where: 'Harness', act: '', once: true }), nth(1)])).toMatchObject([{}, { once: 1_001 }])
     expect(dial().items([nth(1)])?.[0]).not.toHaveProperty('once')
   })
 
@@ -675,7 +675,7 @@ describe("the texts of a dial's cards", () => {
     nine[2] = nth(2, { full: WHOLE })
     nine[3] = nth(3, { kind: 'wait', act: '', text: 'Run it?' })
     nine[4] = nth(4, { kind: 'pane', act: '', text: 'Which scope?' })
-    expect(frame(nine)?.items.map((item) => (item as Item).id)).toEqual(nine.slice(1).map(({ id }) => id))
+    expect(frame(nine)?.items.map((item) => (item as Item).id)).toEqual(nine.slice(1).map(({ id }) => id).reverse())
     expect(of.text(nth(2).id)).toBe(WHOLE)
     expect(of.text(nth(1).id)).toBe('Waiting · Merge it?')
     // A wait's, a pane's, the ninth row's that the frame did not hold, and one no row has.
@@ -780,7 +780,7 @@ describe('what rings and may take the screen on a dial', () => {
     marks([row()])
     greeted(70_000)
     expect(marks([row()])).toEqual(['0a1b2c3d'])
-    expect(marks([row(), nth(2, { newAt: 70_000 })])).toEqual(['0a1b2c3d', '00000002 r t'])
+    expect(marks([row(), nth(2, { newAt: 70_000 })])).toEqual(['00000002 r t', '0a1b2c3d'])
   })
 
   it('says a list again that is as it was to a dial greeted again', () => {
@@ -878,8 +878,8 @@ describe('what rings and may take the screen on a dial', () => {
     for (let n = 1; n <= 64; n++) marks([here, nth(n)], 200_000 + n)
     expect(marks([here])).toEqual(['00000000 t'])
     // The one on the list is one of the 64: the first that left was let go for it, the second is kept.
-    expect(marks([here, nth(2)])).toEqual(['00000000 t', '00000002'])
-    expect(marks([here, nth(1)])).toEqual(['00000000 t', '00000001 r t'])
+    expect(marks([here, nth(2)])).toEqual(['00000002', '00000000 t'])
+    expect(marks([here, nth(1)])).toEqual(['00000001 r t', '00000000 t'])
   })
 })
 
@@ -887,40 +887,52 @@ describe('the eight a frame holds', () => {
   const ids = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => nth(from + n).id)
   const nine = (over: Partial<NeedRow> = {}) => Array.from({ length: 9 }, (_, n) => nth(n, over))
 
-  it('are the newest, sent oldest first, with how many there are', () => {
-    const frame = dial().frame(nine())
-    expect(frame?.total).toBe(9)
-    expect((frame?.items as Item[]).map(({ id }) => id)).toEqual(ids(1, 8))
-  })
-
   it('hold the row that rings, however old, and keep it', () => {
     const { items, marks } = dial(50_000)
     const old = nine({ newAt: undefined })
-    expect(items(old)?.map(({ id }) => id)).toEqual(ids(1, 8))
+    expect(items(old)?.map(({ id }) => id)).toEqual(ids(1, 8).reverse())
     // Its turn ended with the person gone: the oldest card is made new now.
     old[0] = nth(0, { newAt: 60_000 })
-    expect(marks(old)).toEqual([`${nth(0).id} r t`, ...ids(2, 8)])
+    expect(marks(old)).toEqual([...ids(2, 8).reverse(), `${nth(0).id} r t`])
     expect(marks(old, 61_000)).toBeUndefined()
   })
 
   it('hold the row that rings though it became new before the eight others came', () => {
     const { marks } = dial(0)
-    expect(marks([nth(0), ...nine({ newAt: undefined }).slice(1)])?.[0]).toBe(`${nth(0).id} r t`)
+    expect(marks([nth(0), ...nine({ newAt: undefined }).slice(1)])?.at(-1)).toBe(`${nth(0).id} r t`)
   })
 
   it('do not open a row again that a ninth pushed out', () => {
     const { marks } = dial()
     const rows = nine()
     marks(rows.slice(0, 8), 9_000)
-    expect(marks(rows, 10_000)?.map((mark) => mark.slice(0, 8))).toEqual(ids(1, 8))
-    expect(marks(rows.slice(0, 8), 11_000)?.slice(0, 2)).toEqual([nth(0).id, `${nth(1).id} t`])
+    expect(marks(rows, 10_000)?.map((mark) => mark.slice(0, 8))).toEqual(ids(1, 8).reverse())
+    expect(marks(rows.slice(0, 8), 11_000)?.slice(-2)).toEqual([`${nth(1).id} t`, nth(0).id])
   })
 
   it('ring a row later that the eight did not hold, and rang nothing for then', () => {
     const { marks } = dial()
     const rows = nine()
     marks(rows)
-    expect(marks(rows.slice(0, 8))?.[0]).toBe(`${nth(0).id} r t`)
+    expect(marks(rows.slice(0, 8))?.at(-1)).toBe(`${nth(0).id} r t`)
+  })
+
+  // The bell opens the first, and its pages run from it: the newest first (Diego, 2026-12-03).
+  it('are sent newest first', () => {
+    expect(dial().items([nth(1), nth(2)])?.map(({ id }) => id)).toEqual([nth(2).id, nth(1).id])
+  })
+
+  it('are the eight newest of ten, newest first, with how many there are', () => {
+    const ten = Array.from({ length: 10 }, (_, n) => nth(n + 1, { newAt: undefined }))
+    const frame = dial().frame(ten)
+    expect(frame?.total).toBe(10)
+    expect((frame?.items as Item[]).map(({ id }) => id)).toEqual(ids(3, 10).reverse())
+  })
+
+  it('place the old row that rings by when it is from, after the newer ones', () => {
+    const ten = Array.from({ length: 10 }, (_, n) => nth(n + 1, { newAt: undefined }))
+    ten[0] = nth(1, { newAt: 60_000 })
+    expect(dial(50_000).marks(ten)).toEqual([...ids(4, 10).reverse(), `${nth(1).id} r t`])
   })
 
   it('never say more than 999 of them', () => {

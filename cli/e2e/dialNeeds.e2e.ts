@@ -530,11 +530,11 @@ describe('the Needs you rows of a round dial', () => {
     for (const pid of devicesPids(d)) process.kill(pid, 'SIGKILL')
     await until('both cards restored', () => d.log().includes('[device] notices · restored 2 · aged out 0'), SEEN_MS, 50)
     await dial.welcomeAfter(back, SEEN_MS)
-    // Oldest first, each a page of its own: no row says it is one of two.
+    // Newest first, each a page of its own: no row says it is one of two.
     const frame = await dial.next((m) => m.t === 'needs' && rowsOf(m).length === 2, SEEN_MS, 'both rows back', back)
     expect(frame).toMatchObject({ total: 2, items: [
-      { id, agentId: engine.id, name: 'fix-login', text: WAITING, kind: 'card' },
       { id: plainRow, agentId: engine.id, name: 'fix-login', text: plain, kind: 'card' },
+      { id, agentId: engine.id, name: 'fix-login', text: WAITING, kind: 'card' },
     ] })
 
     await listed(dial, engine.id, back)

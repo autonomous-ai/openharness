@@ -223,8 +223,9 @@ export class NeedsDial {
     return this.texts.get(id)
   }
 
-  /** The whole list as this dial shows it, the eight newest and those that ring; nothing when only ages changed, unless
-   *  [always]. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
+  /** The whole list as this dial shows it, the eight newest and those that ring, newest first: the bell opens the first
+   *  (Diego, 2026-12-03); nothing when only ages changed, unless [always]. [rows] come oldest first, as `rows()` gives
+   *  them. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
    *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
    *  names as the dial keeps them. */
   frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
@@ -233,7 +234,7 @@ export class NeedsDial {
     const newest = ({ at, newAt }: NeedRow): number => newAt === undefined ? at : Math.max(at, clock - (now - newAt))
     const held = new Set([...kept]
       .sort((a, b) => Number(this.rings(a)) - Number(this.rings(b)) || newest(a) - newest(b)).slice(-NEEDS_ROWS))
-    const shown = kept.filter((row) => held.has(row))
+    const shown = kept.filter((row) => held.has(row)).reverse()
     const items = shown.map((row) => {
       const { name, machine } = who(row.agentId)
       return {

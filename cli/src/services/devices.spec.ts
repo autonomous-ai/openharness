@@ -11525,7 +11525,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // A take alone waits for the session's next second.
         await vi.advanceTimersByTimeAsync(1_000)
         await eventually(() => expect(items(framed(round, 'needs').at(-1))?.map(({ agentId, take }) => [agentId, take]))
-          .toEqual([[ID, true], [ID_2, undefined]]))
+          .toEqual([[ID_2, undefined], [ID, true]]))
         expect(framed(pod, 'needs')).toEqual([])
       })
     })

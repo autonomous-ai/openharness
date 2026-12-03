@@ -282,7 +282,7 @@ void ui_notif_read(const char *project_id, const char *read_token);
 // it the two screens read different numbers from that moment on, with nothing to bring them back.
 // Safe from the reader task.
 void ui_notif_replace(const cable_notif_t *rows, int count);
-// The Needs you rows, oldest first, replaced whole; copied, so the caller may reuse `rows`. True when the caller should
+// The Needs you rows, the daemon's newest first, replaced whole; copied, so the caller may reuse `rows`. True when the caller should
 // beep: some row rings. Safe from the reader task, as the two below are.
 bool ui_needs_replace(const ht_need_t *rows, int count, int total);
 // The rows belonged to a daemon that is gone, or to one that no longer says it takes an answer to them.

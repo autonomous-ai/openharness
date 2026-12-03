@@ -7809,7 +7809,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(marks(port)).toEqual([['0a1b2c3d']])
       state.rows = [...state.rows, waitRow()]
       await tick()
-      expect(marks(port)).toEqual([['0a1b2c3d'], ['0a1b2c3d', 'w0000001 r t']])
+      expect(marks(port)).toEqual([['0a1b2c3d'], ['w0000001 r t', '0a1b2c3d']])
     })
 
     // A dial asks for its lists as it greets, while the greeting's own push still waits for the reads its attach started:
@@ -7889,7 +7889,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       await session.question('h3', 'req-1', pane)
       await tick()
       expect(ofType(port, 'question').map((m) => m.id)).toEqual(['req-1'])
-      expect(marks(port)).toEqual([[], ['0a1b2c3d r t', 'w0000001 r t', 'q0000001 r t']])
+      expect(marks(port)).toEqual([[], ['q0000001 r t', 'w0000001 r t', '0a1b2c3d r t']])
     })
 
     it.each<[string, (session: CableSession, port: LoopbackPort) => Promise<void> | void]>([
@@ -8129,7 +8129,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       [
         welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
         drawer(), PING, needs(ITEM.card(1, NEW)),
-        drawer(), ASK.pane, needs(ITEM.card(2, TAKE), ITEM.wait(1, NEW), ITEM.pane(1, NEW)),
+        drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
         STARTED, SUMMARY, drawer(ROW.pane, ROW.a1News),
         CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
       ],
