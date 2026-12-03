@@ -70,6 +70,8 @@ static uint32_t lib_req_id;
 bool pro_cable_request_library(int offset, uint32_t request) { CHECK(LOCK_DEPTH == 0); lib_req_offset = offset; lib_req_id = request; return true; }
 bool pro_cable_library_supported(void) { return true; }
 bool pro_cable_needs_text(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
+bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
+uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }

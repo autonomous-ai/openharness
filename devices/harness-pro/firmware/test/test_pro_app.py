@@ -49,6 +49,7 @@ code = r'''
 #include "home/ph.h"
 
 #include "esp_heap_caps.h"
+#include "esp_random.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -136,6 +137,15 @@ bool pro_cable_needs_text(const char *id) {
     NT.n++;
     return true;
 }
+static struct { int n; bool fail; char id[16], request[24]; } CL;   // the clarify sends; `fail`: the next does not go
+bool pro_cable_clarify(const char *id, const char *request) {
+    CHECK(LOCK_DEPTH == 0);
+    CL.n++;
+    snprintf(CL.id, sizeof CL.id, "%s", id);
+    snprintf(CL.request, sizeof CL.request, "%s", request);
+    return !CL.fail;
+}
+uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
@@ -2777,6 +2787,71 @@ static void welcome_without_needs(void) {
     CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
 }
 
+// a1's room under c1's page (Reply and Clarify), which came by itself now.
+static void card_c1(void) {
+    notif_room();
+    memset(&NT, 0, sizeof NT);
+    memset(&CL, 0, sizeof CL);
+    pro_app_needs_on(true, true);
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U) && U.model.needs.by_itself);
+    render();
+}
+static bool drawn(const char *t) {
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, t)) return true;
+    return false;
+}
+
+// The side button with the card up sets it aside, but not within 700 ms of a page that came by itself; with none, today's back.
+static void button_sets_aside(void) {
+    card_c1();
+    const uint32_t came = now;
+    now = came + HT_NEEDS_DEAD_MS - 1;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    now = came + HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty() && !pod_ui_card_up(&U) && top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
+}
+
+// Clarify: one clarify a press, each with a fresh 18 B "c-" request, then Sending; a send that does not go marks nothing.
+static void clarify_perform(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    CL.fail = true;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(LOCK_DEPTH == 0 && CL.n == 1 && !strcmp(CL.id, "c1") && strlen(CL.request) == 18 && !strncmp(CL.request, "c-", 2));
+    CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0] && drawn("Clarify") && hit(POD_A_NEED_CLARIFY, 0));
+    char first[24];
+    snprintf(first, sizeof first, "%s", CL.request);
+    CL.fail = false;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(LOCK_DEPTH == 0 && CL.n == 2 && !strcmp(CL.id, "c1") && strlen(CL.request) == 18 && !strncmp(CL.request, "c-", 2));
+    CHECK(strcmp(CL.request, first) && !strcmp(U.model.needs.sending, "c1") && !strcmp(U.model.needs.request, CL.request));
+    CHECK(!strcmp(U.nav.card.clarify_request, CL.request) && !strcmp(U.nav.card.clarify_agent, "a2"));
+    CHECK(pod_ui_card_up(&U) && drawn("Sending") && !hit(POD_A_NEED_CLARIFY, 0));
+}
+
+// clarify.result: not ok, the daemon's words above the letter and the buttons back; ok for the press, its agent's screen.
+static void clarify_result_face(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(CL.n == 1 && !strcmp(U.model.needs.sending, "c1"));
+    pro_app_clarify_result("c1", CL.request, false, "Codex is busy.");
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty() && pod_ui_card_up(&U) && !U.model.needs.sending[0]);
+    CHECK(!strcmp(U.model.needs.line_id, "c1") && !strcmp(U.model.needs.line, "Codex is busy."));
+    render();
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(CL.n == 2 && !strcmp(U.model.needs.sending, "c1"));
+    pro_app_clarify_result("c1", CL.request, true, NULL);
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty() && !pod_ui_card_up(&U) && !strcmp(cur(), "a2") && !pod_ui_talking(&U));
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -2829,7 +2904,8 @@ int main(int argc, char **argv) {
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
         {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
         {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"gate_reads_rows", gate_reads_rows},
-        {"welcome_without_needs", welcome_without_needs},
+        {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
+        {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;
