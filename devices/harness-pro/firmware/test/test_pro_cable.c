@@ -118,7 +118,7 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 {
     ev_t *e = add(EV_QUESTION, id); (void)request; put(e->a, text); e->n1 = list;
 }
-void pro_app_question_close(const char *id) { add(EV_QCLOSE, id); }
+void pro_app_question_close(const char *id, const char *request) { ev_t *e = add(EV_QCLOSE, id); put(e->a, request); }
 void pro_app_focus(const char *id) { add(EV_FOCUS, id); }
 void pro_app_voice_result(int kind, const char *text) { ev_t *e = add(EV_VOICE, NULL); e->n1 = kind; put(e->a, text); }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
@@ -671,6 +671,7 @@ static void test_session_machines_library_voice(void)
     feed("{\"t\":\"question.close\",\"agentId\":\"a\",\"id\":\"q1\"}");
     feed("{\"t\":\"question.close\",\"agentId\":\"a\"}");
     CHECK(nev == 3 && !strcmp(evs[0].a, "Proceed?") && !strcmp(evs[1].a, "Needs your answer") && evs[2].kind == EV_QCLOSE);
+    CHECK(!strcmp(evs[2].id, "a") && !strcmp(evs[2].a, "q1"));   // the close names its question: a card's closes no pane question
 
 
     // player.context is delivered (pro_app ignores it)

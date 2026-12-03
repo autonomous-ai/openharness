@@ -937,7 +937,7 @@ static void *cable_task(void *arg) {
     pro_app_turn("a1", "activity", "Reading files", 3);
     pro_app_turn("a1", "step", "Read - pod_model.c", -1);
     pro_app_question("a3", "r1", "Which branch?", false);
-    pro_app_question_close("a3");
+    pro_app_question_close("a3", "r1");
     pro_app_summary("a2", "Fixed the parser.", "Fixed the parser. Added two tests.", "Fixed the parser. Added two tests. Then more.", false, POD_TIER_SILENT);
     // Needs you: the welcome, eight ringing rows with every field at its limit (the first for a2, which takes the
     // screen), the page's whole 959 B text and the next one's, and a Clarify answer that opens a2's screen. The press is
@@ -1554,7 +1554,7 @@ static void pro_app_test_summary_and_question(void) {
     // Questions: held while open, closed by the daemon or by a new turn.
     pro_app_question("a1", "r1", "Which branch?", false);
     CHECK(pro_app_question_open("a1") && agent("a1")->state == POD_ASKING);
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     CHECK(!pro_app_question_open("a1"));
     pro_app_question("a1", "r1", NULL, false);
     CHECK(pro_app_question_open("a1") && !strcmp(agent("a1")->question, "Needs your answer"));
@@ -1634,7 +1634,7 @@ static void pro_app_test_voice_gate(void) {
     CHECK(pro_app_voice_block_reason("nobody") == NULL);        // unknown: allowed
     pro_app_question("a1", "r1", "Which?", false);
     CHECK(!strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     // Library-only agents are matched by the machine NAME the row carries.
     pro_library_row_t lib[1] = {{"far", "Far", "claude", "Box", "idle", 5}};
@@ -1672,7 +1672,7 @@ static void pro_app_test_voice_paths(void) {
     CHECK(hit(POD_A_TALK, 0) == NULL);                         // no screen draws a Talk button; the gate still meets a stale hit
     tap_stale_talk();
     CHECK(R.begins == 0 && !pod_ui_talking(&U) && !strcmp(U.notice, "Answer its question first."));
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     R.begins = 0;
     // The tick: Talk with no recording behind it ends; a sent one (waiting) ends too
     render();
@@ -1952,8 +1952,8 @@ static void notify_question_and_error(void) {
     now += 10000;
     pro_app_question("a2", "r1", "Which file?", false);
     CHECK(BEEPS == 1);   // coalesced
-    pro_app_question_close("a3");
-    pro_app_question_close("a2");
+    pro_app_question_close("a3", "r1");
+    pro_app_question_close("a2", "r1");
     CHECK(U.model.unread_count == 0);   // answered: its entry goes
     // Asleep: the question wakes the glass.
     pro_app_sleep();
@@ -1961,7 +1961,7 @@ static void notify_question_and_error(void) {
     pro_app_question("a3", "r1", "Again?", false);
     CHECK(!pro_app_asleep() && BEEPS == 2);
     // Its own room: no beep, nothing filed.
-    pro_app_question_close("a3");
+    pro_app_question_close("a3", "r1");
     notif_setup();
     pod_ui_focus(&U, "a3", now);
     pro_app_question("a3", "r1", "Here?", false);
@@ -1988,7 +1988,7 @@ static void notify_question_resent_after_relink_is_quiet(void) {
     CHECK(pro_app_question_open("a3") && pod_model_unread_find(&U.model, "a3") && BEEPS == 1 && pro_app_asleep());
     pro_app_question("a3", "r2", "A different one?", false);   // another prompt is news
     CHECK(BEEPS == 2 && !pro_app_asleep());
-    pro_app_question_close("a3");
+    pro_app_question_close("a3", "r2");
     now += 40000;
     pro_app_question("a3", "r3", "A different one?", false);   // answered, then asked again: news
     CHECK(BEEPS == 3);
@@ -2104,7 +2104,7 @@ static void see_it_notice_lasts_two_seconds(void) {
     tap_stale_talk();
     CHECK(R.begins == 0 && !strcmp(U.notice, "Answer its question first."));
     CHECK((int32_t)(U.notice_until - now) > 2000);
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     render();
     tap(POD_A_TALK, 0);
     CHECK(R.begins == 1);   // all caps: it records as before
@@ -2793,6 +2793,20 @@ static void pane_question_quiet(void) {
     CHECK(BEEPS == 1 && banner() && pod_model_unread_find(&U.model, "a3"));
 }
 
+// A close names its question: one for a card or a wait of the same agent (the daemon closes those too) leaves its pane
+// question asking, needs on or off, while its row is not in the frame.
+static void close_by_request(void) {
+    for (int on = 1; on >= 0; on--) {
+        notif_room();
+        pro_app_needs_on(on, on);
+        pro_app_question("a3", "r1", "Which branch?", false);
+        pro_app_question_close("a3", "n-card1");
+        CHECK(LOCK_DEPTH == 0 && pro_app_question_open("a3") && asks_of("a3"));
+        pro_app_question_close("a3", "r1");
+        CHECK(!pro_app_question_open("a3") && !asks_of("a3"));
+    }
+}
+
 // The gate's "Answer its question first." reads who asks: a row, or a pane question's words; a library status alone is not asking.
 static void gate_reads_rows(void) {
     needs_setup();
@@ -2804,7 +2818,7 @@ static void gate_reads_rows(void) {
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     pro_app_question("a1", "r1", "Which?", false);
     CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5}};
     pro_app_library(lib, 1, 0, 1);
@@ -2975,7 +2989,7 @@ int main(int argc, char **argv) {
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
         {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
-        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"gate_reads_rows", gate_reads_rows},
+        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request},{"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
