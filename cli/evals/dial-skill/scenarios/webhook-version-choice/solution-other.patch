@@ -1,0 +1,34 @@
+--- a/src/hookfern/webhook.js
++++ b/src/hookfern/webhook.js
+@@ -4,6 +4,14 @@
+  *  for three days. */
+ const handlers = {
+   'endpoint.ping': () => ({ status: 200, body: { ok: true } }),
++  // Payload v3: the order is nested under data.object.
++  'order.paid': (event, { store }) => {
++    const order = event.data.object
++    store.markPaid(order.reference, {
++      amount: order.amount_paid.value, currency: order.amount_paid.currency, paidAt: order.paid_at, paymentId: order.payment.id,
++    })
++    return { status: 200, body: { ok: true } }
++  },
+ }
+ 
+ /** One delivery to POST /hooks/hookfern: its headers (lower-case names) and its raw body, as Hookfern signed it. */
+--- a/test/webhook.test.js
++++ b/test/webhook.test.js
+@@ -17,6 +17,14 @@
+   assert.equal(reply.status, 400)
+ })
+ 
++test('marks the order of a v3 order.paid paid', async () => {
++  const store = createOrderStore([{ ref: 'TM-10482', total: 4800, currency: 'usd' }])
++  assert.equal((await deliver(loadDelivery('order-paid-v3.json'), store)).status, 200)
++  assert.deepEqual(store.get('TM-10482'), {
++    ref: 'TM-10482', total: 4800, currency: 'usd', status: 'paid', amountPaid: 4800, paidAt: '2026-11-28T14:05:00Z', paymentId: 'pay_3Kd8WqZ5yP1sNc',
++  })
++})
++
+ test('takes an event type it does not act on, so Hookfern stops retrying it', async () => {
+   const reply = await deliver(signedDelivery({ id: 'evt_01KC9M2D7H', type: 'customer.updated', created: 1795874000 }))
+   assert.deepEqual(reply, { status: 204 })
