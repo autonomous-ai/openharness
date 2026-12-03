@@ -255,6 +255,8 @@ int pod_notice_count(const pod_model_t *);
 void pod_model_needs_on(pod_model_t *, bool on, bool text);
 // A `needs` frame (ht_needs_replace); ignored while needs is off. True: a row rings.
 bool pod_model_needs(pod_model_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);
+// The agent holds a row, a proceeding card too: Notices lists the row and hides the agent's unread entry.
+bool pod_model_holds_row(const pod_model_t *, const char *agent_id);
 // The entry of a question that was just asked (the toast needs one): like pod_model_unread_add, marked `ask`.
 void pod_model_unread_ask(pod_model_t *, const char *agent, const char *name, const char *text, uint32_t now_ms);
 // Take the queued notif.read frames (at most max); returns the count.

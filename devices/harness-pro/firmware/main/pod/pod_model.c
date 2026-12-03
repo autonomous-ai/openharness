@@ -913,16 +913,16 @@ void pod_model_unread_ask(pod_model_t *m, const char *agent, const char *name, c
     if (i >= 0) m->unread[i].ask = true;
 }
 
-static bool holds_row(const pod_model_t *m, const char *agent) {
-    for (int i = 0; i < m->needs.count; i++)
-        if (!strcmp(m->needs.row[i].agent, agent)) return true;
+bool pod_model_holds_row(const pod_model_t *m, const char *agent_id) {
+    for (int i = 0; agent_id && i < m->needs.count; i++)
+        if (!strcmp(m->needs.row[i].agent, agent_id)) return true;
     return false;
 }
 
 int pod_notice_count(const pod_model_t *m) {
     if (m->needs_on) {   // Notices lists the rows, then the entries of agents that hold none
         int n = m->needs.count;
-        for (int i = 0; i < m->unread_count; i++) n += !holds_row(m, m->unread[i].agent);
+        for (int i = 0; i < m->unread_count; i++) n += !pod_model_holds_row(m, m->unread[i].agent);
         return n;
     }
     int n = 0;
