@@ -1,0 +1,11 @@
+{
+  "id": "rrf_9GTZa3PG8qHTPP",
+  "object": "refund",
+  "order": "rord_f46gxMmMQ15qnK",
+  "amount": 6400,
+  "currency": "usd",
+  "reason": "requested_by_customer",
+  "window_days": 30,
+  "status": "pending",
+  "created": 1795694712
+}

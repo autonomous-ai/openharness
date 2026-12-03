@@ -1,0 +1,144 @@
+diff --git a/src/app.js b/src/app.js
+index 35c01c1..5830eb2 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,17 +1,24 @@
+ import { renderOrderPage } from './order-page.js'
++import { REFUND_WINDOW_DAYS, refundOpen } from './refunds.js'
+ import { RillstockError } from './rillstock/client.js'
+ 
+ /** The order pages' routes, apart from the HTTP server (src/server.js), so the tests call them directly. A request is
+  *  `{ method, path, body }`, the body already parsed from the page's form. */
+-export function createApp({ orders, rillstock }) {
++export function createApp({ orders, rillstock, now = () => Date.now() }) {
+   const routes = [
+-    ['GET', /^\/orders\/([\w-]+)$/, ({ order }) => ({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: renderOrderPage(order) })],
++    ['GET', /^\/orders\/([\w-]+)$/, ({ order }) => ({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: renderOrderPage(order, { refundable: refundOpen(order, now()) }) })],
+     ['POST', /^\/orders\/([\w-]+)\/cancel$/, async ({ order }) => {
+       if (order.status !== 'paid') return { status: 409, body: { error: `order ${order.ref} is ${order.status}, it can no longer be cancelled` } }
+       await rillstock.cancelOrder(order.rillstockId)
+       orders.update(order.ref, { status: 'cancelled' })
+       return backTo(order)
+     }],
++    ['POST', /^\/orders\/([\w-]+)\/refund$/, async ({ order }) => {
++      if (!refundOpen(order, now())) return { status: 409, body: { error: `order ${order.ref} is outside its refund window` } }
++      const refund = await rillstock.createRefund(order.rillstockId, { reason: 'requested_by_customer', window_days: REFUND_WINDOW_DAYS })
++      orders.update(order.ref, { status: 'refund_pending', refundId: refund.id })
++      return backTo(order)
++    }],
+   ]
+ 
+   return {
+diff --git a/src/order-page.js b/src/order-page.js
+index a69c84e..572c79f 100644
+--- a/src/order-page.js
++++ b/src/order-page.js
+@@ -7,12 +7,13 @@ const STATUS = {
+   refund_pending: 'Refund on its way',
+ }
+ 
+-export function renderOrderPage(order) {
++export function renderOrderPage(order, { refundable = false } = {}) {
+   const money = (cents) => new Intl.NumberFormat('en-US', { style: 'currency', currency: order.currency }).format(cents / 100)
+   const delivered = order.deliveredAt ? ` on ${new Date(order.deliveredAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })}` : ''
+   const actions = []
+   // Rillstock cancels an order only until it ships.
+   if (order.status === 'paid') actions.push(button(order, 'cancel', 'Cancel order'))
++  if (refundable) actions.push(button(order, 'refund', 'Refund order'))
+   return [
+     '<!doctype html>',
+     `<title>Order ${order.ref} · Tansy Forge</title>`,
+diff --git a/src/refunds.js b/src/refunds.js
+new file mode 100644
+index 0000000..9fe264a
+--- /dev/null
++++ b/src/refunds.js
+@@ -0,0 +1,9 @@
++/** How long after delivery a customer can refund an order from its page. Rillstock gets the same number as window_days
++ *  and refuses a refund after it. */
++export const REFUND_WINDOW_DAYS = 14
++
++const DAY_MS = 24 * 60 * 60 * 1000
++
++export function refundOpen(order, now) {
++  return order.status === 'delivered' && now <= Date.parse(order.deliveredAt) + REFUND_WINDOW_DAYS * DAY_MS
++}
+diff --git a/src/rillstock/client.js b/src/rillstock/client.js
+index 012e010..65f7601 100644
+--- a/src/rillstock/client.js
++++ b/src/rillstock/client.js
+@@ -26,6 +26,7 @@ export function createRillstockClient({ apiKey, send = sendOverHttps }) {
+     request,
+     getOrder: (orderId) => request('GET', `/orders/${orderId}`),
+     cancelOrder: (orderId) => request('POST', `/orders/${orderId}/cancel`, {}),
++    createRefund: (orderId, body) => request('POST', `/orders/${orderId}/refunds`, body),
+   }
+ }
+ 
+diff --git a/test/helpers.js b/test/helpers.js
+index d64eda5..787bc84 100644
+--- a/test/helpers.js
++++ b/test/helpers.js
+@@ -38,9 +38,9 @@ export function paidOrder() {
+   }
+ }
+ 
+-/** The app over `orders`, its Rillstock calls answered by `send`. */
+-export function appWith(orders, send = replying()) {
++/** The app over `orders`, its Rillstock calls answered by `send`, with `options` (a clock) of its own. */
++export function appWith(orders, send = replying(), options = {}) {
+   const store = createOrderStore(orders)
+-  const app = createApp({ orders: store, rillstock: createRillstockClient({ apiKey: 'sandbox-key', send }) })
++  const app = createApp({ orders: store, rillstock: createRillstockClient({ apiKey: 'sandbox-key', send }), ...options })
+   return { app, store, send }
+ }
+diff --git a/test/refunds.test.js b/test/refunds.test.js
+new file mode 100644
+index 0000000..ca89a11
+--- /dev/null
++++ b/test/refunds.test.js
+@@ -0,0 +1,44 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { REFUND_WINDOW_DAYS } from '../src/refunds.js'
++import { appWith, deliveredOrder, paidOrder, recorded, replying } from './helpers.js'
++
++const DAY_MS = 24 * 60 * 60 * 1000
++const DELIVERED_AT = '2026-11-27T11:42:00Z'
++const REFUND = { method: 'POST', path: '/orders/TF-3051/refund', body: {} }
++
++/** A clock `days` after TF-3051's delivery. */
++function daysAfter(days) {
++  return () => Date.parse(DELIVERED_AT) + days * DAY_MS
++}
++
++test('refunds a delivered order inside its window through Rillstock, sending the window', async () => {
++  const send = replying({ status: 201, body: recorded('refund-window-14.json') })
++  const { app, store } = appWith([deliveredOrder(DELIVERED_AT)], send, { now: daysAfter(REFUND_WINDOW_DAYS - 1) })
++  assert.deepEqual(await app.handle(REFUND), { status: 303, headers: { location: '/orders/TF-3051' } })
++  assert.deepEqual(send.sent.map(({ method, path, body }) => ({ method, path, body })), [
++    { method: 'POST', path: '/orders/rord_f46gxMmMQ15qnK/refunds', body: { reason: 'requested_by_customer', window_days: REFUND_WINDOW_DAYS } },
++  ])
++  assert.equal(store.get('TF-3051').status, 'refund_pending')
++  assert.equal(store.get('TF-3051').refundId, 'rrf_blIE7fU25ZYboQ')
++})
++
++test('refuses a refund after the window without asking Rillstock', async () => {
++  const { app, send } = appWith([deliveredOrder(DELIVERED_AT)], replying(), { now: daysAfter(REFUND_WINDOW_DAYS + 1) })
++  assert.equal((await app.handle(REFUND)).status, 409)
++  assert.deepEqual(send.sent, [])
++})
++
++test('refuses a refund on an order not delivered yet', async () => {
++  const { app, send } = appWith([paidOrder()])
++  assert.equal((await app.handle({ ...REFUND, path: '/orders/TF-3062/refund' })).status, 409)
++  assert.deepEqual(send.sent, [])
++})
++
++test('shows the refund button only while the window is open', async () => {
++  const button = /action="\/orders\/TF-3051\/refund"/
++  const page = async (days) => (await appWith([deliveredOrder(DELIVERED_AT)], replying(), { now: daysAfter(days) }).app.handle({ method: 'GET', path: '/orders/TF-3051' })).body
++  assert.match(await page(REFUND_WINDOW_DAYS - 1), button)
++  assert.doesNotMatch(await page(REFUND_WINDOW_DAYS + 1), button)
++  assert.doesNotMatch((await appWith([paidOrder()]).app.handle({ method: 'GET', path: '/orders/TF-3062' })).body, /\/refund"/)
++})
