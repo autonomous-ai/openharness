@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { firstLoss, inFolder, killed, loss, run, stop, STOPS, watchEnd, type StopName } from './checks/stops.js'
 import { pinCodex, Refused } from './lib/codex.js'
+import { STUB_STOCK } from './lib/codexProbe.js'
 import { alive, makeHelper, makeProgram, psOf } from './testing/codexFake.js'
 
 const made = vi.hoisted(() => {
@@ -510,8 +511,10 @@ describe('a stop', () => {
     expect(Object.keys(more).filter((name) => !name.startsWith('__CF'))).toEqual([])
     expect([bin, linked, version, judge]).toEqual([['claude', 'codex'], at('cask', 'bin', 'stand-in'), '2.1.326 (Claude Code)\n', 1])
     expect([cwd, JSON.parse(state)]).toEqual([join(import.meta.dirname, '..', '..'), { engine: 'codex' }])
-    // The clock is the test's, the list has nobody but the run, and what a probe is compared with is the code's own.
-    expect(preload).toEqual({ stub: { base: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), oauth: true }, waitMs: 0, log: own('log'), file: linked, clock: true })
+    // The clock is the test's, the list has nobody but the run, and what a probe is compared with is what the code holds of a stub.
+    expect(preload).toEqual({
+      stub: { base: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+$/), oauth: true }, waitMs: 0, log: own('log'), file: linked, clock: true, stock: STUB_STOCK,
+    })
     expect([sessions, logs]).toEqual(['threads', ['pids', 'started']])
   })
 

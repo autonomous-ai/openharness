@@ -20,6 +20,7 @@ import { BASE, inFolder, newLogin, tokenIn, tokenOf, watchEnd } from './checks/s
 import { linkPinned, Refused } from './lib/codex.js'
 import { RUN_FOLDER } from './lib/stage.js'
 import { beside, HOME_MARK, isRetired, linked, makeHome, newTemps, openHome, ownerOf, running, type EvalHome, type Running } from './lib/codexHome.js'
+import { STUB_STOCK } from './lib/codexProbe.js'
 import { objectsIn } from './lib/codexRollout.js'
 import { passScript, startStub, type CodexStub, type Step, type StubOptions, type StubRequest } from './lib/codexStub.js'
 import { JUDGE_MODEL } from './lib/judge.js'
@@ -117,7 +118,8 @@ function bench(dir: string, stub: CodexStub, on: Ground): Bench {
   const home = openHome(makeHome(join(dir, 'codex-home')), auth)
   linkPinned(join(dir, 'bin'))
   writeFileSync(join(dir, 'bin', 'claude'), CLAUDE(dir), { mode: 0o755 })
-  const preload: Preload = { stub: stub.stub, waitMs: 0, log: join(dir, 'log'), file: pinnedIn(dir), ...on.preload }
+  // A login of nobody's on a stub: the probe compares with what a stub gives, not with what the server gives a login.
+  const preload: Preload = { stub: stub.stub, waitMs: 0, log: join(dir, 'log'), file: pinnedIn(dir), stock: STUB_STOCK, ...on.preload }
   writeFileSync(join(dir, 'preload.json'), JSON.stringify(preload))
   return { dir, auth, home, stub, runners: [], watches: [], late: false, over: false }
 }

@@ -15,6 +15,7 @@ import { codexTools, execArgs, linkPinned, Refused, startHeld, type Held, type P
 import { configText, timezone } from '../lib/codexConfig.js'
 import { foreignFault, homeFiles, takenFault, type HomeFiles } from '../lib/codexForeign.js'
 import { beside, link, linked, linkSessions, makeHome, newTemps, openHome, running, type EvalHome } from '../lib/codexHome.js'
+import { STUB_STOCK } from '../lib/codexProbe.js'
 import { dummyLogin, dummyRefresh, LOGIN_SOURCE, refreshedOwn, sinceNow, startStub, type CodexStub, type Step } from '../lib/codexStub.js'
 import { WAYS, type Way } from '../lib/codexWays.js'
 import { psOf } from '../testing/codexFake.js'
@@ -401,7 +402,8 @@ export function startPass(dir: string, stub: CodexStub, { runner = RUNNER, termi
   linkPinned(bin)
   writeFileSync(join(bin, 'claude'), CLAUDE, { mode: 0o755 })
   writeFileSync(join(flow, '_state.json'), JSON.stringify({ engine: 'codex' }))
-  const preload: Preload = { stub: stub.stub, waitMs: 0, log, file: readlinkSync(join(bin, 'codex')), clock: true }
+  // Its login is of nobody's and its server a stub: the probe compares with what a stub gives, not with what the server gives a login.
+  const preload: Preload = { stub: stub.stub, waitMs: 0, log, file: readlinkSync(join(bin, 'codex')), clock: true, stock: STUB_STOCK }
   writeFileSync(join(dir, 'preload.json'), JSON.stringify(preload))
   const args = ['--import', 'tsx', '--import', PRELOAD, runner, '--flow', flow, '--variant', 'baseline', '--agents', 'codex', '--condition', 'clean',
     '--cases', 'add-version-flag', '--concurrency', '1', '--timeout-s', '1500', '--spend-cap-usd', '0.30', '--codex-exec-cap', '2', '--codex-home', home.dir,
