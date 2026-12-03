@@ -90,7 +90,8 @@ export function hostAllowed(host: string): boolean {
   return OPEN.includes(name) || [...VENDORS.map(({ domain }) => domain), ...Object.values(TEAM_DOMAINS)].some((domain) => name === domain || name.endsWith(`.${domain}`))
 }
 
-const URL_HOST = /https?:\/\/([^/\s:"'`)>\]]+)/gi
+// The name alone: a sign-in before it, and a port or a sentence's mark after it, are no part of the host.
+const URL_HOST = /(?:https?|wss?):\/\/(?:[^\s/@]*@)?([a-z0-9-]+(?:\.[a-z0-9-]+)*)/gi
 const MAIL_HOST = /@([a-z0-9.-]+\.[a-z]+)/gi
 // In code, a name on a longer list is a property (`req.app`); in prose it reads as a host.
 const NAME = /\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|dev))\b/gi
