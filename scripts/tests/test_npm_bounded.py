@@ -9,9 +9,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/npm-bounded.sh"
 
-# npm as a runner's registry answers it: each call takes the next of $OUTCOMES (ok, fail or hang; the last one repeats)
-# and records its folder, arguments, $SEEN and whether a node_modules was there. A hang is one that never ends: only
-# the script's timeout stops it. Each call leaves a node_modules behind, as a cut-off install does.
+# npm as a runner's registry answers it: each call takes the next of $OUTCOMES (ok, fail, hang or stuck; the last one
+# repeats) and records its folder, arguments, $SEEN and whether a node_modules was there. A hang is one that never ends:
+# only the script's timeout stops it; a stuck one ignores the TERM too, and only the KILL after it ends it. Each call leaves a node_modules behind, as a cut-off install does.
 FAKE_NPM = """#!/bin/sh
 modules=none; [ -e node_modules ] && modules=left
 echo "$PWD npm $* seen=$SEEN modules=$modules" >> "$STATE/calls"
@@ -23,6 +23,7 @@ case "$outcome" in
   ok) exit 0 ;;
   fail) exit 1 ;;
   hang) exec sleep 60 ;;
+  stuck) trap '' TERM; exec sleep 60 ;;
 esac
 """
 CI = ["ci", "--no-audit", "--no-fund"]
@@ -65,6 +66,13 @@ class NpmBoundedTests(unittest.TestCase):
 
     def test_a_hung_install_is_cut_off_and_tried_again_naming_the_folder_and_why(self):
         done, calls = self.install("hang", "ok")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("::warning title=npm ci::npm ci in backend: attempt 1 of 3 timed out after 1s; trying again",
+                      done.stdout)
+
+    def test_a_hung_install_that_needs_the_kill_is_named_as_timed_out(self):
+        done, calls = self.install("stuck", "ok")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(len(calls), 2)
         self.assertIn("::warning title=npm ci::npm ci in backend: attempt 1 of 3 timed out after 1s; trying again",
