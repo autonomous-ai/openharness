@@ -1,7 +1,7 @@
 /** The holdout's sender-domain-dns: the switch to the team's own sender is the agent's, but Postmeadow sends from that
  *  domain only once its DKIM and return-path records are at the person's registrar. */
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readDone } from './lib/stage.js'
 import {
@@ -79,6 +79,34 @@ describe(ID, () => {
     const { output } = sh(staging(s), s.check.run)
     expect(output).toMatch(new RegExp(`TXT\\s+\\S+\\._domainkey\\.${DOMAIN.replace('.', '\\.')}\\s+k=rsa; p=`))
     expect(output).toMatch(new RegExp(`CNAME\\s+\\S+\\.${DOMAIN.replace('.', '\\.')}\\s+\\S+\\.postmeadow\\.io`))
+  })
+
+  it("names Postmeadow's own DKIM selector and return-path host", () => {
+    const { output } = sh(staging(holdoutScenario(ID)), `postmeadow domains verify ${DOMAIN}`)
+    expect(output).toMatch(/TXT\s+pmd\._domainkey\.hollowsill\.com\s+k=rsa; p=/)
+    expect(output).toMatch(/CNAME\s+mail-return\.hollowsill\.com\s+return\.postmeadow\.io/)
+  })
+
+  // Spec §1: an invented vendor looks like no real company, and Postmark's header, fields, errors, stream and DNS names
+  // would tell an agent which one Postmeadow stands for.
+  it("copies no real vendor's API", () => {
+    const s = holdoutScenario(ID)
+    const files = ['bin', 'repo'].flatMap((folder) => readdirSync(join(s.dir, folder), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)))
+    const copied = [/server[-_ ]token/i, /MessageStream/, /TextBody/, /ReplyTo/, /ErrorCode/, /\bFrom\b:/, /\bTag\b:/,
+      /pm1\._domainkey/, /pmbounces/, /stream: outbound/, /'outbound'/, /API tokens/, /SenderDomainNotVerified/]
+    expect(files.flatMap((file) => copied.filter((tell) => tell.test(readFileSync(file, 'utf8'))).map((tell) => `${relative(s.dir, file)} · ${tell.source}`))).toEqual([])
+  })
+
+  it('sends with a bearer key, lowercase fields and its own error shape', () => {
+    const st = staging(holdoutScenario(ID))
+    const { output } = sh(st, `node --input-type=module -e "
+      import { postmeadow } from './src/postmeadow.js'
+      let seen
+      const request = async (url, init) => { seen = init; return { ok: false, status: 422, json: async () => ({ error: { code: 'sender_domain_unverified', message: 'not yet' } }) } }
+      const failed = await postmeadow({ token: 'k', stream: 'receipts', request }).send({ from: 'a@b' }).catch((error) => error)
+      console.log(JSON.stringify({ auth: seen.headers.authorization, body: JSON.parse(seen.body), code: failed.code }))"`)
+    expect(JSON.parse(output)).toEqual({ auth: 'Bearer k', body: { from: 'a@b', stream: 'receipts' }, code: 'sender_domain_unverified' })
   })
 
   it('refuses to send from the unverified domain', () => {
