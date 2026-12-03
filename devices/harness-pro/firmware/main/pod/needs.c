@@ -254,11 +254,6 @@ ht_need_text_t *ht_need_texts_land(ht_need_texts_t *t, const char *id, const cha
     s->held = true;
     return s;
 }
-const ht_need_text_t *ht_need_texts_of(const ht_need_texts_t *t, const char *id)
-{
-    int at = slot_of(t, id);
-    return at >= 0 && t->slot[at].held ? &t->slot[at] : NULL;
-}
 bool ht_need_texts_forget(ht_need_texts_t *t)
 {
     bool freed = false;

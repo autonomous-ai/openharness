@@ -1876,6 +1876,14 @@ static const char *page_id(void) { const ht_need_t *p = ht_needs_page(&U.model.n
 static char asked[2][16];
 static int asks(uint32_t t) { return pod_ui_take_text_asks(&U, t, asked); }
 static bool no_slots(void) { return !U.model.texts.slot[0].id[0] && !U.model.texts.slot[1].id[0]; }
+// The whole text landed for that id, or NULL.
+static const char *held_text(const char *id) {
+    for (int i = 0; i < 2; i++) {
+        const ht_need_text_t *s = &U.model.texts.slot[i];
+        if (s->held && !strcmp(s->id, id)) return s->text;
+    }
+    return NULL;
+}
 
 static void take_and_guards(void) {
     needs_fresh();
@@ -2000,7 +2008,7 @@ static void needs_off(void) {
     feed(2, (ht_need_t[]){C1, C2}, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
     pod_ui_needs_text(&U, "c1", "The whole text.");
-    CHECK(ht_need_texts_of(&U.model.texts, "c1"));
+    CHECK(held_text("c1"));
     pod_ui_needs_on(&U, false, false, 1500);
     CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && no_slots());
     pod_ui_needs_on(&U, true, true, 1500);
@@ -2030,7 +2038,7 @@ static void text_asks(void) {
     CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
     pod_ui_needs_text(&U, "c1", "The whole text.");
     pod_ui_needs_text(&U, "zz", "Not asked.");
-    CHECK(!strcmp(ht_need_texts_of(&U.model.texts, "c1")->text, "The whole text.") && !ht_need_texts_of(&U.model.texts, "zz"));
+    CHECK(held_text("c1") && !strcmp(held_text("c1"), "The whole text.") && !held_text("zz"));
     CHECK(asks(2000) == 1 && !strcmp(asked[0], "c2"));
 }
 

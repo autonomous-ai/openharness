@@ -92,7 +92,6 @@ uint32_t ht_need_texts_due(const ht_need_texts_t *, uint32_t now);   // ms to th
 // The answer: the slot holding `id`, its text copied in and held, to be laid out again; NULL (dropped) when no slot
 // holds it, it is empty (the row's line stays drawn, not a blank) or it does not fit.
 ht_need_text_t *ht_need_texts_land(ht_need_texts_t *, const char *id, const char *text);
-const ht_need_text_t *ht_need_texts_of(const ht_need_texts_t *, const char *id);   // held only
 // Both slots freed. Writes nothing when both are free already: the caller runs it on every tick the screen is closed.
 // True: it freed one, and a page that drew its text draws its line now.
 bool ht_need_texts_forget(ht_need_texts_t *);

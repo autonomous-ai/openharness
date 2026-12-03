@@ -680,7 +680,7 @@ static void texts_wanted(void)
     // The page and the next, each a card.
     texts_start("abcw", "a");
     assert(sync_at(true, 20000) == 2 && !strcmp(asked[0], "a") && !strcmp(asked[1], "b"));
-    assert(slot("a") && slot("b") && !ht_need_texts_of(&t, "a") && !ht_need_texts_of(&t, "b"));
+    assert(slot("a") && slot("b") && !slot("a")->held && !slot("b")->held);
     // Turned to c: a and b go, and w after it is a wait.
     assert(ht_needs_turn(&n, 2));
     assert(sync_at(true, 20100) == 1 && !strcmp(asked[0], "c"));
@@ -718,7 +718,7 @@ static void texts_land(void)
     texts_start("ab", "a");
     assert(sync_at(true, 20000) == 2);
     ht_need_text_t *s = ht_need_texts_land(&t, "a", "the whole text");
-    assert(s && s->held && !strcmp(s->id, "a") && !strcmp(s->text, "the whole text") && ht_need_texts_of(&t, "a") == s);
+    assert(s && s->held && !strcmp(s->id, "a") && !strcmp(s->text, "the whole text") && slot("a") == s);
     assert(ht_need_texts_tick(&t, 21000, asked) == 1 && !strcmp(asked[0], "b"));   // its retry stops
     assert(sync_at(true, 23000) == 1 && !strcmp(asked[0], "b"));                   // and it is not asked again
     // Another text for it is laid out again.
@@ -727,13 +727,13 @@ static void texts_land(void)
     // An answer no slot waits for, or one that does not fit, is dropped.
     assert(!ht_need_texts_land(&t, "c", "x") && !ht_need_texts_land(&t, "", "x"));
     // A text with nothing in it, as the caller cleans it, is dropped: the page keeps the row's line, not a blank.
-    assert(!ht_need_texts_land(&t, "b", "") && !ht_need_texts_of(&t, "b"));
+    assert(!ht_need_texts_land(&t, "b", "") && !slot("b")->held);
     static char big[HT_NEEDS_TEXT_BYTES + 1];
     memset(big, 'y', HT_NEEDS_TEXT_BYTES);
-    assert(!ht_need_texts_land(&t, "b", big) && !ht_need_texts_of(&t, "b"));
+    assert(!ht_need_texts_land(&t, "b", big) && !slot("b")->held);
     big[HT_NEEDS_TEXT_BYTES - 1] = 0;
     s = ht_need_texts_land(&t, "b", big);
-    assert(s && ht_need_texts_of(&t, "b") == s && strlen(s->text) == HT_NEEDS_TEXT_BYTES - 1);
+    assert(s && s->held && slot("b") == s && strlen(s->text) == HT_NEEDS_TEXT_BYTES - 1);
 }
 static void texts_due(void)
 {

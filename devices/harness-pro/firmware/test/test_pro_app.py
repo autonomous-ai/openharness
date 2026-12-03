@@ -2769,8 +2769,8 @@ static void text_cleaned(void) {
     pro_app_needs(&c1, 1, 1);
     CHECK(!strcmp(U.model.needs.row[0].text, "Ship it now?"));
     pro_app_needs_text("c1", "The\n whole   text.\n");
-    const ht_need_text_t *t = ht_need_texts_of(&U.model.texts, "c1");
-    CHECK(t && !strcmp(t->text, "The whole text."));
+    const ht_need_text_t *t = &U.model.texts.slot[0];   // the page's slot
+    CHECK(t->held && !strcmp(t->id, "c1") && !strcmp(t->text, "The whole text."));
 }
 
 // Q1: with needs on, a pane question's frame is the stored question alone: the face asks with its words at once, its
