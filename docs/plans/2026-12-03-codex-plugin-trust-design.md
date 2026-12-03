@@ -103,10 +103,18 @@ At each pass, for each home where the plugin is on:
 - Only the commands the setup runs itself inside its turn (the version check, the plugin commands) do not count.
 - **The TUIs' managed daemon** (`app-server --managed-daemon`, codexServed.ts) counts too, by default. In the source a
   thread outlives its client's connection (the daemon keeps loaded threads and recovers them,
-  `loaded-threads.json`), so a turn may keep running there after its TUI quits, and launchd keeps the daemon up. The
+  `loaded-threads.json`), so a turn may keep running there after its TUI quits. The
   real-Codex run measures two things: whether a turn goes on after its TUI quits, and whether a thread with no client
   ever runs a hook. Only if both say no, the daemon stops counting (an idle thread with no client is shut down and loaded
-  fresh when resumed, `thread_processor.rs`, so its trust is read anew). The builder records the result here.
+  fresh when resumed, `thread_processor.rs`, so its trust is read anew).
+  **Measured, 2026-12-03, Codex 0.172.0** (throwaway homes, stub provider): the daemon counts. The TUI is a client of
+  `codex app-server --managed-daemon`, and hooks run in the daemon. A TUI that quits mid-turn leaves its turn running:
+  it finishes and Stop runs with no client (2 of 2, once with no TUI at all), so both measures say yes. An update
+  during such a turn loses that turn's Stop. Resuming after an update is clean: a resume shuts a loaded thread down and
+  loads it fresh, and an idle thread with no client is shut down after about 60 s. The daemon outlives its last client
+  (over 120 s, adopted by pid 1, no launchd label), and the source has no idle exit. So a real plugin change reaches a
+  home only once the daemon ends, at a restart of the computer or a Codex update that replaces it; the old plugin's
+  hooks keep working meanwhile (the contract test pins them).
 - A process table that cannot be read counts as a running session.
 
 The table is read only while some home's installed fingerprint differs from the carried copy's, at most once a pass.
@@ -168,6 +176,8 @@ folder, a dummy login, a local stub provider, no network to OpenAI:
 - A home in the broken state: healed on the first pass; the next session has no failure.
 - The managed daemon: quit a TUI mid-turn and see whether the turn goes on; with no client, see whether a thread runs
   a hook; then whether resuming that session after an update has no failure. This decides whether the daemon counts.
+  Result (2026-12-03): the turn goes on and runs Stop with no client, and a resume after an update is clean; the daemon
+  counts (part 2).
 
 Platforms: macOS, Linux and Windows. The unit tests run on all three in CI. The real-Codex runs: macOS here; Linux and
 Windows need the PM's go for a VM or Podman.
