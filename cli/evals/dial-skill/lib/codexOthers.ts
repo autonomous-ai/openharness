@@ -57,12 +57,17 @@ export function readTable(from: Seam = seam): Proc[] {
   })
   const codex = table.filter(isCodex)
   if (codex.length === 0) return table
-  // Asked of these alone: any other's command line may hold a secret.
-  const commands = new Map(ps('-p', codex.map(({ pid }) => pid).join(), '-o', 'pid=', '-o', 'args=').map((line) => {
-    const [, pid, command] = COMMAND.exec(line) ?? []
-    return [Number(pid), command]
-  }))
-  return table.map((p) => ({ ...p, command: commands.get(p.pid) ?? '' }))
+  // Asked of these alone: any other's command line may hold a secret. This process is asked too, so a whole answer is known.
+  let lines: RegExpExecArray[] = []
+  try {
+    lines = whole(COMMAND, ps('-p', `${codex.map(({ pid }) => pid).join()},${process.pid}`, '-o', 'pid=', '-o', 'args='))
+  } catch {
+    // Each Codex is kept with no command line, and blocks.
+  }
+  const commands = new Map(lines.map(([, pid, command]) => [Number(pid), command!]))
+  // One that a whole answer has not, or has ended, ended between the two reads: a brief one often does.
+  const ended = (p: Proc): boolean => lines.length > 0 && (commands.get(p.pid) ?? '<defunct>') === '<defunct>'
+  return table.flatMap((p) => !isCodex(p) ? [p] : ended(p) ? [] : [{ ...p, command: commands.get(p.pid) ?? '' }])
 }
 
 /** When the process that has this pid was started, or null: nobody has it, or it has ended. Asked of it alone. Throws where that
