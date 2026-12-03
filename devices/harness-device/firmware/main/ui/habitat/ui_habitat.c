@@ -451,6 +451,9 @@ static void notice_turn(int by)
 // k/N counts them (Diego, 2026-12-03), on its own face too and a proceeding one as well: with no bell, a row that was set
 // aside could not be opened again (Diego, 2026-11-30). But a `once` row, a Harness pane's card (only `--done` closes a
 // waiting one there today), counts until a person saw its page: then the pull opens it (C7, Diego 2026-12-02).
+// A known limit, kept on purpose: the needs frame carries only the 8 rows sent (HT_NEEDS_MAX) and `total`, so an agent
+// with an unread recap and rows past the 8, but no counted row among the 8, counts twice: in total - count and by its
+// recap. One too many per such agent, so never more than total - 8: on doubt, ring (PM, 2026-12-04).
 static unsigned needs_bell(const char *face)
 {
     return (unsigned)ht_needs_bell(&needs) + notice_unread(face);
@@ -5759,15 +5762,19 @@ void ui_voice_routed(bool auto_sent, bool need_new, const char *route, const cha
     voice_close();
     if (needs_reached(id)) {
         // It was a card's.
-    } else if (!need_new && id && *id) {
-        int i = find(id);
-        if (i >= 0)
-            s.active = i;
-        else
-            COPY(s.pending_focus, id);
-        view(AGENT);
-    } else
-        view(HOME);
+    } else {
+        // The screen moves by itself, so a finger already on its way must not start a voice on the new one.
+        ht_gesture_guard(&gesture, ms());
+        if (!need_new && id && *id) {
+            int i = find(id);
+            if (i >= 0)
+                s.active = i;
+            else
+                COPY(s.pending_focus, id);
+            view(AGENT);
+        } else
+            view(HOME);
+    }
     display_unlock();
     if (!auto_sent && route && *route && id && *id)
         cable_client_voice_confirm(route, id);

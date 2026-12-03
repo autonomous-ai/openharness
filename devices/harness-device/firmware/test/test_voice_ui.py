@@ -594,6 +594,15 @@ int main(void) {
     // Still starting: no upload yet, so nothing is cancelled and the queued start records nothing.
     reset(); speak(); pending = queued; ui_ota_boot_show("1.0.0"); work(pending);
     assert(!cancels && !starts && !s.voice_open && s.view==OTA);
+    // A voice from home that is routed moves the screen by itself, to an agent on the roster, to one off it, or home for a
+    // new one: a finger on its way starts no voice there (the guard begins now).
+    for (int end = 0; end < 3; end++) {
+        reset(); begin(); done(); finish_audio(); now += 900; s.active = -1; gesture = 0;
+        if (end == 2) ui_voice_routed(true, true, "", "agent", "Agent", 1); else routed(end == 0);
+        assert(!s.voice_open && s.view == (end == 2 ? HOME : AGENT));
+        assert(s.active == (end == 0 ? 0 : -1) && !strcmp(s.pending_focus, end == 1 ? "gone" : ""));
+        assert(gesture == (int)now);
+    }
 
     // The listening scene follows whom the turn is for: an agent's engine, nothing for a draft.
     reset(); strcpy(s.agents[0].engine, "claude"); begin(); assert(!strcmp(s.voice_engine, "claude"));
