@@ -203,12 +203,15 @@ class Reader {
     const e = bare(from)
     const at = ts.isIdentifier(e) ? this.once(e.text) : null
     const word = at?.parent
-    if (!at || !word || !ts.isParameter(word) || word.initializer || word.dotDotDotToken || at.uses.some(isGiven)) return null
+    if (!at || !word || !ts.isParameter(word) || word.initializer || at.uses.some(isGiven)) return null
     const fn = word.parent
     // Outside its function the name is another, as a const's is outside its block.
     if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || fn.parameters[0] !== word || !within(e, fn)) return null
     // Where a function is not strict, its arguments are its words by other names.
     if (ts.isFunctionExpression(fn) && (this.named.get('arguments') ?? []).some((one) => within(one, fn))) return null
+    // A map hands its function the list too, after the text and its place: by that word, or a rest, a round may change
+    // what a later one reads.
+    if (fn.parameters.length > 2 || fn.parameters.some((one) => one.dotDotDotToken)) return null
     const handed = outermost(fn)
     const call = handed.parent
     if (!ts.isCallExpression(call) || call.arguments[0] !== handed || !ts.isPropertyAccessExpression(call.expression) || !LISTS.test(call.expression.name.text)) return null

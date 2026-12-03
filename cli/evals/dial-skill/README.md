@@ -684,9 +684,11 @@ no pin runs nothing.
 By [the metrics](flow-codex/metrics.md): no gate, no base, no `nudged`, and `loaded` and `one_step` as estimates.
 `invalid` counts what is not sure, from what the calls name: a run whose commands could not be told is one, also by a
 script of the agent's with a syntax error. A list that is only read is counted. A template whose values are all written
-out is written out, and so is the word of an inline function that maps a list of written-out texts; a text added with
-`+` is built, not written out, and is told by its items alone. A script that runs a text as code (`eval`, `Function`)
-stays `unsure command`: what it runs cannot be read from its source. The sandbox stops the agent, not this reading.
+out is written out, and so is the word of an inline function that maps a list of written-out texts and takes no more
+than the text and its place; a text added with `+` is built, not written out, and is told by its items alone. A const or
+a word is read only within the block or the function it is declared in: outside, its name is a global. A script that
+runs a text as code (`eval`, `Function`) stays `unsure command`: what it runs cannot be read from its source. The
+sandbox stops the agent, not this reading.
 
 **The async tools.** Codex's stock request with this model at 0.172.0 offers `request_user_input_async` and
 `send_message_to_user_async`, and the eval leaves them as they are. With nobody there `exec` answers each
