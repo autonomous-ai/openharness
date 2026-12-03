@@ -123,7 +123,7 @@ static void settle(pod_out_t o)
     if (pod_ui_take_changed(&s_pod)) change();
 }
 
-static void voice_begin_effect(const char *agent);
+static void voice_begin_effect(const char *agent, const char *row);
 static void voice_end_effect(void);
 static void send_library(uint32_t request, int offset);
 
@@ -145,9 +145,9 @@ static void perform(const pod_out_t *o)
 {
     switch (o->fx) {
     case POD_FX_AGENT_OPEN:   // agent.open, as the desktop's button (P3)
-        pro_cable_send_open(o->agent);
+        pro_cable_send_open(o->agent, o->row);
         break;
-    case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent); break;
+    case POD_FX_VOICE_BEGIN: voice_begin_effect(o->agent, o->row); break;
     case POD_FX_VOICE_END: voice_end_effect(); break;
     case POD_FX_VOICE_ABORT: pro_voice_end(false); break;
     case POD_FX_APP_PICK: pro_cable_send_app_pick(o->agent); break;
@@ -679,13 +679,14 @@ void pro_app_voice_result(int kind, const char *text)
 }
 
 // Pod asked to record (R8, P3). The gate and the recorder run without the lock; the refusal path takes it.
-static void voice_begin_effect(const char *agent)
+// `row`: the card a Reply answers, "" for Talk.
+static void voice_begin_effect(const char *agent, const char *row)
 {
     bool see_it;
     const char *why = block_reason(agent, &see_it);
     const bool was_open = pro_voice_open();
     if (!why) {
-        pro_voice_begin(agent);
+        pro_voice_begin(agent, row[0] ? row : NULL);
         // The offer's gate raises s_updating BEFORE it reads whether voice is open, and a start opens voice BEFORE this reads
         // s_updating: one of the two always sees the other, so a recording never starts over an accepted update.
         if (atomic_load(&s_updating)) { pro_voice_end(false); why = "Updating"; }

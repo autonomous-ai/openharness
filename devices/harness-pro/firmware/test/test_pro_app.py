@@ -116,7 +116,7 @@ static struct { bool open, pending, waiting, hold_pending, refuse; int lost; cha
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
-bool pro_cable_send_open(const char *id) { CHECK(LOCK_DEPTH == 0); R.opens++; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
+bool pro_cable_send_open(const char *id, const char *row) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return true; }
 bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) {
     CHECK(LOCK_DEPTH == 0);
@@ -132,8 +132,9 @@ bool pro_cable_library_supported(void) { return LIB.supported; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
-void pro_voice_begin(const char *agent) {
+void pro_voice_begin(const char *agent, const char *reply) {
     CHECK(LOCK_DEPTH == 0);
+    (void)reply;
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
     R.begins++;
     if (V.refuse) return;
@@ -201,7 +202,7 @@ static pod_out_t tap_at(int x, int y) {
 static pod_out_t tap_by_nav(pod_action_t a, int arg) {
     memset(&R, 0, sizeof R);
     pod_out_t o = pod_nav_act(&U.nav, &U.model, a, arg, now);
-    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent);
+    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent, o.row);
     render();
     return effect_of();
 }

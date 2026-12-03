@@ -61,7 +61,7 @@ uint32_t pro_frame_present(const ht_scene_t *p, const ht_scene_t *n, uint32_t *p
 void pro_display_set_brightness(uint8_t l) { (void)l; }
 void pro_display_power(bool on) { (void)on; }
 pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO_TOUCH_NONE; }
-bool pro_cable_send_open(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
+bool pro_cable_send_open(const char *id, const char *row) { CHECK(LOCK_DEPTH == 0); (void)id; (void)row; return true; }
 static int g_picks;
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); (void)app; g_picks++; return true; }
 bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) { (void)phase; (void)dy; (void)velocity; return true; }
@@ -72,7 +72,7 @@ bool pro_cable_library_supported(void) { return true; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
-void pro_voice_begin(const char *agent) { (void)agent; }
+void pro_voice_begin(const char *agent, const char *reply) { (void)agent; (void)reply; }
 void pro_voice_end(bool send) { (void)send; }
 bool pro_voice_open(void) { return false; }
 unsigned pro_rec_level(void) { return 0; }

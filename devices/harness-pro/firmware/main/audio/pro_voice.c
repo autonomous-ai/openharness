@@ -63,7 +63,7 @@ extern void pro_voice_test_step(int step);
 #define TEST_STEP(n) ((void)0)
 #endif
 
-void pro_voice_begin(const char *agent_id)
+void pro_voice_begin(const char *agent_id, const char *reply_id)
 {
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_starting, &expected, true)) return;   // another begin is mid-flight
@@ -92,7 +92,8 @@ void pro_voice_begin(const char *agent_id)
     portEXIT_CRITICAL(&s_mux);
     atomic_store(&s_waiting, false);
     TEST_STEP(4);
-    const bool started = pro_rec_start(agent_id, lang, upload);   // unavailable, or the last clip is still finishing
+    // False: unavailable, or the last clip is still finishing.
+    const bool started = pro_rec_start(agent_id, lang, upload, reply_id);
     TEST_STEP(5);
     if (!started) atomic_store(&s_open, false);
     atomic_store(&s_starting, false);

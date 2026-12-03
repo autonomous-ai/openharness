@@ -55,6 +55,7 @@ _Static_assert(POD_RECAP_BYTES == PRO_RECAP_BYTES, "the recap buffers of pro_cab
 
 static atomic_bool s_session;
 static atomic_uint s_features;
+static bool supports(uint32_t features) { return (atomic_load(&s_features) & features) == features; }
 static bool        s_started;
 // Only the cable_link task touches these after start.
 static int64_t     s_last_rx_us;
@@ -271,11 +272,34 @@ void fw_update_send_error(const char *message)
     send_json(root);
 }
 
-bool pro_cable_send_open(const char *agent_id)
+// A Needs you row's id as the daemon sent it: 1..15 B (handle_needs). NULL or "" is no row.
+static bool row_fits(const char *id) { return !id || strlen(id) < sizeof ((ht_need_t *)0)->id; }
+
+bool pro_cable_send_open(const char *agent_id, const char *row_id)
 {
-    if (!agent_id || !agent_id[0]) return false;
+    if (!agent_id || !agent_id[0] || !row_fits(row_id)) return false;
     cJSON *root = msg("agent.open");
     msg_string(&root, "agentId", agent_id);
+    // Absent for a tap on an agent: the daemon reads the frame exactly as before.
+    if (row_id && row_id[0]) msg_string(&root, "id", row_id);
+    return send_json(root);
+}
+
+bool pro_cable_clarify(const char *id, const char *request)
+{
+    if (!id || !id[0] || !row_fits(id) ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return false;
+    cJSON *root = msg("clarify");
+    msg_string(&root, "id", id);
+    msg_string(&root, "requestId", request);
+    return send_json(root);
+}
+
+bool pro_cable_needs_text(const char *id)
+{
+    if (!supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) || !id || !id[0] || !row_fits(id)) return false;
+    cJSON *root = msg("needs.text");
+    msg_string(&root, "id", id);
     return send_json(root);
 }
 
@@ -327,9 +351,10 @@ static bool upload_matches(const char *upload_id)
     return same;
 }
 
-bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id)
+bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
+                           const char *reply_id)
 {
-    if (!upload_id || !upload_id[0]) return false;
+    if (!upload_id || !upload_id[0] || !row_fits(reply_id)) return false;
     remember_upload(upload_id);
     cJSON *root = msg("voice.begin");
     // OMITTED, not empty, without an agent: absence tells the daemon to route the transcript itself.
@@ -337,6 +362,7 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_string(&root, "lang", lang && lang[0] ? lang : "en");
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
+    if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
     return send_json(root);
 }
 
@@ -785,8 +811,6 @@ static void handle_question_close(const char *id, const cJSON *p)
 // ── the Needs you rows, named by `needs: "v1"` in the hello (cable.md section 2), read as the round reads them ──────
 // A row is a claim that a card is open and that a press reaches its agent: an id that was cut would name another one, and
 // words that were cut would ask something else. So a row with a field that does not fit is dropped whole.
-
-static bool supports(uint32_t features) { return (atomic_load(&s_features) & features) == features; }
 
 // False: the field does not fit `cap`, or is no text. Only one that is not `must` may be empty or absent. `out` NULL: the
 // field is checked and not kept.
