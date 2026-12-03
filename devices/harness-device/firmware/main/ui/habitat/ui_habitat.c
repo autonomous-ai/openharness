@@ -865,13 +865,15 @@ static bool needs_resume(void)
     return true;
 }
 // A card's words reached its agent: that agent's face at once, whatever other rows wait behind the bell (Diego,
-// 2026-12-03). False: the agent is not on the roster, so it has no face.
+// 2026-12-03). It came by itself, so a finger on its way to the page starts no voice on it, as in needs_back. False: the
+// agent is not on the roster, so it has no face.
 static bool needs_face(const char *agent)
 {
     int i = find(agent);
     if (i < 0) return false;
     s.active = i;
     view(AGENT);
+    ht_gesture_guard(&gesture, ms());
     return true;
 }
 // Its words reached that agent: its face; one off the roster, the next Needs you row's page, else where the screen came
