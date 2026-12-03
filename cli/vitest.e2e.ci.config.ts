@@ -8,7 +8,7 @@ import { createDurationSequencer, E2E_HINT_PATH, readTimingHintsFile } from './s
  * one-file-at-a-time default as `vitest.e2e.config.ts`, split into shards by the timing hints in
  * `ci-e2e-durations.json`. Vitest's own `--shard` splits by file count, and the files here run from
  * twenty seconds to six and a half minutes: by count, one runner could draw the four longest.
- * `--config vitest.e2e.ci.config.ts --shard=N/8` reproduces a CI shard's files locally.
+ * `--config vitest.e2e.ci.config.ts --shard=N/10` reproduces a CI shard's files locally.
  *
  * Left out: the agent browser on real Podman, which builds the browser's image (minutes, Chrome and
  * all) and runs only when asked, in its own job (`agent_browser_podman`); and the dial's hosts, which need herdr,

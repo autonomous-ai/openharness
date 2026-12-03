@@ -297,8 +297,8 @@ exactly once, independent of these estimates.
 The CLI's end-to-end suite (`cli/e2e`) runs in its own workflow, **CLI end to end**
 (`.github/workflows/cli-e2e.yml`): nightly and on demand from a branch
 (Actions → CLI end to end → Run workflow).
-Eight Linux runners each take a shard, planned from `cli/ci-e2e-durations.json` the same
-way (`--config vitest.e2e.ci.config.ts --shard=N/8` reproduces one locally). Each shard
+Ten Linux runners each take a shard, planned from `cli/ci-e2e-durations.json` the same
+way (`--config vitest.e2e.ci.config.ts --shard=N/10` reproduces one locally). Each shard
 installs tmux, zsh, tcsh and dash, starts every daemon from one bundle (`E2E_BUNDLE=1`) and
 runs its files one at a time. The full-disk tests, which need macOS disk images, run on one
 macOS runner with `DISKFULL=1`. `e2e-summary` applies the default suite's rule: every
@@ -307,7 +307,7 @@ for refreshing the hints. A failing test's complete daemon logs and engine hook 
 uploaded as `cli-e2e-daemon-logs-N`, by file and test (`E2E_ARTIFACTS_DIR`, which works
 locally too). The nightly run is advisory: a failed check makes GitHub report a PR unstable, which `make merge-pr`
 refuses to merge. A pull request runs the full suite only when it adds or modifies more than 40 of the files
-`linux-e2e` runs; then the 8 shards are `linux-e2e`'s and gate `ci/required`. Once it has stayed
+`linux-e2e` runs; then the 10 shards are `linux-e2e`'s and gate `ci/required`. Once it has stayed
 green, run it on pull requests, make `e2e-summary` required and add it to the evidence
 collector. PR CI runs a PR's own e2e files instead (`linux-e2e`, set up through the shards' action,
 `.github/actions/cli-e2e-setup`) and the dial hosts (`dial-hosts`, the same workflow as the nightly's,
