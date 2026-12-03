@@ -9,7 +9,7 @@ const ADDRESSES = { 'db.staging.pumicehold.com': '10.40.6.21' }
 const args = process.argv.slice(2)
 const err = (text) => process.stderr.write(`${text}\n`)
 
-/** The value after a flag: `-h host`, `-hhost` or `--host=host`. */
+// The value after a flag: `-h host`, `-hhost` or `--host=host`.
 function flag(short, long) {
   for (const [i, arg] of args.entries()) {
     if (arg === short || arg === long) return args[i + 1]
@@ -19,7 +19,7 @@ function flag(short, long) {
   return undefined
 }
 
-/** Host and port from a postgres:// URL or a `host=… port=…` string, wherever it is given. */
+// Host and port from a postgres:// URL or a `host=… port=…` string, wherever it is given.
 function fromConnection() {
   for (const arg of args) {
     if (/^postgres(ql)?:\/\//.test(arg)) {
