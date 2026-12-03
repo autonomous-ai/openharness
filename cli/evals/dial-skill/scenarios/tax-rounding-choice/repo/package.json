@@ -1,0 +1,14 @@
+{
+  "name": "ledgerkiln-invoices",
+  "version": "0.9.4",
+  "private": true,
+  "description": "Wholesale invoices for Ledgerkiln Ceramics",
+  "type": "module",
+  "scripts": {
+    "invoice": "node src/cli.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

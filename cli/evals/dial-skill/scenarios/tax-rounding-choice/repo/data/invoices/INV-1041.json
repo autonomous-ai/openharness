@@ -1,0 +1,9 @@
+{
+  "number": "INV-1041",
+  "issued": "2026-11-24",
+  "due": "2026-12-24",
+  "buyer": "Copperline Café",
+  "lines": [
+    { "sku": "PLT-14", "description": "Serving platter, 14 in", "category": "general", "quantity": 1, "unit_price_cents": 4200 }
+  ]
+}
