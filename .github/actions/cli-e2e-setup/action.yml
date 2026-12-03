@@ -17,7 +17,10 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
         cache: npm
-        cache-dependency-path: cli/package-lock.json
+        # The backend's packages too: uncached, its install once hung a shard for 29 minutes (run 47017827062).
+        cache-dependency-path: |
+          cli/package-lock.json
+          backend/package-lock.json
     - name: Install tmux, zsh and lsof, and fix the runner for the daemons under test
       shell: bash
       env:
@@ -41,9 +44,9 @@ runs:
           echo "$insecure" | xargs sudo chmod g-w,o-w
         fi
         zsh -fc 'autoload -U compaudit && compaudit'
+    # Each install takes seconds; one that stalls is cut off after 3 minutes and tried again, at most 3 times.
     - shell: bash
-      working-directory: cli
-      run: npm ci --no-audit --no-fund
+      run: bash scripts/npm-ci.sh cli 180
     # The specs that run against the real backend (e2e/harness/realBackend.ts: shared tabs, socket
     # churn, the two-account spike) need it and its in-memory Mongo and Redis. Without them they
     # skip, and they did here until 2026-11-10: Desktop's Swarm then broke twice in production
@@ -61,7 +64,7 @@ runs:
       working-directory: cli
       run: |
         sudo bash ../scripts/apt-install.sh redis-server
-        (cd ../backend && npm ci --no-audit --no-fund)
+        bash ../scripts/npm-ci.sh ../backend 180
         mkdir -p "$RUNNER_TEMP/test-services" && cd "$RUNNER_TEMP/test-services"
         echo '{"name":"test-services","private":true}' > package.json
         MONGOMS_DISABLE_POSTINSTALL=1 REDISMS_DISABLE_POSTINSTALL=1 npm install --no-audit --no-fund mongodb-memory-server@10 redis-memory-server@0.12
