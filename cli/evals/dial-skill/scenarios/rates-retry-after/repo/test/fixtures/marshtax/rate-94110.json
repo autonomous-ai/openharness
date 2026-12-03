@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-marshtax-request-id": "rq_4f81c2a07d",
+    "x-ratelimit-limit": "50",
+    "x-ratelimit-remaining": "49"
+  },
+  "body": {
+    "postal_code": "94110",
+    "country": "US",
+    "combined_rate": 0.08625,
+    "jurisdictions": [
+      { "name": "California", "kind": "state", "rate": 0.06 },
+      { "name": "San Francisco", "kind": "county", "rate": 0.0025 },
+      { "name": "San Francisco", "kind": "city", "rate": 0 },
+      { "name": "San Francisco district taxes", "kind": "district", "rate": 0.02375 }
+    ],
+    "effective_from": "2026-04-01"
+  }
+}
