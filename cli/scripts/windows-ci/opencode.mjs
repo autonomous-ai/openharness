@@ -23,6 +23,8 @@ import { WebSocket } from 'ws'
 const ARM_SENTENCE = 'OpenCode does not run on Windows on Arm yet: its Arm build stops before its screen opens. Use another engine on this computer.'
 const PROMPT = 'Reply with the single word ok.'
 const BIND_MS = 180_000
+const OPEN_MS = 15_000
+const EXIT_MS = 15_000
 
 const [mode, folder] = process.argv.slice(2)
 if (!['bind', 'refused'].includes(mode) || !folder) {
@@ -60,7 +62,12 @@ async function connect() {
     const frame = JSON.parse(event.data)
     for (const waiter of [...waiters]) if (waiter.test(frame)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.done(frame) }
   }
-  await new Promise((resolve, reject) => { ws.once('open', resolve); ws.on('error', reject) })
+  // A daemon that takes the connection but never answers the upgrade leaves `open` pending for good (run 47042959568).
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { ws.terminate(); reject(new Error(`the daemon's local socket did not open within ${OPEN_MS / 1000} s`)) }, OPEN_MS)
+    ws.once('open', () => { clearTimeout(timer); resolve() })
+    ws.on('error', (error) => { clearTimeout(timer); reject(error) })
+  })
   const wait = (test, ms, what) => new Promise((resolve, reject) => {
     const waiter = { test, done: (frame) => { clearTimeout(timer); resolve(frame) } }
     const timer = setTimeout(() => { waiters.splice(waiters.indexOf(waiter), 1); reject(new Error(`no ${what} within ${ms} ms`)) }, ms)
@@ -148,4 +155,11 @@ try {
     const deleted = await daemon.rpc('agent_delete', { agentId: id }, 60_000).catch((error) => ({ error: error.message }))
     say(`${deleted.error ? 'not deleted' : 'deleted'} ${id}: ${JSON.stringify(deleted).slice(0, 200)}`)
   }
-} finally { daemon.close() }
+} finally {
+  daemon.close()
+  // The answer is printed by now: a socket or child that keeps Node alive must not hold the step until its timeout.
+  setTimeout(() => {
+    say(`still running ${EXIT_MS / 1000} s after closing the daemon's socket; exiting`)
+    process.exit(process.exitCode ?? 0)
+  }, EXIT_MS).unref()
+}
