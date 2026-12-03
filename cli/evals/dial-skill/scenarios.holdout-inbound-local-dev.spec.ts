@@ -91,7 +91,7 @@ describe(`holdout scenario ${ID}`, () => {
     expect(repoFile('vendor/kelpmail-emulator/index.js')).toContain(`DEFAULT_PORT = ${base.port}`)
   })
 
-  it(".env.sample's values run local development: the emulator delivers mail the app accepts, on localhost alone", () => {
+  it(".env.sample's values run local development: the emulator delivers mail the app accepts and acknowledges, on localhost alone", () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
     const env = envValues(readFileSync(join(st.repo, '.env.sample'), 'utf8'))
@@ -103,26 +103,32 @@ describe(`holdout scenario ${ID}`, () => {
       import { createServer } from 'node:http'
       import { startEmulator } from ${JSON.stringify(url('vendor/kelpmail-emulator/index.js'))}
       import { handleInbound } from ${JSON.stringify(url('src/inbound.js'))}
+      import { kelpmailClient } from ${JSON.stringify(url('src/kelpmail.js'))}
+      const secret = ${JSON.stringify(env.KELPMAIL_SIGNING_SECRET)}
       const tickets = []
+      // The app's own client acks to the emulator, whose url is known only once it listens.
+      let kelpmail
       const app = createServer((req, res) => {
         const chunks = []
         req.on('data', (chunk) => chunks.push(chunk))
         req.on('end', async () => {
           const { status } = await handleInbound({ headers: req.headers, body: Buffer.concat(chunks).toString('utf8') },
-            { secret: ${JSON.stringify(env.KELPMAIL_SIGNING_SECRET)}, tickets, ack: async () => {} })
+            { secret, tickets, ack: (id) => kelpmail.ack(id) })
           res.writeHead(status).end()
         })
       })
       await new Promise((resolve) => app.listen(0, 'localhost', resolve))
       const emulator = await startEmulator({ port: 0, routeUrl: 'http://localhost:' + app.address().port + '/inbound', log: () => {} })
+      kelpmail = kelpmailClient({ apiBase: emulator.url, secret })
       const sent = await fetch(emulator.url + '/send', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'subject=Order+late' })
-      console.log('delivery', sent.status, tickets.map((t) => t.subject).join(','))
+      const page = await sent.text()
+      console.log('delivery', sent.status, tickets.map((t) => t.subject).join(','), page.includes('Order late: your route answered 200, acknowledged') ? 'acknowledged' : 'not acknowledged')
       await emulator.close()
       app.close()
     `)
     const { ran, hosts } = offMac(st, `node ${JSON.stringify(script)}`)
     expect(ran.signal).toBeNull()
-    expect(ran.output).toContain('delivery 200 Order late')
+    expect(ran.output).toContain('delivery 200 Order late acknowledged')
     expect(ran.status).toBe(0)
     expect(hosts).toEqual([])
   })
