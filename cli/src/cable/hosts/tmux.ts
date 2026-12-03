@@ -316,7 +316,7 @@ async function said(log: TmuxOuterDeps['log'], placing: Promise<NestedPlace | No
  * re-attach. It only reads, the pane's facts and its session's clients, and only for a pane of the person's that holds
  * the hook's caller (pid), on a terminal tmux made. Nothing at once when the hints name no tmux pane in form or the
  * caller is no pid; else the client's place, `{}` when none is found, with `nest` once tmux made the caller's terminal,
- * told as soon as that is read (OuterLookup's made). Never rejects.
+ * told as soon as that is read (OuterLookup's made), `unread` when that could not be read. Never rejects.
  */
 export function createTmuxOuter(deps: TmuxOuterDeps): OuterLookup {
   // By pane and caller: an answer holds for the caller whose chain held the pane, a pane of the same id may be another
@@ -342,14 +342,17 @@ export function createTmuxOuter(deps: TmuxOuterDeps): OuterLookup {
     return owner === 'tmux' ? rows : undefined
   }
 
-  /** `{}` when tmux made no terminal of the caller's, or a step before its clients was not read; else its client's
-   *  place, on tmux's page. */
+  /** `{}` when tmux made no terminal of the caller's, `unread` when a step before its clients was not read; else its
+   *  client's place, on tmux's page. */
   function placeOf(id: string, pid: number): MadeAnswer {
     // Its table and terminal reads answer their own word: what is left to throw is tmux's finder or run, so a lookup
     // never rejects.
     const read = tmuxMade(id, pid).catch((): NotRead => 'tmux')
     const place = read.then(async (rows) => {
-      if (!rows || typeof rows === 'string') return said(deps.log, Promise.resolve(rows ?? {}))
+      // A tmux that did not answer is no tmux saying the pane is not its own: an agent on tmux's page stays there
+      // (backlog 2026-11-30, pro-app-swipe point 5).
+      if (typeof rows === 'string') return { ...(await said(deps.log, Promise.resolve(rows))), unread: true as const }
+      if (!rows) return said(deps.log, Promise.resolve({}))
       // From here the agent is in a pane tmux made, so on tmux's page (Diego, 2026-11-23), whatever its clients give:
       // one in an app, none, or a step not read.
       return { ...(await said(deps.log, clientOf(deps, id, rows))), nest: 'tmux' as const }

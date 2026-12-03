@@ -24,13 +24,16 @@ export const FRESH_WITHIN_MS = 1_000
  * it, before the client's steps (lsof, ps, the app walk, up to 10 s each) end: the agent is on its page meanwhile (Mac
  * eval IH4, 2026-11-24). An ask that shares a held answer is told too. Never told before the lookup returns: askOuter
  * keeps its ask only once it has asked, and drops a word for any other.
+ * `unread`: the maker's read could not be done (tmux not answering, the process table or a tty not read), so the answer
+ * cannot say the multiplexer made no terminal of the caller's: an agent it confirmed before stays on its page (observed.ts
+ * landOuter; backlog 2026-11-30, pro-app-swipe point 5).
  */
 export type OuterLookup = (
   hints: Readonly<Record<string, string>>,
   pid: number,
   made?: (nest: Nest) => void,
   opts?: Fresh,
-) => Promise<{ app?: string; tty?: string; pid?: number; nest?: Nest }> | undefined
+) => Promise<{ app?: string; tty?: string; pid?: number; nest?: Nest; unread?: true }> | undefined
 
 /** A lookup's answer with its maker's read (`made`: its multiplexer made the caller's terminal), which settles before
  *  the client's steps: held whole (tmux.ts heldAnswers), so each ask that shares the answer is told from it. */
@@ -40,7 +43,8 @@ export type MadeAnswer = NonNullable<ReturnType<OuterLookup>> & { made: Promise<
  * The first lookup's answer when it names an app; else the second's when that names one, asked only once the first
  * has settled; else the first's, whose client's process alone still tells which process to raise. Its `nest` is the
  * first answer's that has one: the app may come from the other lookup, the pane is still the confirming one's. So the
- * second tells its multiplexer only when the first's answer has none.
+ * second tells its multiplexer only when the first's answer has none. It is `unread` when it has no `nest` and either
+ * lookup was: herdr's no beside a tmux not read is no answer that tmux made no terminal of the caller's.
  */
 export function firstOuter(first: OuterLookup, second: OuterLookup): OuterLookup {
   return (hints, pid, made, opts) => {
@@ -49,9 +53,10 @@ export function firstOuter(first: OuterLookup, second: OuterLookup): OuterLookup
     return found.then(async (place) => {
       if (place.app) return place
       const next = await second(hints, pid, place.nest ? undefined : made, opts)
-      const answer = next?.app ? next : place
+      const { unread: _unread, ...answer } = next?.app ? next : place
       const nest = place.nest ?? next?.nest
-      return nest ? { ...answer, nest } : answer
+      if (nest) return { ...answer, nest }
+      return place.unread || next?.unread ? { ...answer, unread: true as const } : answer
     })
   }
 }
