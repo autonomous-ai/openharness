@@ -166,6 +166,19 @@ describe('what the agent is given', () => {
     expect(hostsIn('ws = "wss://live.gableship.app/feed"', false)).toEqual(['live.gableship.app'])
   })
 
+  it("takes a URL's whole host, whatever it is spelled with, and no sign-in past its path", () => {
+    for (const [text, host] of [
+      ['https://bücher.example/x', 'bücher.example'],
+      ['https://gableship.com_evil.example/x', 'gableship.com_evil.example'],
+      ['http://[2001:db8::1]:8080/x', '[2001:db8::1]'],
+      ['https://Stray.Example.app?ref=a@gableship.com', 'stray.example.app'],
+      ['https://stray.example.app#a@gableship.com', 'stray.example.app'],
+    ]) {
+      expect(hostsIn(text!, false), text).toContain(host)
+      expect(hostAllowed(host!), text).toBe(false)
+    }
+  })
+
   it('names each host off the lists, where it stands', () => {
     const s = scenario('label-batch-key', { ...NEED, prompt: 'Ask ops.storefront.invalid first.' }, {
       'repo/docs/labels.md': 'Status: https://status.gableship.com and billing.acme.app\n',
