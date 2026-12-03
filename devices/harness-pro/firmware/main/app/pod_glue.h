@@ -147,8 +147,9 @@ pod_out_t pod_ui_focus(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 // tab 0 empty, the person already elsewhere, a touch or the side button (pod_ui_navigated), or a host focus that landed.
 // True when it entered. Call after every model change. An update and a contact in progress: false.
 bool pod_ui_start(pod_ui_t *, uint32_t now_ms);
-// The person navigated (the side button): the start never runs over them, and a pick's wait ends. Touches do this themselves.
-void pod_ui_navigated(pod_ui_t *);
+// The person navigated (the side button): the start never runs over them, a pick's wait ends, and the press counts as a
+// touch (a host focus and the next page wait out their quiet after it). Touches do this themselves.
+void pod_ui_navigated(pod_ui_t *, uint32_t now_ms);
 
 // The roster's second source, player.library. A sweep walks the pages: begin, one pod_ui_library_page per page
 // received (it feeds the rows and says where to go next), end. A sweep is due on link up, when the swarms change, and
@@ -223,9 +224,11 @@ bool pod_ui_reply_reached(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 // The Reply ended without reaching: `error` NULL (cancelled or refused), "Didn't catch that" (exactly: its Reply reads
 // Again until the page turns) or other words. Back on the page while its row is there, else the stack; its buttons on.
 void pod_ui_reply_over(pod_ui_t *, const char *error);
-// The Clarify's press went out: the row's send starts, and the card keeps its agent and request for the answer. False:
-// the page is not that row any more, or a send is out.
+// The Clarify's press, before it goes out (its answer may land before the send returns): the row's send starts, and the
+// card keeps its agent and request for the answer. False: the page is not that row any more, or a send is out.
 bool pod_ui_clarify(pod_ui_t *, const char *row, const char *agent, const char *request, uint32_t now_ms);
+// That press did not go out: its send ends with no line, its buttons on again.
+void pod_ui_clarify_unsent(pod_ui_t *, const char *row, const char *request);
 // clarify.result: ok, within 80 s, for this request, with the page still that row's or closed by the list that took it
 // and no touch since: the agent's screen. Not ok: the daemon's words (else "Not sent. Try again.") above the letter.
 void pod_ui_clarify_result(pod_ui_t *, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms);

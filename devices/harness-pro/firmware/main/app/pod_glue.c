@@ -57,6 +57,13 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     u->dirty = false;
 }
 
+// What is on the glass moved by itself since the Clarify's row went (the card closed): its answer moves nothing from it.
+// Under the card the glass is the card's page, which the list put there: the answer still moves.
+static void glass_moved(pod_ui_t *u)
+{
+    if (!u->nav.card.up) u->nav.card.clarify_shut = false;
+}
+
 static void apply_pending_focus(pod_ui_t *u);
 static void land(pod_ui_t *u);
 static pod_out_t synced(pod_ui_t *u)
@@ -165,6 +172,7 @@ pod_out_t pod_ui_swarms(pod_ui_t *u, const cable_swarm_t *items, int n, const ca
         pod_nav_follow_tab(&u->nav, &u->model)) {
         u->scroll_px = 0;
         u->dirty = true;
+        glass_moved(u);
     }
     return synced(u);
 }
@@ -446,7 +454,8 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
         if (!a) return out_of(POD_FX_AGENT_OPEN, page->agent, page->id);
         const int at = (int)(a - u->model.agents);
         card_close(u, now_ms);
-        return pod_nav_act(&u->nav, &u->model, POD_A_FOLLOW, at, now_ms);
+        const pod_out_t o = pod_nav_act(&u->nav, &u->model, POD_A_FOLLOW, at, now_ms);
+        return o.fx != POD_FX_NONE ? o : out_of(POD_FX_AGENT_OPEN, a->id, "");   // over its own screen: nothing moves, the open still goes
     }
     case POD_A_NEED_REPLY:   // dimmed (a send out, the link down) since the draw: nothing
         if (!page || !u->model.linked || !ht_needs_send(n, page->id, HT_NEED_VOICE, "", now_ms)) return none;
@@ -768,7 +777,7 @@ static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge);
 static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
 {
     uint32_t edge;
-    if (pod_ui_pet_on_screen(u)) {
+    if (u->nav.card.up || pod_ui_pet_on_screen(u)) {   // the card screen covers the stack: it wakes for what it draws
         edge = pod_view_next_ms(&u->nav, &u->model, now_ms);   // the views clamp it to their working agent's clock (pod_agent_timer_ms): no timer redraws unchanged
     }
     else if (u->model.linked && top(u) && top(u)->view == POD_V_INBOX) edge = pod_view_next_ms(&u->nav, &u->model, now_ms);   // Notices: only when an age text turns over
@@ -922,6 +931,7 @@ static bool follow_now(pod_ui_t *u, const char *id, uint32_t now_ms)
         u->followed = true;
         u->followed_ms = now_ms;
         u->landing[0] = 0;   // the host chose the agent: a ring landing later does not move off it
+        glass_moved(u);
     }
     return true;
 }
@@ -949,6 +959,7 @@ static void land(pod_ui_t *u)
     memcpy(u->landed, u->landing, sizeof u->landed);
     u->landing[0] = 0;
     u->dirty = true;
+    glass_moved(u);
 }
 
 pod_out_t pod_ui_focus(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
@@ -967,10 +978,12 @@ pod_out_t pod_ui_focus(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
     return none;
 }
 
-void pod_ui_navigated(pod_ui_t *u)
+void pod_ui_navigated(pod_ui_t *u, uint32_t now_ms)
 {
     u->started = true;
     u->landing[0] = u->landed[0] = 0;   // a press is the person driving, as a touch is
+    u->touched = true;                   // and the round counts it as one (ui_boot_pressed): the quiet starts over
+    u->last_touch_ms = now_ms;
 }
 
 bool pod_ui_start(pod_ui_t *u, uint32_t now_ms)
@@ -983,6 +996,7 @@ bool pod_ui_start(pod_ui_t *u, uint32_t now_ms)
     if (o.fx != POD_FX_AGENT_OPEN) return false;   // tab 0's agents are not on the roster yet: try again at the next model change
     u->started = true;
     u->dirty = true;
+    glass_moved(u);
     return true;
 }
 
@@ -999,7 +1013,8 @@ bool pod_ui_notify_text(pod_ui_t *u, const char *agent_id, pod_tier_t tier, cons
     const pod_agent_t *a = pod_model_find(&u->model, agent_id);
     if (!a || tier == POD_TIER_SILENT) return false;
     const pod_frame_t *t = top(u);
-    const bool looking = awake && t && (t->view == POD_V_AGENT || t->view == POD_V_RECAP) && !strcmp(t->agent, a->id);
+    // Not under the card screen, which covers the room
+    const bool looking = awake && !u->nav.card.up && t && (t->view == POD_V_AGENT || t->view == POD_V_RECAP) && !strcmp(t->agent, a->id);
     char joined[POD_UNREAD_TEXT];
     if (!text) {
         size_t pos = 0;
@@ -1120,10 +1135,11 @@ static void card_close(pod_ui_t *u, uint32_t now_ms)
 }
 
 // The page again, in the place of what covered it or of the row before. It came by itself, so it takes no touch for a
-// moment: what was there had taps of its own.
+// moment: what was there had taps of its own, and a finger already down was for that.
 static void page_return(pod_ui_t *u, uint32_t now_ms)
 {
     ht_needs_t *n = &u->model.needs;
+    contact_drop(u);
     ht_needs_open(n, ht_needs_page(n)->id, false, now_ms);
     n->by_itself = true;
     u->nav.card.up = true;
@@ -1179,6 +1195,7 @@ bool pod_ui_needs_take(pod_ui_t *u, uint32_t now_ms)
     const ht_needs_guard_t guard = needs_guard(u, now_ms);
     const ht_need_t *due = ht_needs_due(&u->model.needs, &guard, u->nav.card.up, now_ms);
     if (!due || !ht_needs_open(&u->model.needs, due->id, true, now_ms)) return false;
+    glass_moved(u);   // another page
     u->nav.card.up = true;
     texts_sync(u, now_ms);
     u->dirty = true;
@@ -1253,6 +1270,15 @@ bool pod_ui_clarify(pod_ui_t *u, const char *row, const char *agent, const char 
     c->clarify_shut = false;
     u->dirty = true;
     return true;
+}
+
+void pod_ui_clarify_unsent(pod_ui_t *u, const char *row, const char *request)
+{
+    pod_card_t *c = &u->nav.card;
+    if (strcmp(c->clarify_request, request)) return;   // answered already, or another press
+    c->clarify_request[0] = 0;
+    // Ended as one that went: nothing went, so there is nothing to retry and no line to say so.
+    if (ht_needs_result(&u->model.needs, row, request, true, NULL)) u->dirty = true;
 }
 
 void pod_ui_clarify_result(pod_ui_t *u, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms)

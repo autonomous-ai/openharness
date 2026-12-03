@@ -15,8 +15,8 @@
 bool pro_rec_init(void);
 
 // Begin one utterance: the capture task opens the mic, the sender sends voice.begin and then the PCM. False when
-// the recorder is unavailable or a previous utterance is still being finalised. `reply_id`: the card a Reply answers,
-// sent in this utterance's voice.begin alone; NULL or "" for a plain message.
+// the recorder is unavailable, a previous utterance is still being finalised or `reply_id` is past 15 B. `reply_id`: the
+// card a Reply answers, sent in this utterance's voice.begin alone; NULL or "" for a plain message.
 bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id, const char *reply_id);
 // Finish normally: stop capturing, drain the ring, send voice.end.
 void pro_rec_stop(void);

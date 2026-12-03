@@ -75,6 +75,9 @@ static bool s_started, s_linked, s_dirty;
 
 static pod_out_t s_fxq[FX_MAX];
 static int s_fxn;
+// Under the lock: a voice start is queued or its pro_voice_begin has not returned. Until then no voice is no voice yet,
+// not none: the tick's R11 leaves Talk and a Reply alone.
+static bool s_begin_pending;
 static bool s_beepq;   // an alert landed and the last beep is old enough: beep once after the lock is released
 static bool s_wakeq;   // an alert landed: light a dark glass after the lock is released
 static bool s_beep_set;
@@ -122,7 +125,10 @@ static void change(void)
 // After any feed: queue its effect for leave(), then redraw if the model or the stack moved (UH pod_settle).
 static void settle(pod_out_t o)
 {
-    if (o.fx != POD_FX_NONE && s_fxn < FX_MAX) s_fxq[s_fxn++] = o;
+    if (o.fx != POD_FX_NONE && s_fxn < FX_MAX) {
+        s_fxq[s_fxn++] = o;
+        if (o.fx == POD_FX_VOICE_BEGIN) s_begin_pending = true;   // in the lock that put Talk or the Reply up
+    }
     (void)pod_ui_start(&s_pod, ms());   // Pets: after the first swarms of a link, enter tab 0 (device-local: no agent.open to the desktop)
     if (pod_ui_take_changed(&s_pod)) change();
 }
@@ -658,16 +664,21 @@ void pro_app_needs_text(const char *id, const char *text)
     leave();
 }
 
-// A Clarify press: a fresh request each, in the round's form. The card marks its send only once the press went, so a
-// send that did not go leaves its buttons on.
+// A Clarify press: a fresh request each, in the round's form. The card marks its send before the press goes, since the
+// answer may land before the send returns; a send that did not go ends that mark, its buttons on again.
 static void clarify_effect(const char *agent, const char *row)
 {
     char request[24];
     snprintf(request, sizeof request, "c-%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
-    if (!pro_cable_clarify(row, request)) return;
     pro_app_lock();
-    if (pod_ui_clarify(&s_pod, row, agent, request, ms())) change();
-    pro_app_unlock();
+    const bool marked = pod_ui_clarify(&s_pod, row, agent, request, ms());
+    if (marked) change();
+    leave();
+    if (!marked || pro_cable_clarify(row, request)) return;   // not marked: its page went meanwhile, the press is for nothing
+    pro_app_lock();
+    pod_ui_clarify_unsent(&s_pod, row, request);
+    change();
+    leave();
 }
 
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)
@@ -767,16 +778,17 @@ static void voice_begin_effect(const char *agent, const char *row)
         // s_updating: one of the two always sees the other, so a recording never starts over an accepted update.
         if (atomic_load(&s_updating)) { pro_voice_end(false); why = "Updating"; }
     }
+    pro_app_lock();
+    s_begin_pending = false;   // the begin ran: from here a voice that is not open is none
     if (why || !pro_voice_start_pending()) {
         // A start that was refused must not leave Talk up (a card's Reply: back on its page), and says why for a moment.
-        pro_app_lock();
         pod_ui_talk_over(&s_pod);
         const uint32_t now = ms();
         pod_ui_notice(&s_pod, why ? why : !s_linked ? "Not connected" : was_open ? "Still sending the last message" : "Can't talk right now", now);
         if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
         change();
-        pro_app_unlock();
     }
+    pro_app_unlock();
 }
 
 // R12: stopped before the recorder even started means nothing was recorded: cancel the start, say "Not sent".
@@ -892,18 +904,20 @@ void pro_app_button_press(void)
     if (s_button_woke) pro_app_wake();
     else pro_app_bump_activity();
     const bool updating = pod_ui_updating(&s_pod);
+    // A Reply still starting has no voice open yet: it ends as one that has, or the card would close under it and come back
+    const bool replying = pod_ui_replying(&s_pod);
+    if (!s_button_woke && !updating) pod_ui_navigated(&s_pod, ms());
     pro_app_unlock();
     if (s_button_woke || updating) return;   // the update screen ignores the button as it ignores touches
-    if (pro_voice_open()) {
+    if (replying || pro_voice_open()) {
         pro_voice_end(false);   // no lock held: it may notify pro_app and send on the cable
         pro_app_lock();
         if (pod_ui_talking(&s_pod) || pod_ui_replying(&s_pod)) pod_ui_talk_over(&s_pod);
         change();
-        pro_app_unlock();
+        leave();
         return;
     }
     pro_app_lock();
-    pod_ui_navigated(&s_pod);
     pod_out_t out = {0};
     if (pod_ui_card_up(&s_pod)) {
         (void)pod_ui_card_aside(&s_pod, ms());   // not within 0.7 s of a page that came by itself: the press was for what was there
@@ -932,23 +946,24 @@ void pro_app_tick(void)
 {
     const uint32_t now = ms();
     pro_voice_tick(now);
-    const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();   // read before the lock
-    if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
     pro_app_lock();
+    // Read under the lock, once: s_begin_pending is read with it, and both checks below judge the same voice.
+    const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();
+    if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
     // R11: Talk on screen with no recording behind it (the start failed, the link dropped) or one the 600 s cap
     // already stopped and sent. A later back must not abort a message that is already on its way.
     // A tapped stop is not that: the voice screen stays up, sending, until the agent's turn begins (pod_nav.c).
     // A card's Reply is drawn by the card, not as Talk: it ends here only with no voice behind it at all, since its
-    // send, the cap's too, stays up until its result.
-    if ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
-        (pod_ui_replying(&s_pod) && !voice_open)) {
+    // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice.
+    if (!s_begin_pending && ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
+                             (pod_ui_replying(&s_pod) && !voice_open))) {
         pod_ui_talk_over(&s_pod);
         change();
     }
     // A cross-task abort (link lost, side button, nav sync) can land between leave() and pro_voice_begin claiming
     // s_open, leaving a recording with no Talk screen. A voice with neither Talk, a card's Reply on the glass nor a sent
     // clip is that orphan.
-    const bool orphan = pro_voice_open() && !pro_voice_waiting() && !pod_ui_talking(&s_pod) &&
+    const bool orphan = voice_open && !voice_waiting && !pod_ui_talking(&s_pod) &&
                         !(pod_ui_replying(&s_pod) && pod_ui_card_up(&s_pod));
     // A row held back (a touch under 2 s old, a finger, Talk) takes the screen once that clears, the glass asleep or not.
     if (pod_ui_needs_take(&s_pod, now)) {
@@ -1211,6 +1226,7 @@ void pro_app_test_reset(void)
     s_linked = false;
     s_dirty = true;
     s_fxn = 0;
+    s_begin_pending = false;
     s_beepq = s_wakeq = s_beep_set = false;
     s_sqn = 0;
     s_libq.on = false;

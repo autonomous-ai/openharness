@@ -194,6 +194,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
         ESP_LOGE(TAG, "audio unavailable");
         return false;
     }
+    if (reply_id && strlen(reply_id) >= sizeof s_reply) return false;   // cut, it would name another row
     portENTER_CRITICAL(&s_mux);
     if (atomic_load(&s_active)) {
         portEXIT_CRITICAL(&s_mux);
