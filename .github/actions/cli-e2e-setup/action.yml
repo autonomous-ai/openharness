@@ -46,7 +46,7 @@ runs:
         zsh -fc 'autoload -U compaudit && compaudit'
     # Each install takes seconds; one that stalls is cut off after 3 minutes and tried again, 3 attempts at most.
     - shell: bash
-      run: bash scripts/npm-ci.sh cli 180
+      run: bash scripts/npm-bounded.sh cli 180 ci --no-audit --no-fund
     # The specs that run against the real backend (e2e/harness/realBackend.ts: shared tabs, socket
     # churn, the two-account spike) need it and its in-memory Mongo and Redis. Without them they
     # skip, and they did here until 2026-11-10: Desktop's Swarm then broke twice in production
@@ -64,10 +64,10 @@ runs:
       working-directory: cli
       run: |
         sudo bash ../scripts/apt-install.sh redis-server
-        bash ../scripts/npm-ci.sh ../backend 180
+        bash ../scripts/npm-bounded.sh ../backend 180 ci --no-audit --no-fund
         mkdir -p "$RUNNER_TEMP/test-services" && cd "$RUNNER_TEMP/test-services"
         echo '{"name":"test-services","private":true}' > package.json
-        MONGOMS_DISABLE_POSTINSTALL=1 REDISMS_DISABLE_POSTINSTALL=1 npm install --no-audit --no-fund mongodb-memory-server@10 redis-memory-server@0.12
+        MONGOMS_DISABLE_POSTINSTALL=1 REDISMS_DISABLE_POSTINSTALL=1 bash "$GITHUB_WORKSPACE/scripts/npm-bounded.sh" . 180 install --no-audit --no-fund mongodb-memory-server@10 redis-memory-server@0.12
         echo "mongodb-memory-server=$(node -p "require('mongodb-memory-server/package.json').version")" >> "$GITHUB_OUTPUT"
         echo "MONGOMS_DOWNLOAD_DIR=${{ runner.temp }}/mongodb-binaries" >> "$GITHUB_ENV"
         echo "HARNESS_E2E_SERVICES_DIR=$RUNNER_TEMP/test-services" >> "$GITHUB_ENV"
