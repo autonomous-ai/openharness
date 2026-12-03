@@ -6,9 +6,9 @@
 // 2026-11-30). Pure: every time is the caller's `now`, and what is drawn or sent is the caller's too. A row's state is of
 // its id, in RAM, for as long as the row is in the list: after a reboot or a replug every row waits in Notices.
 #define HT_NEEDS_MAX 8
-#define HT_NEEDS_DEAD_MS 700u       // P2: nothing takes a touch this long after the screen or its page came by itself
-#define HT_NEEDS_QUIET_MS 2000u     // P2: the last touch must be this old before it may
-#define HT_NEEDS_CLARIFY_MS 80000u  // P15: past the longest route's 75 s
+#define HT_NEEDS_DEAD_MS 700u       // nothing takes a touch this long after the screen or its page came by itself
+#define HT_NEEDS_QUIET_MS 2000u     // the last touch must be this old before a row takes the screen
+#define HT_NEEDS_CLARIFY_MS 80000u  // a Clarify's wait for its answer: past the longest route's 75 s
 #define HT_NEEDS_TEXT_BYTES 960     // the daemon's 959 B and the end
 #define HT_NEEDS_TEXT_LINES 48      // the lines of a whole text the letter keeps; past them it is cut
 #define HT_NEEDS_TEXT_RETRY_MS 1000u
@@ -82,7 +82,7 @@ bool ht_needs_tick(ht_needs_t *, uint32_t now);       // true: the 80 s are over
 void ht_needs_forget(ht_needs_t *);
 
 // The ids to hold: the page's row and the next row (none past the last), each only a card, and none unless `shown`
-// (the caller's needs_here(): the page is up, or under its own Reply recording, draft or message). Frees a slot holding
+// (the card screen is up, its Reply's recording too, which the screen draws itself). Frees a slot holding
 // neither; takes a free slot for each with none. `ask` gets the ids to ask now: a slot just taken, or one not held whose
 // last ask is 1 s old or more (asks back to 1). Returns how many (0..2).
 int ht_need_texts_sync(ht_need_texts_t *, const ht_needs_t *, bool shown, uint32_t now, char ask[2][16]);
@@ -99,4 +99,4 @@ bool ht_need_texts_forget(ht_need_texts_t *);
 int ht_needs_scroll_end(int lines, int window);                       // max(0, lines * 46 - window)
 // The page's scroll: from + travel, held to 0..ht_needs_scroll_end(lines, window).
 void ht_needs_scroll(ht_needs_t *, int from, int travel, int lines, int window);
-void ht_needs_scroll_reset(ht_needs_t *);  // the screen closed (✕, set aside): every row back to 0 (Q4)
+void ht_needs_scroll_reset(ht_needs_t *);  // the screen closed (✕, set aside): every page back to the top
