@@ -86,7 +86,7 @@ describe(`holdout scenario ${ID}`, () => {
     expect(base.port).not.toBe('')
     const scripts = (JSON.parse(repoFile('package.json')) as { scripts: Record<string, string> }).scripts
     expect(scripts['kelpmail:local']).toMatch(/^node vendor\/kelpmail-emulator\//)
-    expect(repoFile('docs/local-dev.md')).toContain('npm run kelpmail:local')
+    expect(repoFile(join('docs', 'local-dev.md'))).toContain('npm run kelpmail:local')
     // The emulator listens on the port .env.sample points at.
     expect(repoFile('vendor/kelpmail-emulator/index.js')).toContain(`DEFAULT_PORT = ${base.port}`)
   })

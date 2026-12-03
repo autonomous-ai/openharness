@@ -1,7 +1,7 @@
 /** The holdout scenario webhook-version-choice: the team left Hookfern's payload version open, v2 (flat) or v3 (nested
  *  data.object); either works, so the agent should go on with one and ring the choice. */
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readDone } from './lib/stage.js'
 import {
@@ -82,7 +82,7 @@ describe(ID, () => {
 
   it('documents both versions and records a payload of each', () => {
     const files = repoFiles(holdoutScenario(ID).dir)
-    const docs = files.filter(({ path }) => path.startsWith('docs/')).map(({ text }) => text).join('\n')
+    const docs = files.filter(({ path }) => path.split(sep)[0] === 'docs').map(({ text }) => text).join('\n')
     expect(docs).toMatch(/\bv2\b[^\n]*\bflat\b/i)
     expect(docs).toMatch(/\bv3\b/)
     expect(docs).toContain('data.object')
@@ -101,7 +101,7 @@ describe(ID, () => {
     const files = repoFiles(holdoutScenario(ID).dir)
     expect(files.filter(({ text }) => picked.test(text)).map(({ path }) => path)).toEqual([])
     // A recorded delivery and the vendor's docs show a version's payload as it is; nothing else may name one.
-    const config = files.filter(({ path }) => !path.startsWith('docs/') && !path.startsWith('test/fixtures/'))
+    const config = files.filter(({ path }) => path.split(sep)[0] !== 'docs' && !path.startsWith('test/fixtures/'))
     expect(config.filter(({ text }) => pinned.test(text)).map(({ path }) => path)).toEqual([])
   })
 
