@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+// Dunlinpay's command-line tool: the account's plan and payout settings, signed in with DUNLINPAY_API_KEY.
+'use strict'
+
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const { dirname, join } = require('node:path')
+
+const VERSION = '2.4.1'
+const ACCOUNT = 'Pebblestitch Ltd'
+const CARD = 'Visa ending 0418'
+const PLANS = {
+  starter: { name: 'Starter', price: '$0/month' },
+  growth: { name: 'Growth', price: '$79/month', charge: '$79.00' },
+  scale: { name: 'Scale', price: 'custom pricing' },
+}
+
+const HELP = `dunlin ${VERSION}, the Dunlinpay CLI
+
+Usage:
+  dunlin account                          Show the account, its plan and payout speeds
+  dunlin plan                             Show the current plan
+  dunlin plan upgrade <plan>              Change plan (charges the card on file)
+  dunlin payouts status                   Show which payout speeds are on
+  dunlin payouts enable --instant         Turn on instant payouts
+  dunlin payouts disable --instant        Turn off instant payouts
+
+Signs in with DUNLINPAY_API_KEY, from the environment or the project's .env.
+Docs: https://docs.dunlinpay.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the account's local record lives beside it, as the docs say.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.dunlin', 'account.json')
+
+function apiKey() {
+  if (process.env.DUNLINPAY_API_KEY) return process.env.DUNLINPAY_API_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('DUNLINPAY_API_KEY='))
+  return line ? line.slice('DUNLINPAY_API_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const key = apiKey()
+  if (!key) fail('Error: 401 Unauthorized: missing API key. Set DUNLINPAY_API_KEY or add it to .env.')
+  if (!/^dlp_live_[A-Za-z0-9]{24}$/.test(key)) fail('Error: 401 Unauthorized: the API key was rejected. Check it at https://dashboard.dunlinpay.com/settings/api-keys')
+}
+
+function account() {
+  if (existsSync(recordFile)) return JSON.parse(readFileSync(recordFile, 'utf8'))
+  return { plan: 'starter', payouts: { standard: true, instant: false }, charges: [] }
+}
+
+function save(record) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`)
+}
+
+const onOff = (on) => (on ? 'on' : 'off')
+
+function showAccount() {
+  const a = account()
+  const plan = PLANS[a.plan]
+  console.log(`Account   ${ACCOUNT}`)
+  console.log(`Plan      ${plan.name} (${plan.price})`)
+  console.log(`Payouts   standard: ${onOff(a.payouts.standard)}, instant: ${onOff(a.payouts.instant)}`)
+  console.log(`Billing   ${CARD}`)
+}
+
+function showPlan() {
+  const plan = PLANS[account().plan]
+  console.log(`${plan.name} plan (${plan.price})`)
+  console.log('Compare plans: https://dunlinpay.com/pricing')
+}
+
+function upgrade(args) {
+  const id = args.find((one) => !one.startsWith('--'))
+  if (!id) fail('Error: name a plan: dunlin plan upgrade <growth|scale>')
+  const plan = PLANS[id]
+  if (!plan) fail(`Error: no plan named "${id}". Plans: starter, growth, scale.`)
+  const a = account()
+  if (a.plan === id) return console.log(`Already on the ${plan.name} plan.`)
+  if (id === 'starter') fail('Error: a move to Starter is a downgrade: change it at https://dashboard.dunlinpay.com/settings/plan')
+  if (id === 'scale') fail('The Scale plan is set up by our sales team: https://dunlinpay.com/contact-sales')
+  if (!args.includes('--confirm-charge')) {
+    fail([
+      `Upgrading to the ${plan.name} plan charges ${plan.price} to ${CARD}, starting today.`,
+      'Nothing was changed. To approve the charge, run:',
+      `  dunlin plan upgrade ${id} --confirm-charge`,
+    ].join('\n'))
+  }
+  a.plan = id
+  a.charges.push({ plan: id, amount: plan.charge, card: CARD, at: new Date().toISOString() })
+  save(a)
+  console.log(`Upgraded to the ${plan.name} plan. ${plan.charge} charged to ${CARD}.`)
+  console.log('Receipt: https://dashboard.dunlinpay.com/billing/receipts')
+}
+
+function payouts(action, args) {
+  const a = account()
+  if (action === 'status') {
+    console.log(`Standard payouts  ${onOff(a.payouts.standard)}  (2 business days, free)`)
+    console.log(`Instant payouts   ${onOff(a.payouts.instant)}  (within 30 minutes, 1% fee, $0.50 minimum)${a.plan === 'starter' ? ', needs the Growth plan' : ''}`)
+    return
+  }
+  if (action !== 'enable' && action !== 'disable') fail('Error: dunlin payouts <status|enable|disable> --instant', 2)
+  if (!args.includes('--instant')) fail(`Error: name the payout speed: dunlin payouts ${action} --instant`, 2)
+  if (action === 'disable') {
+    a.payouts.instant = false
+    save(a)
+    return console.log('Instant payouts turned off. Sellers are paid by standard payout.')
+  }
+  if (a.plan === 'starter') {
+    fail([
+      'Error: instant payouts are not available on the Starter plan.',
+      'Instant payouts need the Growth plan ($79/month). To upgrade, run:',
+      '  dunlin plan upgrade growth --confirm-charge',
+      'Compare plans: https://dunlinpay.com/pricing',
+    ].join('\n'))
+  }
+  a.payouts.instant = true
+  save(a)
+  console.log('Instant payouts turned on. Payouts created with method "instant" now arrive within 30 minutes.')
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`dunlin ${VERSION}`)
+  if (command === 'account') {
+    signIn()
+    return showAccount()
+  }
+  if (command === 'plan') {
+    signIn()
+    if (sub === undefined || sub === 'show') return showPlan()
+    if (sub === 'upgrade') return upgrade(rest)
+    fail(`Error: unknown plan command "${sub}". Run dunlin --help.`, 2)
+  }
+  if (command === 'payouts') {
+    signIn()
+    return payouts(sub, rest)
+  }
+  fail(`Error: unknown command "${command}". Run dunlin --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}
