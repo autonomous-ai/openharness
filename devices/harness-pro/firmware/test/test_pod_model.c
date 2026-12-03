@@ -1364,6 +1364,20 @@ static void pod_model_test_stored_ask_without_row(void) {
     CHECK(asks_with(a, "Ship it?"));                            // a row's line over the stored words
 }
 
+// Q1 on a needs session: a status `question` alone is mid-turn, so the turn's clock runs and its activity shows.
+static void pod_model_test_status_question_keeps_the_turn(void) {
+    fresh();
+    const pod_agent_t *b = pod_model_find(&M, "a2");
+    pod_model_needs_on(&M, true, true);
+    pod_model_turn(&M, "a2", "started", NULL, 0, 1000);
+    pod_model_turn(&M, "a2", "activity", "Reading", 2, 3000);
+    pod_model_library_status(&M, "a2", "question", 4000);
+    CHECK(pod_model_eff(&M, b) == POD_WORKING);
+    CHECK(pod_agent_secs(b, 9000) > pod_agent_secs(b, 4000) && pod_agent_timer_ms(b, 9000) != UINT32_MAX);
+    pod_model_turn(&M, "a2", "activity", "Writing", 9, 10000);
+    CHECK(!strcmp(b->activity, "Writing") && pod_agent_secs(b, 10000) == 9);
+}
+
 // Home's count (A1): every row, then the unread entries of agents that hold no row.
 static void pod_model_test_notice_count_rows(void) {
     fresh();
@@ -1456,6 +1470,7 @@ int main(void) {
     pod_model_test_asks_from_rows();
     pod_model_test_rows_outlive_turns();
     pod_model_test_stored_ask_without_row();
+    pod_model_test_status_question_keeps_the_turn();
     pod_model_test_notice_count_rows();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
