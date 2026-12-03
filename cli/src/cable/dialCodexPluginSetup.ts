@@ -64,8 +64,9 @@ export interface DialCodexPluginSetupDeps {
   /** Whether a Codex process may run on this computer, Harness's own commands of Codex aside (devices/codexRunning.ts
    *  codexMayRun); true when that cannot be told. Asked only while a home's swap is due, once a pass. */
   codexRuns(): Promise<boolean>
-  /** Waits while a command of Codex's that Harness runs, in any process, is within its time: true once none runs, false
-   *  when one still runs past its time. Never rejects. */
+  /** Waits, for a bounded time, while a command of Codex's that Harness runs, in any process, is within its time: true
+   *  once none runs, false when one still runs past its time or past that wait, or the record cannot be read. Never
+   *  rejects. */
   free(): Promise<boolean>
   /** One line for the devices' log, in fixed words. */
   log(line: string): void
@@ -121,8 +122,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   const owed = new Set<string>()
   /** Whether held(), or a step of this pass, met a command that is not over or could not be recorded. */
   let heldNow = false
-  /** Whether that was held() or a command that runs, not one that could not be recorded: the pass runs again once
-   *  Codex's turn is free. */
+  /** Whether that was held() or a step's command that runs, not a step's command that could not be recorded: the pass
+   *  runs again once Codex's turn is free. held() cannot tell a record it cannot read from a command, and free() then
+   *  answers false at once. */
   let turnHeld = false
   /** Whether free() is waited for: one wait at a time. */
   let freeing = false

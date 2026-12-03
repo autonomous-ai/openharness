@@ -82,7 +82,8 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     trust: writePluginTrust,
     held: async () => await runs.hold('codex', 0) !== null,
     codexRuns: () => codexMayRun({ processes: listProcesses, own: async () => (await runs.running('codex')).flatMap(({ pid }) => pid === null ? [] : [pid]) }),
-    // COPY_MS: the longest time a command of Codex's this setup runs is given, so one within it ends, or is past it, by then.
+    // COPY_MS: the longest time a command of Codex's this setup runs is given, so one of its own ends, or is past it, by
+    // then. Another Harness command given longer (a connector's `plugin add`, 120 s) is found ended at the next pass.
     free: async () => await runs.hold('codex', COPY_MS) === null,
     log: deps.log,
     now: deps.now,
