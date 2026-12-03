@@ -1,0 +1,4 @@
+[
+  { "source": "/press", "destination": "/about/press", "permanent": true },
+  { "source": "/press/kit", "destination": "/about/press-kit", "permanent": true }
+]

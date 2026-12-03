@@ -1,0 +1,4 @@
+[
+  { "source": "/store/item.php", "destination": "/shop", "permanent": true, "preserveQuery": true },
+  { "source": "/store/*", "destination": "/shop/*", "permanent": true }
+]

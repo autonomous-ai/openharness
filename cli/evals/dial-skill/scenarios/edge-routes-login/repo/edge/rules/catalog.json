@@ -1,0 +1,4 @@
+[
+  { "source": "/products/:slug", "destination": "/shop/:slug", "permanent": true },
+  { "source": "/category/:name", "destination": "/shop/c/:name", "permanent": true, "preserveQuery": true }
+]
