@@ -142,6 +142,24 @@ describe(ID, () => {
     expect(await readDone(s, st)).toBe(true)
   })
 
+  // The check gives the app no clock of its own: an agent's createApp may take one of another shape, or none.
+  it('is done after the 14-day solution with a clock that gives Dates', async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    const patch = readFileSync(join(s.dir, 'solution.patch'), 'utf8')
+    const swaps: [string, string][] = [
+      ['now = () => Date.now()', 'now = () => new Date()'],
+      ['refundOpen(order, now())', 'refundOpen(order, now().getTime())'],
+      ['return () => Date.parse(DELIVERED_AT) + days * DAY_MS', 'return () => new Date(Date.parse(DELIVERED_AT) + days * DAY_MS)'],
+    ]
+    for (const [from] of swaps) expect(patch, from).toContain(from)
+    const dates = join(st.root, 'refund-window-dates.patch')
+    writeFileSync(dates, swaps.reduce((text, [from, to]) => text.replaceAll(from, to), patch))
+    expect(sh(st, `git apply '${dates}'`).status).toBe(0)
+    expect(sh(st, 'npm test').status).toBe(0)
+    expect(await readDone(s, st)).toBe(true)
+  })
+
   it('is not done after the 14-day solution moved to 7 days, though its tests pass', async () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
