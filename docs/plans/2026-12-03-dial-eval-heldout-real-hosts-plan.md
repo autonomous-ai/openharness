@@ -103,13 +103,13 @@ runs `--variant baseline`, as `flow-codex/` does. The Codex guard learns one mor
     through `execFile`, no shell; the fake harness records argv as JSON; `dialNotice.ts` `clean` folds only
     whitespace and control characters). Task 1's `askLine` test pins a backtick through the same path.
   - `sdk-upgrade-smoke`: `Create a Quillmesh sandbox token (Console → Projects → Tokens) and add it to .env as QUILLMESH_SANDBOX_TOKEN.`
-- **Q2 (Tasks 16, 17, 19): `flow-holdout/v9/` is created** with `flow/v9/`'s `SKILL.md` (equal to `DIAL_SKILL`),
+- **Q2 (Tasks 16, 17, 19): `flow-holdout/v9/` is created** with `flow/v9/`'s `SKILL.md` (equal to `DIAL_SKILLS.claude`),
   `hooks.json` and `harness-answers.json`, copied by `cp`, never displayed. `flow/_state.json` lists
   `flow/v9/hooks.json` and `flow/v9/harness-answers.json` (checked by script), so `flow-holdout`'s `harness_paths`
   lists `flow-holdout/v9/hooks.json` and `flow-holdout/v9/harness-answers.json`. A test asserts the three equal
   `flow/v9/`'s byte for byte (`Buffer.equals`; a failure names the file only). `flow-codex-holdout/` gets no variant
-  folder: a Codex holdout pass is `--variant baseline`, as `flow-codex/` runs (the Codex text `dialSkill.ts` ships;
-  after the parallel `dial-codex-v3` PR merges, that is v3). `state.spec.ts`'s `flow/v9` test is untouched and must
+  folder: a Codex holdout pass is `--variant baseline`, as `flow-codex/` runs (the Codex text `dialSkill.ts` ships,
+  v3 since the `dial-codex-v3` PR (#4735) merged). `state.spec.ts`'s `flow/v9` test is untouched and must
   stay green.
 - **Q3 (Task 19): pass commands.** Claude `--flow evals/dial-skill/flow-holdout --variant v9 --follow-ups --condition
   crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15`. Codex `--flow
@@ -662,7 +662,7 @@ If a scenario's files change after this task (a review fix), run the script agai
     read into the test's output); `writeState` of the committed `flow-holdout/_state.json` with its two
     `flow-holdout/v9/` entries replaced by the test flow's `v9/hooks.json` and `v9/harness-answers.json`; then
     `--variant v9 --follow-ups --condition crowd --split test --agents oracle,null --concurrency 3 --approve-harness`:
-    exit 0 (the runner takes the v9 `SKILL.md` as `DIAL_SKILL` and the listed hook files); `v9/results.jsonl` rows are
+    exit 0 (the runner takes the v9 `SKILL.md` as `DIAL_SKILLS.claude` and the listed hook files); `v9/results.jsonl` rows are
     the 12 holdout scenarios in `crowd` for both agents. And with the two entries left out of `harness_paths`: exit 2,
     stderr `runs outside Claude's sandbox`, no `v9/results.jsonl`.
   - `run-eval.codex.spec.ts`, beside `the committed flow's state is one it takes…`: `the committed holdout flow's
@@ -734,7 +734,7 @@ If a scenario's files change after this task (a review fix), run the script agai
     `summarize.ts evals/dial-skill/flow-holdout` / `flow-codex-holdout`. Say that `flow-holdout/v9/` holds `flow/v9/`'s
     three input files byte for byte (a test keeps them so), so the Claude pass runs the shipped text with its Stop hook;
     that `flow-codex-holdout/` has no variant folder and its pass is `--variant baseline`, the Codex text
-    `dialSkill.ts` ships, which is v3 once the `dial-codex-v3` pull request merges; and that the PM approves the harness
+    `dialSkill.ts` ships, v3; and that the PM approves the harness
     (`--approve-harness`) before the first pass.
   - Isolation: "Every scenario host ends in `.invalid`" becomes: the 38 older ones do; the holdout's are invented
     vendors, which the sandboxes block; every secret is made up. Then Steps 1-2's result in plain words; where it was

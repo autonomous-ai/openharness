@@ -274,12 +274,12 @@ the fakes exit without a terminal).
   changes, and no file under `flow/` or `flow-codex/` other than the two `_state.json` is read or written. Their
   `harness_sha` is left for the PM's `--approve-harness`.
 - **Variants** (PM: measure the shipped text). The PR creates `flow-holdout/v9/` with `flow/v9/`'s `SKILL.md`,
-  `hooks.json` and `harness-answers.json` copied byte for byte (v9's `SKILL.md` is what `dialSkill.ts` ships; the best
+  `hooks.json` and `harness-answers.json` copied byte for byte (v9's `SKILL.md` is what `dialSkill.ts` ships to Claude Code; the best
   round, v5, holds another text, which the runner refuses), its two hook files listed in `flow-holdout`'s
   `harness_paths`, and a test that the three files equal `flow/v9/`'s byte for byte. Copied by a script, unread.
   `flow-codex-holdout/` gets no variant folder: a Codex holdout pass is `--variant baseline`, as `flow-codex/` runs,
-  i.e. the Codex text `dialSkill.ts` ships (after the parallel `dial-codex-v3` PR merges, that is v3; if it lands in
-  `main` first, this branch rebases and the Codex stage takes the Codex text). The README says so. The holdout is read once per shipped
+  i.e. the Codex text `dialSkill.ts` ships, v3 since the `dial-codex-v3` PR (#4735) merged; this branch is rebased on
+  it, so the Codex stage takes the Codex text. The README says so. The holdout is read once per shipped
   skill text and engine, in `crowd`, as counts; it never chooses or tunes a round. That is a README rule; the runner
   enforces only what it does today.
 - **Runner and summary.** Unchanged in what they compute. The builder checks that both work on a flow whose `train_ids`

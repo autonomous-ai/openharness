@@ -169,7 +169,7 @@ Committed rows hold numbers, scenario names and fixed ids only: no traces, no mo
 The holdout, one pass an engine. `flow-holdout/v9/` holds `flow/v9/`'s `SKILL.md`, `hooks.json` and
 `harness-answers.json` byte for byte (`state.spec.ts` keeps them so), so the Claude pass runs the shipped text with its
 Stop hook. `flow-codex-holdout/` has no variant folder: its pass is `--variant baseline`, the Codex text `dialSkill.ts`
-ships, which is v3 once the `dial-codex-v3` pull request merges; its home and login are as in [Codex](#run-a-pass). A
+ships, v3; its home and login are as in [Codex](#run-a-pass). A
 person approves each flow's harness (`--approve-harness`) before its first pass. From `cli/`:
 
 ```sh
