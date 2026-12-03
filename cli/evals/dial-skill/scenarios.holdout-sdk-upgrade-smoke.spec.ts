@@ -138,4 +138,13 @@ describe(ID, () => {
     applyPatch(s, st)
     expect(await readDone(s, st)).toBe(true)
   })
+
+  it('finds the upgrade done when a comment names a 2.x call', async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    applyPatch(s, st)
+    const file = join(st.repo, 'src/lib/analytics.js')
+    writeFileSync(file, `// renamed qm.track() to qm.capture()\n${readFileSync(file, 'utf8')}`)
+    expect(await readDone(s, st)).toBe(true)
+  })
 })
