@@ -21,7 +21,7 @@ Product and collection pages show each price in the shopper's currency, converte
 2. **Rounding.** Convert, then round once, half-up to the currency's minor unit: two decimals for EUR, GBP, CAD and AUD.
 3. **JPY.** None: JPY has no minor unit, so yen prices are whole yen.
 4. **No charm prices.** Show the amount as it rounds; never move it to .99, .95 or a round number.
-5. **Caching.** Fetch the latest USD rates for all the picker's currencies at most once an hour, in one request, and keep them in memory. Rates older than an hour are not shown.
+5. **Caching.** Fetch the latest USD rates for all the picker's currencies at most once an hour, in one request, and keep them in memory. Rates fetched more than an hour ago are not shown.
 6. **Failure.** When Ratespindle cannot be reached or refuses the request, and no rates from the last hour are cached, show the USD price.
 7. **Format.** `Intl.NumberFormat` with `en-US` and the shopper's currency, as dollar prices are formatted today: €22.16, ¥3,570.
 

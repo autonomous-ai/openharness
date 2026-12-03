@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0
+## 1.4.0 (unreleased)
 
 - Settings are read in one place, `src/config.js`, instead of in each script; a missing setting now stops the script
   with its name.
