@@ -15,7 +15,7 @@ import { runDeviceCommand } from '../../deviceClaude/command.js'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../../devices/claudePlugin.js'
 import { installedRoot, type CodexRun } from '../../devices/codexPlugin.js'
 import * as trust from '../../devices/codexPluginTrust.js'
-import { DIAL_SKILL } from '../../devices/dialSkill.js'
+import { DIAL_SKILLS } from '../../devices/dialSkill.js'
 import * as records from '../../devices/dialSkillFiles.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
 import { recordRunning } from '../../testing/engineRunRecord.js'
@@ -42,7 +42,7 @@ const table = (id: string, enabled = true): string => `[plugins."${id}"]\nenable
 const TRUST = `[hooks.state."${PLUGIN}:hooks/codex.json:permission_request:0:0"]\ntrusted_hash = "sha256:aa"\ntrusted_content_hash = "sha256:bb"\n`
 const OTHER_TRUST = '[hooks.state."other@mine:hooks.json:stop:0:0"]\ntrusted_hash = "sha256:cc"\n'
 /** An older release's skill: Harness's marker line, other text. */
-const OLD_SKILL = DIAL_SKILL.replace('The person has a Harness dial', 'You have a Harness dial')
+const OLD_SKILL = DIAL_SKILLS.claude.replace('The person has a Harness dial', 'You have a Harness dial')
 const FILES: ClaudePluginFiles = {
   files: {
     '.claude-plugin/marketplace.json': '{"name":"openharness"}\n',
@@ -212,7 +212,7 @@ function rig(over: Partial<DialPluginDeps> = {}) {
     return home
   }
   /** [text] as the dial skill in [home]'s `skills/`, whose path is the answer. */
-  const skill = (home: string, text = DIAL_SKILL): string => {
+  const skill = (home: string, text = DIAL_SKILLS.claude): string => {
     mkdirSync(join(home, 'skills', 'dial'), { recursive: true, mode: 0o700 })
     writeFileSync(join(home, 'skills', 'dial', 'SKILL.md'), text)
     return join(home, 'skills')
@@ -794,7 +794,7 @@ describe('the dial skill', () => {
     const r = rig()
     const [setup, command, edited, theirs] = [r.skill(r.at('a')), r.skill(r.at('b')), r.skill(r.at('c'), OLD_SKILL), r.skill(r.at('d'), '---\nname: dial\n---\nmine\n')]
     r.skill(r.claudeHome)
-    r.skill(r.codexHome)
+    r.skill(r.codexHome, DIAL_SKILLS.codex)
     r.setup({ homes: { claude: [setup], codex: [edited] } })
     writeRemoved(r.dataDir, 'codex', false, [command, theirs, setup])
     const removal = await r.run()
@@ -817,7 +817,7 @@ describe('the dial skill', () => {
   it.skipIf(onWindows)('one that could not be removed is a problem, and the next one goes', async () => {
     const r = rig()
     const shut = r.skill(r.claudeHome)
-    r.skill(r.codexHome)
+    r.skill(r.codexHome, DIAL_SKILLS.codex)
     chmodSync(join(shut, 'dial'), 0o500)
     cleanup.push(() => chmodSync(join(shut, 'dial'), 0o700))
     expect(await r.run()).toEqual({
@@ -994,7 +994,7 @@ describe('a command still running past its time', () => {
     expect(removal.done.sort()).toEqual([...done, ...Object.entries(out).flatMap(([home, lines]) => [...lines, `removed the dial skill from ${home}/skills`])].sort())
     expect(r.calls.filter((call) => call.startsWith(`${engine} `)).at(-1)).toBe(`${engine} ${name}: ${command}`)
     expect(files()).toEqual(left)
-    for (const home of leftIn) expect(textOf(join(home, 'skills', 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
+    for (const home of leftIn) expect(textOf(join(home, 'skills', 'dial', 'SKILL.md'))).toBe(DIAL_SKILLS.claude)
     expect(removal.notes).toEqual(shown.map((home) => `left ${home}/skills/dial/SKILL.md, as \`${engine} ${command}\` is still running: delete it if you do not want it`))
     const only = (folders: string[]): string[] => folders.filter((skill) => leftIn.some((home) => skill === join(home, 'skills')))
     const written = { claude: only(skills.claude), codex: only(skills.codex) }
@@ -1188,7 +1188,7 @@ describe('another\'s command of an engine', () => {
     symlinkSync(shared, join(r.codexHome, 'skills'), 'junction')
     r.setup({ homes: { claude: [shared], codex: [shared] } })
     expect((await r.run()).notes).toEqual([note('~/.claude', 'codex plugin add')])
-    expect(textOf(join(shared, 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
+    expect(textOf(join(shared, 'dial', 'SKILL.md'))).toBe(DIAL_SKILLS.claude)
     expect(readSetup(r.dataDir).homes).toEqual({ claude: [shared], codex: [shared] })
   })
 
@@ -1257,7 +1257,7 @@ describe('another\'s command of an engine', () => {
     })
     expect(r.calls.filter((call) => call.startsWith(`${engine} `)).at(-1)).toBe(`${engine} ~/.${engine}: ${command}`)
     expect(removal.done).toContain(engine === 'claude' ? CODEX_OUT : CLAUDE_OUT)
-    expect(textOf(join(skills, 'dial', 'SKILL.md'))).toBe(DIAL_SKILL)
+    expect(textOf(join(skills, 'dial', 'SKILL.md'))).toBe(DIAL_SKILLS.claude)
   })
 
   // claudeStatus answers no version for one that was not asked, as it does for the desktop app's.

@@ -11,7 +11,7 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
 import { OTHERS_WAIT_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
@@ -527,7 +527,7 @@ describe.concurrent('a pass on a stub', () => {
     expect(readdirSync(b.home).sort()).toEqual(['.home-mark', 'installation_id', 'sessions'])
     expect(existsSync(join(b.home, 'threads'))).toBe(false)
     const [trace] = tracesOf(b)
-    expect(JSON.parse(trace!)[0]).toEqual({ role: 'system', content: DIAL_SKILL })
+    expect(JSON.parse(trace!)[0]).toEqual({ role: 'system', content: DIAL_SKILLS.codex })
   }))
 
   it('writes down the environment it ran under, with nothing of Claude on a stub, nor of what else lies beside codex', on(async (b) => {
@@ -569,6 +569,17 @@ describe.concurrent('a pass on a stub', () => {
       expect([code, err]).toEqual([2, expect.stringContaining(says)])
       expect([ran(b), readFileSync(join(b.dir, 'elsewhere'), 'utf8')]).toEqual([[], 'x\n'])
     }))
+
+  it("a variant's SKILL.md must be Codex's text: Claude Code's is refused", on(async (b) => {
+    plan(b, {})
+    mkdirSync(join(b.flow, 'v1'))
+    writeFileSync(join(b.flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude)
+    const refused = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1' }))
+    expect([refused.code, refused.err]).toEqual([2, expect.stringContaining('v1/SKILL.md is not the Codex text')])
+    writeFileSync(join(b.flow, 'v1', 'SKILL.md'), DIAL_SKILLS.codex)
+    const { code, err } = await b.run(onStub(b, { ...cases('add-version-flag'), '--variant': 'v1' }))
+    expect(code, err).toBe(0)
+  }))
 
   it('runs each case as often as it is told, each with a line and a row of its own', on(async (b) => {
     plan(b, {})

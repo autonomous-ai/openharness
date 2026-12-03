@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
+import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
 import { DIAL_START_LINE, ownSkillIn, runStart, startOutput } from './start.js'
 
 const LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the dial skill and follow it. Not for finished work or progress.'
@@ -68,7 +68,7 @@ describe('the line', () => {
 describe('ownSkillIn', () => {
   it('is true for Harness\'s skill in the home', () => {
     const home = folder()
-    expect(writeSkill(skillsFolderOf(home, true)!)).toBe('written')
+    expect(writeSkill(skillsFolderOf(home, true)!, 'claude')).toBe('written')
     expect(ownSkillIn(home)).toBe(true)
   })
 
@@ -81,7 +81,7 @@ describe('ownSkillIn', () => {
   // An Orca profile's skills/ links to ~/.claude/skills.
   it.skipIf(process.platform === 'win32')('is true through a skills/ that links to another home\'s folder', () => {
     const other = folder()
-    skillIn(other, DIAL_SKILL)
+    skillIn(other, DIAL_SKILLS.claude)
     const home = folder()
     symlinkSync(join(other, 'skills'), join(home, 'skills'))
     expect(ownSkillIn(home)).toBe(true)
@@ -91,9 +91,9 @@ describe('ownSkillIn', () => {
     ['no skills/', () => {}],
     ['no dial/', (home) => mkdirSync(join(home, 'skills'))],
     ['the person\'s own SKILL.md without the marker', (home) => skillIn(home, PERSONS)],
-    ['the skill as CRLF', (home) => skillIn(home, DIAL_SKILL.replaceAll('\n', '\r\n'))],
+    ['the skill as CRLF', (home) => skillIn(home, DIAL_SKILLS.claude.replaceAll('\n', '\r\n'))],
     ['skills a file', (home) => writeFileSync(join(home, 'skills'), 'not a folder')],
-    ['a skill in another home only', () => skillIn(folder(), DIAL_SKILL)],
+    ['a skill in another home only', () => skillIn(folder(), DIAL_SKILLS.claude)],
   ])('is false: %s', (_name, arrange) => {
     const home = folder()
     arrange(home)
@@ -102,7 +102,7 @@ describe('ownSkillIn', () => {
 
   it.skipIf(process.platform === 'win32')('is false for a link at dial/SKILL.md to Harness\'s text', () => {
     const other = folder()
-    skillIn(other, DIAL_SKILL)
+    skillIn(other, DIAL_SKILLS.claude)
     const home = folder()
     mkdirSync(join(home, 'skills', 'dial'), { recursive: true })
     symlinkSync(join(other, 'skills', 'dial', 'SKILL.md'), join(home, 'skills', 'dial', 'SKILL.md'))

@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { MIN_CODEX } from '../src/devices/codexPlugin.js'
-import { DIAL_PLUGIN_ID, DIAL_SKILL } from '../src/devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS } from '../src/devices/dialSkill.js'
 import { engineRunner } from '../src/lib/engineCommand.js'
 import { outputFolder } from '../src/lib/engineRuns.js'
 import { writeExecutable } from '../src/testing/executableFixture.js'
@@ -230,7 +230,7 @@ describe('a command of Codex that was left running', () => {
     // Something of Harness's in Codex: its skill. The plugin's turn is the left command's.
     expect(await run('device', 'codex', 'enable')).toEqual({ code: 1, out: '', err: LINE })
     const skill = join(d.env.CODEX_HOME!, 'skills', 'dial', 'SKILL.md')
-    expect(read(skill)).toBe(DIAL_SKILL)
+    expect(read(skill)).toBe(DIAL_SKILLS.codex)
 
     const { code, out, err } = await run('uninstall', '--yes')
     expect(code, `${out}\n${err}`).toBe(1)
@@ -242,7 +242,7 @@ describe('a command of Codex that was left running', () => {
     await until('the daemon to go', () => !IsolatedDaemon.alive(master), 15_000)
     expect([harness, join(bin, 'harness'), join(home, '.config', 'systemd', 'user', 'harnessd.service')].filter(existsSync)).toEqual([])
     // Its home's files are left as they are while it may write them.
-    expect(read(skill)).toBe(DIAL_SKILL)
+    expect(read(skill)).toBe(DIAL_SKILLS.codex)
     expect(codex.pluginCalls()).toEqual([ADD.join(' ')])
 
     expect(codex.untouched()).toBe(true)

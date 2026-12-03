@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseToml } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL } from '../devices/dialSkill.js'
+import { DIAL_SKILLS } from '../devices/dialSkill.js'
 import { readOrcaConnected, readPluginHomes, readRemoved, writePluginHomes, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
 import { askDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
@@ -251,7 +251,7 @@ const skillAt = (home: string) => join(home, 'skills', 'dial', 'SKILL.md')
 const answers = (dataDir: string): unknown => JSON.parse(readFileSync(join(dataDir, 'dial-skill.json'), 'utf8'))
 
 /** [text] at the dial skill's path in [home]; returns the resolved skills folder, as the devices service lists it. */
-function skillIn(home: string, text = DIAL_SKILL): string {
+function skillIn(home: string, text = DIAL_SKILLS.claude): string {
   mkdirSync(dirname(skillAt(home)), { recursive: true })
   writeFileSync(skillAt(home), text)
   return realpathSync(join(home, 'skills'))
@@ -736,7 +736,7 @@ describe('the dial skill', () => {
   it('claude enable writes the skill into the default home and records the folder it wrote', async () => {
     const dataDir = folder()
     expect(await device(['claude', 'enable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILLS.claude)
     expect(answers(dataDir)).toEqual({ homes: { claude: [realpathSync(join(claudeHome, 'skills'))], codex: [] } })
   })
 
@@ -767,7 +767,7 @@ describe('the dial skill', () => {
       expect(await device([engine, 'enable'], { dataDir, codexHome }), engine).toEqual({ code: 0, out: [], err: [] })
       const home = engine === 'claude' ? claudeHome : codexHome
       expect(answers(dataDir), engine).toEqual({ homes: { claude: [], codex: [], [engine]: [realpathSync(join(home, 'skills'))] } })
-      for (const skills of cleared) expect(readFileSync(join(skills, 'dial', 'SKILL.md'), 'utf8'), engine).toBe(DIAL_SKILL)
+      for (const skills of cleared) expect(readFileSync(join(skills, 'dial', 'SKILL.md'), 'utf8'), engine).toBe(DIAL_SKILLS[engine])
       // Made as a skill's own folder is: this account's alone.
       expect(statSync(cleared[1]).mode & 0o777, engine).toBe(0o700)
       expect(existsSync(dirname(gone)), engine).toBe(false)
@@ -783,7 +783,7 @@ describe('the dial skill', () => {
     writeFileSync(join(dataDir, 'dial-skill-homes.json'), JSON.stringify({ claude: [], codex: [skillIn(old)] }))
     expect(await device(['codex', 'disable'], { dataDir })).toEqual({ code: 0, out: [], err: [] })
     for (const home of homes) expect(existsSync(skillAt(home)), home).toBe(false)
-    expect(readFileSync(skillAt(old), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(old), 'utf8')).toBe(DIAL_SKILLS.claude)
     // The service's record is only read: its one writer is the service.
     expect(readFileSync(join(dataDir, 'dial-setup.json'))).toEqual(setup)
   })
@@ -806,7 +806,7 @@ describe('the dial skill', () => {
 
       rmSync(skillAt(listed))
       expect(await device([engine, 'enable'], { dataDir, codexHome }), engine).toEqual(unread)
-      expect(readFileSync(skillAt(home), 'utf8'), engine).toBe(DIAL_SKILL)
+      expect(readFileSync(skillAt(home), 'utf8'), engine).toBe(DIAL_SKILLS[engine])
     }
   })
 
@@ -929,7 +929,7 @@ describe('the dial skill', () => {
       const codexHome = folder()
       symlinkSync(claudeSkills, join(codexHome, 'skills'))
       expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual(ok)
-      expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILL)
+      expect(readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILLS.claude)
       // With Codex removed as well, the last disable takes it.
       expect(await device(['claude', 'disable'], { dataDir, codexHome })).toEqual(ok)
       expect(existsSync(skillAt(claudeHome))).toBe(false)
@@ -954,7 +954,7 @@ describe('the dial skill', () => {
     symlinkSync(claudeSkills, join(codexHome, 'skills'))
 
     expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
-    expect(existsSync(skillAt(claudeHome)) && readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(existsSync(skillAt(claudeHome)) && readFileSync(skillAt(claudeHome), 'utf8')).toBe(DIAL_SKILLS.claude)
 
     // The person turned the plugin off: Claude Code holds nothing, and Codex's disable takes it.
     writeFileSync(settings, JSON.stringify({ enabledPlugins: { 'harness-device@openharness': false } }))
@@ -995,7 +995,7 @@ describe('the dial skill', () => {
     recorded(dataDir, { codex: [skillIn(stuck), skillIn(next)] })
     readOnly(join(stuck, 'skills', 'dial'))
     expect(await device(['codex', 'disable'], { dataDir, codexHome })).toEqual({ code: 1, out: [], err: ['Could not remove the Codex skill.'] })
-    expect(readFileSync(skillAt(stuck), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(stuck), 'utf8')).toBe(DIAL_SKILLS.claude)
     expect(existsSync(skillAt(next))).toBe(false)
     expect(answers(dataDir)).toEqual({ removed: { claude: true, codex: true } })
   })
@@ -1048,7 +1048,7 @@ describe('the dial skill', () => {
 
     const codexHome = join(folder(), 'codex')
     expect(await device(['codex', 'enable'], { dataDir, codexHome })).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILLS.codex)
     expect(answers(dataDir)).toEqual({ homes: { claude: [], codex: [realpathSync(join(codexHome, 'skills'))] } })
     expect(await device(['codex', 'status', '--json'], { dataDir, codexHome })).toEqual(status(true))
 
@@ -1425,7 +1425,7 @@ describe('harness device codex', () => {
     pluginRecorded(dataDir, [other])
     const codex = codexes()
     expect(await device(['codex', 'enable'], { dataDir, home, codexHome, codexIn: codex.codexIn })).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILLS.codex)
     const marketplace = harnessPath('claude-marketplace', home)
     const hash = carriedCodexHash(FILES, 'darwin')
     for (const at of [realpathSync(codexHome), other]) {
@@ -1442,7 +1442,7 @@ describe('harness device codex', () => {
     const codexIn = () => { throw new Error('a build that carries no plugin runs no codex') }
     expect(await device(['codex', 'enable'], { codexHome, claudeFiles: () => null, codexIn }))
       .toEqual({ code: 1, out: [], err: ['This Harness build carries no Codex plugin.'] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it('codex enable over the person\'s own marketplace writes the skill, sets nothing up there and exits 0', async () => {
@@ -1455,7 +1455,7 @@ describe('harness device codex', () => {
     expect(codex.calls[realpathSync(codexHome)]).toEqual(['--version'])
     expect(readFileSync(config)).toEqual(before)
     expect(existsSync(join(codexHome, 'plugins'))).toBe(false)
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it('codex enable with a Codex older than 0.172.0 writes the skill and says Codex 0.172.0 or later is needed.', async () => {
@@ -1466,7 +1466,7 @@ describe('harness device codex', () => {
       .toEqual({ code: 1, out: [], err: ['Codex 0.172.0 or later is needed.'] })
     expect(codex.calls[realpathSync(codexHome)]).toEqual(['--version'])
     expect(existsSync(harnessPath('claude-marketplace', home))).toBe(false)
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it('codex disable leaves a home whose marketplace is the person\'s own alone', async () => {
@@ -1530,7 +1530,7 @@ describe('harness device codex', () => {
     expect(await device(['codex', 'status', '--json'], windows))
       .toEqual({ code: 0, err: [], out: [JSON.stringify({ supported: true, installed: true, enabled: false })] })
     expect(await device(['codex', 'enable'], windows)).toEqual({ code: 0, out: [], err: [] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   /** Codex's SessionStart hook input as Codex 0.172.0 gives it. */
@@ -1818,7 +1818,7 @@ describe('a command of the engine that is not over, or could not be recorded', (
     const codexHome = folder()
     const run = runOf('codex', dataDir)
     expect(await device(['codex', 'enable'], { dataDir, codexHome, codexIn: () => run })).toEqual({ code: 1, out: [], err: [line(NAMES.codex)] })
-    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILL)
+    expect(readFileSync(skillAt(codexHome), 'utf8')).toBe(DIAL_SKILLS.codex)
   })
 
   it.each(ANSWERS)('codex disable, %s: the removal saved, the line alone, exit 1, the skill removed', async (_, runOf, line) => {

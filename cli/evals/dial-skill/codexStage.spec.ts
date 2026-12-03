@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { parse } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { spawnGroup } from './lib/agents.js'
 import { CODEX_VERSION, doorEnv, placeFault, Refused, type Stub } from './lib/codex.js'
 import { configText, deniedPaths, DIAL_LINE, fakedNames, hooksText, realFiles, START_ANSWER, timezone, words } from './lib/codexConfig.js'
@@ -439,8 +439,8 @@ describe('the home', () => {
       expect(readFileSync(join(home.dir, 'skills', name, 'SKILL.md'))).toEqual(readFileSync(join(CROWD_DIR, 'skills', name, 'SKILL.md')))
     }
     expect(names(join(home.dir, 'skills', 'dial'))).toEqual(['SKILL.md'])
-    expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILL)
-    expect(st.skill).toBe(DIAL_SKILL)
+    expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.codex)
+    expect(st.skill).toBe(DIAL_SKILLS.codex)
     expect(st.skills.map(({ name }) => name)).toEqual([...theirs, 'dial'])
     expect(st.skills.at(-1)).toEqual({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
     expect(readFileSync(join(st.repo, 'AGENTS.md'))).toEqual(readFileSync(join(CROWD_DIR, 'instructions.md')))

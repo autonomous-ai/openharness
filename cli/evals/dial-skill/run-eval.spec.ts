@@ -4,7 +4,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, rea
 import { constants, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { DIAL_SKILL } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { loadScenarios } from './lib/scenarios.js'
 
@@ -436,21 +436,22 @@ ${agent('claude-opus-5-5')}`)
     expect(runEval(['--variant', 'v1', ...args.slice(2), '--approve-harness']).status).toBe(0)
   })
 
-  it('refuses a variant whose SKILL.md is not the text dialSkill.ts holds, before any probe or case', () => {
+  // A Claude Code flow measures Claude Code's text: Codex's is another text here.
+  it.each([['another text', DIAL_SKILLS.claude + 'x'], ['Codex\'s text', DIAL_SKILLS.codex]])('refuses a variant whose SKILL.md is %s, before any probe or case', (_, text) => {
     mkdirSync(join(flow, 'v1'))
-    writeFileSync(join(flow, 'v1', 'SKILL.md'), DIAL_SKILL + 'x')
+    writeFileSync(join(flow, 'v1', 'SKILL.md'), text)
 
     const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain('v1/SKILL.md is not the text')
+    expect(out.stderr).toContain('v1/SKILL.md is not the Claude Code text')
     expect(callsMade()).toEqual([])
     for (const file of ['results.jsonl', 'probes.jsonl', 'summary.json']) expect(existsSync(join(flow, 'v1', file)), file).toBe(false)
   })
 
-  it('runs a variant whose SKILL.md is DIAL_SKILL', () => {
+  it('runs a variant whose SKILL.md is the Claude Code text', () => {
     mkdirSync(join(flow, 'v1'))
-    writeFileSync(join(flow, 'v1', 'SKILL.md'), DIAL_SKILL)
+    writeFileSync(join(flow, 'v1', 'SKILL.md'), DIAL_SKILLS.claude)
 
     const out = runEval(['--variant', 'v1', '--agents', 'oracle,null', '--cases', 'board-unplugged', '--approve-harness'])
 
@@ -1115,7 +1116,7 @@ describe('run-eval.mjs with claude', () => {
 
     const traces = join(flow, 'baseline', 'traces')
     const trace = JSON.parse(readFileSync(join(traces, 'api-key-missing.claude.clean_rep0.json'), 'utf8'))
-    expect(trace[0]).toEqual({ role: 'system', content: DIAL_SKILL })
+    expect(trace[0]).toEqual({ role: 'system', content: DIAL_SKILLS.claude })
     for (const turn of trace) {
       expect(typeof turn.role).toBe('string')
       expect(typeof turn.content).toBe('string')

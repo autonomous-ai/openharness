@@ -12,8 +12,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import { installedRoot } from '../devices/codexPlugin.js'
-import { DIAL_PLUGIN_ID, DIAL_SKILL, removeSkill } from '../devices/dialSkill.js'
-import { DIAL_SETUP_FILE, readRemoved, readSetup, writePluginHomes, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS, removeSkill } from '../devices/dialSkill.js'
+import { DIAL_SETUP_FILE, readRemoved, readSetup, writePluginHomes, writeRemoved, writeSetup, type DialEngine } from '../devices/dialSkillFiles.js'
 import * as engineCommand from '../lib/engineCommand.js'
 import { setProcessTableSource, type ProcessRow } from '../lib/processTable.js'
 import { recordRunning } from '../testing/engineRunRecord.js'
@@ -55,7 +55,9 @@ function folder(): string {
 }
 
 const skillFile = (home: string): string => join(home, 'skills', 'dial', 'SKILL.md')
-const hasSkill = (home: string): boolean => existsSync(skillFile(home)) && readFileSync(skillFile(home), 'utf8') === DIAL_SKILL
+/** [home] holds [engine]'s text of the skill: most homes here are Codex's. */
+const hasSkill = (home: string, engine: DialEngine = 'codex'): boolean =>
+  existsSync(skillFile(home)) && readFileSync(skillFile(home), 'utf8') === DIAL_SKILLS[engine]
 
 /** A Codex session's rollout in [home], held open in a terminal. */
 const ownerIn = (home: string): RolloutOwner =>
@@ -173,7 +175,7 @@ describe('createDialSetup', () => {
     expect(hasSkill(r.codexHome)).toBe(true)
     expect(r.fake.writes()).toEqual([add(r.dataDir), INSTALL])
     expect(readFileSync(join(r.dataDir, 'claude-marketplace', '.claude-plugin', 'marketplace.json'), 'utf8')).toBe(FILES.files['.claude-plugin/marketplace.json'])
-    expect(hasSkill(r.claudeHome)).toBe(true)
+    expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
     expect(readSetup(r.dataDir)).toMatchObject({ dial: true, plugin: '0.6.59' })
     // The plugin goes into the Claude Code home whose settings the homes read.
     expect(r.looked).toEqual([r.claudeHome])
@@ -204,14 +206,14 @@ describe('createDialSetup', () => {
     await r.setup.scanned([])
 
     expect(r.fake.writes()).toEqual([add(r.dataDir), INSTALL])
-    expect(hasSkill(r.claudeHome)).toBe(true)
+    expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
     expect(readSetup(r.dataDir).plugin).toBe('0.6.59')
   })
 
   it('a plugin uninstalled through /plugin is not installed again, and its skill goes', async () => {
     const r = rig()
     await r.setup.attached()
-    expect(hasSkill(r.claudeHome)).toBe(true)
+    expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
 
     writeFileSync(join(r.claudeHome, 'settings.json'), JSON.stringify({ enabledPlugins: {} }))
     // A minute on, once the core's none has held: before, Claude Code's answer is not known yet.
@@ -284,7 +286,7 @@ describe('createDialSetup', () => {
     await r.setup.scanned([])
 
     expect(r.fake.writes().filter((call) => call === INSTALL)).toHaveLength(2)
-    expect(hasSkill(r.claudeHome)).toBe(true)
+    expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
     expect(readSetup(r.dataDir).plugin).toBe('0.6.59')
   })
 
