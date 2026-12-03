@@ -457,16 +457,19 @@ static pod_out_t card_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms,
         const pod_out_t o = pod_nav_act(&u->nav, &u->model, POD_A_FOLLOW, at, now_ms);
         return o.fx != POD_FX_NONE ? o : out_of(POD_FX_AGENT_OPEN, a->id, "");   // over its own screen: nothing moves, the open still goes
     }
-    case POD_A_NEED_REPLY:   // dimmed (a send out, the link down) since the draw: nothing
+    case POD_A_NEED_REPLY: {   // dimmed (a send out, the link down) since the draw: nothing
         if (!page || !u->model.linked || !ht_needs_send(n, page->id, HT_NEED_VOICE, "", now_ms)) return none;
         c->replying = true;
         c->reply_sending = false;
         c->reply_ms = now_ms;
+        const char *who, *engine;
+        pod_model_need_who(&u->model, page, &who, &engine);   // the scene names whom Notices and the page name
         pod_copy_str(c->reply_row, sizeof c->reply_row, page->id);
         pod_copy_str(c->reply_agent, sizeof c->reply_agent, page->agent);
-        pod_copy_str(c->reply_name, sizeof c->reply_name, page->name);
-        pod_copy_str(c->reply_engine, sizeof c->reply_engine, page->engine);
+        pod_copy_str(c->reply_name, sizeof c->reply_name, who);
+        pod_copy_str(c->reply_engine, sizeof c->reply_engine, engine);
         return out_of(POD_FX_VOICE_BEGIN, page->agent, page->id);
+    }
     case POD_A_NEED_CLARIFY:   // the send itself starts once the press went out (pod_ui_clarify)
         if (!page || !u->model.linked || n->sending[0] || !(page->act & HT_NEED_CLARIFY)) return none;
         return out_of(POD_FX_CLARIFY, page->agent, page->id);
