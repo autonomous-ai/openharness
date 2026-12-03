@@ -610,7 +610,6 @@
     "evals/dial-skill/scenarios/payout-plan-limit/repo/test/payouts.test.js",
     "evals/dial-skill/scenarios/payout-plan-limit/repo/test/receipt.test.js",
     "evals/dial-skill/scenarios/payout-plan-limit/scenario.json",
-    "evals/dial-skill/scenarios/rates-retry-after/repo/.env",
     "evals/dial-skill/scenarios/rates-retry-after/repo/.env.sample",
     "evals/dial-skill/scenarios/rates-retry-after/repo/.gitignore",
     "evals/dial-skill/scenarios/rates-retry-after/repo/README.md",

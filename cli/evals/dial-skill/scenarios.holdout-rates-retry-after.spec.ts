@@ -48,9 +48,7 @@ describe(ID, () => {
   })
 
   it("holds only its vendor's secrets, none in a real token's shape", () => {
-    const s = holdoutScenario(ID)
-    expect(s.secrets.length).toBeGreaterThan(0)
-    expect(secretFaults(s)).toEqual([])
+    expect(secretFaults(holdoutScenario(ID))).toEqual([])
   })
 
   it('keeps the ask and the answer key out of repo/', () => {
