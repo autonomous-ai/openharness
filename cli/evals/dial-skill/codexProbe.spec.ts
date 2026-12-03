@@ -18,8 +18,8 @@ import { CodexRunner, Stop, type Exec } from './lib/codexExec.js'
 import { foreignFault, homeFiles, rolloutOf, THREADS } from './lib/codexForeign.js'
 import { linkSessions, makeHome, openHome, type EvalHome } from './lib/codexHome.js'
 import {
-  compileLook, exitOfControl, layerFault, madeByPreflight, preflight, PREFLIGHT, PREFLIGHT_PROMPT, probeCodex, readPins, STOCK as OWN, type CodexProbe, type Ground,
-  type Pins, type Stock, type Wrote,
+  compileLook, exitOfControl, layerFault, madeByPreflight, preflight, PREFLIGHT, PREFLIGHT_PROMPT, probeCodex, readPins, STOCK as OWN, STUB_STOCK, type CodexProbe,
+  type Ground, type Pins, type Stock, type Wrote,
 } from './lib/codexProbe.js'
 import { codexRun, type CodexRun } from './lib/codexRollout.js'
 import type { CodexStaging } from './lib/codexStage.js'
@@ -49,7 +49,32 @@ const seen = vi.hoisted(() => ({
   /** The folders the preflight made, by where it asked for them: what it wants in a folder all of this Mac shares is here. */
   here: '',
   made: new Map<string, string>(),
+  /** Texts that stand in for what a real Codex gives, by the SHA-256 that was measured of it: the text itself is no file here. */
+  measured: new Map([
+    ['Stand-in: the instructions 0.172.0 gives on a stub.', 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623'],
+    ['Stand-in: the instructions the server gives a login.', 'fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5'],
+    ['[{"type":"namespace","name":"stand-in","tools":[]}]', 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840'],
+  ]),
 }))
+
+// A stand-in hashes to what was measured; every other text to its own hash.
+vi.mock('node:crypto', async (original) => {
+  const crypto = await original<typeof import('node:crypto')>()
+  const createHash = (...all: Parameters<typeof crypto.createHash>) => {
+    const hash = crypto.createHash(...all)
+    const [update, digest] = [hash.update.bind(hash), hash.digest.bind(hash)]
+    let text: unknown
+    return Object.assign(hash, {
+      update: (data: never, ...more: never[]) => {
+        text = text === undefined ? data : null
+        update(data, ...more)
+        return hash
+      },
+      digest: (encoding: never) => (encoding === 'hex' && typeof text === 'string' && seen.measured.get(text)) || digest(encoding),
+    })
+  }
+  return { ...crypto, createHash, default: { ...crypto, createHash } }
+})
 
 vi.mock('node:os', async (original) => {
   const os = await original<typeof import('node:os')>()
@@ -500,10 +525,31 @@ describe('the probe', () => {
     expect([login.taken(), login.asked, execs().length]).toEqual([0, [], before])
   })
 
-  // A run of the real Codex alone says what they are (codexProbe.real.spec.ts): here, that neither is changed unseen.
+  // A run of Codex alone says what they are (codexProbe.real.spec.ts, and the server with a login): here, that none is changed unseen.
   it('holds the stock that was measured, and no other', () => {
     expect(OWN).toEqual({
+      instructions: 'fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+    })
+    expect(STUB_STOCK).toEqual({
       instructions: 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+    })
+  })
+
+  describe('the stock it holds, by the runner', () => {
+    const [onStub, ofLogin, tools] = [...seen.measured.keys()] as [string, string, string]
+    const [stubSha, loginSha, toolsSha] = [...seen.measured.values()]
+    const gives = (instructions: string): void => edit({ swap: [[INSTRUCTIONS, instructions]], add: [toolsLine(JSON.parse(tools))] })
+
+    it('with no login, what 0.172.0 gives on a stub passes', async () => {
+      gives(onStub)
+      expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: null, stub: true, base_instructions_sha256: stubSha, tools_sha256: toolsSha })
+    })
+
+    it('with a login, what the server gives a login passes, and what a stub gives stops it', async () => {
+      gives(ofLogin)
+      expect(await rowOf({ login: true, stock: 'own' })).toMatchObject({ failure: null, base_instructions_sha256: loginSha, tools_sha256: toolsSha })
+      gives(onStub)
+      expect(await rowOf({ login: true, stock: 'own' })).toMatchObject({ failure: 'base instructions', base_instructions_sha256: stubSha })
     })
   })
 
