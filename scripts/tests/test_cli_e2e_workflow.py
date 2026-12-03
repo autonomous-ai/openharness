@@ -96,7 +96,7 @@ class CliE2eWorkflowTests(unittest.TestCase):
 
     def test_the_nightly_runs_as_many_shards_as_a_full_pull_request_run(self):
         # 218 files, about 229 minutes measured (runs 46958371109, 47017827062): ten shards keep the slowest near
-        # 23 minutes of tests. A pull request's full run (ci-plan.py) runs the nightly's shards.
+        # 24 minutes of tests. A pull request's full run (ci-plan.py) runs the nightly's shards.
         spec = importlib.util.spec_from_file_location("ci_plan", ROOT / "scripts/ci-plan.py")
         planner = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(planner)

@@ -61,7 +61,7 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     # ubuntu-latest moved to 26.04, which has no zsh or tcsh package; 24.04 until it does.
     runs-on: ubuntu-24.04
-    # About 23 minutes of tests in the slowest shard by the timing hints, plus install and the bundle.
+    # About 24 minutes of tests in the slowest shard, planned by the timing hints, plus install and the bundle.
     timeout-minutes: 45
     defaults:
       run:
