@@ -2481,6 +2481,32 @@ static void row_gone_under_reply(void) {
     CHECK(!pod_ui_card_up(&U) && on_agent("a1"));
 }
 
+// A row with no name or engine: the Reply's scene shows whom Notices and the page name, with that agent's pet.
+static void reply_scene_names_who(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    ht_need_t r = C1;
+    r.name[0] = 0;
+    r.engine[0] = 0;
+    feed(1, &r, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    reply_up();
+    const char *name, *engine;
+    pod_model_need_who(&U.model, ht_needs_page(&U.model.needs), &name, &engine);
+    CHECK(!strcmp(name, "Beta") && !strcmp(engine, "codex"));   // the held agent's
+    render(2500);
+    static ht_scene_t want;
+    pod_out_frame_t wf;
+    memset(&wf, 0, sizeof wf);
+    ht_scene_clear(&want, ht_rgb(0x08090A));
+    wf.scene = &want;
+    ph_talk_scene(&wf, engine, name, false, U.nav.card.reply_ms, 2500);
+    CHECK(text_of(name) && S.count == want.count && S.count > 1);   // the title and the pet's runs
+    const pod_hit_t *h = find(POD_A_TALK);
+    CHECK(h && h->x == 0 && h->y == 0 && h->w == POD_W && h->h == POD_W);
+}
+
 static void clarify_sending(void) {
     card_short();
     clarify_out(2000, REQ);
@@ -2840,6 +2866,7 @@ int main(void) {
     unheard_again();
     cancel_back();
     row_gone_under_reply();
+    reply_scene_names_who();
     clarify_sending();
     clarify_ok_face();
     clarify_failed_line();
