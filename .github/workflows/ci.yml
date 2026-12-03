@@ -876,7 +876,7 @@ jobs:
       x64_only: ${{ needs.plan.outputs.windows-e2e-arm64 != 'true' }}
 
   # The e2e files a pull request adds or changes, on Linux set up as cli-e2e.yml's nightly shards (one action), spread
-  # over the plan's runners by their timing hints. Above 40 changed files the plan gives no list and eight rows: every
+  # over the plan's runners by their timing hints. Above 40 changed files the plan gives no list and ten rows: every
   # file the CI config includes, as the nightly. The files reach the commands only through env: a name is never shell.
   linux-e2e:
     concurrency:
@@ -891,7 +891,7 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.linux-e2e-shards) }}
     # 24.04, as the nightly shards: 26.04 has no zsh or tcsh package.
     runs-on: ubuntu-24.04
-    # As a nightly shard: about nine minutes of tests at most, plus install and the bundle.
+    # As a nightly shard: about 24 minutes of tests at most, plus install and the bundle.
     timeout-minutes: 45
     defaults:
       run:

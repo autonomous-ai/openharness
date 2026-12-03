@@ -120,6 +120,17 @@ def verify(directory, root, shards, tests_result, contracts_result, suite="unit"
                                   if sum(counts.values()) and not counts["passed"])}
 
 
+def hints_warning(files, hints):
+    """A GitHub warning when more than half of [files] have no hint: they cost the default, and the shards are planned
+    blind. Never a failure: hints steer the split, discovery still decides what runs."""
+    missing = sum(1 for name in files if name not in hints["durationMs"])
+    if missing * 2 <= len(files):
+        return None
+    return (f"::warning title=e2e timing hints::{missing} of {len(files)} end-to-end files have no timing hint in "
+            "cli/ci-e2e-durations.json, so the shards are planned on the default; refresh it with "
+            "scripts/cli-e2e-durations.py from this run's cli-e2e-summary")
+
+
 def step_summary(summary):
     """The job summary's Markdown: each file with a skipped case, and the files that ran none."""
     lines = []
@@ -147,13 +158,15 @@ def main():
     parser.add_argument("--selected", help="a pull request's own e2e files, cli/-relative, separated by spaces")
     parser.add_argument("--step-summary", type=Path, help="the job summary file to append the skipped cases to")
     parser.add_argument("--must-pass", help="an e2e file, cli/-relative, that must pass a case and skip none")
+    parser.add_argument("--hints", type=Path, help="the end-to-end timing hints, to warn when most files have none")
     args = parser.parse_args()
     if args.shards < 1:
         parser.error("shards must be positive")
     if args.suite == "unit" and args.contracts_result is None:
         parser.error("the unit suite requires --contracts-result")
-    if args.suite == "unit" and (args.selected is not None or args.step_summary or args.must_pass is not None):
-        parser.error("--selected, --step-summary and --must-pass are for the end-to-end suite (--suite e2e)")
+    if args.suite == "unit" and (args.selected is not None or args.step_summary or args.must_pass is not None
+                               or args.hints is not None):
+        parser.error("--selected, --step-summary, --must-pass and --hints are for the end-to-end suite (--suite e2e)")
     selected = None if args.selected is None else args.selected.split()
     if selected == []:
         parser.error("--selected names no file")
@@ -163,6 +176,13 @@ def main():
     if args.step_summary:
         with args.step_summary.open("a") as handle:
             handle.write(step_summary(summary))
+    if args.hints:
+        try:
+            warning = hints_warning(summary["verified_files"], json.loads(args.hints.read_text()))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            warning = f"::warning title=e2e timing hints::{args.hints} could not be read ({type(error).__name__})"
+        if warning:
+            print(warning)
     print(f"Verified {summary['files']} {args.suite} files exactly once: {summary['passed']} passed, "
           f"{summary['skipped']} skipped, {summary['todo']} todo across {args.shards} shards")
     return 0

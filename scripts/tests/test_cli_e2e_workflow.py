@@ -1,4 +1,5 @@
 """The CLI's Linux e2e jobs set up through one action, and the dial hosts are one workflow nightly and PR CI both call."""
+import importlib.util
 from pathlib import Path
 import re
 import unittest
@@ -92,6 +93,37 @@ class CliE2eWorkflowTests(unittest.TestCase):
         self.assertEqual(saved_key, key)
         self.assertIn(f"steps.{download_id[1]}.outcome == 'success'", save)
         self.assertIn("github.ref == 'refs/heads/main'", save)
+
+    def test_every_npm_install_is_cached_bounded_and_retried(self):
+        # The backend's install hung 29 minutes on one shard (run 47017827062), uncached and unbounded.
+        action = read(ACTION)
+        self.assertIn("cache-dependency-path: |\n          cli/package-lock.json\n          backend/package-lock.json\n",
+                      action)
+        self.assertNotRegex(action, r"(?m)^[^#]*\bnpm (ci|install)\b")
+        self.assertRegex(action, r"(?m)^ *run: bash scripts/npm-bounded\.sh cli \d+ ci --no-audit --no-fund$")
+        self.assertRegex(action, r"(?m)^ *bash \.\./scripts/npm-bounded\.sh \.\./backend \d+ ci --no-audit --no-fund$")
+        self.assertRegex(action, r'(?m)^ *MONGOMS_DISABLE_POSTINSTALL=1 REDISMS_DISABLE_POSTINSTALL=1 bash '
+                         r'"\$GITHUB_WORKSPACE/scripts/npm-bounded\.sh" \. \d+ install --no-audit --no-fund '
+                         r'mongodb-memory-server@10 redis-memory-server@0\.12$')
+
+    def test_the_summary_warns_when_most_files_have_no_timing_hint(self):
+        summary = jobs(read(CLI_E2E)).get("e2e-summary", "")
+        self.assertIn("          sparse-checkout: |\n            scripts/verify-cli-test-shards.py\n"
+                      "            cli/ci-e2e-durations.json\n", summary)
+        self.assertIn('--hints "$GITHUB_WORKSPACE/cli/ci-e2e-durations.json"', summary)
+
+    def test_the_nightly_runs_as_many_shards_as_a_full_pull_request_run(self):
+        # 218 files, about 229 minutes measured (runs 46958371109, 47017827062): ten shards keep the slowest near
+        # 24 minutes of tests. A pull request's full run (ci-plan.py) runs the nightly's shards.
+        spec = importlib.util.spec_from_file_location("ci_plan", ROOT / "scripts/ci-plan.py")
+        planner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(planner)
+        shards = planner.LINUX_E2E_FULL_SHARDS
+        self.assertEqual(shards, 10)
+        nightly = jobs(read(CLI_E2E))
+        self.assertIn(f"        shard: {list(range(1, shards + 1))}\n", nightly.get("e2e", ""))
+        self.assertIn(f"--shard=${{{{ matrix.shard }}}}/{shards}\n", nightly.get("e2e", ""))
+        self.assertIn(f"--shards {shards} ", nightly.get("e2e-summary", ""))
 
     def test_the_dial_hosts_job_is_one_reusable_workflow(self):
         job = jobs(read(CLI_E2E)).get("dial-hosts", "")

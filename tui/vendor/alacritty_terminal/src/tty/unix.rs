@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::{env, ptr};
 
 use libc::{F_GETFL, F_SETFL, O_NONBLOCK, TIOCSCTTY, c_int, fcntl};
-use log::error;
+use log::{error, warn};
 use polling::{Event, PollMode, Poller};
 use rustix_openpty::openpty;
 use rustix_openpty::rustix::termios::Winsize;
@@ -191,9 +191,35 @@ fn default_shell_command(shell: &str, user: &str, home: &str) -> Command {
     login_command
 }
 
+/// hn: the raw code macOS's `openpty` returns while the pty slot it picked is still being recycled
+/// after a master closed (another terminal's, say): XNU's kernel-internal EREDRIVEOPEN, which leaks
+/// out of the kernel. One more open succeeds.
+const EREDRIVEOPEN: i32 = -6;
+const OPENPTY_ATTEMPTS: u32 = 3;
+
+/// hn: `open`, tried again at once while it fails with EREDRIVEOPEN, at most OPENPTY_ATTEMPTS in all.
+/// Public so harness-pty's tests run it: this crate's own tests do not run in CI.
+pub fn openpty_retrying<T>(mut open: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut attempt = 1;
+    loop {
+        match open() {
+            Err(err) if err.raw_os_error() == Some(EREDRIVEOPEN) && attempt < OPENPTY_ATTEMPTS => {
+                warn!(
+                    "openpty: a recycled pty slot (os error {EREDRIVEOPEN}) on attempt {attempt} of \
+                     {OPENPTY_ATTEMPTS}; opening again"
+                );
+                attempt += 1;
+            },
+            result => return result,
+        }
+    }
+}
+
 /// Create a new TTY and return a handle to interact with it.
 pub fn new(config: &Options, window_size: WindowSize, window_id: u64) -> Result<Pty> {
-    let pty = openpty(None, Some(&window_size.to_winsize()))?;
+    let winsize = window_size.to_winsize();
+    // hn: only the open is tried again; it fails before any child is started.
+    let pty = openpty_retrying(|| Ok(openpty(None, Some(&winsize))?))?;
     let (master, slave) = (pty.controller, pty.user);
     from_fd(config, window_id, master, slave)
 }

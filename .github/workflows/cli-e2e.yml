@@ -1,9 +1,11 @@
 name: CLI end to end
 
 # The end-to-end suite (cli/e2e): real daemons under throwaway homes, private tmux servers and fake
-# Claude Code and Codex engines. About 60 files and 70 minutes of test time, run one file at a time;
-# until this workflow it ran only on developers' machines, and a full run held a laptop for over an
-# hour. Here it is eight shards on standard Linux runners, free for a public repository.
+# Claude Code and Codex engines. About 220 files and 230 minutes of test time on these runners (runs
+# 46958371109 and 47017827062, 2026-12), run one file at a time; until this workflow it ran only on
+# developers' machines, and a full run held a laptop for over an hour. Here it is ten shards on
+# standard Linux runners, free for a public repository: a run holds twelve runners at once, with the
+# macOS full-disk job and the dial's hosts.
 #
 # The full suite is ADVISORY until it has stayed green, and so it does not run on pull requests.
 # PR CI runs a PR's own e2e files instead (ci.yml's `linux-e2e`, set up through the same action as
@@ -56,10 +58,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     # ubuntu-latest moved to 26.04, which has no zsh or tcsh package; 24.04 until it does.
     runs-on: ubuntu-24.04
-    # About nine minutes of tests per shard by the timing hints, plus install and the bundle.
+    # About 24 minutes of tests in the slowest shard, planned by the timing hints, plus install and the bundle.
     timeout-minutes: 45
     defaults:
       run:
@@ -83,13 +85,13 @@ jobs:
         run: npx vitest list --config vitest.e2e.ci.config.ts --filesOnly --json="$RUNNER_TEMP/inventory-${{ matrix.shard }}.json"
       # One bundle for every daemon in the shard (e2e/harness/bundle.ts): less CPU per start, and the
       # build that ships under test. Files run one at a time (E2E_WORKERS unset), so a test's timing
-      # is the daemon's rather than the runner's contention; the eight shards are the parallelism.
+      # is the daemon's rather than the runner's contention; the ten shards are the parallelism.
       - name: Run end-to-end shard
         env:
           E2E_BUNDLE: '1'
           E2E_ARTIFACTS_DIR: ${{ runner.temp }}/e2e-daemon-logs
         run: >-
-          npx vitest run --config vitest.e2e.ci.config.ts --shard=${{ matrix.shard }}/8
+          npx vitest run --config vitest.e2e.ci.config.ts --shard=${{ matrix.shard }}/10
           --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/result-${{ matrix.shard }}.json"
       - name: Preserve inventory and test results
         if: ${{ !cancelled() }}
@@ -153,7 +155,8 @@ jobs:
 
   # The one check to read (and, once promoted, to require): every discovered file ran exactly once
   # and passed, on the same rules as ci.yml's `typecheck-test` for the default suite. Its summary
-  # carries each file's duration, which refreshes cli/ci-e2e-durations.json.
+  # carries each file's duration, which refreshes cli/ci-e2e-durations.json (scripts/cli-e2e-durations.py), and it
+  # warns when more than half of the files have no hint there.
   e2e-summary:
     needs: e2e
     if: ${{ !cancelled() && !inputs.agent_browser_podman && !inputs.dial_hosts }}
@@ -162,7 +165,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/verify-cli-test-shards.py
+          sparse-checkout: |
+            scripts/verify-cli-test-shards.py
+            cli/ci-e2e-durations.json
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -174,8 +179,8 @@ jobs:
           E2E_TEST_RESULT: ${{ needs.e2e.result }}
         run: >-
           python3 scripts/verify-cli-test-shards.py "$RUNNER_TEMP/cli-e2e-shards" --suite e2e
-          --root "$GITHUB_WORKSPACE/cli" --shards 8 --tests-result "$E2E_TEST_RESULT"
-          --output "$RUNNER_TEMP/cli-e2e-summary.json"
+          --root "$GITHUB_WORKSPACE/cli" --shards 10 --tests-result "$E2E_TEST_RESULT"
+          --output "$RUNNER_TEMP/cli-e2e-summary.json" --hints "$GITHUB_WORKSPACE/cli/ci-e2e-durations.json"
       - uses: actions/upload-artifact@v4
         with:
           name: cli-e2e-summary

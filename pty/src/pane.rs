@@ -2278,3 +2278,59 @@ mod seed_tests {
         assert_eq!(seed_bytes(b"a\n\n"), b"a\r\n");
     }
 }
+
+// The vendored crate's own tests do not run in CI; these do, with pty's.
+#[cfg(all(test, unix))]
+mod pty_open_tests {
+    use alacritty_terminal::tty::openpty_retrying;
+    use std::io;
+
+    /// XNU's EREDRIVEOPEN, as openpty returns it while another pane's pty slot is recycled.
+    fn recycled_slot() -> io::Error {
+        io::Error::from_raw_os_error(-6)
+    }
+
+    #[test]
+    fn an_open_that_meets_a_recycled_pty_slot_is_tried_again() {
+        let mut calls = 0;
+        let opened = openpty_retrying(|| {
+            calls += 1;
+            if calls == 1 {
+                Err(recycled_slot())
+            } else {
+                Ok(calls)
+            }
+        });
+        assert_eq!(opened.unwrap(), 2);
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn an_open_that_keeps_meeting_it_fails_after_three_attempts() {
+        let mut calls = 0;
+        let opened = openpty_retrying(|| -> io::Result<()> {
+            calls += 1;
+            Err(recycled_slot())
+        });
+        assert_eq!(opened.unwrap_err().raw_os_error(), Some(-6));
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn any_other_open_error_is_not_tried_again() {
+        // EMFILE, and a spawn error, which tty::new wraps without a raw code.
+        let errors: [fn() -> io::Error; 2] = [
+            || io::Error::from_raw_os_error(24),
+            || io::Error::other("spawn failed"),
+        ];
+        for error in errors {
+            let mut calls = 0;
+            let opened = openpty_retrying(|| -> io::Result<()> {
+                calls += 1;
+                Err(error())
+            });
+            assert!(opened.is_err());
+            assert_eq!(calls, 1);
+        }
+    }
+}

@@ -362,6 +362,8 @@ jobs:
       # the scheduled task. On Arm it is there to be refused (B4.12 outcome C); on x64 a failed install is not a failure.
       - name: Install OpenCode into a prefix
         continue-on-error: ${{ matrix.arch == 'x64' }}
+        # About a minute: the package and its postinstall's platform download.
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $prefix = "$env:RUNNER_TEMP\opencode"
@@ -403,6 +405,8 @@ jobs:
       - name: OpenCode binds its session through the installed daemon (x64, not gating)
         if: matrix.arch == 'x64'
         continue-on-error: true
+        # opencode.mjs bounds itself to about 7 minutes: its socket's open, each request, and its exit.
+        timeout-minutes: 10
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\oc-proj" | Out-Null
@@ -421,6 +425,8 @@ jobs:
         id: keep-logs
         if: always()
         continue-on-error: true
+        # It copies a few log files, in seconds.
+        timeout-minutes: 3
         shell: pwsh
         run: |
           # Each tree under its own path below logs\ (the same file name is in more than one), as it is under the profile:

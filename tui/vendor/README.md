@@ -17,6 +17,10 @@ Local changes are marked `hn` in the relevant source:
   and restore its spacer when the pane grows.
 - `alacritty_terminal/src/term/mod.rs`: handle both blink variants (tmux treats
   them alike), blink reset and overline attributes in the cursor template.
+- `alacritty_terminal/src/tty/unix.rs`: `openpty_retrying`, which `new` opens the pty
+  with: macOS's `openpty` sometimes fails with raw os error -6 (XNU's EREDRIVEOPEN, while a
+  pty slot is recycled), and one more open succeeds, so it is tried again at once, 3
+  attempts at most; harness-pty's tests cover it, as this crate's own tests do not run in CI.
 - Windows only, for harness-pty's per-pane Job Object (`pty/src/job.rs`):
   - `alacritty_terminal/src/tty/mod.rs`: `Options::job`, a raw Job Object
     `HANDLE` (`#[cfg(windows)]`);
