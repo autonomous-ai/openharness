@@ -1585,12 +1585,12 @@ describe('dials that say needs, beside those that do not', () => {
         expect(asked(pro)).toEqual([`a ${CARD}`, `b ${WAIT}`, 'c req-1'])
         expect(asked(needs)).toEqual(['c req-1'])
         expect(lists(needs).flat().filter((item) => item.includes(' r'))).toEqual(
-          first === 'needs' ? ['0a1b2c3d r t', 'w0000001 r t', 'q0000001 r t'] : [])
+          first === 'needs' ? ['q0000001 r t', 'w0000001 r t', '0a1b2c3d r t'] : [])
         expect(lists(needs).flat().filter((item) => item.includes(' t'))).toEqual(
-          first === 'needs' ? ['0a1b2c3d r t', 'w0000001 r t', 'q0000001 r t'] : [])
+          first === 'needs' ? ['q0000001 r t', 'w0000001 r t', '0a1b2c3d r t'] : [])
       }
       check()
-      expect(lists(needs).at(-1)!.map((item) => item.split(' ')[0])).toEqual(['0a1b2c3d', 'w0000001', 'q0000001'])
+      expect(lists(needs).at(-1)!.map((item) => item.split(' ')[0])).toEqual(['q0000001', 'w0000001', '0a1b2c3d'])
       await hold()
       d.state.unread = ['a', 'b'].map((agentId) => ({ agentId, machineId: 'local', question: true, text: 'Waiting · Merge it?' }))
       await d.fleet.replaceNotifications()
