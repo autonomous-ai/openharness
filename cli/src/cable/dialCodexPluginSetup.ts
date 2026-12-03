@@ -350,11 +350,18 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       return 'go'
     }
     // Whatever the step leaves, the home is looked at afresh: one that waited kept its stamp.
-    waits.delete(home)
+    const waited = waits.delete(home)
     stamps.delete(home)
     // The carried copy's fingerprint was worked out from it, so this build carries it.
     const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!, stamp !== undefined))
-    if (next === 'stop') stopped = true
+    if (next === 'stop') {
+      stopped = true
+      // No `codex`, or one too old, ran nothing: a swap that waited still waits, and is not said to wait again.
+      if (waited && stamp !== undefined) {
+        waits.add(home)
+        stamps.set(home, stamp)
+      }
+    }
     return next
   }
 
