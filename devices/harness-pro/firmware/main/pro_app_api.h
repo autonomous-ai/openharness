@@ -11,6 +11,7 @@
 
 #include "cable/cable_machines.h"   // cable_machine_t
 #include "cable/cable_types.h"      // cable_app_t, cable_swarm_t, cable_swarm_members_t, cable_tile_t
+#include "pod/needs.h"              // ht_need_t
 
 // ---- caps (bytes, NUL included) ----
 #define PRO_VERB_BYTES     128   // turn.started / turn.activity `text`
@@ -98,6 +99,19 @@ void pro_app_question_close(const char *id);
 
 // The daemon's surface moved to this agent.
 void pro_app_focus(const char *id);
+
+// ---- Needs you (`needs: "v1"`, cable.md section 2) ----
+// Whether the welcome listed `needs` and, with it, `needsText`. Called on every welcome, a keepalive one too, and before the
+// link callback of a first one: off forgets the rows, the texts and the screen.
+void pro_app_needs_on(bool needs, bool text);
+// The whole list of a `needs` frame, newest first, replacing the last one: 0..HT_NEEDS_MAX rows, each whole (a row with a
+// field missing or too long is not delivered), state and scroll 0. total is 0..999. A frame whose list is not an array is
+// not delivered.
+void pro_app_needs(const ht_need_t *rows, int count, int total);
+// A card's whole text (`needs.text`): id 1..15 B, text 1..959 B, never cut. Only with both features.
+void pro_app_needs_text(const char *id, const char *text);
+// `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).
+void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
 // ---- voice ----
 enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };
