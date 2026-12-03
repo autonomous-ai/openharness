@@ -77,9 +77,9 @@ try {
       __VSCODE_EXTENSION__: JSON.stringify(await readVscodeExtensionBundle(version)),
       // Harness's Orca plugin, at this CLI's version: `harness device orca` installs it from the data folder.
       __ORCA_PLUGIN__: JSON.stringify(readOrcaPluginBundle(version)),
-      // Claude Code's marketplace with Harness's two plugins, at this CLI's version: Claude Code installs them from the
-      // data folder, with no git.
-      __CLAUDE_PLUGIN__: JSON.stringify(readClaudePluginBundle(version)),
+      // Claude Code's marketplace with Harness's two plugins, each versioned by its own files alone: Claude Code installs
+      // them from the data folder, with no git.
+      __CLAUDE_PLUGIN__: JSON.stringify(readClaudePluginBundle()),
     },
     logLevel: 'info',
   })

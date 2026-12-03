@@ -30,7 +30,7 @@ vi.mock('./pluginFolder.js', async (original) => ({ ...await original<object>() 
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
-  readClaudePluginBundle: (version: string) => string
+  readClaudePluginBundle: () => string
 }
 
 const onWindows = process.platform === 'win32'
@@ -305,7 +305,7 @@ describe('codexSetUp', () => {
 // On Windows the folder is written without the Stop hook (claudePlugin.spec.ts): the copy Codex installs from it, its
 // fingerprint and its trust records are that copy's.
 describe("the device plugin's Stop hook in Codex", () => {
-  const BUILT = JSON.parse(readClaudePluginBundle('1.2.3')) as ClaudePluginFiles
+  const BUILT = JSON.parse(readClaudePluginBundle()) as ClaudePluginFiles
   const REVIEWED = { ...hooks.settings.reviewed!, matcherEvents: ['PreToolUse', 'PermissionRequest', 'PostToolUse', 'SessionStart'] }
   const key = (label: string): string => `${PLUGIN}:hooks/codex.json:${label}:0:0`
   type Declared = Record<string, Array<{ matcher?: string; hooks: Array<{ command: string; timeout?: number }> }>>

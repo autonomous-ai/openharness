@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { extensionVersion } from './vscodeExtensionBundle.mjs'
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 /** pluginFolder.ts's SEGMENT: the folder writer takes no other name, so a build that carried one would never
@@ -50,11 +49,11 @@ function marketplaceText(root) {
 }
 
 /** JSON of { files: { [path in the marketplace folder]: text }, executable: string[] }: the repository's marketplace,
- *  and of each plugin the files Claude Code installs, its `plugin.json` at the build's version plus a hash of the
- *  plugin's files, so Claude Code sees a new version whenever they change, even between two builds of one version.
- *  [root] is the repository's root; a test hands its own. Throws on a name the folder writer would not take, a file
- *  that is not UTF-8 text, or a marketplace plugin the build does not carry. */
-export function readClaudePluginBundle(version, root = REPO_ROOT) {
+ *  and of each plugin the files Claude Code installs, its `plugin.json` at 0.0.0 plus a hash of the plugin's files, so
+ *  Claude Code sees a new version whenever they change, and only then: a CLI release that changes none changes no byte
+ *  of the folder Codex fingerprints for trust. [root] is the repository's root; a test hands its own. Throws on a name
+ *  the folder writer would not take, a file that is not UTF-8 text, or a marketplace plugin the build does not carry. */
+export function readClaudePluginBundle(root = REPO_ROOT) {
   const files = { [MARKETPLACE]: marketplaceText(root) }
   for (const [plugin, include] of Object.entries(PLUGINS)) {
     const paths = include.flatMap((entry) => !entry.endsWith('/') ? [entry]
@@ -66,7 +65,7 @@ export function readClaudePluginBundle(version, root = REPO_ROOT) {
     const texts = paths.map((path) => [path, readText(root, `${plugin}/${path}`)])
     const hash = createHash('sha256').update(JSON.stringify(texts)).digest('hex').slice(0, 8)
     for (const [path, text] of texts) files[`${plugin}/${path}`] = text
-    const manifest = { ...JSON.parse(files[`${plugin}/${MANIFEST}`]), version: `${extensionVersion(version)}+${hash}` }
+    const manifest = { ...JSON.parse(files[`${plugin}/${MANIFEST}`]), version: `0.0.0+${hash}` }
     files[`${plugin}/${MANIFEST}`] = `${JSON.stringify(manifest, null, 2)}\n`
   }
   const sorted = Object.fromEntries(Object.keys(files).sort().map((key) => [key, files[key]]))

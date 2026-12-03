@@ -1,8 +1,8 @@
 /**
  * The dial's setup in the devices' own process, its homes and its plugin together, over throwaway homes, a throwaway
  * data folder and a fake `claude` whose install, or enable in an Orca home, turns the plugin on in that home's settings,
- * as Claude Code's own does, and a fake `codex` 0.172.0 that refuses every change. The real `claude` and `codex`,
- * ~/.claude, ~/.codex and Orca's profiles are never touched.
+ * as Claude Code's own does, a fake `codex` 0.172.0 that refuses every change, and a process table the test gives. The
+ * real `claude` and `codex`, ~/.claude, ~/.codex and Orca's profiles are never touched.
  */
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,6 +15,7 @@ import { installedRoot } from '../devices/codexPlugin.js'
 import { DIAL_PLUGIN_ID, DIAL_SKILL, removeSkill } from '../devices/dialSkill.js'
 import { DIAL_SETUP_FILE, readRemoved, readSetup, writePluginHomes, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
 import * as engineCommand from '../lib/engineCommand.js'
+import { setProcessTableSource, type ProcessRow } from '../lib/processTable.js'
 import { recordRunning } from '../testing/engineRunRecord.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
 import { createDialSetup, type DialSetup, type DialSetupDeps } from './dialSetup.js'
@@ -27,12 +28,23 @@ const add = (dataDir: string) => `plugin marketplace add ${join(dataDir, 'claude
 const INSTALL = 'plugin install harness-device@openharness --scope user'
 const UNINSTALL = 'plugin uninstall harness-device@openharness --scope user'
 const ENABLE = 'plugin enable harness-device@openharness --scope user'
+const ADD = 'plugin add harness-device@openharness --json'
 const HOUR = 3_600_000
 /** What cli.js carries, cut to the marketplace's own file. */
 const FILES: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
+/** A process of the table, running [args]. */
+const processRow = (pid: number, args: string): ProcessRow =>
+  ({ pid, parentPid: 1, executable: args.split(' ')[0]!, args, startMarker: 'Thu Dec  3 09:00:00 2026' })
+/** A table that lists no Codex: an empty one is one that could not be read. */
+const NO_CODEX = [processRow(100, 'node server.js')]
+const WAITS = '[device] codex plugin · update waits · codex may run'
+
 const folders: string[] = []
+// This computer's own table may list a Codex: each test reads the one it gives.
+beforeEach(() => { setProcessTableSource(async () => NO_CODEX) })
 afterEach(() => {
+  setProcessTableSource(null)
   for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -421,33 +433,35 @@ describe('createDialSetup', () => {
     expect(r.codexShells).toEqual([true, false, true, true])
   })
 
-  /** A rig whose Codex home was set up at this version, its installed folder another than the carried copy: a re-check
-   *  says it differs. */
+  /** A rig whose Codex home was set up at this version from Harness's marketplace, its installed folder another than the
+   *  carried copy: a re-check looks Codex up there to bring it current, so the lookups count the re-checks that ran. */
   function rechecking() {
     const r = rig()
     const root = installedRoot(r.codexHome)
     mkdirSync(root, { recursive: true })
     writeFileSync(join(root, 'README.md'), 'fixture\n')
-    writeFileSync(join(r.codexHome, 'config.toml'), `[plugins."${DIAL_PLUGIN_ID}"]\nenabled = true\n`)
+    const marketplace = `[marketplaces.openharness]\nsource_type = "local"\nsource = ${JSON.stringify(join(r.dataDir, 'claude-marketplace'))}\n`
+    writeFileSync(join(r.codexHome, 'config.toml'), `${marketplace}[plugins."${DIAL_PLUGIN_ID}"]\nenabled = true\n`)
     writeSetup(r.dataDir, {
       dial: true, plugin: '0.6.59', homes: { claude: [], codex: [] }, pluginHomes: [], codexPlugin: { [realpathSync(r.codexHome)]: '0.6.59' },
     })
-    return { ...r, said: () => r.logs.filter((line) => line === '[device] codex plugin · codex · untrusted · differs').length }
+    const home = realpathSync(r.codexHome)
+    return { ...r, rechecked: () => r.codexLooked.filter(([at]) => at === home).length }
   }
 
   it('Codex\'s re-check waits while a command of Codex runs in the data folder\'s record, not while one of Claude Code does', async () => {
     const codex = rechecking()
     const ended = recordRunning(codex.dataDir, { engine: 'codex', words: 'plugin list', inTime: true })
     await codex.setup.started()
-    expect(codex.said()).toBe(0)
+    expect(codex.rechecked()).toBe(0)
+    // It runs again once that command ends, with no moment of its own.
     ended()
-    await codex.setup.scanned([])
-    expect(codex.said()).toBe(1)
+    await vi.waitFor(() => { expect(codex.rechecked()).toBe(1) }, { timeout: 5_000 })
 
     const claude = rechecking()
     recordRunning(claude.dataDir, { engine: 'claude', words: 'plugin list', inTime: true })
     await claude.setup.started()
-    expect(claude.said()).toBe(1)
+    expect(claude.rechecked()).toBe(1)
   })
 
   it.skipIf(process.getuid?.() === 0)('Codex\'s re-check waits while the record cannot be read', async () => {
@@ -457,11 +471,37 @@ describe('createDialSetup', () => {
     writeFileSync(file, '[]')
     chmodSync(file, 0)
     await r.setup.attached()
-    expect(r.said()).toBe(0)
+    expect(r.rechecked()).toBe(0)
     chmodSync(file, 0o600)
     await r.setup.scanned([])
-    expect(r.said()).toBe(1)
+    expect(r.rechecked()).toBe(1)
     warn.mockRestore()
+  })
+
+  it('a home whose plugin differs waits while the table lists a Codex, and is brought current once none is listed', async () => {
+    const r = rechecking()
+    r.state.codex = true
+    const codex = r.codexIn(realpathSync(r.codexHome))
+    setProcessTableSource(async () => [...NO_CODEX, processRow(200, 'codex')])
+    await r.setup.attached()
+    expect(codex.calls).not.toContain(ADD)
+    expect(r.logs).toContain(WAITS)
+
+    setProcessTableSource(async () => NO_CODEX)
+    await r.setup.scanned([])
+    // The fake refuses it, which is counted as any failed add.
+    expect(codex.calls).toContain(ADD)
+    expect(r.logs).toContain('[device] codex plugin · codex · failed · install · exit 1')
+  })
+
+  it('a process table that cannot be read waits', async () => {
+    const r = rechecking()
+    r.state.codex = true
+    setProcessTableSource(async () => null)
+    await r.setup.attached()
+    await r.setup.scanned([])
+    expect(r.codexIn(realpathSync(r.codexHome)).calls).not.toContain(ADD)
+    expect(r.logs).toContain(WAITS)
   })
 
   it('a left command that Codex\'s re-check finds ended is said in the log', async () => {

@@ -1,7 +1,7 @@
 /**
  * Claude Code's marketplace as the CLI builds carry it inside cli.js (scripts/lib/claudePluginBundle.mjs): the
- * repository's marketplace and the files Claude Code installs of its two plugins, each `plugin.json` at the build's
- * version and the hash of its plugin's files.
+ * repository's marketplace and the files Claude Code installs of its two plugins, each `plugin.json` at 0.0.0 and the
+ * hash of its plugin's files.
  */
 import { execFileSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -13,14 +13,14 @@ import { ensurePluginFolder } from './pluginFolder.js'
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
-  readClaudePluginBundle: (version: string, root?: string) => string
+  readClaudePluginBundle: (root?: string) => string
 }
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url))
 const MANIFESTS = ['plugins/harness-device/.claude-plugin/plugin.json', 'plugins/harness/.claude-plugin/plugin.json']
 
 type Bundle = { files: Record<string, string>, executable: string[] }
-const bundle = (version: string, root?: string): Bundle => JSON.parse(readClaudePluginBundle(version, root)) as Bundle
+const bundle = (root?: string): Bundle => JSON.parse(readClaudePluginBundle(root)) as Bundle
 const manifest = (files: Record<string, string>, key: string): Record<string, unknown> =>
   JSON.parse(files[key]!) as Record<string, unknown>
 
@@ -69,7 +69,7 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
       ...listing(REPO, 'plugins/harness/assets'),
       'plugins/harness/README.md',
     ].sort()
-    const keys = Object.keys(bundle('1.2.3').files)
+    const keys = Object.keys(bundle().files)
     expect(keys).toEqual(expected)
     for (const key of keys) {
       expect(key.startsWith('plugins/harness-device/test/')).toBe(false)
@@ -78,7 +78,7 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
   })
 
   it('the marketplace is the repository\'s own', () => {
-    const text = bundle('1.2.3').files['.claude-plugin/marketplace.json']!
+    const text = bundle().files['.claude-plugin/marketplace.json']!
     expect(text).toBe(readFileSync(join(REPO, '.claude-plugin/marketplace.json'), 'utf8'))
     const marketplace = JSON.parse(text) as { name: string, plugins: object[] }
     expect(marketplace.name).toBe('openharness')
@@ -87,38 +87,33 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
   })
 
   it('each file but a plugin.json is the checkout\'s own text', () => {
-    for (const [key, text] of Object.entries(bundle('1.2.3').files)) {
+    for (const [key, text] of Object.entries(bundle().files)) {
       if (!MANIFESTS.includes(key)) expect(text, key).toBe(readFileSync(join(REPO, key), 'utf8'))
     }
   })
 
-  it('each plugin.json carries the build\'s version and the hash of its own files', () => {
-    const { files } = bundle('1.2.3')
+  it('each plugin.json carries 0.0.0 and the hash of its own files, no CLI version', () => {
+    const { files } = bundle()
     for (const key of MANIFESTS) {
       const own = JSON.parse(readFileSync(join(REPO, key), 'utf8')) as Record<string, unknown>
       const carried = manifest(files, key)
-      expect(carried.version, key).toMatch(/^1\.2\.3\+[0-9a-f]{8}$/)
+      expect(carried.version, key).toMatch(/^0\.0\.0\+[0-9a-f]{8}$/)
       expect(carried).toEqual({ ...own, version: carried.version })
       expect(files[key]).toBe(`${JSON.stringify(carried, null, 2)}\n`)
     }
-    expect(bundle('1.2.3')).toEqual(bundle('1.2.3'))
+    expect(bundle()).toEqual(bundle())
 
     const root = aRoot()
-    const before = bundle('1.2.3', root).files
+    const before = bundle(root).files
     const device = join(root, 'plugins/harness-device/hooks/device.js')
     writeFileSync(device, `${readFileSync(device, 'utf8')} `)
-    const after = bundle('1.2.3', root).files
+    const after = bundle(root).files
     expect(manifest(after, MANIFESTS[0]!).version).not.toBe(manifest(before, MANIFESTS[0]!).version)
     expect(manifest(after, MANIFESTS[1]!).version).toBe(manifest(before, MANIFESTS[1]!).version)
   })
 
-  it('a dev version is made semver as the extension\'s is', () => {
-    const { files } = bundle('0.6.66-dev.0123456')
-    for (const key of MANIFESTS) expect(manifest(files, key).version, key).toMatch(/^0\.6\.66-dev\.g0123456\+[0-9a-f]{8}$/)
-  })
-
   it('the harness plugin carries Claude Code\'s .mcp.json, not Cursor\'s mcp.json', () => {
-    const { files } = bundle('1.2.3')
+    const { files } = bundle()
     expect(files['plugins/harness/.mcp.json']).toBe(readFileSync(join(REPO, 'plugins/harness/.mcp.json'), 'utf8'))
     expect(Object.keys(files)).not.toContain('plugins/harness/mcp.json')
   })
@@ -128,14 +123,14 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
     const root = aRoot()
     const own = `${JSON.stringify({ name: 'harness-device', hooks: './hooks/codex.json', note: 'own text' }, null, 4)}\n`
     put(root, 'plugins/harness-device/.codex-plugin/plugin.json', own)
-    const { files } = bundle('1.2.3', root)
+    const { files } = bundle(root)
     // Unstamped: Codex installs it as `local`.
     expect(files['plugins/harness-device/.codex-plugin/plugin.json']).toBe(own)
     expect(files['plugins/harness-device/hooks/codex.json']).toBe(readFileSync(join(root, 'plugins/harness-device/hooks/codex.json'), 'utf8'))
   })
 
   it("the device plugin's hook scripts alone are executable, as in the checkout", () => {
-    const { files, executable } = bundle('1.2.3')
+    const { files, executable } = bundle()
     expect(executable).toEqual(['plugins/harness-device/hooks/asked', 'plugins/harness-device/hooks/codex-asked', 'plugins/harness-device/hooks/start',
       'plugins/harness-device/hooks/codex-start', 'plugins/harness-device/hooks/stop', 'plugins/harness-device/hooks/codex-stop'])
     if (process.platform === 'win32') return
@@ -147,23 +142,23 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
   // sh runs each by its path, and a CRLF breaks its lines (`/bin/sh^M: bad interpreter`). cli.js carries their bytes from
   // the checkout it is built in, a Windows one too, where core.autocrlf (GitHub's Windows images set it) would decide.
   it("the device plugin's hook scripts are checked out with LF line ends on every platform", () => {
-    const { executable } = bundle('1.2.3')
+    const { executable } = bundle()
     const attributes = execFileSync('git', ['check-attr', 'eol', '--', ...executable], { cwd: REPO, encoding: 'utf8' })
     expect(attributes.trim().split('\n')).toEqual(executable.map((path) => `${path}: eol: lf`))
   })
 
   it('the folder writer takes every key the build carries', () => {
-    const { files, executable } = bundle('1.2.3')
+    const { files, executable } = bundle()
     expect(ensurePluginFolder(join(aTemp(), 'claude-marketplace'), files, executable)).toBe('written')
   })
 
   it('a name the folder would not take, or a file that is not text, fails the build', () => {
     const spaced = aRoot()
     put(spaced, 'plugins/harness-device/hooks/my hook', '#!/bin/sh\n')
-    expect(() => readClaudePluginBundle('1.2.3', spaced)).toThrow(/takes/)
+    expect(() => readClaudePluginBundle(spaced)).toThrow(/takes/)
     const binary = aRoot()
     put(binary, 'plugins/harness/assets/logo.png', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]))
-    expect(() => readClaudePluginBundle('1.2.3', binary)).toThrow(/text/)
+    expect(() => readClaudePluginBundle(binary)).toThrow(/text/)
   })
 
   // Claude Code installs each plugin from where the marketplace says: one from anywhere but a folder the build carries
@@ -175,21 +170,31 @@ describe('Claude Code\'s marketplace inside cli.js', () => {
       const marketplace = JSON.parse(readFileSync(path, 'utf8')) as { plugins: object[] }
       marketplace.plugins.push({ name: 'other', source })
       writeFileSync(path, JSON.stringify(marketplace))
-      expect(() => readClaudePluginBundle('1.2.3', root), JSON.stringify(source)).toThrow(/carries/)
+      expect(() => readClaudePluginBundle(root), JSON.stringify(source)).toThrow(/carries/)
     }
   })
 
   it('a build run from another folder is the same bytes', () => {
     const script = `const { readClaudePluginBundle } = await import(${JSON.stringify(new URL('../../scripts/lib/claudePluginBundle.mjs', import.meta.url).href)})
-process.stdout.write(readClaudePluginBundle('1.2.3'))`
+process.stdout.write(readClaudePluginBundle())`
     const elsewhere = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: tmpdir(), encoding: 'utf8' })
-    expect(elsewhere).toBe(readClaudePluginBundle('1.2.3'))
+    expect(elsewhere).toBe(readClaudePluginBundle())
+  })
+
+  // A CLI release that changes no plugin file must change none of the plugins' bytes: Codex fingerprints the folder,
+  // and a new fingerprint makes it set its hooks untrusted until a swap.
+  it('two builds from the same plugin files are the same bytes, whatever the CLI\'s version', () => {
+    const script = `const { readClaudePluginBundle } = await import(${JSON.stringify(new URL('../../scripts/lib/claudePluginBundle.mjs', import.meta.url).href)})
+process.stdout.write(readClaudePluginBundle())`
+    const built = (version: string): string => execFileSync(process.execPath, ['--input-type=module', '-e', script],
+      { cwd: tmpdir(), encoding: 'utf8', env: { ...process.env, ADAPTER_VERSION: version } })
+    expect(built('0.7.90')).toBe(built('0.7.91'))
   })
 
   it('both builds inline it', () => {
     for (const build of ['build.mjs', 'build-bundle.mjs']) {
       expect(readFileSync(new URL(`../../${build}`, import.meta.url), 'utf8'))
-        .toMatch(/__CLAUDE_PLUGIN__: JSON\.stringify\(readClaudePluginBundle\(version\)\)/)
+        .toMatch(/__CLAUDE_PLUGIN__: JSON\.stringify\(readClaudePluginBundle\(\)\)/)
     }
   })
 })
