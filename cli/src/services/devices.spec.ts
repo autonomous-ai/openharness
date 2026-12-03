@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, join, parse, posix, sep, win32 } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import type { CableHostWiring, DaemonCableHost } from '../cable/cableHost.js'
@@ -978,6 +979,10 @@ function fakeListener() {
     .handle({ type: 'vscode-state', window, terminals, active, focused }, new AbortController().signal)
   return { given, close, listen, front, attach, notify, notice, noticeList, noticeDone, nudge, orcaFront, tabs, dial, vscode, vscodeState }
 }
+
+it('waits on the fake clock: vi.waitFor only inside eventually, whose bound is not real time', () => {
+  expect(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/vi\.waitFor\(/g)).toHaveLength(1)
+})
 
 describe('the devices, as the core starts them', () => {
   it('fill the devices port, start the dial, and stop the voice router\'s worker with the process', () => {
