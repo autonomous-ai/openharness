@@ -687,8 +687,10 @@ script of the agent's with a syntax error. A list that is only read is counted. 
 out is written out, and so is the word of an inline function that maps a list of written-out texts and takes no more
 than the text and its place; a text added with `+` is built, not written out, and is told by its items alone. A const or
 a word is read only within the block or the function it is declared in: outside, its name is a global. A script that
-runs a text as code (`eval`, `Function`) stays `unsure command`: what it runs cannot be read from its source. The
-sandbox stops the agent, not this reading.
+runs a text as code (`eval`, `Function`) stays `unsure command`: what it runs cannot be read from its source. A list's
+`map` and `join`, `String.raw` and `Object.keys` are read as the language's own, so a script that may redefine a
+built-in (a `prototype` given, deleted or handed on, `__proto__`, `defineProperty`, `Reflect`, `String` or `Object`
+replaced) is not written out. The sandbox stops the agent, not this reading.
 
 **The async tools.** Codex's stock request with this model at 0.172.0 offers `request_user_input_async` and
 `send_message_to_user_async`, and the eval leaves them as they are. With nobody there `exec` answers each

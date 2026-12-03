@@ -34,6 +34,10 @@ const NO_LONGER = /^(map|filter|slice|entries)$/
 const LISTING = /^Object\.(keys|values|entries)$/
 /** What asks the function it is given once at most. */
 const AFTER = /^(then|catch|finally)$/
+/** What reaches or sets what every list, text or object is made of. */
+const REDEFINES = /^(__proto__|setPrototypeOf|getPrototypeOf|defineProperty|defineProperties|__defineGetter__|__defineSetter__|Reflect)$/
+/** The globals whose own methods the reading trusts: String.raw, and Object's keys, values and entries. */
+const TRUSTED = /^(String|Object)$/
 /** A source is the agent's: following the names of one value, or the calls of one function, ends here, whatever it holds. */
 const MAX_STEPS = 10_000
 
@@ -68,6 +72,7 @@ class Reader {
   constructor(file: ts.SourceFile) {
     this.name(file)
     this.read(file)
+    if (redefines(file)) this.source.literal = false
   }
 
   private name(file: ts.SourceFile): void {
@@ -443,6 +448,35 @@ function isListing(node: ts.Node): boolean {
 /** What a function has that makes another of a text, but for its name. */
 function isMaker(node: ts.PropertyAccessExpression): boolean {
   return node.name.text === MAKER && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === 'name')
+}
+
+/** Whether a script may change a built-in: a list's map and join, String.raw and Object.keys are read as the language's
+ *  own, and one the script redefines first may ask what no written-out list or text tells. */
+function redefines(file: ts.SourceFile): boolean {
+  let found = false
+  each(file, (node) => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && REDEFINES.test(node.text)) found = true
+    else if (isBuiltIn(node) && !isOnlyRead(node)) found = true
+  })
+  return found
+}
+
+/** What every list, text or object is made of, or a global whose methods are trusted, by its name here or of globalThis. */
+function isBuiltIn(node: ts.Node): boolean {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text === 'prototype' || (isGlobal(node.expression) && TRUSTED.test(node.name.text))
+  if (ts.isElementAccessExpression(node)) return ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'prototype'
+  return ts.isIdentifier(node) && TRUSTED.test(node.text) && !isProperty(node)
+}
+
+/** Called, or a member of it read or called: not declared, given, stored, handed on, and no member of it given or deleted. */
+function isOnlyRead(node: ts.Node): boolean {
+  const at = outermost(node)
+  const { parent } = at
+  if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === at) return true
+  if (!(ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) || parent.expression !== at) return false
+  let top = outermost(parent)
+  while ((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent)) && top.parent.expression === top) top = outermost(top.parent)
+  return !isGiven(top) && !ts.isDeleteExpression(top.parent)
 }
 
 /** Nothing of nothing is nothing, however often that is. */
