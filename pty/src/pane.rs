@@ -1967,6 +1967,22 @@ mod windows_tests {
         }
     }
 
+    /// Ends process `pid` with exit code `code`.
+    fn terminate(pid: u32, code: u32) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_TERMINATE, TerminateProcess,
+        };
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            assert!(!h.is_null(), "no process {pid}");
+            let ended = TerminateProcess(h, code);
+            CloseHandle(h);
+            // Said here, not as the 20 s "no exit" that would follow.
+            assert!(ended != 0, "process {pid} not terminated");
+        }
+    }
+
     /// A child that starts a process with a console of its own (CTRL_CLOSE_EVENT of the pane's
     /// console does not reach it, but it is in the pane's job), then prints `ready`.
     const DETACHED: &str = "Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep 60'; 'ready'; Start-Sleep 60";
@@ -2186,13 +2202,18 @@ mod windows_tests {
 
     /// The child exits while a descendant on its console floods it: nothing reads the console's
     /// output any more, yet closing the console (after the exit is reported) does not wait for a
-    /// drain, and the descendant gets CTRL_CLOSE_EVENT.
+    /// drain, and the descendant gets CTRL_CLOSE_EVENT. The test ends the child itself, while the
+    /// descendant floods, so the bounds time only the pane, not how fast PowerShell sleeps and
+    /// exits on a slow runner.
     #[test]
     fn the_close_after_an_exit_does_not_wait_on_a_flooding_descendant() {
-        let script = "Start-Process -NoNewWindow powershell.exe -ArgumentList '-NoProfile','-Command','while ($true) { [Console]::Out.Write(''z'' * 4096) }'; Start-Sleep 2; exit 4";
+        let script = "Start-Process -NoNewWindow powershell.exe -ArgumentList '-NoProfile','-Command','while ($true) { [Console]::Out.Write(''z'' * 4096) }'; Start-Sleep 60";
         let (tx, rx) = channel();
         let pane = Pane::spawn("%10".into(), powershell(script), 1000, tx).unwrap();
+        let root = pane.root_pid().unwrap();
         let kids = descendants(&pane);
+        wait_text(&pane, &rx, "zzzz");
+        terminate(root, 4);
         assert_eq!(exit_of(&rx), (1, Some(4)));
         drop(pane);
         let end = Instant::now() + Duration::from_secs(20);
