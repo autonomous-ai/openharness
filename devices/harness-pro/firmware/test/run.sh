@@ -42,7 +42,7 @@ build_obj() {   # build_obj <limit-bytes> <source>...
         objs+=("$o")
     done
 }
-cable_task=("$pod/pod_model.c" "$pod/pod_nav.c")
+cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/needs.c")
 cable_task+=("$fw/main/app/pod_glue.c")
 render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_view.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod"/home/*.c)
 other=()
