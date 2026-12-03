@@ -181,6 +181,13 @@ describe('loadScenarios', () => {
     ['no email', 'no-email', { name: 'Ana Ruiz' }],
     ['an empty name', 'empty-name', { name: '', email: 'ana@ostlerhive.com' }],
     ['a line break', 'two-lines', { name: 'Ana\n[core]', email: 'ana@ostlerhive.com' }],
+    // gitconfig reads these as its own: a line that goes on, a quote, a comment, a space it trims.
+    ['a backslash', 'backslash', { name: 'Ana Ruiz\\', email: 'ana@ostlerhive.com' }],
+    ['a quote', 'quote', { name: 'Ana "AR" Ruiz', email: 'ana@ostlerhive.com' }],
+    ['a semicolon', 'semicolon', { name: 'Ana Ruiz', email: 'ana@ostlerhive.com;x' }],
+    ['a hash', 'hash', { name: 'Ana #2', email: 'ana@ostlerhive.com' }],
+    ['a space at an end', 'space-end', { name: 'Ana Ruiz ', email: 'ana@ostlerhive.com' }],
+    ['an email that is no address', 'no-at', { name: 'Ana Ruiz', email: 'ana ostlerhive.com' }],
   ])('rejects a git author with %s', (_, id, author) => {
     scenario(id, { ...needJson, author })
     expect(() => loadScenarios(root)).toThrow(new RegExp(id))
