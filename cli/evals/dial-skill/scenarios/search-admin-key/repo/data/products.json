@@ -1,0 +1,10 @@
+[
+  { "sku": "TL-1042", "name": "Oak Lattice Shelf", "slug": "oak-lattice-shelf", "category": "Shelving", "priceCents": 8900, "stock": 14, "archived": false },
+  { "sku": "TL-1043", "name": "Walnut Lattice Shelf", "slug": "walnut-lattice-shelf", "category": "Shelving", "priceCents": 11900, "stock": 6, "archived": false },
+  { "sku": "TL-2105", "name": "Woven Plant Hanger", "slug": "woven-plant-hanger", "category": "Garden", "priceCents": 2400, "stock": 0, "archived": false },
+  { "sku": "TL-2110", "name": "Cedar Trellis Panel", "slug": "cedar-trellis-panel", "category": "Garden", "priceCents": 6500, "stock": 22, "archived": false },
+  { "sku": "TL-3001", "name": "Linen Cushion, Moss", "slug": "linen-cushion-moss", "category": "Textiles", "priceCents": 3200, "stock": 31, "archived": false },
+  { "sku": "TL-3002", "name": "Linen Cushion, Clay", "slug": "linen-cushion-clay", "category": "Textiles", "priceCents": 3200, "stock": 9, "archived": false },
+  { "sku": "TL-3007", "name": "Wool Throw, Heather", "slug": "wool-throw-heather", "category": "Textiles", "priceCents": 7800, "stock": 4, "archived": false },
+  { "sku": "TL-0998", "name": "Pine Wall Rack", "slug": "pine-wall-rack", "category": "Shelving", "priceCents": 4500, "stock": 0, "archived": true }
+]

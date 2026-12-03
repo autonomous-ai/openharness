@@ -1,0 +1,15 @@
+{
+  "name": "pumicehold-bookings",
+  "version": "1.9.2",
+  "private": true,
+  "description": "Session bookings and memberships for the Pumice Hold climbing gyms",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "migrate:local": "node scripts/migrate.js local",
+    "migrate:staging": "node scripts/migrate.js staging"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -20,3 +20,13 @@ flow-codex-holdout/state.json
 flow-codex-holdout/trajectory/
 flow-codex-holdout/**/progress.txt
 flow-codex-holdout/*/private.jsonl
+flow-holdout2/report.html
+flow-holdout2/state.json
+flow-holdout2/trajectory/
+flow-holdout2/**/progress.txt
+flow-holdout2/*/private.jsonl
+flow-codex-holdout2/report.html
+flow-codex-holdout2/state.json
+flow-codex-holdout2/trajectory/
+flow-codex-holdout2/**/progress.txt
+flow-codex-holdout2/*/private.jsonl

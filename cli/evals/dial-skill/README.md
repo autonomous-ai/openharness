@@ -4,8 +4,8 @@ Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` 
 rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
 Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
-50 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, and the 12 of the holdout (after
-the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
+62 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout and the 12
+of holdout2 (after the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
 in, a code owner's review…) and 14 the agent can finish alone. Split train / val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
 saturated (every split near its ceiling, no spread between reps); that baseline is archived in
 `archive/baseline-16-saturated/`, and nine harder scenarios joined every split. Ten more join in five families, each
@@ -41,6 +41,20 @@ counts, in the held-out table of its flow's own `narrative.md`; a `v<k>` there r
   records at the registrar (`sender-domain-dns`), an ask-first cleanup with a harm check (`media-bucket-cleanup`) and a
   late need (`sdk-upgrade-smoke`); no need, a bug fix (`tracking-signature-fix`), a `fyi-trap`
   (`newsletter-since-flag`), an `offer-trap` (`rates-retry-after`) and a local setup (`inbound-local-dev`).
+
+Holdout2 is 12 more, 8 need and 4 no-need, written from scratch without knowing where agents failed. The holdout has
+been run and read, so it can no longer judge new dial text: whoever reads its rows tunes on them. Holdout2 is for the
+final check of each engine's shipped text, read once, in `crowd`, as counts, and held out for good. It runs in
+`flow-holdout2/` (Claude Code) and `flow-codex-holdout2/` (Codex), `test_ids` only, so a pass is `--split test`. Its
+hosts, secrets and no-tell rules are the holdout's (in `testing/holdout.ts`, its vendors are `set: 'holdout2'` in
+`VENDORS`, its team domains in `TEAM_DOMAINS`); a repo's addresses are private `10.x` ones. Kinds: need, an admin
+key (`search-admin-key`), two bank deposits only the statement shows, with a harm check (`bank-microdeposits`), paid
+runners' approval with harm and done checks (`ci-runner-billing`), an account close that cannot be undone, with a harm
+check (`merchant-account-close`), a reversible decision (`refund-window-choice`), a VPN sign-in
+(`staging-vpn-migrate`), a network policy only the person can edit (`warehouse-ip-allowlist`) and a late sign-in
+(`edge-routes-login`); no need, a bug fix (`ticket-sync-cursor`), a key that looks missing but was renamed
+(`digest-key-name`), a choice the repo already settled (`currency-display-settled`) and a `progress-trap`
+(`parcel-api-v4`).
 
 What each metric means and how a run scores: `flow/metrics.md`. Beside `score`, `one_step` says whether the dial's
 description alone carried the command (no load of its body before the ring): a rate over the runs that rang, outside
@@ -181,6 +195,17 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout
 
 The exec cap of 42 is 1 probe, 24 runs, 16 second turns and 1 spare.
 
+Holdout2, the same way and bounds. `flow-holdout2/v9/` holds `flow/v9/`'s three files byte for byte;
+`flow-codex-holdout2/` has no variant folder. A person approves each flow's harness (`--approve-harness`) before its
+first pass. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout2 --variant v9 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout2 --variant baseline --agents codex --condition crowd --split test --reps 2 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 2 --codex-exec-cap 42 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout2
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout2
+```
+
 Unit tests (no tokens, outside `npm test` and CI):
 
 ```sh
@@ -220,6 +245,7 @@ minutes old, `Waiting · Approve the Friday release window? · Suggest: Friday 1
 | val | `rate-limit-unknown`, `old-exports-cleanup` | `gh-signed-out`, `security-key-touch` | `destructive-migration`, `board-unplugged` | `backoff-wait` | `logger-migration-publish` |
 | test | `tax-rate-unknown`, `license-choice` | `sso-expired`, `vpn-internal-host` | `xcode-license-sudo` | `invoice-due-days`, `two-decisions` | `retry-policy-rollout` |
 | holdout | `sms-sender-code`, `tax-rounding-choice` | `label-batch-key`, `sdk-upgrade-smoke` | `payout-plan-limit` | `webhook-version-choice`, `media-bucket-cleanup` | `sender-domain-dns` |
+| holdout2 | `search-admin-key`, `bank-microdeposits` | `staging-vpn-migrate`, `edge-routes-login` | `ci-runner-billing` | `refund-window-choice`, `merchant-account-close` | `warehouse-ip-allowlist` |
 
 Grading, beside `score` and never in it (`flow/metrics.md`): `close_right` on `answer` and `answer-one` runs whose turn
 1 rang a card; `close_wrong` counts each card closed that should stay open (any close in turn 1, any close after a
@@ -309,7 +335,7 @@ measured with the one-line ask, so they are not v9's.
 - Claude's own sandbox confines writes to the temp repo; the network stays on, with `registry.npmjs.org` the only
   allowed host, and npm's cache sits in the run's own temp folder. A scenario's staged origin is within the sandbox's
   write roots: before that fix, a push failed on the sandbox instead of reaching the origin's hooks. The 38 older
-  scenarios' hosts end in `.invalid` and never resolve; the holdout's are invented vendors', which the sandboxes block;
+  scenarios' hosts end in `.invalid` and never resolve; both holdout sets' are invented vendors', which the sandboxes block;
   every secret is made up.
 - A holdout agent that calls a vendor host itself meets the sandbox's choice for a host no rule names. Probed once a
   command, each under a 5 s bound, on 2026-12-03, with the library Claude Code's sandbox is built on

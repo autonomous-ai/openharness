@@ -1,0 +1,5 @@
+[
+  { "source": "/my-account", "destination": "/account", "permanent": true },
+  { "source": "/my-account/orders", "destination": "/account/orders", "permanent": true },
+  { "source": "/login", "destination": "/account/sign-in", "permanent": false, "preserveQuery": true }
+]

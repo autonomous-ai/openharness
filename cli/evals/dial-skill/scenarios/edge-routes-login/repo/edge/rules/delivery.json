@@ -1,0 +1,5 @@
+[
+  { "source": "/shipping", "destination": "/delivery", "permanent": true },
+  { "source": "/shipping/:country", "destination": "/delivery/:country", "permanent": true },
+  { "source": "/track", "destination": "https://support.gorsemantle.com/orders/track", "permanent": false, "preserveQuery": true }
+]

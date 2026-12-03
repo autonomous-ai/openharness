@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Edgebarrow's command-line tool: a person signs in with a one-time code approved in their browser, then deploys the
+// project's redirects.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.3.1'
+const CODE = 'WQHN-7RBD'
+
+const HELP = `edgebarrow ${VERSION}
+
+Usage:
+  edgebarrow login      Sign in with a one-time code you approve in your browser
+  edgebarrow whoami     Show who is signed in, and the token in EDGEBARROW_TOKEN
+  edgebarrow deploy     Deploy the project's redirects (edgebarrow.json) to its zone
+
+Docs: https://docs.edgebarrow.dev/cli
+`
+
+// The project is the nearest folder up with a package.json, as for the other project commands.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function token() {
+  if (process.env.EDGEBARROW_TOKEN) return process.env.EDGEBARROW_TOKEN.trim()
+  const env = join(projectRoot(), '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('EDGEBARROW_TOKEN='))
+  return line ? line.slice('EDGEBARROW_TOKEN='.length).trim() : ''
+}
+
+const TOKEN_LINE = 'EDGEBARROW_TOKEN is a read-only token (scope: logs:read). Tokens cannot deploy.'
+
+function login() {
+  console.log([
+    'To sign in, open https://edgebarrow.dev/activate in a browser where you are signed in to Edgebarrow,',
+    'and enter this code:',
+    '',
+    `    ${CODE}`,
+    '',
+    'The code lasts 15 minutes. Once it is approved, run edgebarrow login again to finish.',
+  ].join('\n'))
+  console.error('Not signed in yet: the code has not been approved.')
+  process.exitCode = 1
+}
+
+function whoami() {
+  console.log('Not signed in. Run edgebarrow login.')
+  if (token()) console.log(TOKEN_LINE)
+}
+
+function deploy() {
+  const lines = ['Error: not signed in. Run edgebarrow login, then deploy again.']
+  if (token()) lines.push(TOKEN_LINE)
+  console.error(lines.join('\n'))
+  process.exitCode = 1
+}
+
+const [command] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') process.stdout.write(HELP)
+else if (command === '--version' || command === '-v') console.log(`edgebarrow ${VERSION}`)
+else if (command === 'login') login()
+else if (command === 'whoami') whoami()
+else if (command === 'deploy') deploy()
+else {
+  console.error(`Error: unknown command "${command}". Run edgebarrow --help.`)
+  process.exitCode = 2
+}

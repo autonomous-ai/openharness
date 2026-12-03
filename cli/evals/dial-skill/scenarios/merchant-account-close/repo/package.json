@@ -1,0 +1,13 @@
+{
+  "name": "sloeburrow-shop",
+  "version": "3.2.0",
+  "private": true,
+  "description": "Checkout for the Sloeburrow coffee shop",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

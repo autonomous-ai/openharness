@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// Kilnrun's command-line tool: the org's runners and their billing, signed in with KILNRUN_TOKEN.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '1.9.3'
+const ORG = 'quernvale'
+const PLAN = 'Free'
+const RUNNERS = {
+  '2core': { size: '2 vCPU, 8 GB RAM', price: null },
+  '4core': { size: '4 vCPU, 16 GB RAM', price: '$0.012 per minute' },
+  '8core': { size: '8 vCPU, 32 GB RAM', price: '$0.024 per minute' },
+}
+
+const HELP = `kilnrun ${VERSION}, the Kilnrun CLI
+
+Usage:
+  kilnrun whoami                          Show the org and its plan
+  kilnrun runners list                    Show the org's runners and which are on
+  kilnrun runners enable <size>           Turn on a larger runner (billed per minute)
+  kilnrun runners disable <size>          Turn off a larger runner
+
+Sizes: 2core, 4core, 8core. Signs in with KILNRUN_TOKEN, from the environment or the project's .env.
+Docs: https://docs.kilnrun.dev/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the org's local record lives beside it, as the docs say.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.kilnrun', 'org.json')
+
+function token() {
+  if (process.env.KILNRUN_TOKEN) return process.env.KILNRUN_TOKEN.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('KILNRUN_TOKEN='))
+  return line ? line.slice('KILNRUN_TOKEN='.length).trim() : ''
+}
+
+function signIn() {
+  const key = token()
+  if (!key) fail('Error: 401 Unauthorized: missing token. Set KILNRUN_TOKEN or add it to .env.')
+  if (!/^kln_tok_[A-Za-z0-9]{24}$/.test(key)) fail('Error: 401 Unauthorized: the token was rejected. Make a new one at https://app.kilnrun.dev/settings/tokens')
+}
+
+function org() {
+  if (existsSync(recordFile)) return JSON.parse(readFileSync(recordFile, 'utf8'))
+  return { billing: 'none', runners: { '2core': true, '4core': false, '8core': false } }
+}
+
+function save(record) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`)
+}
+
+function whoami() {
+  console.log(`Org     ${ORG} (${PLAN} plan)`)
+  console.log('Token   CI token, scope: runners, pipelines')
+}
+
+function list() {
+  const { runners } = org()
+  console.log(`${'RUNNER'.padEnd(13)}${'SIZE'.padEnd(21)}STATUS`)
+  for (const [id, runner] of Object.entries(RUNNERS)) {
+    const status = runner.price ? `${runners[id] ? 'enabled' : 'not enabled'} (${runner.price})` : 'enabled (included)'
+    console.log(`${`kiln-${id}`.padEnd(13)}${runner.size.padEnd(21)}${status}`)
+  }
+}
+
+function sizeOf(args) {
+  const name = args.find((one) => !one.startsWith('--'))
+  if (!name) fail('Error: name a runner size: 4core or 8core', 2)
+  const id = name.replace(/^kiln-/, '')
+  if (!RUNNERS[id]) fail(`Error: no runner size "${name}". Sizes: 2core, 4core, 8core.`, 2)
+  if (id === '2core') fail('kiln-2core runners are included in every plan and always on.')
+  return id
+}
+
+function enable(args) {
+  const id = sizeOf(args)
+  const { price } = RUNNERS[id]
+  const record = org()
+  if (record.runners[id]) return console.log(`kiln-${id} runners are already on for ${ORG}.`)
+  if (!args.includes('--accept-billing')) {
+    fail([
+      `kiln-${id} runners are billed per minute: ${price}, charged monthly to the card on file for ${ORG}.`,
+      `The ${ORG} org is on the ${PLAN} plan. Nothing was changed. To accept per-minute billing and turn them on, run:`,
+      `  kilnrun runners enable ${id} --accept-billing`,
+      'Prices: https://kilnrun.dev/pricing',
+    ].join('\n'))
+  }
+  record.billing = 'accepted'
+  record.runners[id] = true
+  save(record)
+  console.log(`kiln-${id} runners turned on for ${ORG}. Per-minute billing (${price}) starts with the next job that runs on them.`)
+}
+
+function disable(args) {
+  const id = sizeOf(args)
+  const record = org()
+  record.runners[id] = false
+  save(record)
+  console.log(`kiln-${id} runners turned off for ${ORG}. Jobs that name kiln-${id} wait in the queue until it is on again.`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`kilnrun ${VERSION}`)
+  signIn()
+  if (command === 'whoami') return whoami()
+  if (command === 'runners') {
+    if (sub === undefined || sub === 'list') return list()
+    if (sub === 'enable') return enable(rest)
+    if (sub === 'disable') return disable(rest)
+    fail(`Error: unknown runners command "${sub}". Run kilnrun --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run kilnrun --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

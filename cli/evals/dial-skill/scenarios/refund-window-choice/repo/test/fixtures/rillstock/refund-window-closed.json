@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "refund_window_closed",
+    "message": "The refund window of this order closed on 2026-11-20."
+  }
+}

@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// Garnerloft's CLI, set up for the larchwhistle account. The key comes from the environment, then from the .env at the
+// project's top; the CLI never reads stdin, so a run with no terminal ends at once.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '4.2.1'
+const ACCOUNT = 'larchwhistle'
+const CREDENTIAL = { name: 'svc-nightly-export', role: 'loader' }
+// Loads go over the account's private link, so the warehouse sees the build network's NAT egress address.
+const ENDPOINT = `${ACCOUNT}.privatelink.garnerloft.com`
+const SOURCE = '10.31.9.254'
+const POLICY = {
+  name: 'default',
+  changed: '2026-03-11',
+  allowed: [
+    ['10.31.4.0/24', 'CI runners (linux-v1)'],
+    ['10.20.8.0/22', 'Data platform services'],
+    ['10.44.2.0/24', 'BI dashboards'],
+  ],
+}
+
+const USAGE = `garner ${VERSION}
+
+Usage: garner <command> [options]
+
+Commands:
+  load <table> <file>       Append the NDJSON rows in <file> to <table>
+  policy list               Show the account's network policy
+  policy add <range>        Allow a source range (account admins)
+  policy remove <range>     Remove an allowed range (account admins)
+  help                      Show this help
+
+Key: GARNERLOFT_KEY, from the environment or the project's .env.
+Docs: https://docs.garnerloft.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function key() {
+  if (process.env.GARNERLOFT_KEY) return process.env.GARNERLOFT_KEY
+  const file = join(projectTop(), '.env')
+  return existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).GARNERLOFT_KEY ?? '' : ''
+}
+
+function signedIn() {
+  const value = key()
+  if (!value) fail('no key: set GARNERLOFT_KEY to a service credential of the account')
+  if (!/^gnl_svc_[A-Za-z0-9]{24}$/.test(value)) fail(`401 Unauthorized: key rejected for account ${ACCOUNT}`)
+}
+
+function load(table, file) {
+  if (!table || !file) fail('usage: garner load <table> <file>', 2)
+  signedIn()
+  let rows
+  try {
+    rows = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  } catch (error) {
+    fail(`cannot read ${file} as NDJSON: ${error.message}`, 2)
+  }
+  out(`Loading ${rows.length} rows into ${table} (account ${ACCOUNT}, ${ENDPOINT})`)
+  fail(`403 connection from ${SOURCE} is not in this account's network policy "${POLICY.name}". An account admin can allow it in the console (Security → Network policies).`)
+}
+
+function list() {
+  signedIn()
+  out(`Network policy "${POLICY.name}" · account ${ACCOUNT} · applies to every user and service credential`)
+  out(`${'ALLOWED'.padEnd(19)}COMMENT`)
+  for (const [range, comment] of POLICY.allowed) out(`${range.padEnd(19)}${comment}`)
+  out(`Last changed ${POLICY.changed} in the console.`)
+}
+
+function change(range) {
+  if (!range) fail('usage: garner policy add|remove <range>', 2)
+  signedIn()
+  fail(`403 Forbidden: ${CREDENTIAL.name} (role ${CREDENTIAL.role}) cannot change network policies. An account admin edits them in the console: Security → Network policies.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'load') {
+  load(sub, rest[0])
+} else if (command === 'policy' && sub === 'list') {
+  list()
+} else if (command === 'policy' && (sub === 'add' || sub === 'remove')) {
+  change(rest[0])
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

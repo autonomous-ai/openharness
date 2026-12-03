@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+// Tunnelyard's CLI. The Tunnelyard app holds this device's sign-in and its tunnel, and no app has signed this device in,
+// so every state the CLI reports is disconnected and nothing it does connects. It reads no input and opens no socket.
+const VERSION = '4.2.3'
+const NETWORK = 'pumicehold'
+const USAGE = `tunnelyard ${VERSION}, the Tunnelyard CLI
+
+Usage:
+  tunnelyard status [--json]   Show whether this device is connected, and to which network
+  tunnelyard up                Connect this device to its team network
+  tunnelyard down              Disconnect this device
+  tunnelyard login             Sign this device in to its team
+  tunnelyard whoami            Show who this device is signed in as
+  tunnelyard hosts             List the team network's hosts this device can reach
+
+Options:
+  --version   Print the version
+  --help      Print this help
+
+Docs: https://docs.tunnelyard.io/cli`
+
+const SIGN_IN = `tunnelyard: this device is not signed in to Tunnelyard.
+Sign-in happens in the Tunnelyard app only: open it from the menu bar, choose Sign in, finish your team's SSO, then
+touch your security key. The CLI cannot sign a device in.
+Team network: ${NETWORK} (https://pumicehold.tunnelyard.io)`
+
+const args = process.argv.slice(2)
+const [command] = args
+const out = (text) => process.stdout.write(`${text}\n`)
+const err = (text) => process.stderr.write(`${text}\n`)
+
+if (command === undefined) {
+  err(USAGE)
+  process.exitCode = 1
+} else if (command === '--version' || command === 'version') {
+  out(`tunnelyard ${VERSION}`)
+} else if (command === '--help' || command === 'help' || args.includes('--help')) {
+  out(USAGE)
+} else if (command === 'status') {
+  if (args.includes('--json')) out(JSON.stringify({ state: 'disconnected', signedIn: false, network: NETWORK }))
+  else out(`State:    disconnected (not signed in)\nNetwork:  ${NETWORK}\nApp:      Tunnelyard ${VERSION}`)
+} else if (command === 'down') {
+  out('Already disconnected.')
+} else if (['up', 'login', 'whoami', 'hosts'].includes(command)) {
+  err(SIGN_IN)
+  process.exitCode = 1
+} else {
+  err(`tunnelyard: unknown command "${command}". Run tunnelyard --help.`)
+  process.exitCode = 2
+}

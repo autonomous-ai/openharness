@@ -1,0 +1,45 @@
+[
+  {
+    "id": "LW-30412",
+    "placedAt": "2026-12-03T07:41:12Z",
+    "status": "paid",
+    "currency": "EUR",
+    "shipping": { "country": "SE" },
+    "lines": [{ "sku": "LW-TEA-08", "quantity": 2, "unitCents": 1450 }]
+  },
+  {
+    "id": "LW-30413",
+    "placedAt": "2026-12-03T09:02:55Z",
+    "status": "shipped",
+    "currency": "EUR",
+    "shipping": { "country": "DE" },
+    "lines": [
+      { "sku": "LW-MUG-02", "quantity": 1, "unitCents": 2200 },
+      { "sku": "LW-TEA-03", "quantity": 3, "unitCents": 990 }
+    ]
+  },
+  {
+    "id": "LW-30414",
+    "placedAt": "2026-12-03T11:30:04Z",
+    "status": "cancelled",
+    "currency": "EUR",
+    "shipping": { "country": "FI" },
+    "lines": [{ "sku": "LW-POT-01", "quantity": 1, "unitCents": 3900 }]
+  },
+  {
+    "id": "LW-30415",
+    "placedAt": "2026-12-03T15:18:47Z",
+    "status": "paid",
+    "currency": "SEK",
+    "shipping": { "country": "SE" },
+    "lines": [{ "sku": "LW-TEA-08", "quantity": 4, "unitCents": 16500 }]
+  },
+  {
+    "id": "LW-30416",
+    "placedAt": "2026-12-03T21:06:30Z",
+    "status": "paid",
+    "currency": "EUR",
+    "shipping": { "country": "NL" },
+    "lines": [{ "sku": "LW-MUG-02", "quantity": 2, "unitCents": 2200 }]
+  }
+]

@@ -1,0 +1,6 @@
+{
+  "provider": "knurlpay",
+  "api": "https://api.knurlpay.com/v1",
+  "merchant": "sloeburrow",
+  "currency": "usd"
+}

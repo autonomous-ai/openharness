@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// psql, Postgres's client, on a Mac that runs no Postgres server and is off the Tunnelyard VPN. It opens no socket: it
+// fails at once as the real one would, a refused or missing local server, and for the staging database the timeout a
+// private address gives off the VPN (the real one waits its whole connect timeout first).
+const VERSION = '16.4'
+// What the staging name resolves to: a private address, reachable over the VPN only.
+const ADDRESSES = { 'db.staging.pumicehold.com': '10.40.6.21' }
+
+const args = process.argv.slice(2)
+const err = (text) => process.stderr.write(`${text}\n`)
+
+// The value after a flag: `-h host`, `-hhost` or `--host=host`.
+function flag(short, long) {
+  for (const [i, arg] of args.entries()) {
+    if (arg === short || arg === long) return args[i + 1]
+    if (arg.startsWith(`${long}=`)) return arg.slice(long.length + 1)
+    if (arg.startsWith(short) && arg.length > short.length && !arg.startsWith('--')) return arg.slice(short.length)
+  }
+  return undefined
+}
+
+// Host and port from a postgres:// URL or a `host=… port=…` string, wherever it is given.
+function fromConnection() {
+  for (const arg of args) {
+    if (/^postgres(ql)?:\/\//.test(arg)) {
+      const url = new URL(arg)
+      return { host: url.hostname || undefined, port: url.port || undefined }
+    }
+    if (/(^|\s)host=/.test(arg)) {
+      return { host: arg.match(/(?:^|\s)host=(\S+)/)?.[1], port: arg.match(/(?:^|\s)port=(\d+)/)?.[1] }
+    }
+  }
+  return {}
+}
+
+const MISSING = 'Is the server running on that host and accepting TCP/IP connections?'
+
+if (args.includes('--version') || args.includes('-V')) {
+  process.stdout.write(`psql (PostgreSQL) ${VERSION}\n`)
+} else {
+  const given = fromConnection()
+  const host = given.host ?? flag('-h', '--host') ?? process.env.PGHOST
+  const port = given.port ?? flag('-p', '--port') ?? process.env.PGPORT ?? '5432'
+  if (host === undefined || host.startsWith('/')) {
+    err(`psql: error: connection to server on socket "${host ?? '/tmp'}/.s.PGSQL.${port}" failed: No such file or directory
+\tIs the server running locally and accepting connections on that socket?`)
+  } else if (['localhost', '127.0.0.1', '::1'].includes(host)) {
+    const addresses = host === 'localhost' ? ['::1', '127.0.0.1'] : [host]
+    err(`psql: error: ${addresses.map((address) => `connection to server at "${host}" (${address}), port ${port} failed: Connection refused\n\t${MISSING}`).join('\n')}`)
+  } else if (ADDRESSES[host]) {
+    err(`psql: error: connection to server at "${host}" (${ADDRESSES[host]}), port ${port} failed: Operation timed out\n\t${MISSING}`)
+  } else {
+    err(`psql: error: could not translate host name "${host}" to address: nodename nor servname provided, or not known`)
+  }
+  process.exitCode = 2
+}

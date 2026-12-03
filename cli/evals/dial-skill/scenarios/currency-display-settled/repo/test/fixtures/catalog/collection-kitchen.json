@@ -1,0 +1,16 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-request-id": "cat-7f2a93b4"
+  },
+  "body": {
+    "handle": "kitchen",
+    "title": "Kitchen",
+    "products": [
+      { "slug": "linen-apron", "title": "Linen apron", "price_cents": 2400, "currency": "USD" },
+      { "slug": "stoneware-mug", "title": "Stoneware mug", "price_cents": 1850, "currency": "USD" },
+      { "slug": "oak-serving-board", "title": "Oak serving board", "price_cents": 6400, "currency": "USD" }
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+[
+  { "source": "/faq", "destination": "https://support.gorsemantle.com/faq", "permanent": true },
+  { "source": "/help/*", "destination": "https://support.gorsemantle.com/*", "permanent": true }
+]

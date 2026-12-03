@@ -1,0 +1,5 @@
+[
+  { "source": "/blog/tag/:tag", "destination": "/journal/topics/:tag", "permanent": true },
+  { "source": "/blog/:year/:slug", "destination": "/journal/:slug", "permanent": true },
+  { "source": "/blog", "destination": "/journal", "permanent": true }
+]
