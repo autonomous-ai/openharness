@@ -470,7 +470,7 @@ const eventually = async <T>(check: () => T | Promise<T>, timeout = 1_000): Prom
   }
 }
 /** Lets the read of a hook's caller's terminal's maker land, on real timers. */
-const landed =() => new Promise((done) => setImmediate(done))
+const landed = () => new Promise((done) => setImmediate(done))
 /** A notice that made a card: answered with the id its agent closes it by (`harness device notify` prints `shown <id>`). */
 const SHOWN = { result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) }
 /** herdr's client lookup on macOS for the caller madeBy('herdr') gives (herdrOuter.ts): its one run asks the server's
