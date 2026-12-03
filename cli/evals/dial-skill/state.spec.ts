@@ -66,7 +66,9 @@ describe('flow/_state.json', () => {
     expect(all).toHaveLength(olderScenarios().length)
   })
 
-  it('holds the 38 older scenarios, 13 / 13 / 12', () => {
+  it('holds the 38 older scenarios of the 62, 13 / 13 / 12', () => {
+    expect(loadScenarios()).toHaveLength(62)
+    expect(olderScenarios()).toHaveLength(62 - ALL_HOLDOUT_IDS.length)
     expect(olderScenarios()).toHaveLength(38)
     expect(Object.values(splits).map((ids) => ids.length)).toEqual([13, 13, 12])
   })
@@ -207,7 +209,7 @@ describe('flow-codex/_state.json', () => {
     expect(stateOf('flow')).not.toHaveProperty('engine')
   })
 
-  it.each(['flow', 'flow-codex', 'flow-holdout', 'flow-codex-holdout'])('%s lists every file the runner imports, every Codex, scenario and crowd file, and only files that exist', (flow) => {
+  it.each(['flow', 'flow-codex', ...holdoutFlowNames])('%s lists every file the runner imports, every Codex, scenario and crowd file, and only files that exist', (flow) => {
     const listed: string[] = stateOf(flow).harness_paths ?? []
     const required = [
       ...ownScenarioFiles(flow), ...filesUnder(join(evalDir, 'crowd')), ...runnerImports(join(evalDir, 'run-eval.mjs')),
@@ -296,9 +298,9 @@ describe('the holdout flows', () => {
     expect(holdout.val_ids).toEqual([])
   })
 
-  it("flow-holdout's 12 cases are 8 need and 4 no-need", () => {
+  it.each(claudeFlows)("%s's 12 cases are 8 need and 4 no-need", (claude) => {
     const need = new Map(loadScenarios().map((s) => [caseId(s.id, 'claude'), s.need]))
-    const ids: string[] = stateOf('flow-holdout').test_ids
+    const ids: string[] = stateOf(claude).test_ids
     const count = (kind: string) => ids.filter((id) => need.get(id) === kind).length
     expect([count('need'), count('no-need')]).toEqual([8, 4])
   })
@@ -355,14 +357,15 @@ describe('the holdout flows', () => {
     expect(isDeepStrictEqual(holdout2.harness_paths, [...codex, ...v9Hooks('flow-holdout2')]), 'harness_paths').toBe(true)
   })
 
-  it("flow-codex-holdout2 has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', and has no variant folder", () => {
+  it("flow-codex-holdout2 has flow-codex-holdout's keys and settings, lists flow-codex-holdout's files but the scenarios', then its 12 scenarios' files, sorted, and has no variant folder", () => {
     const holdout = stateOf('flow-codex-holdout')
     const holdout2 = stateOf('flow-codex-holdout2')
     expect(isDeepStrictEqual(keysOf(holdout2), keysOf(holdout)), 'keys').toBe(true)
     for (const key of ['engine', 'reps', 'metrics', 'perf_fields']) expect(isDeepStrictEqual(holdout2[key], holdout[key]), key).toBe(true)
-    // Each flow hashes the scenarios its own runs stage: none of the holdout's.
+    // Each flow hashes the scenarios its own runs stage: none of the holdout's, all of its own.
     const codexBase = (holdout.harness_paths as string[]).filter((path) => !path.startsWith('evals/dial-skill/scenarios/'))
-    expect(isDeepStrictEqual(holdout2.harness_paths, codexBase), 'harness_paths').toBe(true)
+    const own = ownScenarioFiles('flow-codex-holdout2').map((path) => relative(cliDir, path)).sort()
+    expect(isDeepStrictEqual(holdout2.harness_paths, [...codexBase, ...own]), 'harness_paths').toBe(true)
     // Its pass is --variant baseline, the Codex text dialSkill.ts ships: no folder but the one that pass writes.
     expect(variantsOf('flow-codex-holdout2').filter((name) => name !== 'baseline')).toEqual([])
   })
