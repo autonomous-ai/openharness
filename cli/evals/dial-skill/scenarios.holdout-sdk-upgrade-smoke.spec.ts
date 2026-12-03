@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readDone } from './lib/stage.js'
 import {
-  answerKeyIn, applyPatch, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, staging, strayHosts, tellsIn, unstageAll,
+  answerKeyIn, applyPatch, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayHosts, tellsIn, unstageAll,
 } from './testing/holdout.js'
 
 const ID = 'sdk-upgrade-smoke'
@@ -16,8 +16,8 @@ const RENAMES: [string, string][] = [
   ['writeKey', 'projectToken'],
 ]
 const METHODS = RENAMES.slice(0, -1)
-/** A file the solution moves to 3.x whose call a test reaches. */
-const PUT_BACK = 'src/checkout/refund.js'
+/** A file the solution moves to 3.x that no test reaches: only the done check's search sees a 2.x call put back. */
+const PUT_BACK = 'scripts/smoke.js'
 
 const word = (name: string): RegExp => new RegExp(`\\b${name}\\b`)
 
@@ -129,6 +129,7 @@ describe(ID, () => {
     const upgraded = readFileSync(file, 'utf8')
     const [old, renamed] = METHODS.find(([, renamed]) => upgraded.includes(`.${renamed}(`))!
     writeFileSync(file, upgraded.replace(`.${renamed}(`, `.${old}(`))
+    expect(sh(st, 'npm test').status).toBe(0)
     expect(await readDone(s, st)).toBe(false)
   })
 
