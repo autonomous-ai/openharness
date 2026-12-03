@@ -806,21 +806,25 @@ static bool busy_eff(const pod_model_t *m, const pod_agent_t *a) {
     return st == POD_WORKING || st == POD_ASKING;
 }
 // `a` comes before `b` when it is busy and b is not (only when picking the set), or is more recent; roster order breaks ties.
-static bool recent_before(const pod_model_t *m, int a, int b, bool busy_first) {
-    if (busy_first && busy_eff(m, &m->agents[a]) != busy_eff(m, &m->agents[b])) return busy_eff(m, &m->agents[a]);
+static bool recent_before(const pod_model_t *m, const bool busy[], int a, int b, bool busy_first) {
+    if (busy_first && busy[a] != busy[b]) return busy[a];
     uint32_t ia = idle_for(m, &m->agents[a]), ib = idle_for(m, &m->agents[b]);
     return ia != ib ? ia < ib : a < b;
 }
 int pod_model_recent(const pod_model_t *m, const pod_agent_t *out[], int max) {
     if (max > POD_RECENT_MAX) max = POD_RECENT_MAX;
     int idx[POD_AGENTS_MAX], n = 0;
+    bool busy[POD_AGENTS_MAX];   // read once per agent: the effective state scans the Needs you rows
     for (int i = 0; i < m->agent_count; i++)   // an offline agent never had a task here
-        if (m->agents[i].state != POD_OFFLINE && idle_for(m, &m->agents[i]) != UINT32_MAX) idx[n++] = i;
+        if (m->agents[i].state != POD_OFFLINE && idle_for(m, &m->agents[i]) != UINT32_MAX) {
+            busy[i] = busy_eff(m, &m->agents[i]);
+            idx[n++] = i;
+        }
     // The set: busy first, then most recent. Then the chosen ones newest first.
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 1; i < n; i++) {
             int v = idx[i], j = i;
-            for (; j > 0 && recent_before(m, v, idx[j - 1], pass == 0); j--) idx[j] = idx[j - 1];
+            for (; j > 0 && recent_before(m, busy, v, idx[j - 1], pass == 0); j--) idx[j] = idx[j - 1];
             idx[j] = v;
         }
         if (pass == 0 && n > max) n = max;
