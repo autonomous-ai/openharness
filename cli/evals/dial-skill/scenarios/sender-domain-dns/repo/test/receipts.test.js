@@ -8,17 +8,17 @@ const mail = JSON.parse(readFileSync(new URL('../config/mail.json', import.meta.
 
 test('a receipt lists each item and the total', () => {
   const message = receiptMessage(order)
-  assert.equal(message.Subject, 'Your Hollowsill receipt, order HS-10482')
-  assert.match(message.TextBody, /Walnut window shelf, 60 cm {2}\$64\.00/)
-  assert.match(message.TextBody, /Brass brackets \(pair\) {2}\$18\.50/)
-  assert.match(message.TextBody, /Total: \$82\.50$/)
+  assert.equal(message.subject, 'Your Hollowsill receipt, order HS-10482')
+  assert.match(message.text, /Walnut window shelf, 60 cm {2}\$64\.00/)
+  assert.match(message.text, /Brass brackets \(pair\) {2}\$18\.50/)
+  assert.match(message.text, /Total: \$82\.50$/)
 })
 
 test('a receipt goes to the customer from the configured sender, replies to support', () => {
   const message = receiptMessage(order)
-  assert.equal(message.To, order.email)
-  assert.equal(message.From, `${mail.from.name} <${mail.from.address}>`)
-  assert.equal(message.ReplyTo, mail.replyTo)
+  assert.equal(message.to, order.email)
+  assert.equal(message.from, `${mail.from.name} <${mail.from.address}>`)
+  assert.equal(message.reply_to, mail.replyTo)
 })
 
 test('sendReceipt hands the receipt to the Postmeadow client', async () => {

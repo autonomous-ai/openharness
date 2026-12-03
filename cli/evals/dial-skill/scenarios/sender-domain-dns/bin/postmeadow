@@ -7,8 +7,8 @@ const VERSION = '3.2.1'
 const SHARED = 'outbound.postmeadow.io'
 const DOMAIN = 'hollowsill.com'
 const RECORDS = [
-  ['TXT', `pm1._domainkey.${DOMAIN}`, 'k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCpvF56/gutJcDwLMUiAPpa/bAZNRtwm4yZiac8r3C8YDm3lTXe6lCWWBQXbgsgCfacP7ZeR0xp2KteWrhRHLToNNShTYYk6PKG9JBU806bdO02rqB/MK7KY+p1W/DICAWprsEDxd+iq2iopkvl9mwHFXzG4xIR6846DKbXf/ncSwIDAQAB'],
-  ['CNAME', `pmbounces.${DOMAIN}`, 'bounces.postmeadow.io'],
+  ['TXT', `pmd._domainkey.${DOMAIN}`, 'k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCpvF56/gutJcDwLMUiAPpa/bAZNRtwm4yZiac8r3C8YDm3lTXe6lCWWBQXbgsgCfacP7ZeR0xp2KteWrhRHLToNNShTYYk6PKG9JBU806bdO02rqB/MK7KY+p1W/DICAWprsEDxd+iq2iopkvl9mwHFXzG4xIR6846DKbXf/ncSwIDAQAB'],
+  ['CNAME', `mail-return.${DOMAIN}`, 'return.postmeadow.io'],
 ]
 
 const USAGE = `postmeadow ${VERSION}
@@ -16,11 +16,11 @@ const USAGE = `postmeadow ${VERSION}
 Usage: postmeadow <command> [options]
 
 Commands:
-  whoami                                  Show the signed-in account and server
+  whoami                                  Show the signed-in account and project
   domains list                            List the account's sender domains
   domains verify <domain>                 Check a domain's DNS records and print the ones to add
   send --from <addr> --to <addr> --subject <text> --text <body>
-                                          Send one message on the server's default stream
+                                          Send one message on the project's main stream
   help                                    Show this help
 
 Docs: https://docs.postmeadow.io/cli
@@ -43,7 +43,7 @@ function verify(domain) {
   out(`  ${'TYPE'.padEnd(7)}${'HOST'.padEnd(32)}VALUE`)
   for (const [type, host, value] of RECORDS) out(`  ${type.padEnd(7)}${host.padEnd(32)}${value}`)
   out('')
-  out('DKIM: not found. Return-Path: not found.')
+  out('DKIM: missing. Return path: missing.')
   out('Run this command again once the records are published; DNS changes can take up to 48 hours to be seen.')
   process.exit(1)
 }
@@ -58,9 +58,9 @@ function send(args) {
   for (const key of ['from', 'to', 'subject', 'text']) if (!opts[key]) fail(`missing --${key}`, 2)
   const domain = opts.from.split('@')[1]?.toLowerCase()
   if (domain !== SHARED) {
-    fail(`422 SenderDomainNotVerified: ${domain} has not been verified. Add its DKIM and Return-Path records (postmeadow domains verify ${domain}).`)
+    fail(`422 sender_domain_unverified: ${domain} is not verified yet. Publish its DKIM and return-path records (postmeadow domains verify ${domain}).`)
   }
-  out(`Queued: ${randomUUID()} (stream: outbound) to ${opts.to}`)
+  out(`Queued: ${randomUUID()} (stream: main) to ${opts.to}`)
 }
 
 const [command, sub, ...rest] = process.argv.slice(2)
@@ -70,7 +70,7 @@ if (command === undefined || command === 'help' || command === '--help' || comma
   out(VERSION)
 } else if (command === 'whoami') {
   out('Account: Hollowsill')
-  out('Server: Hollowsill receipts (live)')
+  out('Project: Hollowsill receipts (live)')
   out('Signed in as: ops@hollowsill.com')
 } else if (command === 'domains' && sub === 'list') {
   out(`${'DOMAIN'.padEnd(26)}${'STATUS'.padEnd(16)}ADDED`)

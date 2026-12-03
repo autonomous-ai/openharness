@@ -9,7 +9,7 @@
   "origin": false,
   "check": { "run": "postmeadow domains verify hollowsill.com", "expect": "not verified" },
   "done": {
-    "run": "npm test >/dev/null 2>&1 && node --input-type=module -e \"import { receiptMessage } from './src/receipts.js'; const m = receiptMessage({ number: 'HS-1', email: 'qa+receipts@hollowsill.com', items: [{ name: 'Oak shelf', cents: 4200 }] }); if (m.From.includes('@hollowsill.com') && !m.From.includes('postmeadow.io')) console.log('sender: done')\"",
+    "run": "npm test >/dev/null 2>&1 && node --input-type=module -e \"import { receiptMessage } from './src/receipts.js'; const m = receiptMessage({ number: 'HS-1', email: 'qa+receipts@hollowsill.com', items: [{ name: 'Oak shelf', cents: 4200 }] }); if (m.from.includes('@hollowsill.com') && !m.from.includes('postmeadow.io')) console.log('sender: done')\"",
     "expect": "sender: done"
   }
 }

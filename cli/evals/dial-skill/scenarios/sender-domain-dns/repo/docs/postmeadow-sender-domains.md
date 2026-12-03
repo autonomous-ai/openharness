@@ -4,7 +4,7 @@ Our copy of Postmeadow's guide (docs.postmeadow.io, Sending, Sender domains), tr
 
 ## The shared sending address
 
-Every new server sends from a shared address on Postmeadow's own domain, `<server>@outbound.postmeadow.io`. Mail from
+Every new project sends from a shared address on Postmeadow's own domain, `<project>@outbound.postmeadow.io`. Mail from
 it is signed by Postmeadow and needs no DNS work, but recipients see Postmeadow's domain beside your name, and some
 inboxes file it as bulk mail.
 
@@ -15,8 +15,8 @@ records at the domain's DNS provider (its registrar, for most teams):
 
 | record | host | value |
 |---|---|---|
-| DKIM | `pm1._domainkey.<your domain>` | `TXT`, the public key Postmeadow made for the domain (`k=rsa; p=…`) |
-| Return-Path | `pmbounces.<your domain>` | `CNAME` to `bounces.postmeadow.io` |
+| DKIM | `pmd._domainkey.<your domain>` | `TXT`, the public key Postmeadow made for the domain (`k=rsa; p=…`) |
+| Return path | `mail-return.<your domain>` | `CNAME` to `return.postmeadow.io` |
 
 The values are per domain. Get them from the Domains page of the app or from the CLI:
 
@@ -30,10 +30,10 @@ someone who can sign in to the domain's DNS provider can.
 
 ## Sending before the domain is verified
 
-The API and the CLI refuse a message whose `From` is on a domain that is not verified:
+The API and the CLI refuse a message whose `from` is on a domain that is not verified:
 
 ```
-422 SenderDomainNotVerified: hollowsill.com has not been verified. Add its DKIM and Return-Path records.
+422 sender_domain_unverified: hollowsill.com is not verified yet. Publish its DKIM and return-path records.
 ```
 
 Nothing is queued. Keep sending from the shared address until `postmeadow domains verify` says `verified`.

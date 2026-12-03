@@ -1,8 +1,8 @@
 diff --git a/README.md b/README.md
-index d379d1b..079e5e7 100644
+index fcb732b..072f328 100644
 --- a/README.md
 +++ b/README.md
-@@ -14,8 +14,8 @@ The server token is in the Postmeadow app, under Servers, Hollowsill receipts, A
+@@ -14,8 +14,8 @@ The API key is in the Postmeadow app: open the Hollowsill receipts project, then
  
  ## Sender
  

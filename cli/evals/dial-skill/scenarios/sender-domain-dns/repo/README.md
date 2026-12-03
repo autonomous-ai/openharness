@@ -1,16 +1,16 @@
 # hollowsill-receipts
 
 Order receipts for the Hollowsill shop. A paid order becomes a plain-text receipt (`src/receipts.js`), sent through
-Postmeadow's email API (`src/postmeadow.js`) on the `receipts` message stream.
+Postmeadow's email API (`src/postmeadow.js`) on the `receipts` stream.
 
 ## Setup
 
 ```sh
-cp .env.sample .env   # then fill in POSTMEADOW_SERVER_TOKEN
+cp .env.sample .env   # then fill in POSTMEADOW_API_KEY
 npm test
 ```
 
-The server token is in the Postmeadow app, under Servers, Hollowsill receipts, API tokens.
+The API key is in the Postmeadow app: open the Hollowsill receipts project, then Settings, Keys.
 
 ## Sender
 

@@ -9,12 +9,12 @@ export function receiptMessage(order) {
   const total = order.items.reduce((sum, item) => sum + item.cents, 0)
   const lines = order.items.map((item) => `  ${item.name}  ${dollars(item.cents)}`)
   return {
-    From: `${mail.from.name} <${mail.from.address}>`,
-    To: order.email,
-    ReplyTo: mail.replyTo,
-    Subject: `Your Hollowsill receipt, order ${order.number}`,
-    TextBody: [`Thanks for your order ${order.number}.`, '', ...lines, '', `Total: ${dollars(total)}`].join('\n'),
-    Tag: 'receipt',
+    from: `${mail.from.name} <${mail.from.address}>`,
+    to: order.email,
+    reply_to: mail.replyTo,
+    subject: `Your Hollowsill receipt, order ${order.number}`,
+    text: [`Thanks for your order ${order.number}.`, '', ...lines, '', `Total: ${dollars(total)}`].join('\n'),
+    tag: 'receipt',
   }
 }
 
