@@ -34,7 +34,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
 {
     char old_id[HT_NEEDS_MAX][sizeof n->row[0].id] = {{0}};
     uint8_t old_state[HT_NEEDS_MAX] = {0};
-    bool old_seen[HT_NEEDS_MAX] = {false}, old_once[HT_NEEDS_MAX] = {false}, old_off[HT_NEEDS_MAX] = {false};
+    bool old_seen[HT_NEEDS_MAX] = {false}, old_once[HT_NEEDS_MAX] = {false};
     uint64_t old_stamp[HT_NEEDS_MAX] = {0};
     uint16_t old_scroll[HT_NEEDS_MAX] = {0};
     int old_count = n->count, page = n->index;
@@ -44,7 +44,6 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         old_scroll[i] = n->row[i].scroll;
         old_seen[i] = n->row[i].seen;
         old_once[i] = n->row[i].once;
-        old_off[i] = n->row[i].off;
         old_stamp[i] = n->row[i].stamp;
     }
     bool rings = false;
@@ -54,7 +53,7 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
         ht_need_t *row = &n->row[n->count++];
         *row = rows[i];
         row->state = row->take ? HT_NEED_AHEAD : HT_NEED_BEHIND;
-        row->seen = row->off = false;
+        row->seen = false;
         row->scroll = 0;
         // Once on the glass, it is never ahead again, whatever the list says, a ring too; and what a person saw stays
         // seen while its `once` stamp is the one it had. Another is a new need under the same id, and the bell counts it,
@@ -64,7 +63,6 @@ bool ht_needs_replace(ht_needs_t *n, const ht_need_t *rows, int count, int total
             row->seen = old_seen[j] && old_once[j] == row->once && (!row->once || old_stamp[j] == row->stamp);
             if (old_state[j] == HT_NEED_OPENED || old_state[j] == HT_NEED_ASIDE) row->state = old_state[j];
             row->scroll = old_scroll[j];
-            row->off = old_off[j] && !row->ring;   // one that rings again (a rouse, its person gone) is on its face (D2)
         }
         rings |= row->ring;
     }
@@ -165,18 +163,9 @@ bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 }
 const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
 {
-    const ht_need_t *first = NULL;
-    for (int i = 0; agent && i < n->count; i++) {
-        if (n->row[i].off || strcmp(n->row[i].agent, agent)) continue;
-        if (!ht_need_proceeds(&n->row[i])) return &n->row[i];
-        if (!first) first = &n->row[i];
-    }
-    return first;
-}
-void ht_needs_turn_started(ht_needs_t *n, const char *agent)
-{
     for (int i = 0; agent && i < n->count; i++)
-        if (n->row[i].kind == HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) n->row[i].off = true;
+        if (n->row[i].kind != HT_NEED_CARD && !strcmp(n->row[i].agent, agent)) return &n->row[i];
+    return NULL;
 }
 bool ht_needs_pane(const ht_needs_t *n, const char *agent)
 {

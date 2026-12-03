@@ -628,64 +628,42 @@ static void agents(void)
     ht_need_t rows[4] = {row("a", "x", false), row("b", "y", true), row("c", "x", true), row("d", "x", false)};
     ht_needs_replace(&n, rows, 4, 4, 10000);
     assert(ht_needs_agents(&n) == 2);                                                 // an agent counts once
-    assert(ht_needs_of(&n, "x") == &n.row[0] && ht_needs_of(&n, "y") == &n.row[1]);   // its oldest row
-    assert(!ht_needs_of(&n, "z") && !ht_needs_of(&n, "") && !ht_needs_of(&n, NULL));
     ht_needs_open(&n, "a", false, 20000);
     ht_needs_aside(&n);
     assert(ht_needs_agents(&n) == 2);                                                 // set aside, it still asks
     ht_needs_replace(&n, rows + 2, 2, 2, 21000);
-    assert(ht_needs_agents(&n) == 1 && !ht_needs_of(&n, "y") && ht_needs_of(&n, "x") == &n.row[0]);
-    // Its oldest that waits on the person, where an older one proceeds; with those alone the oldest of them. It counts once.
+    assert(ht_needs_agents(&n) == 1);
+    // Rows that proceed count once too.
     for (int i = 0; i < 3; i++) rows[i].act = 0;
     ht_needs_replace(&n, rows, 4, 4, 22000);
-    assert(ht_needs_of(&n, "x") == &n.row[3] && ht_needs_of(&n, "y") == &n.row[1] && ht_needs_agents(&n) == 2);
-    rows[2].kind = HT_NEED_WAIT;
-    ht_needs_replace(&n, rows, 4, 4, 23000);
-    assert(ht_needs_of(&n, "x") == &n.row[2] && ht_needs_agents(&n) == 2);
-    rows[2].kind = HT_NEED_CARD;
-    ht_needs_replace(&n, rows, 3, 3, 24000);
-    assert(ht_needs_of(&n, "x") == &n.row[0] && ht_needs_agents(&n) == 2);
+    assert(ht_needs_agents(&n) == 2);
 }
-// D2 (Diego, 2026-12-02): at its agent's new turn, that agent's face lets its cards go. They stay rows, on the bell and on
-// their pages. The mark is of the id, as where a row stands is: kept by every list that has it until the row rings again.
-static void turn_started(void)
+// Diego, 2026-12-03 (replaces D2): a card never shows on its agent's face, which keeps the agent's last recap. The face
+// waits with its oldest wait or pane question; the cards stay rows, on the bell and on their pages.
+static void face(void)
 {
-    ht_need_t rows[4] = {row("a", "x", false), row("b", "y", false), row("c", "x", false), row("d", "x", false)};
-    rows[1].kind = HT_NEED_WAIT; rows[1].act = 0; snprintf(rows[1].agent, sizeof rows[1].agent, "x");
-    rows[0].off = rows[2].off = true;   // whether its face shows it is never the frame's to say
+    ht_need_t rows[5] = {row("a", "x", false), row("b", "x", false), row("c", "y", false), row("d", "x", false),
+        row("e", "x", false)};
+    rows[1].kind = HT_NEED_WAIT; rows[1].act = 0;
+    rows[2].kind = rows[4].kind = HT_NEED_PANE; rows[2].act = rows[4].act = 0;
+    rows[3].act = 0;   // a card that proceeds
     ht_needs_forget(&n);
     ht_needs_replace(&n, rows, 1, 1, 10000);
-    assert(!n.row[0].off && ht_needs_of(&n, "x") == &n.row[0]);
-    // Its cards go, not another agent's.
-    ht_need_t other[2] = {rows[0], row("e", "y", false)};
-    ht_needs_replace(&n, other, 2, 2, 11000);
-    ht_needs_turn_started(&n, "x");
-    assert(n.row[0].off && !n.row[1].off && !ht_needs_of(&n, "x") && ht_needs_of(&n, "y") == &n.row[1]);
-    assert(n.count == 2 && ht_needs_agents(&n) == 2 && ht_needs_counts(&n, "x") && state("a") == HT_NEED_BEHIND);
-    ht_needs_turn_started(&n, "z");
-    ht_needs_turn_started(&n, NULL);
-    assert(n.row[0].off && !n.row[1].off);
-    // Kept by id in whatever order the list comes; a row new to it is on its face, and a wait is never let go.
-    ht_need_t moved[3] = {rows[2], rows[1], rows[0]};
-    moved[2].off = false;
-    ht_needs_replace(&n, moved, 3, 3, 12000);
-    assert(!n.row[0].off && !n.row[1].off && n.row[2].off && ht_needs_of(&n, "x") == &n.row[0]);
-    ht_needs_turn_started(&n, "x");
-    assert(n.row[0].off && !n.row[1].off && n.row[2].off && ht_needs_of(&n, "x") == &n.row[1]);
-    // It rings again (the rouse at a turn's end, its person gone): on its face again, and after the ring too.
-    moved[2].ring = true;
-    assert(ht_needs_replace(&n, moved, 3, 3, 13000) && !n.row[2].off && n.row[0].off);
-    moved[2].ring = false;
-    ht_needs_replace(&n, moved, 3, 3, 14000);
-    assert(!n.row[2].off && n.row[0].off);
-    // Gone from a list and back, it is new; and a forget lets go of every mark.
-    ht_needs_replace(&n, moved + 1, 2, 2, 15000);
-    ht_needs_replace(&n, moved, 3, 3, 16000);
-    assert(!n.row[0].off);
-    ht_needs_turn_started(&n, "x");
-    ht_needs_forget(&n);
-    ht_needs_replace(&n, moved, 3, 3, 17000);
-    assert(!n.row[0].off && !n.row[2].off && ht_needs_of(&n, "x") == &n.row[0]);
+    assert(!ht_needs_of(&n, "x") && ht_needs_agents(&n) == 1 && ht_needs_counts(&n, "x"));
+    // Its oldest row that is not a card, an older card before it or not.
+    ht_needs_replace(&n, rows, 5, 5, 11000);
+    assert(ht_needs_of(&n, "x") == &n.row[1] && ht_needs_of(&n, "y") == &n.row[2]);
+    assert(!ht_needs_of(&n, "z") && !ht_needs_of(&n, "") && !ht_needs_of(&n, NULL));
+    ht_need_t pane_first[2] = {rows[4], rows[1]};
+    ht_needs_replace(&n, pane_first, 2, 2, 12000);
+    assert(ht_needs_of(&n, "x") == &n.row[0]);
+    // Cards alone, one ringing, one that proceeds, one opened and set aside: none, and each is still a row on the bell.
+    rows[0].ring = true;
+    ht_need_t cards[2] = {rows[0], rows[3]};
+    assert(ht_needs_replace(&n, cards, 2, 2, 13000) && !ht_needs_of(&n, "x"));
+    ht_needs_open(&n, "d", false, 14000);
+    ht_needs_aside(&n);
+    assert(!ht_needs_of(&n, "x") && n.count == 2 && ht_needs_agents(&n) == 1 && state("d") == HT_NEED_ASIDE);
 }
 // C7 (Diego, 2026-12-02): a `once` row counts on the bell until a person saw its page here, and stays a row. That mark is
 // of its id, as where it stands is: never the frame's, kept by every list that has the id, gone with the row or the session.
@@ -710,8 +688,7 @@ static void once(void)
     assert(ht_needs_turn(&n, 1));
     ht_needs_saw(&n);
     assert(!ht_needs_counts(&n, "x") && ht_needs_agents(&n) == 1);
-    // The rows stay, and so does what the face asks with.
-    assert(n.count == 3 && ht_needs_of(&n, "x") == &n.row[0]);
+    assert(n.count == 3);   // the rows stay
     // A row without it counts, seen or not.
     assert(ht_needs_turn(&n, 1));
     ht_needs_saw(&n);
@@ -1105,7 +1082,7 @@ int main(void)
     sent_row_gone();
     lines();
     agents();
-    turn_started();
+    face();
     once();
     stamps();
     forgotten();

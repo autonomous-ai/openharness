@@ -704,7 +704,8 @@ section 5's list of ignored messages gains `needs` and `clarify.result`.
 - Voice: `action_t.value` 8, `audio_client_start_reply(agent, card)`; `voice_return` is the needs screen. `voice_target`
   and `voice_engine` come from the row.
 - The face and the bell: `is_question`, `question_prompt` and `notice_unread` read the needs rows too, so an agent with a
-  card still looks asking. The bell counts as "The bell" says.
+  wait or a pane question still looks asking. A card never shows on the agent's face, which keeps the agent's last recap
+  (Diego, 2026-12-03, replaces D2 of `2026-12-02-notice-long-design.md`). The bell counts as "The bell" says.
 - The physical button on the needs screen sets it aside; on a recording it cancels, as today.
 - The bell opens the oldest needs row, else today's inbox. The pages are the needs rows, then today's news rows.
 - Nothing is written to flash. No new setting.

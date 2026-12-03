@@ -1032,7 +1032,8 @@ static int working(void)
     return n;
 }
 // The open question's prompt for this agent, as its notice carries it, else the words of the row it waits with; NULL when
-// it has neither. A pane question has both, and the notice is what its own screens answer.
+// it has neither. A pane question has both, and the notice is what its own screens answer. A card is never one: it stays
+// behind the bell, and the face keeps the agent's last recap (Diego, 2026-12-03).
 static const char *question_prompt(const char *id)
 {
     for (int i = 0; i < s.notice_count; i++)
@@ -4538,9 +4539,6 @@ static void event(const char *id, const char *session, const char *kind, const c
     }
     if (kind && (!strcmp(kind, "processing") || !strcmp(kind, "summarizing"))) {
         if (!restore) {
-            // A new turn, as the face counts one, takes its agent's cards off the face (D2). Not every turn.started: the
-            // daemon sends it again all through a turn under way.
-            if (!m->busy || ms() - m->last_busy > BUSY_FUSE_MS) ht_needs_turn_started(&needs, id);
             if (!m->busy) {
                 m->busy_ms = ms();
                 m->activity[0] = 0;

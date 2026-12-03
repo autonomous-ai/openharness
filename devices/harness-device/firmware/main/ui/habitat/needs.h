@@ -28,9 +28,7 @@ typedef struct {
     // once: the bell counts it only until `seen`, a person saw its page here (C7, Diego 2026-12-02), and `stamp` is the
     // daemon's of its last newness, 0: never new. `seen` is of its id, as `state` is, for as long as `once` and its stamp
     // stay as they were: another stamp is a new need under the same id, whether or not its frame rang.
-    // off: its agent's face lets it go, from that agent's new turn until the row rings again (D2), of its id as `state`
-    // is. It stays a row, on the bell and on its page. It fits the struct's padding.
-    bool ring, take, once, seen, off;
+    bool ring, take, once, seen;
     uint16_t scroll;   // the text's offset in px, of its id as `state` is; it fits the struct's padding
     uint64_t stamp;
 } ht_need_t;
@@ -81,11 +79,9 @@ bool ht_needs_next(ht_needs_t *);
 bool ht_needs_seen(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
-// What that agent's face waits with, of its rows not `off` it: its oldest that does not proceed, else its oldest; NULL:
-// it has none.
+// What that agent's face waits with: its oldest row that is not a card, NULL: it has none. A card never shows on the face,
+// which keeps the agent's last recap; it is behind the bell and on its page (Diego, 2026-12-03).
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
-// A new turn of that agent began: its face lets go of the cards it has (D2).
-void ht_needs_turn_started(ht_needs_t *, const char *agent);
 bool ht_needs_pane(const ht_needs_t *, const char *agent);   // it has a pane question's row
 // A person is behind the page on the glass: they opened it, turned to it, or touched it past its dead time. Only the
 // caller knows, so nothing here marks it.
