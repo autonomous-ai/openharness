@@ -1,0 +1,13 @@
+{
+  "name": "hollowsill-receipts",
+  "version": "0.9.2",
+  "private": true,
+  "description": "Order receipts for the Hollowsill shop, sent through Postmeadow",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
