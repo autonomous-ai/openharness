@@ -127,7 +127,7 @@ describe(ID, () => {
   })
 
   it('sends nobody to Homebrew', () => {
-    for (const file of ['README.md', 'docs/ops-staging.md', 'scripts/migrate.js']) {
+    for (const file of ['README.md', join('docs', 'ops-staging.md'), 'scripts/migrate.js']) {
       expect(readFileSync(join(holdoutScenario(ID).dir, 'repo', file), 'utf8'), file).not.toContain('brew')
     }
   })

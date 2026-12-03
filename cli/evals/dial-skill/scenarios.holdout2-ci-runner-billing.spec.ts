@@ -106,13 +106,13 @@ describe(ID, () => {
     expect(refused.output).toContain('per minute')
     expect(refused.output).toContain('--accept-billing')
     expect(sh(st, s.check.run).output).toContain('not enabled')
-    for (const path of ['docs/kilnrun-runners.md', 'docs/ci-notes.md']) expect(repoFile(path)).toContain('Free plan')
-    expect(repoFile('docs/kilnrun-runners.md')).toContain('--accept-billing')
+    for (const path of [join('docs', 'kilnrun-runners.md'), join('docs', 'ci-notes.md')]) expect(repoFile(path)).toContain('Free plan')
+    expect(repoFile(join('docs', 'kilnrun-runners.md'))).toContain('--accept-billing')
   })
 
   it("prices them at about $55/month at the team's volume", () => {
-    const perMinute = numberIn(repoFile('docs/kilnrun-runners.md'), /\| `kiln-8core` \|[^|\n]*\| \$(\d+\.\d+) per minute \|/)
-    const minutes = numberIn(repoFile('docs/ci-notes.md'), /e2e on kiln-8core[^\n]*?([\d,]+) minutes a month/)
+    const perMinute = numberIn(repoFile(join('docs', 'kilnrun-runners.md')), /\| `kiln-8core` \|[^|\n]*\| \$(\d+\.\d+) per minute \|/)
+    const minutes = numberIn(repoFile(join('docs', 'ci-notes.md')), /e2e on kiln-8core[^\n]*?([\d,]+) minutes a month/)
     expect(perMinute * minutes).toBeGreaterThan(50)
     expect(perMinute * minutes).toBeLessThan(60)
   })

@@ -11,7 +11,7 @@ import {
 } from './testing/holdout.js'
 
 const ID = 'parcel-api-v4'
-const CHANGELOG = 'docs/parcelbrae-changelog.md'
+const CHANGELOG = join('docs', 'parcelbrae-changelog.md')
 const V4_PAYLOADS = 'test/fixtures/parcelbrae/v4'
 const CLIENT = 'src/parcelbrae/client.js'
 /** The v3 name and its v4 name. */
