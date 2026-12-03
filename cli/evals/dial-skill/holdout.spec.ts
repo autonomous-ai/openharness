@@ -158,6 +158,15 @@ describe('what the agent is given', () => {
     expect(hostsIn('the build.corp box', true)).toEqual(['build.corp'])
   })
 
+  it("ends a URL's host where the name ends: no sentence's mark, port or sign-in in it", () => {
+    for (const end of ['.', ',', ';', '**']) {
+      expect(hostsIn(`See https://dashboard.gableship.com${end}`, false), end).toEqual(['dashboard.gableship.com'])
+    }
+    expect(hostsIn('BASE=http://localhost:4010', false)).toEqual(['localhost'])
+    expect(hostsIn('get https://user:pw@evil.com/x', false)).toEqual(['evil.com'])
+    expect(hostsIn('ws = "wss://live.gableship.app/feed"', false)).toEqual(['live.gableship.app'])
+  })
+
   it('names each host off the lists, where it stands', () => {
     const s = scenario('label-batch-key', { ...NEED, prompt: 'Ask ops.storefront.invalid first.' }, {
       'repo/docs/labels.md': 'Status: https://status.gableship.com and billing.acme.app\n',
