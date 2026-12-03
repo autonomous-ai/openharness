@@ -999,8 +999,8 @@ function fakeListener() {
   return { given, close, listen, front, attach, notify, notice, noticeList, noticeDone, nudge, orcaFront, tabs, dial, vscode, vscodeState }
 }
 
-it('waits on the fake clock: vi.waitFor only inside eventually, whose bound is not real time', () => {
-  expect(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/vi\.waitFor\(/g)).toHaveLength(1)
+it('waits on the fake clock: vi.waitFor only inside eventually, whose bound is not real time, and no vi.waitUntil', () => {
+  expect(readFileSync(fileURLToPath(import.meta.url), 'utf8').match(/vi\s*\.\s*wait(?:For|Until)\s*[<(]/g)).toHaveLength(1)
 })
 
 // A VS Code stroke's settings read is real I/O raced by VSCODE_GUARD_MS on the fake clock: steps that outran real time
