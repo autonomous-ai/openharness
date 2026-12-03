@@ -399,7 +399,7 @@ bool pro_cable_connected(void) { return atomic_load(&s_session); }
 
 bool pro_cable_library_supported(void)
 {
-    return atomic_load(&s_session) && (atomic_load(&s_features) & CABLE_FEATURE_PLAYER_LIBRARY);
+    return atomic_load(&s_session) && supports(CABLE_FEATURE_PLAYER_LIBRARY);
 }
 
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown)
@@ -797,7 +797,7 @@ static void handle_question(const char *id, const cJSON *p)
     copy_cut(s_text, PRO_QUESTION_BYTES, prompt ? prompt : "Needs your answer");
     // Only a daemon that said question.tier means "told again" by it; anything else stays an alert.
     const char *tier = str_of(p, "tier");
-    const bool list = (atomic_load(&s_features) & CABLE_FEATURE_QUESTION_TIER) && tier && !strcmp(tier, "list");
+    const bool list = supports(CABLE_FEATURE_QUESTION_TIER) && tier && !strcmp(tier, "list");
     pro_app_question(id, request, s_text, list);
 }
 
@@ -994,7 +994,7 @@ static void session_up(const cJSON *p)
 {
     atomic_store(&s_features, cable_features_parse(p));
     // On every welcome, the keepalive one too: a daemon that restarted inside the silence window may say otherwise now.
-    pro_app_apps_switch((atomic_load(&s_features) & CABLE_FEATURE_APPS_SWITCH) != 0);
+    pro_app_apps_switch(supports(CABLE_FEATURE_APPS_SWITCH));
     pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
@@ -1183,7 +1183,7 @@ static void link_resync(void)
     seen = corrupt;
     s_resync_pending = false;
     last_us = now;
-    if (atomic_load(&s_features) & CABLE_FEATURE_RESYNC) {
+    if (supports(CABLE_FEATURE_RESYNC)) {
         send_json(msg("resync"));
     } else {   // a daemon that predates `resync`: the old refresh
         send_json(msg("swarms.list"));
