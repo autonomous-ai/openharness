@@ -3726,6 +3726,19 @@ static void needs_clarify_checks(const char *dir) {
     clarify_up("a","a"); needs_rows("",12000); clarify_said("a",true,NULL,12000); needs_rows("C",12500);
     needs_tick(11075+HT_NEEDS_QUIET_MS-1); assert(faced(0) && needs_state("c")==HT_NEED_AHEAD && !wakes);
     needs_tick(11075+HT_NEEDS_QUIET_MS); assert(needs_page_is("c") && needs.by_itself && wakes==1);
+    // With the list lost the face comes from the card's own page: no next page is turned to on the way, so none is taken as
+    // seen nor its text asked, and a card never seen still takes the screen once the last touch is 2 s old (Diego D1,
+    // 2026-12-02: a Needs you card must pop up; the PM, 2026-12-03).
+    clarify_up("aBc","a"); host_features|=CABLE_FEATURE_NEEDS_TEXT; needs_texts_sync(); int asks=text_asks;
+    clarify_said("a",true,NULL,12000);
+    assert(faced(0) && needs_state("b")==HT_NEED_AHEAD && text_asks==asks && !wakes);
+    needs_tick(11075+HT_NEEDS_QUIET_MS); assert(needs_page_is("b") && needs.by_itself && wakes==1);
+    // A card seen before the answer, turned past on the way to Clarify's page, stays behind the bell: the face stays.
+    for(int none=0;none<2;none++) {
+        clarify_up("Ba","a"); assert(needs_state("b")==HT_NEED_OPENED); if(!none) needs_rows("B",12000);
+        clarify_said("a",true,NULL,12000); needs_tick(20000);
+        assert(faced(0) && needs_state("b")==HT_NEED_ASIDE && !wakes);
+    }
     // The row whose list was lost is in the next one, or goes with it: its page is not there again.
     for(int still=0;still<2;still++) {
         clarify_up("a","a"); clarify_said("a",true,NULL,12000); needs_rows(still ? "a" : "",12500);
