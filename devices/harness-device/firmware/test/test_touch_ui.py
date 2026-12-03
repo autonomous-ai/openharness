@@ -2636,7 +2636,7 @@ static void needs_own_face_checks(void) {
 static void needs_guard_checks(void) {
     enum { UNPLUGGED,UPDATE_SHOWN,UPDATE_WRITTEN,BOOT,VOICE_OPEN,VOICE_SENDING,VOICE_AUDIO,ASKS,CHOICES,ANSWER,ANSWERING,FORM_UP,
         DRAFTED,DRAFT_UP,DRAFT_MORE,SELECTS,SELECTED,PICKS_UP,CARRIES,STOPS,TAB_SWITCH,MACHINE_SWITCH,APP_SWITCH,
-        PANE_SWITCH,VOICE_SAID,VOICE_ASKED,DRAFT_SAID,CLARIFY_SAID,TRY_AGAIN,SWALLOWED,FINGER,GUARDS };
+        PANE_SWITCH,VOICE_SAID,VOICE_ASKED,DRAFT_SAID,TRY_AGAIN,SWALLOWED,FINGER,GUARDS };
     for(int g=0;g<GUARDS;g++) {
         needs_at(SETTINGS); COPY(s.title,"Harness");
         switch(g) {
@@ -2667,7 +2667,6 @@ static void needs_guard_checks(void) {
         case VOICE_SAID: COPY(s.title,"Voice"); view(MESSAGE); break;
         case VOICE_ASKED: COPY(s.title,"Question changed"); view(MESSAGE); break;
         case DRAFT_SAID: COPY(s.title,"Draft"); view(MESSAGE); break;
-        case CLARIFY_SAID: COPY(s.title,"Clarify"); view(MESSAGE); break;
         case TRY_AGAIN: view(AGENT); s.voice_retry_until=20001; break;   // a voice from a face that heard nothing
         case SWALLOWED: needs_finger(true,20,233,9000); habitat_touch_cancel(); s.last_touch=0; driver_held=true; break;
         case FINGER: needs_finger(true,20,233,10000); break;
@@ -3716,14 +3715,17 @@ static void needs_clarify_checks(const char *dir) {
     clarify_up("zb","z"); needs_rows("b",12000); clarify_said("z",true,NULL,12000); needs_rows("bC",12500);
     assert(clarify_over("b",NULL) && drawn("1/2") && needs_state("c")==HT_NEED_AHEAD);
     needs_put_aside(BY_CROSS,16000); needs_tick(19000); assert(needs_page_is("c"));
-    // It came between the list and the answer: the face, and it waits behind the bell. Once it had taken the screen nothing
-    // is done over it.
+    // A card that may take the screen, come before the answer or after it, is still ahead on the face: it takes the screen
+    // as from any face, once the last touch is 2 s old (P2). Once it had taken the screen nothing is done over it.
     for(int up=0;up<2;up++) {
         clarify_up("a","a"); needs_rows("",14000); needs_rows("C",14001); if(up) { needs_tick(14002); assert(needs_page_is("c")); }
         clarify_said("a",true,NULL,14003);
         if(up) assert(needs_page_is("c") && !s.error_until && needs_state("c")==HT_NEED_OPENED && needs.by_itself && wakes==1);
-        else assert(faced(0) && needs_state("c")==HT_NEED_AHEAD);
+        else { assert(faced(0) && needs_state("c")==HT_NEED_AHEAD); needs_tick(14004); assert(needs_page_is("c") && wakes==1); }
     }
+    clarify_up("a","a"); needs_rows("",12000); clarify_said("a",true,NULL,12000); needs_rows("C",12500);
+    needs_tick(11075+HT_NEEDS_QUIET_MS-1); assert(faced(0) && needs_state("c")==HT_NEED_AHEAD && !wakes);
+    needs_tick(11075+HT_NEEDS_QUIET_MS); assert(needs_page_is("c") && needs.by_itself && wakes==1);
     // The row whose list was lost is in the next one, or goes with it: its page is not there again.
     for(int still=0;still<2;still++) {
         clarify_up("a","a"); clarify_said("a",true,NULL,12000); needs_rows(still ? "a" : "",12500);

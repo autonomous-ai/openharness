@@ -232,7 +232,7 @@ static EXT_RAM_BSS_ATTR struct {
     uint8_t notice_read_next;
     uint32_t notice_revision, notice_frame;
     int notice_count;
-    uint32_t error_until;   // when a timed message (a turn error, Clarify's) clears itself (ms() clock), 0 = not a timed one
+    uint32_t error_until;   // when a timed message (a turn error) clears itself (ms() clock), 0 = not a timed one
     question_t q;
     char message[256], title[80], pending_focus[ID_MAX], opening_notice[ID_MAX];
     char voice_target[CABLE_NAME_MAX];
@@ -1347,11 +1347,10 @@ static ht_needs_guard_t needs_guard(uint32_t now)
         .stopping = s.view == STOP,
         .switching = workspace.phase != HT_WORKSPACE_IDLE || s.pending_machine[0] || visit.pending ||
             (s.app_landing[0] && (int32_t)(now - s.app_deadline) < 0),
-        // What became of the person's words: the messages of a voice, its draft, its answer to a question or Clarify, and the
-        // face's "Try again" after a voice that heard nothing.
+        // What became of the person's words: the messages of a voice, its draft, its answer to a question, and the face's
+        // "Try again" after a voice that heard nothing.
         .told = s.voice_retry_until || (s.view == MESSAGE && (!strcmp(s.title, "Voice") || !strcmp(s.title, "Draft") ||
-                                                              !strcmp(s.title, "Question changed") ||
-                                                              !strcmp(s.title, "Clarify"))),
+                                                              !strcmp(s.title, "Question changed"))),
         .finger = s.touch_down,
         .last_touch = now - since,
     };
