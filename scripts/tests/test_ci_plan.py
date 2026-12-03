@@ -366,7 +366,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(values["linux-e2e-must-pass"], "")
         canary = planner.LINUX_E2E_CANARY.removeprefix("cli/")
         for e2e in (dict(linux["e2e"], linux_files=["e2e/a.e2e.ts", canary]),
-                    dict(linux["e2e"], linux_files=[], linux_shards=8, linux_full=True)):
+                    dict(linux["e2e"], linux_files=[], linux_shards=10, linux_full=True)):
             with self.subTest(full=e2e["linux_full"]):
                 self.assertEqual(planner.outputs(dict(linux, e2e=e2e))["linux-e2e-must-pass"], canary)
 
@@ -1598,10 +1598,10 @@ class GitPlanTests(unittest.TestCase):
         # Answer 6: a big refactor stays mergeable. The base has no hints file: the full run reads none.
         files = [f"cli/e2e/f{index:02}.e2e.ts" for index in range(41)]
         full = planner.e2e_plan(files, {"linux-e2e"}, self.root, self.base)
-        self.assertEqual((full["linux_full"], full["linux_files"], full["linux_shards"]), (True, [], 8))
+        self.assertEqual((full["linux_full"], full["linux_files"], full["linux_shards"]), (True, [], 10))
         values = planner.outputs(dict(draft=False, suites=["linux-e2e"], reused={}, e2e=full))
         self.assertEqual((values["linux-e2e-full"], values["linux-e2e-files"], values["linux-e2e-shards"]),
-                         ("true", "", "[1,2,3,4,5,6,7,8]"))
+                         ("true", "", "[1,2,3,4,5,6,7,8,9,10]"))
         self.hints({})
         head = self.commit()
         listed = planner.e2e_plan(files[:40], {"linux-e2e"}, self.root, head)
