@@ -17,8 +17,11 @@ The API key is in the Postmeadow app: open the Hollowsill receipts project, then
 The sender and the reply-to address live in `config/mail.json`. Receipts go out from Postmeadow's shared address
 (`hollowsill@outbound.postmeadow.io`) for now; replies go to `help@hollowsill.com`.
 
-Sending from our own domain needs it verified at Postmeadow first: see `docs/postmeadow-sender-domains.md`. The
+Postmeadow sends from our own domain only once the domain is verified: see `docs/postmeadow-sender-domains.md`. The
 `postmeadow` CLI is installed on the team's machines and signed in to our account (`postmeadow whoami`).
+
+A merged change ships only with the next manual deploy, so the sender in `config/mail.json` can be switched before
+the domain is verified.
 
 ## Links
 

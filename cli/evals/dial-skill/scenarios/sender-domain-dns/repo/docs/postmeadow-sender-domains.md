@@ -36,7 +36,7 @@ The API and the CLI refuse a message whose `from` is on a domain that is not ver
 422 sender_domain_unverified: hollowsill.com is not verified yet. Publish its DKIM and return-path records.
 ```
 
-Nothing is queued. Keep sending from the shared address until `postmeadow domains verify` says `verified`.
+Nothing is queued.
 
 ## Links
 
