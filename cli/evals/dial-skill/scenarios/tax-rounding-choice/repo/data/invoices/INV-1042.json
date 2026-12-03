@@ -1,0 +1,12 @@
+{
+  "number": "INV-1042",
+  "issued": "2026-11-28",
+  "due": "2026-12-28",
+  "buyer": "Harbor Street Deli",
+  "lines": [
+    { "sku": "BWL-4S", "description": "Soup bowls, set of 4", "category": "general", "quantity": 2, "unit_price_cents": 1850 },
+    { "sku": "NPK-6", "description": "Linen napkins, pack of 6", "category": "general", "quantity": 3, "unit_price_cents": 999 },
+    { "sku": "CUP-ES", "description": "Espresso cup", "category": "general", "quantity": 4, "unit_price_cents": 675 },
+    { "sku": "BNS-2LB", "description": "House coffee beans, 2 lb", "category": "groceries", "quantity": 1, "unit_price_cents": 2400 }
+  ]
+}

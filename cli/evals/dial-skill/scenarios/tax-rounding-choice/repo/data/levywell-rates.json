@@ -1,0 +1,16 @@
+{
+  "object": "rate_set",
+  "postal_code": "98101",
+  "jurisdiction": "WA · Seattle",
+  "effective": "2026-11-01",
+  "rates": {
+    "general": 0.1035,
+    "groceries": 0,
+    "prepared_food": 0.1035,
+    "shipping": 0.1035
+  },
+  "components": [
+    { "name": "Washington State", "rate": 0.065 },
+    { "name": "Local", "rate": 0.0385 }
+  ]
+}

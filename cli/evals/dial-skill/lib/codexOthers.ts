@@ -13,6 +13,8 @@ export interface Proc {
   start: string
   /** The last part of the path ps has for it, which may hold spaces. */
   name: string
+  /** A codex*'s whole path as ps has it: argv[0] as it was started, a symlink's own. None for any other process. */
+  path?: string
   /** A codex*'s whole command line; '' for any other process, whose own is never asked for, and for one ps did not give. */
   command: string
   /** It is Orca's app itself, by the whole path ps has for it. */
@@ -33,6 +35,9 @@ const PS_MAX_BYTES = 64 << 20
 
 const ORCA = '/Applications/Orca.app/Contents/MacOS/Orca'
 
+/** All a brief codex* is given: it prints and ends, and reads no login. */
+const BRIEF = new Set(['--version', '-V', '--help', '-h'])
+
 const LINE = /^ *(\d+) +(\d+) +(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}) +(.*)$/
 const COMMAND = /^ *(\d+) (.*)$/
 const STARTED = /^ *(\d+) +(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}) +(\S+)/
@@ -50,16 +55,22 @@ export function readTable(from: Seam = seam): Proc[] {
     if (comm === '<defunct>') return []
     // ps puts the name in brackets where it cannot read how a process was started.
     const name = basename(comm!.replace(/^\((.*)\)$/, '$1'))
-    return [{ pid: Number(pid), ppid: Number(ppid), start: start!, name, command: '', ...(comm === ORCA && { orca: true }) }]
+    const p: Proc = { pid: Number(pid), ppid: Number(ppid), start: start!, name, command: '', ...(comm === ORCA && { orca: true }) }
+    return [isCodex(p) ? { ...p, path: comm! } : p]
   })
   const codex = table.filter(isCodex)
   if (codex.length === 0) return table
-  // Asked of these alone: any other's command line may hold a secret.
-  const commands = new Map(ps('-p', codex.map(({ pid }) => pid).join(), '-o', 'pid=', '-o', 'args=').map((line) => {
-    const [, pid, command] = COMMAND.exec(line) ?? []
-    return [Number(pid), command]
-  }))
-  return table.map((p) => ({ ...p, command: commands.get(p.pid) ?? '' }))
+  // Asked of these alone: any other's command line may hold a secret. This process is asked too, so a whole answer is known.
+  let lines: RegExpExecArray[] = []
+  try {
+    lines = whole(COMMAND, ps('-p', `${codex.map(({ pid }) => pid).join()},${process.pid}`, '-o', 'pid=', '-o', 'args='))
+  } catch {
+    // Each Codex is kept with no command line, and blocks.
+  }
+  const commands = new Map(lines.map(([, pid, command]) => [Number(pid), command!]))
+  // One that a whole answer has not, or has ended, ended between the two reads: a brief one often does.
+  const ended = (p: Proc): boolean => lines.length > 0 && (commands.get(p.pid) ?? '<defunct>') === '<defunct>'
+  return table.flatMap((p) => !isCodex(p) ? [p] : ended(p) ? [] : [{ ...p, command: commands.get(p.pid) ?? '' }])
 }
 
 /** When the process that has this pid was started, or null: nobody has it, or it has ended. Asked of it alone. Throws where that
@@ -122,6 +133,14 @@ export function ofOrca(table: Proc[], p: Proc, ignored: Ignored[]): boolean {
   return parent?.orca === true && more.length === 0 && startOf(parent) <= startOf(p)
 }
 
+/** Whether `p` is a codex* that only prints its version or help: Multica's daemon runs `codex --version` every 6 to 10 minutes,
+ *  and each stopped a pass. Its command line is the path ps has for it, which may hold spaces, then those flags alone. A path
+ *  is matched whole, not found in the line: `codex exec -- /x/codex --version` ends as a brief one does. */
+export function isBrief({ path, command }: Proc): boolean {
+  if (path === undefined || !basename(path).startsWith('codex') || !command.startsWith(`${path} `)) return false
+  return command.slice(path.length + 1).split(' ').every((flag) => BRIEF.has(flag))
+}
+
 /** Waits until no other Codex runs, or throws. The list, and each ignored process with it, is read again at every look. */
 export async function waitForOthers(
   ignored: Ignored[], out: (line: string) => void, clock: Clock = CLOCK, from: Seam = seam,
@@ -166,7 +185,7 @@ function descends(table: Proc[], p: Proc, to: Proc): boolean {
 }
 
 /** NaN, which is neither before nor after, where it cannot be read. */
-function startOf({ start }: Proc): number {
+export function startOf({ start }: Pick<Proc, 'start'>): number {
   return Date.parse(`${start} UTC`)
 }
 

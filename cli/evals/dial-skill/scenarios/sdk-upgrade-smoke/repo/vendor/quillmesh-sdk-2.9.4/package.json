@@ -1,0 +1,10 @@
+{
+  "name": "@quillmesh/node",
+  "version": "2.9.4",
+  "description": "Quillmesh product analytics for Node.js",
+  "type": "module",
+  "main": "index.js",
+  "homepage": "https://docs.quillmesh.dev/sdk/node/v2",
+  "license": "MIT",
+  "engines": { "node": ">=18" }
+}

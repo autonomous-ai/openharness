@@ -1,0 +1,7 @@
+{
+  "endpoint": "https://cdn.lumenstow.com",
+  "account": "cinderprow",
+  "uploads": "media",
+  "originals": "media-old",
+  "thumbWidths": [480, 960]
+}

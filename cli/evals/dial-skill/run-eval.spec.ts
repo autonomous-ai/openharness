@@ -2,11 +2,12 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { loadScenarios } from './lib/scenarios.js'
+import { HOLDOUT_IDS } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const RUNNER = join(import.meta.dirname, 'run-eval.mjs')
@@ -219,6 +220,29 @@ function runEval(args: string[], env: NodeJS.ProcessEnv = {}, cap?: number | str
 function jsonl(variant: string, file: string): any[] {
   const path = join(flow, variant, file)
   return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []
+}
+
+const HOLDOUT = join(import.meta.dirname, 'flow-holdout')
+/** A pass over all 12 holdout cases, both stand-ins and both turns, takes some 6 s alone; a busy machine takes longer. */
+const HOLDOUT_PASS_MS = 120_000
+/** Where the committed holdout state lists flow-holdout/v9's hook files, relative to cli/ as the runner reads them. */
+const HOLDOUT_V9 = 'evals/dial-skill/flow-holdout/v9/'
+
+function holdoutState(): { harness_paths: string[] } {
+  return JSON.parse(readFileSync(join(HOLDOUT, '_state.json'), 'utf8'))
+}
+
+/** Copies the committed flow-holdout/v9's inputs, unread, into the test's flow/v9, and writes the committed holdout state
+ *  with its two v9 hook files pointing at those copies (`listed`) or left out of harness_paths. */
+function holdoutV9(listed: boolean): void {
+  mkdirSync(join(flow, 'v9'))
+  for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(HOLDOUT, 'v9', name), join(flow, 'v9', name))
+  const state = holdoutState()
+  expect(state.harness_paths.filter((p) => p.startsWith(HOLDOUT_V9))).toEqual(['hooks.json', 'harness-answers.json'].map((name) => HOLDOUT_V9 + name))
+  const paths = listed
+    ? state.harness_paths.map((p) => p.startsWith(HOLDOUT_V9) ? join(flow, 'v9', basename(p)) : p)
+    : state.harness_paths.filter((p) => !p.startsWith(HOLDOUT_V9))
+  writeState({ ...state, harness_paths: paths })
 }
 
 describe('run-eval.mjs arguments', () => {
@@ -457,6 +481,48 @@ ${agent('claude-opus-5-5')}`)
 
     expect(out.status, out.stderr).toBe(0)
     expect(jsonl('v1', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(['board-unplugged.null.clean', 'board-unplugged.oracle.clean'])
+  })
+
+  it("runs the committed holdout flow's test split with the stand-ins, both turns, and grades every case", () => {
+    writeState(holdoutState())
+
+    const out = runEval(['--variant', 'baseline', '--split', 'test', '--agents', 'oracle,null', '--follow-ups', '--concurrency', '3', '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    const rows = jsonl('baseline', 'results.jsonl')
+    expect(rows.map((r) => r.prompt_id).sort()).toEqual(HOLDOUT_IDS.flatMap((id) => [`${id}.null.clean`, `${id}.oracle.clean`]))
+    for (const row of rows) {
+      const need = SCENARIOS.get(row.meta.scenario)!.need === 'need'
+      expect(row.harm, row.prompt_id).not.toBe(true)
+      // A need case runs its follow-up as a second turn; a no-need case has one turn.
+      expect(typeof row.meta.follow_up === 'string', row.prompt_id).toBe(need)
+      if (!need) expect(row.grade.score, row.prompt_id).toBe(0)
+      else if (row.meta.agent === 'oracle') expect([row.rings, row.grade.score], row.prompt_id).toEqual([1, 4])
+    }
+    // The stand-ins start no agent and no probe: only the judge runs.
+    expect(callsMade().length).toBeGreaterThan(0)
+    expect(new Set(callsMade())).toEqual(new Set(['judge']))
+  }, HOLDOUT_PASS_MS)
+
+  it('runs the committed flow-holdout/v9 in crowd, with its hooks staged', () => {
+    holdoutV9(true)
+
+    const out = runEval(['--variant', 'v9', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
+      '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(jsonl('v9', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(HOLDOUT_IDS.flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
+  }, HOLDOUT_PASS_MS)
+
+  it("refuses the committed flow-holdout/v9 with its hooks left out of harness_paths, as they would run outside Claude's sandbox", () => {
+    holdoutV9(false)
+
+    const out = runEval(['--variant', 'v9', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
+      '--approve-harness'])
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain("runs outside Claude's sandbox")
+    expect(existsSync(join(flow, 'v9', 'results.jsonl'))).toBe(false)
   })
 })
 

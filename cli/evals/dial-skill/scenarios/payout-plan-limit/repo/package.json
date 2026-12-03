@@ -1,0 +1,13 @@
+{
+  "name": "pebblestitch-payouts",
+  "version": "1.8.2",
+  "private": true,
+  "description": "Seller balances and payouts for the Pebblestitch marketplace",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

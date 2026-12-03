@@ -1,0 +1,9 @@
+{
+  "name": "saltmercer-checkout",
+  "version": "2.3.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

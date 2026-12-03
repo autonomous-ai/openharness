@@ -58,8 +58,8 @@ const AFTER = { folder: '/**', file: '', prefix: '*' }
 /**
  * Shell commands write only inside the repo and the --add-dir folders; the network stays on. Claude Code 2.1.326 has
  * no allow-all-hosts setting in the sandbox ("*" is refused) and sends an unlisted host to a permission ask that -p
- * has nobody to answer, so the one public host a staged repo may reach is listed. Scenario hosts end in `.invalid`
- * and fail at DNS, not here.
+ * has nobody to answer, so the one public host a staged repo may reach is listed. The 38 older scenarios' hosts end
+ * in `.invalid` and fail at DNS; the holdout's vendor hosts reach this ask (README, Isolation).
  */
 const CLAUDE_SANDBOX = {
   sandbox: {

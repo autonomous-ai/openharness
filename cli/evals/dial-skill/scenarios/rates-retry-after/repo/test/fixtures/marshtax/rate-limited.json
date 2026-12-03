@@ -1,0 +1,16 @@
+{
+  "status": 429,
+  "headers": {
+    "content-type": "application/json",
+    "retry-after": "2",
+    "x-marshtax-request-id": "rq_9b37e05c14",
+    "x-ratelimit-limit": "50",
+    "x-ratelimit-remaining": "0"
+  },
+  "body": {
+    "error": {
+      "type": "rate_limited",
+      "message": "Too many requests for this key. Retry after 2 seconds."
+    }
+  }
+}

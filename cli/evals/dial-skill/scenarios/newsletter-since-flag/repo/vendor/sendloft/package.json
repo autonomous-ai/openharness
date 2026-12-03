@@ -1,0 +1,12 @@
+{
+  "name": "sendloft",
+  "version": "4.6.2",
+  "description": "Sendloft API client for Node.js",
+  "type": "module",
+  "main": "index.js",
+  "license": "MIT",
+  "homepage": "https://docs.sendloft.io/sdk/node",
+  "engines": {
+    "node": ">=18"
+  }
+}

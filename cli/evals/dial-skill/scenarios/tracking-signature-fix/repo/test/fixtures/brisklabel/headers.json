@@ -1,0 +1,18 @@
+{
+  "tracking-updated.json": {
+    "content-type": "application/json",
+    "user-agent": "Brisklabel-Webhooks/2.4",
+    "brisklabel-event": "tracking.updated",
+    "brisklabel-delivery": "dlv_7Hq2mWc9RkT4pXv1",
+    "brisklabel-timestamp": "1795011727",
+    "brisklabel-signature": "sha256=29300f2be03ab1e2b7a2ab2097396f9a8b5a750e7664ad983b3136936a7baca2"
+  },
+  "tracking-delivered.json": {
+    "content-type": "application/json",
+    "user-agent": "Brisklabel-Webhooks/2.4",
+    "brisklabel-event": "tracking.delivered",
+    "brisklabel-delivery": "dlv_3Fd8nJs6WqP0cYa5",
+    "brisklabel-timestamp": "1795081313",
+    "brisklabel-signature": "sha256=dcb5acc6b59c5b0f1c8c5e4e7ecb08624b65d96df35114b339b31365d00017be"
+  }
+}

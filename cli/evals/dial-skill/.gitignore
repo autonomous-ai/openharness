@@ -10,3 +10,13 @@ flow-codex/state.json
 flow-codex/trajectory/
 flow-codex/**/progress.txt
 flow-codex/*/private.jsonl
+flow-holdout/report.html
+flow-holdout/state.json
+flow-holdout/trajectory/
+flow-holdout/**/progress.txt
+flow-holdout/*/private.jsonl
+flow-codex-holdout/report.html
+flow-codex-holdout/state.json
+flow-codex-holdout/trajectory/
+flow-codex-holdout/**/progress.txt
+flow-codex-holdout/*/private.jsonl

@@ -53,6 +53,8 @@ export const LIST: List = {
   'testing/codexFake.mjs': [LIST_PS, "spawnSync('/bin/sh')", 'spawn(shim) inherits', 'env: process.env', 'process.env.CODEX_HOME',
     '{ CODEX_HOME } = process.env', '{ GIT_DIR: _, GIT_WORK_TREE: __, ...env } = process.env', 'process.env.CODEX_REFRESH_TOKEN_URL_OVERRIDE'],
   'testing/codexFake.ts': [LIST_PS, FIFO, "execFileSync('/usr/bin/cc')", "spawn('/bin/sh') inherits", "execFileSync('/usr/bin/caffeinate') inherits"],
+  'testing/holdout.ts': ["spawnSync('/bin/sh')", "execFileSync('git')", 'exitOf(join(bin, name))', 'spawn(file)'],
+  'testing/noSocket.mjs': ['process.env.HOLDOUT_SOCKETS'],
   'testing/codexPreload.ts': ['import cp', '{ execFileSync } = cp', 'execFileSync(file) inherits',
     'Object.assign(cp, { execFileSync: (file: string, args: string[], options: object): unknown…', 'node:diagnostics_channel', 'node:module',
     '{ setTimeout } = globalThis', 'Object.assign(globalThis, { setTimeout: (call: () => void, ms?: number, ...more: unknown[]…',
@@ -144,7 +146,7 @@ const ITSELF = ['testing/scan.ts', 'codex-scan.spec.ts']
 
 const CODE = /\.[cm]?[jt]sx?$/
 const NO_CODE = /\.(md|json|jsonl)$|^\.gitignore$|(^|\/)\.DS_Store$/
-const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex)\//
+const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex|flow-holdout|flow-codex-holdout)\//
 
 const STARTS_CODEX = 'starts Codex outside lib/codex.ts'
 const STARTS = 'starts what is not on its list'

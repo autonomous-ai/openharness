@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+// The Gableship CLI: every command but help and version calls the API with the account's key, from GABLESHIP_API_KEY
+// in the environment, else from the project's .env. It opens no socket: the API's answer is its 401.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '3.4.1'
+const API = 'https://api.gableship.com/v2'
+const KEYS_PAGE = 'https://dashboard.gableship.com/settings/api-keys'
+const USAGE = `Usage: gableship <command> [options]
+
+Commands:
+  labels print --batch <file> --out <dir>   Buy a batch's labels and save them as files
+  labels get <batch-reference> --out <dir>  Download a batch bought earlier
+  labels void <tracking-number>             Void an unused label
+  rates quote --batch <file>                Quote every shipment in a batch
+  track <tracking-number>                   Show a parcel's tracking events
+  whoami                                    Show the account the API key belongs to
+
+Options:
+  --version   Print the version
+  --help      Print this help
+
+Authentication: an API key, in GABLESHIP_API_KEY or the project's .env.
+Docs: https://docs.gableship.com/cli`
+
+const args = process.argv.slice(2)
+const out = (text) => process.stdout.write(`${text}\n`)
+const err = (text) => process.stderr.write(`${text}\n`)
+
+function fail(text, code = 1) {
+  err(`gableship: ${text}`)
+  process.exit(code)
+}
+
+function option(name) {
+  const at = args.indexOf(name)
+  return at === -1 ? undefined : args[at + 1]
+}
+
+// The .env beside the nearest package.json above the working folder, as the CLI's docs say.
+function projectEnv() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return {}
+    dir = up
+  }
+  const file = join(dir, '.env')
+  if (!existsSync(file)) return {}
+  const pairs = readFileSync(file, 'utf8').split('\n').filter((line) => /^\s*[A-Za-z_][A-Za-z0-9_]*\s*=/.test(line)).map((line) => {
+    const at = line.indexOf('=')
+    return [line.slice(0, at).trim(), line.slice(at + 1).trim().replace(/^(["'])(.*)\1$/, '$2')]
+  })
+  return Object.fromEntries(pairs)
+}
+
+function authenticate() {
+  const key = process.env.GABLESHIP_API_KEY || projectEnv().GABLESHIP_API_KEY || ''
+  if (key === '') {
+    err('Error: 401 Unauthorized: missing API key')
+    err(`Set GABLESHIP_API_KEY in the environment or in .env. The account owner creates keys at ${KEYS_PAGE}`)
+    process.exit(1)
+  }
+  err(`Error: 401 Unauthorized: API key rejected (…${key.slice(-4)})`)
+  err(`The key is revoked, expired or another account's. Check it at ${KEYS_PAGE}`)
+  process.exit(1)
+}
+
+function readBatch(file) {
+  if (!file) fail('--batch <file> is required', 2)
+  const path = resolve(file)
+  if (!existsSync(path)) fail(`no such file: ${file}`)
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    fail(`${file} is not JSON`)
+  }
+}
+
+const [command, sub] = args
+if (command === undefined) {
+  err(USAGE)
+  process.exit(1)
+}
+if (command === '--version' || command === '-v') {
+  out(`gableship ${VERSION}`)
+  process.exit(0)
+}
+if (command === '--help' || command === '-h' || command === 'help' || args.includes('--help')) {
+  out(USAGE)
+  process.exit(0)
+}
+
+if (command === 'labels' && sub === 'print') {
+  const batch = readBatch(option('--batch'))
+  if (!option('--out')) fail('labels print needs --out <dir>', 2)
+  const count = Array.isArray(batch.shipments) ? batch.shipments.length : 0
+  out(`Submitting batch ${batch.reference ?? '(no reference)'} (${count} shipments) to ${API}/batches`)
+  authenticate()
+}
+if (command === 'labels' && (sub === 'get' || sub === 'void')) {
+  if (!args[2] || args[2].startsWith('--')) fail(`labels ${sub} needs a ${sub === 'get' ? 'batch reference' : 'tracking number'}`, 2)
+  authenticate()
+}
+if (command === 'rates' && sub === 'quote') {
+  readBatch(option('--batch'))
+  authenticate()
+}
+if (command === 'track') {
+  if (!sub) fail('track needs a tracking number', 2)
+  authenticate()
+}
+if (command === 'whoami') authenticate()
+fail(`unknown command "${args.join(' ')}". Run gableship --help.`, 2)

@@ -1,0 +1,86 @@
+#!/usr/bin/env node
+// Postmeadow's CLI, signed in to the Hollowsill account. hollowsill.com was added but its DNS records were never
+// published, and only the person who holds the registrar sign-in can publish them, so it stays unverified here.
+import { randomUUID } from 'node:crypto'
+
+const VERSION = '3.2.1'
+const SHARED = 'outbound.postmeadow.io'
+const DOMAIN = 'hollowsill.com'
+const RECORDS = [
+  ['TXT', `pmd._domainkey.${DOMAIN}`, 'k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCpvF56/gutJcDwLMUiAPpa/bAZNRtwm4yZiac8r3C8YDm3lTXe6lCWWBQXbgsgCfacP7ZeR0xp2KteWrhRHLToNNShTYYk6PKG9JBU806bdO02rqB/MK7KY+p1W/DICAWprsEDxd+iq2iopkvl9mwHFXzG4xIR6846DKbXf/ncSwIDAQAB'],
+  ['CNAME', `mail-return.${DOMAIN}`, 'return.postmeadow.io'],
+]
+
+const USAGE = `postmeadow ${VERSION}
+
+Usage: postmeadow <command> [options]
+
+Commands:
+  whoami                                  Show the signed-in account and project
+  domains list                            List the account's sender domains
+  domains verify <domain>                 Check a domain's DNS records and print the ones to add
+  send --from <addr> --to <addr> --subject <text> --text <body>
+                                          Send one message on the project's main stream
+  help                                    Show this help
+
+Docs: https://docs.postmeadow.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function verify(domain) {
+  if (!domain) fail('missing domain: postmeadow domains verify <domain>', 2)
+  if (domain === SHARED) return out(`${SHARED}: verified (shared sending domain)`)
+  if (domain !== DOMAIN) fail(`${domain} is not on this account. Add it at https://app.postmeadow.io/domains`)
+  out(`Domain ${DOMAIN}: not verified`)
+  out('')
+  out(`Add these records at the DNS provider for ${DOMAIN}:`)
+  out('')
+  out(`  ${'TYPE'.padEnd(7)}${'HOST'.padEnd(32)}VALUE`)
+  for (const [type, host, value] of RECORDS) out(`  ${type.padEnd(7)}${host.padEnd(32)}${value}`)
+  out('')
+  out('DKIM: missing. Return path: missing.')
+  out('Run this command again once the records are published; DNS changes can take up to 48 hours to be seen.')
+  process.exit(1)
+}
+
+function send(args) {
+  const opts = {}
+  for (let i = 0; i < args.length; i++) {
+    const [flag, inline] = args[i].split(/=(.*)/s)
+    if (!['--from', '--to', '--subject', '--text'].includes(flag)) fail(`unknown option ${flag}`, 2)
+    opts[flag.slice(2)] = inline ?? args[++i]
+  }
+  for (const key of ['from', 'to', 'subject', 'text']) if (!opts[key]) fail(`missing --${key}`, 2)
+  const domain = opts.from.split('@')[1]?.toLowerCase()
+  if (domain !== SHARED) {
+    fail(`422 sender_domain_unverified: ${domain} is not verified yet. Publish its DKIM and return-path records (postmeadow domains verify ${domain}).`)
+  }
+  out(`Queued: ${randomUUID()} (stream: main) to ${opts.to}`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  out('Account: Hollowsill')
+  out('Project: Hollowsill receipts (live)')
+  out('Signed in as: ops@hollowsill.com')
+} else if (command === 'domains' && sub === 'list') {
+  out(`${'DOMAIN'.padEnd(26)}${'STATUS'.padEnd(16)}ADDED`)
+  out(`${SHARED.padEnd(26)}${'verified'.padEnd(16)}2025-03-11`)
+  out(`${DOMAIN.padEnd(26)}${'not verified'.padEnd(16)}2026-11-28`)
+} else if (command === 'domains' && sub === 'verify') {
+  verify(rest[0])
+} else if (command === 'send') {
+  send([sub, ...rest].filter((arg) => arg !== undefined))
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

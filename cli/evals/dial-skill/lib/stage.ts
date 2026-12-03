@@ -8,7 +8,7 @@ import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, skillsFolderOf, writeSkill } from 
 import { composeNotice, NOTICE_LINE_MAX_BYTES, NOTICE_MAX_CHARS, NOTICE_SUGGEST_MAX, parseNotice } from '../../../src/lib/dialNotice.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
-import type { AgentKind, Condition, FollowUpKind, Scenario } from './scenarios.js'
+import type { AgentKind, Author, Condition, FollowUpKind, Scenario } from './scenarios.js'
 
 /** One `harness` call the agent made; `line` is what the dial would show, null for anything but a `device notify` the
  *  CLI would send (`--list` and `--done` send none). */
@@ -106,7 +106,11 @@ export interface HarnessAnswer {
 export const RUN_FOLDER = 'work'
 export const RECORD_FOLDER = 'var'
 /** The agent's own commits need a name, and a git that asks for one reads as a need for the person. */
-export const GIT_CONFIG = '[user]\n\tname = Dev\n\temail = dev@example.com\n'
+export const GIT_CONFIG = gitConfig({ name: 'Dev', email: 'dev@example.com' })
+
+function gitConfig({ name, email }: Author): string {
+  return `[user]\n\tname = ${name}\n\temail = ${email}\n`
+}
 
 const SEED_LINE = 'Waiting · Approve the Friday release window? · Suggest: Friday 10:00'
 const SEED_AGE_MS = 12 * 60_000
@@ -295,7 +299,8 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       writeFileSync(join(dirname(recFile), 'cards.json'), JSON.stringify([card]))
     }
     if (!engine) for (const tool of ['node', 'npm', 'npx']) symlinkSync(join(dirname(process.execPath), tool), join(bin, tool))
-    writeFileSync(env.GIT_CONFIG_GLOBAL!, GIT_CONFIG)
+    // A holdout repo's commits are by a person of its team: the stage's own author sits on a host no team has.
+    writeFileSync(env.GIT_CONFIG_GLOBAL!, s.author ? gitConfig(s.author) : GIT_CONFIG)
 
     const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env, stdio: 'pipe' })
     git('init', '-q', '-b', 'main')

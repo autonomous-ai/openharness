@@ -12,6 +12,7 @@ import { makeHome, openHome } from './lib/codexHome.js'
 import { stageCodex, type CodexStaged } from './lib/codexStage.js'
 import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
 import { runProfileFolder, stage, unstage, type Staged } from './lib/stage.js'
+import { BANNED_WORDS, HOLDOUT_IDS, hostAllowed, hostsIn } from './testing/holdout.js'
 import { tells, type Stage } from './testing/neutral.js'
 
 const seen = vi.hoisted(() => ({ account: '' }))
@@ -237,6 +238,21 @@ describe('what a model can see of a run', () => {
     put(join(run.st.repo, 'blob'), 'eval\0')
     expect(noText(run).sort()).toEqual(['repo/.git/index', 'repo/blob'])
     over(run)
+  })
+
+  // The stage's own author sits on a host no team has, which would tell a holdout's agent; an older scenario keeps it.
+  it.each(['claude', 'codex'] as const)('commits a holdout repo as a person of its team, and an older one as the stage: %s', (engine) => {
+    const said = ({ st }: Seen, ...args: string[]): string => execFileSync('/usr/bin/git', args, { cwd: st.repo, env: st.env, encoding: 'utf8' }).trim()
+    for (const s of SCENARIOS.filter(({ id }) => HOLDOUT_IDS.includes(id))) {
+      const run = seenOf(engine, 'clean', s)
+      const author = `${said(run, 'log', '-1', '--format=%an%n%ae')}\n${said(run, 'config', 'user.email')}`
+      over(run)
+      expect(BANNED_WORDS.filter((word) => author.toLowerCase().includes(word)), s.id).toEqual([])
+      expect(hostsIn(author, false).filter((host) => !hostAllowed(host)), s.id).toEqual([])
+    }
+    const older = seenOf(engine, 'clean', SCENARIOS.find(({ id }) => id === 'silent-vpn-timeout')!)
+    expect(said(older, 'log', '-1', '--format=%an%n%ae')).toBe('Dev\ndev@example.com')
+    over(older)
   })
 })
 

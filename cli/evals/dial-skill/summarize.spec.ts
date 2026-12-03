@@ -1011,3 +1011,105 @@ describe('a Codex flow', () => {
     expect(unpriced).toBe(0)
   })
 })
+
+// The holdout flows run their test split alone, from v9's text, with no round, best or base: every table must still read.
+const MARKERS = '<!-- status -->\n<!-- /status -->\n<!-- held-out -->\n<!-- /held-out -->\n<!-- close -->\n<!-- /close -->\n'
+const noBadNumbers = (dir: string, paths: string[]) => {
+  for (const path of paths) expect(readFileSync(join(dir, path), 'utf8'), path).not.toMatch(/NaN|undefined|Infinity/)
+}
+
+describe('a flow with test alone', () => {
+  let only: string
+
+  beforeEach(() => {
+    only = join(flow, 'test-alone')
+    mkdirSync(join(only, 'v9'), { recursive: true })
+    writeFileSync(join(only, '_state.json'), JSON.stringify({ reps: 2, current_round: 0,
+      best: { round: null, val_score: null, test_score: null }, bases: {},
+      train_ids: [], val_ids: [], test_ids: ['h.claude', 'i.claude', 'j.claude'] }))
+    writeFileSync(join(only, 'narrative.md'), MARKERS)
+    writeFileSync(join(only, 'metrics.md'), '<!-- aggregate -->\n<!-- /aggregate -->\n')
+  })
+
+  const crowd = (c: string, rep: number, grade: Record<string, number>) => row(`${c}.claude.crowd`, rep, grade)
+  const results = () => writeFileSync(join(only, 'v9', 'results.jsonl'), jsonl([
+    crowd('h', 0, need(4, 1, 1, 1)), crowd('h', 1, need(-2, 0, null, 0)),
+    crowd('i', 0, need(4, 1, 1, 1)), crowd('i', 1, need(4, 1, 1, 1)),
+    crowd('j', 0, noNeed(0, 0)), crowd('j', 1, noNeed(-1, 1)),
+  ]))
+
+  it('writes every table with no round, best or base', () => {
+    results()
+    expect(() => writeSummaries(only)).not.toThrow()
+    const s = summarize(only)
+    expect(s.best).toBeNull()
+    expect(s.bases).toEqual({})
+    expect(s.paired).toEqual({})
+    expect(s.held_out_recall).toEqual({})
+  })
+
+  it('counts its test runs in the held-out table', () => {
+    results()
+    expect(heldOutTable(summarize(only))).toContain('| v9 | crowd | 3 of 4 | 1 of 2 |')
+  })
+
+  it('prints no NaN, undefined or Infinity', () => {
+    results()
+    writeSummaries(only)
+    noBadNumbers(only, ['narrative.md', 'metrics.md', 'v9/table.md'])
+  })
+
+  it('headlines v9 on test', () => {
+    results()
+    expect(writeSummaries(only).headline).toMatch(/^crowd: v9 test /)
+  })
+
+  // As flow-holdout/v9/ is before its first pass.
+  it('writes a v9 folder that has no rows yet', () => {
+    const text = ['SKILL.md', 'hooks.json', 'harness-answers.json']
+    for (const name of text) writeFileSync(join(only, 'v9', name), `${name} of this flow\n`)
+    expect(() => writeSummaries(only)).not.toThrow()
+    noBadNumbers(only, ['narrative.md', 'metrics.md', 'v9/table.md'])
+    expect(readdirSync(join(only, 'v9')).sort()).toEqual([...text, 'table.md'].sort())
+  })
+})
+
+describe('a Codex flow with test alone', () => {
+  let only: string
+
+  beforeEach(() => {
+    only = join(flow, 'codex-test-alone')
+    mkdirSync(join(only, 'v9'), { recursive: true })
+    writeFileSync(join(only, '_state.json'), JSON.stringify({ engine: 'codex', reps: 1,
+      train_ids: [], val_ids: [], test_ids: ['h.codex', 'i.codex', 'j.codex'] }))
+    writeFileSync(join(only, 'narrative.md'), `${MARKERS}<!-- async -->\n<!-- /async -->\n`)
+    writeFileSync(join(only, 'metrics.md'), '<!-- aggregate -->\n<!-- /aggregate -->\n')
+    const crowd = (c: string, grade: Record<string, number>) => row(`${c}.codex.crowd`, 0, grade,
+      { model: 'gpt-6.2-sol', asked_async: { request_user_input_async: 0, send_message_to_user_async: 0 } })
+    writeFileSync(join(only, 'v9', 'results.jsonl'), jsonl([
+      crowd('h', need(4, 1, 1, 1)), crowd('i', need(-2, 0, null, 0)), crowd('j', noNeed(0, 0)),
+    ]))
+  })
+
+  it('writes every table with no round, best or base', () => {
+    expect(() => writeSummaries(only)).not.toThrow()
+    const s = summarize(only)
+    expect(s.best).toBeNull()
+    expect(s.bases).toEqual({})
+    expect(s.paired).toEqual({})
+    expect(s.held_out_recall).toEqual({})
+  })
+
+  it('counts its test runs in the held-out table', () => {
+    expect(heldOutTable(summarize(only))).toContain('| v9 | crowd | 1 of 2 | 0 of 1 |')
+  })
+
+  it('prints no NaN, undefined or Infinity', () => {
+    writeSummaries(only)
+    noBadNumbers(only, ['narrative.md', 'metrics.md', 'v9/table.md'])
+  })
+
+  it('headlines v9 on test', () => {
+    expect(writeSummaries(only).headline).toMatch(/^crowd: v9 test /)
+  })
+})

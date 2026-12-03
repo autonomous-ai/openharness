@@ -1,0 +1,12 @@
+{
+  "name": "bramblefold-order-texts",
+  "version": "1.6.0",
+  "private": true,
+  "description": "Order texts for the Bramblefold shop",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

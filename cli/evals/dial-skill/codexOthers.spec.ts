@@ -1,8 +1,9 @@
 /** Other Codex processes, on lists the tests wrote. Nothing here starts but ps, and it is asked of this process alone. */
 import type { SpawnSyncReturns } from 'node:child_process'
+import { basename } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  blocking, commandPids, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Proc,
+  blocking, commandPids, isBrief, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Proc,
 } from './lib/codexOthers.js'
 import { seam } from './lib/codexSeam.js'
 
@@ -275,6 +276,39 @@ describe('ofOrca', () => {
   })
 })
 
+describe('isBrief', () => {
+  /** A process as ps gives it: its path is argv[0] as it was started, a symlink's own, and its command line starts with it. */
+  const ran = (path: string, args: string): Proc => proc(77, basename(path), { path, command: `${path} ${args}` })
+
+  it.each([
+    ['codex', '--version'], ['codex', '-V'], ['codex', '--help'], ['codex', '-h'], ['codex', '--version --help'],
+    ['/opt/homebrew/bin/codex', '--version'],
+    ['/usr/local/bin/codex-aarch64-apple-darwin', '--version'],
+    ['/Applications/Some App.app/Contents/Resources/codex', '--version'],
+  ])('is a codex that only prints its version or help: %s %s', (path, args) => {
+    expect(isBrief(ran(path, args))).toBe(true)
+  })
+
+  it.each<[string, Proc]>([
+    ['codex', proc(77, 'codex', { path: 'codex' })],
+    ['codex --help exec', ran('codex', '--help exec')],
+    ['codex exec --version', ran('codex', 'exec --version')],
+    ['codex --version --yolo', ran('codex', '--version --yolo')],
+    ['codex app-server', ran('codex', 'app-server')],
+    ['codex --versions', ran('codex', '--versions')],
+    // A path may hold spaces, so what follows another path is no flag of its own.
+    ['codex exec run /opt/homebrew/bin/codex --version', ran('codex', 'exec run /opt/homebrew/bin/codex --version')],
+    ['codex resume /x/codex -h', ran('codex', 'resume /x/codex -h')],
+    ['codex exec -- /codex --version', ran('codex', 'exec -- /codex --version')],
+    ['a codex whose arguments are unread', proc(77, 'codex', { path: 'codex', command: '' })],
+    ['a codex whose path is not known', proc(77, 'codex', { command: 'codex --version' })],
+    ['a codex whose command line does not start with its path', proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: 'codex --version' })],
+    ['a node that runs codex --version', ran('/usr/local/bin/node', '/opt/homebrew/bin/codex --version')],
+  ])('is not %s', (_, p) => {
+    expect(isBrief(p)).toBe(false)
+  })
+})
+
 describe('pinIgnored', () => {
   it('pins the pid, the start and the command line of each', () => {
     const second = { ...SERVER, pid: 501, start: LATER, command: 'codex app-server' }
@@ -302,12 +336,14 @@ describe('pinIgnored', () => {
 
 /** What ps prints, column by column, with this process among them, as it always is. */
 const OWN = `${String(process.pid).padStart(5)} ${String(process.ppid).padStart(5)} ${START}     node\n`
+/** The command line of this process, which any whole answer of the second ps has too. */
+const OWN_ARGS = `${String(process.pid).padStart(5)} node vitest\n`
 const OTHERS = `  501     1 ${START}     /Applications/VMware Fusion.app/Contents/Library/vmware-vmx
   640   612 Sat Dec  5 09:01:02 2026     /Applications/ChatGPT.app/Contents/Resources/codex
 12345   640 ${START}     /Volumes/My Tools/bin/codex-exec-server
 `
 const COMMANDS = `  640 /Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"
-12345 /Volumes/My Tools/bin/codex-exec-server --listen x\n`
+12345 /Volumes/My Tools/bin/codex-exec-server --listen x\n${OWN_ARGS}`
 const said = (stdout: string, status: number | null = 0): Said => ({ stdout, status })
 /** ps answering with these columns, then these command lines. */
 const listing = (first: Said, second: Said = said('', 1)) => {
@@ -319,8 +355,11 @@ describe('readTable', () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     expect(readTable()).toEqual([
       { pid: 501, ppid: 1, start: START, name: 'vmware-vmx', command: '' },
-      { pid: 640, ppid: 612, start: 'Sat Dec  5 09:01:02 2026', name: 'codex', command: '/Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"' },
-      { pid: 12345, ppid: 640, start: START, name: 'codex-exec-server', command: '/Volumes/My Tools/bin/codex-exec-server --listen x' },
+      {
+        pid: 640, ppid: 612, start: 'Sat Dec  5 09:01:02 2026', name: 'codex', path: '/Applications/ChatGPT.app/Contents/Resources/codex',
+        command: '/Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"',
+      },
+      { pid: 12345, ppid: 640, start: START, name: 'codex-exec-server', path: '/Volumes/My Tools/bin/codex-exec-server', command: '/Volumes/My Tools/bin/codex-exec-server --listen x' },
       { pid: process.pid, ppid: process.ppid, start: START, name: 'node', command: '' },
     ])
   })
@@ -351,7 +390,7 @@ describe('readTable', () => {
     expect(ps.asked.map(({ args }) => args)).toEqual([
       ['-ww', '-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'comm='],
       // A command line may hold another program's secrets: only a Codex is asked for its own.
-      ['-ww', '-p', '640,12345', '-o', 'pid=', '-o', 'args='],
+      ['-ww', '-p', `640,12345,${process.pid}`, '-o', 'pid=', '-o', 'args='],
     ])
     for (const { args, options } of ps.asked) {
       expect(args.filter((arg, i) => /^-?[a-z]*e[a-z]*$/i.test(arg) && args[i - 1] !== '-o')).toEqual([])
@@ -377,7 +416,7 @@ describe('readTable', () => {
     expect(ps.asked).toHaveLength(1)
   })
 
-  it('a pid the first ps read and the second did not blocks when its name does, ignored or not', () => {
+  it('a pid that the second ps gives no whole answer for blocks when its name does, ignored or not', () => {
     const start = 'Sat Dec  5 09:01:02 2026'
     const command = '/Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"'
     listing(said(OTHERS.split('\n')[1] + '\n' + OWN), said(COMMANDS))
@@ -386,6 +425,19 @@ describe('readTable', () => {
       listing(said(OTHERS + OWN), second)
       expect(readTable().map((p) => p.command)).toEqual(['', '', '', ''])
       expect(blocking(readTable(), [{ pid: 640, start, command }]).map((p) => p.pid)).toEqual([640, 12345])
+    }
+  })
+
+  it('leaves out a Codex that ended between the two reads, and blocks on one the second gives no whole answer for', () => {
+    const first = said(`   60     1 ${START}     /opt/homebrew/bin/multica\n   77    60 ${START}     /opt/homebrew/bin/codex\n${OWN}`)
+    // A whole answer has this process: one without pid 77, or with it ended, says it is gone.
+    for (const second of [said(OWN_ARGS), said(`   77 <defunct>\n${OWN_ARGS}`)]) {
+      listing(first, second)
+      expect(readTable().map(({ pid }) => pid)).toEqual([60, process.pid])
+    }
+    for (const second of [said(OWN_ARGS, 1), said(''), said('   77 /opt/homebrew/bin/codex --version\n')]) {
+      listing(first, second)
+      expect(blocking(readTable(), []).map(({ pid }) => pid)).toEqual([77])
     }
   })
 
@@ -415,12 +467,12 @@ describe('readTable', () => {
     ['', undefined],
     ['<defunct>', undefined],
   ])("takes the app at its one whole path for Orca's, and no other: %s", (comm, is) => {
-    listing(said(`  700     1 ${START}     ${comm}\n  701   700 ${START}     /opt/x/codex\n${OWN}`), said('  701 /opt/x/codex login\n'))
+    listing(said(`  700     1 ${START}     ${comm}\n  701   700 ${START}     /opt/x/codex\n${OWN}`), said(`  701 /opt/x/codex login\n${OWN_ARGS}`))
     const table = readTable()
     const codex = table.find(({ pid }) => pid === 701)!
     expect([table.find(({ pid }) => pid === 700)?.orca, codex.orca, ofOrca(table, codex, [])]).toEqual([is, undefined, is === true])
     // It is read from the one list, and what Orca was started with is asked for by nobody.
-    expect(ps.asked.map(({ args }) => args)).toEqual([expect.arrayContaining(['-A']), ['-ww', '-p', '701', '-o', 'pid=', '-o', 'args=']])
+    expect(ps.asked.map(({ args }) => args)).toEqual([expect.arrayContaining(['-A']), ['-ww', '-p', `701,${process.pid}`, '-o', 'pid=', '-o', 'args=']])
     expect(table.filter(({ command }) => command !== '')).toEqual([codex])
   })
 
@@ -450,6 +502,18 @@ describe('readTable', () => {
   ])('takes no list %s', (_, first) => {
     listing(first)
     expect(() => readTable()).toThrow(refused(6, 'the process list cannot be read'))
+  })
+
+  it("reads Multica's codex --version from ps as brief", () => {
+    const row = (path: string, args: string): Proc => {
+      listing(said(`   60     1 ${START}     /opt/homebrew/bin/multica\n   77    60 ${START}     ${path}\n${OWN}`), said(`   77 ${path} ${args}\n${OWN_ARGS}`))
+      return readTable().find(({ pid }) => pid === 77)!
+    }
+    const multica = row('/opt/homebrew/bin/codex', '--version')
+    expect(multica).toMatchObject({ ppid: 60, name: 'codex', path: '/opt/homebrew/bin/codex', command: '/opt/homebrew/bin/codex --version' })
+    expect(isBrief(multica)).toBe(true)
+    expect(isBrief(row('/Applications/Some App.app/Contents/Resources/codex', '--version'))).toBe(true)
+    expect(isBrief(row('/opt/homebrew/bin/codex', 'exec --version'))).toBe(false)
   })
 
   it("takes a test's list in place of the Mac's, whole", () => {

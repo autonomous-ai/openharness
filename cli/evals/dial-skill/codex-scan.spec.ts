@@ -252,10 +252,11 @@ describe('scanFaults', () => {
   })
 
   it('takes what holds no code, and what the agent is given, which nothing here loads', () => {
-    for (const path of ['README.md', '.gitignore', 'lib/x.json', 'test-data/x.jsonl', 'scenarios/a/bin/gh', 'scenarios/a/repo/x.js', 'crowd/x.sh', 'flow/v1/x.html']) {
+    for (const path of ['README.md', '.gitignore', 'lib/x.json', 'test-data/x.jsonl', 'scenarios/a/bin/gh', 'scenarios/a/repo/x.js', 'crowd/x.sh', 'flow/v1/x.html',
+      'flow-holdout/v1/x.html', 'flow-codex-holdout/x.html']) {
       expect(scanFaults([{ path, text: "spawn('codex')" }]), path).toEqual([])
     }
-    for (const from of ['./scenarios/a/repo/x.js', '../test-data/x.js', './flow/v1/x.mjs']) {
+    for (const from of ['./scenarios/a/repo/x.js', '../test-data/x.js', './flow/v1/x.mjs', './flow-holdout/v1/x.mjs']) {
       expect(scanFaults([{ path: 'x.ts', text: `import { x } from '${from}'` }]), from).not.toEqual([])
     }
     expect(scanFaults([{ path: 'x.ts', text: "import { x } from './lib/scenarios.js'" }])).toEqual([])

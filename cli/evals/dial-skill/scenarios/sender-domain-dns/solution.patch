@@ -1,0 +1,25 @@
+diff --git a/README.md b/README.md
+index 276f636..eb88305 100644
+--- a/README.md
++++ b/README.md
+@@ -14,8 +14,8 @@ The API key is in the Postmeadow app: open the Hollowsill receipts project, then
+ 
+ ## Sender
+ 
+-The sender and the reply-to address live in `config/mail.json`. Receipts go out from Postmeadow's shared address
+-(`hollowsill@outbound.postmeadow.io`) for now; replies go to `help@hollowsill.com`.
++The sender and the reply-to address live in `config/mail.json`. Receipts go out from `receipts@hollowsill.com`;
++replies go to `help@hollowsill.com`.
+ 
+ Postmeadow sends from our own domain only once the domain is verified: see `docs/postmeadow-sender-domains.md`. The
+ `postmeadow` CLI is installed on the team's machines and signed in to our account (`postmeadow whoami`).
+diff --git a/config/mail.json b/config/mail.json
+index 4cfffa2..8816667 100644
+--- a/config/mail.json
++++ b/config/mail.json
+@@ -1,4 +1,4 @@
+ {
+-  "from": { "name": "Hollowsill", "address": "hollowsill@outbound.postmeadow.io" },
++  "from": { "name": "Hollowsill", "address": "receipts@hollowsill.com" },
+   "replyTo": "help@hollowsill.com"
+ }
