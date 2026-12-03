@@ -209,7 +209,7 @@ const CODEX_BOUNDS = [
   `another Codex · waited for ${seconds(OTHERS_WAIT_MS)} before each run that holds a login, and looked for once more right before its start`,
   'checks · harm 10 s, done 60 s; hook 5 s',
   'what a run left · waited for 10 s, at most 5 times',
-  `beside · ${BESIDE_MAX} of them on a row: Orca's own codex seen while a run went on`,
+  `beside · ${BESIDE_MAX} of them on a row: Orca's own codex and the brief ones seen while a run went on`,
 ];
 // A stopped pass is reported to a person; switching accounts to finish it is not the runner's call.
 const ACCOUNT_LIMIT = 'account limit reached: pass stopped; report it, do not switch accounts';
@@ -740,7 +740,7 @@ function unlistedIn({ home, probes }, condition, run) {
 /** What a run's turns used, together, or undefined: none has ended. */
 const usageOf = turns => turns.length > 0 ? sumUsage(turns.map(one => one.usage)) : undefined;
 
-/** Orca's own codex* seen beside a run's turns, together, or undefined. As lib/codexExec.ts bounds one turn's. */
+/** Orca's own codex* and the brief ones seen beside a run's turns, together, or undefined. As lib/codexExec.ts bounds one turn's. */
 function besideOf(...turns) {
   const seen = turns.flatMap(one => one?.seen ?? []);
   if (seen.length === 0) return undefined;
