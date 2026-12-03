@@ -294,13 +294,12 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
   const foldersOf = (engine: DialEngine): Set<string | null> =>
     new Set([...record.homes[engine], ...readWritten(deps.dataDir)[engine], skillsFolderOf(defaultHome[engine], false, deps.uid)])
 
-  /** The folders [engine]'s skill may be in while it is on or not known yet; none while it is off. */
-  const sharedWith = (engine: DialEngine): Set<string | null> => on(engine) !== false ? foldersOf(engine) : new Set()
-
   /** Whose text goes into [engine]'s folders: a folder Claude Code's skill may be in too (~/.codex/skills linked to
-   *  ~/.claude/skills) keeps Claude Code's, so the two engines never write over each other's at every pass. */
+   *  ~/.claude/skills) keeps Claude Code's, whether Claude Code reads on or off: Claude Code reads that folder either
+   *  way, and ruled by its state each turn on or off (a Harness Claude agent coming and going) would be a rewrite and an
+   *  `updated` counted. The command writes by the same rule (deviceClaude/command.ts turnOn). */
   const textOf = (engine: DialEngine): ((skills: string) => DialEngine) => {
-    const claude = engine === 'codex' ? sharedWith('claude') : new Set()
+    const claude = engine === 'codex' ? foldersOf('claude') : new Set()
     return (skills) => claude.has(skills) ? 'claude' : engine
   }
 
@@ -318,7 +317,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
       removalCounted.add(engine)
       deps.count(engine, 'left removed')
     }
-    const shared = sharedWith(OTHER[engine])
+    const shared = on(OTHER[engine]) !== false ? foldersOf(OTHER[engine]) : new Set()
     const results = new Map<string, string>()
     for (const skills of foldersOf(engine)) {
       if (skills === null || shared.has(skills)) continue
