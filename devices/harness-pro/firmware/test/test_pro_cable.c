@@ -654,7 +654,7 @@ static void test_session_machines_library_voice(void)
 
     // voice: replies for another upload are dropped; a route that needs confirming is confirmed
     reset();
-    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1") && nsent == 1 && strstr(sent[0], "\"lang\":\"en\"") && strstr(sent[0], "\"uploadId\":\"up1\""));
+    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && nsent == 1 && strstr(sent[0], "\"lang\":\"en\"") && strstr(sent[0], "\"uploadId\":\"up1\""));
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up0\",\"agentId\":\"a\"}");
     feed("{\"t\":\"voice.error\",\"uploadId\":\"up0\",\"message\":\"no\"}");
     CHECK(nev == 0);
@@ -668,11 +668,11 @@ static void test_session_machines_library_voice(void)
 
     // sends
     reset();
-    CHECK(pro_cable_send_open("a") && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
+    CHECK(pro_cable_send_open("a", NULL) && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
     nowait_sent = 0;
     CHECK(pro_cable_send_scroll(PRO_SCROLL_UP, -5, 300) && strstr(sent[1], "\"phase\":\"up\"") && strstr(sent[1], "\"v\":300"));
     CHECK(pro_cable_send_scroll(PRO_SCROLL_DOWN, 0, 0) && !strstr(sent[2], "\"v\""));
-    CHECK(!pro_cable_send_open(""));
+    CHECK(!pro_cable_send_open("", NULL));
     CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
     CHECK(pro_cable_voice_pcm((const uint8_t *)"ab", 2) && pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short")
@@ -1796,6 +1796,55 @@ static void clarify_result_in(void)
     free(m119); free(m120); free(id16); free(req24);
 }
 
+// What a card's page sends. A NULL or "" row id sends today's bytes; an id or request the daemon could not name back
+// whole sends nothing, as a cut one would name another row.
+static void sends_needs(void)
+{
+    feed(NEEDS_WELCOME);
+    reset();
+    CHECK(pro_cable_send_open("a1", "0a1b2c3d") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"agent.open\",\"agentId\":\"a1\",\"id\":\"0a1b2c3d\"}"));
+    CHECK(pro_cable_send_open("a1", NULL) && pro_cable_send_open("a1", "") && nsent == 3);
+    CHECK(!strcmp(sent[1], "{\"t\":\"agent.open\",\"agentId\":\"a1\"}") && !strcmp(sent[2], sent[1]));
+    CHECK(!pro_cable_send_open("a1", "0123456789abcdef") && nsent == 3);
+    CHECK(pro_cable_send_open("a1", "0123456789abcde") && nsent == 4);
+
+    reset();
+    CHECK(pro_cable_clarify("c1", "c-0000000100000002") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"clarify\",\"id\":\"c1\",\"requestId\":\"c-0000000100000002\"}"));
+    CHECK(!pro_cable_clarify(NULL, "r") && !pro_cable_clarify("", "r") && !pro_cable_clarify("0123456789abcdef", "r"));
+    CHECK(!pro_cable_clarify("c1", NULL) && !pro_cable_clarify("c1", "") &&
+          !pro_cable_clarify("c1", "0123456789abcdefghijklmn"));
+    CHECK(nsent == 1);
+    CHECK(pro_cable_clarify("0123456789abcde", "0123456789abcdefghijklm") && nsent == 2);
+
+    reset();
+    CHECK(pro_cable_needs_text("c1") && nsent == 1 && !strcmp(sent[0], "{\"t\":\"needs.text\",\"id\":\"c1\"}"));
+    CHECK(!pro_cable_needs_text(NULL) && !pro_cable_needs_text("") && !pro_cable_needs_text("0123456789abcdef"));
+    CHECK(pro_cable_needs_text("0123456789abcde") && nsent == 2);
+    // Only of a daemon that answers it: both names in its welcome.
+    reset();
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    CHECK(!pro_cable_needs_text("c1"));
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needsText\"]}");
+    CHECK(!pro_cable_needs_text("c1"));
+    feed(NEEDS_WELCOME);
+    end_session();
+    CHECK(!pro_cable_needs_text("c1"));
+    for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "needs.text"));
+
+    feed(NEEDS_WELCOME);
+    reset();
+    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up1", "0a1b2c3d") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"voice.begin\",\"agentId\":\"a1\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up1\","
+                           "\"replyId\":\"0a1b2c3d\"}"));
+    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up2", NULL) && pro_cable_voice_begin("a1", "en", 16000, "up2", "") &&
+          nsent == 3);
+    CHECK(!strcmp(sent[1], "{\"t\":\"voice.begin\",\"agentId\":\"a1\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up2\"}"));
+    CHECK(!strcmp(sent[2], sent[1]));
+    CHECK(!pro_cable_voice_begin("a1", "en", 16000, "up3", "0123456789abcdef") && nsent == 3);
+}
+
 int main(void)
 {
     pro_cable_start();   // the lock and the machine table; no tasks run on the host
@@ -1846,6 +1895,7 @@ int main(void)
     needs_worst_case();
     needs_text_in();
     clarify_result_in();
+    sends_needs();
     printf("test_pro_cable: %d checks passed\n", checks);
     return 0;
 }
