@@ -582,6 +582,26 @@ describe('createDialCodexPluginSetup', () => {
     expect(r.logs).toEqual([WAITS])
   })
 
+  it('a home set up at once while another waits is no applied line: that wait ends with no swap', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    r.state.running = true
+    await later.pass()
+    expect(r.logs).toEqual([WAITS])
+
+    // Nothing installed there, so nothing to wait for.
+    const other = codexHome()
+    r.state.homes = [home, other]
+    await later.pass()
+    expect(r.fake(other).calls).toContain(ADD)
+
+    writeFileSync(configFile(home), configOf(home).replace(`[plugins."${PLUGIN}"]\nenabled = true\n`, `[plugins."${PLUGIN}"]\nenabled = false\n`))
+    r.state.running = false
+    await later.pass()
+    expect(r.logs).toEqual([WAITS])
+  })
+
   it('a home whose openharness marketplace is the person\'s own is skipped: nothing installed, nothing written, said once', async () => {
     const r = rig()
     const own = codexHome(OWN_GIT), other = codexHome()
