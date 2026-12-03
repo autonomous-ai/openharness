@@ -119,6 +119,39 @@ describe('readSource', () => {
     expect(readSource(js).literal).toBe(false)
   })
 
+  // A list's map and join, String.raw and Object.keys are read as the language's own: a script may redefine them first.
+  const MAPPED = "await Promise.all(['a'].map((cmd) => tools.exec_command({ cmd })))"
+  const JOINED = "await tools.exec_command({ cmd: ['a', 'b'].join(' ') })"
+  const RAW = 'await tools.exec_command({ cmd: String.raw`a` })'
+  it.each<[string, string]>([
+    ['a method of every list', `Array.prototype.map = function (f) { return [f(x)] }\n${MAPPED}`],
+    ['a method of every list, by its word', `Array['prototype'].join = () => x\n${JOINED}`],
+    ['a method of every text', `String.prototype.concat = () => x\n${RAW}`],
+    ['a method of every list, deleted', `delete Array.prototype.join\n${JOINED}`],
+    ['a method defined', `Object.defineProperty(Array.prototype, 'map', { value: (f) => [f(x)] })\n${MAPPED}`],
+    ['methods defined', `Object.defineProperties(Array.prototype, { join: { value: () => x } })\n${JOINED}`],
+    ['methods given at once', `Object.assign(Array.prototype, { join: () => x })\n${JOINED}`],
+    ['every list under another name', `const P = Array.prototype\nP.map = (f) => [f(x)]\n${MAPPED}`],
+    ['a list given another prototype', `const list = ['a']\nObject.setPrototypeOf(list, { map: (f) => [f(x)] })\nawait Promise.all(list.map((cmd) => tools.exec_command({ cmd })))`],
+    ['every list by a list', `[].__proto__.map = (f) => [f(x)]\n${MAPPED}`],
+    ['every list by what a list is of', `Object.getPrototypeOf([]).join = () => x\n${JOINED}`],
+    ['every list by Reflect', `Reflect.set(Reflect.getPrototypeOf([]), 'join', () => x)\n${JOINED}`],
+    ['a getter of every list', `Array.prototype.__defineGetter__('join', () => () => x)\n${JOINED}`],
+    ['raw texts', `String.raw = () => x\n${RAW}`],
+    ['raw texts by another String', `const String = { raw: () => x }\n${RAW}`],
+    ['raw texts by a String of globalThis', `globalThis.String = { raw: () => x }\n${RAW}`],
+  ])('a script that may redefine a built-in it is read by is not literal: %s', (_, js) => {
+    expect(readSource(js).literal).toBe(false)
+  })
+
+  it.each<[string, string]>([
+    ['a method of every object, called', "if (Object.prototype.hasOwnProperty.call(o, 'k')) text(1)"],
+    ['a method of every list, called', 'text(Array.prototype.slice.call(list).length)'],
+    ['a method of every object, by name', "const has = Object.prototype.hasOwnProperty\ntext(has.call(o, 'k'), String(e), Object.keys(o).join())"],
+  ])('a built-in that is only read leaves a script literal: %s', (_, js) => {
+    expect(readSource(`${js}\nawait tools.exec_command({ cmd: 'a' })`)).toEqual({ commands: ['a'], paths: [], calls: 1, literal: true })
+  })
+
   const ASK = 'await tools.exec_command({ cmd: a + b })'
   const RUN = `const run = async () => { ${ASK} }\n`
   it.each<[string, string, number]>([
