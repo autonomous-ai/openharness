@@ -274,6 +274,7 @@ describe('readSource', () => {
     ['a function built at run time, of another', 'await run.constructor(body)()', Infinity],
     ['a function built at run time, of another by its word', "await run['constructor'](body)()", Infinity],
     ['a function built at run time, under another name', 'const { constructor: make } = run\nawait make(body)()', Infinity],
+    ['code loaded at run time', "await import('data:text/javascript,1'); await tools.exec_command({ cmd: 'a' })", Infinity],
   ])('a template with a value, a joined string, an alias, tools[...] and write_stdin of a variable are not literal: %s', (_, js, calls) => {
     const { literal, calls: found } = readSource(js)
     expect({ literal, calls: found }).toEqual({ literal: false, calls })
