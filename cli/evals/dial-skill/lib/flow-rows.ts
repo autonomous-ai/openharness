@@ -1,5 +1,6 @@
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readSource } from './codexSource.js'
 import { agentOf } from './scenarios.js'
 
 /** The machine the rows were made on, passed in so a spec can choose it. */
@@ -104,11 +105,17 @@ function isEmptyObject(value: unknown): boolean {
   return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0
 }
 
+type Moved = { results: Row[]; errors: Row[]; moved: number }
+
 /** A scenario's rows leave results.jsonl, so the runner, which resumes on it, runs its cases again. They join
  *  errors.jsonl rather than vanish: each was billed, and the flow's spend, which the runner's cap reads, must still count
  *  it. */
-export function supersede(results: Row[], errors: Row[], scenario: string): { results: Row[]; errors: Row[]; moved: number } {
-  const moved = results.filter((row) => (row.meta as Row | undefined)?.scenario === scenario)
+export function supersede(results: Row[], errors: Row[], scenario: string): Moved {
+  return supersedeRows(results, errors, results.filter((row) => (row.meta as Row | undefined)?.scenario === scenario))
+}
+
+/** Moves the given rows as supersede does, each error row with what `mark` adds to it. */
+function supersedeRows(results: Row[], errors: Row[], moved: Row[], mark: (row: Row) => Row = () => ({})): Moved {
   return {
     results: results.filter((row) => !moved.includes(row)),
     errors: [...errors, ...moved.map((row) => ({
@@ -116,9 +123,51 @@ export function supersede(results: Row[], errors: Row[], scenario: string): { re
       judge_model: row.judge_model, judge_usage: row.judge_usage, latency_s: row.latency_s,
       // A stub pass's row says so wherever it goes.
       ...(row.stub ? { stub: true } : {}),
+      ...mark(row),
     }))],
     moved: moved.length,
   }
+}
+
+const UNSURE = 'unsure command'
+/** Why a regraded row was run again. */
+const READ = 'unsure command read'
+// The runner names a trace by the case's id as it is only when the id is path-safe (pathSafeId in run-eval.mjs).
+const SAFE_ID = /^[\w.-]{1,129}$/
+
+/** Whether the reader as it is now takes every script of a saved Codex trace as written out. The trace has no item
+ *  times, so a run with any script not written out stays unsure, as does one with no script or one not read. */
+function readsAnew(trace: unknown): boolean {
+  if (!Array.isArray(trace)) return false
+  const sources = trace.filter((turn) => turn?.role === 'tool_call' && turn.name === 'exec').map((turn) => {
+    try { return JSON.parse(turn.content).source } catch { return undefined }
+  })
+  return sources.length > 0 && sources.every((source) => typeof source === 'string' && readSource(source).literal)
+}
+
+/** The rows of a variant whose `unsure command` the reader as it is now reads (see readsAnew), and how many unsure rows
+ *  it keeps. An invalid run was never graded, so a row read anew must run again: with apply it is superseded, marked
+ *  with why, when, and the row it was. */
+export function regradeFlow(flow: string, variant: string, o: { apply: boolean; at: string }): { read: Row[]; kept: number } {
+  const results = readRows(flow, `${variant}/results.jsonl`) ?? []
+  const unsure = results.filter((row) => row.status === 'invalid' && row.reason === UNSURE)
+  const read = unsure.filter((row) => readsAnew(savedTrace(flow, variant, row)))
+  if (o.apply && read.length) {
+    writeMoved(flow, variant, supersedeRows(results, readRows(flow, `${variant}/errors.jsonl`) ?? [], read,
+      (row) => ({ regraded: { reason: READ, at: o.at, row } })))
+  }
+  return { read, kept: unsure.length - read.length }
+}
+
+/** A row's saved trace, null when there is none or it is not read: a link is the model's to plant, as a row file is
+ *  (see readRows), and here it only keeps the row as it is. */
+function savedTrace(flow: string, variant: string, row: Row): unknown {
+  if (typeof row.prompt_id !== 'string' || !SAFE_ID.test(row.prompt_id) || !Number.isInteger(row.rep)) return null
+  const traces = join(flow, variant, 'traces')
+  const path = join(traces, `${row.prompt_id}_rep${row.rep}.json`)
+  const [folder, file] = [lstatSync(traces, { throwIfNoEntry: false }), lstatSync(path, { throwIfNoEntry: false })]
+  if (!folder?.isDirectory() || !file?.isFile() || file.nlink > 1) return null
+  try { return JSON.parse(readFileSync(path, 'utf8')) } catch { return null }
 }
 
 /** Rewrites every variant's row files through publicRow, then checks what is left: the rows read per file, as `<n>
@@ -154,12 +203,14 @@ export function scrubFlow(flow: string, who: Who): { read: string[]; faults: str
 export function supersedeFlow(flow: string, variant: string, scenario: string): number {
   const next = supersede(readRows(flow, `${variant}/results.jsonl`) ?? [], readRows(flow, `${variant}/errors.jsonl`) ?? [],
     scenario)
-  if (next.moved) {
-    // errors.jsonl first: a stop between the two writes counts a moved run twice, never drops its spend.
-    writeRows(join(flow, variant, 'errors.jsonl'), next.errors)
-    writeRows(join(flow, variant, 'results.jsonl'), next.results)
-  }
+  if (next.moved) writeMoved(flow, variant, next)
   return next.moved
+}
+
+function writeMoved(flow: string, variant: string, next: Moved): void {
+  // errors.jsonl first: a stop between the two writes counts a moved run twice, never drops its spend.
+  writeRows(join(flow, variant, 'errors.jsonl'), next.errors)
+  writeRows(join(flow, variant, 'results.jsonl'), next.results)
 }
 
 /** A row file's rows, null when there is none. The flow folder is model-influenced, as the runner treats it: a planted

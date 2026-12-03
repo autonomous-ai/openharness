@@ -465,6 +465,16 @@ an error row is done. `--rerun-failed` runs those with an error row again, and a
 (`supersede`) runs again by itself. The tables, `supersede` and `scrub` take `evals/dial-skill/flow-codex` as they take
 `flow`.
 
+An `invalid` run is not graded, so after a fix to how scripts are read ([How it is read](#how-it-is-read)) its case runs
+again. `regrade` lists a variant's `unsure command` rows whose saved scripts all read as written out now; a run with no
+trace, or with one script that does not, stays as it is. `--apply` supersedes the rows it lists, each with `regraded`
+(why, when, the old row), and a resume of the variant runs them:
+
+```sh
+npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2           # dry run: lists, writes nothing
+npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2 --apply
+```
+
 ### Bounds
 
 - Runs: one at a time (`--concurrency 1`). No limit on tool calls.
