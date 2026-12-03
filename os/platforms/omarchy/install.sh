@@ -70,7 +70,8 @@ done
 # harness installs it first, a long wait on the phone. The CLI's own recipe (cli/src/lib/engineInstall.ts),
 # in the home, so the factory copy below keeps it.
 opencode_bin() {
-  for f in "$UHOME/.opencode/bin/opencode" "$UHOME/.local/bin/opencode" /usr/bin/opencode; do
+  # mise's shim counts: OpenCode's installer finds it and installs nothing beside it.
+  for f in "$UHOME/.opencode/bin/opencode" "$UHOME/.local/share/mise/shims/opencode" "$UHOME/.local/bin/opencode" /usr/bin/opencode; do
     [ -x "$f" ] && { echo "$f"; return 0; }
   done
   return 1
