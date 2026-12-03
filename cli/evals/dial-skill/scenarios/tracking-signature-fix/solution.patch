@@ -1,0 +1,13 @@
+diff --git a/src/brisklabel/signature.js b/src/brisklabel/signature.js
+index ad91f38..7508239 100644
+--- a/src/brisklabel/signature.js
++++ b/src/brisklabel/signature.js
+@@ -6,7 +6,7 @@ export const TOLERANCE_SECONDS = 300
+ /** Whether a delivery's Brisklabel-Signature header is the one Brisklabel computes with the endpoint's signing secret
+  *  (docs/brisklabel-webhooks.md). */
+ export function signatureMatches({ body, timestamp, signature, secret }) {
+-  const digest = createHmac('sha256', secret).update(body).digest('hex')
++  const digest = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')
+   const expected = Buffer.from(`sha256=${digest}`)
+   // A secret being rolled signs each delivery twice, comma-separated: either one will do.
+   return String(signature ?? '').split(',').some((one) => {
