@@ -283,6 +283,16 @@ describe('isBrief', () => {
     expect(isBrief(proc(77, 'codex', { command }))).toBe(true)
   })
 
+  // Homebrew runs codex through a symlink, so ps names the native binary while argv[0] is the link's path.
+  it.each<[string, Proc]>([
+    ['a Homebrew symlink to the native binary', proc(77, 'codex-aarch64-apple-darwin', { command: '/opt/homebrew/bin/codex --version' })],
+    ['a codex whose argv[0] is the native binary', proc(77, 'codex', { command: '/opt/homebrew/bin/codex-aarch64-apple-darwin --version' })],
+    // A path may hold spaces, so this reads as one path ending in codex; only info flags follow it, which is what is safe.
+    ['a codex whose command line starts with another program', proc(77, 'codex', { command: '/usr/local/bin/node /opt/homebrew/bin/codex --version' })],
+  ])('is %s', (_, p) => {
+    expect(isBrief(p)).toBe(true)
+  })
+
   it.each<[string, Proc]>([
     ['codex', proc(77, 'codex')],
     ['codex --help exec', proc(77, 'codex', { command: 'codex --help exec' })],
@@ -291,8 +301,7 @@ describe('isBrief', () => {
     ['codex app-server', proc(77, 'codex', { command: 'codex app-server' })],
     ['codex --versions', proc(77, 'codex', { command: 'codex --versions' })],
     ['a codex whose arguments are unread', proc(77, 'codex', { command: '' })],
-    ['a codex whose argv[0] has another last part', proc(77, 'codex', { command: '/opt/homebrew/bin/codex-aarch64-apple-darwin --version' })],
-    ['a codex* named for another argv[0]', proc(77, 'codex-aarch64-apple-darwin', { command: '/opt/homebrew/bin/codex --version' })],
+    ['a codex whose argv[0] is another program', proc(77, 'codex', { command: '/usr/local/bin/node --version' })],
     ['a node that runs codex --version', proc(77, 'node', { command: 'node /opt/homebrew/bin/codex --version' })],
   ])('is not %s', (_, p) => {
     expect(isBrief(p)).toBe(false)
