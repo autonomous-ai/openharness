@@ -27,6 +27,8 @@ const HOUR = 3_600_000
 const VERSION = '0.6.59'
 /** What a home whose `plugin add` was left is recorded under. */
 const NOT_SET_UP = '0.0.0'
+const WAITS = '[device] codex plugin · update waits · codex may run'
+const APPLIED = '[device] codex plugin · update applied'
 
 /** The device plugin as Codex installs it (codexPluginTrust.spec.ts's tree), under the marketplace folder's path. */
 const DEVICE: Readonly<Record<string, string>> = {
@@ -171,6 +173,8 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
     found: true,
     /** Whether a command of Codex's has its turn, as the record says. */
     held: false,
+    /** Whether a Codex process may run on this computer, as the process table says. */
+    running: false,
   }
   const options = new Map<string, FakeOptions>()
   const fakes = new Map<string, ReturnType<typeof fakeCodex>>()
@@ -187,6 +191,8 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
   const trust = vi.fn<DialCodexPluginSetupDeps['trust']>((home, root, expected) => writePluginTrust(home, root, expected))
   const wanted = vi.fn(() => state.wanted)
   const held = vi.fn(async () => state.held)
+  const codexRuns = vi.fn(async () => state.running)
+  const logs: string[] = []
   const deps: DialCodexPluginSetupDeps = {
     platform: process.platform,
     version: VERSION,
@@ -211,13 +217,15 @@ function rig(over: Partial<DialCodexPluginSetupDeps> = {}) {
     },
     trust,
     held,
+    codexRuns,
+    log: (line) => { logs.push(line) },
     now: () => state.now,
     count: (kind, reason) => { counted.push(reason === undefined ? [kind] : [kind, reason]) },
     ...over,
   }
   /** Another devices process over the same record, as after a CLI update. */
   const make = (more: Partial<DialCodexPluginSetupDeps> = {}) => createDialCodexPluginSetup({ ...deps, ...more })
-  return { setup: make(), make, state, options, fake, looked, shells, counted, records, trust, wanted, held, marketplace }
+  return { setup: make(), make, state, options, fake, looked, shells, counted, records, trust, wanted, held, codexRuns, logs, marketplace }
 }
 
 describe('createDialCodexPluginSetup', () => {
@@ -469,6 +477,100 @@ describe('createDialCodexPluginSetup', () => {
     await r.setup.pass()
     expect(adds()).toBe(3)
     expect(r.counted).toEqual([['set up'], ['updated'], ['untrusted', 'differs'], ['updated']])
+  })
+
+  /** [home] set up, then another process at a later version whose carried copy has a changed file. */
+  async function changedLater(r: ReturnType<typeof rig>, home: string) {
+    r.state.homes = [home]
+    await r.setup.pass()
+    const changed = carried({ ...DEVICE, 'README.md': 'fixture, updated\n' })
+    return { later: r.make({ version: '0.6.60', plugin: { folder: r.marketplace, files: () => changed } }), changed }
+  }
+
+  it('a changed plugin waits while Codex may run: no codex command, the folder untouched', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later, changed } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    const { ino } = statSync(installedRoot(home))
+    r.trust.mockClear()
+
+    r.state.running = true
+    await later.pass()
+    await later.pass()
+    expect(r.fake(home).calls).toEqual(calls)
+    expect(statSync(installedRoot(home)).ino).toBe(ino)
+    expect(contentHashes(home)).toEqual([EXPECTED, EXPECTED])
+    // While it waits, only its stats and the table are read: the folder is fingerprinted once.
+    expect(r.trust).toHaveBeenCalledTimes(1)
+
+    r.state.running = false
+    await later.pass()
+    expect(r.fake(home).calls.slice(calls.length)).toEqual(['--version', ADD])
+    const updated = carriedCodexHash(changed, process.platform)
+    expect(contentHashes(home)).toEqual([updated, updated])
+  })
+
+  it('the process table is asked only while a swap is due, once a pass', async () => {
+    const r = rig()
+    const homes = [codexHome(), codexHome(), codexHome()]
+    r.state.homes = homes
+    await r.setup.pass()
+    r.trust.mockClear()
+    // A process's first pass looks at each home: all three are the carried copy.
+    await r.make({ version: '0.6.60' }).pass()
+    expect(r.trust).toHaveBeenCalledTimes(3)
+    expect(r.codexRuns).not.toHaveBeenCalled()
+
+    const changed = carried({ ...DEVICE, 'README.md': 'fixture, updated\n' })
+    const later = r.make({ version: '0.6.61', plugin: { folder: r.marketplace, files: () => changed } })
+    r.state.running = true
+    await later.pass()
+    expect(r.codexRuns).toHaveBeenCalledTimes(1)
+    await later.pass()
+    expect(r.codexRuns).toHaveBeenCalledTimes(2)
+  })
+
+  it('a home with no plugin installed is set up at once: the table is not asked', async () => {
+    const r = rig()
+    const home = codexHome()
+    r.state.homes = [home]
+    r.state.running = true
+    await r.setup.pass()
+    expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
+    expect(r.codexRuns).not.toHaveBeenCalled()
+  })
+
+  it('the wait is logged once when it starts and once when the swap ran, never at each pass, with no name or path', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    r.state.running = true
+    for (let at = 0; at < 3; at++) await later.pass()
+    expect(r.logs).toEqual([WAITS])
+
+    r.state.running = false
+    await later.pass()
+    await later.pass()
+    expect(r.logs).toEqual([WAITS, APPLIED])
+    for (const line of r.logs) expect(line).not.toContain(home)
+  })
+
+  it('a home turned off while its swap waits gets no add, and no applied line', async () => {
+    const r = rig()
+    const home = codexHome()
+    const { later } = await changedLater(r, home)
+    const calls = [...r.fake(home).calls]
+    r.state.running = true
+    await later.pass()
+    expect(r.logs).toEqual([WAITS])
+
+    writeFileSync(configFile(home), configOf(home).replace(`[plugins."${PLUGIN}"]\nenabled = true\n`, `[plugins."${PLUGIN}"]\nenabled = false\n`))
+    r.state.running = false
+    await later.pass()
+    await later.pass()
+    expect(r.fake(home).calls).toEqual(calls)
+    expect(r.logs).toEqual([WAITS])
   })
 
   it('a home whose openharness marketplace is the person\'s own is skipped: nothing installed, nothing written, said once', async () => {
