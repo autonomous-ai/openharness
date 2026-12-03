@@ -68,7 +68,9 @@ static void apply_pending_focus(pod_ui_t *u);
 static void land(pod_ui_t *u);
 static pod_out_t synced(pod_ui_t *u)
 {
+    const uint8_t depth = u->nav.depth;
     pod_out_t o = pod_nav_sync(&u->nav, &u->model);
+    if (u->nav.depth != depth) glass_moved(u);   // a room or a tab that went: the stack gave way by itself
     apply_pending_focus(u);
     land(u);   // after the pending focus: a focus on one of the ring's agents opens that agent, not the ring's first
     return o;
@@ -987,6 +989,7 @@ void pod_ui_navigated(pod_ui_t *u, uint32_t now_ms)
     u->landing[0] = u->landed[0] = 0;   // a press is the person driving, as a touch is
     u->touched = true;                   // and the round counts it as one (ui_boot_pressed): the quiet starts over
     u->last_touch_ms = now_ms;
+    u->nav.card.clarify_shut = false;    // a Clarify's answer moves nothing from under the person
 }
 
 bool pod_ui_start(pod_ui_t *u, uint32_t now_ms)
