@@ -7745,6 +7745,26 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(marks(port)).toEqual([['0a1b2c3d r t'], ['0a1b2c3d t']])
     })
 
+    // The Pro's link loses bytes, and a list unchanged is not said again: a lost one is said at its resync (A4).
+    it("a Pro's resync sends its rows again, a ring not twice", async () => {
+      const { host, state } = desk()
+      const { port } = await greeted(host, { ...POD, needs: 'v1' })
+      clear(port)
+      state.rows = [needRow()]
+      await tick()
+      expect(marks(port)).toEqual([['0a1b2c3d r t']])
+      const texts = ofType(port, 'needs').map((m) => (m.items as Array<{ text: string }>).map(({ text }) => text))
+      clear(port)
+      port.say({ t: 'resync' })
+      await settled()
+      expect(marks(port)).toEqual([['0a1b2c3d t']])
+      expect(ofType(port, 'needs').map((m) => (m.items as Array<{ text: string }>).map(({ text }) => text))).toEqual(texts)
+      clear(port)
+      port.say({ t: 'resync' })
+      await settled()
+      expect(ofType(port, 'needs')).toEqual([])
+    })
+
     it('is said by the tick when a row changed, and not for its ages alone', async () => {
       const { host, state } = desk()
       state.rows = [needRow()]
@@ -8001,16 +8021,30 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(opened(host)).toEqual([['a2', undefined]])
     })
 
-    // #4686: the Pro's agent.open is its swipe.
-    it("leaves a Pro's swipe its move, before its open acts", async () => {
+    // #4686: the Pro's agent.open is its swipe. One with a row id is a tap on a Needs you card: the Pro stays where it was.
+    it("a Pro's agent.open with a row id is a tap: it moves no focus record", async () => {
       const recorded: string[] = []
       const { host } = desk({ turned: () => { recorded.push(session.focusRecorded()) } })
       const { session, port } = await greeted(host, POD)
       port.say({ t: 'agent.open', agentId: 'a2' })
       port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
       await settled()
-      expect(recorded).toEqual(['a2', 'h3'])
+      expect(recorded).toEqual(['a2'])
+      expect(session.focusRecorded()).toBe('a2')
       expect(opened(host)).toEqual([['a2', undefined], ['h3', undefined, '0a1b2c3d']])
+    })
+
+    // Its hello never says swarms members-v1, so its agent.open was never a move, and a card's tap stays none.
+    it("a round dial's agent.open, with and without id, moves no focus record", async () => {
+      const turned = vi.fn()
+      const { host } = desk({ turned })
+      const { session, port } = await greeted(host, ROUND)
+      const before = session.focusRecorded()
+      port.say({ t: 'agent.open', agentId: 'a2' })
+      port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
+      await settled()
+      expect(session.focusRecorded()).toBe(before)
+      expect(turned).not.toHaveBeenCalled()
     })
   })
 
@@ -8139,6 +8173,23 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
       ],
     ]
+    /** A Pro that says needs: the new round dial's, with its drawer after the turn starts, and at its resync the rows
+     *  again, unchanged. */
+    const NEW_PRO = [
+      [
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
+        drawer(), PING, needs(ITEM.card(1, NEW)),
+        drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
+        STARTED, drawer(ROW.pane), SUMMARY, drawer(ROW.pane, ROW.a1News),
+        CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
+      ],
+      [
+        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
+      ],
+    ].map((port) => port.map((frame, seq) => `${frame.slice(0, -1)},"seq":${seq}}`))
 
     /** Every frame, its JSON as it was written: the seq a Pro's carry among it. */
     function wire({ frames }: LoopbackPort): string[] {
@@ -8208,6 +8259,10 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
 
     it('a new round dial on a new host is sent the rows, and the questions and drawer without them', async () => {
       expect(await day(NEEDS)).toEqual(NEW_ROUND)
+    })
+
+    it('a Pro with needs on a new host is sent the rows, and at its resync the rows again', async () => {
+      expect(await day({ ...POD, needs: 'v1' })).toEqual(NEW_PRO)
     })
 
     // The rows go in the push chain's turn. A dial that has none must not wait there for the questions of its greeting.
