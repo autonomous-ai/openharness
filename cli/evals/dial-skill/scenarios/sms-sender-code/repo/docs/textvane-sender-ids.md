@@ -34,7 +34,7 @@ locked for the workspace until the owner unlocks it in the dashboard.
 Set `from` on `POST https://api.textvane.io/v1/messages`:
 
 ```json
-{ "to": "+447400118922", "from": "MYBRAND", "body": "Your order is on its way." }
+{ "to": "+447700900123", "from": "MYBRAND", "body": "Your order is on its way." }
 ```
 
 A `from` that is not a registered sender ID of the workspace gets `422 sender_not_registered`. Leave `from` out to send

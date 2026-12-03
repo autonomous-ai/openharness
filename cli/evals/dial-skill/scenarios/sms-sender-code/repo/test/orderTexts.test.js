@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { orderText, sendOrderText } = require('../src/orderTexts')
 
-const order = { number: 'BF-20417', phone: '+447400118922', trackingUrl: 'https://bramblefold.io/track/BF-20417' }
+const order = { number: 'BF-20417', phone: '+447700900417', trackingUrl: 'https://bramblefold.io/track/BF-20417' }
 
 test('a shipped text names the order and its tracking link', () => {
   const text = orderText('shipped', order, { enabled: true, sender: null })
