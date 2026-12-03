@@ -8022,7 +8022,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     })
 
     // #4686: the Pro's agent.open is its swipe. One with a row id is a tap on a Needs you card: the Pro stays where it was.
-    it("a Pro's agent.open with a row id is a tap: it moves no focus record", async () => {
+    it("a Pro's agent.open with a row id is a tap, not a swipe: a Harness agent's moves no focus record", async () => {
       const recorded: string[] = []
       const { host } = desk({ turned: () => { recorded.push(session.focusRecorded()) } })
       const { session, port } = await greeted(host, POD)
@@ -8032,6 +8032,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(recorded).toEqual(['a2'])
       expect(session.focusRecorded()).toBe('a2')
       expect(opened(host)).toEqual([['a2', undefined], ['h3', undefined, '0a1b2c3d']])
+    })
+
+    // No window focus brings the Pro to an agent in another app, so the card's open does, as a round dial's tap does
+    // (PM, 2026-12-03): the record moves with that focus, and the tap is still no swipe.
+    it("a Pro's tap on the card of an agent in another app brings it forward: focus sent, recorded, no swipe", async () => {
+      const turned = vi.fn()
+      const { host } = desk({ turned, hostOf: (id) => (id === 'h3' ? 'ghostty' : undefined) })
+      const { session, port } = await greeted(host, { ...POD, needs: 'v1' })
+      clear(port)
+      port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
+      await settled()
+      expect(opened(host)).toEqual([['h3', undefined, '0a1b2c3d']])
+      expect(ofType(port, 'focus')).toEqual([{ t: 'focus', agentId: 'h3' }])
+      expect(session.focusRecorded()).toBe('h3')
+      expect(turned).not.toHaveBeenCalled()
     })
 
     // Its hello never says swarms members-v1, so its agent.open was never a move, and a card's tap stays none.
