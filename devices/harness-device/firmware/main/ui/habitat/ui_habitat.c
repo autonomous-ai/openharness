@@ -5759,15 +5759,19 @@ void ui_voice_routed(bool auto_sent, bool need_new, const char *route, const cha
     voice_close();
     if (needs_reached(id)) {
         // It was a card's.
-    } else if (!need_new && id && *id) {
-        int i = find(id);
-        if (i >= 0)
-            s.active = i;
-        else
-            COPY(s.pending_focus, id);
-        view(AGENT);
-    } else
-        view(HOME);
+    } else {
+        // The screen moves by itself, so a finger already on its way must not start a voice on the new one.
+        ht_gesture_guard(&gesture, ms());
+        if (!need_new && id && *id) {
+            int i = find(id);
+            if (i >= 0)
+                s.active = i;
+            else
+                COPY(s.pending_focus, id);
+            view(AGENT);
+        } else
+            view(HOME);
+    }
     display_unlock();
     if (!auto_sent && route && *route && id && *id)
         cable_client_voice_confirm(route, id);
