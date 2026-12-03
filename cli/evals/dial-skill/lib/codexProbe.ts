@@ -345,9 +345,9 @@ function kept(home: EvalHome): boolean {
 export interface Pins { instructions: string | null; tools: string | null }
 export type Stock = { [key in keyof Pins]: string }
 
-/** What a pass with a login compares with: the instructions measured from the server with a login, 2026-12-03; the tools as on
- *  a stub. A server that gives other instructions stops a pass after its probe. It takes a run of Codex to have it: at a re-pin
- *  it is null until one has filled it in, and no pass is let through. */
+/** What a pass with a login compares with: measured from the server with a login, 2026-12-03 (its tools are the same as
+ *  on a stub). A server that gives other instructions stops a pass after its probe. It takes a run of Codex to have it:
+ *  at a re-pin it is null until one has filled it in, and no pass is let through. */
 export const STOCK: Stock | null = {
   instructions: 'fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5',
   tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',

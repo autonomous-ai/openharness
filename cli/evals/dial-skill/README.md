@@ -605,9 +605,9 @@ what those add is not compared. Two differences are not in those words: in the e
 writable where a stock session keeps it read only.
 
 **Stock.** `lib/codexProbe.ts` holds two pins, each the hash of the base instructions and of the list of tools. `STOCK`
-is for a pass with a login: its instructions were measured from the server with a login, 2026-12-03. `STUB_STOCK` is for
-a pass on a stub: what 0.172.0 gives gpt-6.2-sol on a stub with the eval's configuration, 2026-11-30. A server that gives
-other instructions stops a pass after its probe, and a person decides.
+is for a pass with a login: measured from the server with a login, 2026-12-03 (its tools are the same as on a stub).
+`STUB_STOCK` is for a pass on a stub: what 0.172.0 gives gpt-6.2-sol on a stub with the eval's configuration,
+2026-11-30. A server that gives other instructions stops a pass after its probe, and a person decides.
 
 **The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
 `retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `neutral.spec.ts` pins the list.
