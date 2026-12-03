@@ -4,7 +4,9 @@
 // reason by itself: a running Codex session holds the trust it read at its start (codex-rs
 // hooks/src/engine/discovery.rs) and fingerprints the folder at each hook, so a folder replaced under it fails every
 // hook until it ends, and an equal folder runs no `codex` and is not touched. Each home waits its own hour after a
-// failure, so one that fails does not run `codex` at every scan while the others go on. A home whose `openharness`
+// failure, so one that fails does not run `codex` at every scan while the others go on. Two wait none, as a folder
+// Harness changed must not stay untrusted: a step a `codex` command of Harness's held runs again as soon as that command
+// ends, and a swap whose trust write failed after its add is trusted at the next pass. A home whose `openharness`
 // marketplace is the person's own gets nothing (devices/codexPlugin.ts), and one Harness set up whose marketplace became
 // theirs since leaves the record, so `disable` takes nothing out of it.
 //
@@ -62,6 +64,9 @@ export interface DialCodexPluginSetupDeps {
   /** Whether a Codex process may run on this computer, Harness's own commands of Codex aside (devices/codexRunning.ts
    *  codexMayRun); true when that cannot be told. Asked only while a home's swap is due, once a pass. */
   codexRuns(): Promise<boolean>
+  /** Waits while a command of Codex's that Harness runs, in any process, is within its time: true once none runs, false
+   *  when one still runs past its time. Never rejects. */
+  free(): Promise<boolean>
   /** One line for the devices' log, in fixed words. */
   log(line: string): void
   now(): number
@@ -85,7 +90,8 @@ const APPLIED = '[device] codex plugin · update applied'
  *  old; or the pass ended, as Codex is no longer wanted or that is not known, or a command of Codex's runs, so nothing
  *  more is installed or trusted. */
 type Next = 'go' | 'stop' | 'end'
-/** A home looked at leaves its pass a Next, or 'swapped': a `codex` step ran there, and it is looked at once more. */
+/** A home looked at leaves its pass a Next, or 'swapped': a `codex` step there did its work, and it is looked at once
+ *  more. One whose step failed is not: within its hour that does nothing, and with none it would run the step again. */
 type Looked = Next | 'swapped'
 
 export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): DialCodexPluginSetup {
@@ -112,8 +118,13 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
    *  wanted, as nothing else would take out what this setup put in. Only a setup that is done since owes nothing: a
    *  `disable` finds the plugin by itself. */
   const owed = new Set<string>()
-  /** Whether held(), or a step of this pass, met a command that is not over. */
+  /** Whether held(), or a step of this pass, met a command that is not over or could not be recorded. */
   let heldNow = false
+  /** Whether that was held() or a command that runs, not one that could not be recorded: the pass runs again once
+   *  Codex's turn is free. */
+  let turnHeld = false
+  /** Whether free() is waited for: one wait at a time. */
+  let freeing = false
   /** This pass's wanted(), read once a home needs it. */
   let wantedNow: boolean | undefined
   /** Whether a step of this pass found no `codex`, or one too old: no other home runs one in it. */
@@ -142,17 +153,25 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     wait(home)
   }
   /** A Codex older than MIN_CODEX is no failure: nothing is counted for it, and it stops the step, asked again after its
-   *  hour. */
+   *  hour. A step a command of Codex's held, Harness's own, and a swap whose trust write failed after its add wait no
+   *  hour: the first runs again once that command ends, the second at the next pass, as a folder Harness changed must
+   *  not stay untrusted for an hour. One that could not be recorded keeps its hour, as the record may stay unwritable. */
   const stepFailed = (home: string, failure: CodexFailure): Next => {
     if (failure.step === 'unsupported') {
       tooOldAt = deps.now()
       return 'stop'
     }
     if (failure.whole) heldNow = true
-    failed(home, codexFailureWords(failure))
+    const turn = failure.reason === 'busy' || failure.reason === 'still running'
+    if (turn) turnHeld = true
+    if (turn || (failure.added && failure.step === 'trust')) deps.count('failed', codexFailureWords(failure))
+    else failed(home, codexFailureWords(failure))
     return 'go'
   }
-  const held = async (): Promise<boolean> => heldNow ||= await deps.held()
+  const held = async (): Promise<boolean> => {
+    if (!heldNow && await deps.held()) heldNow = turnHeld = true
+    return heldNow
+  }
   const tooOld = (): boolean => deps.now() - tooOldAt < CODEX_RETRY_MS
 
   const trusted = (home: string, matched: boolean): void => {
@@ -223,7 +242,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
 
   /** [work] with Codex pointed at [home]; no `codex` stops the step with nothing counted, so it is asked again at the next
    *  pass. A throw fails that home alone. */
-  async function withCodex(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, work: (run: ClaudeRun) => Promise<Next>): Promise<Next> {
+  async function withCodex(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, work: (run: ClaudeRun) => Promise<Looked>): Promise<Looked> {
     try {
       const run = await lookup(home)
       return run ? await work(run) : 'stop'
@@ -267,7 +286,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     }
   }
 
-  async function setUp(home: string, run: ClaudeRun, files: ClaudePluginFiles): Promise<Next> {
+  async function setUp(home: string, run: ClaudeRun, files: ClaudePluginFiles): Promise<Looked> {
     const install = { run, home, platform: deps.platform, folder: deps.plugin.folder, files }
     const version = deps.recorded()[home]
     const done = version === undefined || version === CODEX_NOT_SET_UP ? await codexSetUp(install) : await codexUpdate(install)
@@ -300,11 +319,11 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     stamps.delete(home)
     if (!done.ok) return stepFailed(home, done)
     deps.count(COUNTED[done.outcome])
-    if (done.outcome === 'absent') return 'go'
+    if (done.outcome === 'absent') return 'swapped'
     trusted(home, done.trusted)
     // Codex's copy is still not the carried one, and the next add would give the same: it waits its hour, not a pass.
     if (!done.trusted) wait(home)
-    return 'go'
+    return 'swapped'
   }
 
   /** [home] brought to the carried copy with `codex`: set up where it is not yet, updated where it is. [stamp]:
@@ -323,7 +342,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     // The carried copy's fingerprint was worked out from it, so this build carries it.
     const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!))
     if (next === 'stop') stopped = true
-    return next === 'go' ? 'swapped' : next
+    return next
   }
 
   /** [home] out of its hour, looked at when two stats changed since it last was, or at this process's first pass. A
@@ -410,11 +429,23 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     saidWaits = waits.size > 0
   }
 
-  return {
+  /** The pass again as soon as Codex's turn is free, not at the next scan: the step held may be the trust write a folder
+   *  Harness changed waits for, and a session that starts meanwhile keeps the old trust for its life. A command past its
+   *  time is not waited for: free() says so at once, and the next pass finds it ended. */
+  function whenFree(): void {
+    freeing = true
+    void deps.free().then((free) => {
+      freeing = false
+      if (free) void setup.pass()
+    })
+  }
+
+  const setup: DialCodexPluginSetup = {
     async pass(attached = false) {
       if (running) return
       running = true
       heldNow = false
+      turnHeld = false
       wantedNow = undefined
       stopped = false
       runsNow = undefined
@@ -437,9 +468,11 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         deps.count('failed', 'error')
       } finally {
         running = false
+        if (turnHeld && !freeing) whenFree()
       }
     },
   }
+  return setup
 }
 
 /** What a change of [path] changes: its device, inode, size and time; one that is missing or cannot be read is a word
