@@ -34,7 +34,7 @@ static const esp_partition_t slot={8192,"inactive"}, running={8192,"running"};
 static uint8_t flash[8192], image[8192];
 static int fault, hash_fault, image_state;
 static bool voice, missing_slot, handle_live, corrupt_read, confirmed_log;
-static unsigned erases, writes, reads, aborts, accepts, progress, errors, done, reboots, boots, ui_closed, ui_stopped, ui_updated, marks, rollbacks;
+static unsigned erases, writes, reads, aborts, accepts, progress, errors, done, reboots, boots, ui_stopped, ui_updated, marks, rollbacks;
 static uint32_t write_offset, ack;
 static int64_t clock_us;
 static char offered_version[32], error_text[96], hash_hex[65], slot_version[32], updated_version[32];
@@ -89,9 +89,8 @@ static int esp_ota_set_boot_partition(const esp_partition_t *p) { assert(p==&slo
 static void esp_restart(void) { reboots++; }
 static void vTaskDelay(unsigned ticks) { assert(ticks==400); }
 // No end of an update goes home by itself: each says it stopped (ui_ota_stopped), and that page goes home.
-__attribute__((unused)) static void ui_show_projects(void) { ui_closed++; }
-__attribute__((unused)) static void ui_ota_stopped(void) { ui_stopped++; }
-__attribute__((unused)) static void ui_ota_updated(const char *v) { ui_updated++; snprintf(updated_version,sizeof updated_version,"%s",v); }
+static void ui_ota_stopped(void) { ui_stopped++; }
+static void ui_ota_updated(const char *v) { ui_updated++; snprintf(updated_version,sizeof updated_version,"%s",v); }
 static void ui_ota_boot_show(const char *v) { snprintf(offered_version,sizeof offered_version,"%s",v); }
 static void ui_ota_boot_pct(int pct) { assert(pct>=0 && pct<=100); }
 static void ui_show_ota_restarting(void) {}
@@ -121,7 +120,7 @@ static void reset(void) {
     assert(!s_active && !handle_live);
     reset_state(); fault=hash_fault=image_state=0;
     voice=missing_slot=corrupt_read=confirmed_log=false;
-    erases=writes=reads=aborts=accepts=progress=errors=done=reboots=boots=ui_closed=ui_stopped=ui_updated=marks=rollbacks=0;
+    erases=writes=reads=aborts=accepts=progress=errors=done=reboots=boots=ui_stopped=ui_updated=marks=rollbacks=0;
     ack=write_offset=0; clock_us=123456;
     error_text[0]=0; slot_version[0]=0; updated_version[0]=0; slot_state=0;
 }
@@ -164,36 +163,36 @@ int main(void) {
     for(int f=1;f<=10;f+=9) {
         reset();hash_image(1500);fault=f;
         assert(!fw_update_offer("valid",1500,hash_hex));
-        assert(!fw_update_active() && !handle_live && !accepts && !reboots && ui_stopped==1 && !ui_closed);
+        assert(!fw_update_active() && !handle_live && !accepts && !reboots && ui_stopped==1);
     }
     reset();begin(1500);assert(!fw_update_offer("second",1500,hash_hex) && erases==1);
     fw_update_slice(NULL,100);fw_update_slice(image,0);assert(!writes);
     fw_update_slice(image,100);assert(writes==1 && ack==100);
-    fw_update_slice(image,SIZE_MAX);assert(!s_active && aborts==1 && errors==1 && writes==1 && !boots && ui_stopped==1 && !ui_closed);
+    fw_update_slice(image,SIZE_MAX);assert(!s_active && aborts==1 && errors==1 && writes==1 && !boots && ui_stopped==1);
     fw_update_slice(image,100);assert(writes==1);fw_update_abort("already gone");assert(aborts==1 && ui_stopped==1);
     reset();begin(1500);fw_update_slice(image,100);fw_update_abort("unplugged");
-    assert(!s_active && aborts==1 && !errors && !boots && ui_stopped==1 && !ui_closed);
+    assert(!s_active && aborts==1 && !errors && !boots && ui_stopped==1);
     reset();begin(1500);clock_us+=14999999;fw_update_tick();assert(s_active && !ui_stopped);
-    clock_us++;fw_update_tick();assert(!s_active && errors==1 && aborts==1 && !boots && ui_stopped==1 && !ui_closed);
+    clock_us++;fw_update_tick();assert(!s_active && errors==1 && aborts==1 && !boots && ui_stopped==1);
     fw_update_tick();assert(errors==1 && ui_stopped==1);
     reset();clock_us=(INT64_C(1)<<32)-100;begin(1500);clock_us+=14999999;fw_update_slice(image,100);
     clock_us+=14999999;fw_update_tick();assert(s_active);clock_us++;fw_update_tick();assert(!s_active);
     for(int f=2;f<=7;f++) {
         reset();begin(1500);fault=f;fw_update_slice(image,1500);
-        assert(!s_active && !handle_live && errors==1 && !boots && !done && !reboots && ui_stopped==1 && !ui_closed);
+        assert(!s_active && !handle_live && errors==1 && !boots && !done && !reboots && ui_stopped==1);
         assert(aborts==(f==2));
     }
     for(int f=1;f<=3;f++) {
         reset();begin(1500);hash_fault=f;fw_update_slice(image,1500);
-        assert(!s_active && !handle_live && errors==1 && !boots && ui_stopped==1 && !ui_closed);
+        assert(!s_active && !handle_live && errors==1 && !boots && ui_stopped==1);
     }
-    reset();begin(1500);corrupt_read=true;fw_update_slice(image,1500);assert(errors==1 && !boots && !s_active && ui_stopped==1 && !ui_closed);
+    reset();begin(1500);corrupt_read=true;fw_update_slice(image,1500);assert(errors==1 && !boots && !s_active && ui_stopped==1);
     // Valid image, uppercase manifest hash, exact read-back and version match.
     reset();hash_image(1500);for(unsigned i=0;i<64;i++)if(hash_hex[i]>='a' && hash_hex[i]<='f')hash_hex[i]+='A'-'a';
     assert(fw_update_offer("test.64",1500,hash_hex));
     fw_update_slice(image,100);fw_update_slice(image+100,1024);fw_update_slice(image+1124,376);
     assert(done==1 && reboots==1 && boots==1 && !errors && !s_active && !handle_live && reads==2 && ack==1500 && progress==3);
-    assert(!ui_stopped && !ui_closed);
+    assert(!ui_stopped);
     // Flash writes and read-back can cross every chunk boundary without exceeding buffers.
     for(unsigned n=1;n<=8192;n+=17) {
         reset();begin(n);
