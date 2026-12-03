@@ -2084,6 +2084,286 @@ static void wake_edges(void) {
     CHECK(pod_ui_wake_ms(&U, 12000 + 79500) == 500);   // the Clarify's 80 s
 }
 
+// ---- Needs you cards: touch on the card screen ----
+#define LETTER_Y 150                      // in the letter of a one-line page
+#define X_TAP 654, 52                     // ✕
+#define REPLY_TAP 205, 646                // Reply beside Clarify
+#define CLARIFY_TAP 515, 646
+static char LONG[960];
+static int scroll_of(void) { return ht_needs_page(&U.model.needs)->scroll; }
+static const pod_hit_t *need_hit(const char *id) {
+    for (int i = 0; i < U.frame.hit_count; i++)
+        if (U.frame.hits[i].action == POD_A_NEED && !strcmp(U.frame.hits[i].id, id)) return &U.frame.hits[i];
+    return NULL;
+}
+// A drag of the finger from y0 to y1 on the letter.
+static void drag(int y0, int y1, uint32_t t) { t_(true, 360, y0, t); t_(true, 360, y1, t + 50); t_(false, 360, y1, t + 100); }
+// a1's room under the card (a tap there talks, a drag scrolls its pane); c1 (Reply and Clarify), c3 (Reply), c2 (Reply,
+// in Notices). c1's page came by itself at 1000 and draws its whole text, far longer than the window.
+static void card_long(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(3, (ht_need_t[]){C1, C3, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    LONG[0] = 0;
+    for (int i = 0; i < 100; i++) strcat(LONG, "Ship it? ");
+    LONG[strlen(LONG) - 1] = 0;
+    pod_ui_needs_text(&U, "c1", LONG);
+    render(2000);
+    CHECK(U.model.needs_lines > 20);
+}
+// The same with c1's one-line page alone.
+static void card_short(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+}
+
+static void drag_scrolls(void) {
+    card_long();
+    const int16_t room = top()->scroll;
+    t_(true, 360, 400, 2000);
+    t_(true, 360, 300, 2050);
+    CHECK(scroll_of() == 100);
+    t_(true, 360, 200, 2100);
+    CHECK(scroll_of() == 200);
+    CHECK(t_(false, 360, 200, 2150).fx == POD_FX_NONE && pod_ui_card_up(&U) && scroll_of() == 200);
+    CHECK(sc_events == 0 && top()->scroll == room && !pod_ui_talking(&U));
+    drag(300, 350, 3000);   // the next drag starts where this one left it
+    CHECK(scroll_of() == 150);
+    // Set aside under the finger: the rest of the contact is nobody's.
+    t_(true, 360, 400, 4000);
+    t_(true, 360, 300, 4050);
+    CHECK(scroll_of() == 250 && pod_ui_card_aside(&U, 4060));
+    t_(true, 360, 100, 4100);
+    CHECK(t_(false, 360, 100, 4150).fx == POD_FX_NONE && sc_events == 0 && top()->scroll == room && !pod_ui_talking(&U));
+}
+
+static void drag_clamps(void) {
+    card_long();
+    const int end = ht_needs_scroll_end(U.model.needs_lines, HT_NEEDS_WINDOW);
+    CHECK(end > 500);
+    drag(300, 500, 2000);   // pulled down at the top
+    CHECK(scroll_of() == 0);
+    for (int i = 0; i < 6; i++) drag(520, 120, 3000 + 1000 * i);
+    CHECK(scroll_of() == end);
+    // 1:1 from where the drag began: past the end and back, it moves once the finger is back below where it began.
+    t_(true, 360, 300, 10000);
+    t_(true, 360, 100, 10050);
+    CHECK(scroll_of() == end);
+    t_(true, 360, 400, 10100);
+    CHECK(scroll_of() == end - 100);
+    t_(false, 360, 400, 10150);
+    // Under the daemon's line the window is a line shorter.
+    strcpy(U.model.needs.line_id, "c1");
+    strcpy(U.model.needs.line, "Not sent. Try again.");
+    render(11000);
+    drag(520, 120, 11000);
+    drag(520, 120, 12000);
+    CHECK(scroll_of() == ht_needs_scroll_end(U.model.needs_lines, HT_NEEDS_WINDOW_LINE) && scroll_of() == end + HT_NEEDS_PITCH);
+}
+
+static void drag_from_button_presses_nothing(void) {
+    card_long();
+    t_(true, REPLY_TAP, 2000);
+    t_(true, 205, 590, 2050);
+    CHECK(t_(false, REPLY_TAP, 2100).fx == POD_FX_NONE);   // back on Reply
+    t_(true, CLARIFY_TAP, 3000);
+    t_(true, 560, 646, 3050);
+    CHECK(t_(false, CLARIFY_TAP, 3100).fx == POD_FX_NONE);   // back on Clarify
+    CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && scroll_of() == 0 && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+}
+
+static void swipe_turns(void) {
+    card_long();
+    drag(400, 300, 2000);   // c1 read 100 px down
+    swipe(600, 300, 200, 310, 3000);
+    CHECK(!strcmp(page_id(), "c3") && scroll_of() == 0 && pod_ui_card_up(&U));
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+    swipe(600, 300, 200, 310, 4000);
+    CHECK(!strcmp(page_id(), "c2"));
+    swipe(600, 300, 200, 310, 5000);   // the last page: nothing moves
+    CHECK(!strcmp(page_id(), "c2") && pod_ui_card_up(&U));
+    swipe(200, 300, 600, 310, 6000);
+    swipe(200, 300, 600, 310, 7000);
+    CHECK(!strcmp(page_id(), "c1") && scroll_of() == 100);   // back where it was left
+    swipe(200, 300, 600, 310, 8000);   // the first page: nothing moves
+    CHECK(!strcmp(page_id(), "c1") && pod_ui_card_up(&U) && !strcmp(top()->agent, "a1") && sc_events == 0);
+}
+
+static void bottom_edge_aside(void) {
+    card_long();
+    drag(400, 300, 2000);
+    swipe(360, 600, 360, 450, 3000);   // above the bottom edge: nothing
+    CHECK(pod_ui_card_up(&U) && scroll_of() == 100);
+    swipe(205, 650, 205, 520, 4000);   // from the bottom edge, on Reply
+    CHECK(!pod_ui_card_up(&U) && !U.nav.card.replying && U.model.needs.row[0].scroll == 0);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+}
+
+static void x_aside(void) {
+    card_short();
+    CHECK(tap_(X_TAP, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U));
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+static void pull_down_nothing(void) {
+    card_long();
+    swipe(360, 10, 360, 300, 2000);   // from the top band
+    CHECK(pod_ui_card_up(&U) && U.nav.depth == 3 && top()->view == POD_V_AGENT && scroll_of() == 0);
+    swipe(360, 52, 360, 400, 3000);   // from the name, at the top already
+    CHECK(pod_ui_card_up(&U) && U.nav.depth == 3 && top()->view == POD_V_AGENT && scroll_of() == 0 && sc_events == 0);
+}
+
+static void tap_letter_opens(void) {
+    card_short();
+    pod_out_t o = tap_(360, LETTER_Y, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+    o = tap_(360, 52, 3000);   // the name
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1") && pod_ui_card_up(&U));
+}
+
+// Q4: a pane question's page.
+static pod_nav_t NAV2;
+static pod_model_t MODEL2;
+static void tap_pane_row(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    // What a Notices row's POD_A_FOLLOW does from the stack under the card.
+    NAV2 = U.nav;
+    MODEL2 = U.model;
+    const pod_out_t want = pod_nav_act(&NAV2, &MODEL2, POD_A_FOLLOW, (int)(pod_model_find(&MODEL2, "a3") - MODEL2.agents), 2050);
+    pod_out_t o = tap_(360, LETTER_Y, 2000);
+    CHECK(!pod_ui_card_up(&U) && o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && o.row[0] == 0);
+    CHECK(o.fx == want.fx && !strcmp(o.agent, want.agent) && U.nav.depth == NAV2.depth && !strcmp(top()->agent, "a3"));
+    for (int i = 0; i < U.nav.depth; i++)
+        CHECK(U.nav.stack[i].view == NAV2.stack[i].view && !strcmp(U.nav.stack[i].agent, NAV2.stack[i].agent) &&
+              !strcmp(U.nav.stack[i].tab_id, NAV2.stack[i].tab_id) && U.nav.stack[i].scroll == NAV2.stack[i].scroll);
+    // An agent the Pro does not hold: a card's tap, and the page stays.
+    needs_fresh();
+    to_agent(0, 0);
+    p = need_("p2", "zz", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    o = tap_(360, LETTER_Y, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "zz") && !strcmp(o.row, "p2"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p2") && !strcmp(top()->agent, "a1"));
+}
+
+static void dead_time(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(1000);
+    CHECK(tap_(360, LETTER_Y, 1650).fx == POD_FX_NONE && !pod_ui_talking(&U));
+    CHECK(tap_(X_TAP, 1699).fx == POD_FX_NONE && pod_ui_card_up(&U));   // +699 ms
+    t_(true, X_TAP, 1650);   // begun within it, lifted past it
+    CHECK(t_(false, X_TAP, 1900).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    CHECK(tap_(360, LETTER_Y, 1700).fx == POD_FX_AGENT_OPEN);   // +700 ms
+    tap_(X_TAP, 1800);
+    CHECK(!pod_ui_card_up(&U));
+    // A page opened from Notices has none.
+    act(POD_A_INBOX, 0);
+    render(5000);
+    CHECK(need_hit("c1"));
+    tap_hit(need_hit("c1"), 5000);
+    CHECK(pod_ui_card_up(&U) && !U.model.needs.by_itself);
+    render(5050);
+    tap_(X_TAP, 5060);
+    CHECK(!pod_ui_card_up(&U));
+}
+
+static void notices_row_opens_page(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C2, C1}, 1000);   // c2 waits in Notices; c1 is not taken
+    act(POD_A_INBOX, 0);
+    render(1000);
+    CHECK(need_hit("c2"));
+    CHECK(tap_hit(need_hit("c2"), 1000).fx == POD_FX_NONE);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && !U.model.needs.by_itself && top()->view == POD_V_INBOX);
+    // The row went between the draw and the tap: nothing opens.
+    CHECK(pod_ui_card_aside(&U, 2000));
+    render(2000);
+    CHECK(need_hit("c1"));
+    const pod_hit_t h = *need_hit("c1");
+    feed(1, (ht_need_t[]){C2}, 2500);
+    tap_hit(&h, 3000);
+    CHECK(!pod_ui_card_up(&U) && top()->view == POD_V_INBOX);
+}
+
+static void reply_tap(void) {
+    card_short();
+    const pod_card_t *c = &U.nav.card;
+    pod_out_t o = tap_(REPLY_TAP, 2000);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
+    CHECK(c->replying && !c->reply_sending && c->reply_ms == 2050 && !strcmp(c->reply_row, "c1") && !strcmp(c->reply_agent, "a2") &&
+          !strcmp(c->reply_name, "Beta") && !strcmp(c->reply_engine, "codex"));
+    CHECK(!strcmp(U.model.needs.sending, "c1") && U.model.needs.sending_kind == HT_NEED_VOICE);
+    CHECK(pod_ui_card_up(&U) && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    // The next tap, anywhere and before the scene is drawn, ends it.
+    o = tap_(X_TAP, 3000);
+    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && o.row[0] == 0 && c->reply_sending && c->reply_ms == 3050 && pod_ui_card_up(&U));
+    render(3100);
+    CHECK(tap_(360, 360, 3200).fx == POD_FX_NONE && c->replying && c->reply_sending);
+    swipe(600, 300, 200, 310, 3300);
+    CHECK(pod_ui_card_up(&U) && c->replying && !strcmp(page_id(), "c1"));
+}
+
+static void clarify_tap(void) {
+    card_short();
+    pod_out_t o = tap_(CLARIFY_TAP, 2000);
+    CHECK(o.fx == POD_FX_CLARIFY && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0] && !U.nav.card.replying);
+}
+
+static void dim_presses_nothing(void) {
+    card_short();
+    CHECK(ht_needs_send(&U.model.needs, "c1", HT_NEED_CLARIFY, "c-1", 1500));
+    render(2000);
+    CHECK(tap_(REPLY_TAP, 2000).fx == POD_FX_NONE && tap_(CLARIFY_TAP, 2100).fx == POD_FX_NONE);
+    CHECK(!U.nav.card.replying && pod_ui_card_up(&U) && !pod_ui_talking(&U));
+    // The link down: drawn so, and gone after the draw.
+    for (int k = 0; k < 2; k++) {
+        card_short();
+        if (k == 0) { pod_ui_link(&U, false); render(2000); }
+        if (k == 1) pod_ui_link(&U, false);
+        CHECK(tap_(REPLY_TAP, 2000).fx == POD_FX_NONE && tap_(CLARIFY_TAP, 2100).fx == POD_FX_NONE);
+        CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && pod_ui_card_up(&U) && !pod_ui_talking(&U));
+    }
+}
+
+// Review Focus 1: a frame under a drag.
+static void frame_mid_drag(void) {
+    card_long();
+    t_(true, 360, 400, 2000);
+    t_(true, 360, 300, 2050);
+    CHECK(scroll_of() == 100);
+    feed(3, (ht_need_t[]){C3, C1, C2}, 2060);   // c1 moves down a place: the drag stays on it
+    CHECK(!strcmp(page_id(), "c1") && U.model.needs.index == 1 && U.down && !U.cancelled);
+    t_(true, 360, 200, 2100);
+    CHECK(scroll_of() == 200 && U.model.needs.row[0].scroll == 0);
+    CHECK(t_(false, 360, 200, 2150).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    // One that removes it: c3's page comes, and the rest of the drag is nobody's.
+    t_(true, 360, 400, 3000);
+    t_(true, 360, 350, 3050);
+    CHECK(scroll_of() == 250);
+    feed(2, (ht_need_t[]){C3, C2}, 3060);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && U.cancelled);
+    t_(true, 360, 100, 3100);
+    CHECK(scroll_of() == 0 && U.model.needs.row[1].scroll == 0);
+    CHECK(t_(false, 360, 100, 3150).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(sc_events == 0 && !pod_ui_talking(&U));
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -2170,6 +2450,21 @@ int main(void) {
     link_down_keeps_rows();
     no_toast_over_card();
     wake_edges();
+    drag_scrolls();
+    drag_clamps();
+    drag_from_button_presses_nothing();
+    swipe_turns();
+    bottom_edge_aside();
+    x_aside();
+    pull_down_nothing();
+    tap_letter_opens();
+    tap_pane_row();
+    dead_time();
+    notices_row_opens_page();
+    reply_tap();
+    clarify_tap();
+    dim_presses_nothing();
+    frame_mid_drag();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
