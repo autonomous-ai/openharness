@@ -155,7 +155,8 @@ jobs:
 
   # The one check to read (and, once promoted, to require): every discovered file ran exactly once
   # and passed, on the same rules as ci.yml's `typecheck-test` for the default suite. Its summary
-  # carries each file's duration, which refreshes cli/ci-e2e-durations.json.
+  # carries each file's duration, which refreshes cli/ci-e2e-durations.json (scripts/cli-e2e-durations.py), and it
+# warns when more than half of the files have no hint there.
   e2e-summary:
     needs: e2e
     if: ${{ !cancelled() && !inputs.agent_browser_podman && !inputs.dial_hosts }}
@@ -164,7 +165,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: scripts/verify-cli-test-shards.py
+          sparse-checkout: |
+            scripts/verify-cli-test-shards.py
+            cli/ci-e2e-durations.json
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v4
         with:
@@ -177,7 +180,7 @@ jobs:
         run: >-
           python3 scripts/verify-cli-test-shards.py "$RUNNER_TEMP/cli-e2e-shards" --suite e2e
           --root "$GITHUB_WORKSPACE/cli" --shards 10 --tests-result "$E2E_TEST_RESULT"
-          --output "$RUNNER_TEMP/cli-e2e-summary.json"
+          --output "$RUNNER_TEMP/cli-e2e-summary.json" --hints "$GITHUB_WORKSPACE/cli/ci-e2e-durations.json"
       - uses: actions/upload-artifact@v4
         with:
           name: cli-e2e-summary
