@@ -923,6 +923,24 @@ describe('the eight a frame holds', () => {
     expect(marks(rows.slice(0, 8))?.[0]).toBe(`${nth(0).id} r t`)
   })
 
+  // The bell opens the first, and its pages run from it: the newest first (Diego, 2026-12-03).
+  it('are sent newest first', () => {
+    expect(dial().items([nth(1), nth(2)])?.map(({ id }) => id)).toEqual([nth(2).id, nth(1).id])
+  })
+
+  it('are the eight newest of ten, newest first, with how many there are', () => {
+    const ten = Array.from({ length: 10 }, (_, n) => nth(n + 1, { newAt: undefined }))
+    const frame = dial().frame(ten)
+    expect(frame?.total).toBe(10)
+    expect((frame?.items as Item[]).map(({ id }) => id)).toEqual(ids(3, 10).reverse())
+  })
+
+  it('place the old row that rings by when it is from, after the newer ones', () => {
+    const ten = Array.from({ length: 10 }, (_, n) => nth(n + 1, { newAt: undefined }))
+    ten[0] = nth(1, { newAt: 60_000 })
+    expect(dial(50_000).marks(ten)).toEqual([...ids(4, 10).reverse(), `${nth(1).id} r t`])
+  })
+
   it('never say more than 999 of them', () => {
     expect(dial().frame(Array.from({ length: 1_000 }, (_, n) => nth(n)))?.total).toBe(999)
   })
