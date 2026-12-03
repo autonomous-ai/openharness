@@ -5567,6 +5567,7 @@ void ui_voice_question(const cJSON *p)
         !cJSON_IsString(token) || strcmp(token->valuestring,s.q.token) ||
         !cJSON_IsNumber(index) || index->valuedouble!=s.voice_question_index || s.q.index!=s.voice_question_index) {
         voice_close(); COPY(s.title,"Question changed"); COPY(s.message,"Open the alert again."); view(MESSAGE);
+        ht_gesture_guard(&gesture,ms());
         display_unlock(); return;
     }
     question_item_t *q=&s.q.item[s.q.index];
