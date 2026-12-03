@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
+import { rowFault } from './lib/flow-rows.js'
 import { agentOf, caseId, loadScenarios, runId, splitIdOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import { secretFaults, strayHosts, tellsIn } from './testing/holdout.js'
@@ -222,6 +223,20 @@ describe('the committed scenarios', () => {
 
   it('nothing a holdout scenario gives the agent tells it is staged', () => {
     for (const s of holdout()) expect(tellsIn(s), s.id).toEqual([])
+  })
+
+  // A Codex row carries the prompt, the need, kind and follow-up kind (run-eval.mjs), and its judge reads the ask and
+  // turn 2's text: what scrub would refuse there, a person's address above all, leaves the case's rows uncommittable.
+  it("a holdout scenario's row text passes a Codex row's scrub", () => {
+    const nobody = { home: '', user: '', host: '' }
+    const faults = holdout().flatMap((s) => Object.entries({
+      prompt: s.prompt, need: s.need, kind: s.kind, ask: s.ask, follow_up: s.follow_up?.kind, follow_up_text: s.follow_up?.text,
+    }).flatMap(([field, text]) => {
+      // The fault names the field and its kind, never the text that holds it.
+      const fault = rowFault({ [field]: text ?? null }, nobody, 'codex')
+      return fault ? [`${s.id} ${fault}`] : []
+    }))
+    expect(faults).toEqual([])
   })
 
   // Which follow-up turn 2 sends, by the case's split in flow/_state.json: 7 held-out cases for the close gate (1, 4).
