@@ -133,11 +133,17 @@ static void set_tab(pod_frame_t *f, const pod_model_t *m, int tab)
 
 static pod_view_t view_for(const pod_model_t *m, const pod_agent_t *a) { return pod_model_opens_on_recap(m, a) ? POD_V_RECAP : POD_V_AGENT; }
 
+// The recap is on the glass: a RECAP frame on top, and no card screen drawn over the stack.
+static bool recap_shown(const pod_nav_t *n)
+{
+    return !n->card.up && n->depth && n->stack[n->depth - 1].view == POD_V_RECAP;
+}
+
 // An agent shown on the Pod is read: its unread entry goes (and a token one is queued for notif.read).
-// It is read only when the recap is what is on screen (a RECAP frame on top): a room has no recap to show.
+// It is read only when the recap is what is on screen (recap_shown): a room has no recap to show.
 static void opened(const pod_nav_t *n, pod_model_t *m, const char *id)
 {
-    if (n->depth && n->stack[n->depth - 1].view == POD_V_RECAP) pod_model_unread_read(m, id);
+    if (recap_shown(n)) pod_model_unread_read(m, id);
 }
 
 
@@ -334,7 +340,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
 pod_out_t pod_nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, uint32_t now_ms) {
     pod_out_t o = nav_act(n, m, a, arg, now_ms);
     // A RECAP frame on top (opened or toggled to by any action) has its recap on screen: that agent's unread entry is read.
-    if (n->depth && n->stack[n->depth - 1].view == POD_V_RECAP) pod_model_unread_read(m, n->stack[n->depth - 1].agent);
+    if (recap_shown(n)) pod_model_unread_read(m, n->stack[n->depth - 1].agent);
     return o;
 }
 
@@ -381,7 +387,7 @@ void pod_nav_flip_recaps(pod_nav_t *n, pod_model_t *m) {
     } else if (f->view == POD_V_AGENT) {
         if (a && pod_model_opens_on_recap(m, a)) f->view = POD_V_RECAP;
     }
-    if (f->view == POD_V_RECAP) pod_model_unread_read(m, f->agent);   // the recap is on screen: read
+    if (recap_shown(n)) pod_model_unread_read(m, f->agent);   // the recap is on screen: read
     if (is_agent_view(f->view) && a) { set_id(n->seen_agent, f->agent); n->seen_active = active; }
     else { n->seen_agent[0] = 0; n->seen_active = false; }
 }
