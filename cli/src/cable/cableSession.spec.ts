@@ -130,7 +130,7 @@ const AGENTS: CableAgent[] = [
  *  echo guard is kept for. */
 const ECHOING = { fw: '0.0.58' }
 
-/** The Harness Pro's hello, as its firmware says it. */
+/** The Harness Pro's hello as the previous firmware says it, before `needs`: a test of the new one adds `needs: 'v1'`. */
 const PRO = {
   board: 'pro', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1',
   ota: 'v1', appFilter: 'v1', questionTier: 'v1', appCards: 'v1',
