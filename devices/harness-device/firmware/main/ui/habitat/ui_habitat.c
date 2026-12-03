@@ -288,6 +288,16 @@ static EXT_RAM_BSS_ATTR struct {
 static EXT_RAM_BSS_ATTR ht_needs_t needs;
 // The whole texts of the page's card and the next one, from a daemon that answers `needs.text`.
 static EXT_RAM_BSS_ATTR ht_need_texts_t need_texts;
+// The update's pages and the "Updated to" note of the boot after one (mockup/ota). Guarded by the display lock, but
+// `pct`: the cable reader is its one writer, and reads it without the lock.
+static struct {
+    char from[32], to[32];   // the running version, and the one offered
+    int pct;                 // of the image written; -1 while getting ready
+    uint32_t frame_at;       // while getting ready: when its piece next moves (ms() clock)
+    enum { OTA_WRITING, OTA_RESTARTING, OTA_STOPPED } step;
+    uint32_t until;          // when Stopped goes home or the note goes (ms() clock); 0 = neither counts
+    char updated[32];        // the version the last boot confirmed, while its note is not over; "" = none
+} ota;
 static QueueHandle_t actions;
 static _Atomic(TaskHandle_t) reload_waiter;
 static atomic_bool reload_requested;
@@ -1370,6 +1380,16 @@ static void surface_tick(uint32_t now)
         s.error_until = 0;
         change();
     }
+    // Stopped goes home, or the "Updated" note goes, at its time.
+    if (ota.until && (int32_t)(now - ota.until) >= 0) {
+        ota.until = 0;
+        ota.updated[0] = 0;
+        if (s.view == OTA) view(HOME);
+        change();
+    }
+    // Getting ready's piece moves when its frame is due, not at every tick: a change wakes the render task again at once.
+    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep() &&
+        (int32_t)(now - ota.frame_at) >= 0) change();
     needs_closed();
     // A welcome without needsText: that daemon answers no ask, so none is held or retried, and the page draws its line.
     if (!cable_client_supports(CABLE_FEATURE_NEEDS_TEXT) && ht_need_texts_forget(&need_texts) && s.view == NEEDS)
@@ -1496,6 +1516,22 @@ static void focus_bell(ht_scene_t *f, unsigned count, int bell_y)
             HT_LV_BELL);
     ht_text(f, x + BELL_PAD_H + bw + BELL_GAP, bell_y + (h - cf->height) / 2, cw, cf, ink, blue, text);
 }
+// "Updated to X" over the home face (mockup/ota): for 3 s from the first time the face shows after the boot that
+// confirmed X, then it goes by itself; a tap closes it sooner (habitat_touch).
+static void render_updated(ht_scene_t *f)
+{
+    if (!ota.updated[0]) return;
+    if (!ota.until) { ota.until = ms() + 3000; if (!ota.until) ota.until = 1; }
+    const unsigned PILL = 0x141416;   // the mockup's pill
+    const ht_font_t *font = &ht_lv_inter_med_26.base;
+    char line[48];
+    snprintf(line, sizeof line, "Updated to %s", ota.updated);
+    uint16_t fill = color(PILL);
+    int y = 233 - font->height / 2, tick = ht_measure(font, HT_DONE);
+    ht_box(f, 63, 233 - 46, 340, 92, 46, fill, fill);
+    ht_text(f, 115 - tick / 2, y, tick, font, color(HT_THEME_VOICE), fill, HT_DONE);
+    ht_text(f, 145, y, ht_measure(font, line), font, FG, fill, line);
+}
 static void render_home(ht_scene_t *f)
 {
     s.pet_next_ms = 0; s.timer_at = 0;
@@ -1618,6 +1654,7 @@ static void render_home(ht_scene_t *f)
     // hidden or its count changes under a finger. The whole face below the name starts voice, down to the
     // bottom edge; the bell's target, registered above, wins there.
     s.hits[s.hit_count++] = (hit_t){{0, 66, HT_WIDTH, HT_HEIGHT - 66}, A_PET, 0, true};
+    render_updated(f);
 }
 /*
  * FOCUS'S LISTS SPEAK THE AGENT SCREEN'S TYPE (owner, 2026-09-30), in the one font of the "Kindle dark" layout (owner,
@@ -1645,6 +1682,62 @@ static void focus_centred(ht_scene_t *f, int y, int room, const ht_font_t *font,
     }
     if (w <= 0) w = 1;
     ht_text(f, (HT_WIDTH - w) / 2, y, w, font, ink, bg, line);
+}
+// A line of the update's pages, centred on the face around its middle `y`, as the mockup places it.
+static void ota_line(ht_scene_t *f, int y, const ht_font_t *font, uint16_t ink, const char *text)
+{
+    focus_centred(f, y - font->height / 2, 340, font, ink, BG, text);
+}
+/*
+ * THE UPDATE'S PAGES (mockup/ota, Diego 2026-12-03: the bar in the middle, green): getting ready, writing, restarting,
+ * stopped. The mockup's words and middles (around 233) in the nearest Inter faces. Nothing on them takes a touch.
+ */
+static void render_ota(ht_scene_t *f)
+{
+    const ht_font_t *big = &ht_lv_inter_36.base, *head = &ht_lv_inter_30.base, *mid = &ht_lv_inter_25.base,
+                    *small = &ht_lv_inter_20.base;
+    const unsigned TRACK = 0x1f1f22;   // the mockup's bar track
+    uint16_t green = color(HT_THEME_VOICE), track = color(TRACK);
+    char line[48];
+    if (ota.step == OTA_STOPPED) {
+        ota_line(f, 193, head, ERROR, "Update stopped");
+        ota_line(f, 245, mid, FG, "Nothing changed.");
+        ota_line(f, 279, mid, FG, "It tries again next time.");
+        return;
+    }
+    if (ota.step == OTA_RESTARTING) {
+        ht_box(f, 83, 253, 300, 18, 9, green, green);
+        ota_line(f, 203, big, FG, "Restarting\xe2\x80\xa6");
+        snprintf(line, sizeof line, "Installed %s", ota.to);
+        ota_line(f, 307, mid, DIM, line);
+        return;
+    }
+    bool ready = ota.pct < 0;
+    ota_line(f, ready ? 171 : 147, ready ? big : head, FG, "Updating");
+    // "<old>  →  <new>" centred as one line. Inter has no arrow: it is Geist Mono's, a run of its own.
+    int y = ready ? 219 : 193, gap = 2 * mid->width, arrow = ht_right_24.width;
+    int from = ht_measure(mid, ota.from), to = ht_measure(mid, ota.to);
+    int x = (HT_WIDTH - from - to - arrow - 2 * gap) / 2;
+    ht_text(f, x, y - mid->height / 2, from, mid, DIM, BG, ota.from);
+    ht_text(f, x + from + gap, y - ht_right_24.height / 2, arrow, &ht_right_24, DIM, BG, "\xe2\x86\x92");
+    ht_text(f, x + from + 2 * gap + arrow, y - mid->height / 2, to, mid, DIM, BG, ota.to);
+    int bar = ready ? 263 : 233;
+    ht_box(f, 83, bar, 300, 18, 9, track, track);
+    if (ready) {
+        // No percent before the erase ends: a 60 px piece runs back and forth along the track, 1.2 s each way, ten
+        // frames a second.
+        uint32_t now = ms(), t = now % 2400;
+        ota.frame_at = now + 100;
+        ht_box(f, 83 + (int)(t < 1200 ? t : 2400 - t) / 5, bar, 60, 18, 9, green, green);
+        ota_line(f, 309, small, DIM, "Getting ready\xe2\x80\xa6");
+        ota_line(f, 363, small, DIM, "Keep the cable connected");
+        return;
+    }
+    int filled = 300 * ota.pct / 100;
+    if (ota.pct > 0) ht_box(f, 83, bar, filled < 18 ? 18 : filled, 18, 9, green, green);
+    snprintf(line, sizeof line, "%d%%", ota.pct);
+    ota_line(f, 289, big, FG, line);
+    ota_line(f, 345, small, DIM, "Keep the cable connected");
 }
 /*
  * One line of a moving name, cut to whole letters between x `left` and `right` so it stays on the
@@ -2709,7 +2802,7 @@ bool habitat_scene_take(ht_scene_t *f)
         page_controls(f, s.model_count);
         break;
     case OTA:
-        render_brand(f);
+        render_ota(f);
         break;
     case MESSAGE:
         render_message(f);
@@ -3572,6 +3665,16 @@ void habitat_touch(bool down, int x, int y, uint32_t now)
     if (!s.ready)
         return;
     s.last_touch = now;
+    // An update's pages take no touch: nothing on the glass stops one. The touch that closes the "Updated" note does
+    // nothing else: the rest of its contact is cancelled, as a contact is that the screen changes under. The note is on
+    // the face, which an agent's view draws too (render_agent).
+    bool note = (s.view == HOME || s.view == AGENT) && s.connected && !s.loading && ota.until && ota.updated[0];
+    if (s.view == OTA || (down && !s.touch_down && note)) {
+        if (note) { ota.until = 0; ota.updated[0] = 0; change(); }
+        s.touch_down = down;
+        input_cancel();
+        return;
+    }
     bool surface = s.view == HOME || s.view == AGENT;
     if (s.touch_down && !s.touch_cancelled) {
         // Classify this sample before the hold deadline. A delayed MOVE/UP
@@ -3954,6 +4057,11 @@ uint32_t habitat_next_wake_ms(void)
     if (selection.pending && delay > 100) delay = 100;
     if (visit.pending && delay > 100) delay = 100;
     if (s.view == FORM && delay > 100) delay = 100;
+    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep()) {
+        int32_t left = (int32_t)(ota.frame_at - now);   // getting ready's next frame
+        uint32_t due = left < 1 ? 1 : (uint32_t)left;
+        if (due < delay) delay = due;
+    }
     if (character.motion.next_ms && character.motion.next_ms < delay) delay = character.motion.next_ms;
     if (status_animated()) {
         uint32_t due = status_wake_ms(now);
@@ -3976,7 +4084,8 @@ uint32_t habitat_next_wake_ms(void)
         uint32_t left = elapsed >= due ? 1 : due - elapsed;
         if (left < delay) delay = left;
     }
-    uint32_t deadlines[] = {s.pet_pose ? s.pet_until : 0, s.nap ? s.nap_until : 0, s.voice_retry_until, s.error_until};
+    uint32_t deadlines[] = {s.pet_pose ? s.pet_until : 0, s.nap ? s.nap_until : 0, s.voice_retry_until, s.error_until,
+                           ota.until};
     for (unsigned i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++)
         if (deadlines[i]) {
             int32_t left = (int32_t)(deadlines[i] - now);
@@ -5591,22 +5700,51 @@ void ui_show_ota_restarting(void)
 {
     display_lock();
     view(OTA);
+    ota.step = OTA_RESTARTING;
     display_unlock();
 }
 void ui_ota_boot_show(const char *version)
 {
-    (void)version;
     audio_client_abort();
     display_lock();
     // As A_VOICE_ABORT does: a clip that already sent voice.end is still being transcribed and routed on the host.
     audio_client_cancel(s.voice_upload);
     voice_close();
     view(OTA);
+    const esp_app_desc_t *me = esp_app_get_description();
+    COPY(ota.from, me ? me->version : "");
+    COPY(ota.to, version);
+    ota.step = OTA_WRITING;
+    ota.pct = -1;
+    ota.until = 0;
+    ota.updated[0] = 0;   // a note still up from the last boot is over
     display_unlock();
 }
 void ui_ota_boot_pct(int percent)
 {
-    (void)percent; // Static wordmark; transfer progress stays in the host logs.
+    // Every slice calls this, on the cable reader, the one writer of ota.pct: a percent that did not move takes no lock
+    // and draws nothing.
+    if (percent == ota.pct) return;
+    display_lock();
+    ota.pct = percent;
+    if (s.view == OTA && ota.step == OTA_WRITING) change();
+    display_unlock();
+}
+void ui_ota_stopped(void)
+{
+    display_lock();
+    view(OTA);
+    ota.step = OTA_STOPPED;
+    ota.until = ms() + 4000;   // then home, where the update's end went at once before
+    if (!ota.until) ota.until = 1;
+    display_unlock();
+}
+void ui_ota_updated(const char *version)
+{
+    display_lock();
+    COPY(ota.updated, version);
+    change();
+    display_unlock();
 }
 void ui_voice_routed(bool auto_sent, bool need_new, const char *route, const char *id,
                      const char *name, double confidence)
@@ -5641,7 +5779,9 @@ void ui_boot_pressed(bool woke)
     display_lock();
     s.last_touch = s.boot_began = ms();
     s.boot_view = HOME;
-    if (s.view == NEEDS || (s.view == MESSAGE && s.needs_under)) {
+    if (s.view == OTA && ota.step != OTA_STOPPED) {
+        // An update's pages stay under the button too, but the one that says it stopped.
+    } else if (s.view == NEEDS || (s.view == MESSAGE && s.needs_under)) {
         // Also while the clip of a voice cancelled from the page is being ended. Held, the button turns the glass off and
         // sets nothing aside, and a press that woke it was for that alone: ui_boot_released does what a tap does.
         if (!woke) {

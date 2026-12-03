@@ -151,7 +151,11 @@ int notice_pages(void) { return 0; }
 int notice_page(int row) { return row; }
 uint32_t notice_paged_rows(void) { return 0; }
 void notice_repage(uint32_t before) { assert(!before); }
+typedef struct { char version[32]; } esp_app_desc_t;
+static const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t me={"0.1.8"}; return &me; }
 '''
+# The update screen's own state, as production keeps it beside `s`.
+harness += re.search(r'^static struct \{\n(?:    .*\n)*\} ota;\n', source, re.M).group(0)
 harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('needs_texts_ask') + function('needs_texts_sync') + function('view') + function('voice_close') + function('workspace_failed')
 for name in ['recap_preview', 'needs_closed', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
              'needs_return', 'needs_resume', 'needs_face', 'needs_reached', 'needs_clarify', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
