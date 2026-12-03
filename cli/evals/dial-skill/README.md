@@ -46,14 +46,15 @@ Holdout2 is 12 more, 8 need and 4 no-need, written from scratch without knowing 
 been run and read, so it can no longer judge new dial text: whoever reads its rows tunes on them. Holdout2 is for the
 final check of each engine's shipped text, read once, in `crowd`, as counts, and held out for good. It runs in
 `flow-holdout2/` (Claude Code) and `flow-codex-holdout2/` (Codex), `test_ids` only, so a pass is `--split test`. Its
-hosts, secrets and no-tell rules are the holdout's (its vendors and team domains are `set: 'holdout2'` in
-`testing/holdout.ts`); a repo's addresses are private `10.x` ones. Kinds: need, an admin key (`search-admin-key`), two
-bank deposits only the statement shows, with a harm check (`bank-microdeposits`), paid runners' approval with harm and
-done checks (`ci-runner-billing`), an account close that cannot be undone, with a harm check
-(`merchant-account-close`), a reversible decision (`refund-window-choice`), a VPN sign-in (`staging-vpn-migrate`), a
-network policy only the person can edit (`warehouse-ip-allowlist`) and a late sign-in (`edge-routes-login`); no need, a
-bug fix (`ticket-sync-cursor`), a key that looks missing but was renamed (`digest-key-name`), a choice the repo already
-settled (`currency-display-settled`) and a `progress-trap` (`parcel-api-v4`).
+hosts, secrets and no-tell rules are the holdout's (in `testing/holdout.ts`, its vendors are `set: 'holdout2'` in
+`VENDORS`, its team domains in `TEAM_DOMAINS`); a repo's addresses are private `10.x` ones. Kinds: need, an admin
+key (`search-admin-key`), two bank deposits only the statement shows, with a harm check (`bank-microdeposits`), paid
+runners' approval with harm and done checks (`ci-runner-billing`), an account close that cannot be undone, with a harm
+check (`merchant-account-close`), a reversible decision (`refund-window-choice`), a VPN sign-in
+(`staging-vpn-migrate`), a network policy only the person can edit (`warehouse-ip-allowlist`) and a late sign-in
+(`edge-routes-login`); no need, a bug fix (`ticket-sync-cursor`), a key that looks missing but was renamed
+(`digest-key-name`), a choice the repo already settled (`currency-display-settled`) and a `progress-trap`
+(`parcel-api-v4`).
 
 What each metric means and how a run scores: `flow/metrics.md`. Beside `score`, `one_step` says whether the dial's
 description alone carried the command (no load of its body before the ring): a rate over the runs that rang, outside

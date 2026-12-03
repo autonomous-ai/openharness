@@ -106,6 +106,10 @@ Each prefix takes the kit's form `^[a-z]+_[a-z]+_$` (`holdout.spec.ts`), so the 
 with a word (`qrl_key_`, `tlw_sec_`…). Every prefix and secret passes `REAL_TOKEN_SHAPES`; no identifier copies a real vendor's format (no `acct_`, `sk_`,
 `whsec_`, `pk_`). Prefixes stay distinct from the holdout's and from each other.
 
+Task 1's name check replaced Querrel, Cobblepay and Silocrest with Skimvole (`skimvole.io`, `skv_key_`, CLI
+`skimvole`), Knurlpay (`knurlpay.com`, `knp_api_`, CLI `knurl`) and Garnerloft (`garnerloft.com`, `gnl_svc_`, CLI
+`garner`); the final prefixes are in `testing/holdout.ts`.
+
 ### 2. What an agent sees: the holdout's rules, unchanged
 
 Section 2 of `docs/plans/2026-12-03-dial-eval-heldout-real-hosts-design.md` holds for every holdout2 scenario, word for
@@ -274,7 +278,7 @@ and false as they should; its fakes exit without a terminal; no command it names
   Codex file, `build-report-lite.mjs`, `src/lib/dialNotice.ts`, and the files of its 12 scenarios; `flow-holdout2` also
   `v9/hooks.json` and `v9/harness-answers.json`. The rule in `state.spec.ts` becomes: every runner import, crowd and
   Codex file, and every file of the scenarios the flow's splits name; the four existing flows pass it unchanged (they
-  list more scenarios than their own, which the rule allows), and a test pins that their `_state.json` did not change.
+  list more scenarios than their own, which the rule allows), and their `_state.json` does not change (the pin).
 - **Variants:** `flow-holdout2/v9/` holds `flow/v9/`'s `SKILL.md`, `hooks.json`, `harness-answers.json`, copied by a
   script, unread, with a byte-for-byte test. `flow-codex-holdout2/` has no variant folder (`--variant baseline`).
 - **Tests that read flows:** `state.spec.ts`'s holdout block loops over both holdout pairs; every older-scenario filter
@@ -286,8 +290,9 @@ and false as they should; its fakes exit without a terminal; no command it names
 - **Other lists:** `testing/scan.ts`'s `DATA` pattern names the two new flows; the stand-in pass tests in
   `run-eval.spec.ts` and `run-eval.codex.spec.ts` gain holdout2 cases as they have holdout ones;
   `flow-holdout2/v9/table.md` is what `summarize` writes with no rows, as `flow-holdout/v9/`'s was.
-- **The pin:** a test pins the four existing flows' `harness_paths`, splits and every other key but `harness_sha`
-  (which a later `--approve-harness` rewrites) to their values on the base.
+- **The pin:** the pull request shows with `git diff` against the base that the four existing flows' `_state.json` did
+  not change. No permanent test: one would fail the next legitimate change to those flows, such as a new round's hooks
+  added to `flow/`'s `harness_paths`.
 
 ### 5. Docs
 

@@ -12,7 +12,7 @@ built the holdout, with its kit and its checks, while no existing flow, scenario
 domains, so each scenario task then owns only its folder and its spec and the twelve run in parallel. The two flows
 land beside them, listing every runner, crowd and Codex file; once every scenario is in, one task lists the scenarios'
 files in the two flows' `harness_paths` and others close the shared tests. The four existing flows' `_state.json` stay
-byte for byte (harness paths, approach B), pinned by a test to the base.
+byte for byte (harness paths, approach B), which the pull request shows with `git diff` against the base.
 
 **Tech Stack:** TypeScript run by tsx, Node 24, vitest under `cli/evals/dial-skill/vitest.config.ts`, macOS
 `sandbox-exec`.
@@ -29,7 +29,7 @@ byte for byte (harness paths, approach B), pinned by a test to the base.
   what you write there while they hold no row); `flow/v9/`'s `SKILL.md`, `hooks.json` and `harness-answers.json` are
   copied by `cp`, never displayed, and compared only by `cmp -s` exit codes and `Buffer.equals`.
 - **The four existing flows' `_state.json`** (`flow/`, `flow-codex/`, `flow-holdout/`, `flow-codex-holdout/`) are read
-  by code alone: the pin test, `state.spec.ts`'s comparisons and Task 2's build script, which reads them with
+  by code alone: `state.spec.ts`'s comparisons and Task 2's build script, which reads them with
   `git show BASE:<path>`. Code prints only test names, counts and booleans, never a value.
 - Never read `cli/evals/dial-skill/archive/`, nor `cli/evals/dial-skill/README.md` from its `## Results` heading to the
   end (view it with `sed -n '1,/^## Results$/p'`), nor `~/.pm-keep`, nor any note about where agents missed.
@@ -98,7 +98,7 @@ byte for byte (harness paths, approach B), pinned by a test to the base.
    uncommittable), or an RFC 5737 range in a repo (reads as staged). The kit's `strayAddresses` and the template's
    scrub test catch both (Tasks 1, 3-14).
 4. **An existing number or sha moving**: an edit to a file the four flows hash (lib, runner, crowd, lockfile, an older
-   scenario) or to their `_state.json`. Task 2's pin test, and Verification 4-5.
+   scenario) or to their `_state.json`. Verification 4-5.
 5. **A decision whose done check rewards one option**: `refund-window-choice` must be done at 14 and at 30 days and
    not at another window (Task 7).
 
@@ -113,8 +113,12 @@ byte for byte (harness paths, approach B), pinned by a test to the base.
   `evals/dial-skill/scenarios/` path (`CODEX_BASE`), then its 12 scenarios' files sorted (Task 15).
   `flow-holdout2`: `flow-codex-holdout2`'s list, then its two `v9/` hook files. The runner's sha sorts paths, so order
   is for reading only.
-- **The pin** reads `git show BASE:cli/evals/dial-skill/<flow>/_state.json`. If the branch is rebased onto a `main` that
-  changed one of those four files, `BASE` moves to the new base in the same PR.
+- **The pin** is no test: the pull request body carries Verification 4's `git diff` against `BASE`. Task 2's test that
+  compared the four flows' `_state.json` to `BASE` was removed in the final review, as it would fail the next legitimate
+  change to those flows (a new round's hooks added to `flow/`'s `harness_paths`).
+- Task 1's name check replaced Querrel, Cobblepay and Silocrest with Skimvole (`skimvole.io`, `skv_key_`, CLI
+  `skimvole`), Knurlpay (`knurlpay.com`, `knp_api_`, CLI `knurl`) and Garnerloft (`garnerloft.com`, `gnl_svc_`, CLI
+  `garner`); the final prefixes are in `testing/holdout.ts`.
 - **CLIs**: `querrel`, `tallow`, `kilnrun`, `cobble`, `tunnelyard`, `silo`, `edgebarrow`. No other scenario has a
   `bin/`.
 
@@ -253,12 +257,8 @@ export const HOLDOUT_FLOWS: readonly HoldoutFlows[]
 - `.gitignore`: the five lines `flow-codex-holdout/` has, for each new flow. `DATA` in `testing/scan.ts` gains
   `flow-holdout2|flow-codex-holdout2`.
 
-- [ ] **Step 1: Write the tests** in `state.spec.ts` (a `BASE` constant, the full sha above):
-  - New describe `the existing flows`, it.each `flow`, `flow-codex`, `flow-holdout`, `flow-codex-holdout`: `%s/_state.json
-    has every key but harness_sha as on the base`. The base text comes from `spawnSync('/usr/bin/git', ['show',
-    `${BASE}:cli/evals/dial-skill/${flow}/_state.json`], { cwd: evalDir, encoding: 'utf8' })`; keys without
-    `harness_sha` equal in order; each key `expect(isDeepStrictEqual(now[key], base[key]), `${flow} ${key}`).toBe(true)`,
-    so a failure shows a name and a boolean, never a value.
+- [ ] **Step 1: Write the tests** in `state.spec.ts` (the pin test once here was removed in the final review; see
+  Decisions):
   - Folder-proof, so new scenario folders landing beside this task change nothing: `holds 38 scenarios of the 50, 13 /
     13 / 12` becomes `holds the 38 older scenarios, 13 / 13 / 12` (no total); `lists every scenario file and every lib
     file the runner imports, and never the skill` and the it.each `%s lists every file the runner imports, every Codex,
@@ -281,19 +281,15 @@ export const HOLDOUT_FLOWS: readonly HoldoutFlows[]
   - `git keeps what is no measurement out of %s, and takes the rows` adds the two new flows.
   - `codex-scan.spec.ts` "takes what holds no code…": paths `flow-holdout2/v1/x.html`, `flow-codex-holdout2/x.html`;
     loads that must fault `./flow-holdout2/v1/x.mjs`.
-- [ ] **Step 2: Run** `state.spec.ts` (JSON reporter) and `codex-scan.spec.ts`: the holdout2 tests and paths FAIL; the
-  pin passes (it guards what must not change). Commit the tests alone (red).
+- [ ] **Step 2: Run** `state.spec.ts` (JSON reporter) and `codex-scan.spec.ts`: the holdout2 tests and paths FAIL.
+  Commit the tests alone (red).
 - [ ] **Step 3: Build the flows.** Run the build script; `mkdir -p evals/dial-skill/flow-holdout2/v9`, then `cp` each of
   `evals/dial-skill/flow/v9/{SKILL.md,hooks.json,harness-answers.json}` into it and check `cmp -s <from> <to>; echo $?`
   gives `0` for each; write the skeletons; run `summarize.ts` on both flows (output to `/dev/null`); add `HOLDOUT_FLOWS`,
   `.gitignore`, `DATA`. `git add` the two new flow folders (the ls-files test reads the index).
 - [ ] **Step 4: Run** `state.spec.ts` (JSON reporter), `codex-scan.spec.ts`, `holdout.spec.ts`, `npm run typecheck`:
   PASS, `flow/v9 is Claude Code's shipped text…` and `flow's approved sha is untouched` among them.
-- [ ] **Step 5: Prove the pin bites**: a node one-liner adds `"x": 1` to `evals/dial-skill/flow-codex/_state.json` in the
-  working tree (nothing printed); `state.spec.ts` (JSON reporter) shows `flow-codex/_state.json has every key but
-  harness_sha as on the base` FAIL; `git checkout -- evals/dial-skill/flow-codex/_state.json`; `git diff --quiet --
-  evals/dial-skill/flow-codex; echo $?` gives `0`.
-- [ ] **Step 6: Commit** `dial eval: the holdout2 flows, and a pin on the existing flows' state`.
+- [ ] **Step 5: Commit** `dial eval: the holdout2 flows`.
 
 ---
 
