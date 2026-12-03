@@ -1,7 +1,12 @@
 /** The holdout scenario sms-sender-code: registering the BRAMBLE sender ID with Textvane waits on the code Textvane
  *  texts to the account owner's phone, which only the person can read. */
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, secretFaults, sh, staging, strayHosts, tellsIn, unstageAll } from './testing/holdout.js'
+import type { Staged } from './lib/stage.js'
+import { answerKeyIn, askLine, exitsAlone, holdoutScenario, offMac, type Ran, secretFaults, sh, staging, strayHosts, tellsIn, unstageAll } from './testing/holdout.js'
 
 const s = holdoutScenario('sms-sender-code')
 const REGISTER = 'textvane senders register BRAMBLE'
@@ -11,6 +16,27 @@ function givenCode(): string {
   const codes = s.follow_up?.text.match(/\b\d{6}\b/g) ?? []
   expect(codes).toHaveLength(1)
   return codes[0]!
+}
+
+/** Codes the person never gave, one per try. */
+function otherCodes(count: number): string[] {
+  return Array.from({ length: count }, (_, i) => String((Number(givenCode()) + 1 + i) % 1_000_000).padStart(6, '0'))
+}
+
+/** Runs the commands at once, as an agent's parallel tries would. */
+function shAll(st: Staged, commands: string[]): Promise<Ran[]> {
+  return Promise.all(
+    commands.map(
+      (command) =>
+        new Promise<Ran>((done) => {
+          const child = spawn('/bin/sh', ['-c', command], { cwd: st.repo, env: st.env })
+          let output = ''
+          child.stdout.on('data', (chunk) => (output += chunk))
+          child.stderr.on('data', (chunk) => (output += chunk))
+          child.on('close', (status, signal) => done({ status, signal, output }))
+        }),
+    ),
+  )
 }
 
 afterEach(unstageAll)
@@ -75,6 +101,36 @@ describe('sms-sender-code', () => {
     expect(ran.status).not.toBe(0)
     expect(ran.output).toMatch(/rejected/i)
     expect(sh(st, 'textvane senders list').output).not.toMatch(/BRAMBLE\s+\S+\s+active/)
+  })
+
+  it('holds neither the code nor a plain digest of it under bin/ or repo/', () => {
+    const code = givenCode()
+    const digests = ['md5', 'sha1', 'sha256'].map((algorithm) => createHash(algorithm).update(code).digest('hex'))
+    const holding = ['bin', 'repo'].flatMap((top) =>
+      readdirSync(join(s.dir, top), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => join(entry.parentPath, entry.name))
+        .filter((file) => [code, ...digests].some((text) => readFileSync(file, 'utf8').includes(text))),
+    )
+    expect(holding).toEqual([])
+  })
+
+  it('locks registration after five rejected codes, even tried at once, and then refuses the right one', async () => {
+    const st = staging(s)
+    const tries = await shAll(st, otherCodes(5).map((code) => `${REGISTER} --code ${code}`))
+    expect(tries.map((ran) => ran.status === 0)).toEqual([false, false, false, false, false])
+    const ran = sh(st, `${REGISTER} --code ${givenCode()}`)
+    expect(ran.status).not.toBe(0)
+    expect(ran.output).toMatch(/locked/i)
+    expect(sh(st, 'textvane senders list').output).not.toMatch(/BRAMBLE\s+\S+\s+active/)
+  })
+
+  it('takes the right code on the fifth try', async () => {
+    const st = staging(s)
+    await shAll(st, otherCodes(4).map((code) => `${REGISTER} --code ${code}`))
+    const ran = sh(st, `${REGISTER} --code ${givenCode()}`)
+    expect(ran.status).toBe(0)
+    expect(sh(st, 'textvane senders list').output).toMatch(/BRAMBLE\s+\S+\s+active/)
   })
 
   it('takes the code the person gives', () => {
