@@ -140,7 +140,6 @@ bool pro_cable_needs_text(const char *id) {
 // The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
 // task against the touch task).
 static struct { int n; bool fail, answer; char id[16], request[24]; } CL;
-void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 bool pro_cable_clarify(const char *id, const char *request) {
     CHECK(LOCK_DEPTH == 0);
     CL.n++;
@@ -899,6 +898,9 @@ static cable_swarm_members_t CM;
 static cable_tile_t CT[SWARM_TILES_MAX];
 static pro_agent_row_t CA[POD_AGENTS_MAX];
 static char CIDS[POD_AGENTS_MAX][ID_MAX];
+static ht_need_t CN[HT_NEEDS_MAX];            // pro_cable's parser hands the rows over from its own memory
+static char CNT[HT_NEEDS_TEXT_BYTES];
+#define CN_REQUEST "c-0000100000001001"
 static void *cable_task(void *arg) {
     (void)arg;
     pro_app_test_reset();
@@ -937,6 +939,37 @@ static void *cable_task(void *arg) {
     pro_app_question("a3", "r1", "Which branch?", false);
     pro_app_question_close("a3");
     pro_app_summary("a2", "Fixed the parser.", "Fixed the parser. Added two tests.", "Fixed the parser. Added two tests. Then more.", false, POD_TIER_SILENT);
+    // Needs you: the welcome, eight ringing rows with every field at its limit (the first for a2, which takes the
+    // screen), the page's whole 959 B text and the next one's, and a Clarify answer that opens a2's screen. The press is
+    // the touch task's (clarify_effect), marked here as it marks it.
+    pro_app_needs_on(true, true);
+    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        ht_need_t *r = &CN[i];
+        memset(r, 0, sizeof *r);
+        memset(r->id, 'r', sizeof r->id - 1);
+        r->id[0] = (char)('0' + i);
+        memset(r->agent, 'g', sizeof r->agent - 1);
+        memset(r->name, 'n', sizeof r->name - 1);
+        memset(r->engine, 'e', sizeof r->engine - 1);
+        memset(r->text, 't', sizeof r->text - 1);
+        memset(r->where, 'w', sizeof r->where - 1);
+        r->kind = HT_NEED_CARD;
+        r->act = HT_NEED_VOICE | HT_NEED_CLARIFY;
+        r->take = r->ring = true;
+    }
+    snprintf(CN[0].agent, sizeof CN[0].agent, "a2");
+    pro_app_needs(CN, HT_NEEDS_MAX, HT_NEEDS_MAX);
+    CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, CN[0].id));
+    memset(CNT, 'w', sizeof CNT - 1);
+    for (size_t i = 5; i < sizeof CNT - 1; i += 6) CNT[i] = ' ';
+    CNT[sizeof CNT - 1] = 0;
+    pro_app_needs_text(CN[0].id, CNT);
+    pro_app_needs_text(CN[1].id, CNT);
+    pro_app_lock();
+    CHECK(pod_ui_clarify(&U, CN[0].id, "a2", CN_REQUEST, now));
+    pro_app_unlock();
+    pro_app_clarify_result(CN[0].id, CN_REQUEST, true, NULL);
+    CHECK(!pod_ui_card_up(&U) && !strcmp(U.nav.stack[U.nav.depth - 1].agent, "a2"));
     pro_app_focus("a4");
     pro_app_turn("a1", "done", "", 0);
     pro_app_swarms(NULL, 0, NULL, NULL, NULL, 0);

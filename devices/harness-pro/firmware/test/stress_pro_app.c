@@ -1,6 +1,7 @@
 // Stress replay of the 2026-10-11 03:28 freeze: tabs being created/switched fast in the desktop app. Feeds the real
 // pro_app_* callbacks (what pro_cable calls after parsing) with swarms of 1..24 tabs, tiles 0/2, a 1-agent roster,
-// focus to agents in / not in the tabs, library pages, touches; after every feed it runs the render task's body
+// focus to agents in / not in the tabs, library pages, touches, Needs you frames, whole texts, Clarify answers and taps
+// on what was drawn (the card's buttons while it is up); after every feed it runs the render task's body
 // (tick, take_scene, next_wake_ms) and rasters the whole scene. A SIGALRM per step catches a hang and prints what
 // was on screen. Build: test/stress_pro_app.sh.
 #include <signal.h>
@@ -70,7 +71,16 @@ static uint32_t lib_req_id;
 bool pro_cable_request_library(int offset, uint32_t request) { CHECK(LOCK_DEPTH == 0); lib_req_offset = offset; lib_req_id = request; return true; }
 bool pro_cable_library_supported(void) { return true; }
 bool pro_cable_needs_text(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
-bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
+static uint32_t rnd(void);
+static char clarify_row[16], clarify_req[24];   // the last Clarify press sent, which a later step answers
+static int g_clarifies;
+bool pro_cable_clarify(const char *id, const char *request) {
+    CHECK(LOCK_DEPTH == 0);
+    snprintf(clarify_row, sizeof clarify_row, "%s", id);
+    snprintf(clarify_req, sizeof clarify_req, "%s", request);
+    g_clarifies++;
+    return rnd() % 8 != 0;   // now and then the send does not go
+}
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
@@ -90,7 +100,7 @@ static uint16_t px[720 * 720];
 static volatile const char *g_phase = "init";
 static volatile int g_step;
 static volatile uint32_t g_wake_min = 0xffffffff, g_zero_wakes;
-static long g_views[16], g_maxtabs;
+static long g_views[16], g_maxtabs, g_card_frames;
 
 static void on_alarm(int sig)
 {
@@ -119,6 +129,7 @@ static void render_pass(void)
     if (w < g_wake_min) g_wake_min = w;
     if (w == 0) g_zero_wakes++;
     if (fresh && U.nav.depth) { g_views[U.nav.stack[U.nav.depth - 1].view & 15]++; if (U.model.tab_count > g_maxtabs) g_maxtabs = U.model.tab_count; }
+    if (fresh && pod_ui_card_up(&U)) g_card_frames++;
     if (fresh) { g_phase = "raster"; ht_raster(&scene, (ht_rect_t){0, 0, 720, 720}, px); }
     g_phase = "feed";
 }
@@ -189,6 +200,64 @@ static void answer_library(void)
     pro_app_library(rows, count, off, total);
 }
 
+// A needs frame: up to 8 rows of every kind and act, for agents held or not, some taking the screen or ringing. Their ids
+// recur across frames, as a row stays listed. Now and then the welcome switches needs or its texts.
+static ht_need_t need_rows[HT_NEEDS_MAX];
+static void send_needs(void)
+{
+    if (rnd() % 30 == 0) pro_app_needs_on(rnd() % 4 != 0, rnd() % 2);
+    const int n = (int)(rnd() % (HT_NEEDS_MAX + 1));
+    const unsigned first = rnd() % 12;
+    for (int i = 0; i < n; i++) {
+        ht_need_t *r = &need_rows[i];
+        memset(r, 0, sizeof *r);
+        snprintf(r->id, sizeof r->id, "n%u", (first + (unsigned)i) % 12);
+        snprintf(r->agent, sizeof r->agent, "%s", agent_id[rnd() % 2 ? roster_agent : rnd() % 400]);
+        snprintf(r->name, sizeof r->name, "Agent");
+        snprintf(r->engine, sizeof r->engine, "claude");
+        snprintf(r->text, sizeof r->text, "Ship it?");
+        static const uint8_t kinds[] = {HT_NEED_CARD, HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE};
+        r->kind = kinds[rnd() % 4];
+        r->act = (uint8_t)(rnd() % 4);   // none, Voice, Clarify, both
+        r->take = rnd() % 2;
+        r->ring = rnd() % 4 == 0;
+    }
+    pro_app_needs(need_rows, n, n + (int)(rnd() % 3));
+}
+
+// A whole text, for the page on the glass or any row id; up to the daemon's 959 B.
+static char need_text[HT_NEEDS_TEXT_BYTES];
+static void send_needs_text(void)
+{
+    const ht_need_t *page = ht_needs_page(&U.model.needs);
+    char id[16];
+    if (page && rnd() % 4) snprintf(id, sizeof id, "%s", page->id);
+    else snprintf(id, sizeof id, "n%u", (unsigned)(rnd() % 12));
+    const size_t len = rnd() % 2 ? sizeof need_text - 1 : rnd() % sizeof need_text;
+    memset(need_text, 'w', len);
+    for (size_t i = 5; i < len; i += 6) need_text[i] = ' ';
+    need_text[len] = 0;
+    pro_app_needs_text(id, need_text);
+}
+
+// The answer to the last Clarify press, ok or not, sometimes again or for a stale request.
+static void answer_clarify(void)
+{
+    if (!clarify_req[0]) return;
+    const bool ok = rnd() % 2;
+    pro_app_clarify_result(clarify_row, rnd() % 8 ? clarify_req : "c-stale", ok, ok || rnd() % 2 ? NULL : "Codex is busy.");
+    if (rnd() % 2) clarify_req[0] = 0;
+}
+
+// A tap on the middle of something the last frame drew: Reply, Clarify, ✕ and the letter while the card is up.
+static void tap_drawn(void)
+{
+    if (!U.frame.hit_count) return;
+    const pod_hit_t *h = &U.frame.hits[rnd() % (unsigned)U.frame.hit_count];
+    const int x = h->x + h->w / 2, y = h->y + h->h / 2;
+    pro_app_touch(true, x, y); now += 40; pro_app_touch(false, x, y);
+}
+
 int main(int argc, char **argv)
 {
     long iters = argc > 1 ? atol(argv[1]) : 20000;
@@ -198,12 +267,13 @@ int main(int argc, char **argv)
     pro_app_start();
     pro_app_link(true, "Diego's Mac");
     send_apps();
+    pro_app_needs_on(true, true);
     render_pass();
     for (long it = 0; it < iters; it++) {
         g_step = (int)it;
         alarm(2);
         int base = (int)(it / 7);
-        switch (rnd() % 10) {
+        switch (rnd() % 14) {
         case 0: case 1: case 2: {   // the 03:28 burst: new tab, agents, focus, swarms 0 tiles then 2 tiles
             if (ntabs < SWARMS_MAX && rnd() % 3 == 0) ntabs++;
             if (rnd() % 40 == 0) ntabs = 1 + (int)(rnd() % SWARMS_MAX);
@@ -229,7 +299,11 @@ int main(int argc, char **argv)
             pro_app_turn(agent_id[roster_agent], k[rnd() % 5], "Reading files", -1);
             break;
         }
-        case 8: if (rnd() % 50 == 0) { pro_app_link(false, NULL); pro_app_link(true, "Diego's Mac"); send_apps(); } break;
+        case 8: if (rnd() % 50 == 0) { pro_app_link(false, NULL); pro_app_link(true, "Diego's Mac"); send_apps(); pro_app_needs_on(true, true); } break;
+        case 9: send_needs(); break;
+        case 10: send_needs_text(); break;
+        case 11: answer_clarify(); break;
+        case 12: tap_drawn(); break;
         default: break;
         }
         CHECK(LOCK_DEPTH == 0);
@@ -241,6 +315,6 @@ int main(int argc, char **argv)
     printf("stress_pro_app: %ld steps, no hang; min wake %u ms, zero wakes %u, picks %d\n", iters, (unsigned)g_wake_min, (unsigned)g_zero_wakes, g_picks);
     printf("frames per view:");
     for (int v = 0; v < 16; v++) if (g_views[v]) printf(" v%d=%ld", v, g_views[v]);
-    printf("; most tabs %ld\n", g_maxtabs);
+    printf("; most tabs %ld; card frames %ld, Clarify presses %d\n", g_maxtabs, g_card_frames, g_clarifies);
     return 0;
 }
