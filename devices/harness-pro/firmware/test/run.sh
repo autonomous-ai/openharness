@@ -66,6 +66,8 @@ cc "${cflags[@]}" -o "$out/test_ph_glue" "$here/test_ph_glue.c" "${objs[@]}"
 "$out/test_ph_glue"
 cc "${cflags[@]}" -o "$out/test_ph_talk" "$here/test_ph_talk.c" "${objs[@]}"
 "$out/test_ph_talk"
+cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
+"$out/test_needs"
 
 # Pets Home paints the whole canvas PH_HOME_BG (#151413); pod_render is the entry the golden uses.
 cc "${cflags[@]}" -o "$out/pod_render" "$here/pod_render.c" "${objs[@]}"
