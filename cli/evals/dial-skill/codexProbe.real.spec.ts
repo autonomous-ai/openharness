@@ -10,7 +10,7 @@ import { AGENT_CONFIG } from './lib/agents.js'
 import { codexTools, Refused } from './lib/codex.js'
 import { CodexRunner, Stop } from './lib/codexExec.js'
 import { clear, makeHome, openHome, type EvalHome } from './lib/codexHome.js'
-import { madeByPreflight, preflight, PREFLIGHT, probeCodex, STOCK, type CodexProbe, type Stock } from './lib/codexProbe.js'
+import { madeByPreflight, preflight, PREFLIGHT, probeCodex, STUB_STOCK, type CodexProbe, type Stock } from './lib/codexProbe.js'
 import { accessSha, carried, dummyLogin, LOGIN_SOURCE, sinceNow, startStub, type CodexStub } from './lib/codexStub.js'
 import { WAYS } from './lib/codexWays.js'
 import { loadScenarios } from './lib/scenarios.js'
@@ -150,7 +150,7 @@ describe.skipIf(!real.ok)(`the preflight and the probe, real Codex${real.why && 
     const take = (): void => {
       execs++
     }
-    // The first is compared with nothing, so it tells what this Codex gives whatever STOCK says: the second must have the same.
+    // The first is compared with nothing, so it tells what this Codex gives whatever STUB_STOCK says: the second must have the same.
     crowd = await probeCodex(runner, scenario, 'crowd', c, take, null)
     id = readFileSync(join(home.dir, 'installation_id'), 'utf8')
     const stock = { instructions: String(crowd.base_instructions_sha256), tools: String(crowd.tools_sha256) }
@@ -223,8 +223,8 @@ describe.skipIf(!real.ok)(`the preflight and the probe, real Codex${real.why && 
     expect(stub.requests).toHaveLength(2)
   })
 
-  it('STOCK is the instructions and the list of tools this Codex gives', () => {
-    expect(STOCK).toEqual({ instructions: crowd.base_instructions_sha256, tools: crowd.tools_sha256 })
+  it('STUB_STOCK is the instructions and the list of tools this Codex gives on a stub', () => {
+    expect(STUB_STOCK).toEqual({ instructions: crowd.base_instructions_sha256, tools: crowd.tools_sha256 })
   })
 
   it('two runs in one home send one installation id, the one the home made at its first, and clear keeps it', () => {

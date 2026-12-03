@@ -345,10 +345,16 @@ function kept(home: EvalHome): boolean {
 export interface Pins { instructions: string | null; tools: string | null }
 export type Stock = { [key in keyof Pins]: string }
 
-/** What 0.172.0 gave gpt-6.2-sol on a stub with the eval's config, measured 2026-11-30: not a stock session's tool list. A
- *  server that gives other instructions stops a pass after its probe. It takes a run of Codex to have it: at a re-pin it is
- *  null until one has filled it in, and no pass is let through. */
+/** What a pass with a login compares with: the instructions measured from the server with a login, 2026-12-03; the tools as on
+ *  a stub. A server that gives other instructions stops a pass after its probe. It takes a run of Codex to have it: at a re-pin
+ *  it is null until one has filled it in, and no pass is let through. */
 export const STOCK: Stock | null = {
+  instructions: 'fe5b2de478b7122e403f936d5994a8bb08e104281c9604ac5cd3391f4886cea5',
+  tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+}
+/** What a pass on a stub compares with: what 0.172.0 gave gpt-6.2-sol on a stub with the eval's config, measured 2026-11-30.
+ *  A stub gives other base instructions than the server does. */
+export const STUB_STOCK: Stock | null = {
   instructions: 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623',
   tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
 }
@@ -434,7 +440,7 @@ export interface CodexProbe {
 /** Runs one probe, staged as the condition's runs, and reads what its rollout shows. A failure of the probe is in its row; what
  *  ends the pass in another way is thrown, as of any run. */
 export async function probeCodex(runner: Pick<CodexRunner, 'holdsLogin' | 'exec'>, s: Scenario, condition: 'clean' | 'crowd', c: CodexStaging, take: () => void,
-  stock: Stock | null = STOCK): Promise<CodexProbe> {
+  stock: Stock | null = runner.holdsLogin ? STOCK : STUB_STOCK): Promise<CodexProbe> {
   const row: CodexProbe = {
     condition, at: new Date().toISOString(), listing: null, instructions: null, start_line: null, codex_version: null, model: null, base_instructions_sha256: null,
     tools_sha256: null, usage: { input_tokens: 0, output_tokens: 0 }, ...runner.holdsLogin ? {} : { stub: true }, failure: null,

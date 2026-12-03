@@ -604,9 +604,10 @@ As a safeguard the stock side has `apps`, `plugins`, `remote_plugin`, `daemon_au
 what those add is not compared. Two differences are not in those words: in the eval `/tmp` is read only, and `.git` is
 writable where a stock session keeps it read only.
 
-**Stock.** The two hashes in `lib/codexProbe.ts` (`STOCK`) are what 0.172.0 gives gpt-6.2-sol on a stub with the eval's
-configuration: its base instructions and its list of tools. A server that gives other instructions stops a pass after
-its probe, and a person decides.
+**Stock.** `lib/codexProbe.ts` holds two pins, each the hash of the base instructions and of the list of tools. `STOCK`
+is for a pass with a login: its instructions were measured from the server with a login, 2026-12-03. `STUB_STOCK` is for
+a pass on a stub: what 0.172.0 gives gpt-6.2-sol on a stub with the eval's configuration, 2026-11-30. A server that gives
+other instructions stops a pass after its probe, and a person decides.
 
 **The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
 `retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `neutral.spec.ts` pins the list.
@@ -674,7 +675,7 @@ another left a Codex, two on one home, a login that cannot be saved, and a pass'
 npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codex.real.spec.ts          # the door and the pin
 npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codeMode.real.spec.ts       # (a) to (e) of code mode
 npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codexConfig.real.spec.ts    # what the profile denies, what the request says
-npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codexProbe.real.spec.ts     # the preflight, the probe, a login's probe, STOCK
+npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/codexProbe.real.spec.ts     # the preflight, the probe, a login's probe, STUB_STOCK
 npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/checks.prompt.real.spec.ts  # prompt, caught when altered; fails while prompt exits 1
 npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/checks.setup.real.spec.ts   # setup
 npx vitest run --config evals/dial-skill/vitest.real.config.ts evals/dial-skill/checks.login.real.spec.ts   # login and the stops

@@ -60,14 +60,14 @@ const seen = vi.hoisted(() => ({
 // A stand-in hashes to what was measured; every other text to its own hash.
 vi.mock('node:crypto', async (original) => {
   const crypto = await original<typeof import('node:crypto')>()
-  const createHash = (...all: Parameters<typeof crypto.createHash>) => {
-    const hash = crypto.createHash(...all)
+  const createHash = (algorithm: string, options?: import('node:crypto').HashOptions) => {
+    const hash = crypto.createHash(algorithm, options)
     const [update, digest] = [hash.update.bind(hash), hash.digest.bind(hash)]
     let text: unknown
     return Object.assign(hash, {
-      update: (data: never, ...more: never[]) => {
+      update: (data: never, encoding: never) => {
         text = text === undefined ? data : null
-        update(data, ...more)
+        update(data, encoding)
         return hash
       },
       digest: (encoding: never) => (encoding === 'hex' && typeof text === 'string' && seen.measured.get(text)) || digest(encoding),
