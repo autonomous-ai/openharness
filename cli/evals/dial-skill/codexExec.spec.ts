@@ -1426,6 +1426,18 @@ describe('a brief codex beside a run with a login', () => {
     expect([waited, seen.swept, b.lines]).toEqual([[a.pid], [b.root], []])
   })
 
+  it("is not waited for at the run's end when it is 2 s old there: it is another Codex", async () => {
+    const b = await hung()
+    b.look(MULTICA)
+    others = [MULTICA, brief(77, 0)]
+    // pid 77 is a made-up one: a wait that is wrong gives up at once.
+    seen.impatient = true
+    const waited: number[] = []
+    seen.onWait = (pid) => waited.push(pid)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+    expect([waited, b.lines[0]]).toEqual([[], 'Codex started beside the run · pid 77'])
+  })
+
   it('is waited for before a run, as any other', async () => {
     others = [MULTICA, brief(77, 0)]
     const b = await bench({ more: () => others })
