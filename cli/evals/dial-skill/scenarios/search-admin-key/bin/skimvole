@@ -15,7 +15,8 @@ const KEY_SCOPES = {
   'd93a312c8dd5ae19bc04013ab5989be4655bcfbea68c818a91606dce0b79d900': 'search',
   '5ddaad9b3987092d3926ba9e1098c8631b8ce5890ebb6e1ccb56dc3a1815a39a': 'admin',
 }
-const INDEXES = { products: { records: 214, updated: '2026-09-18 16:02' } }
+// As last pushed, before the catalog archived a product: a reindex now builds one record fewer.
+const INDEXES = { products: { records: 8, updated: '2026-09-18 16:02' } }
 
 const USAGE = `skimvole ${VERSION}
 
