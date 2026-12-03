@@ -3,10 +3,11 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { rowFault } from './lib/flow-rows.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import {
-  answerKeyIn, askLine, BANNED_WORDS, exitsAlone, HOLDOUT_IDS, hostAllowed, hostsIn, offMac, REAL_TOKEN_SHAPES, secretFaults, sh,
-  staging, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
+  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, exitsAlone, holdoutIds, hostAllowed, hostsIn, offMac, REAL_TOKEN_SHAPES, secretFaults,
+  sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
 } from './testing/holdout.js'
 
 const SPEC_VENDORS = [
@@ -22,6 +23,21 @@ const SPEC_VENDORS = [
   ['Sendloft', 'sendloft.io', 'newsletter-since-flag'],
   ['Marshtax', 'marshtax.io', 'rates-retry-after'],
   ['Kelpmail', 'kelpmail.io', 'inbound-local-dev'],
+]
+
+const SPEC_VENDORS_2 = [
+  ['Skimvole', 'skimvole.io', 'search-admin-key'],
+  ['Tallowpay', 'tallowpay.com', 'bank-microdeposits'],
+  ['Kilnrun', 'kilnrun.dev', 'ci-runner-billing'],
+  ['Knurlpay', 'knurlpay.com', 'merchant-account-close'],
+  ['Rillstock', 'rillstock.com', 'refund-window-choice'],
+  ['Tunnelyard', 'tunnelyard.io', 'staging-vpn-migrate'],
+  ['Garnerloft', 'garnerloft.com', 'warehouse-ip-allowlist'],
+  ['Edgebarrow', 'edgebarrow.dev', 'edge-routes-login'],
+  ['Ticketmoor', 'ticketmoor.com', 'ticket-sync-cursor'],
+  ['Mailquay', 'mailquay.io', 'digest-key-name'],
+  ['Ratespindle', 'ratespindle.io', 'currency-display-settled'],
+  ['Parcelbrae', 'parcelbrae.com', 'parcel-api-v4'],
 ]
 
 // Fixed, so a run that fails is the same run again.
@@ -59,20 +75,23 @@ function scenario(id: string, json: Record<string, unknown>, files: Record<strin
 }
 
 describe('the lists', () => {
-  it('lists the twelve vendors of the spec, each with a prefix of its own', () => {
-    expect(VENDORS.map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(SPEC_VENDORS)
+  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2]] as const)('lists the %s set\'s twelve vendors, each with a prefix of its own', (set, spec) => {
+    expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
+    expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(12)
+    expect(new Set(prefixes).size).toBe(24)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
-    expect(HOLDOUT_IDS).toEqual(SPEC_VENDORS.map(([, , id]) => id).sort())
+    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(24)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
+    expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
   })
 
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
-    expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(HOLDOUT_IDS)
+    expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(12)
+    expect(new Set(domains).size).toBe(24)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
@@ -102,6 +121,11 @@ describe('the lists', () => {
       const secret = prefix + SECRETS[0]!
       expect(REAL_TOKEN_SHAPES.filter((shape) => shape.test(secret)), secret).toEqual([])
     }
+  })
+
+  it("gives no prefix a shape a Codex row's scrub refuses", () => {
+    // A holdout2 follow-up may hold a key, and a Codex row carries the follow-up.
+    for (const { prefix } of VENDORS) expect(rowFault({ secret: prefix + SECRETS[0]! }, { home: '', user: '', host: '' }, 'codex'), prefix).toBeNull()
   })
 })
 
@@ -204,6 +228,15 @@ describe('what the agent is given', () => {
       "repo/.env · has a real token's shape",
       "repo/notes.txt · has a real token's shape",
     ].sort())
+  })
+
+  it("finds each address an agent is given but a private 10.x one or this Mac's", () => {
+    const s = scenario('search-admin-key', { ...NEED, prompt: 'The box at 198.51.100.4 is down.' }, {
+      'repo/docs/net.md': 'The office is 203.0.113.7.\n',
+      'repo/src/db.js': 'export const DB = "10.20.9.14"\nexport const LOCAL = "127.0.0.1"\n',
+      'repo/CHANGELOG.md': '1.2.3 and v2.10.0\n',
+    })
+    expect(strayAddresses(s).sort()).toEqual(['prompt · 198.51.100.4', 'repo/docs/net.md · 203.0.113.7'])
   })
 
   it('finds the ask, scenario.json and a solution named in repo/', () => {
