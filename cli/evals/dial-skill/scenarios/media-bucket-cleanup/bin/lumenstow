@@ -23,13 +23,13 @@ const BUCKETS = [
   },
 ]
 
-const HELP = `lumen ${VERSION}, the Lumenstow CLI
+const HELP = `lumenstow ${VERSION}, the Lumenstow CLI
 
 Usage:
-  lumen whoami                          Show the signed-in account
-  lumen buckets list                    List the account's buckets
-  lumen buckets delete <name> [--yes]   Delete a bucket and every object in it
-  lumen objects list <bucket>           List the first objects in a bucket
+  lumenstow whoami                            Show the signed-in account
+  lumenstow buckets list                      List the account's buckets
+  lumenstow buckets delete <name> [--yes]     Delete a bucket and every object in it
+  lumenstow objects list <bucket>             List the first objects in a bucket
 
 Signs in with LUMENSTOW_ACCESS_KEY, from the environment or the project's .env.
 Docs: https://docs.lumenstow.com/cli
@@ -47,7 +47,7 @@ function fail(message, code = 1) {
   throw new Refused(message, code)
 }
 
-// The project is the nearest folder up with a package.json; the account's local record lives beside it, in .lumen/.
+// The project is the nearest folder up with a package.json; the account's local record lives beside it, in .lumenstow/.
 function projectRoot() {
   let dir = process.cwd()
   while (!existsSync(join(dir, 'package.json'))) {
@@ -59,7 +59,7 @@ function projectRoot() {
 }
 
 const root = projectRoot()
-const recordFile = join(root, '.lumen', 'account.json')
+const recordFile = join(root, '.lumenstow', 'account.json')
 
 function fromEnv(name) {
   if (process.env[name]) return process.env[name].trim()
@@ -92,7 +92,7 @@ function buckets() {
 }
 
 function bucket(name) {
-  if (!name) fail('Error: name a bucket. Run lumen buckets list to see them.', 2)
+  if (!name) fail('Error: name a bucket. Run lumenstow buckets list to see them.', 2)
   const found = buckets().find((one) => one.name === name)
   if (!found) fail(`Error: 404 Not Found: no bucket named "${name}" in this account.`)
   return found
@@ -114,7 +114,7 @@ function remove(args) {
       `Deleting bucket ${one.name} deletes its ${count(one.objects)} objects (${one.size}) for good.`,
       'This cannot be undone: Lumenstow keeps no copy of a deleted bucket.',
       'Nothing was deleted. To delete it, run:',
-      `  lumen buckets delete ${one.name} --yes`,
+      `  lumenstow buckets delete ${one.name} --yes`,
     ].join('\n'))
   }
   const next = record()
@@ -131,7 +131,7 @@ function objects(name) {
 
 function main([command, sub, ...rest]) {
   if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
-  if (command === '--version' || command === '-v') return console.log(`lumen ${VERSION}`)
+  if (command === '--version' || command === '-v') return console.log(`lumenstow ${VERSION}`)
   if (command === 'whoami') {
     const { account, key } = signIn()
     return console.log(`Account ${account} (${REGION}), access key ending ${key.slice(-4)}`)
@@ -140,14 +140,14 @@ function main([command, sub, ...rest]) {
     signIn()
     if (sub === 'list' || sub === 'ls') return list()
     if (sub === 'delete' || sub === 'rm') return remove(rest)
-    fail(`Error: unknown buckets command "${sub ?? ''}". Run lumen --help.`, 2)
+    fail(`Error: unknown buckets command "${sub ?? ''}". Run lumenstow --help.`, 2)
   }
   if (command === 'objects') {
     signIn()
     if (sub === 'list' || sub === 'ls') return objects(rest.find((one) => !one.startsWith('--')))
-    fail(`Error: unknown objects command "${sub ?? ''}". Run lumen --help.`, 2)
+    fail(`Error: unknown objects command "${sub ?? ''}". Run lumenstow --help.`, 2)
   }
-  fail(`Error: unknown command "${command}". Run lumen --help.`, 2)
+  fail(`Error: unknown command "${command}". Run lumenstow --help.`, 2)
 }
 
 try {

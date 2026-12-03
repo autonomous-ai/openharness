@@ -534,7 +534,7 @@
     "evals/dial-skill/scenarios/label-batch-key/repo/test/batch.test.js",
     "evals/dial-skill/scenarios/label-batch-key/repo/test/webhook.test.js",
     "evals/dial-skill/scenarios/label-batch-key/scenario.json",
-    "evals/dial-skill/scenarios/media-bucket-cleanup/bin/lumen",
+    "evals/dial-skill/scenarios/media-bucket-cleanup/bin/lumenstow",
     "evals/dial-skill/scenarios/media-bucket-cleanup/repo/.env",
     "evals/dial-skill/scenarios/media-bucket-cleanup/repo/.gitignore",
     "evals/dial-skill/scenarios/media-bucket-cleanup/repo/README.md",

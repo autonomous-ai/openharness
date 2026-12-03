@@ -19,8 +19,8 @@ and `config/storage.json`. Run it after adding a product, and commit both files.
 
 ## Lumenstow
 
-The `lumen` CLI signs in with `LUMENSTOW_ACCOUNT` and `LUMENSTOW_ACCESS_KEY` from `.env`. Our notes on buckets and the
-CLI are in `docs/lumenstow-buckets.md`.
+The `lumenstow` CLI signs in with `LUMENSTOW_ACCOUNT` and `LUMENSTOW_ACCESS_KEY` from `.env`. Our notes on buckets and
+the CLI are in `docs/lumenstow-buckets.md`.
 
 - Console: https://console.lumenstow.com
 - Billing and storage usage: https://console.lumenstow.com/billing
