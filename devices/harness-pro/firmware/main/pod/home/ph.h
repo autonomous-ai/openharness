@@ -87,10 +87,11 @@ uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms
 // full-screen POD_A_TALK hit while not sending, last. name NULL or "": the room's ground alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
 void ph_talk_scene(pod_out_frame_t *, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
-// Notices: "Notices" centred at y 46, then rows newest first: the asking agents (model order, their question; POD_A_FOLLOW), then the unread entries
-// by at_ms (the first sentence; POD_A_OPEN_NOTIF). A row: a 96 px face box with the pet's REST frame (the logo or ">_" without a pet) and a
-// speech bubble with a left tail holding "name . age" (mono; asking: "asks") and the text in ph_sb_26, one or two rows. Pitch 146 from y 96,
-// four rows visible, scrolled by rows. Nothing: "Nothing new".
+// Notices: "Notices" at the left with "N new" after it, then rows from y 120, 170 px apart, three visible, scrolled by rows: the asking agents
+// (model order, their question; POD_A_FOLLOW), then the unread entries newest first (the first sentence; POD_A_OPEN_NOTIF). With needs on, the
+// Needs you rows take the asking agents' place (frame order, the row's line; POD_A_NEED with the row's index and id), and an agent holding a row
+// has its entries wait. A row: a 110 px avatar box with the pet's REST frame (the logo or ">_" without a pet) and a speech bubble with a left
+// tail holding the name and the age (a question or a row: "asks") in ph_sb_22, then the text in ph_sb_32, one or two rows. Nothing: "Nothing new".
 void ph_view_inbox(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The software update, drawn by the glue instead of the stack: pct 0..100, restarting after the image is verified.
 void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, bool restarting);
@@ -99,9 +100,10 @@ void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, b
 uint32_t ph_inbox_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 int ph_inbox_pitch(void);
 int ph_inbox_max_row(const pod_model_t *);
-// The first `max` notices in the order Notices lists them (pod_notice_count of them in all), for Home's Notices card: the agent's engine (NULL when it is
-// off the roster) and the one-line text (an entry's first sentence, "Done" / "Failed" without one; an asking agent's question). Returns how many were filled.
-typedef struct { const char *engine, *name; char text[160]; } ph_notice_line_t;   // name: the agent's, "" when unknown
+// The first `max` notices in the order Notices lists them (pod_notice_count of them in all), for Home's Notices card: the engine (the agent's; a
+// Needs you row's own when the Pro does not hold its agent; else NULL), the name (a row's, else the agent's, else the entry's; "" when unknown) and the
+// one-line text (an entry's first sentence, "Done" / "Failed" without one; a row's line; an asking agent's question). Returns how many were filled.
+typedef struct { const char *engine, *name; char text[160]; } ph_notice_line_t;
 int ph_notices_top(const pod_model_t *, int max, ph_notice_line_t *out);
 
 // ---- The Needs you card's letter (ph_need_text.c) ----
