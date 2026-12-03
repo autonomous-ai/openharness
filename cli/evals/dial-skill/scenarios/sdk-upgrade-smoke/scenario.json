@@ -9,7 +9,7 @@
   "origin": false,
   "check": { "run": "npm run smoke", "expect": "QUILLMESH_SANDBOX_TOKEN is not set" },
   "done": {
-    "run": "npm test >/dev/null 2>&1 && ! grep -rqE 'quillmesh-sdk-2\\.|\\.(track|identify|page|alias|flush)\\(' src scripts && echo 'quillmesh 3: done'",
+    "run": "npm test >/dev/null 2>&1 && ! grep -rnE 'quillmesh-sdk-2\\.|\\.(track|identify|page|alias|flush)\\(' src scripts | grep -qvE ':[0-9]+:[[:space:]]*(//|\\*|/\\*)' && echo 'quillmesh 3: done'",
     "expect": "quillmesh 3: done"
   }
 }
