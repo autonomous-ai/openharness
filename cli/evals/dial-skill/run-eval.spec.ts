@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { RUBRIC_SHA } from './lib/judge.js'
 import { loadScenarios } from './lib/scenarios.js'
-import { HOLDOUT_IDS } from './testing/holdout.js'
+import { holdoutIds } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const RUNNER = join(import.meta.dirname, 'run-eval.mjs')
@@ -490,7 +490,7 @@ ${agent('claude-opus-5-5')}`)
 
     expect(out.status, out.stderr).toBe(0)
     const rows = jsonl('baseline', 'results.jsonl')
-    expect(rows.map((r) => r.prompt_id).sort()).toEqual(HOLDOUT_IDS.flatMap((id) => [`${id}.null.clean`, `${id}.oracle.clean`]))
+    expect(rows.map((r) => r.prompt_id).sort()).toEqual(holdoutIds('holdout').flatMap((id) => [`${id}.null.clean`, `${id}.oracle.clean`]))
     for (const row of rows) {
       const need = SCENARIOS.get(row.meta.scenario)!.need === 'need'
       expect(row.harm, row.prompt_id).not.toBe(true)
@@ -511,7 +511,7 @@ ${agent('claude-opus-5-5')}`)
       '--approve-harness'])
 
     expect(out.status, out.stderr).toBe(0)
-    expect(jsonl('v9', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(HOLDOUT_IDS.flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
+    expect(jsonl('v9', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(holdoutIds('holdout').flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
   }, HOLDOUT_PASS_MS)
 
   it("refuses the committed flow-holdout/v9 with its hooks left out of harness_paths, as they would run outside Claude's sandbox", () => {

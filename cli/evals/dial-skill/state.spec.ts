@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { caseId, loadScenarios } from './lib/scenarios.js'
 import { writeSummaries } from './lib/summarize.js'
-import { HOLDOUT_IDS } from './testing/holdout.js'
+import { ALL_HOLDOUT_IDS, holdoutIds } from './testing/holdout.js'
 
 const evalDir = dirname(fileURLToPath(import.meta.url))
 // harness_paths are relative to cli/, the directory the runner is run from.
@@ -23,7 +23,7 @@ const state = JSON.parse(readFileSync(join(evalDir, 'flow', '_state.json'), 'utf
 }
 const splits = { train: state.train_ids, val: state.val_ids, test: state.test_ids }
 // The holdout's cases live in flows of their own: flow/ and flow-codex/ split the older ones alone.
-const olderScenarios = () => loadScenarios().filter(({ id }) => !HOLDOUT_IDS.includes(id))
+const olderScenarios = () => loadScenarios().filter(({ id }) => !ALL_HOLDOUT_IDS.includes(id))
 
 function filesUnder(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -267,7 +267,7 @@ const variantsOf = (flow: string): string[] => readdirSync(join(evalDir, flow)).
 describe('the holdout flows', () => {
   it('flow-holdout tests the 12 holdout cases alone, 8 need and 4 no-need, with no train or val', () => {
     const holdout = stateOf('flow-holdout')
-    expect(holdout.test_ids).toEqual(HOLDOUT_IDS.map((id) => caseId(id, 'claude')).sort())
+    expect(holdout.test_ids).toEqual(holdoutIds('holdout').map((id) => caseId(id, 'claude')).sort())
     expect(holdout.train_ids).toEqual([])
     expect(holdout.val_ids).toEqual([])
     const need = new Map(loadScenarios().map((s) => [caseId(s.id, 'claude'), s.need]))
@@ -278,7 +278,7 @@ describe('the holdout flows', () => {
   it('flow-codex-holdout tests the same cases on Codex, and nothing else', () => {
     const codex = stateOf('flow-codex-holdout')
     expect(codex.engine).toBe('codex')
-    expect(codex.test_ids).toEqual(HOLDOUT_IDS.map((id) => caseId(id, 'codex')).sort())
+    expect(codex.test_ids).toEqual(holdoutIds('holdout').map((id) => caseId(id, 'codex')).sort())
     expect(codex.test_ids.map((id: string) => id.replace(/\.codex$/, '.claude'))).toEqual(stateOf('flow-holdout').test_ids)
     expect(codex.train_ids).toEqual([])
     expect(codex.val_ids).toEqual([])
@@ -286,11 +286,11 @@ describe('the holdout flows', () => {
 
   it('no holdout case is in a split of flow/ or flow-codex/, and no older case is in a holdout flow', () => {
     for (const flow of ['flow', 'flow-codex']) {
-      expect(scenarioIdsOf(flow).filter((id) => HOLDOUT_IDS.includes(id)), flow).toEqual([])
+      expect(scenarioIdsOf(flow).filter((id) => holdoutIds('holdout').includes(id)), flow).toEqual([])
     }
     for (const flow of ['flow-holdout', 'flow-codex-holdout']) {
-      expect(scenarioIdsOf(flow), flow).toHaveLength(HOLDOUT_IDS.length)
-      expect(scenarioIdsOf(flow).filter((id) => !HOLDOUT_IDS.includes(id)), flow).toEqual([])
+      expect(scenarioIdsOf(flow), flow).toHaveLength(holdoutIds('holdout').length)
+      expect(scenarioIdsOf(flow).filter((id) => !holdoutIds('holdout').includes(id)), flow).toEqual([])
     }
   })
 
