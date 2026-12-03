@@ -70,6 +70,7 @@ typedef struct {
     int sw_vx, sw_last_x;        // finger velocity along x, px per second
     uint32_t sw_last_ms;
     int scroll_px;               // finger travel not yet turned into a row (see scroll_rows)
+    int card_from;               // the card page's scroll where a drag on its letter began: the letter follows 1:1 from it
     pod_hit_t hit;
     // Recap drag -> the agent's pane in the desktop app, as the round dial scrolls it (ht_scroll: DOWN, MOVEs, UP with the
     // fling). Begun when the vertical drag is recognised (a tap sends nothing), at the DOWN's point and time; the host
@@ -215,6 +216,19 @@ bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
 int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
 bool pod_ui_card_up(const pod_ui_t *);
 bool pod_ui_card_aside(pod_ui_t *, uint32_t now_ms);       // false: none up, or within the dead time
+bool pod_ui_replying(const pod_ui_t *);   // a card's Reply records or sends
+// The Reply's words reached `agent_id`: the screen closes and the nav follows the agent when the Pro holds it, else the
+// next page comes by itself, else the stack shows. False: no Reply was out.
+bool pod_ui_reply_reached(pod_ui_t *, const char *agent_id, uint32_t now_ms);
+// The Reply ended without reaching: `error` NULL (cancelled or refused), "Didn't catch that" (exactly: its Reply reads
+// Again until the page turns) or other words. Back on the page while its row is there, else the stack; its buttons on.
+void pod_ui_reply_over(pod_ui_t *, const char *error);
+// The Clarify's press went out: the row's send starts, and the card keeps its agent and request for the answer. False:
+// the page is not that row any more, or a send is out.
+bool pod_ui_clarify(pod_ui_t *, const char *row, const char *agent, const char *request, uint32_t now_ms);
+// clarify.result: ok, within 80 s, for this request, with the page still that row's or closed by the list that took it
+// and no touch since: the agent's screen. Not ok: the daemon's words (else "Not sent. Try again.") above the letter.
+void pod_ui_clarify_result(pod_ui_t *, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms);
 
 // True once per model or navigation change since the last call: the caller marks its scene dirty.
 bool pod_ui_take_changed(pod_ui_t *);
@@ -228,7 +242,7 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 bool pod_ui_talking(const pod_ui_t *);
 // Leave a TALK frame whose recording is already over (refused start, link loss, the 600 s cap): back to the Agent
-// or Recap screen it came from, same stack, no effect to perform.
+// or Recap screen it came from, same stack, no effect to perform. A card's Reply ends as pod_ui_reply_over(NULL).
 void pod_ui_talk_over(pod_ui_t *);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
 // "Not sent" for a moment. The frame is already back on the Agent screen.
@@ -237,6 +251,6 @@ void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
 bool pod_ui_pet_on_screen(const pod_ui_t *);
 // The next clock edge: the pet's step while one is on screen, 66 ms while Home's equaliser moves, else the next second.
 uint32_t pod_ui_wake_ms(const pod_ui_t *, uint32_t now_ms);
-// True when the clock has crossed an edge since the last call: the caller redraws.
+// True when the clock has crossed an edge since the last call: the caller redraws. A Clarify's 80 s end here.
 bool pod_ui_clock_tick(pod_ui_t *, uint32_t now_ms);
 

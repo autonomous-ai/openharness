@@ -351,8 +351,7 @@ static pod_out_t talk_fire(pod_ui_t *u, uint32_t now_ms)
 }
 
 // ---- touch on the card screen. While it is up a contact is the card's alone, from the hits of its last frame
-// (ph_view_need): nothing under it talks, scrolls a pane or opens Notices. On it, u->scroll_px holds the page's scroll
-// where the drag began, as the letter follows the finger 1:1 from there.
+// (ph_view_need): nothing under it talks, scrolls a pane or opens Notices.
 
 static void texts_sync(pod_ui_t *u, uint32_t now_ms);
 static void card_close(pod_ui_t *u, uint32_t now_ms);
@@ -398,10 +397,10 @@ static void card_drag(pod_ui_t *u, int y, bool *changed)
     if (u->sw_on || u->hit.action != POD_A_NEED_OPEN || !page || (!u->dragging && iabs(y - u->start_y) <= POD_TAP_SLOP)) return;
     if (!u->dragging) {
         u->dragging = true;
-        u->scroll_px = page->scroll;
+        u->card_from = page->scroll;
     }
     const int window = strcmp(n->line_id, page->id) ? HT_NEEDS_WINDOW : HT_NEEDS_WINDOW_LINE;
-    ht_needs_scroll(n, u->scroll_px, u->start_y - y, u->model.needs_lines, window);
+    ht_needs_scroll(n, u->card_from, u->start_y - y, u->model.needs_lines, window);
     *changed = true;
 }
 
@@ -490,6 +489,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->down_ms = now_ms;
         u->touched = true;
         u->last_touch_ms = now_ms;
+        u->nav.card.clarify_shut = false;   // since a Clarify's row went: its answer moves nothing from under the person
         u->landing[0] = u->landed[0] = 0;   // the person is driving: a ring that lands now opens nothing over them, a focus waits out the quiet
         u->cancelled = u->dragging = u->hit_valid = u->ban_touch = false;
         memset(&u->hit, 0, sizeof u->hit);   // a DOWN on nothing carries nothing over from the last contact
@@ -729,6 +729,10 @@ bool pod_ui_talking(const pod_ui_t *u)
 
 void pod_ui_talk_over(pod_ui_t *u)
 {
+    if (u->nav.card.replying) {   // the card's Reply is drawn by the card, not by a TALK frame
+        pod_ui_reply_over(u, NULL);
+        return;
+    }
     pod_nav_talk_over(&u->nav);   // back on the screen TALK came from, same stack; no ABORT: nothing records
     u->hands_free = false;
 }
@@ -793,11 +797,14 @@ uint32_t pod_ui_wake_ms(const pod_ui_t *u, uint32_t now_ms) { return edge_ms(u, 
 bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
 {
     // clock_stamp is the time of the next edge. Due: redraw and set the next. A screen whose edge comes sooner than the
-    // one waited for (a pet after a quiet screen) also redraws now.
+    // one waited for (a pet after a quiet screen) also redraws now. A Clarify whose 80 s are over ends first, so its edge
+    // is gone from the next one.
+    const bool unanswered = ht_needs_tick(&u->model.needs, now_ms);
+    if (unanswered) u->dirty = true;
     uint32_t next = now_ms + edge_ms(u, now_ms);
     bool due = (int32_t)(now_ms - u->clock_stamp) >= 0, sooner = (int32_t)(next - u->clock_stamp) < 0;
     if (due || sooner) u->clock_stamp = next;
-    return due || sooner;
+    return due || sooner || unanswered;
 }
 
 // ---- the library sweep -------------------------------------------------------------------------------------
@@ -1105,25 +1112,54 @@ static void card_close(pod_ui_t *u, uint32_t now_ms)
 {
     contact_drop(u);
     u->nav.card.up = false;
+    u->nav.card.clarify_shut = false;   // what is on the glass moved: a Clarify's answer moves nothing from it
     ht_needs_aside(&u->model.needs);
     ht_needs_scroll_reset(&u->model.needs);
     texts_sync(u, now_ms);
     u->dirty = true;
 }
 
+// The page again, in the place of what covered it or of the row before. It came by itself, so it takes no touch for a
+// moment: what was there had taps of its own.
+static void page_return(pod_ui_t *u, uint32_t now_ms)
+{
+    ht_needs_t *n = &u->model.needs;
+    ht_needs_open(n, ht_needs_page(n)->id, false, now_ms);
+    n->by_itself = true;
+    u->nav.card.up = true;
+    u->nav.card.clarify_shut = false;
+    texts_sync(u, now_ms);
+    u->dirty = true;
+}
+
+// The words reached that agent: its screen, which the card closes over. False: the Pro does not hold it.
+static bool card_face(pod_ui_t *u, const char *agent, uint32_t now_ms)
+{
+    if (!pod_model_find(&u->model, agent)) return false;
+    card_close(u, now_ms);
+    pod_nav_follow(&u->nav, &u->model, agent, now_ms);
+    return true;
+}
+
 bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, int total, uint32_t now_ms)
 {
-    const ht_need_t *page = ht_needs_page(&u->model.needs);
+    ht_needs_t *n = &u->model.needs;
+    const pod_card_t *c = &u->nav.card;
+    const ht_need_t *page = ht_needs_page(n);
     char shown[sizeof page->id] = "";
     if (page) memcpy(shown, page->id, sizeof shown);
+    // A Clarify's page is up. Never a Reply's: its scene is up, and the page is under it.
+    const bool clarify = c->up && shown[0] && n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, shown);
     const bool rings = pod_model_needs(&u->model, rows, count, total, now_ms);
-    page = ht_needs_page(&u->model.needs);
-    if (u->nav.card.up && (!page || page->state != HT_NEED_OPENED)) {   // no row may stand in its place
+    page = ht_needs_page(n);
+    // A Reply's scene stays whatever the list does: its end says where it goes (pod_ui_reply_reached, _over).
+    if (c->up && !c->replying && (!page || page->state != HT_NEED_OPENED)) {   // no row may stand in its place
         card_close(u, now_ms);
-    } else if (u->nav.card.up && strcmp(page->id, shown)) {
+    } else if (c->up && !c->replying && strcmp(page->id, shown)) {
         contact_drop(u);   // another row's page: the finger on the one before is not for it
     }
     texts_sync(u, now_ms);
+    if (clarify) u->nav.card.clarify_shut = true;   // after all that: what is on the glass now, the list put there
     return rings;
 }
 
@@ -1166,6 +1202,81 @@ bool pod_ui_card_aside(pod_ui_t *u, uint32_t now_ms)
     if (!u->nav.card.up || ht_needs_dead(&u->model.needs, now_ms, now_ms)) return false;
     card_close(u, now_ms);
     return true;
+}
+
+bool pod_ui_replying(const pod_ui_t *u) { return u->nav.card.replying; }
+
+bool pod_ui_reply_reached(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
+{
+    pod_card_t *c = &u->nav.card;
+    ht_needs_t *n = &u->model.needs;
+    if (!c->replying) return false;
+    c->replying = c->reply_sending = false;
+    ht_needs_result(n, c->reply_row, "", true, "");
+    if (card_face(u, agent_id, now_ms)) return true;
+    // No face to show: the page its row handed on to, else the next one that waits on the person. Its own page, or one
+    // that waits on nobody, does not come back as if nothing had been sent.
+    const ht_need_t *page = ht_needs_page(n);
+    if (page && (!strcmp(page->id, c->reply_row) || ht_need_proceeds(page)) && !ht_needs_next(n)) page = NULL;
+    if (page) page_return(u, now_ms);
+    else card_close(u, now_ms);
+    return true;
+}
+
+void pod_ui_reply_over(pod_ui_t *u, const char *error)
+{
+    pod_card_t *c = &u->nav.card;
+    ht_needs_t *n = &u->model.needs;
+    if (!c->replying) return;
+    const uint32_t now_ms = u->model.clock_ms;
+    c->replying = c->reply_sending = false;
+    ht_needs_result(n, c->reply_row, "", false, "");   // however it ended, the buttons are on again
+    // No page turns under a Reply: the page is its row's for as long as the row is there.
+    const ht_need_t *page = ht_needs_page(n);
+    if (!page || strcmp(page->id, c->reply_row)) {
+        card_close(u, now_ms);
+        return;
+    }
+    page_return(u, now_ms);
+    if (error && !strcmp(error, "Didn't catch that")) memcpy(n->again, c->reply_row, sizeof n->again);   // the daemon's exact words
+}
+
+bool pod_ui_clarify(pod_ui_t *u, const char *row, const char *agent, const char *request, uint32_t now_ms)
+{
+    pod_card_t *c = &u->nav.card;
+    const ht_need_t *page = ht_needs_page(&u->model.needs);
+    if (!page || strcmp(page->id, row) || !ht_needs_send(&u->model.needs, row, HT_NEED_CLARIFY, request, now_ms)) return false;
+    // The daemon takes the row out of its list before it answers: the answer is matched to these.
+    pod_copy_str(c->clarify_request, sizeof c->clarify_request, request);
+    pod_copy_str(c->clarify_agent, sizeof c->clarify_agent, agent);
+    c->clarify_ms = now_ms;
+    c->clarify_shut = false;
+    u->dirty = true;
+    return true;
+}
+
+void pod_ui_clarify_result(pod_ui_t *u, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms)
+{
+    pod_card_t *c = &u->nav.card;
+    ht_needs_t *n = &u->model.needs;
+    // Whose answer it is the rows may not know by now: the list that took the row ended its send. Where neither its page
+    // nor what that list put in its place is on the glass, the person went on already.
+    const ht_need_t *page = ht_needs_page(n);
+    bool mine = request && *request && !strcmp(c->clarify_request, request);
+    const bool here = c->clarify_shut || (c->up && page && !strcmp(page->id, n->sending));
+    if (mine) c->clarify_request[0] = 0;
+    mine = mine && now_ms - c->clarify_ms < HT_NEEDS_CLARIFY_MS;
+    const bool face = mine && ok && here && pod_model_find(&u->model, c->clarify_agent);
+    if (ht_needs_result(n, id, request, ok, message)) {
+        u->dirty = true;
+        // It reached, with no face to show: its page does not stay as if nothing had been sent.
+        page = ht_needs_page(n);
+        if (ok && !face && c->up && page && !strcmp(page->id, id)) {
+            if (ht_needs_next(n)) page_return(u, now_ms);
+            else card_close(u, now_ms);
+        }
+    }
+    if (face) card_face(u, c->clarify_agent, now_ms);
 }
 
 static uint32_t sooner(uint32_t edge, int64_t left) { return left < 1 ? 1 : left < edge ? (uint32_t)left : edge; }
