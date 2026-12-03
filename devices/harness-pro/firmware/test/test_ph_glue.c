@@ -1848,6 +1848,242 @@ static void apps_switch_off_turns_home_to_tabs(void) {
     CHECK(o.fx == POD_FX_NONE && !U.nav.home_apps && top()->scroll == 0);
 }
 
+// ---- Needs you cards: the glue's rows (take and its guards, the screen over the stack, texts, wake edges) ----
+static ht_need_t need_(const char *id, const char *agent, uint8_t kind, uint8_t act, bool take) {
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    strcpy(r.id, id);
+    strcpy(r.agent, agent);
+    strcpy(r.name, "Beta");
+    strcpy(r.engine, "codex");
+    strcpy(r.text, "Ship it?");
+    r.kind = kind;
+    r.act = act;
+    r.take = take;
+    return r;
+}
+// C1 and C3 may take the screen; C2 waits in Notices.
+static ht_need_t C1, C2, C3;
+static void needs_fresh(void) {
+    fresh();
+    pod_ui_needs_on(&U, true, true);
+    C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
+    C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
+}
+static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_ui_needs(&U, rows, n, n, t); }
+static const char *page_id(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return p ? p->id : ""; }
+static char asked[2][16];
+static int asks(uint32_t t) { return pod_ui_take_text_asks(&U, t, asked); }
+static bool no_slots(void) { return !U.model.texts.slot[0].id[0] && !U.model.texts.slot[1].id[0]; }
+
+static void take_and_guards(void) {
+    needs_fresh();
+    to_agent(0, 1);   // a2's screen
+    U.touched = true;
+    U.last_touch_ms = 1000;
+    CHECK(!feed(1, (ht_need_t[]){C1}, 1500) && !pod_ui_card_up(&U));   // the frame alone opens nothing
+    CHECK(!pod_ui_needs_take(&U, 2999) && !pod_ui_card_up(&U));       // the last touch 1999 ms old
+    CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    CHECK(U.model.needs.row[0].state == HT_NEED_OPENED && U.model.needs.by_itself);
+    CHECK(!pod_ui_needs_take(&U, 3100));                              // once
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a2"));          // the stack stays under it
+    // A row while the card is up raises N alone.
+    feed(2, (ht_need_t[]){C3, C1}, 4000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.model.needs.total == 2 && !pod_ui_needs_take(&U, 9000));
+    // Set aside, the row that waited takes the screen; set aside too, neither opens by itself again.
+    CHECK(pod_ui_card_aside(&U, 9000) && !pod_ui_card_up(&U));
+    CHECK(pod_ui_needs_take(&U, 9000) && !strcmp(page_id(), "c3"));
+    CHECK(pod_ui_card_aside(&U, 10000) && !pod_ui_card_up(&U));
+    feed(2, (ht_need_t[]){C3, C1}, 11000);
+    CHECK(!pod_ui_needs_take(&U, 20000) && !pod_ui_card_up(&U));
+    // Each guard holds a waiting row, which takes the screen once it clears: the link, the update, Talk, a finger.
+    for (int g = 0; g < 4; g++) {
+        needs_fresh();
+        to_agent(0, 0);   // a1 works
+        if (g == 0) pod_ui_link(&U, false);
+        if (g == 1) pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
+        if (g == 2) act(POD_A_TALK, 0);
+        if (g == 3) U.down = true;
+        feed(1, (ht_need_t[]){C1}, 1000);
+        CHECK(!pod_ui_needs_take(&U, 5000) && !pod_ui_card_up(&U));
+        if (g == 0) pod_ui_link(&U, true);
+        if (g == 1) pod_ui_ota(&U, NULL, NULL, -1, false);
+        if (g == 2) pod_ui_talk_over(&U);
+        if (g == 3) U.down = false;
+        CHECK(pod_ui_needs_take(&U, 6000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    }
+}
+
+static void ring_returns_true(void) {
+    needs_fresh();
+    ht_need_t r = C1;
+    r.ring = true;
+    CHECK(pod_ui_needs(&U, &r, 1, 1, 1000));
+    CHECK(!pod_ui_needs(&U, &C1, 1, 1, 2000));
+}
+
+// While the card is up, a host focus, the window's tab and the start change only the stack under it.
+static void card_over_stack(void) {
+    needs_fresh();
+    sw_select("s1");
+    to_agent(0, 0);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    U.touched = true;
+    U.last_touch_ms = 1000;
+    pod_ui_focus(&U, "a3", 5000);   // 4 s after the last touch
+    CHECK(pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    CHECK(pod_ui_card_aside(&U, 5000) && !pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    feed(2, (ht_need_t[]){C3, C1}, 6000);
+    CHECK(pod_ui_needs_take(&U, 7000) && pod_ui_card_up(&U));
+    sw_select("s2");
+    CHECK(pod_ui_card_up(&U) && !strcmp(top()->agent, "a4"));
+    CHECK(pod_ui_card_aside(&U, 8000) && !strcmp(top()->agent, "a4"));
+    // The start.
+    feed_pets();
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true);
+    feed_roster();
+    ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE, true);
+    pod_ui_needs(&U, &r, 1, 1, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
+    feed_swarms(2);
+    CHECK(pod_ui_start(&U, 2000) && U.nav.depth == 3 && pod_ui_card_up(&U));
+    CHECK(pod_ui_card_aside(&U, 2000) && !strcmp(top()->agent, "a"));
+}
+
+static void aside_resets_scroll(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    U.model.needs.row[0].scroll = 92;
+    CHECK(!pod_ui_card_aside(&U, 1699) && pod_ui_card_up(&U));   // within the dead time of a page that came by itself
+    CHECK(pod_ui_card_aside(&U, 1700) && !pod_ui_card_up(&U) && U.model.needs.row[0].scroll == 0);
+    CHECK(!pod_ui_card_aside(&U, 2000));                           // none up
+}
+
+static void row_gone_closes(void) {
+    needs_fresh();
+    to_agent(0, 1);
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    feed(1, (ht_need_t[]){C3}, 2000);   // a row that may take the screen stands in its place
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    feed(1, (ht_need_t[]){C2}, 3000);   // one that waits in Notices does not
+    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 3 && !strcmp(top()->agent, "a2"));
+}
+
+static void row_replaced_cancels_contact(void) {
+    needs_fresh();
+    to_agent(0, 0);   // a1 works: a tap here talks
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(1000);
+    t_(true, MID_X, MID_Y, 2000);
+    feed(2, (ht_need_t[]){C1, C3}, 2020);   // the same page: the contact goes on
+    CHECK(U.down && !U.cancelled);
+    feed(1, (ht_need_t[]){C3}, 2050);       // another row in its place
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(t_(true, MID_X, MID_Y, 2080).fx == POD_FX_NONE);
+    CHECK(t_(false, MID_X, MID_Y, 2100).fx == POD_FX_NONE && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    // A frame that closes the screen ends the contact too.
+    t_(true, MID_X, MID_Y, 3000);
+    feed(0, NULL, 3050);
+    CHECK(!pod_ui_card_up(&U) && U.cancelled);
+    CHECK(t_(false, MID_X, MID_Y, 3100).fx == POD_FX_NONE && !pod_ui_talking(&U));
+}
+
+// Review Focus 4: a welcome without needs, and one without needsText while a text ask waits.
+static void needs_off(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
+    pod_ui_needs_text(&U, "c1", "The whole text.");
+    CHECK(ht_need_texts_of(&U.model.texts, "c1"));
+    pod_ui_needs_on(&U, false, false);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && no_slots());
+    pod_ui_needs_on(&U, true, true);
+    feed(2, (ht_need_t[]){C1, C2}, 2000);
+    CHECK(pod_ui_needs_take(&U, 2000));   // its asks wait for the next take
+    pod_ui_needs_on(&U, true, false);
+    CHECK(pod_ui_card_up(&U) && no_slots() && asks(2000) == 0 && asks(5000) == 0);
+    feed(2, (ht_need_t[]){C1, C2}, 6000);
+    CHECK(no_slots() && asks(6000) == 0);
+}
+
+static void text_asks(void) {
+    needs_fresh();
+    ht_need_t w = need_("w1", "a4", HT_NEED_WAIT, 0, false);
+    feed(3, (ht_need_t[]){C1, C2, w}, 1000);
+    CHECK(asks(1000) == 0);   // no page up: nothing asked
+    CHECK(pod_ui_needs_take(&U, 1000));
+    CHECK(asks(1000) == 2 && !strcmp(asked[0], "c1") && !strcmp(asked[1], "c2"));
+    CHECK(asks(1000) == 0);
+    feed(3, (ht_need_t[]){C1, C2, w}, 1500);   // a frame within the second asks nothing again
+    CHECK(asks(1500) == 0 && asks(1999) == 0);
+    CHECK(asks(2000) == 2);                    // once more
+    CHECK(asks(5000) == 0);                    // and no more
+    // A landed text stops its retry; an answer for an id no slot holds is dropped.
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
+    pod_ui_needs_text(&U, "c1", "The whole text.");
+    pod_ui_needs_text(&U, "zz", "Not asked.");
+    CHECK(!strcmp(ht_need_texts_of(&U.model.texts, "c1")->text, "The whole text.") && !ht_need_texts_of(&U.model.texts, "zz"));
+    CHECK(asks(2000) == 1 && !strcmp(asked[0], "c2"));
+}
+
+// The link goes: the rows and the screen stay, and nothing takes the screen until it is back.
+static void link_down_keeps_rows(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    pod_ui_link(&U, false);
+    CHECK(pod_ui_card_up(&U) && U.model.needs.count == 2 && !strcmp(page_id(), "c1"));
+    CHECK(pod_ui_card_aside(&U, 2000));
+    feed(2, (ht_need_t[]){C3, C1}, 3000);
+    CHECK(!pod_ui_needs_take(&U, 9000) && !pod_ui_card_up(&U));
+    pod_ui_link(&U, true);
+    CHECK(pod_ui_needs_take(&U, 9000) && !strcmp(page_id(), "c3"));
+}
+
+static void no_toast_over_card(void) {
+    needs_fresh();
+    calm();
+    to_agent(0, 2);   // a3's recap: a room that shows a toast
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    CHECK(pod_ui_notify(&U, "a1", POD_TIER_ALERT, true, 1000));
+    render(1000);
+    CHECK(!U.frame.banner && !find(POD_A_BANNER) && pod_model_unread_find(&U.model, "a1"));
+    CHECK(pod_ui_card_aside(&U, 2000));
+    render(2000);
+    CHECK(U.frame.banner);   // set aside within its 5 s: the room's toast
+}
+
+static void wake_edges(void) {
+    needs_fresh();
+    act(POD_A_INBOX, 0);
+    render(1000);
+    U.touched = true;
+    U.last_touch_ms = 8500;
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);
+    feed(2, (ht_need_t[]){C1, C2}, 10000);
+    CHECK(pod_ui_wake_ms(&U, 10000) == 500);    // a waiting row: the 2 s quiet's end
+    pod_ui_link(&U, false);
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);     // one that may not take the screen anyway: no edge
+    pod_ui_link(&U, true);
+    CHECK(pod_ui_needs_take(&U, 10500));
+    CHECK(pod_ui_wake_ms(&U, 10800) == 400);    // the dead time's end
+    CHECK(pod_ui_wake_ms(&U, 11300) == 200);    // the text retry
+    pod_ui_needs_text(&U, "c1", "One.");
+    pod_ui_needs_text(&U, "c2", "Two.");
+    CHECK(pod_ui_wake_ms(&U, 11300) > 500);
+    CHECK(ht_needs_send(&U.model.needs, "c1", HT_NEED_CLARIFY, "c-1", 12000));
+    CHECK(pod_ui_wake_ms(&U, 12000 + 79500) == 500);   // the Clarify's 80 s
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -1923,6 +2159,17 @@ int main(void) {
     link_drop_ends_the_wait_and_the_ring();
     roster_rows_carry_host_and_caps();
     apps_switch_off_turns_home_to_tabs();
+    take_and_guards();
+    ring_returns_true();
+    card_over_stack();
+    aside_resets_scroll();
+    row_gone_closes();
+    row_replaced_cancels_contact();
+    needs_off();
+    text_asks();
+    link_down_keeps_rows();
+    no_toast_over_card();
+    wake_edges();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
