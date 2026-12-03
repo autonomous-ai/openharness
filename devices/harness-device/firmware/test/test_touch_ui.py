@@ -60,7 +60,7 @@ code = r'''
 code += defines('CABLE_READ_TOKEN_MAX','ID_MAX','CABLE_NAME_MAX','SWARM_ID_MAX','SWARMS_MAX','CABLE_MAX_AGENTS','MAX_PROJECTS')
 code += defines('CABLE_MAX_APPS','CABLE_APP_ID_MAX')
 code += defines('NOTICES','QUESTION_MAX','OPTION_MAX','PANE_MEMORY_MAX','UI_FONT','Q_ROWS','DRAFT_ROWS',source=source)
-code += defines('FACE_CX', 'BUSY_FUSE_MS', 'CONTINUE_VIEW_MS', source=source)
+code += defines('FACE_CX', 'BUSY_FUSE_MS', source=source)
 code += defines('CABLE_CAP_S', 'CABLE_CAP_V', 'CABLE_CAP_F', 'CABLE_CAP_A', 'CABLE_CAPS_ALL')
 code += '#define NOTICE_TTL_MS 21600000u\n#define ERROR_VIEW_MS 8000u\nstatic void ui_cable_toast(const char *message) { (void)message; }\n'
 if '#define PANE_RESULT_BYTES ' in source:
@@ -84,7 +84,7 @@ static struct {
     view_t needs_from; int needs_offset; bool needs_news, needs_under, needs_turned; int needs_scroll_from;
     view_t boot_view; uint32_t boot_began;
     uint32_t voice_retry_until, error_until;
-    char clarify_request[24], clarify_where[24]; uint32_t clarify_ms; bool clarify_shut;
+    char clarify_request[24], clarify_agent[48]; uint32_t clarify_ms; bool clarify_shut;
     char hint[40];
     ui_link_hint_t link_hint;
     bool machine_view;
@@ -291,7 +291,7 @@ code += function('settings_item') + function('settings_count') + function('hit_c
 code += function('find')
 code += 'static void notice_expire(uint32_t now);\n'
 code += 'static void dispatch(action_t a);\n'
-for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_clarify', 'needs_clarified', 'needs_continue', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
+for name in ['copy', 'recap_preview', 'notice_paged', 'notice_page', 'notice_pages', 'notice_row', 'notice_turn', 'notice_unread', 'needs_bell', 'notice_was_read', 'notice_forget_read', 'notice_flush_reads', 'notice_mark_read', 'habitat_scene_receipt', 'habitat_scene_presented', 'pane_memory', 'pane_memory_apply', 'activity_text', 'host_name', 'face_app', 'agent_allows', 'ensure', 'input_cancel', 'needs_here', 'needs_texts_ask', 'needs_texts_sync', 'view', 'needs_closed', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_enter', 'needs_open', 'notice_open', 'workspace_index', 'face_id', 'tab_id_at', 'tabs_open', 'app_index', 'apps_open', 'hold_picks_app', 'apps_switch', 'apps_from_switch', 'hold_open', 'needs_back', 'needs_return', 'needs_resume', 'message_over', 'needs_face', 'needs_clarify', 'needs_clarified', 'needs_follow', 'needs_step', 'app_pick', 'workspace_failed', 'tab_request', 'tabs_sync', 'ui_scroll_reportable', 'focus_face_for', 'focus_chord', 'focus_put', 'focus_span', 'focus_take', 'focus_rows', 'ui_rows', 'ui_can_display', 'ui_wrap', 'text_in', 'control', 'home_footer', 'footer_control', 'text', 'center', 'render_brand', 'heading', 'question_view', 'question_rows', 'question_move', 'question_text', 'render_question', 'render_choices', 'render_answer_review', 'question_answer', 'send_answer', 'make_action', 'waiting', 'character_mood', 'voice_status', 'status_animated', 'status_speed', 'status_wake_ms', 'needs_guard', 'needs_due', 'surface_tick', 'render_workspace_preview', 'question_prompt', 'is_question', 'focus_bell', 'render_home', 'render_voice', 'render_selection', 'render_form', 'draft_move', 'render_draft', 'render_draft_options', 'render_message', 'ui_swarms_replace', 'ui_workspace_applied', 'ui_land_after_reload', 'ui_set_link_hint']:
     code += function(name)
 code += function('render_settings') + function('ui_visit_state')
 code += function('ui_project_known') + function('ui_focus_project') + function('ui_apply_pending_focus')

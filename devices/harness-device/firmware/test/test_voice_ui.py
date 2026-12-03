@@ -62,7 +62,7 @@ static struct {
     char hint[40];
     bool needs_under, needs_news; int needs_from, needs_offset, notice_count, tab_count; uint32_t last_touch;
     char voice_need[16], selected_tab[64], stop_agent[64];
-    char clarify_request[24], clarify_where[24]; uint32_t clarify_ms; bool clarify_shut;
+    char clarify_request[24], clarify_agent[48]; uint32_t clarify_ms; bool clarify_shut;
     int boot_view; uint32_t boot_began;
     char title[80], message[256], voice_target[64], voice_engine[12], pending_focus[64], pending_machine[64], opening_notice[48], voice_upload[24];
     struct { bool valid, supported, loading, pending, uncertain; uint32_t revision, deadline; int index; char error[120],speech_error[96],agent[64],token[48],request[64]; struct { bool can_text; } item[4]; } q;
@@ -154,7 +154,7 @@ void notice_repage(uint32_t before) { assert(!before); }
 '''
 harness += function('question_view') + function('copy') + function('input_cancel') + function('needs_here') + function('needs_texts_ask') + function('needs_texts_sync') + function('view') + function('voice_close') + function('workspace_failed')
 for name in ['recap_preview', 'needs_closed', 'needs_enter', 'needs_not_sent', 'needs_room', 'needs_emit', 'needs_back',
-             'needs_return', 'needs_resume', 'needs_reached', 'needs_clarify', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
+             'needs_return', 'needs_resume', 'needs_face', 'needs_reached', 'needs_clarify', 'message_over', 'ui_needs_replace', 'ui_needs_forget']:
     harness += function(name)
 dispatch = source.split('case A_VOICE:\n', 1)[1].split('case A_PET:', 1)[0]
 home = source.split('    case A_HOME:\n', 1)[1].split('    case A_AGENTS: {', 1)[0]

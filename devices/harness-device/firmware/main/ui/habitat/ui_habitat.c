@@ -72,7 +72,6 @@
 // A turn heard nothing of for this long is over: the daemon renews a running one with turn.started, an agent outside
 // a pane every REMIND_MS (cli/src/services/devices.ts), which test_touch_ui.py keeps below this.
 #define BUSY_FUSE_MS 25000u
-#define CONTINUE_VIEW_MS 3000u   // Diego, 2026-12-01: how long the message says where to go on after Clarify
 typedef enum {
     HOME,
     AGENTS,
@@ -264,8 +263,8 @@ static EXT_RAM_BSS_ATTR struct {
     char voice_upload[24];   // the upload this voice's start took; "" while it is queued or did not take
     char voice_need[16];     // the needs row that the last voice from NEEDS, or its draft, answers
     // The Clarify pressed last, kept here because its row goes before its answer: its request ("" once that is answered),
-    // the row's app and the time of the press.
-    char clarify_request[24], clarify_where[24];
+    // the row's agent and the time of the press.
+    char clarify_request[24], clarify_agent[48];
     uint32_t clarify_ms;
     bool clarify_shut;       // its page was up as the last list came, and nothing was touched or moved since
     hit_t hits[24];
@@ -865,16 +864,26 @@ static bool needs_resume(void)
     else needs_back();
     return true;
 }
-// Its words reached that agent: the next Needs you row's page, else the agent's face, else where the screen came from. The
-// list without the card comes first; where it was lost, its page does not show again as if nothing had been sent.
+// A card's words reached its agent: that agent's face at once, whatever other rows wait behind the bell (Diego,
+// 2026-12-03). False: the agent is not on the roster, so it has no face.
+static bool needs_face(const char *agent)
+{
+    int i = find(agent);
+    if (i < 0) return false;
+    s.active = i;
+    view(AGENT);
+    return true;
+}
+// Its words reached that agent: its face; one off the roster, the next Needs you row's page, else where the screen came
+// from. The list without the card comes first; where it was lost, its page does not show again as if nothing had been
+// sent.
 static bool needs_reached(const char *agent)
 {
     const ht_need_t *page = ht_needs_page(&needs);
-    int i = find(agent);
     if (!s.needs_under) return false;
+    if (needs_face(agent)) return true;
     if (page && (!strcmp(page->id, s.voice_need) || ht_need_proceeds(page)) && !ht_needs_next(&needs)) page = NULL;
     if (page) needs_return();
-    else if (i >= 0) { s.active = i; view(AGENT); }
     else needs_back();
     return true;
 }
@@ -892,7 +901,7 @@ static void needs_clarify(const char *id)
     uint32_t now = ms();
     ht_needs_send(&needs, row->id, HT_NEED_CLARIFY, send.id, now);
     COPY(s.clarify_request, send.id);
-    COPY(s.clarify_where, row->where);
+    COPY(s.clarify_agent, row->agent);
     s.clarify_ms = now;
 }
 // It reached, and the list without its row was lost: its page does not stay as if nothing had been sent. Under a message
@@ -904,19 +913,6 @@ static void needs_clarified(const char *id)
     if (s.view != NEEDS) ht_needs_aside(&needs);
     else if (ht_needs_next(&needs)) needs_return();
     else needs_back();
-}
-// Clarify reached: its agent asks again in its app, so the message says which (Diego, 2026-12-01). Over the page that is
-// next, or where the screen closed. A row whose list was lost does not come back after it as if nothing had been sent.
-static void needs_continue(void)
-{
-    needs_closed();
-    COPY(s.title, "Clarify");
-    snprintf(s.message, sizeof s.message, "Continue in %s", s.clarify_where[0] ? s.clarify_where : "the app");
-    view(MESSAGE);
-    s.needs_under = true;
-    if (s.needs_from == MESSAGE) s.needs_from = HOME;   // its words are these by now
-    s.error_until = ms() + CONTINUE_VIEW_MS;
-    if (!s.error_until) s.error_until = 1;
 }
 // The message's end, its own or the person's. False: it came over no page.
 static bool message_over(void)
@@ -4950,7 +4946,9 @@ void ui_clarify_result(const char *id, const char *request, bool ok, const char 
         if (ok) needs_clarified(id);
         change();
     }
-    if (mine && ok && here) needs_continue();
+    // Its agent asks again in its app, which the daemon brings forward; an agent off the roster leaves the page or view the
+    // list and the answer left.
+    if (mine && ok && here) needs_face(s.clarify_agent);
     display_unlock();
 }
 static void question_load(const cJSON *questions)

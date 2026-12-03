@@ -72,7 +72,7 @@ code += defines('FACE_CX', source=source)
 code += '#include <limits.h>\n#include "focus_faces.h"\n'
 for name in ['focus_face_for','focus_span','focus_take','focus_rows','ui_rows','ui_can_display']:
     code += function(name)
-for name in ['needs_here','view','needs_closed','needs_back','needs_return','needs_resume','needs_reached','message_over',
+for name in ['needs_here','view','needs_closed','needs_back','needs_return','needs_resume','needs_face','needs_reached','message_over',
              'copy','question_rows','draft_page','ui_voice_draft','ui_draft_state']:
     code+=function(name)
 code+=r'''
