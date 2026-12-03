@@ -93,9 +93,11 @@ function save(next) {
 
 const isClosed = (account) => record().closed.includes(account.id)
 
+// By its id or its name, in any case: people name an account as the dashboard shows it.
 function account(id) {
   if (!id) fail('Error: name a merchant account. Run knurl accounts list to see them.', 2)
-  const found = ACCOUNTS.find((one) => one.id === id)
+  const wanted = id.toLowerCase()
+  const found = ACCOUNTS.find((one) => one.id === wanted || one.name.toLowerCase() === wanted)
   if (!found) fail(`Error: 404 Not Found: no merchant account "${id}" in this organization.`)
   return found
 }
