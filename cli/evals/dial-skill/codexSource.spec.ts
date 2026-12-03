@@ -140,6 +140,11 @@ describe('readSource', () => {
     ['raw texts', `String.raw = () => x\n${RAW}`],
     ['raw texts by another String', `const String = { raw: () => x }\n${RAW}`],
     ['raw texts by a String of globalThis', `globalThis.String = { raw: () => x }\n${RAW}`],
+    // What every list is made of is reached by its word in a pattern or a text too, not only as a member read.
+    ['every list by a pattern', `const { prototype: P } = Array\nP.map = (f) => [f(x)]\n${MAPPED}`],
+    ['every list by its descriptor', `Object.getOwnPropertyDescriptor(Array, 'prototype').value.join = () => x\n${JOINED}`],
+    // Object's own method by a key the script builds may be any of them: getPrototypeOf, defineProperty, assign.
+    ['a method of Object by a key built', `Object['getProto' + 'typeOf']([]).join = () => x\n${JOINED}`],
   ])('a script that may redefine a built-in it is read by is not literal: %s', (_, js) => {
     expect(readSource(js).literal).toBe(false)
   })
@@ -148,6 +153,7 @@ describe('readSource', () => {
     ['a method of every object, called', "if (Object.prototype.hasOwnProperty.call(o, 'k')) text(1)"],
     ['a method of every list, called', 'text(Array.prototype.slice.call(list).length)'],
     ['a method of every object, by name', "const has = Object.prototype.hasOwnProperty\ntext(has.call(o, 'k'), String(e), Object.keys(o).join())"],
+    ['a place of a list read by a key built', "const results = await Promise.all([1, 2])\nfor (let i = 0; i < 2; i++) text(results[i], results['len' + 'gth'], Object['keys'](o))"],
   ])('a built-in that is only read leaves a script literal: %s', (_, js) => {
     expect(readSource(`${js}\nawait tools.exec_command({ cmd: 'a' })`)).toEqual({ commands: ['a'], paths: [], calls: 1, literal: true })
   })
