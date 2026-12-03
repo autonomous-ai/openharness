@@ -71,7 +71,7 @@ only once its welcome lists `needs`, beside at most 10 other names (`needsText` 
 |---|---|---|---|
 | `t` | `"needs"` | | |
 | `total` | int | 0..999 | all rows, for `n/m` past eight |
-| `items` | array | 8 | those that ring, then the newest, sent oldest first; the limits below keep the frame within 7,936 B |
+| `items` | array | 8 | those that ring, then the newest, sent newest first (Diego, 2026-12-03); the limits below keep the frame within 7,936 B |
 | `.id` | string | 1..15 B | a card: its 8 hex digits; a wait: `w` and 8 hex; a pane question: `q` and 8 hex |
 | `.agentId` | string | 1..47 B | a row whose `id` or `agentId` the dial cannot keep whole, or with no text, is not sent |
 | `.name`, `.machine` | string | 39 B | |
