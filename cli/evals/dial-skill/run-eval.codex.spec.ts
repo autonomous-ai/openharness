@@ -605,6 +605,14 @@ describe.concurrent('a pass on a stub', () => {
     expect(() => summarize(b.flow)).toThrow('stub rows: baseline/results.jsonl')
   }))
 
+  it("the committed holdout flow's state is one it takes, on its test split", on(async (b) => {
+    plan(b, {})
+    b.state(JSON.parse(readFileSync(join(import.meta.dirname, 'flow-codex-holdout', '_state.json'), 'utf8')))
+    const { code, err } = await b.run(onStub(b, { ...cases('label-batch-key', 'tracking-signature-fix'), '--split': 'test' }))
+    expect(code, err).toBe(0)
+    expect(b.rows('results.jsonl').map(({ prompt_id }) => prompt_id)).toEqual(['label-batch-key.codex.clean', 'tracking-signature-fix.codex.clean'])
+  }))
+
   it('a torn line is kept apart from the next, and counted as the run it was written for', on(async (b) => {
     plan(b, {})
     mkdirSync(join(b.flow, 'baseline'))
