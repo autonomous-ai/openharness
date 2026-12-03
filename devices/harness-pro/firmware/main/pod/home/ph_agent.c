@@ -2,7 +2,7 @@
 // name centred on top (ph_room_chrome), no dots. A finished or failed agent is not here: its RECAP frame draws the recap (ph_recap.c).
 //   working   WORK scene, a thought with the activity sentence (else the verb) and "<Verb>... m:ss" in green at y 612.
 //   resting   nothing to tell: REST scene and the thought "z z z".
-//   asking    ASK scene bottom left and a speech bubble with the question: no answers, no mic.
+//   asking    ASK scene bottom left and a speech bubble with what it asks (pod_model_asks): no answers, no mic.
 //   offline   REST scene (not dimmed: the canvas has no alpha) and the thought "My machine is offline."
 // A pet moves with the clock (ph_room_next_ms); the status line redraws when its time text changes (pod_time.h).
 #include <ctype.h>
@@ -93,7 +93,7 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
         ph_room_floor(s, cx, foot, 280);
         int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
         int h;
-        speech(s, PH_SPEECH, a->question, 3, NULL, 40, 640, cx, top, &h);
+        speech(s, PH_SPEECH, pod_model_asks(m, a), 3, NULL, 40, 640, cx, top, &h);   // POD_ASKING: never NULL
         return;
     }
     const int cx = 360, foot = 566;

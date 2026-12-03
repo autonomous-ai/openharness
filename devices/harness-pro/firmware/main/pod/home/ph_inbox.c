@@ -4,6 +4,8 @@
 // then the text in at most two rows, the second cut with an ellipsis. Order: the asking agents (model order, their question), then the unread
 // entries newest first (the entry's first sentence). A tap on a row registers POD_A_OPEN_NOTIF with the agent id (the glue resolves it against
 // model->unread); an asking agent has no unread entry: POD_A_FOLLOW, which the glue resolves to an index in model->agents.
+// With needs on, the Needs you rows take the asking agents' place: every row in the frame's order ("asks", its line, the pet of the held agent
+// or else of the row's engine), a tap POD_A_NEED with the row's index and id; then the unread entries of agents that hold no row.
 #include <stdio.h>
 #include <string.h>
 
@@ -20,18 +22,31 @@ enum { BG = PH_ROOM_BG, TOP = 120, PITCH = 170, SHOWN = 3, ROW_H = 150, AV_X = 6
 enum { BUB_FILL = PH_LETTER, INK = PH_LETTER_INK, META = PH_LETTER_WHO, AV_FILL = PH_RAISED, HEAD_INK = PH_ROOM_INK, HEAD_MUTED = PH_ROOM_MUTED };
 static const ht_pro_font_t *const MSG = &ph_sb_32, *const META_F = &ph_sb_22;
 
-typedef struct { const pod_agent_t *a; const pod_unread_t *u; int unread_index; } item_t;
+// need: a Needs you row (a may be NULL: its agent is off the roster); else u: an unread entry; else a: an asking agent.
+typedef struct { const pod_agent_t *a; const pod_unread_t *u; int unread_index; const ht_need_t *need; } item_t;
 
+static bool holds_row(const pod_model_t *m, const char *agent)
+{
+    for (int i = 0; i < m->needs.count; i++)
+        if (!strcmp(m->needs.row[i].agent, agent)) return true;
+    return false;
+}
+
+// The order pod_notice_count counts, so Home's card and this list agree (A1).
 static int collect(const pod_model_t *m, item_t out[MAX_ITEMS])
 {
     int n = 0;
-    for (int i = 0; i < m->agent_count && n < MAX_ITEMS; i++)
-        if (pod_model_eff(m, &m->agents[i]) == POD_ASKING) out[n++] = (item_t){&m->agents[i], NULL, -1};
+    if (m->needs_on)   // a proceeding card is a row too
+        for (int i = 0; i < m->needs.count && n < MAX_ITEMS; i++) out[n++] = (item_t){pod_model_find(m, m->needs.row[i].agent), NULL, -1, &m->needs.row[i]};
+    else
+        for (int i = 0; i < m->agent_count && n < MAX_ITEMS; i++)
+            if (pod_model_eff(m, &m->agents[i]) == POD_ASKING) out[n++] = (item_t){&m->agents[i], NULL, -1, NULL};
     const int first = n;
     for (int i = 0; i < m->unread_count && n < MAX_ITEMS; i++) {
         const pod_agent_t *ag = pod_model_find(m, m->unread[i].agent);
-        if (ag && pod_model_eff(m, ag) == POD_ASKING) continue;   // it is listed above by its question; the entry waits for when it stops asking
-        out[n++] = (item_t){ag, &m->unread[i], i};
+        // listed above by its row or its question; the entry waits for when that goes
+        if (m->needs_on ? holds_row(m, m->unread[i].agent) : ag && pod_model_eff(m, ag) == POD_ASKING) continue;
+        out[n++] = (item_t){ag, &m->unread[i], i, NULL};
     }
     for (int i = first + 1; i < n; i++) {   // newest first by the entries' own times (a stable insertion sort; the model already keeps them so)
         item_t it = out[i];
@@ -44,14 +59,14 @@ static int collect(const pod_model_t *m, item_t out[MAX_ITEMS])
 
 int ph_inbox_pitch(void) { return PITCH; }
 
-// The notice's one-line text: an entry's first sentence ("Done"/"Failed" when it has none), an asking agent's question.
+// The notice's one-line text: an entry's first sentence ("Done"/"Failed" when it has none), a row's line, an asking agent's question.
 static void item_line(const item_t *it, char *out, size_t cap)
 {
     if (it->u) {
         ph_first_sentence(out, cap, it->u->text);
         if (!out[0]) snprintf(out, cap, "%s", it->u->kind == POD_UNREAD_FAILED ? "Failed" : "Done");
     } else {
-        snprintf(out, cap, "%s", it->a->question);
+        snprintf(out, cap, "%s", it->need ? it->need->text : it->a->question);
         for (char *c = out; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
         pod_utf8_trim(out);
     }
@@ -63,8 +78,9 @@ int ph_notices_top(const pod_model_t *m, int max, ph_notice_line_t *out)
     const int n = collect(m, it);
     int k = 0;
     for (; k < n && k < max; k++) {
-        out[k].engine = it[k].a ? it[k].a->engine : NULL;
-        out[k].name = it[k].a ? it[k].a->name : it[k].u ? it[k].u->name : "";
+        const ht_need_t *r = it[k].need;
+        out[k].engine = it[k].a ? it[k].a->engine : r ? r->engine : NULL;
+        out[k].name = r && r->name[0] ? r->name : it[k].a ? it[k].a->name : it[k].u ? it[k].u->name : "";
         item_line(&it[k], out[k].text, sizeof out[k].text);
     }
     return k;
@@ -113,18 +129,19 @@ static void row(pod_out_frame_t *f, const pod_model_t *m, const item_t *it, int 
 {
     ht_scene_t *s = f->scene;
     const pod_agent_t *a = it->a;
+    const ht_need_t *r = it->need;
     char text[POD_UNREAD_TEXT > 320 ? POD_UNREAD_TEXT : 320], rows[3][POD_ROW_MAX], age[12];
-    const char *name, *engine = a ? a->engine : NULL;
+    const char *name, *engine = a ? a->engine : r ? r->engine : NULL;
     if (it->u) {
         ph_first_sentence(text, sizeof text, it->u->text);
         int32_t d = (int32_t)(m->clock_ms - it->u->at_ms);
         pod_fmt_age(age, sizeof age, d > 0 ? (uint32_t)d / 1000 : 0);
         name = a && a->name[0] ? a->name : it->u->name[0] ? it->u->name : "Agent";
     } else {
-        snprintf(text, sizeof text, "%s", a->question);
+        snprintf(text, sizeof text, "%s", r ? r->text : a->question);
         for (char *c = text; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
         snprintf(age, sizeof age, "%s", "asks");
-        name = a->name[0] ? a->name : "Agent";
+        name = r && r->name[0] ? r->name : a && a->name[0] ? a->name : "Agent";
     }
     const int tw = BUB_W - 2 * PAD_X, n = two_rows(text, tw, rows);
     const int h = PAD_TOP + NAME_H + 4 + n * MSG_PITCH + PAD_BOT;
@@ -143,9 +160,10 @@ static void row(pod_out_frame_t *f, const pod_model_t *m, const item_t *it, int 
     ht_pro_text(s, BUB_X + BUB_W - PAD_X - aw, ly, aw + 2, META_F, C(META), age);
     for (int i = 0; i < n; i++) ht_pro_text(s, BUB_X + PAD_X, ly + NAME_H + 4 + i * MSG_PITCH, tw, MSG, C(INK), rows[i]);
 
-    // A row with an unread entry marks it read (OPEN_NOTIF); an asking agent has none: FOLLOW opens it by id.
+    // A Needs you row opens its page (NEED); a row with an unread entry marks it read (OPEN_NOTIF); an asking agent has none: FOLLOW opens it by id.
     const int hy = y - (PITCH - ROW_H) / 2, hh = PITCH;
-    if (it->u) pod_hit_add_id(f, 0, hy < 0 ? 0 : hy, POD_W, hh, POD_A_OPEN_NOTIF, it->unread_index, it->u->agent);
+    if (r) pod_hit_add_id(f, 0, hy < 0 ? 0 : hy, POD_W, hh, POD_A_NEED, (int)(r - m->needs.row), r->id);
+    else if (it->u) pod_hit_add_id(f, 0, hy < 0 ? 0 : hy, POD_W, hh, POD_A_OPEN_NOTIF, it->unread_index, it->u->agent);
     else pod_hit_add_id(f, 0, hy < 0 ? 0 : hy, POD_W, hh, POD_A_FOLLOW, (int)(a - m->agents), a->id);
 }
 
