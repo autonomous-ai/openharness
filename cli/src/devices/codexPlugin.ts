@@ -45,7 +45,7 @@ const PLUGIN_PREFIX = `plugins/${PLUGIN_NAME}/`
 /** `plugin add` copies the plugin into Codex's cache. A local `marketplace add` copies nothing, it only records the
  *  folder in config.toml (marketplace_add.rs), yet keeps the copy's bound, which costs nothing when it answers; the
  *  version and a remove only read or write config.toml. */
-const COPY_MS = 60_000
+export const COPY_MS = 60_000
 const LOCAL_MS = 15_000
 const UNSUPPORTED: CodexFailure = { ok: false, step: 'unsupported', error: `Codex ${MIN_CODEX} or later is needed.` }
 const LAUNCHER: CodexFailure = { ok: false, step: 'launcher', error: 'Harness cannot run this codex launcher.' }

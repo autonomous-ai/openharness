@@ -4,12 +4,16 @@
 // record whether a dial attached here once, the version that last set it up and the Orca homes it turned on. Harness's
 // extension (vscodeExtensionSetup.ts), in VS Code and in Cursor, reads and saves each editor's version through it too,
 // and Orca's own plugin its versions, so the record has one writer. Each of these moments also looks at the engines'
-// commands that were left, whichever process left them, and while one is, so does each minute.
+// commands that were left, whichever process left them, and while one is, so does each minute. The Codex step reads the
+// process table only while a home's swap is due, and passes again once a command of Codex's that Harness runs ends.
 import type { ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
+import { COPY_MS } from '../devices/codexPlugin.js'
 import { writePluginTrust } from '../devices/codexPluginTrust.js'
+import { codexMayRun } from '../devices/codexRunning.js'
 import { readPluginHomes } from '../devices/dialSkillFiles.js'
 import { watchLeftCommands } from '../lib/engineCommand.js'
 import { engineRuns } from '../lib/engineRuns.js'
+import { listProcesses } from '../lib/sessionSearch/externals/support.js'
 import type { RolloutOwner } from './codexRolloutHome.js'
 import { CODEX_SETUP_COUNTS, createDialCodexPluginSetup } from './dialCodexPluginSetup.js'
 import { createDialHomeSetup, type DialHomeSetup, type DialHomeSetupDeps } from './dialHomeSetup.js'
@@ -77,6 +81,10 @@ export function createDialSetup(deps: DialSetupDeps): DialSetup {
     record: (home, version) => homes.recordCodexPlugin(home, version),
     trust: writePluginTrust,
     held: async () => await runs.hold('codex', 0) !== null,
+    codexRuns: () => codexMayRun({ processes: listProcesses, own: async () => (await runs.running('codex')).flatMap(({ pid }) => pid === null ? [] : [pid]) }),
+    // COPY_MS: the longest time a command of Codex's this setup runs is given, so one within it ends, or is past it, by then.
+    free: async () => await runs.hold('codex', COPY_MS) === null,
+    log: deps.log,
     now: deps.now,
     count: (kind, reason) => codexCount('codex', kind, reason),
   })
