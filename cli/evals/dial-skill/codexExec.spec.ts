@@ -1382,6 +1382,17 @@ describe('a brief codex beside a run with a login', () => {
     expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
   })
 
+  it('is aged by the looks that see it where its start cannot be read', async () => {
+    const b = await hung()
+    const unread = { ...brief(77, 2), start: '' }
+    b.look(MULTICA, unread)
+    expect([b.runner.interrupted()!.beside, b.lines]).toEqual([{ seen: [once(77, 2)], more: 0 }, []])
+    b.look(MULTICA, unread)
+    b.look(MULTICA)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+  })
+
   it('is written down when its start is 1 s old', async () => {
     const b = await hung()
     b.look(MULTICA, brief(77, 1))
