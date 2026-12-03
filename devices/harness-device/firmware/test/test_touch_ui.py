@@ -1259,11 +1259,13 @@ static void needs_face_checks(const char *dir) {
     // A needs row keeps no read mark: every row of the inbox read, it still has its bell.
     for(int i=0;i<s.notice_count;i++) s.notice[i].read_on_dial=true;
     scene_take(); assert(needs_bell(face_id())==1 && status_is(HT_BELL " 1"));
-    // Two cards of one agent: one. Two agents: two, one of them on no roster.
+    // The bell counts rows, as the page's k/N does: two cards of one agent are two (Diego, 2026-12-03). Two agents: two,
+    // one of them on no roster. Rows the daemon has past the ones it sent count too.
     reset(); ht_need_t two[2]={need("0000000a","b","Which theme?",false),need("0000000b","b","And which font?",false)};
-    ui_needs_replace(two,2,2); scene_take(); assert(needs_bell(face_id())==1 && status_is(HT_BELL " 1"));
+    ui_needs_replace(two,2,2); scene_take(); assert(needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
     COPY(two[1].agent,"off-roster"); ui_needs_replace(two,2,2); scene_take();
     assert(needs_bell(face_id())==2 && status_is(HT_BELL " 2"));
+    ui_needs_replace(two,2,3); scene_take(); assert(needs_bell(face_id())==3 && status_is(HT_BELL " 3"));
     // A pane question has a question row and a needs row: one agent, one. A proceeding card counts too.
     reset(); ht_need_t pane=need("q0000001","b","Which theme?",false); pane.kind=HT_NEED_PANE; pane.act=0;
     ui_question_show("b","Site","M2","q-1",NULL,false); ui_needs_replace(&pane,1,1); assert(needs_bell(face_id())==1);
