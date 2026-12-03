@@ -176,9 +176,13 @@ def main():
     if args.step_summary:
         with args.step_summary.open("a") as handle:
             handle.write(step_summary(summary))
-    warning = args.hints and hints_warning(summary["verified_files"], json.loads(args.hints.read_text()))
-    if warning:
-        print(warning)
+    if args.hints:
+        try:
+            warning = hints_warning(summary["verified_files"], json.loads(args.hints.read_text()))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            warning = f"::warning title=e2e timing hints::{args.hints} could not be read ({type(error).__name__})"
+        if warning:
+            print(warning)
     print(f"Verified {summary['files']} {args.suite} files exactly once: {summary['passed']} passed, "
           f"{summary['skipped']} skipped, {summary['todo']} todo across {args.shards} shards")
     return 0
