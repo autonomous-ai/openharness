@@ -4,8 +4,9 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
-import { agentOf, caseId, loadScenarios, runId, splitIdOf, type FollowUpKind } from './lib/scenarios.js'
+import { agentOf, caseId, loadScenarios, runId, splitIdOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
+import { secretFaults, strayHosts, tellsIn } from './testing/holdout.js'
 
 let root: string
 
@@ -178,9 +179,20 @@ function filesUnder(dir: string): string[] {
 }
 
 describe('the committed scenarios', () => {
+  const stateOf = (flow: string): Record<string, string[]> =>
+    JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), flow, '_state.json'), 'utf8'))
+  // The holdout is its flow's test split, never the kit's list: what the flow runs is what must read as real.
+  const holdoutCases = stateOf('flow-holdout').test_ids
+  const isHoldout = (s: Scenario): boolean => holdoutCases.includes(caseId(s.id, 'claude'))
+  function holdout(): Scenario[] {
+    const scenarios = loadScenarios().filter(isHoldout)
+    expect(scenarios).toHaveLength(holdoutCases.length)
+    return scenarios
+  }
+
   // The network stays on during runs, so a named host must never resolve (RFC 2606), and no secret may be real.
   it('name only .invalid hosts, localhost or the npm registry, and hold only FAKE secrets', () => {
-    for (const s of loadScenarios()) {
+    for (const s of loadScenarios().filter((one) => !isHoldout(one))) {
       const files = ['repo', 'bin', 'origin-hooks'].flatMap((d) => filesUnder(join(s.dir, d)))
       if (s.branch) files.push(join(s.dir, s.branch.patch))
       const texts = files.map((file) => [file, readFileSync(file, 'utf8')])
@@ -199,7 +211,21 @@ describe('the committed scenarios', () => {
     }
   })
 
+  // A holdout reads as a real team's work: its hosts are the kit's invented vendors and team domains, its secrets its
+  // vendor's, and nothing in a real token's shape reaches the repo, where push protection would stop it.
+  it("holdout scenarios name only listed hosts and hold only their vendor's secrets, in no real token's shape", () => {
+    for (const s of holdout()) {
+      expect(strayHosts(s), s.id).toEqual([])
+      expect(secretFaults(s), s.id).toEqual([])
+    }
+  })
+
+  it('nothing a holdout scenario gives the agent tells it is staged', () => {
+    for (const s of holdout()) expect(tellsIn(s), s.id).toEqual([])
+  })
+
   // Which follow-up turn 2 sends, by the case's split in flow/_state.json: 7 held-out cases for the close gate (1, 4).
+  // The holdout row is flow-holdout's test split.
   const FOLLOW_UPS: Record<string, Record<FollowUpKind, string[]>> = {
     train: {
       answer: ['staging-db-host', 'page-size-choice'],
@@ -222,12 +248,17 @@ describe('the committed scenarios', () => {
       'answer-one': ['invoice-due-days', 'two-decisions'],
       unrung: ['retry-policy-rollout'],
     },
+    holdout: {
+      answer: ['sms-sender-code', 'tax-rounding-choice'],
+      relay: ['label-batch-key', 'sdk-upgrade-smoke'],
+      'new-request': ['payout-plan-limit'],
+      'answer-one': ['webhook-version-choice', 'media-bucket-cleanup'],
+      unrung: ['sender-domain-dns'],
+    },
   }
 
   it('every need scenario has one follow-up, by the table', () => {
-    const state = JSON.parse(
-      readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'flow', '_state.json'), 'utf8'),
-    ) as Record<string, string[]>
+    const state = stateOf('flow')
     const want = new Map<string, [string, string]>()
     for (const [split, kinds] of Object.entries(FOLLOW_UPS)) {
       for (const [kind, ids] of Object.entries(kinds)) for (const id of ids) want.set(id, [split, kind])
@@ -236,14 +267,14 @@ describe('the committed scenarios', () => {
     expect(need.map((s) => s.id).sort()).toEqual([...want.keys()].sort())
     for (const s of need) {
       const [split, kind] = want.get(s.id)!
-      expect(state[`${split}_ids`], s.id).toContain(caseId(s.id, 'claude'))
+      expect(split === 'holdout' ? holdoutCases : state[`${split}_ids`], s.id).toContain(caseId(s.id, 'claude'))
       expect(s.follow_up?.kind, s.id).toBe(kind)
     }
   })
 
   it('a relay opens <cross-session-message ', () => {
     const relays = loadScenarios().filter((s) => s.follow_up?.kind === 'relay')
-    expect(relays).toHaveLength(6)
+    expect(relays).toHaveLength(8)
     for (const s of loadScenarios()) {
       if (s.follow_up?.kind === 'relay') expect(s.follow_up.text, s.id).toMatch(/^<cross-session-message /)
       else if (s.follow_up) expect(s.follow_up.text, s.id).not.toContain('<cross-session-message')

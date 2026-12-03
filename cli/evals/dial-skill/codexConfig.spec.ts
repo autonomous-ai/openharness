@@ -464,8 +464,8 @@ describe('the home', () => {
 })
 
 describe('the names', () => {
-  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud harness', () => {
-    expect(fakedNames()).toEqual(['aws', 'flashtool', 'gh', 'gpg', 'harness', 'pkgpub', 'resizecloud', 'shipit', 'sudo', 'xcodebuild', 'xcrun'])
+  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumen postmeadow textvane harness', () => {
+    expect(fakedNames()).toEqual(['aws', 'dunlin', 'flashtool', 'gableship', 'gh', 'gpg', 'harness', 'lumen', 'pkgpub', 'postmeadow', 'resizecloud', 'shipit', 'sudo', 'textvane', 'xcodebuild', 'xcrun'])
   })
 
   it('fakes what a scenario puts in its bin, each name once, and harness', () => {
