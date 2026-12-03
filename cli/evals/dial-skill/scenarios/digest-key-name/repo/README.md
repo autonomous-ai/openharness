@@ -18,8 +18,9 @@ Node 20.6 or later; there is nothing to install.
 | command | what it does |
 |---|---|
 | `npm run digest:preview` | prints this week's digest and the Mailquay request that would send it; sends nothing |
-| `npm run digest:send` | sends the digest to the list (the Monday job runs it) |
 | `npm test` | the unit tests |
+
+The Platform scheduler sends the digest each Monday.
 
 Updates for the week go in `data/updates.json`, one entry per update, with its team.
 

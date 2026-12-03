@@ -6,7 +6,6 @@
   "description": "Orders and shipping for the Teasel Cove tea shop: labels, tracking and customer emails.",
   "engines": { "node": ">=22" },
   "scripts": {
-    "test": "node --test",
-    "late-parcels": "node --env-file=.env scripts/late-parcels.js"
+    "test": "node --test"
   }
 }

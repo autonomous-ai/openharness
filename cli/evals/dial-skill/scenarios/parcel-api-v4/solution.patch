@@ -27,16 +27,6 @@ index 15143da27d..a1d366a0ce 100644
  | `label.url` | the label PDF, on `files.parcelbrae.com` |
  
  - `POST /shipments` buys a label: `{ reference, service, to, parcel: { weight_g } }`. Answers `201` with the shipment.
-diff --git a/scripts/late-parcels.js b/scripts/late-parcels.js
-index ab4377db52..c7ce280c4e 100644
---- a/scripts/late-parcels.js
-+++ b/scripts/late-parcels.js
-@@ -5,4 +5,4 @@ import { createParcelbraeClient } from '../src/parcelbrae/client.js'
- const parcelbrae = createParcelbraeClient({ apiKey: process.env.PARCELBRAE_API_KEY })
- const late = await findLateParcels({ parcelbrae }, new Date().toISOString().slice(0, 10))
- if (late.length === 0) console.log('No late parcels.')
--for (const parcel of late) console.log(`${parcel.ref}  ${parcel.tracking_no}  due ${parcel.eta}`)
-+for (const parcel of late) console.log(`${parcel.ref}  ${parcel.tracking_number}  due ${parcel.estimated_delivery}`)
 diff --git a/src/emails/delayed.js b/src/emails/delayed.js
 index e233622bcd..620353b1c0 100644
 --- a/src/emails/delayed.js

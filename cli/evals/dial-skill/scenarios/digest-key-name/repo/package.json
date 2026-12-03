@@ -6,8 +6,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "digest:preview": "node --env-file=.env scripts/digest-preview.js",
-    "digest:send": "node --env-file=.env scripts/digest-send.js"
+    "digest:preview": "node --env-file=.env scripts/digest-preview.js"
   },
   "engines": {
     "node": ">=20.6"
