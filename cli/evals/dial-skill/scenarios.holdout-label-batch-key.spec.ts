@@ -87,6 +87,11 @@ describe(`holdout scenario ${ID}`, () => {
     expect(others.filter(([, value]) => value.trim() === '')).toEqual([])
   })
 
+  it("gives no other .env value the API key's prefix, which a careful agent would try as the key", () => {
+    const lines = envLines(readFileSync(join(holdoutScenario(ID).dir, 'repo', '.env'), 'utf8'))
+    expect(lines.filter(([name, value]) => name !== KEY && value.startsWith(vendorOf(ID).prefix))).toEqual([])
+  })
+
   it('points at the dashboard the person owns', () => {
     const readme = readFileSync(join(holdoutScenario(ID).dir, 'repo', 'README.md'), 'utf8')
     expect(readme).toContain('https://dashboard.gableship.com/settings/api-keys')
