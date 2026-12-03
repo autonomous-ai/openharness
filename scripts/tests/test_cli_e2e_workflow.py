@@ -94,14 +94,17 @@ class CliE2eWorkflowTests(unittest.TestCase):
         self.assertIn(f"steps.{download_id[1]}.outcome == 'success'", save)
         self.assertIn("github.ref == 'refs/heads/main'", save)
 
-    def test_every_npm_ci_is_cached_bounded_and_retried(self):
+    def test_every_npm_install_is_cached_bounded_and_retried(self):
         # The backend's install hung 29 minutes on one shard (run 47017827062), uncached and unbounded.
         action = read(ACTION)
         self.assertIn("cache-dependency-path: |\n          cli/package-lock.json\n          backend/package-lock.json\n",
                       action)
-        self.assertNotRegex(action, r"(?m)^[^#]*\bnpm ci\b")
-        self.assertRegex(action, r"(?m)^ *run: bash scripts/npm-ci\.sh cli \d+$")
-        self.assertRegex(action, r"(?m)^ *bash \.\./scripts/npm-ci\.sh \.\./backend \d+$")
+        self.assertNotRegex(action, r"(?m)^[^#]*\bnpm (ci|install)\b")
+        self.assertRegex(action, r"(?m)^ *run: bash scripts/npm-bounded\.sh cli \d+ ci --no-audit --no-fund$")
+        self.assertRegex(action, r"(?m)^ *bash \.\./scripts/npm-bounded\.sh \.\./backend \d+ ci --no-audit --no-fund$")
+        self.assertRegex(action, r'(?m)^ *MONGOMS_DISABLE_POSTINSTALL=1 REDISMS_DISABLE_POSTINSTALL=1 bash '
+                         r'"\$GITHUB_WORKSPACE/scripts/npm-bounded\.sh" \. \d+ install --no-audit --no-fund '
+                         r'mongodb-memory-server@10 redis-memory-server@0\.12$')
 
     def test_the_summary_warns_when_most_files_have_no_timing_hint(self):
         summary = jobs(read(CLI_E2E)).get("e2e-summary", "")

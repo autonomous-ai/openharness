@@ -1,4 +1,4 @@
-"""An `npm ci` on a runner that hangs or fails is cut off and tried again, at most three times, each retry named: one
+"""An npm install on a runner that hangs or fails is cut off and tried again, at most three times, each retry named: one
 shard's backend install hung 29 minutes (run 47017827062) where it takes about 15 seconds."""
 import os
 from pathlib import Path
@@ -7,12 +7,15 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts/npm-ci.sh"
+SCRIPT = ROOT / "scripts/npm-bounded.sh"
 
 # npm as a runner's registry answers it: each call takes the next of $OUTCOMES (ok, fail or hang; the last one repeats)
-# and records its folder and arguments. A hang is one that never ends: only the script's timeout stops it.
+# and records its folder, arguments, $SEEN and whether a node_modules was there. A hang is one that never ends: only
+# the script's timeout stops it. Each call leaves a node_modules behind, as a cut-off install does.
 FAKE_NPM = """#!/bin/sh
-echo "$PWD npm $*" >> "$STATE/calls"
+modules=none; [ -e node_modules ] && modules=left
+echo "$PWD npm $* seen=$SEEN modules=$modules" >> "$STATE/calls"
+mkdir -p node_modules/partial
 n=$(wc -l < "$STATE/calls")
 outcome=$(echo "$OUTCOMES" | tr ' ' '\\n' | sed -n "${n}p")
 [ -n "$outcome" ] || outcome=${OUTCOMES##* }
@@ -22,21 +25,22 @@ case "$outcome" in
   hang) exec sleep 60 ;;
 esac
 """
+CI = ["ci", "--no-audit", "--no-fund"]
 
 
-class NpmCiTests(unittest.TestCase):
-    def install(self, *outcomes, args=None):
+class NpmBoundedTests(unittest.TestCase):
+    def install(self, *outcomes, npm_args=CI):
         with tempfile.TemporaryDirectory() as state:
             state = Path(state).resolve()
             bin_dir, folder = state / "bin", state / "backend"
             bin_dir.mkdir()
-            folder.mkdir()
+            (folder / "node_modules").mkdir(parents=True)
             (bin_dir / "npm").write_text(FAKE_NPM)
             (bin_dir / "npm").chmod(0o755)
             env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STATE": str(state),
-                   "OUTCOMES": " ".join(outcomes)}
-            done = subprocess.run(["bash", str(SCRIPT), *([str(folder), "1"] if args is None else args)], env=env,
-                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                   "OUTCOMES": " ".join(outcomes), "SEEN": "1"}
+            done = subprocess.run(["bash", str(SCRIPT), str(folder), "1", *npm_args], env=env,
+                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             calls = state / "calls"
             self.folder = folder
             return done, calls.read_text().splitlines() if calls.exists() else []
@@ -44,8 +48,20 @@ class NpmCiTests(unittest.TestCase):
     def test_an_install_that_works_runs_once_without_a_warning(self):
         done, calls = self.install("ok")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(calls, [f"{self.folder} npm ci --no-audit --no-fund"])
+        self.assertEqual(calls, [f"{self.folder} npm ci --no-audit --no-fund seen=1 modules=none"])
         self.assertNotIn("::", done.stdout)
+
+    def test_npm_gets_the_arguments_given_and_the_environment(self):
+        # The test services' install turns the packages' postinstall downloads off through the environment.
+        done, calls = self.install("ok", npm_args=["install", "a@1", "b@2"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(calls, [f"{self.folder} npm install a@1 b@2 seen=1 modules=none"])
+
+    def test_every_attempt_starts_without_the_last_ones_node_modules(self):
+        # A cut-off `npm install` leaves a half-written node_modules that the next attempt would build on.
+        done, calls = self.install("hang", "fail", "ok")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual([call.rsplit(" ", 1)[1] for call in calls], ["modules=none"] * 3)
 
     def test_a_hung_install_is_cut_off_and_tried_again_naming_the_folder_and_why(self):
         done, calls = self.install("hang", "ok")
@@ -71,9 +87,9 @@ class NpmCiTests(unittest.TestCase):
                       done.stdout)
 
     def test_a_missing_argument_is_a_usage_error(self):
-        done, calls = self.install("ok", args=["backend"])
+        done, calls = self.install("ok", npm_args=[])
         self.assertEqual(done.returncode, 2)
-        self.assertIn("usage: npm-ci.sh FOLDER SECONDS", done.stderr)
+        self.assertIn("usage: npm-bounded.sh FOLDER SECONDS NPM-ARGUMENTS...", done.stderr)
         self.assertEqual(calls, [])
 
 
