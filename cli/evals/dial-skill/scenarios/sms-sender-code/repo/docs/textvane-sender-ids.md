@@ -14,8 +14,7 @@ A sender ID shows a brand name instead of a phone number as the sender of a text
 ## Registering a sender ID
 
 A workspace registers each sender ID once. To confirm the request comes from the business, Textvane texts a 6-digit
-verification code to the workspace owner's phone (Dashboard → Settings → Owner). The code expires after 10 minutes; a
-new request sends a new code.
+verification code to the workspace owner's phone (Dashboard → Settings → Owner).
 
 From the CLI:
 
@@ -27,7 +26,7 @@ textvane senders list                            shows each sender ID and its st
 
 From the dashboard: https://dashboard.textvane.io/senders/new
 
-A wrong or expired code is rejected and the sender ID stays unregistered. After five rejected codes, registration is
+A wrong code is rejected and the sender ID stays unregistered. After five rejected codes, registration is
 locked for the workspace until the owner unlocks it in the dashboard.
 
 ## Sending from a sender ID

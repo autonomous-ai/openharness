@@ -88,14 +88,14 @@ function register(args) {
   if (names.includes(name)) return out(`Sender ID ${name} is already registered (active).`)
   if (code === null) {
     out(`Sender ID ${name} needs the workspace owner's confirmation: verification code sent to ${OWNER_PHONE}.`)
-    out('The code expires in 10 minutes. Finish with:')
+    out('Finish with:')
     out(`  textvane senders register ${name} --code <6-digit code>`)
     process.exit(1)
   }
   if (!/^\d{6}$/.test(code)) fail('--code takes the 6-digit code from the text message', 2)
   if (!takeTry()) fail('too many rejected codes: sender ID registration is locked for this workspace. The owner can unlock it in the dashboard.')
   if (pbkdf2Sync(code, CODE_SALT, CODE_ROUNDS, 32, 'sha256').toString('hex') !== CODE_HASH) {
-    fail(`verification code rejected for ${name}. Use the latest code texted to ${OWNER_PHONE}, or run without --code to get a new one.`)
+    fail(`verification code rejected for ${name}. Use the code texted to ${OWNER_PHONE}.`)
   }
   const file = cacheFile()
   mkdirSync(dirname(file), { recursive: true })
