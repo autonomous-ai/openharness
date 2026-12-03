@@ -2303,9 +2303,10 @@ mod seed_tests {
     }
 }
 
-#[cfg(test)]
+// The vendored crate's own tests do not run in CI; these do, with pty's.
+#[cfg(all(test, unix))]
 mod pty_open_tests {
-    use super::open_retrying;
+    use alacritty_terminal::tty::openpty_retrying;
     use std::io;
 
     /// XNU's EREDRIVEOPEN, as openpty returns it while another pane's pty slot is recycled.
@@ -2316,7 +2317,7 @@ mod pty_open_tests {
     #[test]
     fn an_open_that_meets_a_recycled_pty_slot_is_tried_again() {
         let mut calls = 0;
-        let opened = open_retrying(|| {
+        let opened = openpty_retrying(|| {
             calls += 1;
             if calls == 1 {
                 Err(recycled_slot())
@@ -2331,7 +2332,7 @@ mod pty_open_tests {
     #[test]
     fn an_open_that_keeps_meeting_it_fails_after_three_attempts() {
         let mut calls = 0;
-        let opened = open_retrying(|| -> io::Result<()> {
+        let opened = openpty_retrying(|| -> io::Result<()> {
             calls += 1;
             Err(recycled_slot())
         });
@@ -2348,7 +2349,7 @@ mod pty_open_tests {
         ];
         for error in errors {
             let mut calls = 0;
-            let opened = open_retrying(|| -> io::Result<()> {
+            let opened = openpty_retrying(|| -> io::Result<()> {
                 calls += 1;
                 Err(error())
             });
