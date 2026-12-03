@@ -219,11 +219,12 @@ static const pod_frame_t *top(const pod_ui_t *u) { return u->nav.depth ? &u->nav
 static int iabs(int v) { return v < 0 ? -v : v; }
 
 // The notice toast shows only over a room (Agent or Recap) and never for the agent that room is: not over Home, Notices, Talk (recording or
-// sending) or the update. The entry stays unread whatever happens to the toast.
+// sending), the update or the card screen. The entry stays unread whatever happens to the toast.
 static bool toast_fits(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    return u->ban_on && !u->ota && f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP) && strcmp(f->agent, u->ban_agent);
+    return u->ban_on && !u->ota && !u->nav.card.up && f && (f->view == POD_V_AGENT || f->view == POD_V_RECAP) &&
+           strcmp(f->agent, u->ban_agent);
 }
 
 static bool scrolls(const pod_ui_t *u)
@@ -613,6 +614,7 @@ static uint32_t unit_ms(const pod_ui_t *u)
     return 1000;
 }
 
+static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge);
 // Milliseconds to the next edge: the pet's own next step (the screen says which pet, scene and extra animation) while
 // one is on screen, else the next beat of unit_ms.
 static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
@@ -639,7 +641,7 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
                (int32_t)(now_ms - pod_ui_banner_shown_ms(u)) < POD_TOAST_SLIDE_MS) {   // a toast that stays: its bar is still, only the slide-in moves
         if (edge > 66) edge = 66;
     }
-    return edge;
+    return needs_edge(u, now_ms, edge);
 }
 
 uint32_t pod_ui_wake_ms(const pod_ui_t *u, uint32_t now_ms) { return edge_ms(u, now_ms); }
@@ -899,3 +901,141 @@ bool pod_ui_notif_seen(pod_ui_t *u, const char *agent_id, const char *token)
 }
 
 int pod_ui_take_reads(pod_ui_t *u, pod_read_out_t out[], int max) { return pod_model_take_reads(&u->model, out, max); }
+
+// ---- Needs you cards ---------------------------------------------------------------------------------------
+
+bool pod_ui_card_up(const pod_ui_t *u) { return u->nav.card.up; }
+
+// What a row waits for before it takes the screen. No touch yet since the boot leaves no touch to wait out.
+static ht_needs_guard_t needs_guard(const pod_ui_t *u, uint32_t now_ms)
+{
+    return (ht_needs_guard_t){
+        .connected = u->model.linked,
+        .updating = u->ota,
+        .voice = pod_ui_talking(u),
+        .finger = u->down,
+        .last_touch = u->touched ? u->last_touch_ms : now_ms - HT_NEEDS_QUIET_MS,
+    };
+}
+
+// Whether a slot holds that id and its text is not here: an ask for any other id is for nobody.
+static bool text_wanted(const ht_need_texts_t *t, const char *id)
+{
+    for (int i = 0; i < 2; i++)
+        if (id[0] && !t->slot[i].held && !strcmp(t->slot[i].id, id)) return true;
+    return false;
+}
+// Keeps the asks still wanted, then adds these. Every one kept names one of the two slots, so there are never more than two.
+static void text_asks_add(pod_ui_t *u, char ask[2][16], int n)
+{
+    int k = 0;
+    for (int i = 0; i < u->text_asks; i++)
+        if (text_wanted(&u->model.texts, u->text_ask[i])) memmove(u->text_ask[k++], u->text_ask[i], sizeof u->text_ask[0]);
+    for (int i = 0; i < n; i++) {
+        bool dup = false;
+        for (int j = 0; j < k; j++) dup |= !strcmp(u->text_ask[j], ask[i]);
+        if (!dup && k < 2) memcpy(u->text_ask[k++], ask[i], sizeof u->text_ask[0]);
+    }
+    u->text_asks = (uint8_t)k;
+}
+// At each frame, open and close: the page's whole text and the next card's, held only while the card is up and asked
+// only of a daemon that answers them.
+static void texts_sync(pod_ui_t *u, uint32_t now_ms)
+{
+    char ask[2][16];
+    const bool shown = u->nav.card.up && u->model.texts_on;
+    text_asks_add(u, ask, ht_need_texts_sync(&u->model.texts, &u->model.needs, shown, now_ms, ask));
+}
+
+// The screen closes, whatever closed it: what is under it shows, and its pages start from the top and ask their texts
+// again when it opens again.
+static void card_close(pod_ui_t *u, uint32_t now_ms)
+{
+    u->nav.card.up = false;
+    ht_needs_aside(&u->model.needs);
+    ht_needs_scroll_reset(&u->model.needs);
+    texts_sync(u, now_ms);
+    u->dirty = true;
+}
+
+// The page under the finger went: the rest of the contact is for nobody, and its lift is no tap.
+static void contact_drop(pod_ui_t *u)
+{
+    if (!u->down) return;
+    if (u->scroll_begun) { ht_scroll_cancel(&u->scroll); u->scroll_begun = false; }
+    u->cancelled = true;
+}
+
+bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, int total, uint32_t now_ms)
+{
+    const ht_need_t *page = ht_needs_page(&u->model.needs);
+    char shown[sizeof page->id] = "";
+    if (page) memcpy(shown, page->id, sizeof shown);
+    const bool rings = pod_model_needs(&u->model, rows, count, total, now_ms);
+    page = ht_needs_page(&u->model.needs);
+    if (u->nav.card.up && (!page || page->state != HT_NEED_OPENED)) {   // no row may stand in its place
+        contact_drop(u);
+        card_close(u, now_ms);
+    } else if (u->nav.card.up && strcmp(page->id, shown)) {
+        contact_drop(u);   // another row's page: the finger on the one before is not for it
+    }
+    texts_sync(u, now_ms);
+    return rings;
+}
+
+void pod_ui_needs_on(pod_ui_t *u, bool needs, bool text)
+{
+    pod_model_needs_on(&u->model, needs, text);
+    if (!needs && u->nav.card.up) card_close(u, u->model.clock_ms);
+}
+
+void pod_ui_needs_text(pod_ui_t *u, const char *id, const char *text)
+{
+    if (ht_need_texts_land(&u->model.texts, id, text)) u->dirty = true;   // the page or the next one draws it now
+}
+
+bool pod_ui_needs_take(pod_ui_t *u, uint32_t now_ms)
+{
+    const ht_needs_guard_t guard = needs_guard(u, now_ms);
+    const ht_need_t *due = ht_needs_due(&u->model.needs, &guard, u->nav.card.up, now_ms);
+    if (!due || !ht_needs_open(&u->model.needs, due->id, true, now_ms)) return false;
+    u->nav.card.up = true;
+    texts_sync(u, now_ms);
+    u->dirty = true;
+    return true;
+}
+
+// The retry runs here rather than on the clock alone: pro_app calls this after every lock, the clock's too, and its
+// clock stops while the glass sleeps.
+int pod_ui_take_text_asks(pod_ui_t *u, uint32_t now_ms, char out[2][16])
+{
+    char retry[2][16];
+    text_asks_add(u, retry, ht_need_texts_tick(&u->model.texts, now_ms, retry));
+    const int n = u->text_asks;
+    memcpy(out, u->text_ask, (size_t)n * sizeof u->text_ask[0]);
+    u->text_asks = 0;
+    return n;
+}
+
+bool pod_ui_card_aside(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->nav.card.up || ht_needs_dead(&u->model.needs, now_ms, now_ms)) return false;
+    card_close(u, now_ms);
+    return true;
+}
+
+static uint32_t sooner(uint32_t edge, int64_t left) { return left < 1 ? 1 : left < edge ? (uint32_t)left : edge; }
+// The card's own edges: a row that waits for the last touch alone takes the screen at the quiet's end, the dead time
+// ends, a whole text's one retry, and the Clarify's 80 s.
+static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge)
+{
+    const ht_needs_t *n = &u->model.needs;
+    ht_needs_guard_t guard = needs_guard(u, now_ms);
+    const uint32_t quiet = now_ms - guard.last_touch, up = now_ms - n->opened_ms;
+    guard.last_touch = now_ms - HT_NEEDS_QUIET_MS;
+    if (quiet < HT_NEEDS_QUIET_MS && ht_needs_due(n, &guard, u->nav.card.up, now_ms)) edge = sooner(edge, HT_NEEDS_QUIET_MS - quiet);
+    if (u->nav.card.up && n->by_itself && up < HT_NEEDS_DEAD_MS) edge = sooner(edge, HT_NEEDS_DEAD_MS - up);
+    edge = sooner(edge, ht_need_texts_due(&u->model.texts, now_ms));
+    if (n->sending[0] && n->sending_kind == HT_NEED_CLARIFY) edge = sooner(edge, (int32_t)(n->sending_until - now_ms));
+    return edge;
+}

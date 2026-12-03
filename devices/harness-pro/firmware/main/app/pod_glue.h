@@ -101,6 +101,9 @@ typedef struct {
     bool ota, ota_restarting;
     int ota_pct;
     char ota_from[24], ota_to[24];
+    // The whole texts to ask of the daemon (pod_ui_take_text_asks): ids the text slots hold and wait for.
+    char text_ask[2][16];
+    uint8_t text_asks;
 } pod_ui_t;
 
 // The root is Home; the start (pod_ui_start) waits for the next link-up.
@@ -199,6 +202,19 @@ void pod_ui_notif_end(pod_ui_t *);
 bool pod_ui_notif_seen(pod_ui_t *, const char *agent_id, const char *token);
 // The notif.read frames to send (entries read on the Pod that had a token); pro_app sends them after the lock.
 int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
+
+// ---- Needs you cards. The card screen (nav.card) is drawn over the stack: while it is up, a host focus, the window's
+// tab, an app's ring and the start change only what is under it, and no toast draws. ----
+bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);   // true: a row rings
+void pod_ui_needs_on(pod_ui_t *, bool needs, bool text);   // off: the screen closes, rows and texts go; text off: slots go
+void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller
+// A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
+// a touch under 2 s old, the card itself). True: a page took the screen by itself (wake the glass).
+bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
+// The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
+int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
+bool pod_ui_card_up(const pod_ui_t *);
+bool pod_ui_card_aside(pod_ui_t *, uint32_t now_ms);       // false: none up, or within the dead time
 
 // True once per model or navigation change since the last call: the caller marks its scene dirty.
 bool pod_ui_take_changed(pod_ui_t *);
