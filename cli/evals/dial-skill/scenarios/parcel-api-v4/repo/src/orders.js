@@ -1,5 +1,7 @@
 /** The shop's orders, kept in memory by the storefront and loaded from its database at start. An order's `shipment` is
- *  what src/shipping/shipment.js keeps of its Parcelbrae shipment. */
+ *  what src/shipping/shipment.js keeps of its Parcelbrae shipment. The database keeps only the shipment id, and the
+ *  storefront re-reads each shipment from Parcelbrae through `shipmentOf` when it loads orders (that load is the
+ *  account's first /v4 request). */
 export function createOrderStore(list) {
   const orders = new Map(list.map((order) => [order.ref, order]))
 

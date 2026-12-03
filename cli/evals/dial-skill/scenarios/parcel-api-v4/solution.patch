@@ -82,7 +82,7 @@ diff --git a/src/orders.js b/src/orders.js
 index eaeb7d1448..7890dcdf26 100644
 --- a/src/orders.js
 +++ b/src/orders.js
-@@ -12,7 +12,7 @@ export function createOrderStore(list) {
+@@ -14,7 +14,7 @@ export function createOrderStore(list) {
    return {
      get,
      all: () => [...orders.values()],
