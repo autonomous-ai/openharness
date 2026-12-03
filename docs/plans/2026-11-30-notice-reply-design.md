@@ -234,7 +234,7 @@ answered `Still sending.` A Voice keeps today's 65 s, which ends only the wait: 
 
 On a `needs: "v1"` session every open Needs you row counts and has its bell, read or not, also on that agent's own face.
 Today the face's agent and a read row do not count, and at zero there is no bell: a card set aside there could not be
-opened again. One an agent, plus today's news. A needs row keeps no read mark. `PROPOSED P21`.
+opened again. The bell counts each open Needs you row, plus today's news (one an agent) (Diego, 2026-12-03). A needs row keeps no read mark. `PROPOSED P21`.
 
 ### Copy
 
@@ -707,7 +707,7 @@ section 5's list of ignored messages gains `needs` and `clarify.result`.
   wait or a pane question still looks asking. A card never shows on the agent's face, which keeps the agent's last recap
   (Diego, 2026-12-03, replaces D2 of `2026-12-02-notice-long-design.md`). The bell counts as "The bell" says.
 - The physical button on the needs screen sets it aside; on a recording it cancels, as today.
-- The bell opens the newest needs row (Diego, 2026-12-03), else today's inbox. The pages are the needs rows, then today's news rows.
+- The bell opens the newest needs row (Diego, 2026-12-03), else today's inbox. The pages are the needs rows, newest first, then today's news rows.
 - Nothing is written to flash. No new setting.
 
 ## Where the code goes

@@ -8129,7 +8129,7 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       [
         welcome('voice.draft', 'agents.refresh', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
         drawer(), PING, needs(ITEM.card(1, NEW)),
-        drawer(), ASK.pane, needs(ITEM.card(2, TAKE), ITEM.wait(1, NEW), ITEM.pane(1, NEW)),
+        drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
         STARTED, SUMMARY, drawer(ROW.pane, ROW.a1News),
         CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
       ],
