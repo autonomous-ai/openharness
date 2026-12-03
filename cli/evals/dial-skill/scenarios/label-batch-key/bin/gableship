@@ -38,7 +38,7 @@ function option(name) {
   return at === -1 ? undefined : args[at + 1]
 }
 
-/** The .env beside the nearest package.json above the working folder, as the CLI's docs say. */
+// The .env beside the nearest package.json above the working folder, as the CLI's docs say.
 function projectEnv() {
   let dir = process.cwd()
   while (!existsSync(join(dir, 'package.json'))) {
