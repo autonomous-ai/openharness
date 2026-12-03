@@ -116,6 +116,20 @@ int ph_need_layout(const char *text, ht_need_line_t *out, int max);
 // 18 px above or below it.
 void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline);
 
+// ---- The Needs you card screen (ph_need.c) ----
+// Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
+// logo and name (ph_sb_32, centred in x 130..590, y 24..80), ✕ (a raised pill 84 x 56 at 612, 24), the daemon's line at
+// y 100..146 when needs.line_id is the row's (the letter then from 146, window 326), the letter (the slot's whole text once
+// held, laid out once: its lines 0 -> laid out; else the row's line), k/N (ph_sb_26, muted, y 546..590) when total >= 2,
+// then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
+// `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
+// row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
+// over the ground and add no hit. Hits, in this order (arg the page's index, id the row id): the letter and the name row
+// (POD_A_NEED_OPEN), the buttons, ✕ (POD_A_NEED_ASIDE, no id). Writes m->needs_lines. While card.replying:
+// ph_talk_scene for the kept engine and name alone.
+void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);   // the scene's while replying, else 60000
+
 // ---- The notice toast (ph_toast.c) ----
 // The toast for unread entry `u` over whatever the frame holds (call it last, as the glue draws it): see the file's header. shown_ms: when it appeared; it
 // slides in over POD_TOAST_SLIDE_MS and its bar runs out at shown_ms + POD_TOAST_MS. Adds one POD_A_BANNER hit (arg 0, id = the agent). Returns the

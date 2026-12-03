@@ -13,6 +13,7 @@ void pod_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32
 
 uint32_t pod_view_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
+    if (nav->card.up) return ph_need_next_ms(nav, m, now_ms);   // the card screen is what the glass shows
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     switch (top ? top->view : POD_V_TABS) {
     case POD_V_TABS:
