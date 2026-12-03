@@ -44,7 +44,7 @@ runs:
           echo "$insecure" | xargs sudo chmod g-w,o-w
         fi
         zsh -fc 'autoload -U compaudit && compaudit'
-    # Each install takes seconds; one that stalls is cut off after 3 minutes and tried again, at most 3 times.
+    # Each install takes seconds; one that stalls is cut off after 3 minutes and tried again, 3 attempts at most.
     - shell: bash
       run: bash scripts/npm-ci.sh cli 180
     # The specs that run against the real backend (e2e/harness/realBackend.ts: shared tabs, socket

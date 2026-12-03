@@ -3,8 +3,9 @@
 # up to three attempts.
 #
 # The backend's install hung 29 minutes on one CLI end-to-end shard (run 47017827062, "added 286 packages in 29m")
-# where it takes about 15 seconds, and the shard was cancelled at its 45-minute limit. npm sets no deadline of its own
-# on a stalled registry connection. `npm ci` removes node_modules first, so an attempt after a cut-off one starts clean.
+# where it takes about 15 seconds, and the shard was cancelled at its 45-minute limit. npm's own deadline is per request
+# (five minutes, then retries), none for the install. `npm ci` removes node_modules first, so an attempt after a cut-off
+# one starts clean.
 set -uo pipefail
 
 if [ "$#" -ne 2 ]; then

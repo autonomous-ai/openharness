@@ -156,7 +156,7 @@ jobs:
   # The one check to read (and, once promoted, to require): every discovered file ran exactly once
   # and passed, on the same rules as ci.yml's `typecheck-test` for the default suite. Its summary
   # carries each file's duration, which refreshes cli/ci-e2e-durations.json (scripts/cli-e2e-durations.py), and it
-# warns when more than half of the files have no hint there.
+  # warns when more than half of the files have no hint there.
   e2e-summary:
     needs: e2e
     if: ${{ !cancelled() && !inputs.agent_browser_podman && !inputs.dial_hosts }}

@@ -302,8 +302,9 @@ way (`--config vitest.e2e.ci.config.ts --shard=N/10` reproduces one locally). Ea
 installs tmux, zsh, tcsh and dash, starts every daemon from one bundle (`E2E_BUNDLE=1`) and
 runs its files one at a time. The full-disk tests, which need macOS disk images, run on one
 macOS runner with `DISKFULL=1`. `e2e-summary` applies the default suite's rule: every
-discovered file exactly once, every shard passing. Its summary records each file's duration
-for refreshing the hints. A failing test's complete daemon logs and engine hook logs are
+discovered file exactly once, every shard passing. Its summary records each file's duration;
+`scripts/cli-e2e-durations.py` refreshes the hints from passing runs' summaries, and the summary
+warns when more than half of the files have none. A failing test's complete daemon logs and engine hook logs are
 uploaded as `cli-e2e-daemon-logs-N`, by file and test (`E2E_ARTIFACTS_DIR`, which works
 locally too). The nightly run is advisory: a failed check makes GitHub report a PR unstable, which `make merge-pr`
 refuses to merge. A pull request runs the full suite only when it adds or modifies more than 40 of the files

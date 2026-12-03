@@ -728,9 +728,10 @@ impl Killing {
 }
 
 /// The raw code macOS's `openpty` returns while the pty slot it picked is still being recycled
-/// after another pane's master closed: XNU's kernel-internal EREDRIVEOPEN, which leaks out of the
-/// kernel. A second open succeeds. Only `tty::new`'s openpty returns a raw code; it wraps a spawn
-/// error without one.
+/// after a master closed (another pane's, say): XNU's kernel-internal EREDRIVEOPEN, which leaks out
+/// of the kernel. A second open succeeds. Of `tty::new`'s steps only openpty, its first, fails with
+/// it: the later ones fail with ordinary errno values, and a failed spawn is wrapped without a raw
+/// code, so a retry never follows a started child.
 const EREDRIVEOPEN: i32 = -6;
 const PTY_OPEN_ATTEMPTS: u32 = 3;
 
