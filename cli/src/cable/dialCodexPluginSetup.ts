@@ -431,13 +431,20 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   }
 
   /** The log follows one state, a swap waiting: said when a pass leaves a home waiting, and left with a line only when
-   *  a copy was replaced since. A wait that ends as the person turned the plugin off or removed it ends silently. */
+   *  a copy was replaced since. A wait that ends as the person turned the plugin off or removed it ends silently. A pass
+   *  that Harness's own `codex` command held leaves it as it is: what that command held, a swap that waited too, runs
+   *  once it ends, and is said then. */
   function tell(): void {
-    if (waits.size && !saidWaits) {
-      deps.log(WAITS)
-      applied = false
-    } else if (!waits.size && saidWaits && applied) deps.log(APPLIED)
-    saidWaits = waits.size > 0
+    if (waits.size) {
+      if (!saidWaits) {
+        deps.log(WAITS)
+        applied = false
+      }
+      saidWaits = true
+    } else if (saidWaits && !turnHeld) {
+      if (applied) deps.log(APPLIED)
+      saidWaits = false
+    }
   }
 
   /** The pass again as soon as Codex's turn is free, not at the next scan: the step held may be the trust write a folder
