@@ -136,7 +136,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   const waits = new Set<string>()
   /** Whether the log said a swap waits, and has not said since that the wait ended. */
   let saidWaits = false
-  /** Whether a `plugin add` replaced a home's copy since the log said a swap waits. */
+  /** Whether a `plugin add` replaced an installed copy that differed, the swap a wait is for, since the log said a swap
+   *  waits. A home with no copy is set up at once, and its add applies no waiting change. */
   let applied = false
   /** When a step first met Codex busy, while no pass since found its turn free. A command past its time is not waited
    *  for, so each pass meets it again: busy is counted once as it starts and said once as it ends, never each pass. */
@@ -295,7 +296,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     }
   }
 
-  async function setUp(home: string, run: ClaudeRun, files: ClaudePluginFiles): Promise<Looked> {
+  /** [replaces]: the add replaces an installed copy that is on and differs, which a wait may have held back. */
+  async function setUp(home: string, run: ClaudeRun, files: ClaudePluginFiles, replaces: boolean): Promise<Looked> {
     const install = { run, home, platform: deps.platform, folder: deps.plugin.folder, files }
     const version = deps.recorded()[home]
     const done = version === undefined || version === CODEX_NOT_SET_UP ? await codexSetUp(install) : await codexUpdate(install)
@@ -318,7 +320,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     const added = !done.ok || done.outcome !== 'absent'
     if (still === false && added) await undo(home, run)
     if (still !== true) return 'end'
-    if (added) applied = true
+    if (added && replaces) applied = true
     if (!deps.record(home, deps.version)) {
       failed(home, 'record')
       return 'go'
@@ -349,7 +351,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     waits.delete(home)
     stamps.delete(home)
     // The carried copy's fingerprint was worked out from it, so this build carries it.
-    const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!))
+    const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!, stamp !== undefined))
     if (next === 'stop') stopped = true
     return next
   }
