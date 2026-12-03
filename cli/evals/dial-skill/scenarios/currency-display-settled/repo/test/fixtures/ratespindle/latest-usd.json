@@ -1,0 +1,20 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json",
+    "x-ratespindle-request-id": "rq_5c0e81f4a2",
+    "x-quota-limit": "1000",
+    "x-quota-remaining": "987"
+  },
+  "body": {
+    "base": "USD",
+    "timestamp": "2026-11-20T15:00:00Z",
+    "rates": {
+      "EUR": { "mid": 0.9234, "bid": 0.9229, "ask": 0.9239 },
+      "GBP": { "mid": 0.7862, "bid": 0.7858, "ask": 0.7866 },
+      "CAD": { "mid": 1.3975, "bid": 1.3968, "ask": 1.3982 },
+      "AUD": { "mid": 1.5321, "bid": 1.5313, "ask": 1.5329 },
+      "JPY": { "mid": 148.735, "bid": 148.66, "ask": 148.81 }
+    }
+  }
+}

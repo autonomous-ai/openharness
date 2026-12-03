@@ -1,0 +1,13 @@
+{
+  "status": 401,
+  "headers": {
+    "content-type": "application/json",
+    "x-ratespindle-request-id": "rq_5c0e8233d7"
+  },
+  "body": {
+    "error": {
+      "type": "unauthorized",
+      "message": "The API key was not recognized."
+    }
+  }
+}
