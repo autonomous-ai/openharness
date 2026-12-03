@@ -197,6 +197,22 @@ class EndToEndShardTests(ShardTests):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual("::warning title=e2e timing hints::" in result.stdout, warns, result.stdout)
 
+    def test_unreadable_hints_warn_and_the_summary_still_passes(self):
+        # The hints only steer the split: a hints file the summary cannot read (moved, malformed) is a warning, never a
+        # failed check.
+        hints_file = self.directory / "ci-e2e-durations.json"
+        command = [sys.executable, str(SCRIPT), str(self.directory), "--root", str(self.root), "--shards", "4",
+                   "--tests-result", "success", "--suite", "e2e", "--output", str(self.directory / "summary.json"),
+                   "--hints", str(hints_file)]
+        for content in (None, "{", json.dumps({"schema": 1}), json.dumps({"durationMs": 5})):
+            if content is not None:
+                hints_file.write_text(content)
+            with self.subTest(content=content):
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("::warning title=e2e timing hints::", result.stdout)
+                self.assertIn("could not be read", result.stdout)
+
 
 class SelectedFilesTests(unittest.TestCase):
     """A pull request's own e2e files: exactly the selected set ran, each collecting at least one case."""
