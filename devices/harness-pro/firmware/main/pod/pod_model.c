@@ -837,9 +837,23 @@ int pod_model_working(const pod_model_t *m, const pod_agent_t *out[], int max) {
     return n;
 }
 
+const char *pod_model_asks(const pod_model_t *m, const pod_agent_t *a) {
+    if (!a) return NULL;
+    if (m->needs_on) {
+        // Read at every call, so a turn event or a question.close that clears the stored question leaves a row asking.
+        const ht_need_t *row = ht_needs_of(&m->needs, a->id);
+        if (row) return row->text;
+        return a->state == POD_ASKING && a->question[0] ? a->question : NULL;
+    }
+    return a->state == POD_ASKING ? a->question : NULL;
+}
+
 pod_state_t pod_model_state(const pod_model_t *m, const pod_agent_t *a, uint32_t now_ms) {
-    (void)m;
     if (!a) return POD_IDLE;
+    if (m->needs_on) {
+        if (pod_model_asks(m, a)) return POD_ASKING;
+        if (a->state == POD_ASKING) return POD_WORKING;   // a library status alone has no words: mid-turn (Q1)
+    }
     if (a->state == POD_WORKING && a->sent && (int32_t)(now_ms - a->sent_ms) > (int32_t)POD_SENT_WAIT_MS) return POD_IDLE;
     return a->state;
 }
@@ -897,7 +911,18 @@ void pod_model_unread_ask(pod_model_t *m, const char *agent, const char *name, c
     if (i >= 0) m->unread[i].ask = true;
 }
 
+static bool holds_row(const pod_model_t *m, const char *agent) {
+    for (int i = 0; i < m->needs.count; i++)
+        if (!strcmp(m->needs.row[i].agent, agent)) return true;
+    return false;
+}
+
 int pod_notice_count(const pod_model_t *m) {
+    if (m->needs_on) {   // Notices lists the rows, then the entries of agents that hold none
+        int n = m->needs.count;
+        for (int i = 0; i < m->unread_count; i++) n += !holds_row(m, m->unread[i].agent);
+        return n;
+    }
     int n = 0;
     for (int i = 0; i < m->agent_count; i++) n += pod_model_eff(m, &m->agents[i]) == POD_ASKING;
     for (int i = 0; i < m->unread_count; i++) {
@@ -953,6 +978,28 @@ bool pod_model_unread_read(pod_model_t *m, const char *agent) {
 const pod_unread_t *pod_model_unread_find(const pod_model_t *m, const char *agent) {
     int i = unread_idx(m, agent);
     return i < 0 ? NULL : &m->unread[i];
+}
+
+// ── Needs you rows ───────────────────────────────────────────────────────────────────────────────────
+
+void pod_model_needs_on(pod_model_t *m, bool on, bool text) {
+    text = on && text;   // the texts are of rows: none without them
+    bool changed = m->needs_on != on || m->texts_on != text;
+    m->needs_on = on;
+    m->texts_on = text;
+    if (!on) {
+        changed |= m->needs.count > 0;
+        ht_needs_forget(&m->needs);
+    }
+    if (!text) changed |= ht_need_texts_forget(&m->texts);
+    if (changed) m->revision++;
+}
+
+bool pod_model_needs(pod_model_t *m, const ht_need_t *rows, int count, int total, uint32_t now_ms) {
+    if (!m->needs_on) return false;   // a frame the welcome did not ask for: the rows it would bring are forgotten
+    pod_model_clock(m, now_ms);
+    m->revision++;   // the daemon sends the rows when they change (and at resync): each frame is worth a redraw
+    return ht_needs_replace(&m->needs, rows, count, total, now_ms);
 }
 
 int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {

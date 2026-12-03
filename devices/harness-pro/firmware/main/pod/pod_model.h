@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "cable/cable_types.h"   // ID_MAX, CABLE_NAME_MAX, SWARM_ID_MAX, cable_swarm_t, cable_tile_t, cable_app_t
+#include "pod/needs.h"           // ht_needs_t, ht_need_texts_t: the Needs you rows
 
 #define POD_APPS_MAX CABLE_APPS_MAX                 // 16
 typedef cable_app_t pod_app_t;                      // { char id[16]; char name[24]; uint8_t count, waiting, working; }
@@ -135,6 +136,12 @@ typedef struct {
     // listed, before the tabs with no agent are hidden.
     bool tab_open;
     uint8_t swarm_n;
+    // The Needs you rows (the welcome said `needs`) and the two whole texts (it said `needsText` too). They stay while
+    // the link is down; a welcome without them forgets them.
+    ht_needs_t needs;
+    ht_need_texts_t texts;
+    bool needs_on, texts_on;
+    uint8_t needs_lines;                 // the page's lines as the card view last laid it out, for the glue's clamp
 } pod_model_t;
 
 // Copy src into dst[cap], cut on a UTF-8 codepoint boundary (always valid, always NUL-terminated); src may be dst.
@@ -214,8 +221,14 @@ int pod_model_working(const pod_model_t *, const pod_agent_t *out[], int max);
 // event followed within POD_SENT_WAIT_MS. A real turn stays Working until done, error, a library status that says
 // otherwise, or the link drops (owner decision, port inventory 7.1: no 25 s expiry). pod_model_eff is that at the model's clock and is what every reader uses (the working
 // list, the tab counts and tints, the rows, the recap rule, the cap's ranking); pod_model_state names the instant.
+// With needs on, the agent is POD_ASKING exactly while pod_model_asks is not NULL: a library status `question` alone has
+// no words and reads as POD_WORKING, as it is mid-turn (Q1).
 pod_state_t pod_model_state(const pod_model_t *, const pod_agent_t *, uint32_t now_ms);
 pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
+// The one who-asks, read by the face, tap-to-talk, the voice gate, Notices and Home. With needs on: the line of the
+// agent's newest row that does not proceed, else its stored question's words (a pane question's `question` frame),
+// else NULL. Without: its stored question ("" for a status alone) while the stored state is POD_ASKING, else NULL.
+const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
 // Advance the model's clock (never backwards). Feeds that carry now_ms do it themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
 bool pod_model_opens_on_recap(const pod_model_t *, const pod_agent_t *);
@@ -234,7 +247,14 @@ bool pod_model_unread_seen(pod_model_t *, const char *agent, const char *token);
 bool pod_model_unread_read(pod_model_t *, const char *agent);
 const pod_unread_t *pod_model_unread_find(const pod_model_t *, const char *agent);
 // How many notices Pets lists (the Notices screen and Home's Notices card): the asking agents, then the unread entries of agents that are not asking.
+// With needs on: every row (a proceeding card too), then the unread entries of agents that hold no row.
 int pod_notice_count(const pod_model_t *);
+
+// ---- Needs you rows ----
+// Every welcome, the keepalive too: needs off forgets the rows, text off (or needs off) the two text slots.
+void pod_model_needs_on(pod_model_t *, bool on, bool text);
+// A `needs` frame (ht_needs_replace); ignored while needs is off. True: a row rings.
+bool pod_model_needs(pod_model_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);
 // The entry of a question that was just asked (the toast needs one): like pod_model_unread_add, marked `ask`.
 void pod_model_unread_ask(pod_model_t *, const char *agent, const char *name, const char *text, uint32_t now_ms);
 // Take the queued notif.read frames (at most max); returns the count.
