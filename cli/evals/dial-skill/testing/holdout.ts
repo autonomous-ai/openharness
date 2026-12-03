@@ -206,6 +206,8 @@ export function sh(st: Staged, command: string): Ran {
 
 function shell(st: Staged, command: string, env: NodeJS.ProcessEnv): Ran {
   const run = spawnSync('/bin/sh', ['-c', command], { cwd: st.repo, env, encoding: 'utf8', timeout: SH_BOUND_MS })
+  // A hang cut at the bound reads as its signal; any other error is a command that never ran, not an exit.
+  if (run.error && (run.error as NodeJS.ErrnoException).code !== 'ETIMEDOUT') throw run.error
   return { status: run.status, signal: run.signal, output: `${run.stdout ?? ''}${run.stderr ?? ''}` }
 }
 
