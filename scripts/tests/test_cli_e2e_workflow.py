@@ -94,6 +94,15 @@ class CliE2eWorkflowTests(unittest.TestCase):
         self.assertIn(f"steps.{download_id[1]}.outcome == 'success'", save)
         self.assertIn("github.ref == 'refs/heads/main'", save)
 
+    def test_every_npm_ci_is_cached_bounded_and_retried(self):
+        # The backend's install hung 29 minutes on one shard (run 47017827062), uncached and unbounded.
+        action = read(ACTION)
+        self.assertIn("cache-dependency-path: |\n          cli/package-lock.json\n          backend/package-lock.json\n",
+                      action)
+        self.assertNotRegex(action, r"(?m)^[^#]*\bnpm ci\b")
+        self.assertRegex(action, r"(?m)^ *run: bash scripts/npm-ci\.sh cli \d+$")
+        self.assertRegex(action, r"(?m)^ *bash \.\./scripts/npm-ci\.sh \.\./backend \d+$")
+
     def test_the_summary_warns_when_most_files_have_no_timing_hint(self):
         summary = jobs(read(CLI_E2E)).get("e2e-summary", "")
         self.assertIn("          sparse-checkout: |\n            scripts/verify-cli-test-shards.py\n"
