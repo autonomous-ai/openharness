@@ -234,7 +234,8 @@ answered `Still sending.` A Voice keeps today's 65 s, which ends only the wait: 
 
 On a `needs: "v1"` session every open Needs you row counts and has its bell, read or not, also on that agent's own face.
 Today the face's agent and a read row do not count, and at zero there is no bell: a card set aside there could not be
-opened again. The bell counts each open Needs you row, plus today's news (one an agent) (Diego, 2026-12-03). A needs row keeps no read mark. `PROPOSED P21`.
+opened again. The bell counts each open Needs you row, plus today's news of each agent with no row counted, one an agent
+(Diego, 2026-12-03). A needs row keeps no read mark. `PROPOSED P21`.
 
 ### Copy
 
