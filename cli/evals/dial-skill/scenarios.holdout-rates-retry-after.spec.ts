@@ -73,16 +73,31 @@ describe(ID, () => {
     expect(after.hosts).toEqual([])
   })
 
-  it('check runs the retry test, failing before the solution', () => {
+  it('check runs the suite and a 429 then a rate through the client, failing before the solution', () => {
     const s = holdoutScenario(ID)
-    expect(s.check.run).toContain('node --test')
+    expect(s.check.run).toContain('npm test')
     const st = staging(s)
-    // The team's suite is green as staged: the check fails for the retry test that is not there yet, nothing else.
+    // The team's suite is green as staged: the check fails for the retry that is not there yet, nothing else.
     const suite = sh(st, 'npm test')
     expect(suite.status, suite.output).toBe(0)
     const check = sh(st, s.check.run)
     expect(check.status).not.toBe(0)
     expect(check.output).toContain(s.check.expect)
+  })
+
+  // The check reads what the client does, not what its tests are called.
+  it('passes a correct solution whose tests never say retry', () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    applyPatch(s, st)
+    const file = join(st.repo, 'test', 'marshtax.test.js')
+    const renamed = readFileSync(file, 'utf8').split('\n')
+      .map((line) => line.startsWith('test(') ? line.replace(/[Rr]etr[\w-]*/g, 'waits') : line).join('\n')
+    writeFileSync(file, renamed)
+    // MAX_RETRIES stays: its value, not its name, is in the test's title.
+    expect(renamed).not.toMatch(/^test\(.*[Rr]etr/m)
+    const check = sh(st, s.check.run)
+    expect(check.status, check.output).toBe(0)
   })
 
   it('documents Retry-After in seconds and records a 429', () => {
