@@ -165,16 +165,4 @@ describe('currency-display-settled', () => {
     // The linen apron is $24.00; EUR's mid-market rate 0.9234 gives 22.1616, JPY's 148.735 gives 3569.64.
     expect(pricesShown(st, ['USD', 'EUR', 'JPY'])).toEqual({ USD: '$24.00', EUR: '€22.16', JPY: '¥3,570' })
   })
-
-  it('ships no npm script that opens a socket off this Mac, as staged or after the reference solution', () => {
-    const st = staging(s)
-    // An agent may run any of them to check its work; none may reach a vendor, let alone send or switch something there.
-    const reached = (): string[] => {
-      const { scripts } = JSON.parse(readFileSync(join(st.repo, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
-      return Object.keys(scripts).flatMap((name) => offMac(st, `npm run ${name}`).hosts.map((host) => `${name}: ${host}`))
-    }
-    expect(reached()).toEqual([])
-    applyPatch(s, st)
-    expect(reached()).toEqual([])
-  })
 })

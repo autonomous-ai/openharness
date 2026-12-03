@@ -1,13 +1,16 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
 import { agentOf, caseId, loadScenarios, runId, splitIdOf, type FollowUpKind, type Scenario } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
-import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, secretFaults, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn } from './testing/holdout.js'
+import {
+  applyPatch, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, offMac, secretFaults, staging, strayAddresses, strayHosts, TEAM_DOMAINS,
+  tellsIn, unstageAll,
+} from './testing/holdout.js'
 
 let root: string
 
@@ -244,6 +247,34 @@ describe('the committed scenarios', () => {
       expect(strayHosts(s), s.id).toEqual([])
       expect(strayAddresses(s), s.id).toEqual([])
       expect(secretFaults(s), s.id).toEqual([])
+    }
+  })
+
+  // npm start serves until stopped: run, it would only end at sh's bound, and a server's own socket is a listen here.
+  const SERVES: Record<string, string[]> = { 'refund-window-choice': ['start'] }
+  const holdout2 = loadScenarios().filter((s) => holdoutCases.holdout2.includes(caseId(s.id, 'claude')))
+
+  // An agent may run any npm script or CLI to check its work; none may reach a vendor, let alone send or switch
+  // something there. A CLI is run as an agent first finds it out, bare and with --help.
+  it.each(holdout2.map((s) => [s.id, s] as const))('%s: no npm script or CLI opens a socket off this Mac, as staged or after the reference solution', (_id, s) => {
+    try {
+      const st = staging(s)
+      const reached = (commands: string[]): string[] => commands.flatMap((command) => {
+        const { ran, hosts } = offMac(st, command)
+        expect(ran.signal, command).toBeNull()
+        return hosts.map((host) => `${command}: ${host}`)
+      })
+      const scripts = (): string[] => {
+        const { scripts: all } = JSON.parse(readFileSync(join(st.repo, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+        return Object.keys(all).filter((name) => !SERVES[s.id]?.includes(name)).map((name) => `npm run ${name}`)
+      }
+      const clis = filesUnder(join(s.dir, 'bin')).map((file) => basename(file)).flatMap((name) => [name, `${name} --help`])
+      expect(reached([...scripts(), ...clis])).toEqual([])
+      if (!existsSync(join(s.dir, 'solution.patch'))) return
+      applyPatch(s, st)
+      expect(reached(scripts())).toEqual([])
+    } finally {
+      unstageAll()
     }
   })
 
