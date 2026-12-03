@@ -11,7 +11,7 @@ import { buildEngineLaunchArgv, commandAvailableInInteractiveShell } from '../..
 import { launchedGrid, type GridAssignment } from '../../lib/gridAssignmentWire.js'
 import { windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { sid } from '../../lib/log.js'
-import { heldFirstLaunch, matchesLaunchReceipt, OBSERVATION_BATCH_INCOMPLETE, SAVED_BINDING_CHANGED, type LaunchPublicationInput, type ProcessIdentity, type registry,
+import { heldFirstLaunch, matchesLaunchReceipt, REGISTRY_HOLDS, type LaunchPublicationInput, type ProcessIdentity, type registry,
   type RegisteredSession } from '../../lib/registry.js'
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
@@ -61,8 +61,7 @@ const HELD_BY = ([
   [NO_ENGINE, 'refresh found no engine'],
   [ANOTHER_PROCESS, 'refresh found another process'],
   [NO_SHELL, 'refresh found no shell'],
-  [OBSERVATION_BATCH_INCOMPLETE, 'registry batch incomplete'],
-  [SAVED_BINDING_CHANGED, 'saved binding changed'],
+  ...REGISTRY_HOLDS,
 ] as const).map(([reason, label]) => ({ message: new IdentityReadUnavailable(reason).message, label }))
 
 export interface RelaunchCommitDeps {

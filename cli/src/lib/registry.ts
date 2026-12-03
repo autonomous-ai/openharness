@@ -589,9 +589,23 @@ function rowFingerprint(row: unknown): string {
 /** The new image is visible, but its directory has not confirmed durability yet. */
 const BINDING_RECOVERY_HOLD = 'Waiting for native evidence after a concurrent binding write.'
 export class RegistryOwnershipChanged extends IdentityReadUnavailable {}
-/** Two reasons a binding's publication is held, which a restart's log names by a fixed label (core/agents/restart.ts). */
-export const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
-export const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
+/** Two reasons a binding's publication is held, each of which a log line names by its fixed label, never by its words: a
+ *  restart's (core/agents/restart.ts) and a resume's admission (Registry.resumePendingAgent). */
+const OBSERVATION_BATCH_INCOMPLETE = 'the registry observation batch is incomplete'
+const SAVED_BINDING_CHANGED = 'the saved binding changed while its evidence was being read'
+export const REGISTRY_HOLDS = [
+  [OBSERVATION_BATCH_INCOMPLETE, 'registry batch incomplete'],
+  [SAVED_BINDING_CHANGED, 'saved binding changed'],
+] as const
+/** Which hold refused a write, told by comparing its error's words with each hold's. */
+const HELD_BY = REGISTRY_HOLDS.map(([reason, label]) => ({ message: new IdentityReadUnavailable(reason).message, label }))
+/** A strict write made while a discovery batch is uncommitted, refused before anything of it was written. */
+class RegistryTransactionOpen extends Error {
+  constructor() { super('Cannot acknowledge a close intent inside an uncommitted registry transaction') }
+}
+/** How many passes in a row may refuse a write that waits for a commit (Registry.afterTransaction), each one opened while
+ *  the write waited its turn on the writer, before that refusal is its answer. */
+const AFTER_TRANSACTION_ATTEMPTS = 3
 
 /** Storage errors can quote file contents or paths. Only fixed categories cross this boundary, and the disk's
  *  code on `cause`, so the log line can say `ENOSPC` or `EROFS`. */
@@ -2005,13 +2019,20 @@ class Registry {
         touchedAt: Date.now(),
       }
       const verify = this.ownerGuard(entry.agentId, authority.current)
+      // Committed inside a reconcile pass's transaction too, as a new pane's admission is: refused there, its pane was
+      // closed and the person answered RESUME_UNCONFIRMED (4 of 20 Copilot resumes on a daemon, 2026-12-03).
       const receipt = await this.persist(deadline, true, false, undefined,
-        { agentId: entry.agentId, candidate: entry, verify, refresh: authority.refresh, resumed: true })
+        { agentId: entry.agentId, candidate: entry, verify, refresh: authority.refresh, resumed: true, allowTransaction: true })
       const committed = this.committedOwner(entry.agentId, receipt)
       if (!committed) return null
       this.terminalAvailableAgents.add(entry.agentId)
       return structuredClone(committed)
-    }).catch((error) => { console.error(`[registry] resume admission failed · ${errorKind(error)}`); return null })
+    }).catch((error) => {
+      // Its kind alone left an identity hold unplaced (`· Error` once, 2026-12-03): which hold, by its label.
+      console.error(`[registry] resume admission failed · ${errorKind(error)}${error instanceof IdentityReadUnavailable
+        ? ` · ${HELD_BY.find(held => held.message === error.message)?.label ?? 'other'}` : ''}`)
+      return null
+    })
   }
 
   /** Readiness, its native process and the launch words are one durable authority change. */
@@ -2783,7 +2804,9 @@ class Registry {
         Object.assign(next, { sessionId: session.sessionId, cwd: session.cwd, title: session.title || row.title,
           transcriptPath: session.transcriptPath, resumeOnly: true })
       }
-      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify, refresh: authority.refresh })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      const receipt = await this.persist(deadline, true, false, agentId,
+        { agentId, candidate: next, verify, refresh: authority.refresh, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       return committed ? structuredClone(committed) : null
     })
@@ -2797,7 +2820,8 @@ class Registry {
       verify()
       const row = this.byAgent(agentId)
       if (row?.externalResume?.phase !== 'cancelled') return false
-      await this.persist(deadline, true, false, agentId, { agentId, candidate: null, verify })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      await this.persist(deadline, true, false, agentId, { agentId, candidate: null, verify, allowTransaction: true })
       if (this.byAgent(agentId)) return false
       this.terminalAvailableAgents.delete(agentId)
       return true
@@ -2814,7 +2838,8 @@ class Registry {
       if (row?.externalResume?.phase !== 'admitted' || row.launch?.state !== 'held') return null
       const next: RegisteredSession = { ...row, launch: { state: 'starting' }, active: true,
         externalResume: { ...row.externalResume, dispatched: true }, ...(firstTask ? { firstTask } : {}) }
-      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify })
+      // Committed inside a reconcile pass's transaction too: refused there, as a resume's admission was (resumePendingAgent).
+      const receipt = await this.persist(deadline, true, false, agentId, { agentId, candidate: next, verify, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       if (committed && firstTask) firstTaskKept(agentId)
       return committed ? structuredClone(committed) : null
@@ -3275,9 +3300,20 @@ class Registry {
     }
   }
 
-  /** Run a durability-sensitive action only after the current discovery batch has committed. */
+  /**
+   * Run a durability-sensitive action only after the current discovery batch has committed. Its write can then wait on the
+   * writer behind others while the next pass opens its transaction, and is refused when its turn comes: having written
+   * nothing, it runs again after that pass commits.
+   */
   async afterTransaction<T>(action: () => T | Promise<T>): Promise<T> {
     this.writer.assertOpen()
+    for (let attempt = 1; ; attempt++) {
+      try { return await this.afterCommit(action) }
+      catch (error) { if (!(error instanceof RegistryTransactionOpen) || attempt === AFTER_TRANSACTION_ATTEMPTS) throw error }
+    }
+  }
+
+  private afterCommit<T>(action: () => T | Promise<T>): Promise<T> {
     if (this.transactionDepth === 0) return this.transactionCompletion.then(action)
     return new Promise<T>((resolve, reject) => {
       this.afterTransactionCallbacks.push({ run: () => {
@@ -3395,7 +3431,7 @@ class Registry {
     // Discovery batches observations, but a recovered binding must be durable before interpretation
     // resumes. Commit a complete batch now; an incomplete batch remains held and retries next pass.
     if (this.transactionDepth > 0 && !exiting && !bindingCommit?.allowTransaction) {
-      if (strict) throw new Error('Cannot acknowledge a close intent inside an uncommitted registry transaction')
+      if (strict) throw new RegistryTransactionOpen()
       this.savePending = true
       return
     }
