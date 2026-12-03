@@ -287,7 +287,7 @@ static void page_by_itself(void)
 }
 static void order_and_pages(void)
 {
-    // Two ahead: the oldest first, and the other once the screen has closed.
+    // Two ahead: the first in the frame's order (the newest) first, and the other once the screen has closed.
     start("AbC");
     assert(due_is("a", 20000));
     assert(ht_needs_open(&n, "a", true, 20000) && page_is("a"));

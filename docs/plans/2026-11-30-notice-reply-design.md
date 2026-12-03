@@ -171,7 +171,7 @@ Mute stops only the sound. `quiet` (the dial's own setting) keeps its meaning: n
 For 0.7 s after the screen opened by itself nothing on it takes a touch, and a contact that began before it opened counts
 for nothing (`PROPOSED P2`, the same two numbers).
 
-Several `ahead`: the oldest first; pages run newest first over all agents (Diego, 2026-12-03).
+Several `ahead`: the newest first, as pages run newest first over all agents (Diego, 2026-12-03).
 
 The row of the page that is up goes, and no Voice or Clarify of it is on its way: the screen goes to a page that has been on
 it or that is `ahead`, the next of those, else the nearest before; with none it closes, to the view it came from. A row

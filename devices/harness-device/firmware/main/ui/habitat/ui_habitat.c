@@ -564,7 +564,7 @@ static void needs_enter(const char *id, bool by_itself, uint32_t now)
     }
     s.needs_news = false;
 }
-// Opens the oldest Needs you row. False: there is none.
+// Opens the newest Needs you row, the frame's first (Diego, 2026-12-03). False: there is none.
 static bool needs_open(void)
 {
     if (!needs.count) return false;
