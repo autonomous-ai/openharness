@@ -633,7 +633,7 @@ void pro_app_focus(const char *id)
 void pro_app_needs_on(bool needs, bool text)
 {
     pro_app_lock();
-    pod_ui_needs_on(&s_pod, needs, text);
+    pod_ui_needs_on(&s_pod, needs, text, ms());
     settle((pod_out_t){0});
     leave();
 }
@@ -702,7 +702,7 @@ void pro_app_notice(const char *text)
 void pro_app_talk_over(void)
 {
     pro_app_lock();
-    pod_ui_talk_over(&s_pod);
+    pod_ui_talk_over(&s_pod, ms());
     change();
     pro_app_unlock();
 }
@@ -751,18 +751,19 @@ void pro_app_voice_result(int kind, const char *text)
     if (!pro_voice_open()) return;   // a reply nobody waits for
     pro_voice_close();               // MUST end the state, or the next start is refused (P22)
     pro_app_lock();
+    const uint32_t now = ms();
     const bool reply = pod_ui_replying(&s_pod);
     // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
-    if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", ms());
-    else if (reply) pod_ui_reply_over(&s_pod, text);
+    if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
+    else if (reply) pod_ui_reply_over(&s_pod, text, now);
     // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
-    else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod);
-    else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, ms()));   // Working until its turn speaks
+    else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
+    else if (text && text[0] && held(text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
     // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
     if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
-        pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", ms());
+        pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
     change();
-    pro_app_unlock();
+    leave();   // the page that came back asks its texts now, not at the next tick
 }
 
 // Pod asked to record (R8, P3). The gate and the recorder run without the lock; the refusal path takes it.
@@ -782,8 +783,8 @@ static void voice_begin_effect(const char *agent, const char *row)
     s_begin_pending = false;   // the begin ran: from here a voice that is not open is none
     if (why || !pro_voice_start_pending()) {
         // A start that was refused must not leave Talk up (a card's Reply: back on its page), and says why for a moment.
-        pod_ui_talk_over(&s_pod);
         const uint32_t now = ms();
+        pod_ui_talk_over(&s_pod, now);
         pod_ui_notice(&s_pod, why ? why : !s_linked ? "Not connected" : was_open ? "Still sending the last message" : "Can't talk right now", now);
         if (see_it) s_pod.notice_until = now + POD_SEE_IT_MS;
         change();
@@ -912,7 +913,7 @@ void pro_app_button_press(void)
     if (replying || pro_voice_open()) {
         pro_voice_end(false);   // no lock held: it may notify pro_app and send on the cable
         pro_app_lock();
-        if (pod_ui_talking(&s_pod) || pod_ui_replying(&s_pod)) pod_ui_talk_over(&s_pod);
+        if (pod_ui_talking(&s_pod) || pod_ui_replying(&s_pod)) pod_ui_talk_over(&s_pod, ms());
         change();
         leave();
         return;
@@ -957,7 +958,7 @@ void pro_app_tick(void)
     // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice.
     if (!s_begin_pending && ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
                              (pod_ui_replying(&s_pod) && !voice_open))) {
-        pod_ui_talk_over(&s_pod);
+        pod_ui_talk_over(&s_pod, now);
         change();
     }
     // A cross-task abort (link lost, side button, nav sync) can land between leave() and pro_voice_begin claiming

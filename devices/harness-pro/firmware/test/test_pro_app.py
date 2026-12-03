@@ -352,7 +352,7 @@ static void to_talk(void) {
 // The voice is open with no Talk screen and nothing sent: the next tick discards it, sending nothing.
 static void orphan_recording_is_discarded(void) {
     to_talk();
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     CHECK(!pod_ui_talking(&U));
     const int aborts = R.end_abort, sends = R.end_send;
     V.open = true; V.pending = false; V.waiting = false;
@@ -450,7 +450,7 @@ static void prev_and_back_from_talking_abort(void) {
 
 static void talk_over_leaves_quietly(void) {
     to_talk();
-    pod_ui_talk_over(&U);                 // a refused start or an ended recording
+    pod_ui_talk_over(&U, now);                 // a refused start or an ended recording
     CHECK(!pod_ui_talking(&U) && top() == POD_V_AGENT && U.nav.depth == 3);   // M10: back on the Agent screen
     CHECK(pod_ui_link(&U, true).fx == POD_FX_NONE);
     expect(tap(POD_A_BACK, 0), POD_FX_NONE, NULL);        // a later back is an ordinary back (Home): no abort
@@ -487,7 +487,7 @@ static void send_before_recorder_started(void) {
 // so a later back is a plain back (no abort of the message already sent).
 static void cap_leaves_talking(void) {
     to_talk();
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     CHECK(top() == POD_V_AGENT);
     CHECK(top() == POD_V_AGENT && U.nav.depth == 3 && !pod_ui_talking(&U));
 }
@@ -688,7 +688,7 @@ static void pet_wakes_at_next_step(void) {
     CHECK(top() == POD_V_TALK);
     CHECK(pod_ui_wake_ms(&U, now + 1234) <= POD_PH_ANIM_MS);
     for (uint32_t t = now + 1100; t < now + 1400; t += 3) CHECK(pod_ui_wake_ms(&U, t) <= POD_PH_ANIM_MS);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     pod_ui_focus(&U, "x1", now + 3000);                          // an engine with no pet, idle: a still logo, the second beat
     CHECK(pod_ui_wake_ms(&U, now + 3001) == 1000);   // idle, no timer: pod_pet_next_step_ms's 1 s for a still logo, not phased to the clock
     pod_ui_notice(&U, "Not sent", now + 3500);                   // a notice clears on time, not at the next beat
@@ -1077,7 +1077,7 @@ static void follow_ignored_while_talking(void) {
     (void)pod_ui_take_changed(&U);
     o = pod_ui_focus(&U, "a2", now + 100);
     CHECK(o.fx == POD_FX_NONE && pod_ui_talking(&U) && !strcmp(frame_at(2)->agent, "a1") && !pod_ui_take_changed(&U));
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     now += 6000;
     pod_ui_focus(&U, "a2", now);   // it was dropped, not kept: only a new focus moves it
     CHECK(top() == POD_V_RECAP && !strcmp(frame_at(2)->agent, "a2"));
@@ -2331,7 +2331,7 @@ static void notify_never_over_talk(void) {
     now = 7000; render();
     CHECK(banner() == NULL);
     // The talk ends within the 5 s: the toast does not pop up late.
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     now = 8000; render();
     CHECK(banner() == NULL);
     // No cable: no toast.

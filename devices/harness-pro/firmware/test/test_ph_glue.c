@@ -211,7 +211,7 @@ static void cancel_keeps_recording(void) {
     to_agent(0, 0);
     render(1000);
     CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 1100);
     CHECK(pod_ui_touch_cancel(&U).fx == POD_FX_NONE && top()->view == POD_V_AGENT);
 }
 
@@ -239,7 +239,7 @@ static void hands_free_taps_anywhere(void) {
     t_(true, 300, 70, 2050);
     CHECK(t_(false, 300, 120, 2100).fx == POD_FX_NONE && top()->view == POD_V_TALK);
     // The orphan guard's sibling: Talk ended elsewhere, the flag is dropped on the next contact.
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 2200);
     CHECK(!U.hands_free);
 }
 
@@ -372,14 +372,14 @@ static void refused_talk_stays_on_the_agent(void) {
     to_agent(0, 0);
     render(1000);
     CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 1100);
     CHECK(top()->view == POD_V_AGENT);
     fresh();   // and on a Recap
     to_agent(0, 2);
     CHECK(top()->view == POD_V_RECAP);
     render(1000);
     CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 1100);
     CHECK(top()->view == POD_V_RECAP);
 }
 
@@ -1866,7 +1866,7 @@ static ht_need_t need_(const char *id, const char *agent, uint8_t kind, uint8_t 
 static ht_need_t C1, C2, C3;
 static void needs_fresh(void) {
     fresh();
-    pod_ui_needs_on(&U, true, true);
+    pod_ui_needs_on(&U, true, true, 0);
     C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
     C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
@@ -1909,7 +1909,7 @@ static void take_and_guards(void) {
         CHECK(!pod_ui_needs_take(&U, 5000) && !pod_ui_card_up(&U));
         if (g == 0) pod_ui_link(&U, true);
         if (g == 1) pod_ui_ota(&U, NULL, NULL, -1, false);
-        if (g == 2) pod_ui_talk_over(&U);
+        if (g == 2) pod_ui_talk_over(&U, 5500);
         if (g == 3) U.down = false;
         CHECK(pod_ui_needs_take(&U, 6000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
     }
@@ -1943,7 +1943,7 @@ static void card_over_stack(void) {
     // The start.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true);
+    pod_ui_needs_on(&U, true, true, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE, true);
     pod_ui_needs(&U, &r, 1, 1, 1000);
@@ -2001,12 +2001,12 @@ static void needs_off(void) {
     CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
     pod_ui_needs_text(&U, "c1", "The whole text.");
     CHECK(ht_need_texts_of(&U.model.texts, "c1"));
-    pod_ui_needs_on(&U, false, false);
+    pod_ui_needs_on(&U, false, false, 1500);
     CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && no_slots());
-    pod_ui_needs_on(&U, true, true);
+    pod_ui_needs_on(&U, true, true, 1500);
     feed(2, (ht_need_t[]){C1, C2}, 2000);
     CHECK(pod_ui_needs_take(&U, 2000));   // its asks wait for the next take
-    pod_ui_needs_on(&U, true, false);
+    pod_ui_needs_on(&U, true, false, 2000);
     CHECK(pod_ui_card_up(&U) && no_slots() && asks(2000) == 0 && asks(5000) == 0);
     feed(2, (ht_need_t[]){C1, C2}, 6000);
     CHECK(no_slots() && asks(6000) == 0);
@@ -2429,7 +2429,7 @@ static void reached_follows(void) {
 static void unheard_again(void) {
     card_two();
     reply_up();
-    pod_ui_reply_over(&U, "Didn't catch that");
+    pod_ui_reply_over(&U, "Didn't catch that", 2500);
     CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0]);
     CHECK(!strcmp(U.model.needs.again, "c1") && on_agent("a1"));
     render(3000);
@@ -2442,19 +2442,19 @@ static void unheard_again(void) {
     // Any other words, its period too: the page, and no Again.
     card_short();
     reply_up();
-    pod_ui_reply_over(&U, "Didn't catch that.");
+    pod_ui_reply_over(&U, "Didn't catch that.", 2500);
     CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.again[0]);
 }
 
 static void cancel_back(void) {
     card_short();
     reply_up();
-    pod_ui_reply_over(&U, NULL);
+    pod_ui_reply_over(&U, NULL, 2500);
     CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && on_agent("a1"));
     CHECK(!U.model.needs.sending[0] && !U.model.needs.again[0]);
     render(3000);
     CHECK(find(POD_A_NEED_REPLY) && find(POD_A_NEED_CLARIFY) && text_of("Reply"));   // its buttons on again
-    pod_ui_reply_over(&U, NULL);   // none out: nothing
+    pod_ui_reply_over(&U, NULL, 3000);   // none out: nothing
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
 }
 
@@ -2470,14 +2470,14 @@ static void row_gone_under_reply(void) {
     CHECK(tap_(MID_X, MID_Y, 3000).fx == POD_FX_VOICE_END);
     feed(0, NULL, 3500);
     CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U) && U.nav.card.reply_sending);
-    pod_ui_reply_over(&U, "Voice failed");
+    pod_ui_reply_over(&U, "Voice failed", 3600);
     CHECK(!pod_ui_card_up(&U) && !pod_ui_replying(&U) && on_agent("a1") && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
     // Another row in its place: the scene stays, and the end is the stack's, as that row was on nobody's glass.
     card_short();
     reply_up();
     feed(1, (ht_need_t[]){C3}, 2500);
     CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U));
-    pod_ui_reply_over(&U, NULL);
+    pod_ui_reply_over(&U, NULL, 2600);
     CHECK(!pod_ui_card_up(&U) && on_agent("a1"));
 }
 
@@ -2604,7 +2604,7 @@ static void link_down_keeps_80s(void) {
     clarify_out(2000, REQ);
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true);
+    pod_ui_needs_on(&U, true, true, 30000);
     pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 30000);
     CHECK(on_agent("a2") && !pod_ui_card_up(&U));
 }
@@ -2614,7 +2614,7 @@ static void talk_over_ends_reply(void) {
         card_short();
         reply_up();
         if (sent) CHECK(tap_(X_TAP, 3000).fx == POD_FX_VOICE_END);
-        pod_ui_talk_over(&U);
+        pod_ui_talk_over(&U, 3100);
         CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0]);
         CHECK(on_agent("a1") && top()->view == POD_V_AGENT);
     }
@@ -2683,7 +2683,7 @@ static void clarify_focus_moves_nothing(void) {
     // The start, on the next link.
     feed_pets();
     pod_ui_link(&U, true);
-    pod_ui_needs_on(&U, true, true);
+    pod_ui_needs_on(&U, true, true, 1000);
     feed_roster();
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     pod_ui_needs(&U, &r, 1, 1, 1000);
@@ -2730,7 +2730,7 @@ static void contact_across_page_return(void) {
     reply_up();
     CHECK(tap_(X_TAP, 3000).fx == POD_FX_VOICE_END);
     t_(true, CLARIFY_TAP, 3100);
-    pod_ui_reply_over(&U, "Didn't catch that");
+    pod_ui_reply_over(&U, "Didn't catch that", 3200);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
     CHECK(t_(false, CLARIFY_TAP, 3900).fx == POD_FX_NONE && !U.model.needs.sending[0]);
 }

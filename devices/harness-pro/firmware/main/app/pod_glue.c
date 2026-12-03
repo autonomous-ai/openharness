@@ -693,7 +693,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             if (pod_ui_talking(u)) {
                 o.fx = POD_FX_VOICE_ABORT;
                 pod_copy_str(o.agent, sizeof o.agent, top(u)->agent);
-                pod_ui_talk_over(u);
+                pod_ui_talk_over(u, now_ms);
             }
             pod_ui_notice(u, "That machine is offline", now_ms);
             *changed = true;
@@ -736,10 +736,10 @@ bool pod_ui_talking(const pod_ui_t *u)
 }
 
 
-void pod_ui_talk_over(pod_ui_t *u)
+void pod_ui_talk_over(pod_ui_t *u, uint32_t now_ms)
 {
     if (u->nav.card.replying) {   // the card's Reply is drawn by the card, not by a TALK frame
-        pod_ui_reply_over(u, NULL);
+        pod_ui_reply_over(u, NULL, now_ms);
         return;
     }
     pod_nav_talk_over(&u->nav);   // back on the screen TALK came from, same stack; no ABORT: nothing records
@@ -1179,10 +1179,10 @@ bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, int total, uint
     return rings;
 }
 
-void pod_ui_needs_on(pod_ui_t *u, bool needs, bool text)
+void pod_ui_needs_on(pod_ui_t *u, bool needs, bool text, uint32_t now_ms)
 {
     pod_model_needs_on(&u->model, needs, text);
-    if (!needs && u->nav.card.up) card_close(u, u->model.clock_ms);
+    if (!needs && u->nav.card.up) card_close(u, now_ms);
 }
 
 void pod_ui_needs_text(pod_ui_t *u, const char *id, const char *text)
@@ -1240,12 +1240,11 @@ bool pod_ui_reply_reached(pod_ui_t *u, const char *agent_id, uint32_t now_ms)
     return true;
 }
 
-void pod_ui_reply_over(pod_ui_t *u, const char *error)
+void pod_ui_reply_over(pod_ui_t *u, const char *error, uint32_t now_ms)
 {
     pod_card_t *c = &u->nav.card;
     ht_needs_t *n = &u->model.needs;
     if (!c->replying) return;
-    const uint32_t now_ms = u->model.clock_ms;
     c->replying = c->reply_sending = false;
     ht_needs_result(n, c->reply_row, "", false, "");   // however it ended, the buttons are on again
     // No page turns under a Reply: the page is its row's for as long as the row is there.

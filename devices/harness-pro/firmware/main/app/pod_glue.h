@@ -208,7 +208,7 @@ int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
 // ---- Needs you cards. The card screen (nav.card) is drawn over the stack: while it is up, a host focus, the window's
 // tab, an app's ring and the start change only what is under it, and no toast draws. ----
 bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);   // true: a row rings
-void pod_ui_needs_on(pod_ui_t *, bool needs, bool text);   // off: the screen closes, rows and texts go; text off: slots go
+void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, uint32_t now_ms);   // off: the screen closes, rows and texts go; text off: slots go
 void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller
 // A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
 // a touch under 2 s old, the card itself). True: a page took the screen by itself (wake the glass).
@@ -223,7 +223,7 @@ bool pod_ui_replying(const pod_ui_t *);   // a card's Reply records or sends
 bool pod_ui_reply_reached(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 // The Reply ended without reaching: `error` NULL (cancelled or refused), "Didn't catch that" (exactly: its Reply reads
 // Again until the page turns) or other words. Back on the page while its row is there, else the stack; its buttons on.
-void pod_ui_reply_over(pod_ui_t *, const char *error);
+void pod_ui_reply_over(pod_ui_t *, const char *error, uint32_t now_ms);
 // The Clarify's press, before it goes out (its answer may land before the send returns): the row's send starts, and the
 // card keeps its agent and request for the answer. False: the page is not that row any more, or a send is out.
 bool pod_ui_clarify(pod_ui_t *, const char *row, const char *agent, const char *request, uint32_t now_ms);
@@ -246,7 +246,7 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open 
 bool pod_ui_talking(const pod_ui_t *);
 // Leave a TALK frame whose recording is already over (refused start, link loss, the 600 s cap): back to the Agent
 // or Recap screen it came from, same stack, no effect to perform. A card's Reply ends as pod_ui_reply_over(NULL).
-void pod_ui_talk_over(pod_ui_t *);
+void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
 // "Not sent" for a moment. The frame is already back on the Agent screen.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
