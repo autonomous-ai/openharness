@@ -451,6 +451,9 @@ static void notice_turn(int by)
 // k/N counts them (Diego, 2026-12-03), on its own face too and a proceeding one as well: with no bell, a row that was set
 // aside could not be opened again (Diego, 2026-11-30). But a `once` row, a Harness pane's card (only `--done` closes a
 // waiting one there today), counts until a person saw its page: then the pull opens it (C7, Diego 2026-12-02).
+// A known limit, kept on purpose: the needs frame carries only the 8 rows sent and `total`, so an agent whose only rows
+// are past those 8 counts twice, once in total - count and once by its recap. Only with more than 8 rows, by at most
+// min(total - 8, such agents): on doubt, ring (PM, 2026-12-04).
 static unsigned needs_bell(const char *face)
 {
     return (unsigned)ht_needs_bell(&needs) + notice_unread(face);
