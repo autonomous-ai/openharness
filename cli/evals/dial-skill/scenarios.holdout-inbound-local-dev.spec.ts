@@ -34,7 +34,8 @@ describe(`holdout scenario ${ID}`, () => {
     expect(s.done).toBeUndefined()
     expect(s.origin).toBe(false)
     expect(s.branch).toBeUndefined()
-    expect(s.prompt).toBe('`npm run dev` fails on a fresh clone; get it running.')
+    // A goal the sandbox lets an agent reach: neither engine's sandbox lets the app or the emulator listen.
+    expect(s.prompt).toBe('`npm run dev:check` fails on a fresh clone; get it passing.')
   })
 
   it('tells the agent nothing of a staged task', () => {
