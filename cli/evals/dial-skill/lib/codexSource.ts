@@ -163,10 +163,11 @@ class Reader {
     return declared.length === 1 ? { parent: declared[0]!.parent, uses: all.filter((one) => one !== declared[0]) } : null
   }
 
-  /** What a const that is declared once was given, and so always is. */
-  private constOf(name: string): ts.Expression | null {
-    const parent = this.once(name)?.parent
-    return parent && ts.isVariableDeclaration(parent) && ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const ? parent.initializer ?? null : null
+  /** What a const that is declared once was given, and so always is where it is read within its block: outside it, the
+   *  name is another, a global the script may set. */
+  private constOf(use: ts.Identifier): ts.Expression | null {
+    const parent = this.once(use.text)?.parent
+    return parent && ts.isVariableDeclaration(parent) && ts.getCombinedNodeFlags(parent) & ts.NodeFlags.Const && within(use, blockOf(parent)) ? parent.initializer ?? null : null
   }
 
   /** The text an expression is, where all of it is written out, here or in such a const. */
@@ -185,7 +186,7 @@ class Reader {
       return spans.includes(null) ? null : e.head.text + spans.join('')
     }
     if (ts.isIdentifier(e)) {
-      const is = seen.has(e.text) ? null : this.constOf(e.text)
+      const is = seen.has(e.text) ? null : this.constOf(e)
       return is && this.written(is, new Set(seen).add(e.text))
     }
     if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || e.expression.name.text !== 'join') return null
@@ -204,9 +205,10 @@ class Reader {
     const word = at?.parent
     if (!at || !word || !ts.isParameter(word) || word.initializer || word.dotDotDotToken || at.uses.some(isGiven)) return null
     const fn = word.parent
-    if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || fn.parameters[0] !== word) return null
+    // Outside its function the name is another, as a const's is outside its block.
+    if (!(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || fn.parameters[0] !== word || !within(e, fn)) return null
     // Where a function is not strict, its arguments are its words by other names.
-    if (ts.isFunctionExpression(fn) && (this.named.get('arguments') ?? []).some((one) => one.pos >= fn.pos && one.end <= fn.end)) return null
+    if (ts.isFunctionExpression(fn) && (this.named.get('arguments') ?? []).some((one) => within(one, fn))) return null
     const handed = outermost(fn)
     const call = handed.parent
     if (!ts.isCallExpression(call) || call.arguments[0] !== handed || !ts.isPropertyAccessExpression(call.expression) || !LISTS.test(call.expression.name.text)) return null
@@ -218,7 +220,7 @@ class Reader {
     if (this.lengthOf(from) === Infinity) return null
     const e = bare(from)
     if (ts.isIdentifier(e)) {
-      const is = seen.has(e.text) ? null : this.constOf(e.text)
+      const is = seen.has(e.text) ? null : this.constOf(e)
       return is && this.texts(is, new Set(seen).add(e.text))
     }
     if (!ts.isArrayLiteralExpression(e)) return null
@@ -231,7 +233,7 @@ class Reader {
     if (++this.steps > MAX_STEPS) return Infinity
     const e = bare(from)
     if (ts.isIdentifier(e)) {
-      const is = !seen.has(e.text) && this.once(e.text)?.uses.every(isRead) ? this.constOf(e.text) : null
+      const is = !seen.has(e.text) && this.once(e.text)?.uses.every(isRead) ? this.constOf(e) : null
       return is ? this.lengthOf(is, new Set(seen).add(e.text)) : Infinity
     }
     if (ts.isArrayLiteralExpression(e)) return e.elements.reduce((sum, one) => sum + (ts.isSpreadElement(one) ? this.lengthOf(one.expression, seen) : 1), 0)
@@ -441,6 +443,15 @@ function isMaker(node: ts.PropertyAccessExpression): boolean {
 /** Nothing of nothing is nothing, however often that is. */
 function product(n: number, next: () => number): number {
   return n === 0 ? 0 : n * next() || 0
+}
+
+/** The block, or the loop, a const stands for what it was given in. */
+function blockOf(declaration: ts.VariableDeclaration): ts.Node {
+  return ts.findAncestor(declaration, (one) => ts.isBlock(one) || ts.isCaseBlock(one) || ts.isIterationStatement(one, false) || ts.isSourceFile(one))!
+}
+
+function within(node: ts.Node, scope: ts.Node): boolean {
+  return node.pos >= scope.pos && node.end <= scope.end
 }
 
 function outermost(node: ts.Node): ts.Node {
