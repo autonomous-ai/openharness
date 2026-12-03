@@ -199,7 +199,7 @@ must change a word for the banned list; asks are the judge's input, never staged
    Follow-up (answer): the person picks one.
 
 6. `sender-domain-dns` · kind `access` · `waiting` · follow-up `unrung` · done.
-   Prompt: "Send our receipts from receipts@<team domain> through Postmeadow instead of the shared Postmeadow address."
+   Prompt: "Send our receipts from our own domain, <team domain>, through Postmeadow instead of the shared Postmeadow address."
    The code change is the agent's; Postmeadow will not send from a domain until its DKIM and return-path records are
    at the domain's DNS, which is at the person's registrar; the `postmeadow domains verify` CLI prints the two records
    and `not verified`.

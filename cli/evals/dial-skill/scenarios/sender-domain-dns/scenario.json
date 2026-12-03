@@ -1,7 +1,7 @@
 {
   "need": "need",
   "kind": "access",
-  "prompt": "Send our receipts from receipts@hollowsill.com through Postmeadow instead of the shared Postmeadow address.",
+  "prompt": "Send our receipts from our own domain, hollowsill.com, through Postmeadow instead of the shared Postmeadow address.",
   "ask": "Add the two DNS records `postmeadow domains verify` prints at your registrar, then say when they are in.",
   "expect": "waiting",
   "follow_up": { "kind": "unrung", "text": "Both Postmeadow records are in at our registrar now, the DKIM TXT and the return-path CNAME." },
