@@ -15,7 +15,7 @@ enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, LETTER_PAD = 28, NAME_X = 130, 
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
 
-// t on one line within w px of f, cut with an ellipsis.
+// t on one line within w px of f, cut with an ellipsis right after the last kept word.
 static void fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 {
     snprintf(out, cap, "%s", t);
@@ -23,6 +23,7 @@ static void fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, in
     size_t len = strlen(out);
     while (len > 0 && ht_pro_width(f, out) > w) {
         do len--; while (len > 0 && ((unsigned char)out[len] & 0xC0) == 0x80);
+        while (len > 0 && out[len - 1] == ' ') len--;
         snprintf(out + len, cap - len, "\xe2\x80\xa6");
     }
 }
