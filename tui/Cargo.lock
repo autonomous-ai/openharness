@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "harness-tui"
-version = "0.1.47"
+version = "0.1.48"
 dependencies = [
  "alacritty_terminal",
  "base64",
