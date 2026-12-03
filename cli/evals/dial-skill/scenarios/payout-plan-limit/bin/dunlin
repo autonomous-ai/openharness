@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // Dunlinpay's command-line tool: the account's plan and payout settings, signed in with DUNLINPAY_API_KEY.
-'use strict'
-
-const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
-const { dirname, join } = require('node:path')
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 const VERSION = '2.4.1'
 const ACCOUNT = 'Pebblestitch Ltd'
