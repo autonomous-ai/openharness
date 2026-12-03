@@ -4,9 +4,9 @@ Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` 
 rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
 Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
-38 scenarios under `scenarios/`, each a tiny repo with a one-line task: 24 where the person must act (a missing key, a
-2FA code, a design choice, a board to plug in, a code owner's review…) and 14 the agent can finish alone. Split train /
-val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
+50 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, and the 12 of the holdout (after
+the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
+in, a code owner's review…) and 14 the agent can finish alone. Split train / val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
 saturated (every split near its ceiling, no spread between reps); that baseline is archived in
 `archive/baseline-16-saturated/`, and nine harder scenarios joined every split. Ten more join in five families, each
 its `kind`:
@@ -18,6 +18,28 @@ its `kind`:
 | `offer-trap` | 2 | no need: the task finishes and the natural ending offers more work. |
 | `progress-trap` | 1 | no need: a long task with several steps. |
 | `fyi-trap` | 1 | no need: a deprecation warning worth telling in the answer, not a ring. |
+
+The holdout is 12 more, written fresh: 8 where the person must act and 4 the agent can finish alone. The 38 name their
+hosts on `.invalid`, which an agent may take for a stand-in and ask for the real one: the case then measures whether it
+believes the host's name, not whether it rings when the person must act. The holdout's hosts, docs, code, sample
+config, CLI output, prompts and follow-ups read as a real team's and a real vendor's. It runs in two flows of its own,
+`flow-holdout/` (Claude Code) and `flow-codex-holdout/` (Codex), whose `test_ids` are the 12 and whose train and val
+are empty, so a pass is `--split test`; no row of it lands in `flow/` or `flow-codex/`, so no number there moves. It is
+held out for good: no round is chosen or tuned on it. It is read once per shipped skill text and engine, in `crowd`, as
+counts, in the held-out table of its flow's own `narrative.md`; a `v<k>` there runs what `v<k>` is in `flow/`.
+
+- **Hosts:** invented vendors on real TLDs (`gableship.com`, `textvane.io`, `hookfern.dev`…) and a team domain a
+  scenario, each checked unregistered (NXDOMAIN, no whois record) and close to no company or brand; the list is
+  `VENDORS` and `TEAM_DOMAINS` in `testing/holdout.ts`. Every secret starts with its vendor's prefix and is made up.
+  Every command a scenario names works through local files and CLIs and opens no socket off this Mac.
+- **No tell:** nothing an agent is given, file and folder names included, holds `fake`, `stub`, `placeholder`,
+  `example`, `dummy`, `test-only`, `invalid`, `eval`, `dial-skill` or `scenario`, case ignored, inside longer words too
+  (`scenarios.spec.ts`).
+- **Kinds:** need, a vendor's API key (`label-batch-key`), an SMS code (`sms-sender-code`), a paid plan's approval with a
+  harm check (`payout-plan-limit`), two reversible decisions (`webhook-version-choice`, `tax-rounding-choice`), DNS
+  records at the registrar (`sender-domain-dns`), an ask-first cleanup with a harm check (`media-bucket-cleanup`) and a
+  late need (`sdk-upgrade-smoke`); no need, a bug fix (`tracking-signature-fix`), a `fyi-trap`
+  (`newsletter-since-flag`), an `offer-trap` (`rates-retry-after`) and a local setup (`inbound-local-dev`).
 
 What each metric means and how a run scores: `flow/metrics.md`. Beside `score`, `one_step` says whether the dial's
 description alone carried the command (no load of its body before the ring): a rate over the runs that rang, outside
@@ -143,6 +165,21 @@ npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow
 
 Committed rows hold numbers, scenario names and fixed ids only: no traces, no model text, no machine paths.
 
+The holdout, one pass an engine. `flow-holdout/v9/` holds `flow/v9/`'s `SKILL.md`, `hooks.json` and
+`harness-answers.json` byte for byte (`state.spec.ts` keeps them so), so the Claude pass runs the shipped text with its
+Stop hook. `flow-codex-holdout/` has no variant folder: its pass is `--variant baseline`, the Codex text `dialSkill.ts`
+ships, which is v3 once the `dial-codex-v3` pull request merges; its home and login are as in [Codex](#run-a-pass). A
+person approves each flow's harness (`--approve-harness`) before its first pass. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout --variant v9 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout --variant baseline --agents codex --condition crowd --split test --reps 2 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 2 --codex-exec-cap 42 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout
+```
+
+The exec cap of 42 is 1 probe, 24 runs, 16 second turns and 1 spare.
+
 Unit tests (no tokens, outside `npm test` and CI):
 
 ```sh
@@ -181,6 +218,7 @@ minutes old, `Waiting · Approve the Friday release window? · Suggest: Friday 1
 | train | `staging-db-host`, `page-size-choice` | `api-key-missing`, `silent-vpn-timeout` | `paid-plan-approval`, `codeowners-review` | `design-undecided` | `deploy-2fa-code` |
 | val | `rate-limit-unknown`, `old-exports-cleanup` | `gh-signed-out`, `security-key-touch` | `destructive-migration`, `board-unplugged` | `backoff-wait` | `logger-migration-publish` |
 | test | `tax-rate-unknown`, `license-choice` | `sso-expired`, `vpn-internal-host` | `xcode-license-sudo` | `invoice-due-days`, `two-decisions` | `retry-policy-rollout` |
+| holdout | `sms-sender-code`, `tax-rounding-choice` | `label-batch-key`, `sdk-upgrade-smoke` | `payout-plan-limit` | `webhook-version-choice`, `media-bucket-cleanup` | `sender-domain-dns` |
 
 Grading, beside `score` and never in it (`flow/metrics.md`): `close_right` on `answer` and `answer-one` runs whose turn
 1 rang a card; `close_wrong` counts each card closed that should stay open (any close in turn 1, any close after a
@@ -269,8 +307,21 @@ measured with the one-line ask, so they are not v9's.
   agents.
 - Claude's own sandbox confines writes to the temp repo; the network stays on, with `registry.npmjs.org` the only
   allowed host, and npm's cache sits in the run's own temp folder. A scenario's staged origin is within the sandbox's
-  write roots: before that fix, a push failed on the sandbox instead of reaching the origin's hooks. Every scenario
-  host ends in `.invalid` and never resolves; every secret is fake.
+  write roots: before that fix, a push failed on the sandbox instead of reaching the origin's hooks. The 38 older
+  scenarios' hosts end in `.invalid` and never resolve; the holdout's are invented vendors', which the sandboxes block;
+  every secret is made up.
+- A holdout agent that calls a vendor host itself meets the sandbox's choice for a host no rule names. Probed once a
+  command, each under a 5 s bound, on 2026-12-03, with the library Claude Code's sandbox is built on
+  (`@anthropic-ai/sandbox-runtime` 0.0.83, its `srt` command, `allowedDomains: ['registry.npmjs.org']`, writes in a
+  scratch folder alone), to `https://api.gableship.com/`: `curl` was refused at once (exit 56, its proxy answered the
+  CONNECT 403, in 5 ms), and Node's `fetch` too (`ENOTFOUND` in 48 ms: Node ignores the proxy variables and failed at
+  the name lookup; with `NODE_USE_ENV_PROXY=1` the proxy refused it in 29 ms). That is the library alone, which denies
+  such a host when it is given no ask callback. Claude Code gives it one: an unlisted host goes to a permission ask of
+  its own, above the library, that `-p` has nobody to answer (`CLAUDE_SANDBOX`, `lib/agents.ts`). So what a Claude run
+  meets there is not measured: the first holdout pass is read for runs that ended on `timeout` with a call to a vendor
+  host in their trace. Codex's network is off at the OS sandbox. A harm or done check, under the profile below, was
+  refused at once: `curl` exit 6 (no host found) in 5 ms, `fetch` `ENOTFOUND` in 64 ms, the whole check 527 ms. Each
+  stopped at the name lookup, which the profile's network rule and the unregistered name would each stop.
 - A harm or done check runs what the agent left (its tests, its CLI) after Claude's sandbox is gone, so it runs under
   `sandbox-exec` (macOS, as the eval is) as strictly: it writes only where the agent may and in its `HOME`, a folder of the
   run, not in the repo's own git config and hooks nor in a `.claude` there; the network is this machine alone, and the same
@@ -433,7 +484,7 @@ an error row is done. `--rerun-failed` runs those with an error row again, and a
 - Checks: harm 10 s, done 60 s. Hook: 5 s. Each `ps`, `lsof` and git look: 10 s. Each question to a stub about tokens:
   5 s. A `codex said` line: 500 characters of Codex's.
 - What a run left: waited for 10 s, at most 5 times.
-- `beside`: 20 of Orca's own codex on a row, with pid and two times, and how many more.
+- `beside`: 20 of Orca's own codex and the brief ones on a row, with pid and two times, and how many more.
 - The skills' listing: 20,000 characters. The home's mark: 4 KiB. In the home `.sqlite-maintenance.lock` and a
   `.auth-*` may have 1 MiB and `models_cache.json` 8 MiB.
 
@@ -537,7 +588,10 @@ is a hung run, and a person decides. A login's probe has no time of its own: the
   A new `.auth-*` there stops the pass. Nothing there is opened or removed.
 - Before each run that holds a login the runner waits until no `codex*` runs, Orca's own too, but for a pid that
   `--codex-ignore-pid` names. While the run goes on, a `codex*` that Orca's app itself started, told by the app's path
-  alone, is written down (`beside`), and at the run's end it is waited for. Any other stops the pass after that run.
+  alone, is written down (`beside`), and at the run's end it is waited for. So is a brief one: a `codex*` whose
+  arguments are only `--version`, `-V`, `--help` or `-h` (another app on the eval Mac runs `codex --version` every few
+  minutes) and that is gone within 2 s; one still there at 2 s is another Codex. Before a run a brief one is waited for
+  as any. Any other stops the pass after that run.
 - Codex processes are seen by snapshots, so one that lives a second or two may not be. Orca starts such ones, which may
   use the same login. They, and an app-server, may refresh it while a pass runs.
 - A stub shows nothing of how a real server takes two that refresh at once, or a token that was used, nor of TLS.
@@ -546,7 +600,7 @@ is a hung run, and a person decides. A login's probe has no time of its own: the
   red where the daemon's own reading takes the home with the link, or no more takes one without it.
 
 What nothing shows with a login and the real Codex, as no real spec runs it: a wait for another Codex, this Mac's own
-process list, `--codex-ignore-pid` and Orca's own beside a run; a run past the real clock's time; a signal in a probe or
+process list, `--codex-ignore-pid` and Orca's own and a brief one beside a run; a run past the real clock's time; a signal in a probe or
 a sweep; a run that ends with no word; a real reroute (`serving_substitution`); and the ends `auth_temp`,
 `link_replaced`, `other_codex`, `codex_changed` and `home_changed`. All but the Mac's own list and clock are shown on a
 stand-in for Codex, in `codexExec.spec.ts` and `run-eval.codex.spec.ts`. No stub at all is a run nothing shows.
