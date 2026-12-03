@@ -1313,6 +1313,126 @@ describe("Orca's own Codex beside a run with a login", () => {
   })
 })
 
+describe('a brief codex beside a run with a login', () => {
+  const MULTICA = proc(60, 'multica', { command: '' })
+  // What Multica's daemon starts every 6 to 10 minutes, in the one shape known of it: another shape is a change here alone.
+  const MULTICA_LINE = '/opt/homebrew/bin/codex --version'
+  const AT = Date.UTC(2026, 10, 30, 10)
+  /** A codex of Multica's, started so many seconds after the test's clock began, with its start as ps gives it: to the second. */
+  const brief = (pid: number, s: number, command = MULTICA_LINE): Proc =>
+    proc(pid, 'codex', { ppid: 60, start: `Mon Nov 30 10:00:${String(s).padStart(2, '0')} 2026`, command })
+  /** What is said of one that a single look saw, so many seconds after the test's clock began. */
+  const once = (pid: number, s: number) => {
+    const at = new Date(AT + s * 1000).toISOString()
+    return { pid, first: at, last: at }
+  }
+
+  /** What is on the list beside the run. */
+  let others: Proc[]
+  beforeEach(() => {
+    others = [MULTICA]
+    // The looks, and when they are, are the test's: none is earlier or later on a busy Mac.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: AT })
+  })
+
+  /** A run that waits at the gate, with Multica on the list. Each look is 2 s after the one before. */
+  async function hung() {
+    const b = await bench({ turn: { hang: true }, more: () => others })
+    b.runner.begin()
+    const going = b.exec()
+    // Each test asks how it ended: until then nobody does.
+    going.catch(() => {})
+    await gate.at('codex')
+    const look = (...list: Proc[]): void => {
+      others = list
+      vi.advanceTimersByTime(2_000)
+    }
+    const end = (): Promise<CodexRun> => {
+      gate.open('codex')
+      return going
+    }
+    return { ...b, look, end }
+  }
+
+  it('is written down when one look sees it, and the pass goes on', async () => {
+    const b = await hung()
+    b.look(MULTICA, brief(77, 2))
+    b.look(MULTICA)
+    const run = await b.end()
+    expect(run).toMatchObject({ status: 'ok' })
+    expect(run).toHaveProperty('beside', { seen: [once(77, 2)], more: 0 })
+    expect(b.lines).toEqual([])
+  })
+
+  it('is another Codex when a later look still sees it', async () => {
+    const b = await hung()
+    b.look(MULTICA, brief(77, 2))
+    b.look(MULTICA, brief(77, 2))
+    b.look(MULTICA)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', cause: { status: 'ok' } })
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+  })
+
+  it('is another Codex when its start is 2 s old at the first look that sees it', async () => {
+    const b = await hung()
+    b.look(MULTICA, brief(77, 0))
+    b.look(MULTICA)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+  })
+
+  it('is written down when its start is 1 s old', async () => {
+    const b = await hung()
+    b.look(MULTICA, brief(77, 1))
+    b.look(MULTICA)
+    expect(await b.end()).toHaveProperty('beside', { seen: [once(77, 2)], more: 0 })
+    expect(b.lines).toEqual([])
+  })
+
+  it.each(['codex --help exec', 'codex exec --version', 'codex --version --yolo', 'codex app-server'])('is another Codex at once: %s', async (command) => {
+    const b = await hung()
+    b.look(MULTICA, brief(77, 2, command))
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+    b.look(MULTICA)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+  })
+
+  it('is brief with a path that holds spaces', async () => {
+    const b = await hung()
+    b.look(MULTICA, brief(77, 2, '/Applications/Some App.app/Contents/Resources/codex --version'))
+    b.look(MULTICA)
+    expect(await b.end()).toHaveProperty('beside', { seen: [once(77, 2)], more: 0 })
+    expect(b.lines).toEqual([])
+  })
+
+  it("is waited for at the run's end, as Orca's are", async () => {
+    const b = await hung()
+    // A process of the test's, at the gate, that the list has as Multica's: the wait for its end is a real one.
+    const child = spawn(fake.file, ['beside', 'a', 'stays'], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'] })
+    await gate.at('a')
+    const a = brief(child.pid!, 0)
+    others = [MULTICA, a]
+    const waited: number[] = []
+    seen.onWait = (pid) => {
+      waited.push(pid)
+      others = [MULTICA]
+      gate.open('a')
+    }
+    const run = await b.end()
+    expect(run).toMatchObject({ status: 'ok' })
+    expect(run).toHaveProperty('beside', { seen: [once(a.pid, 0)], more: 0 })
+    expect([waited, seen.swept, b.lines]).toEqual([[a.pid], [b.root], []])
+  })
+
+  it('is waited for before a run, as any other', async () => {
+    others = [MULTICA, brief(77, 0)]
+    const b = await bench({ more: () => others })
+    b.runner.begin()
+    expect(await failure(b.exec())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', message: 'Codex still runs · pid 77: pass stopped' })
+    expect([fake.starts(), b.taken(), b.lines]).toEqual([[], '', ['waiting for Codex · pid 77 · up to 10 min']])
+  })
+})
+
 /** How a run ended, and what the pass makes of it. */
 const ENDS: [string, FakeTurn, { exit?: number; failure_class: string; reason?: string }][] = [
   ['an account limit', { limit: true }, { exit: 3, failure_class: 'account_limited' }],

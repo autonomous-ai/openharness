@@ -2,7 +2,7 @@
 import type { SpawnSyncReturns } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  blocking, commandPids, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Proc,
+  blocking, commandPids, isBrief, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Proc,
 } from './lib/codexOthers.js'
 import { seam } from './lib/codexSeam.js'
 
@@ -275,6 +275,30 @@ describe('ofOrca', () => {
   })
 })
 
+describe('isBrief', () => {
+  it.each([
+    'codex --version', 'codex -V', 'codex --help', 'codex -h', 'codex --version --help', '/opt/homebrew/bin/codex --version',
+    '/Applications/Some App.app/Contents/Resources/codex --version',
+  ])('is a codex that only prints its version or help: %s', (command) => {
+    expect(isBrief(proc(77, 'codex', { command }))).toBe(true)
+  })
+
+  it.each<[string, Proc]>([
+    ['codex', proc(77, 'codex')],
+    ['codex --help exec', proc(77, 'codex', { command: 'codex --help exec' })],
+    ['codex exec --version', proc(77, 'codex', { command: 'codex exec --version' })],
+    ['codex --version --yolo', proc(77, 'codex', { command: 'codex --version --yolo' })],
+    ['codex app-server', proc(77, 'codex', { command: 'codex app-server' })],
+    ['codex --versions', proc(77, 'codex', { command: 'codex --versions' })],
+    ['a codex whose arguments are unread', proc(77, 'codex', { command: '' })],
+    ['a codex whose argv[0] has another last part', proc(77, 'codex', { command: '/opt/homebrew/bin/codex-aarch64-apple-darwin --version' })],
+    ['a codex* named for another argv[0]', proc(77, 'codex-aarch64-apple-darwin', { command: '/opt/homebrew/bin/codex --version' })],
+    ['a node that runs codex --version', proc(77, 'node', { command: 'node /opt/homebrew/bin/codex --version' })],
+  ])('is not %s', (_, p) => {
+    expect(isBrief(p)).toBe(false)
+  })
+})
+
 describe('pinIgnored', () => {
   it('pins the pid, the start and the command line of each', () => {
     const second = { ...SERVER, pid: 501, start: LATER, command: 'codex app-server' }
@@ -450,6 +474,18 @@ describe('readTable', () => {
   ])('takes no list %s', (_, first) => {
     listing(first)
     expect(() => readTable()).toThrow(refused(6, 'the process list cannot be read'))
+  })
+
+  it("reads Multica's codex --version from ps as brief", () => {
+    const row = (path: string, args: string): Proc => {
+      listing(said(`   60     1 ${START}     /opt/homebrew/bin/multica\n   77    60 ${START}     ${path}\n${OWN}`), said(`   77 ${path} ${args}\n`))
+      return readTable().find(({ pid }) => pid === 77)!
+    }
+    const multica = row('/opt/homebrew/bin/codex', '--version')
+    expect(multica).toMatchObject({ ppid: 60, name: 'codex', command: '/opt/homebrew/bin/codex --version' })
+    expect(isBrief(multica)).toBe(true)
+    expect(isBrief(row('/Applications/Some App.app/Contents/Resources/codex', '--version'))).toBe(true)
+    expect(isBrief(row('/opt/homebrew/bin/codex', 'exec --version'))).toBe(false)
   })
 
   it("takes a test's list in place of the Mac's, whole", () => {
