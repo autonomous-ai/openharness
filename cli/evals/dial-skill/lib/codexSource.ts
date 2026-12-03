@@ -337,6 +337,8 @@ class Reader {
   /** A tool, all of them, or code that may ask any, used other than by a call. */
   private isUse(node: ts.Node): boolean {
     if (this.aliasing.has(node)) return false
+    // Where a script is not strict, any name within `with`, `tools` too, may be a property of what it is given.
+    if (ts.isWithStatement(node)) return true
     if (ts.isPropertyAccessExpression(node)) return this.toolOf(node) !== null || this.isTools(node) || (isGlobal(node.expression) && RUNS_TEXT.test(node.name.text)) || isMaker(node)
     if (ts.isElementAccessExpression(node)) return this.toolOf(node) !== null || isGlobal(node.expression)
     if (ts.isStringLiteralLike(node)) return node.text === MAKER
