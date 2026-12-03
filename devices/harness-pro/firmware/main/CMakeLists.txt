@@ -36,6 +36,7 @@ idf_component_register(
         "pod/home/ph_bubble.c"
         "pod/home/ph_chrome.c"
         "pod/home/ph_inbox.c"
+        "pod/home/ph_need_text.c"
         "pod/home/ph_ota.c"
         "pod/home/ph_overview.c"
         "pod/home/ph_recap.c"

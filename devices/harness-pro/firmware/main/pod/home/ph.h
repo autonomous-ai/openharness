@@ -1,5 +1,6 @@
 // Harness Pro Pets, the only interface. ph_render draws the whole frame.
 #pragma once
+#include "pod/needs.h"
 #include "pod/pod_view.h"
 
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
@@ -102,6 +103,18 @@ int ph_inbox_max_row(const pod_model_t *);
 // off the roster) and the one-line text (an entry's first sentence, "Done" / "Failed" without one; an asking agent's question). Returns how many were filled.
 typedef struct { const char *engine, *name; char text[160]; } ph_notice_line_t;   // name: the agent's, "" when unknown
 int ph_notices_top(const pod_model_t *, int max, ph_notice_line_t *out);
+
+// ---- The Needs you card's letter (ph_need_text.c) ----
+enum { PH_LETTER_OFF = 0xD9D3C9, PH_LETTER_OFF_INK = 0x6D665C };   // the letter and its ink while the link is down
+// Greedy word wrap in ph_rg_36 within 572 px; a word wider than that breaks by width. Each line whole letters, at most
+// 127 B (a run's text), no leading space. At most `max` lines; the rest is dropped. Returns the count.
+int ph_need_layout(const char *text, ht_need_line_t *out, int max);
+// The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW or
+// HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
+// that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the
+// letter's top and bottom, all x 74..646 so the corners stay round), then the fades. Draw it before what sits within
+// 18 px above or below it.
+void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline);
 
 // ---- The notice toast (ph_toast.c) ----
 // The toast for unread entry `u` over whatever the frame holds (call it last, as the glue draws it): see the file's header. shown_ms: when it appeared; it
