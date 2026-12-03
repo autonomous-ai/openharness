@@ -1279,9 +1279,12 @@ describe('a download that stops, or is cancelled', () => {
     run.mockImplementation(async (args: string[], output?: (s: string) => void, _timeout?: number, signal?: AbortSignal) => {
       if (args[0] !== 'pull') return original(args, output)
       calls.push(args)
+      // Listened for before the part is written: a test stops as soon as it sees this call, and on a slow machine
+      // that stop came during the write, was missed, and the pull hung until the test timed out.
+      const aborted = new Promise<GridFleetResult>(resolve => signal?.addEventListener('abort', () => resolve({ ok: false, code: 124, stdout: '', stderr: '', error: 'interrupted' })))
       await writeFile(join(home, 'models', 'Small-Q4.gguf.part'), Buffer.alloc(24))
       output?.('36%')
-      return new Promise<GridFleetResult>(resolve => signal?.addEventListener('abort', () => resolve({ ok: false, code: 124, stdout: '', stderr: '', error: 'interrupted' })))
+      return aborted
     })
   }
 
