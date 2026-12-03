@@ -150,6 +150,9 @@ HOTSPOT="$(python3 /usr/lib/harness-os/setup.py name 2>/dev/null | tail -1 || tr
 if [ "$VIA_WIFI" = 1 ]; then
   systemd-run --quiet --on-active=8 /usr/bin/systemctl restart harness-setup.service
   ok "the hotspot opens in 8 s, after this session ends"
+elif ! signed_out; then
+  systemctl restart harness-setup.service
+  ok "signed in: no hotspot until it is reset or signed out"
 else
   systemctl restart harness-setup.service
   for _ in $(seq 1 45); do curl -s -m 2 http://10.42.0.1/setup | grep -q '"hotspot"' && break; sleep 1; done
