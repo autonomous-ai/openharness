@@ -123,12 +123,14 @@ static void drafted(const char *letters,const char *card){
 }
 static void command(ht_draft_op_t op){assert(ht_draft_command(&draft,op,1,0,ms()));}
 static void needs_checks(void){
-    // Send, as a voice that reached: the page of the next row that waits on the person, else that agent's face, else where
-    // the screen came from. The list without the card comes first, or is lost, or came while the draft was read. Learned by
-    // asking how it stands too.
-    static const struct{const char *rows,*card,*after,*page;}sent[]={{"Ab","A","b","b"},{"ab","a","b","b"},{"bA","A","b","b"},
-        {"cAb","A","cb","b"},{"A","A","",NULL},{"a","a","",NULL},{"Apb","A","pb","b"},{"bpA","A","bp","b"},{"pA","A","p",NULL},
-        {"Ap","A","p",NULL},{"ap","a","p",NULL}};
+    // Send, as a voice that reached: that agent's face, whatever other rows wait behind the bell (Diego, 2026-12-03); an
+    // agent off the roster has none: the page of the next row that waits on the person, else where the screen came from.
+    // The list without the card comes first, or is lost, or came while the draft was read. Learned by asking how it stands
+    // too.
+    static const struct{const char *rows,*card,*after,*page;}sent[]={{"Ab","A","b",NULL},{"ab","a","b","b"},{"bA","A","b",NULL},
+        {"cAb","A","cb",NULL},{"A","A","",NULL},{"a","a","",NULL},{"Apb","A","pb",NULL},{"bpA","A","bp",NULL},{"pA","A","p",NULL},
+        {"Ap","A","p",NULL},{"ap","a","p",NULL},{"ba","a","b","b"},{"cab","a","cb","b"},{"apb","a","pb","b"},{"bpa","a","bp","b"},
+        {"pa","a","p",NULL}};
     for(unsigned k=0;k<sizeof sent/sizeof *sent;k++)for(int lost=0;lost<3;lost++)for(int asked=0;asked<2;asked++)for(int options=0;options<2;options++){
         bool on=sent[k].card[0]<'a';const char *agent=on?"a":"gone";
         drafted(sent[k].rows,sent[k].card);
@@ -139,8 +141,8 @@ static void needs_checks(void){
         needs_closed();assert(s.view==(options?DRAFT_OPTIONS:DRAFT));
         draft_state(agent,draft.request,true,false,true,false);
         assert(!draft.page.active);
-        if(sent[k].page)assert(page_is(sent[k].page) && s.active==-1);
-        else if(on){needs_closed();assert(s.view==AGENT && s.active==0);}
+        if(on){needs_closed();assert(s.view==AGENT && s.active==0);}
+        else if(sent[k].page)assert(page_is(sent[k].page) && s.active==-1);
         else assert(back_where_it_came_from() && s.active==-1);
         if(lost==1)assert(card_state()!=HT_NEED_AHEAD && card_state()!=HT_NEED_BEHIND);
     }
