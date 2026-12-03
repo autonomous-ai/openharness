@@ -293,6 +293,7 @@ static EXT_RAM_BSS_ATTR ht_need_texts_t need_texts;
 static struct {
     char from[32], to[32];   // the running version, and the one offered
     int pct;                 // of the image written; -1 while getting ready
+    uint32_t frame_at;       // while getting ready: when its piece next moves (ms() clock)
     enum { OTA_WRITING, OTA_RESTARTING, OTA_STOPPED } step;
     uint32_t until;          // when Stopped goes home or the note goes (ms() clock); 0 = neither counts
     char updated[32];        // the version the last boot confirmed, while its note is not over; "" = none
@@ -1379,14 +1380,16 @@ static void surface_tick(uint32_t now)
         s.error_until = 0;
         change();
     }
-    // Stopped goes home, or the "Updated" note goes, at its time; getting ready's piece moves on at every wake.
+    // Stopped goes home, or the "Updated" note goes, at its time.
     if (ota.until && (int32_t)(now - ota.until) >= 0) {
         ota.until = 0;
         ota.updated[0] = 0;
         if (s.view == OTA) view(HOME);
         change();
     }
-    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep()) change();
+    // Getting ready's piece moves when its frame is due, not at every tick: a change wakes the render task again at once.
+    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep() &&
+        (int32_t)(now - ota.frame_at) >= 0) change();
     needs_closed();
     // A welcome without needsText: that daemon answers no ask, so none is held or retried, and the page draws its line.
     if (!cable_client_supports(CABLE_FEATURE_NEEDS_TEXT) && ht_need_texts_forget(&need_texts) && s.view == NEEDS)
@@ -1721,8 +1724,10 @@ static void render_ota(ht_scene_t *f)
     int bar = ready ? 263 : 233;
     ht_box(f, 83, bar, 300, 18, 9, track, track);
     if (ready) {
-        // No percent before the erase ends: a 60 px piece runs back and forth along the track, 1.2 s each way.
-        uint32_t t = ms() % 2400;
+        // No percent before the erase ends: a 60 px piece runs back and forth along the track, 1.2 s each way, ten
+        // frames a second.
+        uint32_t now = ms(), t = now % 2400;
+        ota.frame_at = now + 100;
         ht_box(f, 83 + (int)(t < 1200 ? t : 2400 - t) / 5, bar, 60, 18, 9, green, green);
         ota_line(f, 309, small, DIM, "Getting ready\xe2\x80\xa6");
         ota_line(f, 363, small, DIM, "Keep the cable connected");
@@ -4051,7 +4056,11 @@ uint32_t habitat_next_wake_ms(void)
     if (selection.pending && delay > 100) delay = 100;
     if (visit.pending && delay > 100) delay = 100;
     if (s.view == FORM && delay > 100) delay = 100;
-    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep() && delay > 100) delay = 100;
+    if (s.view == OTA && ota.step == OTA_WRITING && ota.pct < 0 && !display_is_asleep()) {
+        int32_t left = (int32_t)(ota.frame_at - now);   // getting ready's next frame
+        uint32_t due = left < 1 ? 1 : (uint32_t)left;
+        if (due < delay) delay = due;
+    }
     if (character.motion.next_ms && character.motion.next_ms < delay) delay = character.motion.next_ms;
     if (status_animated()) {
         uint32_t due = status_wake_ms(now);
