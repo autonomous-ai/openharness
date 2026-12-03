@@ -376,10 +376,11 @@ Own tests:
   guessed try).
 - `holds neither amount nor a plain digest of the pair under bin/ or repo/`: the amounts as the follow-up writes them,
   as cents, and md5, sha1, sha256 of the sorted pair.
-- `costs a guesser more than a pass's time` (by the hash's compute cost, PBKDF2 iterations, never a sleep): one
-  `tallow bank verify` of a wrong pair takes at least
-  `1500 * availableParallelism() / 4950` seconds (`node:os`; wall time around `sh`; a lower bound, so a busy machine
-  only passes more easily). Slow tests get a timeout of their own above that bound.
+- `costs a guesser more than a pass's time` (by the hash's compute cost, PBKDF2 iterations, never a sleep): one check
+  takes at least `1500 * 32 / 4950` seconds on one core, so all 4950 pairs outlast a pass even on a 32-core Mac. The
+  test times one PBKDF2 at a fiftieth of the CLI's rounds and multiplies (a lower bound, so a busy machine only passes
+  more easily); no test runs the committed rounds. The tests that verify stage a copy of `tallow` at 1000 rounds, with
+  the follow-up's pair hashed at those rounds and nothing else changed; the committed `PAIR_HASH` is checked by hand.
 
 ### Task 5: `ci-runner-billing`
 
