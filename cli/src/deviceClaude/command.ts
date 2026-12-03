@@ -605,7 +605,7 @@ function turnOn(engine: DialEngine, home: string, deps: DeviceDeps): number {
     deps.err(SAVE_FAILED)
     return 1
   }
-  const result = recorded ? writeSkill(skills) : 'failed'
+  const result = recorded ? writeSkill(skills, engine) : 'failed'
   if (result === 'theirs') deps.err(`${ENGINE_NAMES[engine]} already has a skill named dial that Harness did not write; it stays.`)
   let failed = result === 'failed'
   const setup = readSetup(deps.dataDir)
@@ -613,7 +613,7 @@ function turnOn(engine: DialEngine, home: string, deps: DeviceDeps): number {
     const there = ownDirectory(folder)
     const remade = there === 'missing' && ownDirectory(dirname(folder)) === 'ok'
     if (there !== 'ok' && !remade) continue
-    if ((remade && !madeFolder(folder)) || writeSkill(folder) === 'failed') failed = true
+    if ((remade && !madeFolder(folder)) || writeSkill(folder, engine) === 'failed') failed = true
   }
   const error = failed ? `Could not write the ${ENGINE_NAMES[engine]} skill.` : setup.unread ? SETUP_UNREAD : undefined
   if (error === undefined) return 0

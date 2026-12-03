@@ -294,6 +294,16 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
   const foldersOf = (engine: DialEngine): Set<string | null> =>
     new Set([...record.homes[engine], ...readWritten(deps.dataDir)[engine], skillsFolderOf(defaultHome[engine], false, deps.uid)])
 
+  /** The folders [engine]'s skill may be in while it is on or not known yet; none while it is off. */
+  const sharedWith = (engine: DialEngine): Set<string | null> => on(engine) !== false ? foldersOf(engine) : new Set()
+
+  /** Whose text goes into [engine]'s folders: a folder Claude Code's skill may be in too (~/.codex/skills linked to
+   *  ~/.claude/skills) keeps Claude Code's, so the two engines never write over each other's at every pass. */
+  const textOf = (engine: DialEngine): ((skills: string) => DialEngine) => {
+    const claude = engine === 'codex' ? sharedWith('claude') : new Set()
+    return (skills) => claude.has(skills) ? 'claude' : engine
+  }
+
   /** Off: ours goes from every folder it may be in, the ones no record of this service holds too (the command wrote
    *  them, and a plugin uninstalled through /plugin runs no disable). After a disable only a recorded folder whose
    *  removal failed stays recorded, so a later disable still finds it. With the plugin off only what Harness took out
@@ -308,7 +318,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
       removalCounted.add(engine)
       deps.count(engine, 'left removed')
     }
-    const shared = on(OTHER[engine]) !== false ? foldersOf(OTHER[engine]) : new Set()
+    const shared = sharedWith(OTHER[engine])
     const results = new Map<string, string>()
     for (const skills of foldersOf(engine)) {
       if (skills === null || shared.has(skills)) continue
@@ -354,7 +364,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     if (found !== null && listed.includes(found)) {
       // Refused at the pass's look at the record: not tried again before its hour.
       if (isRefused(found)) return 'refused'
-      const result = refreshSkill(found)
+      const result = refreshSkill(found, textOf(engine)(found))
       tally(counts, engine, result)
       if (result === 'gone') leftRemoved(engine, found)
       if (result === 'failed') return 'refused'
@@ -385,7 +395,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
     }
     // Through its link the folder can be one no record holds: written, it would be one a disable never finds.
     if (!listable(skills)) return shapeRefused(engine, counts)
-    const result = writeSkill(skills)
+    const result = writeSkill(skills, textOf(engine)(skills))
     tally(counts, engine, result)
     if (result === 'failed') return 'refused'
     if (result === 'theirs') return 'done'
@@ -427,6 +437,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
       onAtPass.add(engine)
       // A recorded folder is brought current, never written anew; one that cannot be looked at now stays, unwritten.
       let wrote = false
+      const text = textOf(engine)
       const kept = record.homes[engine].filter((skills) => {
         const state = ownDirectory(skills, deps.uid)
         if (state === 'missing') {
@@ -439,7 +450,7 @@ export function createDialHomeSetup(deps: DialHomeSetupDeps): DialHomeSetup {
         // disable. A chosen home's skills can be a link into a temporary folder, which keeps it the person's.
         if (engine === 'codex' && temporaryPlace(dirname(skills)) !== undefined
           && !chosen.some((home) => samePath(skillsFolderOf(home, false, deps.uid) ?? '', skills, deps.temporary))) return true
-        const result = refreshSkill(skills)
+        const result = refreshSkill(skills, text(skills))
         tally(counts, engine, result)
         if (result === 'gone') leftRemoved(engine, skills)
         if (result === 'failed') settle(engine, skills, 'refused')
