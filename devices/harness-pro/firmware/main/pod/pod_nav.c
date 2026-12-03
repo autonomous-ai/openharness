@@ -321,6 +321,11 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
         return out_fx(POD_FX_APP_PICK, m->apps[arg].id);
     case POD_A_NONE:
     case POD_A_BANNER:
+    case POD_A_NEED:
+    case POD_A_NEED_ASIDE:
+    case POD_A_NEED_REPLY:
+    case POD_A_NEED_CLARIFY:
+    case POD_A_NEED_OPEN:
         break;
     }
     return out_none();
