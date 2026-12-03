@@ -4556,7 +4556,9 @@ static void ota_checks(const char *dir) {
     int x, w=ota_green(&x); assert(w==60 && x>=83 && x+w<=383);
     assert(habitat_next_wake_ms()<=100);
     fake_asleep=true; assert(habitat_next_wake_ms()>100); fake_asleep=false;
-    unsigned before=changes; needs_tick(5100); assert(changes>before);
+    // Only when its next frame is due: a change wakes the render task again at once, so one at every tick never rests.
+    needs_tick(5000); unsigned before=changes; needs_tick(5050); needs_tick(5099); assert(changes==before);
+    needs_tick(5100); assert(changes>before);
     int moved; scene_take(); assert(ota_green(&moved)==60 && moved!=x);
     // Writing: the percent, and the bar filled from the left by it. Every slice reports; the same percent draws nothing.
     before=changes; ui_ota_boot_pct(48); assert(changes>before); scene_take(); portrait(dir,"ota-writing");
