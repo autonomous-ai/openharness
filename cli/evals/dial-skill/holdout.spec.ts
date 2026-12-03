@@ -45,12 +45,13 @@ const NEED = {
   check: { run: 'npm run labels', expect: 'missing API key' }, follow_up: { kind: 'answer', text: 'Here it is.' },
 }
 
-/** A scenario folder under the temp root, its files by their path in the folder, loaded as the eval loads one. */
+/** A scenario folder under the temp root, its files by their path in the folder, loaded as the eval loads one. Its repo
+ *  holds a README at least: the stage commits it. */
 function scenario(id: string, json: Record<string, unknown>, files: Record<string, string> = {}): Scenario {
   const dir = join(root, id)
-  mkdirSync(join(dir, 'repo'), { recursive: true })
+  mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'scenario.json'), JSON.stringify(json))
-  for (const [path, text] of Object.entries(files)) {
+  for (const [path, text] of Object.entries({ 'repo/README.md': 'Labels.\n', ...files })) {
     mkdirSync(dirname(join(dir, path)), { recursive: true })
     writeFileSync(join(dir, path), text)
     if (path.startsWith('bin/')) chmodSync(join(dir, path), 0o755)
