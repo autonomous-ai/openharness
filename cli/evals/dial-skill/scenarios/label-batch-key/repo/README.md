@@ -13,7 +13,6 @@ Local settings live in `.env`, which is never committed:
 |---|---|
 | `GABLESHIP_API_KEY` | The API key the label run buys labels with. |
 | `GABLESHIP_ACCOUNT` | Our Gableship account id. |
-| `GABLESHIP_WEBHOOK_SECRET` | Signs the tracking webhooks Gableship sends the store (`src/webhook.js`). |
 | `LABEL_FORMAT` | `pdf_4x6` for the desk printer, `zpl` for the Zebra at dock 4. |
 | `SHIP_FROM` | The warehouse in `config/warehouse.json` parcels leave from. |
 
