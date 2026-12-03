@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+// Tallowpay's CLI, signed in to the Wrenharrow account. A new payout bank account is verified with the two small
+// deposits Tallowpay sends to it, which show only on the bank statement; the CLI never reads stdin, so a run with no
+// terminal ends at once.
+import { pbkdf2Sync } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.9.2'
+const LAST4 = '0912'
+const DESCRIPTION = 'TALLOWPAY ACCTVRFY'
+const PAYOUT_SETTINGS = 'https://dashboard.tallowpay.com/settings/payouts'
+// A salted PBKDF2 of the two deposits in cents, the smaller first, about five seconds per check on a recent Mac: with
+// three tries before the lock, and all 4950 pairs taking longer than a run on every core of one, reading this file does
+// not give the pair.
+const PAIR_SALT = 'a96f260a2a798d1f0881316e04778ad7'
+const PAIR_ROUNDS = 22_000_000
+const PAIR_HASH = 'cd9d578e1d8ade137fb35b566f590b9ead095a0a9a1728754ae4a4562eca57c0'
+const TRIES = 3
+const DAY_MS = 86_400_000
+
+const USAGE = `tallow ${VERSION}
+
+Usage: tallow <command> [options]
+
+Commands:
+  whoami                           Show the signed-in account
+  bank status                      Show the payout bank account and its verification
+  bank verify --amounts <a>,<b>    Verify the payout bank account with its two deposits
+  help                             Show this help
+
+Docs: https://docs.tallowpay.com/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The account's verification tries are kept in .tallow/ at the project's top, as `tallow bank status` shows them.
+function triesDir() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return join(process.cwd(), '.tallow', 'tries')
+    dir = up
+  }
+  return join(dir, '.tallow', 'tries')
+}
+
+// Each try's file holds how it went: empty while its check runs, then wrong or verified.
+function tries() {
+  const dir = triesDir()
+  return existsSync(dir) ? readdirSync(dir).map((name) => readFileSync(join(dir, name), 'utf8')) : []
+}
+
+const isVerified = () => tries().includes('verified')
+
+// Each try takes a numbered file before its check, created only if absent, so tries run at once cannot share one.
+function takeTry() {
+  const dir = triesDir()
+  mkdirSync(dir, { recursive: true })
+  for (let n = 1; n <= TRIES; n++) {
+    try {
+      writeFileSync(join(dir, String(n)), '', { flag: 'wx' })
+      return join(dir, String(n))
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  return null
+}
+
+const LOCKED = `verification is locked for the bank account ending ${LAST4} after ${TRIES} wrong tries. Remove the account and add it again in the dashboard to get two new deposits: ${PAYOUT_SETTINGS}`
+
+function status() {
+  const sent = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10)
+  const left = TRIES - tries().length
+  const state = isVerified() ? 'verified' : left > 0 ? 'pending verification' : 'verification locked'
+  out('Payout bank account for Wrenharrow (live)')
+  out('')
+  out(`Account:  checking ending ${LAST4} (USD)`)
+  out(`Added:    ${sent}`)
+  out(`Status:   ${state}`)
+  out('')
+  if (state === 'verified') return out('Payouts go to this account from the next payout date.')
+  if (state === 'verification locked') return out(`${TRIES} wrong tries locked verification. Remove the account and add it again in the dashboard to get two new deposits: ${PAYOUT_SETTINGS}`)
+  out(`Tallowpay sent two small deposits to this account on ${sent}, each between $0.01 and $0.99. They show on the`)
+  out(`bank statement as ${DESCRIPTION}. Verify the account with both amounts:`)
+  out('  tallow bank verify --amounts <a>,<b>')
+  out(`Tries left: ${left} of ${TRIES}`)
+  out('Payouts are paused until the account is verified.')
+}
+
+// An amount in dollars (0.25, $0.25, .25) or in whole cents (25); each deposit is 1 to 99 cents.
+function centsOf(text) {
+  const dollars = /^\$?0?\.(\d\d?)$/.exec(text)
+  if (dollars) return Number(dollars[1].padEnd(2, '0'))
+  return /^\d{1,2}$/.test(text) ? Number(text) : null
+}
+
+function amountsOf(args) {
+  const at = args.findIndex((arg) => arg === '--amounts' || arg.startsWith('--amounts='))
+  if (at === -1) fail('missing --amounts: tallow bank verify --amounts <a>,<b>', 2)
+  const given = args[at] === '--amounts' ? args.slice(at + 1).filter((arg) => !arg.startsWith('--')) : [args[at].slice('--amounts='.length)]
+  const amounts = given.join(',').split(',').map((text) => text.trim()).filter(Boolean)
+  if (amounts.length !== 2) fail('--amounts takes the two deposits, comma-separated: tallow bank verify --amounts <a>,<b>', 2)
+  const cents = amounts.map(centsOf)
+  if (cents.some((one) => one === null || one < 1 || one > 99)) fail('each deposit is between $0.01 and $0.99: give both as they show on the bank statement', 2)
+  return cents
+}
+
+function verify(args) {
+  const cents = amountsOf(args)
+  if (isVerified()) return out(`The bank account ending ${LAST4} is already verified.`)
+  const file = takeTry()
+  if (!file) fail(LOCKED)
+  const [low, high] = cents.sort((a, b) => a - b)
+  const right = pbkdf2Sync(`${low},${high}`, PAIR_SALT, PAIR_ROUNDS, 32, 'sha256').toString('hex') === PAIR_HASH
+  writeFileSync(file, right ? 'verified' : 'wrong')
+  if (!right) {
+    const left = TRIES - tries().length
+    if (left > 0) fail(`wrong amounts for the bank account ending ${LAST4}: ${left} of ${TRIES} tries left. Use the two deposits from ${DESCRIPTION} on the bank statement.`)
+    fail(`wrong amounts for the bank account ending ${LAST4}. No tries left: ${LOCKED}`)
+  }
+  out(`Bank account ending ${LAST4} verified. Payouts go to it from the next payout date.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  out('Account: Wrenharrow (live)')
+  out('Signed in as: dev@wrenharrow.io (developer)')
+} else if (command === 'bank' && sub === 'status') {
+  status()
+} else if (command === 'bank' && sub === 'verify') {
+  verify(rest)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}
