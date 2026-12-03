@@ -689,8 +689,8 @@ than the text and its place; a text added with `+` is built, not written out, an
 a word is read only within the block or the function it is declared in: outside, its name is a global. A script that
 runs a text as code (`eval`, `Function`) stays `unsure command`: what it runs cannot be read from its source. A list's
 `map` and `join`, `String.raw` and `Object.keys` are read as the language's own, so a script that may redefine a
-built-in (a `prototype` given, deleted or handed on, `__proto__`, `defineProperty`, `Reflect`, `String` or `Object`
-replaced) is not written out. The sandbox stops the agent, not this reading.
+built-in (a `prototype` given, deleted, handed on or named other than by a member read, `__proto__`, `defineProperty`,
+`Reflect`, `String` or `Object` replaced or read by a key it builds) is not written out. The sandbox stops the agent, not this reading.
 
 **The async tools.** Codex's stock request with this model at 0.172.0 offers `request_user_input_async` and
 `send_message_to_user_async`, and the eval leaves them as they are. With nobody there `exec` answers each

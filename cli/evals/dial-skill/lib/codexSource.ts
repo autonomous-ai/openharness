@@ -456,6 +456,8 @@ function redefines(file: ts.SourceFile): boolean {
   let found = false
   each(file, (node) => {
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && REDEFINES.test(node.text)) found = true
+    // `{ prototype } = Array` and `getOwnPropertyDescriptor(Array, 'prototype')` reach it with no member read to follow.
+    else if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'prototype' && !isBuiltIn(node.parent)) found = true
     else if (isBuiltIn(node) && !isOnlyRead(node)) found = true
   })
   return found
@@ -468,12 +470,14 @@ function isBuiltIn(node: ts.Node): boolean {
   return ts.isIdentifier(node) && TRUSTED.test(node.text) && !isProperty(node)
 }
 
-/** Called, or a member of it read or called: not declared, given, stored, handed on, and no member of it given or deleted. */
+/** Called, or a member of it read or called by a written-out key: not declared, given, stored, handed on, and no member of it given or deleted. */
 function isOnlyRead(node: ts.Node): boolean {
   const at = outermost(node)
   const { parent } = at
   if ((ts.isCallExpression(parent) || ts.isNewExpression(parent)) && parent.expression === at) return true
   if (!(ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) || parent.expression !== at) return false
+  // A key the script builds may name any member, getPrototypeOf or defineProperty too.
+  if (ts.isElementAccessExpression(parent) && !ts.isStringLiteralLike(parent.argumentExpression)) return false
   let top = outermost(parent)
   while ((ts.isPropertyAccessExpression(top.parent) || ts.isElementAccessExpression(top.parent)) && top.parent.expression === top) top = outermost(top.parent)
   return !isGiven(top) && !ts.isDeleteExpression(top.parent)
