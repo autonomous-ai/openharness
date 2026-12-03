@@ -25,13 +25,6 @@ static const ht_pro_font_t *const MSG = &ph_sb_32, *const META_F = &ph_sb_22;
 // need: a Needs you row (a may be NULL: its agent is off the roster); else u: an unread entry; else a: an asking agent.
 typedef struct { const pod_agent_t *a; const pod_unread_t *u; int unread_index; const ht_need_t *need; } item_t;
 
-static bool holds_row(const pod_model_t *m, const char *agent)
-{
-    for (int i = 0; i < m->needs.count; i++)
-        if (!strcmp(m->needs.row[i].agent, agent)) return true;
-    return false;
-}
-
 // The order pod_notice_count counts, so Home's card and this list agree (A1).
 static int collect(const pod_model_t *m, item_t out[MAX_ITEMS])
 {
@@ -45,7 +38,7 @@ static int collect(const pod_model_t *m, item_t out[MAX_ITEMS])
     for (int i = 0; i < m->unread_count && n < MAX_ITEMS; i++) {
         const pod_agent_t *ag = pod_model_find(m, m->unread[i].agent);
         // listed above by its row or its question; the entry waits for when that goes
-        if (m->needs_on ? holds_row(m, m->unread[i].agent) : ag && pod_model_eff(m, ag) == POD_ASKING) continue;
+        if (m->needs_on ? pod_model_holds_row(m,m->unread[i].agent) : ag && pod_model_eff(m, ag) == POD_ASKING) continue;
         out[n++] = (item_t){ag, &m->unread[i], i, NULL};
     }
     for (int i = first + 1; i < n; i++) {   // newest first by the entries' own times (a stable insertion sort; the model already keeps them so)
