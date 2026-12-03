@@ -69,13 +69,10 @@ const ht_need_t *ht_needs_page(const ht_needs_t *);
 bool ht_needs_turn(ht_needs_t *, int delta);          // false: past an end
 // To the Needs you row after the page's, else the nearest before it. False: there is none, and the page stays.
 bool ht_needs_next(ht_needs_t *);
-// The page, or where its row went, the next one that is open, else the nearest before it. False: none is.
-bool ht_needs_seen(ht_needs_t *);
 // Whether a contact that began at `touch_began` counts for nothing.
 bool ht_needs_dead(const ht_needs_t *, uint32_t touch_began, uint32_t now);
 // The newest row of that agent that does not proceed, cards included (the Pro's asking face shows it); NULL: none.
 const ht_need_t *ht_needs_of(const ht_needs_t *, const char *agent);
-bool ht_needs_pane(const ht_needs_t *, const char *agent);   // it has a pane question's row
 // One at a time, over every page. A Clarify has a request and ends at its result, with its row or after 80 s. A Voice
 // has none and ends at its result or with its row: a recording and its upload have limits of their own.
 bool ht_needs_send(ht_needs_t *, const char *id, uint8_t kind, const char *request, uint32_t now);
@@ -102,5 +99,4 @@ bool ht_need_texts_forget(ht_need_texts_t *);
 int ht_needs_scroll_end(int lines, int window);                       // max(0, lines * 46 - window)
 // The page's scroll: from + travel, held to 0..ht_needs_scroll_end(lines, window).
 void ht_needs_scroll(ht_needs_t *, int from, int travel, int lines, int window);
-void ht_needs_settled(ht_needs_t *);       // the pages came to rest: every row but the page's back to 0
 void ht_needs_scroll_reset(ht_needs_t *);  // the screen closed (✕, set aside): every row back to 0 (Q4)

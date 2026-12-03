@@ -402,7 +402,6 @@ static void page_gone(void)
         frame(last ? "b" : "bC", 21000);
         assert(page_is("b") && !n.sending[0]);
         assert(state("b") == (kind == HT_NEED_CLARIFY ? HT_NEED_OPENED : aside ? HT_NEED_ASIDE : HT_NEED_BEHIND));
-        assert(ht_needs_seen(&n) == (kind == HT_NEED_CLARIFY) && page_is("b"));
     }
     // Never to one that proceeds, also one that was turned to: with those alone left, none is open.
     static const struct { const char *rows, *after, *page; } sent[] = {{"apb", "pb", "b"}, {"apq", "pq", NULL},
@@ -426,20 +425,6 @@ static void page_gone(void)
         if (kind == HT_NEED_CARD) snprintf(other.where, sizeof other.where, "Ghostty");
         ht_needs_replace(&n, &other, 1, 1, 21000);
         assert(page_is("b") && state("b") == HT_NEED_OPENED);
-    }
-    // Its words reached nobody: the page goes to one that has been on this screen, the next of those, else the nearest
-    // before. One that may take the screen waits as any does. With none, none.
-    static const struct { const char *rows, *seen, *after, *page; } unsent[] = {{"abc", "c", "bc", "c"}, {"cab", "c", "cb", "c"},
-        {"abC", "", "bC", NULL}, {"ab", "", "b", NULL}, {"ab", "b", "b", "b"}, {"a", "", "", NULL}, {"abp", "p", "bp", "p"}};
-    for (unsigned k = 0; k < sizeof unsent / sizeof unsent[0]; k++) {
-        start(unsent[k].rows);
-        ht_needs_open(&n, "a", false, 20000);
-        for (int i = 0; i < n.count; i++) if (n.row[i].id[0] == unsent[k].seen[0]) n.row[i].state = HT_NEED_OPENED;
-        assert(ht_needs_send(&n, "a", HT_NEED_VOICE, "", 20000));
-        frame(unsent[k].after, 21000);
-        assert(ht_needs_seen(&n) == !!unsent[k].page && closed() == !unsent[k].page);
-        if (unsent[k].page) assert(page_is(unsent[k].page));
-        if (!strcmp(unsent[k].after, "bC")) assert(due_is("c", 30000));
     }
     start_read("ab", "b");
     n.row[0].state = HT_NEED_ASIDE;
@@ -830,23 +815,6 @@ static void scroll_clamp(void)
     ht_needs_scroll(&n, 0, 100, 20, HT_NEEDS_WINDOW);   // no page, nothing to scroll
     assert(!n.count);
 }
-static void scroll_settled(void)
-{
-    start("ab");
-    assert(ht_needs_open(&n, "a", false, 11000));
-    ht_needs_scroll(&n, 0, 120, 20, HT_NEEDS_WINDOW);
-    assert(ht_needs_turn(&n, 1));
-    assert(scroll_of("a") == 120);   // drawn at its own scroll while the pages slide
-    ht_needs_settled(&n);
-    assert(scroll_of("a") == 0);
-    // Turned from and back before the pages settle: it keeps its place.
-    ht_needs_scroll(&n, 0, 50, 20, HT_NEEDS_WINDOW);   // b's
-    assert(ht_needs_turn(&n, -1));
-    ht_needs_scroll(&n, 0, 120, 20, HT_NEEDS_WINDOW);
-    assert(ht_needs_turn(&n, 1) && ht_needs_turn(&n, -1));
-    ht_needs_settled(&n);
-    assert(scroll_of("a") == 120 && scroll_of("b") == 0);
-}
 static void scroll_reset(void)
 {
     start("ab");
@@ -946,7 +914,6 @@ int main(void)
     texts_forget();
     scroll_by_id();
     scroll_clamp();
-    scroll_settled();
     scroll_reset();
     anything();
     printf("needs: PASS (states by id, the guards, 2 s and 0.7 s, pages, one send at a time, 80 s, two whole texts, "

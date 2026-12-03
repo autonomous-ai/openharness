@@ -137,14 +137,6 @@ bool ht_needs_next(ht_needs_t *n)
     int to = follower(n, n->index + 1, n->index - 1, true);
     return to >= 0 && ht_needs_turn(n, to - n->index);
 }
-bool ht_needs_seen(ht_needs_t *n)
-{
-    int to = -1;
-    for (int i = n->count - 1; i >= n->index; i--) if (n->row[i].state == HT_NEED_OPENED) to = i;
-    for (int i = n->index - 1; i >= 0 && to < 0; i--) if (n->row[i].state == HT_NEED_OPENED) to = i;
-    if (to >= 0) n->index = to;
-    return to >= 0;
-}
 bool ht_needs_dead(const ht_needs_t *n, uint32_t touch_began, uint32_t now)
 {
     // Ages, not a comparison of the two times: a screen may stay up past half the clock's range.
@@ -157,12 +149,6 @@ const ht_need_t *ht_needs_of(const ht_needs_t *n, const char *agent)
     for (int i = 0; agent && i < n->count; i++)
         if (!ht_need_proceeds(&n->row[i]) && !strcmp(n->row[i].agent, agent)) return &n->row[i];
     return NULL;
-}
-bool ht_needs_pane(const ht_needs_t *n, const char *agent)
-{
-    for (int i = 0; i < n->count; i++)
-        if (n->row[i].kind == HT_NEED_PANE && !strcmp(n->row[i].agent, agent)) return true;
-    return false;
 }
 bool ht_needs_send(ht_needs_t *n, const char *id, uint8_t kind, const char *request, uint32_t now)
 {
@@ -293,11 +279,6 @@ void ht_needs_scroll(ht_needs_t *n, int from, int travel, int lines, int window)
     if (n->index >= n->count) return;
     int to = from + travel, end = ht_needs_scroll_end(lines, window);
     n->row[n->index].scroll = (uint16_t)(to < 0 ? 0 : to > end ? end : to);
-}
-void ht_needs_settled(ht_needs_t *n)
-{
-    for (int i = 0; i < n->count; i++)
-        if (i != n->index) n->row[i].scroll = 0;
 }
 void ht_needs_scroll_reset(ht_needs_t *n)
 {
