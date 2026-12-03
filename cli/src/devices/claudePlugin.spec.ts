@@ -25,7 +25,7 @@ vi.mock('../lib/engineBin.js', async (original) => ({ ...await original<object>(
 
 // @ts-expect-error — plain ESM with no declaration file
 const { readClaudePluginBundle } = await import('../../scripts/lib/claudePluginBundle.mjs') as {
-  readClaudePluginBundle: (version: string) => string
+  readClaudePluginBundle: () => string
 }
 
 type Answer = Partial<ClaudeAnswer> & Pick<ClaudeAnswer, 'code'>
@@ -389,7 +389,7 @@ describe('claudeSetUp', () => {
 // The engine waits for a Stop hook at every turn end, and on Windows its PowerShell and Node start added 0.7-1.5 s to
 // each (the needs-you-right design, Part 5): there the folder's two hooks files, Claude Code's and Codex's, hold none.
 describe("the device plugin's Stop hook in the folder", () => {
-  const BUILT = JSON.parse(readClaudePluginBundle('1.2.3')) as ClaudePluginFiles
+  const BUILT = JSON.parse(readClaudePluginBundle()) as ClaudePluginFiles
   const HOOKS_FILES = ['plugins/harness-device/hooks/hooks.json', 'plugins/harness-device/hooks/codex.json']
   const parsed = (text: string) => JSON.parse(text) as { hooks: Record<string, unknown> }
 
