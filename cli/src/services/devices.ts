@@ -2304,8 +2304,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return { session: listedAgent(agentId, agent).session, live: !agent.ended, name: agent.name }
     },
     takesClarify: (agentId) => cableHost.takesClarify(outside(agentId)),
-    // Only the observed source tells Clarify's turn, so one that takes it is its own.
-    rests: (agentId) => observed!.rests(agentId),
     send: (agentId, text, what) => cableHost.sendTurn(agentId, text, what),
     clock: Date.now,
   })

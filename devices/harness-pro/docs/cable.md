@@ -137,8 +137,8 @@ What the daemon does with it on:
   were heard since the devices started and its route keeps the send among that agent's starts: elsewhere Clarify's turn
   could not be told from another.
 - **The send.** A fixed text goes to the session that rang: ask that question again here, in full; this is no answer, so
-  choose, start and change nothing; do not ring this turn. It goes to an agent at rest, 2 s after its last stop or change;
-  a press before that waits up to 20 s.
+  choose, start and change nothing; do not ring this turn. It goes at once, in any state: pressed while the agent works,
+  it is queued behind that turn as words typed in its chat are.
 - **The order.** Once its route says it reached, that card goes, no other; the `needs` without it comes first, then
   `clarify.result`, then the daemon opens the agent in its app, as a tap does, but counts no tap and moves no dial. A slow
   app holds no dial, and an open that fails changes nothing. A request sent again opens nothing again.
@@ -147,11 +147,12 @@ What the daemon does with it on:
   request. Another page on the glass, a touch or a move since the list took the row, or an answer after 80 s: it is not
   drawn.
 - **Refused,** the card stays: `Still sending.` (an answer to it is on its way), `Answered elsewhere.` (no card that takes
-  it), `<name> is busy. Try again when it is done.` (it did not rest in 20 s), `Not sent. Its session changed.`, `Not
-  sent. Try again.` (its row has no button for it), or the route's own words. A send that failed part-way is `Could not
-  send. Check the terminal before trying again.`
-- **The quiet turn.** The turn those words start rings no dial. A `harness device notify` in it, to its first Stop, is
-  answered `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed,
+  it), `<name> is busy. Say it when it is done.` (typed into a terminal while it works), `Not sent. Its session
+  changed.`, `Not sent. Try again.` (its row has no button for it), or the route's own words. A send that failed part-way
+  is `Could not send. Check the terminal before trying again.`
+- **The quiet turn.** The turn those words start rings no dial, where they went to an agent at rest: 2 s after its last
+  stop or change, its record idle. Sent while it works, its turn rings as any. A `harness device notify` in it, to its
+  first Stop, is answered `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed,
   `turn.done` and a `list` one, no `turn.error`. A wait in it has its row, without `ring` or `take`, and a dial that does
   not say `needs` is not asked. Its other cards do not ring by it, and it gets no second look.
 - **On doubt it rings.** Nothing is held for a start that is not surely Clarify's, and such a start is nobody being there.

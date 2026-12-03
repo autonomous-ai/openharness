@@ -366,10 +366,13 @@ says nothing of its prompt's words, so a start is known to be Clarify's only by 
    own record says idle by then: one that is missing, half written, another process's or not read in 1 s tells nothing, and
    then nothing is sure. And the start came within 15 s of the send, or of the route's answer once there is one.
 
-**Clarify goes only to an agent at rest.** Pressed while a turn is under way (the agent is writing its last words, most
-often), it waits up to 20 s with `Sending` on the button, then is refused with `<name> is busy. Try again when it is done.`
-and the card stays. Queued behind a turn, its start could not be told from a cron's round, a message of the person's or a
-turn another plugin's hook goes on with, and one of those would be swallowed.
+**Clarify goes at once, in any state** (Diego, 2026-12-03). Pressed while a turn is under way (the agent is writing its
+last words, most often, or a background task keeps it working), it is queued behind that turn as words a person types in
+its chat are, and its card goes. Its turn is held quiet only when sure: the agent known at rest and its record idle as the
+words are sent (3 above). Sent while it works, its start could not be told from a cron's round, a message of the person's
+or a turn another plugin's hook goes on with, so its turn rings as usual: the accepted trade-off. Typed into a pane, it
+follows the busy rule of Reply and Voice: an agent that works there, or whose rest is not known, is refused with
+`<name> is busy. Say it when it is done.` and the card stays.
 
 Else the record is used up and nothing is held back. The start reads `clarify` all the same: the words were the daemon's, so
 nobody is taken to be there by it and no ring is kept quiet ("Its start, for the rest"). The 15 s is `CLARIFY_START_MS`; a
@@ -386,9 +389,9 @@ report beats its stop: its second look can be withheld for up to 10 minutes, whi
 lost, its report heard: the end the next Stop tells is silent. All of it is in the release note.
 
 The other way, never a swallow: a Claude Code found open whose own record says no state counts as busy
-(`OpenSessions.busy`), whatever its hooks say, so Clarify is refused there after 20 s. And a report of the turn before that
-comes after Clarify's start (the first stop since the devices started, on Windows) is taken for Clarify's own: its turn may
-ring.
+(`OpenSessions.busy`), whatever its hooks say, so Clarify's turn there is not sure and rings. And a report of the turn
+before that comes after Clarify's start (the first stop since the devices started, on Windows) is taken for Clarify's own:
+its turn may ring.
 
 ### When it ends
 
@@ -834,8 +837,8 @@ New with Clarify's new meaning, each written above as the pick, and taken with t
 - **C4** A notice of that turn is answered `not needed` and makes nothing.
 - **C5** A turn that failed is in the drawer without a ring.
 - **C6** Where the turn cannot be told, no Clarify button.
-- **C8** Clarify waits up to 20 s for its agent to rest and is refused past that (the mockup of 2026-12-01 in the morning
-  showed it queued).
+- **C8** Clarify goes at once in any state, queued behind a turn as the mockup of 2026-12-01 in the morning showed; sent
+  while the agent works, its turn rings as usual (Diego, 2026-12-03, in place of the 20 s wait for rest).
 - **C7** `P21` and a Harness pane: until Q6 is answered a pane's card keeps the bell lit up to 24 hours, as nothing there
   closes a waiting card but `--done`. The pick: the row stays in the list, and a pane's card counts on the bell only until
   its page was shown. Built on 2026-12-02 with the PM's yes: the daemon says `once` on a Harness pane's waiting or plain

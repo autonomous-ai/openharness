@@ -14,7 +14,7 @@ import { errorKind } from '../../lib/log.js'
 import { roundDrawable } from '../roundGlyphs.js'
 import type { HostAdapter, Outer, Pane, Place } from './adapter.js'
 import { homeOf } from './claudeRenderer.js'
-import { clarifyBusy, CLARIFY_REST_MS, type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
+import { type ClarifySent, ClarifyTurns, isClarifyStart } from './clarifyTurn.js'
 import { CODEX_THREAD, type CodexQueue, type CodexQueueFailure, type CodexRan } from './codexQueue.js'
 import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
@@ -61,9 +61,6 @@ const ASK_SETTLE_MS = 1_000
 /** How long a turn pass waits for its transcripts' stamps in all: a stat can hang on a stalled network share, and the
  *  pass runs every 3 s. And a Clarify for its agent's record, in all. */
 const STAMP_WAIT_MS = 1_000
-/** How often a Clarify that waits for its agent to rest reads that agent's record again: its hooks said it rests, and no
- *  change tells when its record does. As often as the turns no hook moves are looked at (checkWorking). */
-const REST_LOOK_MS = 3_000
 /** Codex runs its PermissionRequest hook before it reads the session's "don't ask again" answers, and nothing it sends
  *  says the person gave one: the same tool and line asked again in the session rings no dial that opened no dialog
  *  (harness-pm, 2026-11-27). At most this many a session, the oldest forgotten first. */
@@ -772,8 +769,8 @@ export class ObservedSource implements HostSource {
    * names the thread, and to Claude Code by its mod, or typed where cardTyper says.
    * [lost] is told of a refusal whose words may have reached it.
    *
-   * Clarify's words go only to an agent at rest, and take what tells their start from any other with them (clarifySent):
-   * nothing rings in their turn where that start is surely their own, and every other turn rings.
+   * Clarify's words go in any state, as a card's do (Diego, 2026-12-03), and take what tells their start from any other with
+   * them (clarifySent): nothing rings in their turn where that start is surely their own, and every other turn rings.
    */
   private async deliver(agent: HostAgent, text: string, what: SendKind, lost: () => void): Promise<SendResult> {
     const e = this.entries.get(agent.id)
@@ -787,13 +784,12 @@ export class ObservedSource implements HostSource {
     const noAnswer = (): SendResult => refuse('no-answer', `${name} did not answer.`)
     // Its session ended: its terminal holds a shell now, where these words would run.
     if (!e || !actions || !this.live(e)) return noAnswer()
-    const busy = (): SendResult => refuse('busy', what === 'clarify' ? clarifyBusy(name) : `${name} is busy. Say it when it is done.`)
+    const busy = (): SendResult => refuse('busy', `${name} is busy. Say it when it is done.`)
     // Clarify's words alone wait, for what their agent's record says; the rest is read after it, in the tick of their route.
     const from = this.deps.now()
     const inTurn = what === 'clarify' ? await this.recordBusy(e) : undefined
     if (!this.live(e)) return noAnswer()
-    if (what === 'clarify' && (inTurn || !this.atRest(e, from))) return busy()
-    const clarify = what === 'clarify' ? this.clarifySent(e, actions, inTurn) : undefined
+    const clarify = what === 'clarify' ? this.clarifySent(e, actions, inTurn, from) : undefined
     const waiting = (): SendResult => refuse('waiting', `${name} is waiting for your answer in ${agentPlaceName(e.agent)}.`)
     const notQueued = (): SendResult =>
       refuse('no-answer', this.inCodexApp(e) ? 'Update ChatGPT, then try again.' : 'Codex could not take it. Try again.')
@@ -943,74 +939,24 @@ export class ObservedSource implements HostSource {
     ]).finally(() => { clearTimeout(timer) })
   }
 
-  /** How long until it rests for a Clarify at [now], as far as its hooks say, should nothing more come of it; none in a turn.
-   *  Its hooks run before its record says that its turn is over, or goes on. */
-  private restsIn(e: Entry, now = this.deps.now()): number | undefined {
-    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.heldStop !== undefined) return undefined
-    return Math.max(0, e.movedAt + TURN_SETTLE_MS - now)
-  }
-
-  private atRest(e: Entry, now?: number): boolean {
-    return this.restsIn(e, now) === 0
+  /** Whether it rested at [from], as far as its hooks say, and since: they run before its record says that its turn is
+   *  over, or goes on. By a clock that went back when it moved is not known: it may have been now, so it does not. */
+  private atRest(e: Entry, from: number): boolean {
+    if (e.agent.state === 'working' || e.agent.state === 'needs-you' || e.heldStop !== undefined) return false
+    return from - e.movedAt >= TURN_SETTLE_MS
   }
 
   /**
-   * Waits for that agent to rest, by its hooks and by its record, for a Clarify (Diego, 2026-12-01), CLARIFY_REST_MS at most:
-   * whether it does. Over at once, and not at rest, as it leaves the list or its session ends. A record that says nothing
-   * holds nobody back: its turn is not sure then (clarifySent). Its record is read as it comes to rest by its hooks, and from
-   * then each REST_LOOK_MS.
+   * What tells Clarify's start from any other, as its words go; [busy] is what its record says, and [from] when they were
+   * sent. Only words sent to an agent at rest by its hooks and by its record are sure: queued behind a turn, their start
+   * could not be told from a cron's round, a message of the person's or a turn another plugin's hook goes on with, and that
+   * turn rings (Diego, 2026-12-03). Where its record does not say, nothing is sure: no hook is a word that its turn is the
+   * only one. A stop is none (another plugin's Stop hook keeps one going), nor is a failure (Claude Code goes on with one its
+   * quota stopped) or Esc (a message may be queued behind the turn it stopped).
    */
-  rests(agentId: string): Promise<boolean> {
-    const e = this.entries.get(agentId)
-    if (!e) return Promise.resolve(false)
-    return new Promise((resolve) => {
-      let read = false
-      let settled: ReturnType<typeof setTimeout> | undefined
-      const look = async (): Promise<void> => {
-        read = true
-        const busy = await this.recordBusy(e)
-        if (!busy && this.atRest(e)) end(true)
-      }
-      const changed = (): void => {
-        clearTimeout(settled)
-        // By a clock that went back when it moved is not known: it may have been now.
-        e.movedAt = Math.min(e.movedAt, this.deps.now())
-        const left = this.restsIn(e)
-        if (!this.live(e)) end(false)
-        else if (left === 0) {
-          if (!read) void look()
-        } else {
-          read = false
-          if (left) settled = setTimeout(changed, left).unref()
-        }
-      }
-      const end = (rests: boolean): void => {
-        unheard()
-        clearTimeout(settled)
-        clearInterval(looks)
-        clearTimeout(over)
-        resolve(rests)
-      }
-      const unheard = this.onChange(changed)
-      const looks = setInterval(() => {
-        read = false
-        changed()
-      }, REST_LOOK_MS)
-      const over = setTimeout(() => end(false), CLARIFY_REST_MS)
-      looks.unref()
-      over.unref()
-      changed()
-    })
-  }
-
-  /**
-   * What tells Clarify's start from any other, as its words go to an agent at rest; [busy] is what its record says. Where that
-   * does not say, nothing is sure: no hook is a word that its turn is the only one. A stop is none (another plugin's Stop hook
-   * keeps one going), nor is a failure (Claude Code goes on with one its quota stopped) or Esc (a message may be queued behind
-   * the turn it stopped).
-   */
-  private clarifySent(e: Entry, actions: ObservedActions, busy: boolean | undefined): ClarifySent {
-    return { sure: busy === false && this.tellsTurn(e, actions) && !this.otherWords(e), heard: e.heard, at: this.deps.now() }
+  private clarifySent(e: Entry, actions: ObservedActions, busy: boolean | undefined, from: number): ClarifySent {
+    const sure = busy === false && this.atRest(e, from) && this.tellsTurn(e, actions) && !this.otherWords(e)
+    return { sure, heard: e.heard, at: this.deps.now() }
   }
 
   /** Whether words of the dial that are not Clarify's may start a turn there: in line, not answered yet, or with no record.

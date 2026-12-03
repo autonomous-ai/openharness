@@ -1372,6 +1372,9 @@ were, in the order they went'` with Clarify alone first. **Off:** with no `clari
 
 ### Task R.6b: Clarify goes only to an agent at rest (added while R.6 was built)
 
+> **Superseded 2026-12-03** (Diego): Clarify goes at once, in any state, and its turn is held quiet only where it was sent
+> to an agent at rest. The wait and its refusal below are gone; the design's "Clarify's turn" holds the rule.
+
 **Effort:** xhigh. **Depends on:** R.5, R.6, R.7. **Why:** R.6 found what it could not close, and nearly all of it is one
 case: Clarify taken while a turn is under way, its start told by the stop in between. A Stop another plugin blocks, a
 message typed during its hook, a cron's or a `/loop`'s round due as the turn ends: each can be taken for Clarify's start,
