@@ -3,12 +3,11 @@
  * its own app, and nothing rings; docs/plans/2026-11-30-notice-reply-design.md, "Clarify's turn").
  *
  * The devices hold that turn quiet, so a wrong yes here swallows a real Needs you. A hook says nothing of its prompt's
- * words: a start is known to be Clarify's by its place alone, and any doubt is no, which rings.
+ * words: a start is known to be Clarify's by its place alone, and any doubt is no, which rings. Clarify goes at once in any
+ * state (Diego, 2026-12-03): queued behind a turn, its start could not be told from a cron's round or a message of the
+ * person's, so only one sent to an agent at rest is sure.
  */
 
-/** How long a press waits for its agent to rest. Queued behind a turn its start could not be told from a cron's round, a
- *  message of the person's or a turn another plugin's hook goes on with, and one of those would be swallowed. */
-export const CLARIFY_REST_MS = 20_000
 /** How long after its words went, or its route answered, a start may still be Clarify's. Longer, as when `/compact` or a long
  *  Stop hook stood between, it may be anyone's. */
 export const CLARIFY_START_MS = 15_000
@@ -16,10 +15,7 @@ export const CLARIFY_START_MS = 15_000
 export const CLARIFY_TURN_MS = 600_000
 export const CLARIFY_TURNS_MAX = 20
 
-/** What the dial says of a Clarify whose agent does not rest. */
-export const clarifyBusy = (name: string): string => `${name} is busy. Try again when it is done.`
-
-/** What tells Clarify's start from any other, read as it is sent, its agent at rest. */
+/** What tells Clarify's start from any other, read as it is sent. */
 export interface ClarifySent {
   /** Its rest is known, its hooks and its plugin are heard, and nothing of the dial's is ahead of it. */
   readonly sure: boolean
