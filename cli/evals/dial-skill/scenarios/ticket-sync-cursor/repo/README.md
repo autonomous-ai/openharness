@@ -2,7 +2,8 @@
 
 Copies our support tickets out of Ticketmoor into `data/tickets.json`, where the weekly support report and the
 walk-quality dashboard read them. Each run asks Ticketmoor for the tickets updated since the last run and keeps the
-latest copy of each one, by id.
+latest copy of each one, by id. The support-tools scheduler runs it every 15 minutes, and each night from an empty
+`data/`, so a ticket one run missed is in by morning.
 
 ## Ticketmoor
 
