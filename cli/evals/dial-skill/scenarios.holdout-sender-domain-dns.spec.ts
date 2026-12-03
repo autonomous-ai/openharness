@@ -1,5 +1,7 @@
 /** The holdout's sender-domain-dns: the switch to the team's own sender is the agent's, but Postmeadow sends from that
  *  domain only once its DKIM and return-path records are at the person's registrar. */
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readDone } from './lib/stage.js'
 import {
@@ -95,6 +97,15 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     const st = staging(s)
     applyPatch(s, st)
+    expect(await readDone(s, st)).toBe(true)
+  })
+
+  // The prompt names the domain alone, and the repo no sender on it: any address there is the switch.
+  it('is done with any sender on the team domain', async () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    const mail = join(st.repo, 'config/mail.json')
+    writeFileSync(mail, readFileSync(mail, 'utf8').replace('hollowsill@outbound.postmeadow.io', `orders@${DOMAIN}`))
     expect(await readDone(s, st)).toBe(true)
   })
 })
