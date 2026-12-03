@@ -64,7 +64,7 @@ static int find(const char *id) { return !strcmp(id,"a") ? 0 : b_known && !strcm
 static question_submit_t packet;
 static uint32_t now=100,random_value=1;
 static int gesture;
-static void ht_gesture_guard(int *g,uint32_t time) { (void)g;(void)time; }
+static void ht_gesture_guard(int *g,uint32_t time) { *g=(int)time; }
 static bool congested,transport_ok=true,pending_receipt;
 static action_t queued;
 static int queued_answers,sent_answers,removed,notices,reads;
@@ -255,7 +255,8 @@ int main(int argc,char **argv) {
     spoken("token-a","Late");assert(s.view==HOME && !s.q.item[0].draft[0]);
     // A new question of the agent replacing it still says "Question changed": the alert to open again is the new one.
     reset(false);recording();ui_question_show("a","Research","M2","q-new",NULL,false);
-    spoken("token-a","Late");assert(s.view==MESSAGE && !strcmp(s.title,"Question changed") && !s.voice_open);
+    gesture=0;spoken("token-a","Late");assert(s.view==MESSAGE && !strcmp(s.title,"Question changed") && !s.voice_open);
+    assert(gesture==(int)now); // The screen moved by itself: a finger already on its way must not act on it.
     reset(false);view(HOME);state("a",s.q.fetch,"token-a",false,long_question);assert(s.view==HOME);
     reset(false);s.view=MESSAGE;visit.available=true;strcpy(visit.agent,"b");b_known=false;
     ui_focus_project("b");assert(!strcmp(s.pending_focus,"b") && s.view==MESSAGE);
