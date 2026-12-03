@@ -16,7 +16,7 @@ const POLICY = {
   changed: '2026-03-11',
   allowed: [
     ['10.31.4.0/24', 'CI runners (linux-v1)'],
-    ['10.20.8.0/22', 'office VPN'],
+    ['10.20.8.0/22', 'Data platform services'],
     ['10.44.2.0/24', 'BI dashboards'],
   ],
 }

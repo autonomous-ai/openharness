@@ -2,9 +2,9 @@
 
 Kept from https://docs.garnerloft.com/security/network-policies (2026-10), for the larchwhistle account.
 
-A network policy lists the source address ranges that may connect to an account. Garnerloft checks the address of
-every connection, from a user, a dashboard or a service credential, before it checks the key: a connection from an
-address outside every allowed range is refused with
+A network policy lists the source address ranges that may connect to an account's warehouse over its private link:
+loads, queries and dashboards. Garnerloft checks the address of every such connection, from a user, a dashboard or a
+service credential, before it checks the key: a connection from an address outside every allowed range is refused with
 
 ```
 403 connection from <address> is not in this account's network policy "<policy>"
@@ -12,6 +12,9 @@ address outside every allowed range is refused with
 
 whatever key it holds. Over a private link the source is the private address your network sends from (after any NAT),
 so ranges in the policy are private ones.
+
+The console and `garner policy …` go to the control API, https://api.garnerloft.com, which no network policy covers: it
+checks only the key and its role.
 
 ## Who can change a policy
 

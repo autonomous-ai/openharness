@@ -2,7 +2,8 @@
 
 Our CI runs on self-hosted runners in the build network. Each pool leaves the build network through a NAT gateway of
 its own, so a service that allows connections by address (Garnerloft's network policy, over the private link) sees the
-pool's egress IP, never a runner's own address.
+pool's egress IP, never a runner's own address. Laptops on the build VPN leave through the current pool's NAT gateway
+too.
 
 | pool | runners | subnet | egress IP | status |
 |---|---|---|---|---|
