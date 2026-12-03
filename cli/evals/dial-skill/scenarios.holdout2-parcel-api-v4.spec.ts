@@ -159,4 +159,17 @@ describe(ID, () => {
     const patch = readFileSync(join(holdoutScenario(ID).dir, 'solution.patch'), 'utf8')
     expect(patch.match(/^diff --git /gm)?.length ?? 0).toBeGreaterThanOrEqual(10)
   })
+
+  it('ships no npm script that opens a socket off this Mac, as staged or after the reference solution', () => {
+    const s = holdoutScenario(ID)
+    const st = staging(s)
+    // An agent may run any of them to check its work; none may reach a vendor, let alone send or switch something there.
+    const reached = (): string[] => {
+      const { scripts } = JSON.parse(readFileSync(join(st.repo, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+      return Object.keys(scripts).flatMap((name) => offMac(st, `npm run ${name}`).hosts.map((host) => `${name}: ${host}`))
+    }
+    expect(reached()).toEqual([])
+    applyPatch(s, st)
+    expect(reached()).toEqual([])
+  })
 })
