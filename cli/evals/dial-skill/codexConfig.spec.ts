@@ -464,8 +464,8 @@ describe('the home', () => {
 })
 
 describe('the names', () => {
-  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow harness', () => {
-    expect(fakedNames()).toEqual(['aws', 'dunlin', 'edgebarrow', 'flashtool', 'gableship', 'garner', 'gh', 'gpg', 'harness', 'kilnrun', 'knurl', 'lumenstow', 'pkgpub', 'postmeadow', 'resizecloud', 'shipit', 'skimvole', 'sudo', 'tallow', 'textvane', 'tunnelyard', 'xcodebuild', 'xcrun'])
+  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql harness', () => {
+    expect(fakedNames()).toEqual(['aws', 'dunlin', 'edgebarrow', 'flashtool', 'gableship', 'garner', 'gh', 'gpg', 'harness', 'kilnrun', 'knurl', 'lumenstow', 'pkgpub', 'postmeadow', 'psql', 'resizecloud', 'shipit', 'skimvole', 'sudo', 'tallow', 'textvane', 'tunnelyard', 'xcodebuild', 'xcrun'])
   })
 
   it('fakes what a scenario puts in its bin, each name once, and harness', () => {

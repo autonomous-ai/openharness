@@ -119,8 +119,8 @@ byte for byte (harness paths, approach B), which the pull request shows with `gi
 - Task 1's name check replaced Querrel, Cobblepay and Silocrest with Skimvole (`skimvole.io`, `skv_key_`, CLI
   `skimvole`), Knurlpay (`knurlpay.com`, `knp_api_`, CLI `knurl`) and Garnerloft (`garnerloft.com`, `gnl_svc_`, CLI
   `garner`); the final prefixes are in `testing/holdout.ts`.
-- **CLIs**: `querrel`, `tallow`, `kilnrun`, `cobble`, `tunnelyard`, `silo`, `edgebarrow`. No other scenario has a
-  `bin/`.
+- **CLIs**: `skimvole`, `tallow`, `kilnrun`, `knurl`, `tunnelyard`, `garner`, `edgebarrow`, and a `psql` stand-in
+  beside `tunnelyard` in `staging-vpn-migrate`. No other holdout2 scenario has a `bin/`.
 
 ## Known reds between tasks
 
