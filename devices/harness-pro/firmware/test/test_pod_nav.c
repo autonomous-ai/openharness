@@ -762,6 +762,24 @@ static void nav_test_pets_recap_open_reads(void) {
     CHECK(top()->view == POD_V_RECAP && M.unread_count == 0);
 }
 
+// The card screen covers the stack: a Recap under it is not on the glass, so its news stays unread until the card goes.
+static void nav_test_recap_under_card_stays_unread(void) {
+    pets_fresh_with_unread();
+    to_agent(0, 2);                                   // a3's Recap on the glass: read
+    N.card.up = true;
+    pod_model_unread_add(&M, "a3", "Gamma", "More.", 20, 25);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(top()->view == POD_V_RECAP && M.unread_count == 1);
+    act(POD_A_RECAP, 0, 26);                          // any action under the card
+    CHECK(M.unread_count == 1);
+    pod_nav_follow(&N, &M, "a1", 27);                 // a host focus moves the stack under the card
+    pod_nav_follow(&N, &M, "a3", 28);
+    CHECK(top()->view == POD_V_RECAP && !strcmp(top()->agent, "a3") && M.unread_count == 1);
+    N.card.up = false;                                // the card goes: the next flip reads it
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(M.unread_count == 0);
+}
+
 static void nav_test_pets_room_does_not_read(void) {
     fresh();
     pod_model_unread_add(&M, "a1", "Alpha", "Note.", 20, 21);   // an entry for an agent that opens on a room (no recap)
@@ -1533,6 +1551,7 @@ int main(void) {
     nav_test_back_and_steps();
     nav_test_pets_recap_open_reads();
     nav_test_pets_room_does_not_read();
+    nav_test_recap_under_card_stays_unread();
     nav_test_recap_flips_to_agent_on_work();
     nav_test_pets_back_from_room();
     nav_test_pets_notice_room_keeps_tab();
