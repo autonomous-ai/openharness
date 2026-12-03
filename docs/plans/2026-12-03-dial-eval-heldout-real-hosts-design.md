@@ -309,8 +309,10 @@ the fakes exit without a terminal).
 ### 6. Codex: info-only calls beside a run
 
 - A **brief** codex is a `codex*` process whose command line is argv[0] followed by one or more of `--version`, `-V`,
-  `--help`, `-h` and nothing else. argv[0] is matched as the program path, which may hold spaces (an app bundle path),
-  so the match is on the end of the command line, and argv[0]'s last part must be the process's name.
+  `--help`, `-h` and nothing else. argv[0] is the path `ps` gives in its `comm` column (as it was started, a symlink's
+  own, and it may hold spaces): it is matched whole at the start of the command line, and its last part starts with
+  `codex`. A codex that the second `ps` (the one that reads command lines, asked of the runner's own pid too, so a whole
+  answer is known) no longer lists, or lists as `<defunct>`, ended between the two reads and is not on the list.
 - While a run goes on, a brief codex that is first seen at a look is written down as Orca's are (in `beside`), and
   does not set `live.other`. If it is still on the list when it is 2 s old or older (by its `lstart`, which `ps` gives to
   the second, or because a later look, 2 s on, still sees it), it is another Codex, as today. At the run's end it is

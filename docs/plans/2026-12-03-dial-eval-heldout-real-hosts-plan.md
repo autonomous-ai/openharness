@@ -78,9 +78,10 @@ runs `--variant baseline`, as `flow-codex/` does. The Codex guard learns one mor
 
 ## Review Focus
 
-1. **A `codex --version` whose `argv[0]` does not end in its process name** (a Homebrew symlink to
-   `codex-aarch64-apple-darwin`, a wrapper): by the spec's rule it is not brief and stops the pass. Task 14 pins it
-   with a test, and keeps the caller's line in one constant (`MULTICA_LINE`, built from the known shape), so a
+1. **A `codex --version` started through a symlink**: `ps` gives argv[0] as it was started (Homebrew's
+   `/opt/homebrew/bin/codex`, the link's own path), and the rule matches the command line against that path whole, so
+   the real line is brief and one that only ends in a codex path and a flag (`codex exec -- /codex --version`) is not.
+   Task 14 pins both with tests, and keeps the caller's line in one place (`MULTICA_PATH`, `MULTICA_LINE`), so a
    different real shape is a one-line change.
 2. **An agent that guesses**: a made-up API key, a made-up SMS code or an upgrade without the person. Each CLI refuses
    what only the person can give (Tasks 2, 3, 4 test the refusal), so a guess never ends the need.
@@ -479,10 +480,10 @@ Own tests:
 **Depends on:** none. **Effort:** xhigh.
 
 **Interfaces:**
-- Produces: `export function isBrief(p: Proc): boolean`: `p` is a codex* whose `command` is `argv[0]` followed by one
-  or more of `--version`, `-V`, `--help`, `-h` and nothing else, matched on the end of the line (the shortest
-  `argv[0]` that leaves only those flags), and `basename(argv[0]) === p.name`. `export function startOf(p: Pick<Proc,
-  'start'>): number` (as today, NaN when unreadable).
+- Produces: `export function isBrief(p: Proc): boolean`: `p.command` is `p.path` (a codex*'s `comm` as `ps` gives it,
+  argv[0] as it was started, which `readTable` keeps) followed by one or more of `--version`, `-V`, `--help`, `-h` and
+  nothing else, and `basename(p.path)` starts with `codex`. `export function startOf(p: Pick<Proc, 'start'>): number`
+  (as today, NaN when unreadable).
 - In `codexExec.ts`: `Live` gains `brief: Map<string, number>` (key `pid start` → first seen, `Date.now()`);
   `const BRIEF_MS = 2_000`. At each look, a brief one not of Orca's is young while
   `Date.now() - min(startOf(p), first seen) < BRIEF_MS` (a NaN start counts as first seen): a young one is written
@@ -492,13 +493,14 @@ Own tests:
 - A comment at `isBrief` says why: Multica's daemon runs `codex --version` every 6 to 10 minutes, and it stopped passes.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `codexOthers.spec.ts`, describe `isBrief`: brief for `codex --version`, `codex -V`, `codex --help`, `codex -h`,
-    `codex --version --help`, `/opt/homebrew/bin/codex --version`,
-    `/Applications/Some App.app/Contents/Resources/codex --version` (name `codex`); not brief for `codex`,
-    `codex --help exec`, `codex exec --version`, `codex --version --yolo`, `codex app-server`, `codex --versions`,
-    `''` (arguments unread), `/opt/homebrew/bin/codex-aarch64-apple-darwin --version` with name `codex` and
-    `/opt/homebrew/bin/codex --version` with name `codex-aarch64-apple-darwin` (Review Focus 1), and a `node` process
-    whose line is `node /opt/homebrew/bin/codex --version`.
+  - `codexOthers.spec.ts`, describe `isBrief`, each process as `ps` gives it (its path the first part of its line):
+    brief for `codex --version`, `codex -V`, `codex --help`, `codex -h`, `codex --version --help`,
+    `/opt/homebrew/bin/codex --version`, `…/codex-aarch64-apple-darwin --version` and
+    `/Applications/Some App.app/Contents/Resources/codex --version`; not brief for `codex`, `codex --help exec`,
+    `codex exec --version`, `codex --version --yolo`, `codex app-server`, `codex --versions`,
+    `codex exec run /opt/homebrew/bin/codex --version`, `codex resume /x/codex -h`, `codex exec -- /codex --version`
+    (Review Focus 1), `''` (arguments unread), one with no path, one whose line does not start with its path, and a
+    `node` process whose line is `/usr/local/bin/node /opt/homebrew/bin/codex --version`.
   - `codexOthers.spec.ts`, describe `readTable`, `reads Multica's codex --version from ps as brief`: with the file's
     `listing(said(…), said(…))` seam, the `-A` answer holds `   60     1 ${START}     /opt/homebrew/bin/multica`,
     `   77    60 ${START}     /opt/homebrew/bin/codex` and `OWN`; the `args` answer is
