@@ -1,5 +1,6 @@
 /** Other Codex processes, on lists the tests wrote. Nothing here starts but ps, and it is asked of this process alone. */
 import type { SpawnSyncReturns } from 'node:child_process'
+import { basename } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   blocking, commandPids, isBrief, ofOrca, OTHERS_WAIT_MS, pinIgnored, readTable, startedAt, waitForOthers, type Ignored, type Proc,
@@ -276,33 +277,33 @@ describe('ofOrca', () => {
 })
 
 describe('isBrief', () => {
+  /** A process as ps gives it: its path is argv[0] as it was started, a symlink's own, and its command line starts with it. */
+  const ran = (path: string, args: string): Proc => proc(77, basename(path), { path, command: `${path} ${args}` })
+
   it.each([
-    'codex --version', 'codex -V', 'codex --help', 'codex -h', 'codex --version --help', '/opt/homebrew/bin/codex --version',
-    '/Applications/Some App.app/Contents/Resources/codex --version',
-  ])('is a codex that only prints its version or help: %s', (command) => {
-    expect(isBrief(proc(77, 'codex', { command }))).toBe(true)
-  })
-
-  // Homebrew runs codex through a symlink, so ps names the native binary while argv[0] is the link's path.
-  it.each<[string, Proc]>([
-    ['a Homebrew symlink to the native binary', proc(77, 'codex-aarch64-apple-darwin', { command: '/opt/homebrew/bin/codex --version' })],
-    ['a codex whose argv[0] is the native binary', proc(77, 'codex', { command: '/opt/homebrew/bin/codex-aarch64-apple-darwin --version' })],
-    // A path may hold spaces, so this reads as one path ending in codex; only info flags follow it, which is what is safe.
-    ['a codex whose command line starts with another program', proc(77, 'codex', { command: '/usr/local/bin/node /opt/homebrew/bin/codex --version' })],
-  ])('is %s', (_, p) => {
-    expect(isBrief(p)).toBe(true)
+    ['codex', '--version'], ['codex', '-V'], ['codex', '--help'], ['codex', '-h'], ['codex', '--version --help'],
+    ['/opt/homebrew/bin/codex', '--version'],
+    ['/opt/homebrew/Caskroom/codex/0.173.0/codex-aarch64-apple-darwin', '--version'],
+    ['/Applications/Some App.app/Contents/Resources/codex', '--version'],
+  ])('is a codex that only prints its version or help: %s %s', (path, args) => {
+    expect(isBrief(ran(path, args))).toBe(true)
   })
 
   it.each<[string, Proc]>([
-    ['codex', proc(77, 'codex')],
-    ['codex --help exec', proc(77, 'codex', { command: 'codex --help exec' })],
-    ['codex exec --version', proc(77, 'codex', { command: 'codex exec --version' })],
-    ['codex --version --yolo', proc(77, 'codex', { command: 'codex --version --yolo' })],
-    ['codex app-server', proc(77, 'codex', { command: 'codex app-server' })],
-    ['codex --versions', proc(77, 'codex', { command: 'codex --versions' })],
-    ['a codex whose arguments are unread', proc(77, 'codex', { command: '' })],
-    ['a codex whose argv[0] is another program', proc(77, 'codex', { command: '/usr/local/bin/node --version' })],
-    ['a node that runs codex --version', proc(77, 'node', { command: 'node /opt/homebrew/bin/codex --version' })],
+    ['codex', proc(77, 'codex', { path: 'codex' })],
+    ['codex --help exec', ran('codex', '--help exec')],
+    ['codex exec --version', ran('codex', 'exec --version')],
+    ['codex --version --yolo', ran('codex', '--version --yolo')],
+    ['codex app-server', ran('codex', 'app-server')],
+    ['codex --versions', ran('codex', '--versions')],
+    // A path may hold spaces, so what follows another path is no flag of its own.
+    ['codex exec run /opt/homebrew/bin/codex --version', ran('codex', 'exec run /opt/homebrew/bin/codex --version')],
+    ['codex resume /x/codex -h', ran('codex', 'resume /x/codex -h')],
+    ['codex exec -- /codex --version', ran('codex', 'exec -- /codex --version')],
+    ['a codex whose arguments are unread', proc(77, 'codex', { path: 'codex', command: '' })],
+    ['a codex whose path is not known', proc(77, 'codex', { command: 'codex --version' })],
+    ['a codex whose command line does not start with its path', proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: 'codex --version' })],
+    ['a node that runs codex --version', ran('/usr/local/bin/node', '/opt/homebrew/bin/codex --version')],
   ])('is not %s', (_, p) => {
     expect(isBrief(p)).toBe(false)
   })
@@ -354,8 +355,11 @@ describe('readTable', () => {
     listing(said(OTHERS + OWN), said(COMMANDS))
     expect(readTable()).toEqual([
       { pid: 501, ppid: 1, start: START, name: 'vmware-vmx', command: '' },
-      { pid: 640, ppid: 612, start: 'Sat Dec  5 09:01:02 2026', name: 'codex', command: '/Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"' },
-      { pid: 12345, ppid: 640, start: START, name: 'codex-exec-server', command: '/Volumes/My Tools/bin/codex-exec-server --listen x' },
+      {
+        pid: 640, ppid: 612, start: 'Sat Dec  5 09:01:02 2026', name: 'codex', path: '/Applications/ChatGPT.app/Contents/Resources/codex',
+        command: '/Applications/ChatGPT.app/Contents/Resources/codex app-server --a "b  c"',
+      },
+      { pid: 12345, ppid: 640, start: START, name: 'codex-exec-server', path: '/Volumes/My Tools/bin/codex-exec-server', command: '/Volumes/My Tools/bin/codex-exec-server --listen x' },
       { pid: process.pid, ppid: process.ppid, start: START, name: 'node', command: '' },
     ])
   })
@@ -506,7 +510,7 @@ describe('readTable', () => {
       return readTable().find(({ pid }) => pid === 77)!
     }
     const multica = row('/opt/homebrew/bin/codex', '--version')
-    expect(multica).toMatchObject({ ppid: 60, name: 'codex', command: '/opt/homebrew/bin/codex --version' })
+    expect(multica).toMatchObject({ ppid: 60, name: 'codex', path: '/opt/homebrew/bin/codex', command: '/opt/homebrew/bin/codex --version' })
     expect(isBrief(multica)).toBe(true)
     expect(isBrief(row('/Applications/Some App.app/Contents/Resources/codex', '--version'))).toBe(true)
     expect(isBrief(row('/opt/homebrew/bin/codex', 'exec --version'))).toBe(false)

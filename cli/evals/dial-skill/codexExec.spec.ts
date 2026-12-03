@@ -1316,11 +1316,12 @@ describe("Orca's own Codex beside a run with a login", () => {
 describe('a brief codex beside a run with a login', () => {
   const MULTICA = proc(60, 'multica', { command: '' })
   // What Multica's daemon starts every 6 to 10 minutes, in the one shape known of it: another shape is a change here alone.
-  const MULTICA_LINE = '/opt/homebrew/bin/codex --version'
+  const MULTICA_PATH = '/opt/homebrew/bin/codex'
+  const MULTICA_LINE = `${MULTICA_PATH} --version`
   const AT = Date.UTC(2026, 10, 30, 10)
   /** A codex of Multica's, started so many seconds after the test's clock began, with its start as ps gives it: to the second. */
-  const brief = (pid: number, s: number, command = MULTICA_LINE): Proc =>
-    proc(pid, 'codex', { ppid: 60, start: `Mon Nov 30 10:00:${String(s).padStart(2, '0')} 2026`, command })
+  const brief = (pid: number, s: number, command = MULTICA_LINE, path = MULTICA_PATH): Proc =>
+    proc(pid, 'codex', { ppid: 60, start: `Mon Nov 30 10:00:${String(s).padStart(2, '0')} 2026`, path, command })
   /** What is said of one that a single look saw, so many seconds after the test's clock began. */
   const once = (pid: number, s: number) => {
     const at = new Date(AT + s * 1000).toISOString()
@@ -1389,9 +1390,9 @@ describe('a brief codex beside a run with a login', () => {
     expect(b.lines).toEqual([])
   })
 
-  it.each(['codex --help exec', 'codex exec --version', 'codex --version --yolo', 'codex app-server'])('is another Codex at once: %s', async (command) => {
+  it.each(['--help exec', 'exec --version', '--version --yolo', 'app-server'])('is another Codex at once: codex %s', async (args) => {
     const b = await hung()
-    b.look(MULTICA, brief(77, 2, command))
+    b.look(MULTICA, brief(77, 2, `${MULTICA_PATH} ${args}`))
     expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
     b.look(MULTICA)
     expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
@@ -1399,7 +1400,8 @@ describe('a brief codex beside a run with a login', () => {
 
   it('is brief with a path that holds spaces', async () => {
     const b = await hung()
-    b.look(MULTICA, brief(77, 2, '/Applications/Some App.app/Contents/Resources/codex --version'))
+    const path = '/Applications/Some App.app/Contents/Resources/codex'
+    b.look(MULTICA, brief(77, 2, `${path} --version`, path))
     b.look(MULTICA)
     expect(await b.end()).toHaveProperty('beside', { seen: [once(77, 2)], more: 0 })
     expect(b.lines).toEqual([])
