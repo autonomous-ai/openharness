@@ -1396,7 +1396,87 @@ static void nav_test_pick_shown_app_opens(void) {
     CHECK(N.depth == 3 && top()->view == POD_V_TALK && !strcmp(top()->agent, "a6"));
 }
 
+// ---- the Needs you card screen: its state sits beside the stack (N.card) and its actions are hits the glue handles ----
+static void card_up(void) {
+    memset(&N.card, 0, sizeof N.card);
+    N.card.up = true;
+    N.card.replying = true;
+    N.card.reply_ms = 77;
+    snprintf(N.card.reply_row, sizeof N.card.reply_row, "r1");
+    snprintf(N.card.reply_agent, sizeof N.card.reply_agent, "a2");
+    snprintf(N.card.reply_name, sizeof N.card.reply_name, "Beta");
+    snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "codex");
+    snprintf(N.card.clarify_request, sizeof N.card.clarify_request, "c-0000000100000002");
+    snprintf(N.card.clarify_agent, sizeof N.card.clarify_agent, "a4");
+    N.card.clarify_ms = 88;
+    N.card.clarify_shut = true;
+}
+
+static void nav_test_need_actions_are_hits(void) {
+    static const pod_action_t hits[] = {POD_A_NEED, POD_A_NEED_ASIDE, POD_A_NEED_REPLY, POD_A_NEED_CLARIFY, POD_A_NEED_OPEN};
+    static pod_model_t m0;
+    static pod_nav_t n0;
+    for (size_t i = 0; i < sizeof hits / sizeof hits[0]; i++) {
+        fresh();
+        to_agent(1, 0);                               // a4, asking: its Agent screen
+        card_up();
+        memcpy(&n0, &N, sizeof N);                    // byte copies, so memcmp sees padding as it was
+        memcpy(&m0, &M, sizeof M);
+        CHECK(act(hits[i], 0, 100).fx == POD_FX_NONE);
+        CHECK(!memcmp(&N, &n0, sizeof N) && !memcmp(&M, &m0, sizeof M));
+    }
+    CHECK(POD_FX_CLARIFY != POD_FX_NONE);
+}
+
+static void nav_test_out_row_empty(void) {
+    fresh();
+    to_agent(0, 1);                                   // a2
+    pod_out_t o = act(POD_A_NEXT, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && o.row[0] == 0);
+    o = act(POD_A_TALK, 0, 1);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && o.row[0] == 0);
+    o = act(POD_A_TALK, 0, 2);
+    CHECK(o.fx == POD_FX_VOICE_END && o.row[0] == 0);
+    pod_nav_unsend(&N);
+    act(POD_A_TALK, 0, 3);
+    o = act(POD_A_BACK, 0, 4);
+    CHECK(o.fx == POD_FX_VOICE_ABORT && o.row[0] == 0);
+    ring();
+    act(POD_A_HOME_APPS, 0, 0);
+    o = act(POD_A_PICK_APP, 1, 0);
+    CHECK(o.fx == POD_FX_APP_PICK && o.row[0] == 0);
+}
+
+static void nav_test_card_survives_follow(void) {
+    fresh();
+    card_up();
+    pod_card_t c0 = N.card;
+    CHECK(pod_nav_follow(&N, &M, "a4", 0) && !strcmp(top()->agent, "a4"));
+    CHECK(!memcmp(&N.card, &c0, sizeof c0));
+    fresh();
+    to_agent(0, 0);                                   // a1 in Build; the window turns to Docs, which lacks it
+    card_up();
+    c0 = N.card;
+    static const char *x[] = {"a1", "a2", "a3"}, *y[] = {"a4"};
+    const char *const *ids[2] = {x, y};
+    uint8_t cnt[2] = {3, 1};
+    cable_swarm_t it[2] = {{"s1", "Build", 3, 3}, {"s2", "Docs", 1, 1}};
+    pod_model_swarms(&M, it, ids, cnt, 2, "s2", NULL, 0);
+    CHECK(pod_nav_follow_tab(&N, &M) && !strcmp(top()->agent, "a4"));
+    CHECK(!memcmp(&N.card, &c0, sizeof c0));
+    ring();
+    card_up();
+    c0 = N.card;
+    CHECK(pod_nav_open_app(&N, &M, "codex") && !strcmp(top()->agent, "a5"));
+    CHECK(!memcmp(&N.card, &c0, sizeof c0));
+    pod_nav_init(&N);
+    CHECK(!N.card.up && !N.card.reply_row[0] && !N.card.clarify_ms);
+}
+
 int main(void) {
+    nav_test_need_actions_are_hits();
+    nav_test_out_row_empty();
+    nav_test_card_survives_follow();
     nav_test_home_notices_scroll();
     nav_test_home_pages();
     nav_test_home_clamp();
