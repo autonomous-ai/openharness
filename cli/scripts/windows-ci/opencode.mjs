@@ -62,7 +62,8 @@ async function connect() {
     const frame = JSON.parse(event.data)
     for (const waiter of [...waiters]) if (waiter.test(frame)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.done(frame) }
   }
-  // A daemon that takes the connection but never answers the upgrade leaves `open` pending for good (run 47042959568).
+  // `ws` puts no deadline on the opening: a daemon that takes the connection but never answers the upgrade would leave
+  // `open` pending until the step's timeout, and the step's log would not say why.
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => { ws.terminate(); reject(new Error(`the daemon's local socket did not open within ${OPEN_MS / 1000} s`)) }, OPEN_MS)
     ws.once('open', () => { clearTimeout(timer); resolve() })
@@ -157,7 +158,8 @@ try {
   }
 } finally {
   daemon.close()
-  // The answer is printed by now: a socket or child that keeps Node alive must not hold the step until its timeout.
+  // The answer is printed by now. `ws` waits up to 30 s for the daemon's close frame, and any handle left open would
+  // hold the step until its timeout.
   setTimeout(() => {
     say(`still running ${EXIT_MS / 1000} s after closing the daemon's socket; exiting`)
     process.exit(process.exitCode ?? 0)
