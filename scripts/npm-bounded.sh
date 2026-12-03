@@ -8,7 +8,9 @@
 # `npm install` does not build on its half-written tree (`npm ci` removes it anyway).
 set -uo pipefail
 
-if [ "$#" -lt 3 ]; then
+# An empty FOLDER would leave `cd` where it is and remove the caller's node_modules; a SECONDS of 0 or with a unit
+# would leave npm unbounded or the log wrong.
+if [ "$#" -lt 3 ] || [ -z "$1" ] || ! [[ $2 =~ ^[1-9][0-9]*$ ]]; then
   echo "usage: npm-bounded.sh FOLDER SECONDS NPM-ARGUMENTS..." >&2
   exit 2
 fi
