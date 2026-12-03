@@ -1,18 +1,25 @@
 // Codex's harness-device plugin, set up from the devices' own process in each Codex home the dial setup serves:
 // installed the first time a pass finds Codex there, replaced only when the folder Codex installed is not the copy this
-// CLI carries, and left as the person left it where they removed or turned it off. A CLI update is no reason by itself:
-// a running Codex session holds the trust it read at its start (codex-rs hooks/src/engine/discovery.rs) and fingerprints
-// the folder at each hook, so a folder replaced under it fails every hook until it ends, and an equal folder runs no
-// `codex` and is not touched. Each home waits its own hour after a failure, so one that fails does not run `codex` at
-// every scan while the others go on. A home whose `openharness` marketplace is the person's own gets nothing
-// (devices/codexPlugin.ts), and one Harness set up whose marketplace became theirs since leaves the record, so
-// `disable` takes nothing out of it.
+// CLI carries and no Codex runs, and left as the person left it where they removed or turned it off. A CLI update is no
+// reason by itself: a running Codex session holds the trust it read at its start (codex-rs
+// hooks/src/engine/discovery.rs) and fingerprints the folder at each hook, so a folder replaced under it fails every
+// hook until it ends, and an equal folder runs no `codex` and is not touched. Each home waits its own hour after a
+// failure, so one that fails does not run `codex` at every scan while the others go on. A home whose `openharness`
+// marketplace is the person's own gets nothing (devices/codexPlugin.ts), and one Harness set up whose marketplace became
+// theirs since leaves the record, so `disable` takes nothing out of it.
 //
 // Codex runs the plugin's hooks unasked only while their trust records hold the installed folder's fingerprint, and
 // Codex may reinstall that folder at its start, so each home is looked at at a process's first pass and again whenever
 // one of two stats changes: a folder that is the carried copy has its records written when they lack it, with no
 // `codex`, and one that differs is added again from Harness's folder, then trusted. One that still differs after that is
 // left for Codex to ask the person about, said once until it matches again, and added again only after its hour.
+//
+// A copy that is on and differs waits, with no time limit, while any Codex process may run on this computer
+// (devices/codexRunning.ts): which home a process serves cannot be read, so each counts for every home. With the Codex
+// app open all day, a change waits until it closes. The old copy's hooks only run `harness device codex <event>`, which
+// the current CLI answers for every set ever shipped (deviceClaude/command.spec.ts), so they keep working meanwhile. A
+// home with no copy installed has no session to break and is set up at once. The process table is read only while such
+// a swap is due, once a pass, and the log says when a change starts to wait and when it was applied, never each pass.
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ClaudePluginFiles, ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
@@ -52,6 +59,11 @@ export interface DialCodexPluginSetupDeps {
    *  before a home with a record or an installed folder is looked at once its stats changed, as another process can
    *  start one at any time. */
   held(): Promise<boolean>
+  /** Whether a Codex process may run on this computer, Harness's own commands of Codex aside (devices/codexRunning.ts
+   *  codexMayRun); true when that cannot be told. Asked only while a home's swap is due, once a pass. */
+  codexRuns(): Promise<boolean>
+  /** One line for the devices' log, in fixed words. */
+  log(line: string): void
   now(): number
   count(kind: CodexSetupCount, reason?: string): void
 }
@@ -66,6 +78,9 @@ const SHELL_MS = 600_000
  *  pass lists no scanned home until the next scan), so it is not what bounds them. */
 const MAX_SAID = 2 * MAX_HOMES
 const COUNTED = { installed: 'set up', updated: 'updated', absent: 'left removed' } as const
+/** Fixed words: the log names no home, path or process. */
+const WAITS = '[device] codex plugin · update waits · codex may run'
+const APPLIED = '[device] codex plugin · update applied'
 /** What a home's step leaves its pass: the next home; no other home runs `codex` in it, as there is none or it is too
  *  old; or the pass ended, as Codex is no longer wanted or that is not known, or a command of Codex's runs, so nothing
  *  more is installed or trusted. */
@@ -103,6 +118,14 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   let wantedNow: boolean | undefined
   /** Whether a step of this pass found no `codex`, or one too old: no other home runs one in it. */
   let stopped = false
+  /** This pass's codexRuns(), asked at its first home whose swap is due. */
+  let runsNow: Promise<boolean> | undefined
+  /** Homes whose swap waits while Codex may run; each one's stamp is its stats as the wait began. */
+  const waits = new Set<string>()
+  /** Whether the log said a swap waits, and has not said since that the wait ended. */
+  let saidWaits = false
+  /** Whether a `plugin add` replaced a home's copy since the log said a swap waits. */
+  let applied = false
 
   const wait = (home: string): void => {
     // Only hours not yet up are kept, so the map holds no more homes than can fail within one.
@@ -144,6 +167,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
   const drop = (home: string): void => {
     stamps.delete(home)
     differs.delete(home)
+    waits.delete(home)
     if (Object.hasOwn(deps.recorded(), home) && !deps.record(home, null)) failed(home, 'record')
     else wait(home)
   }
@@ -263,8 +287,10 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     // now, and nothing recorded. One not known is neither: a moment's read error never removes a plugin the person keeps.
     // Either ends the pass, as the next home would be set up for a dial no longer known to want it.
     const still = deps.wanted()
-    if (still === false && (!done.ok || done.outcome !== 'absent')) await undo(home, run)
+    const added = !done.ok || done.outcome !== 'absent'
+    if (still === false && added) await undo(home, run)
     if (still !== true) return 'end'
+    if (added) applied = true
     if (!deps.record(home, deps.version)) {
       failed(home, 'record')
       return 'go'
@@ -281,9 +307,19 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     return 'go'
   }
 
-  /** [home] brought to the carried copy with `codex`: set up where it is not yet, updated where it is. */
-  async function swap(home: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<Looked> {
+  /** [home] brought to the carried copy with `codex`: set up where it is not yet, updated where it is. [stamp]:
+   *  [home]'s stats, given for a copy that is installed, on and differs, which a running session may be fingerprinting:
+   *  that swap waits while Codex may run, and until then only [home]'s stats and the pass's one answer are read. */
+  async function swap(home: string, lookup: (home: string) => Promise<ClaudeRun | null>, stamp?: string): Promise<Looked> {
     if (stopped || tooOld() || !wants() || !recordable(home)) return 'go'
+    if (stamp !== undefined && await (runsNow ??= deps.codexRuns())) {
+      waits.add(home)
+      stamps.set(home, stamp)
+      return 'go'
+    }
+    // Whatever the step leaves, the home is looked at afresh: one that waited kept its stamp.
+    waits.delete(home)
+    stamps.delete(home)
     // The carried copy's fingerprint was worked out from it, so this build carries it.
     const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!))
     if (next === 'stop') stopped = true
@@ -298,13 +334,15 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     // Before the fingerprint: a change after it is a change the next pass sees.
     const folder = statOf(root)
     const stamp = `${folder} ${statOf(join(home, 'config.toml'))}`
-    if (stamp === stamps.get(home)) return 'go'
+    if (stamp === stamps.get(home)) return waits.has(home) ? swap(home, lookup, stamp) : 'go'
     const version = deps.recorded()[home]
     const set = version !== undefined && version !== CODEX_NOT_SET_UP
     // While Codex is held nothing is said, dropped or written of a home with files to read, and their stats are still
     // changed at the next pass. One with neither a record nor a folder is set up by `codex` commands, which wait for
     // their own turn.
     if ((set || folder !== 'none') && await held()) return 'end'
+    // A stat changed: a home that waited may now be off, removed or the carried copy; it waits again only if it differs.
+    waits.delete(home)
     if (!existsSync(home)) {
       drop(home)
       return 'go'
@@ -321,7 +359,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       // Whatever trust says, a home not set up here gets a record, as a setup does: Codex wanted, and room for it.
       if (!set && (!wants() || !recordable(home))) return 'go'
       const trust = deps.trust(home, root, expected)
-      if (!trust.ok && trust.kind === 'differs') return swap(home, lookup)
+      if (!trust.ok && trust.kind === 'differs') return swap(home, lookup, stamp)
       if (!trust.ok) {
         // Checked again after its hour, whatever the stats say then.
         stamps.delete(home)
@@ -362,6 +400,16 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     }
   }
 
+  /** The log follows one state, a swap waiting: said when a pass leaves a home waiting, and left with a line only when
+   *  a copy was replaced since. A wait that ends as the person turned the plugin off or removed it ends silently. */
+  function tell(): void {
+    if (waits.size && !saidWaits) {
+      deps.log(WAITS)
+      applied = false
+    } else if (!waits.size && saidWaits && applied) deps.log(APPLIED)
+    saidWaits = waits.size > 0
+  }
+
   return {
     async pass(attached = false) {
       if (running) return
@@ -369,6 +417,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       heldNow = false
       wantedNow = undefined
       stopped = false
+      runsNow = undefined
       // One answer a pass, so each home's lookup reads the login shell's PATH alike.
       let shell: boolean | undefined
       const lookup = (home: string): Promise<ClaudeRun | null> => deps.codex(home, shell ??= shellNow(attached))
@@ -383,6 +432,7 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
         // A run from the sources carries no plugin: nothing is set up, trusted or counted.
         if (carried === null) return
         await step(carried, lookup)
+        tell()
       } catch {
         deps.count('failed', 'error')
       } finally {
