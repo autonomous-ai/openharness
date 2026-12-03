@@ -5,7 +5,7 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
@@ -124,11 +124,11 @@ function files(dir: string): string[] {
 }
 
 describe('stage', () => {
-  it('writes the skill byte-equal to DIAL_SKILL into the repo for claude', () => {
+  it('writes the skill byte-equal to the Claude Code text into the repo for claude', () => {
     const st = staging('claude', { skill: true })
 
-    expect(readFileSync(join(st.repo, '.claude', 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILL)
-    expect(st.skill).toBe(DIAL_SKILL)
+    expect(readFileSync(join(st.repo, '.claude', 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.claude)
+    expect(st.skill).toBe(DIAL_SKILLS.claude)
     expect(existsSync(join(st.repo, '.agents'))).toBe(false)
   })
 
@@ -154,7 +154,7 @@ describe('stage', () => {
         expect(readFileSync(join(st.repo, '.claude', 'skills', name, 'SKILL.md')))
           .toEqual(readFileSync(join(dir, 'skills', name, 'SKILL.md')))
       }
-      expect(readFileSync(join(st.repo, '.claude', 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILL)
+      expect(readFileSync(join(st.repo, '.claude', 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.claude)
     }
   })
 

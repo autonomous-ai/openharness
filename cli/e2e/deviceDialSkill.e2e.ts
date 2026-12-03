@@ -25,7 +25,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
 import { MIN_CODEX } from '../src/devices/codexPlugin.js'
-import { DIAL_PLUGIN_ID, DIAL_SKILL } from '../src/devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS } from '../src/devices/dialSkill.js'
 import { readSetup, writeSetup } from '../src/devices/dialSkillFiles.js'
 import { copyNode } from '../src/testing/placeNode.js'
 import { startTimes } from '../src/testing/spawnedRuns.js'
@@ -156,9 +156,9 @@ describe('the dial set up from its first attach', () => {
     expect(pluginCalls(d)).toEqual([])
 
     await plugged(desk)
-    await until('Codex\'s skill', () => read(skillOf(d.env.CODEX_HOME!)) === DIAL_SKILL, 45_000, 100)
+    await until('Codex\'s skill', () => read(skillOf(d.env.CODEX_HOME!)) === DIAL_SKILLS.codex, 45_000, 100)
     // Written once the plugin is on: Claude Code's own settings say so.
-    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 45_000, 100)
+    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILLS.claude, 45_000, 100)
     expect(pluginCalls(d)).toContain(INSTALL)
     // Added from Harness's own folder, by its absolute path: no git, no GitHub.
     const folder = marketplaceFolder(d)
@@ -230,8 +230,8 @@ describe('the dial set up from its first attach', () => {
     }
 
     await plugged(desk)
-    await until('0.6.58\'s file brought current', () => read(skillOf(codexHome)) === DIAL_SKILL, 45_000, 100)
-    await until('the skill in the other home', () => read(skillOf(other)) === DIAL_SKILL, 45_000, 100)
+    await until('0.6.58\'s file brought current', () => read(skillOf(codexHome)) === DIAL_SKILLS.codex, 45_000, 100)
+    await until('the skill in the other home', () => read(skillOf(other)) === DIAL_SKILLS.codex, 45_000, 100)
     // The attach's pass wrote the default home, the scan's the other: each pass reports once it is over, so every
     // owner the scan read was handled by then.
     await until('the scan\'s report', () => wrote() >= 2, 30_000, 50)
@@ -266,10 +266,10 @@ describe('the dial set up from its first attach', () => {
     // (harness/fakeEngine.mjs), older than the plugin `enable` also sets up: the skill comes back, and the person is told.
     const wroteBefore = wrote()
     expect(await device(d, ['codex', 'enable'])).toMatchObject({ code: 1, err: `Codex ${MIN_CODEX} or later is needed.\n` })
-    expect(read(skillOf(codexHome))).toBe(DIAL_SKILL)
+    expect(read(skillOf(codexHome))).toBe(DIAL_SKILLS.codex)
     await desk.unplug('E2E-A')
     await plugged(desk)
-    await until('the skill in the other home again', () => read(skillOf(other)) === DIAL_SKILL, 45_000, 100)
+    await until('the skill in the other home again', () => read(skillOf(other)) === DIAL_SKILLS.codex, 45_000, 100)
     // That scan's pass is over, so it read the temporary home too. The default home's skill is the one `enable` wrote:
     // the attach's pass writes nothing, and only the scan's reports.
     await until('that scan\'s report', () => wrote() > wroteBefore, 30_000, 50)
@@ -285,7 +285,7 @@ describe('the dial set up from its first attach', () => {
     const shell = { CLAUDE_CONFIG_DIR: claudeHome }
     const leftRemoved = (): number => logLines(d, '[device] dial setup · claude · left removed').length
     await plugged(desk)
-    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 45_000, 100)
+    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILLS.claude, 45_000, 100)
     await until('the plugin recorded', () => setupRecord(d)?.plugin === VERSION, 30_000, 50)
 
     // Taken before the disable: a scan may read the removal before the next attach does.
@@ -305,7 +305,7 @@ describe('the dial set up from its first attach', () => {
 
     expect(await device(d, ['claude', 'enable'], shell)).toMatchObject({ code: 0, err: '' })
     expect(pluginOn(claudeHome)).toBe(true)
-    expect(read(skillOf(claudeHome))).toBe(DIAL_SKILL)
+    expect(read(skillOf(claudeHome))).toBe(DIAL_SKILLS.claude)
     expect(pluginCalls(d).filter((call) => call === INSTALL)).toEqual([INSTALL, INSTALL])
     noPathLogged(d)
   })
@@ -314,7 +314,7 @@ describe('the dial set up from its first attach', () => {
     const { d, desk } = await fresh()
     const claudeHome = dirname(d.env.CLAUDE_PROJECTS_DIR!)
     await plugged(desk)
-    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 45_000, 100)
+    await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILLS.claude, 45_000, 100)
     await until('the plugin recorded', () => !!setupRecord(d)?.plugin, 30_000, 50)
 
     // As the person would, from a shell whose Claude Code home is the daemon's.
@@ -343,7 +343,7 @@ describe('the dial set up from its first attach', () => {
 
       await plugged(desk)
       // The attach's pass, or the first scan a minute later when the devices' view of the agents landed after it.
-      await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILL, 90_000, 100)
+      await until('Claude Code\'s skill', () => read(skillOf(claudeHome)) === DIAL_SKILLS.claude, 90_000, 100)
       expect(pluginCalls(d)).not.toContain(INSTALL)
       expect(pluginOn(claudeHome)).toBe(false)
       noPathLogged(d)
@@ -405,7 +405,7 @@ trust_level = "trusted"
       console.log(`the rollout's holder is an app-server: ${args.includes('app-server') ? 'yes' : 'no'}`)
 
       await plugged(theDesk)
-      await until('the skill in the real Codex\'s home', () => read(skillOf(home)) === DIAL_SKILL, 45_000, 100)
+      await until('the skill in the real Codex\'s home', () => read(skillOf(home)) === DIAL_SKILLS.codex, 45_000, 100)
       noPathLogged(d)
     } finally {
       try { screen = tmux('capture-pane', '-p', '-t', 'codex') } catch { /* gone */ }

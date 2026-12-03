@@ -605,15 +605,21 @@ function turnOn(engine: DialEngine, home: string, deps: DeviceDeps): number {
     deps.err(SAVE_FAILED)
     return 1
   }
-  const result = recorded ? writeSkill(skills) : 'failed'
+  const setup = readSetup(deps.dataDir)
+  // A folder Claude Code's skill may be in too (~/.codex/skills linked to ~/.claude/skills) keeps Claude Code's text, as
+  // the devices write it (cable/dialHomeSetup.ts textOf): Codex's here would be written back at their next pass.
+  const claude = engine === 'codex'
+    ? new Set([skillsFolderOf(claudeHome(), false), ...readWritten(deps.dataDir).claude, ...setup.homes.claude])
+    : new Set()
+  const textOf = (folder: string): DialEngine => claude.has(folder) ? 'claude' : engine
+  const result = recorded ? writeSkill(skills, textOf(skills)) : 'failed'
   if (result === 'theirs') deps.err(`${ENGINE_NAMES[engine]} already has a skill named dial that Harness did not write; it stays.`)
   let failed = result === 'failed'
-  const setup = readSetup(deps.dataDir)
   for (const folder of setup.homes[engine]) {
     const there = ownDirectory(folder)
     const remade = there === 'missing' && ownDirectory(dirname(folder)) === 'ok'
     if (there !== 'ok' && !remade) continue
-    if ((remade && !madeFolder(folder)) || writeSkill(folder) === 'failed') failed = true
+    if ((remade && !madeFolder(folder)) || writeSkill(folder, textOf(folder)) === 'failed') failed = true
   }
   const error = failed ? `Could not write the ${ENGINE_NAMES[engine]} skill.` : setup.unread ? SETUP_UNREAD : undefined
   if (error === undefined) return 0

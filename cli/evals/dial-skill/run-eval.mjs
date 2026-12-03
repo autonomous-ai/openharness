@@ -59,7 +59,7 @@ import { closeSync, constants as FS, existsSync, fstatSync, ftruncateSync, lstat
 import { constants as OS } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DIAL_SKILL } from '../../src/devices/dialSkill.ts';
+import { DIAL_SKILLS } from '../../src/devices/dialSkill.ts';
 import { AGENT_CONFIG, claudeArgs, killAgents, profileFault, runAgent, runFollowUp } from './lib/agents.ts';
 import { CODEX_VERSION, codexShas, codexTools, pinCodex, Refused } from './lib/codex.ts';
 import { BESIDE_MAX, CodexRunner, leftLines, Stop } from './lib/codexExec.ts';
@@ -1137,11 +1137,12 @@ async function main() {
   const codex = codexPass(args, st, vdir);
   mkdirNoFollow(join(vdir, 'traces'));
   checkHarness(statePath, st, args.approveHarness);
-  // The runner stages whatever dialSkill.ts holds, not the variant's SKILL.md: a round run under another text would
-  // spend a pass on false numbers.
+  // The runner stages the text dialSkill.ts holds for the flow's engine, not the variant's SKILL.md: a round run under
+  // another text would spend a pass on false numbers.
   const variantSkill = readIfPresent(join(vdir, 'SKILL.md'));
-  if (variantSkill != null && variantSkill !== DIAL_SKILL) {
-    eprint(`${args.variant}/SKILL.md is not the text cli/src/devices/dialSkill.ts holds: set the file to it, then rerun`);
+  const [engine, name] = codex ? ['codex', 'Codex'] : ['claude', 'Claude Code'];
+  if (variantSkill != null && variantSkill !== DIAL_SKILLS[engine]) {
+    eprint(`${args.variant}/SKILL.md is not the ${name} text cli/src/devices/dialSkill.ts holds: set the file to it, then rerun`);
     process.exit(2);
   }
   const ctx = { ...args, state: st, ...variantHooks(vdir, st), codex }; // dial skill eval: read once, after the gate

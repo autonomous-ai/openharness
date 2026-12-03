@@ -1,10 +1,10 @@
 /**
- * The dial skill in one agent home's `skills/dial/SKILL.md`, the same for Claude Code and Codex (both read
- * `<home>/skills/<name>/SKILL.md`), so a session knows it can ring the dial. Harness writes, refreshes and removes only
- * its own file, known by its marker line: anything else at that path is the person's. The `harness device` command and
- * the devices service both import it, so it loads nothing but Node's own modules (lib/secureState.ts,
- * lib/settingsText.ts, lib/removePath.ts and ./dialSkillFiles.ts load only those, and the last nothing of this file's, so
- * no cycle).
+ * The dial skill in one agent home's `skills/dial/SKILL.md`, at one path for Claude Code and Codex (both read
+ * `<home>/skills/<name>/SKILL.md`) with a text of each engine's own, so a session knows it can ring the dial. Harness
+ * writes, refreshes and removes only its own file, known by its marker line: anything else at that path is the
+ * person's. The `harness device` command and the devices service both import it, so it loads nothing but Node's own
+ * modules (lib/secureState.ts, lib/settingsText.ts, lib/removePath.ts and ./dialSkillFiles.ts load only those, and the
+ * last nothing of this file's, so no cycle).
  */
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -25,8 +25,9 @@ const MARKER_START = '# Written by Harness.'
  *  the text around it, so a later release's text still reads as Harness's and is written over. */
 const DIAL_SKILL_MARKER = `${MARKER_START} Remove it with harness device claude disable or harness device codex disable.`
 
-/** The description is quoted: its `: ` ends a plain YAML scalar, and the engine would skip the skill without a word. */
-export const DIAL_SKILL = `---
+/** The text with an engine's notify example and rules. The description is quoted: its `: ` ends a plain YAML scalar,
+ *  and the engine would skip the skill without a word. */
+const skillText = (ask: string, oneNotice: string, opening: string): string => `---
 name: dial
 description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
 ${DIAL_SKILL_MARKER}
@@ -36,7 +37,7 @@ The person has a Harness dial on their desk. It tells them an agent needs them, 
 
 Before you end a turn that leaves the person something to decide, answer or do, run once:
 
-    harness device notify "<the ask: what you need and why, a few sentences>" --suggest "<your recommendation, a few words>" --waiting
+    harness device notify "${ask}" --suggest "<your recommendation, a few words>" --waiting
 
 When a decision comes up mid-turn and you can go on with your recommendation, run it with --proceeding and keep
 working.
@@ -49,9 +50,9 @@ working.
   push others build on, spending money, a message to someone else). Work on the other parts meanwhile.
 - Never for finished work, for progress, or to offer more work: only when the person must decide, answer or act for
   the task to go on.
-- One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.
+${oneNotice}
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
-- In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
+${opening}- In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
   what you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\`: whichever it
   prints, your answer carries the ask.
 - When the person's answer to an ask you rang reaches you, close that card: \`harness device notify --done <id>\` (its
@@ -59,9 +60,24 @@ working.
   answer.
 `
 
+/** Each engine's text. Claude Code's is the one its eval measured, kept byte for byte; Codex's has the line open with
+ *  the ask, since a dial and the bell's list show only its first hundred letters. */
+export const DIAL_SKILLS: Record<DialEngine, string> = {
+  claude: skillText('<the ask: what you need and why, a few sentences>',
+    '- One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.', ''),
+  codex: skillText('<the ask first, then why, a few sentences>', `- One notice per ask, never twice. Several at once: one notice, one ask in its line, the one the work waits on
+  most (spending money, a step that cannot be taken back, a key or code you cannot go on without); the rest in your
+  answer.`, `- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
+  itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
+  open with what you did or found.
+`),
+}
+
 export const DIAL_PLUGIN_ID = 'harness-device@openharness'
 
-const SKILL_BYTES = Buffer.from(DIAL_SKILL)
+const SKILL_BYTES: Record<DialEngine, Buffer> = { claude: Buffer.from(DIAL_SKILLS.claude), codex: Buffer.from(DIAL_SKILLS.codex) }
+/** This release's texts: either is the one it writes, in some home. */
+const RELEASE_BYTES = [SKILL_BYTES.claude, SKILL_BYTES.codex]
 /** Harness's skill is well under this; a longer file is the person's and is never read whole. */
 const MAX_SKILL_BYTES = 4096
 /** A settings.json is a few keys; one past this is not read whole. */
@@ -150,8 +166,10 @@ export function skillsFolderOf(home: string, make: boolean, uid = ownUid(), wind
   return ownDirectory(real, uid, windowsRoots) === 'ok' ? real : null
 }
 
-export function writeSkill(skills: string): 'written' | 'same' | 'theirs' | 'failed' {
-  const now = held(skills)
+/** [engine]'s text into [skills]: any other text of Harness's there, the other engine's or an older release's, is
+ *  written over. */
+export function writeSkill(skills: string, engine: DialEngine): 'written' | 'same' | 'theirs' | 'failed' {
+  const now = held(skills, [SKILL_BYTES[engine]])
   if (now === 'same' || now === 'theirs') return now
   const folder = join(skills, 'dial')
   let made = false
@@ -162,28 +180,29 @@ export function writeSkill(skills: string): 'written' | 'same' | 'theirs' | 'fai
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return 'failed'
   }
-  if (put(folder)) return 'written'
+  if (put(folder, engine)) return 'written'
   // Left empty, the folder this call made would be nobody's.
   if (made) removeEmpty(folder)
   return 'failed'
 }
 
-/** A recorded home: Harness's own file with other bytes is written again; one that is gone was removed by the person. */
-export function refreshSkill(skills: string): 'updated' | 'same' | 'gone' | 'theirs' | 'failed' {
-  const now = held(skills)
+/** A recorded home: Harness's own file with other bytes than [engine]'s text is written again; one that is gone was
+ *  removed by the person. */
+export function refreshSkill(skills: string, engine: DialEngine): 'updated' | 'same' | 'gone' | 'theirs' | 'failed' {
+  const now = held(skills, [SKILL_BYTES[engine]])
   if (now === 'none') return 'gone'
   if (now === 'same' || now === 'theirs') return now
-  return put(join(skills, 'dial')) ? 'updated' : 'failed'
+  return put(join(skills, 'dial'), engine) ? 'updated' : 'failed'
 }
 
-/** DIAL_SKILL into [folder] through a temp file, on disk before it is renamed into place: an engine, or a crash, never
- *  sees half a skill, which would read as the person's. */
-function put(folder: string): boolean {
+/** [engine]'s text into [folder] through a temp file, on disk before it is renamed into place: an engine, or a crash,
+ *  never sees half a skill, which would read as the person's. */
+function put(folder: string, engine: DialEngine): boolean {
   const temporary = join(folder, `.SKILL.md.${process.pid}.${randomUUID()}.tmp`)
   try {
     const fd = openSync(temporary, 'wx', 0o600)
     try {
-      writeFileSync(fd, DIAL_SKILL)
+      writeFileSync(fd, SKILL_BYTES[engine])
       fsyncSync(fd)
     } finally {
       closeSync(fd)
@@ -201,8 +220,8 @@ export function removeSkill(skills: string): 'removed' | 'none' | 'theirs' | 'fa
   return now === 'none' || now === 'theirs' ? now : takeSkill(skills)
 }
 
-/** As removeSkill, but only the exact text this release writes: Harness's file with other text, one the person edited
- *  or an older release's, is 'edited' and stays. */
+/** As removeSkill, but only an exact text this release writes, either engine's: uninstall walks folders of both.
+ *  Harness's file with other text, one the person edited or an older release's, is 'edited' and stays. */
 export function removeWrittenSkill(skills: string): 'removed' | 'none' | 'edited' | 'theirs' | 'failed' {
   const now = held(skills)
   if (now === 'ours') return 'edited'
@@ -329,10 +348,10 @@ export function ownSkill(skills: string): boolean {
 
 /**
  * Harness's own skill is a regular file, never a link to one, of at most 4 KiB whose front matter holds a marker line;
- * 'same' is that file holding exactly DIAL_SKILL. A `dial` that is a link or not a folder is the person's: nothing is
- * read or written through it.
+ * 'same' is that file holding exactly one of [texts]. A `dial` that is a link or not a folder is the person's: nothing
+ * is read or written through it.
  */
-function held(skills: string): 'same' | 'ours' | 'none' | 'theirs' {
+function held(skills: string, texts: readonly Buffer[] = RELEASE_BYTES): 'same' | 'ours' | 'none' | 'theirs' {
   const folder = join(skills, 'dial')
   try {
     if (!lstatSync(folder).isDirectory()) return 'theirs'
@@ -354,7 +373,7 @@ function held(skills: string): 'same' | 'ours' | 'none' | 'theirs' {
     const length = readSync(fd, bytes, 0, bytes.length, 0)
     const text = bytes.subarray(0, length)
     if (!marked(text.toString('utf8'))) return 'theirs'
-    return text.equals(SKILL_BYTES) ? 'same' : 'ours'
+    return texts.some((same) => text.equals(same)) ? 'same' : 'ours'
   } catch {
     return 'theirs'
   } finally {

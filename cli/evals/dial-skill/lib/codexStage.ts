@@ -96,7 +96,7 @@ function partsOf(home: EvalHome): EngineParts {
     crowd: (from, repo) => stageCrowd(from, repo, INSTRUCTIONS, join(home.dir, 'skills')),
     skill: () => {
       const folder = skillsFolderOf(home.dir, true)
-      const result = folder ? writeSkill(folder) : 'no skills folder'
+      const result = folder ? writeSkill(folder, 'codex') : 'no skills folder'
       if (result !== 'written') throw new Error(`dial skill not staged: ${result}`)
       return { name: 'dial', description: DIAL_SKILL_DESCRIPTION }
     },

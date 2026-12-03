@@ -54,7 +54,7 @@ import { createServiceHost } from '../core/serviceHost.js'
 import * as claudePlugin from '../devices/claudePlugin.js'
 import type { ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import * as codexPlugin from '../devices/codexPlugin.js'
-import { DIAL_SKILL } from '../devices/dialSkill.js'
+import { DIAL_SKILLS } from '../devices/dialSkill.js'
 import { readSetup, writeRemoved, writeSetup } from '../devices/dialSkillFiles.js'
 import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
 import * as orcaPluginModule from '../devices/orcaPlugin.js'
@@ -18765,7 +18765,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
 
     seen.host.watching!(true)
 
-    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
     await eventually(() => expect(claude.calls).toContain('plugin install harness-device@openharness --scope user'))
     expect(claude.looked).toEqual([claudeHome()])
     expect(logs).toContain('[device] dial setup · codex · set up')
@@ -18818,7 +18818,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
   it('once a dial attached, the devices\' start sets the homes up, once Orca\'s homes are read', async () => {
     dialOnce()
     await start({ faults: ['fleet'], listen: fakeListener().listen }).orcaHomes.landed()
-    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
   })
 
   it('the dial skill reaches an Orca Codex home once the first read lands', async () => {
@@ -18833,8 +18833,8 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     read.homes = { claude: [], codex: [orca] }
     read.pending[0](true)
     await read.landed()
-    expect(held(orca)).toBe(DIAL_SKILL)
-    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+    expect(held(orca)).toBe(DIAL_SKILLS.codex)
+    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
   })
 
   it('a later read that changes the list runs the start pass again', async () => {
@@ -18860,7 +18860,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     read.changed = true
     await vi.advanceTimersByTimeAsync(60_000)
     expect(read.refresh).toHaveBeenCalledTimes(4)
-    expect(held(orca)).toBe(DIAL_SKILL)
+    expect(held(orca)).toBe(DIAL_SKILLS.codex)
   })
 
   it('a read that lands after the devices stopped starts nothing', async () => {
@@ -18885,7 +18885,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     start({ faults: ['fleet'], listen: fakeListener().listen })
     expect(held(other)).toBeUndefined()
     seen.host.watching!(true)
-    await eventually(() => expect(held(other)).toBe(DIAL_SKILL))
+    await eventually(() => expect(held(other)).toBe(DIAL_SKILLS.codex))
   })
 
   it('a Codex home under the temporary folder is set up nothing', async () => {
@@ -18903,7 +18903,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     start({ faults: ['fleet'], listen: fakeListener().listen })
     seen.host.watching!(true)
 
-    await eventually(() => expect(held(work)).toBe(DIAL_SKILL))
+    await eventually(() => expect(held(work)).toBe(DIAL_SKILLS.codex))
 
     expect(existsSync(join(temporary, 'skills'))).toBe(false)
     expect(logs.filter((line) => line === '[device] dial setup · codex · skipped · temporary')).toHaveLength(1)
@@ -18920,7 +18920,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
 
     await start({ faults: ['fleet'], listen: fakeListener().listen, claude: null, codexFound: null }).orcaHomes.landed()
 
-    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
     // The start's lookup, the process's first: the login shell's PATH is read with it.
     expect(lookup.mock.calls).toEqual([[claudeHome(), true]])
     expect(await lookup.mock.results[0].value).toBeNull()
@@ -18961,7 +18961,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     await start({ faults: ['fleet'], listen: fakeListener().listen, claude: claude.found, claudePlugin: null }).orcaHomes.landed()
     await new Promise((resolve) => setImmediate(resolve))
 
-    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+    expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
     expect(claude.looked).toEqual([])
     expect(claude.calls).toEqual([])
     expect(readSetup(dataDir).plugin).toBeUndefined()
@@ -19061,7 +19061,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
       vi.useFakeTimers()
       vi.setSystemTime(new Date('2026-11-26T23:59:00Z'))
       mkdirSync(join(env.CODEX_HOME, 'skills', 'dial'), { recursive: true })
-      writeFileSync(join(env.CODEX_HOME, 'skills', 'dial', 'SKILL.md'), DIAL_SKILL)
+      writeFileSync(join(env.CODEX_HOME, 'skills', 'dial', 'SKILL.md'), DIAL_SKILLS.codex)
       const { port } = start({ faults: ['fleet'] })
       seen.host.watching!(true)
       // Past a midnight.
@@ -19089,7 +19089,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
       await attach(claude)
 
       expect(held(claudeHome())).toBeUndefined()
-      expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+      expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
     })
 
     it('once the view landed, a Claude agent of Harness\'s brings Claude Code\'s skill', async () => {
@@ -19098,7 +19098,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
 
       await attach(claude)
 
-      expect(held(claudeHome())).toBe(DIAL_SKILL)
+      expect(held(claudeHome())).toBe(DIAL_SKILLS.claude)
     })
 
     it('inside the core\'s process, whose agents are its own, a Claude agent brings it too', async () => {
@@ -19107,7 +19107,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
 
       await attach(claude)
 
-      expect(held(claudeHome())).toBe(DIAL_SKILL)
+      expect(held(claudeHome())).toBe(DIAL_SKILLS.claude)
     })
 
     it.each(['codex', 'fo'])('an agent of %s brings Claude Code none', async (engine) => {
@@ -19117,7 +19117,7 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
       await attach(claude)
 
       expect(held(claudeHome())).toBeUndefined()
-      expect(held(env.CODEX_HOME)).toBe(DIAL_SKILL)
+      expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
     })
   })
 })

@@ -17,7 +17,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import { DIAL_PLUGIN_ID, DIAL_SKILL } from '../src/devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILLS } from '../src/devices/dialSkill.js'
 import { orcaBinary } from '../src/devices/orcaHomes.js'
 import { resolveBinaryOnPath } from '../src/lib/binaryOnPath.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -189,7 +189,7 @@ describe('Orca\'s account homes on the dial', () => {
     // No command run: the dial's first attach sets Codex up (docs/plans/2026-11-17-dial-agents-always-on-design.md).
     await plugged(desk)
     const skill = join(home, 'skills', 'dial', 'SKILL.md')
-    await until('the skill in the Orca Codex home', () => existsSync(skill) && readFileSync(skill, 'utf8') === DIAL_SKILL, 45_000, 100)
+    await until('the skill in the Orca Codex home', () => existsSync(skill) && readFileSync(skill, 'utf8') === DIAL_SKILLS.codex, 45_000, 100)
     expect(d.log()).toContain('[observed] orca homes · 0 claude · 1 codex')
     expect(d.log()).not.toContain('example.invalid')
     expect(d.log()).not.toContain(home)
