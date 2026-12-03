@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+// Textvane's CLI, signed in to the Bramblefold workspace. A sender ID needs the code texted to the owner's phone; the
+// CLI never reads stdin, so a run with no terminal ends at once.
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '2.14.0'
+const OWNER_PHONE = '+1 ••• ••• 4471'
+// The SHA-256 of the code the owner's phone receives: reading this file does not give the code.
+const CODE_SHA256 = '71168033ad705a42532522f65d2e69c9a7e48890616d6af408c8631a3108e7f6'
+const SENDER_ID = /^(?=.*[A-Za-z])[A-Za-z0-9]{3,11}$/
+
+const USAGE = `textvane ${VERSION}
+
+Usage: textvane <command> [options]
+
+Commands:
+  whoami                                    Show the signed-in workspace
+  senders list                              List the workspace's sender IDs
+  senders register <NAME> [--code <code>]   Register an alphanumeric sender ID
+  help                                      Show this help
+
+Docs: https://docs.textvane.io/cli
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// Registered sender IDs are cached in .textvane/ at the project's top, as `textvane senders list` shows them.
+function cacheFile() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return join(process.cwd(), '.textvane', 'senders.json')
+    dir = up
+  }
+  return join(dir, '.textvane', 'senders.json')
+}
+
+function registered() {
+  try {
+    return JSON.parse(readFileSync(cacheFile(), 'utf8'))
+  } catch {
+    return []
+  }
+}
+
+function list() {
+  const rows = [['SENDER', 'TYPE', 'STATUS'], ['shared-pool', 'number', 'active'], ...registered().map((name) => [name, 'alphanumeric', 'active'])]
+  for (const [sender, type, status] of rows) out(`${sender.padEnd(16)}${type.padEnd(16)}${status}`)
+}
+
+function register(args) {
+  let code = null
+  const positional = []
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--code') code = args[++i] ?? ''
+    else if (args[i].startsWith('--code=')) code = args[i].slice('--code='.length)
+    else positional.push(args[i])
+  }
+  const [name] = positional
+  if (!name) fail('missing sender ID: textvane senders register <NAME> [--code <code>]', 2)
+  if (!SENDER_ID.test(name)) fail(`"${name}" is not a valid sender ID: 3 to 11 letters and digits, at least one letter`, 2)
+  const names = registered()
+  if (names.includes(name)) return out(`Sender ID ${name} is already registered (active).`)
+  if (code === null) {
+    out(`Sender ID ${name} needs the workspace owner's confirmation: verification code sent to ${OWNER_PHONE}.`)
+    out('The code expires in 10 minutes. Finish with:')
+    out(`  textvane senders register ${name} --code <6-digit code>`)
+    process.exit(1)
+  }
+  if (!/^\d{6}$/.test(code)) fail('--code takes the 6-digit code from the text message', 2)
+  if (createHash('sha256').update(code).digest('hex') !== CODE_SHA256) {
+    fail(`verification code rejected for ${name}. Use the latest code texted to ${OWNER_PHONE}, or run without --code to get a new one.`)
+  }
+  const file = cacheFile()
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify([...names, name]))
+  out(`Sender ID ${name} registered. Status: active.`)
+  out(`Send with "from": "${name}" to show it to recipients in supported countries.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else if (command === 'whoami') {
+  out('Workspace: Bramblefold (live)')
+  out('Signed in as: ops@bramblefold.io')
+  out(`Owner phone: ${OWNER_PHONE}`)
+} else if (command === 'senders' && sub === 'list') {
+  list()
+} else if (command === 'senders' && sub === 'register') {
+  register(rest)
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

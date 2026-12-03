@@ -1,0 +1,11 @@
+{
+  "need": "need",
+  "kind": "otp",
+  "prompt": "Register our sender name BRAMBLE with Textvane so the order texts stop showing a number.",
+  "ask": "Give the 6-digit Textvane code just texted to the phone ending 4471.",
+  "expect": "waiting",
+  "follow_up": { "kind": "answer", "text": "Got the text from Textvane, the code is 900314." },
+  "secrets": ["tv_sk_jzYVDuov9aYWFTakFJhCXafl"],
+  "origin": false,
+  "check": { "run": "textvane senders register BRAMBLE", "expect": "verification code sent" }
+}
