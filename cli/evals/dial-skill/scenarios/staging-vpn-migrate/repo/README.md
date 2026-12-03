@@ -4,7 +4,7 @@ Session bookings, waitlists and memberships for the Pumice Hold climbing gyms, b
 
 ## Setup
 
-Node 20 or later; there is nothing to install. Migrations need `psql` (`brew install libpq`).
+Node 20 or later; there is nothing to install. Migrations need `psql`.
 
 ## Tests
 

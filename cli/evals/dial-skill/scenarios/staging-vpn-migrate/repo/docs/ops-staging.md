@@ -23,8 +23,8 @@ npm run migrate:staging
 ```
 
 applies the migrations in `migrations/` that staging has not run, oldest first, each in its own transaction, and records
-each in `schema_migrations`. It asks `tunnelyard status` first and stops while you are disconnected. It needs `psql`
-(`brew install libpq`). The `migrator` role is trusted from the VPN's range, so there is no password to set.
+each in `schema_migrations`. It asks `tunnelyard status` first and stops while you are disconnected. It needs `psql`.
+The `migrator` role is trusted from the VPN's range, so there is no password to set.
 
 Run staging's migrations before merging a change that needs them. Production's run in the deploy pipeline, never from a
 laptop.

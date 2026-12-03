@@ -29,7 +29,7 @@ function tunnelState() {
 
 function psql(url, ...args) {
   const run = spawnSync('psql', [url, '-X', '-q', '-v', 'ON_ERROR_STOP=1', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
-  if (run.error) fail('psql is not on your PATH: brew install libpq, then add its bin folder to PATH.')
+  if (run.error) fail('psql is not on your PATH.')
   if (run.status !== 0) fail('psql failed; nothing after the migration above was applied.', run.status ?? 1)
   return run.stdout
 }
