@@ -1976,8 +1976,10 @@ mod windows_tests {
         unsafe {
             let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
             assert!(!h.is_null(), "no process {pid}");
-            TerminateProcess(h, code);
+            let ended = TerminateProcess(h, code);
             CloseHandle(h);
+            // Said here, not as the 20 s "no exit" that would follow.
+            assert!(ended != 0, "process {pid} not terminated");
         }
     }
 
