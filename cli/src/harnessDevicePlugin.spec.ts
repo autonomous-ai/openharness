@@ -891,8 +891,9 @@ describe.runIf(process.platform === 'win32')('the harness-device hook on Windows
     }, 30_000)
 
     it(`${runner.name}: Stop prints nothing for a launcher that prints anything else, an older launcher's block included`, () => {
-      const { profile, cwd, env } = place()
       for (const out of [ALLOW, BLOCK]) {
+        // A place each: copying harness.exe over the one that just ran can fail on Windows while the file is still held.
+        const { profile, cwd, env } = place()
         standIn(profile, cwd, 0, out)
         const result = runner.run(stopHook().command, { cwd, input: STOP_INPUT, encoding: 'utf8', env: { ...env, CLAUDE_PLUGIN_ROOT: runner.root } })
         expect(result, out).toMatchObject({ status: 0, stdout: '', stderr: '' })
