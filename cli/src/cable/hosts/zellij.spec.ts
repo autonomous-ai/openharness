@@ -426,6 +426,13 @@ function lookup(over: Partial<ZellijOuterDeps> & { table?: PtyProcess[]; clients
   return { calls, logs, clock, reads: () => reads, outer }
 }
 
+/** [act] run while this process's pid is [value]. */
+async function asPid<T>(value: number, act: () => Promise<T> | T): Promise<T> {
+  const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
+  Object.defineProperty(process, 'pid', { ...pid, value })
+  try { return await act() } finally { Object.defineProperty(process, 'pid', pid) }
+}
+
 describe('the outer place of an agent in a Zellij pane', () => {
   it('not Zellij: undefined at once, and nothing runs', () => {
     const { calls, reads, outer } = lookup()
@@ -443,6 +450,13 @@ describe('the outer place of an agent in a Zellij pane', () => {
     expect(calls).toEqual([ran(listClients.args)])
     expect(reads()).toBe(1)
     expect(logs).toEqual(found)
+  })
+
+  // A worker's own pid can be any small one (1000 on the Windows arm64 runner, #4745): the recorded client's parent's too.
+  it('the client is found whatever small pid this process has', async () => {
+    await asPid(101, async () => {
+      expect(await lookup().outer(hints, 100)).toStrictEqual({ app: 'ghostty', pid: 103 })
+    })
   })
 
   it('on macOS, whose ps names zellij by its path', async () => {
