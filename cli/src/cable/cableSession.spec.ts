@@ -10155,6 +10155,19 @@ describe('the app filter', () => {
     } finally { await session.stop() }
   })
 
+  it('wants the whole ring only while a Harness Pro that picked an app is connected', async () => {
+    const { host } = appHost()
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...PRO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      expect(session.wantsWhole).toBe(false)
+      port.say({ t: 'app.pick', app: 'vscode' })
+      await vi.waitFor(() => expect(session.wantsWhole).toBe(true))
+    } finally { await session.stop() }
+    expect(session.wantsWhole).toBe(false)
+  })
+
   // The port does not close when a dial reboots, or when its board is swapped behind it.
   it.each([
     ['a dial that does not say members-v1', { mac: 'aa:bb', fw: '0.2.0', appFilter: 'v1' }],
