@@ -4,8 +4,8 @@
 // replayed on the host with a fake recorder (test/test_pro_voice_gate.py); the recorder runs on its own threads in
 // test/test_pro_recorder.py.
 //
-// Locking: one spinlock guards the metadata (agent, upload id and where it stands with the daemon); everything else is
-// an atomic.
+// Locking: one spinlock guards the metadata (agent, upload and reply ids, where it stands with the daemon); everything
+// else is an atomic.
 // Nothing here calls pro_app or takes any lock another module can hold across a call into this file.
 #pragma once
 #include <stdbool.h>
@@ -15,8 +15,9 @@
 bool pro_rec_init(void);
 
 // Begin one utterance: the capture task opens the mic, the sender sends voice.begin and then the PCM. False when
-// the recorder is unavailable or a previous utterance is still being finalised.
-bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id);
+// the recorder is unavailable, a previous utterance is still being finalised or `reply_id` is past 15 B. `reply_id`: the
+// card a Reply answers, sent in this utterance's voice.begin alone; NULL or "" for a plain message.
+bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id, const char *reply_id);
 // Finish normally: stop capturing, drain the ring, send voice.end.
 void pro_rec_stop(void);
 // Discard it. quiet=true: the cable is dead, send nothing (otherwise voice.abort goes out).

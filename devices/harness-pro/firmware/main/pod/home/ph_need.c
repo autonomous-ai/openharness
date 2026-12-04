@@ -1,0 +1,150 @@
+// The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
+// logo and name, ✕, the daemon's line, the letter, k/N, then by the row Reply and Clarify, Reply alone, where to answer
+// it, or nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
+#include <stdio.h>
+#include <string.h>
+
+#include "pod/home/ph.h"
+#include "pod/pod_draw.h"
+#include "pro_canvas.h"
+
+#define C(rgb) ht_rgb(rgb)
+enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, LETTER_PAD = 28, NAME_X = 130, NAME_Y = 24, NAME_W = 460, NAME_H = 56,
+       LOGO = 44, LOGO_GAP = 12, X_X = 612, X_W = 84, X_H = 56, X_RIM = 2, X_BOX = 22, LINE_W = 600, KN_Y = 546, KN_H = 44,
+       BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40 };
+typedef struct { unsigned rim, fill, ink; int edge; } button_t;
+static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
+
+// t on one line within w px of f, cut with an ellipsis right after the last kept word.
+static void fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
+{
+    snprintf(out, cap, "%s", t);
+    for (char *c = out; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
+    size_t len = strlen(out);
+    while (len > 0 && ht_pro_width(f, out) > w) {
+        do len--; while (len > 0 && ((unsigned char)out[len] & 0xC0) == 0x80);
+        while (len > 0 && out[len - 1] == ' ') len--;
+        snprintf(out + len, cap - len, "\xe2\x80\xa6");
+    }
+}
+static void centre(ht_scene_t *s, int cx, int cy, const ht_pro_font_t *f, unsigned rgb, const char *t)
+{
+    const int w = ht_pro_width(f, t);
+    ph_text(s, cx - w / 2, cy, w + 2, f, rgb, t);
+}
+
+// A stroke of the ✕ from a to b (16ths of a px, on a 45 degree line), 3.2 px wide: a quad of two triangles whose shared
+// edge is inner, so no seam shows. u runs along it and n across it, each 1.6 / sqrt 2 px = 18 sixteenths.
+static void stroke(ht_scene_t *s, int ax, int ay, int bx, int by, uint16_t ink)
+{
+    const int ux = bx > ax ? 18 : -18, uy = by > ay ? 18 : -18, nx = -uy, ny = ux;
+    const int a1x = ax - ux + nx, a1y = ay - uy + ny, a2x = ax - ux - nx, a2y = ay - uy - ny;
+    const int b1x = bx + ux + nx, b1y = by + uy + ny, b2x = bx + ux - nx, b2y = by + uy - ny;
+    pod_tri_inner(s, a1x, a1y, b1x, b1y, b2x, b2y, ink, 4);
+    pod_tri_inner(s, a1x, a1y, b2x, b2y, a2x, a2y, ink, 1);
+}
+// The ✕ pill: raised, a 2 px rim, the cross of the mockup's svg (4..18 in a 22 px box) centred in it.
+static void aside_mark(ht_scene_t *s)
+{
+    ht_pro_rect_aa(s, X_X, NAME_Y, X_W, X_H, X_H / 2, C(PH_BORDER));
+    ht_pro_rect_aa(s, X_X + X_RIM, NAME_Y + X_RIM, X_W - 2 * X_RIM, X_H - 2 * X_RIM, X_H / 2 - X_RIM, C(PH_RAISED));
+    const int bx = (X_X + (X_W - X_BOX) / 2) * 16, by = (NAME_Y + (X_H - X_BOX) / 2) * 16, lo = 4 * 16, hi = 18 * 16;
+    stroke(s, bx + lo, by + lo, bx + hi, by + hi, C(PH_INK));
+    stroke(s, bx + hi, by + lo, bx + lo, by + hi, C(PH_INK));
+}
+
+// A button at x: its rim round its fill and the label; dimmed it is all mixed 40 % over the room's ground and takes no tap.
+static void button(pod_out_frame_t *f, int x, const button_t *b, const char *label, bool on, pod_action_t action,
+                   const ht_needs_t *n)
+{
+    ht_scene_t *s = f->scene;
+    const unsigned pct = on ? 100 : DIM_PCT;
+    ht_pro_rect_aa(s, x, BTN_Y, BTN_W, BTN_H, BTN_H / 2, C(ph_mix(b->rim, PH_ROOM_BG, pct)));
+    ht_pro_rect_aa(s, x + b->edge, BTN_Y + b->edge, BTN_W - 2 * b->edge, BTN_H - 2 * b->edge, BTN_H / 2 - b->edge,
+                   C(ph_mix(b->fill, PH_ROOM_BG, pct)));
+    centre(s, x + BTN_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, ph_mix(b->ink, PH_ROOM_BG, pct), label);
+    if (on) pod_hit_add_id(f, x, BTN_Y, BTN_W, BTN_H, action, n->index, n->row[n->index].id);
+}
+
+// The page's text and its lines: the whole text once its slot holds it (laid out the first time it is drawn: its
+// lines 0), else the row's line, laid out here at each draw.
+static int page_text(pod_model_t *m, const ht_need_t *row, const char **text, const ht_need_line_t **lines)
+{
+    static ht_need_line_t laid[HT_NEEDS_TEXT_LINES];
+    for (size_t i = 0; i < sizeof m->texts.slot / sizeof m->texts.slot[0]; i++) {
+        ht_need_text_t *t = &m->texts.slot[i];
+        if (!t->held || strcmp(t->id, row->id)) continue;
+        if (!t->lines) t->lines = (uint8_t)ph_need_layout(t->text, t->line, HT_NEEDS_TEXT_LINES);
+        if (t->lines) { *text = t->text; *lines = t->line; return t->lines; }
+    }
+    *text = row->text;
+    *lines = laid;
+    return ph_need_layout(row->text, laid, HT_NEEDS_TEXT_LINES);
+}
+
+void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
+{
+    const pod_card_t *c = &nav->card;
+    if (c->replying) {
+        ph_talk_scene(f, c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
+        return;
+    }
+    ht_scene_t *s = f->scene;
+    s->background = C(PH_ROOM_BG);   // the letter's covers paint this beyond its edges
+    const ht_needs_t *n = &m->needs;
+    const ht_need_t *row = ht_needs_page(n);
+    m->needs_lines = 0;
+    aside_mark(s);
+    if (row) {
+        char name[64];
+        const char *who, *engine;
+        pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
+        fit(name, sizeof name, who, &ph_sb_32, NAME_W - LOGO - LOGO_GAP);
+        const int nw = ht_pro_width(&ph_sb_32, name), x = POD_W / 2 - (LOGO + LOGO_GAP + nw) / 2;
+        ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_ROOM_BG);
+        ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
+
+        // The letter before all that sits within 18 px of it: its covers would paint over them.
+        const bool said = !strcmp(n->line_id, row->id);
+        const int top = said ? TOP + HT_NEEDS_PITCH : TOP, window = said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
+        const char *text;
+        const ht_need_line_t *lines;
+        const int count = page_text(m, row, &text, &lines), wh = count * HT_NEEDS_PITCH < window ? count * HT_NEEDS_PITCH : window;
+        m->needs_lines = (uint8_t)count;
+        ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked);
+        pod_hit_add_id(f, LETTER_X, top, LETTER_W, wh + 2 * LETTER_PAD, POD_A_NEED_OPEN, n->index, row->id);
+        pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
+        if (said) {
+            char line[sizeof n->line + 4];
+            fit(line, sizeof line, n->line, &ph_sb_26, LINE_W);
+            centre(s, POD_W / 2, TOP + HT_NEEDS_PITCH / 2, &ph_sb_26, PH_ROOM_INK, line);
+        }
+        if (n->total >= 2) {
+            char kn[16];
+            snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->total);
+            centre(s, POD_W / 2, KN_Y + KN_H / 2, &ph_sb_26, PH_ROOM_MUTED, kn);
+        }
+        const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
+        if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
+        if (clarify) {
+            const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
+            button(f, BTN_RIGHT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
+        }
+        if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer (A2)
+            char where[sizeof row->where + 16], label[sizeof where + 4];
+            if (row->kind == HT_NEED_PANE) snprintf(where, sizeof where, "Tap to open");
+            else snprintf(where, sizeof where, "Answer in %s", row->where);
+            fit(label, sizeof label, where, &ph_sb_32, LINE_W);
+            centre(s, POD_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, PH_ROOM_MUTED, label);
+        }
+    }
+    pod_hit_add(f, X_X, NAME_Y, X_W, X_H, POD_A_NEED_ASIDE, 0);   // last: hits are scanned last to first, so ✕ always wins
+}
+
+uint32_t ph_need_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
+{
+    (void)m;
+    const pod_card_t *c = &nav->card;
+    if (c->replying) return ph_talk_scene_next_ms(c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
+    return 60000;   // nothing on the page moves by itself: what changes it is a model change or a touch, which redraw
+}

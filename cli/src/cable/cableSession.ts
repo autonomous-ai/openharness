@@ -1880,8 +1880,9 @@ export class CableSession {
         const row: [rowId?: string] = id && Buffer.byteLength(id) <= ROW_ID_MAX ? [id] : []
         // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
         // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
-        // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same.
-        const moved = !reason && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
+        // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same. One with a row id is a tap
+        // on a Needs you card, which leaves the Pro where it was.
+        const moved = !reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
         if (moved) {
           this.swipeGeneration++
           this.desiredFocus = agentId
@@ -3569,7 +3570,8 @@ export class CableSession {
    * A Pro saw a hole in `seq` (or a frame that failed its CRC): resend what a lost frame could have carried. The attach
    * push minus the history replay, its drawer carrying the open questions — a replayed `summary` is heavy, and a second
    * burst on a link that just dropped bytes is what the rate limit (once per 2 s, here and on the device) is there to
-   * avoid.
+   * avoid. Then its Needs you rows whole: a list is said only when it changed, so a lost one would stay lost. A ring
+   * already told is not told again.
    */
   private async resync(): Promise<void> {
     const now = Date.now()
@@ -3579,6 +3581,7 @@ export class CableSession {
     await this.syncSwarms(true)
     await this.syncAgents(true)
     await this.replaceNotifications()
+    await this.syncNeeds(true)
   }
 
   // ── swarms ────────────────────────────────────────────────────────────────────────────────────────

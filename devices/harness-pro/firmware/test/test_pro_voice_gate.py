@@ -112,11 +112,13 @@ static void on_wire(const char *what, const char *id) {
     const size_t n = strlen(CAB.wire);
     snprintf(CAB.wire + n, sizeof CAB.wire - n, "%s %s;", what, id);
 }
-bool pro_cable_send_open(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; CAB.opens++; return true; }
+bool pro_cable_send_open(const char *id, const char *row) { CHECK(LOCK_DEPTH == 0); (void)id; (void)row; CAB.opens++; return true; }
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); (void)app; return true; }
 bool pro_cable_send_scroll(pro_scroll_phase_t p, int dy, int v) { CHECK(LOCK_DEPTH == 0); (void)p; (void)dy; (void)v; return true; }
 bool pro_cable_request_library(int offset, uint32_t request) { CHECK(LOCK_DEPTH == 0); (void)offset; (void)request; return true; }
 bool pro_cable_library_supported(void) { return false; }
+bool pro_cable_needs_text(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
+bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 bool pro_cable_voice_cancel(const char *id) { CHECK(LOCK_DEPTH == 0); CAB.cancels++; snprintf(CAB.cancel_id, sizeof CAB.cancel_id, "%s", id); on_wire("cancel", id); return true; }
@@ -129,16 +131,17 @@ static struct {
     bool init_ok, refuse, active, recording, mic_tried, finalising;
     bool abort, quiet, ended;   // what the sender decides on, and whether its voice.end went
     int starts, stops, aborts, aborts_quiet;
-    char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24];
+    char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], reply[16];
 } REC;
 bool pro_rec_init(void) { return REC.init_ok; }
-bool pro_rec_start(const char *agent, const char *lang, const char *upload) {
+bool pro_rec_start(const char *agent, const char *lang, const char *upload, const char *reply) {
     CHECK(LOCK_DEPTH == 0);
     if (REC.refuse || REC.active) return false;
     REC.starts++;
     REC.active = REC.recording = true;
     REC.mic_tried = REC.abort = REC.quiet = REC.ended = false;
     snprintf(REC.agent, sizeof REC.agent, "%s", agent);
+    snprintf(REC.reply, sizeof REC.reply, "%s", reply ? reply : "");
     snprintf(REC.lang, sizeof REC.lang, "%s", lang);
     snprintf(REC.upload, sizeof REC.upload, "%s", upload);
     on_wire("begin", upload);   // the sender's first message
@@ -510,7 +513,7 @@ void pro_voice_test_step(int step) {
 static void begin_is_atomic_to_the_tick(void) {
     situation();
     STEPS_SEEN = 0; HOOK_ON = true; REC.tick_inside = true;
-    pro_voice_begin("a1");
+    pro_voice_begin("a1", NULL);
     HOOK_ON = false; REC.tick_inside = false;
     CHECK(STEPS_SEEN == 0x3e);                         // steps 1..5 all interleaved
     CHECK(pro_voice_open() && REC.active && REC.recording && !strcmp(REC.agent, "a1"));
@@ -518,11 +521,11 @@ static void begin_is_atomic_to_the_tick(void) {
     // A start the recorder refuses, ticked the same way, closes cleanly and the next begin is not blocked.
     pro_voice_close(); sender_done();
     REC.aborts = REC.aborts_quiet = 0; REC.refuse = true; STEPS_SEEN = 0; HOOK_ON = true;
-    pro_voice_begin("a1");
+    pro_voice_begin("a1", NULL);
     HOOK_ON = false;
     CHECK(!pro_voice_open() && !REC.active && REC.starts == 1);
     REC.refuse = false;
-    pro_voice_begin("a1");
+    pro_voice_begin("a1", NULL);
     CHECK(pro_voice_open() && REC.active && REC.starts == 2);
     // A link drop that lands while the recorder is starting must not leave the microphone streaming.
     pro_voice_close(); sender_done();
@@ -533,7 +536,7 @@ static void link_lost_mid_start_leaves_no_stream(void) {
     REC.tick_inside = false;
     // Drop the link from inside pro_rec_start (the cable_link task against the touch task's begin).
     pro_test_in_start = pro_voice_link_lost;
-    pro_voice_begin("a1");
+    pro_voice_begin("a1", NULL);
     pro_test_in_start = NULL;
     CHECK(!pro_voice_open());
     CHECK(!REC.recording && REC.aborts >= 1);          // the stream that began mid-drop was aborted afterwards
@@ -549,17 +552,188 @@ static void discard_mid_begin(void) {
         pro_app_voice_result(PRO_VOICE_OK, "a1");
         CAB.wire[0] = 0;
         STEP_AT = step; STEP_DO = button_discards;
-        pro_voice_begin("a1");
+        pro_voice_begin("a1", NULL);
         STEP_AT = 0;
         sender_done();
         CHECK(!pro_voice_open() && REC.starts == 2 && wire_is("begin abort"));
     }
     situation();
     STEP_AT = 4; STEP_DO = cable_drops;
-    pro_voice_begin("a1");
+    pro_voice_begin("a1", NULL);
     STEP_AT = 0;
     sender_done();
     CHECK(!pro_voice_open() && REC.starts == 1 && wire_is("begin"));
+}
+
+// ---- a Needs you card's Reply: the row's act "v" says a voice takes it (#4725) ---------------------------------------
+// Needs on, and c1 for `agent` (Reply alone), whose page took the screen over Home by itself; its dead time over.
+static void card_for(const char *agent) {
+    pro_app_needs_on(true, true);
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.id, sizeof r.id, "c1");
+    snprintf(r.agent, sizeof r.agent, "%s", agent);
+    snprintf(r.name, sizeof r.name, "Bravo");
+    snprintf(r.engine, sizeof r.engine, "codex");
+    snprintf(r.text, sizeof r.text, "Ship it?");
+    r.kind = HT_NEED_CARD;
+    r.act = HT_NEED_VOICE;
+    r.take = true;
+    pro_app_needs(&r, 1, 1);
+    CHECK(pod_ui_card_up(&U));
+    now += HT_NEEDS_DEAD_MS;
+    render();
+}
+static const char *page_id(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return p ? p->id : ""; }
+// c1's page on the glass again, no Reply and no send out.
+static bool on_page(void) { return pod_ui_card_up(&U) && !pod_ui_replying(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0]; }
+static void reply(void) { tap(POD_A_NEED_REPLY, 0); }
+// The Reply recorded, the scene's tap sent it, and the sender finished.
+static void reply_sent(const char *agent) {
+    card_for(agent);
+    reply();
+    mic_opens();
+    tap(POD_A_TALK, 0);
+    sender_done();
+}
+
+static void reply_gate(void) {
+    // Started, with the row as replyId: an agent its own card has asking, a terminal, one whose app takes no voice, one
+    // the Pro does not hold.
+    static const char *const started[] = {"a2", "a4", "a5", "zz"};
+    for (unsigned i = 0; i < 4; i++) {
+        situation();
+        pro_agent_row_t rows[5] = {ROWS[0], ROWS[1], ROWS[2], {"a4", "Delta", "terminal", "m-a", "Mac", NULL, 0},
+                                   {"a5", "Echo", "codex", "m-a", "Mac", "codex", POD_CAP_V}};
+        pro_app_agents(rows, 5, false, true);
+        card_for(started[i]);
+        reply();
+        CHECK(recording_for(started[i]) && !strcmp(REC.reply, "c1") && pod_ui_replying(&U) && !U.notice_on);
+    }
+    // Refused only for the link, an update and the computer: back on the page, the reason in the pill.
+    static const char *const why[] = {"Not connected", "Updating", "This computer is offline.", "Link this computer in Harness."};
+    for (unsigned i = 0; i < 4; i++) {
+        situation();
+        card_for("a2");
+        if (i == 0) { pro_app_link(false, NULL); U.model.linked = true; }   // the cable drops between the tap's lift and the gate
+        if (i == 1) CHECK(pro_app_begin_update_gate());
+        if (i == 2) machines("offline", "online");
+        if (i == 3) machines("needs-link", "online");
+        reply();
+        CHECK(!REC.active && REC.starts == 0 && !pro_voice_open() && on_page());
+        CHECK(U.notice_on && !strcmp(U.notice, why[i]));
+    }
+}
+// Review Focus 2: the tick's R11 and orphan checks know Talk. Neither ends a card's Reply while its voice is out,
+// recording or sending, and a list without its row does not either.
+static void reply_survives_tick(void) {
+    situation();
+    card_for("zz");
+    reply();
+    mic_opens();
+    pro_app_needs(NULL, 0, 0);
+    now += 1000;
+    pro_app_tick();
+    CHECK(recording_for("zz") && REC.aborts == 0 && pod_ui_replying(&U) && pod_ui_card_up(&U));
+    tap(POD_A_TALK, 0);   // the scene's tap: sent
+    CHECK(REC.stops == 1 && pro_voice_waiting() && U.nav.card.reply_sending);
+    sender_done();
+    now += 1000;
+    pro_app_tick();
+    CHECK(pro_voice_open() && pod_ui_replying(&U) && pod_ui_card_up(&U) && CAB.cancels == 0 && wire_is("begin end"));
+}
+// The link dropping under a Reply leaves no voice behind it: the tick ends it as R11 ends Talk, back on the page.
+static void reply_link_drop(void) {
+    situation();
+    card_for("zz");
+    reply();
+    mic_opens();
+    pro_app_link(false, NULL);
+    pro_app_tick();
+    CHECK(!pro_voice_open() && REC.aborts_quiet == 1 && CAB.cancels == 0 && on_page());
+}
+// A welcome without needs closes the card under a Reply's recording: the voice is discarded at the next tick (the
+// daemon hears one voice.abort), and the tick after ends the Reply.
+static void reply_needs_off(void) {
+    situation();
+    card_for("zz");
+    reply();
+    mic_opens();
+    pro_app_needs_on(false, false);
+    pro_app_tick();
+    CHECK(!pro_voice_open() && REC.aborts == 1 && !pod_ui_card_up(&U));
+    pro_app_tick();
+    CHECK(!pod_ui_replying(&U) && !pod_ui_card_up(&U));
+    sender_done();
+    CHECK(wire_is("begin abort"));
+}
+// Reached: its agent's screen, and no Working of Talk's for it.
+static void reply_reached(void) {
+    situation();
+    reply_sent("a2");
+    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    CHECK(!pro_voice_open() && !pod_ui_replying(&U) && !pod_ui_card_up(&U) && !pod_ui_talking(&U));
+    CHECK(!strcmp(U.nav.stack[U.nav.depth - 1].agent, "a2") && !pod_model_find(&U.model, "a2")->sent);
+}
+// The daemon's "Didn't catch that": the page, its Reply reads Again, and no pill.
+static void reply_unheard(void) {
+    situation();
+    reply_sent("a2");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that");
+    CHECK(!pro_voice_open() && on_page() && !strcmp(U.model.needs.again, "c1") && !U.notice_on);
+}
+// Any other error: the page, and its words in the pill for 3 s.
+static void reply_error(void) {
+    situation();
+    reply_sent("a2");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Quota");
+    CHECK(!pro_voice_open() && on_page() && !U.model.needs.again[0]);
+    CHECK(U.notice_on && !strcmp(U.notice, "Quota") && U.notice_until == now + 3000);
+}
+// The side button during a Reply: the voice ends unsent (the daemon hears one voice.abort), back on the page, its button on.
+static void button_cancels_reply(void) {
+    situation();
+    card_for("zz");
+    reply();
+    mic_opens();
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && REC.aborts == 1 && CAB.cancels == 0 && on_page());
+    render();
+    CHECK(hit(POD_A_NEED_REPLY, 0));
+    sender_done();
+    CHECK(wire_is("begin abort"));
+}
+// The side button while a Reply starts, its voice not open yet, ends it as one whose voice is open: back on the page, and
+// the voice that opens after is an orphan the next tick discards.
+static void aside_under_reply(void) {
+    situation();
+    card_for("zz");
+    STEP_AT = 1; STEP_DO = pro_app_button_press;
+    reply();
+    STEP_AT = 0;
+    CHECK(LOCK_DEPTH == 0 && on_page());
+    pro_app_tick();
+    CHECK(!pro_voice_open() && REC.aborts == 1 && on_page());
+    sender_done();
+    CHECK(wire_is("begin abort"));
+}
+// A tick between the tap that starts a voice and pro_voice_begin opening it finds no voice yet, which is not none: neither a
+// Reply nor Talk ends there.
+static void tick_before_begin(void) {
+    situation();
+    card_for("zz");
+    STEP_AT = 1; STEP_DO = pro_app_tick;
+    reply();
+    STEP_AT = 0;
+    CHECK(recording_for("zz") && pod_ui_replying(&U) && pod_ui_card_up(&U) && REC.aborts == 0);
+    now += 1000;
+    pro_app_tick();
+    CHECK(recording_for("zz") && pod_ui_replying(&U) && pod_ui_card_up(&U) && REC.aborts == 0);
+    situation(); to_agent(0);
+    STEP_AT = 1; STEP_DO = pro_app_tick;
+    press();
+    STEP_AT = 0;
+    CHECK(recording_for("a1") && top() == POD_V_TALK && REC.aborts == 0);
 }
 
 int main(int argc, char **argv) {
@@ -576,6 +750,11 @@ int main(int argc, char **argv) {
         {"begin_is_atomic_to_the_tick", begin_is_atomic_to_the_tick},
         {"link_lost_mid_start_leaves_no_stream", link_lost_mid_start_leaves_no_stream},
         {"discard_mid_begin", discard_mid_begin},
+        {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
+        {"reply_needs_off", reply_needs_off},
+        {"reply_reached", reply_reached}, {"reply_unheard", reply_unheard}, {"reply_error", reply_error},
+        {"button_cancels_reply", button_cancels_reply}, {"aside_under_reply", aside_under_reply},
+        {"tick_before_begin", tick_before_begin},
     };
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++)
         if (argc == 1 || !strcmp(argv[1], tests[i].name)) { tests[i].run(); printf("PASS %s\n", tests[i].name); }

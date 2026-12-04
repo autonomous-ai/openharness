@@ -314,6 +314,66 @@ static void draw_test_grad_aa_dither(void)
     }
 }
 
+// pod_fade: a 28-row fade toward white over a black rect (the letter's fade height).
+enum { FX = 10, FY = 20, FW = 30, FH = 28 };
+static void fade_check(bool solid_top)
+{
+    ht_scene_t s; ht_scene_clear(&s, 0);
+    pod_fade(&s, FX, FY, FW, FH, solid_top, 0xffff);
+    draw(&s);
+    const int solid = solid_top ? FY : FY + FH - 1, far = solid_top ? FY + FH - 1 : FY;
+    const int mid = solid_top ? solid + (FH - 1) / 2 : solid - (FH - 1) / 2;   // 28 rows have no middle one: the one 13 from the solid edge
+    for (int y = FY; y < FY + FH; y++)
+        for (int x = FX; x < FX + FW; x++) CHECK(px(x, y) == px(FX, y));   // columns equal
+    CHECK(px(FX, solid) == 0xffff && px(FX, far) == 0);
+    const uint16_t m = px(FX, mid);   // white halfway over black, rounded: 16, 32, 16
+    CHECK(abs((m >> 11) - 16) <= 1 && abs(((m >> 5) & 63) - 32) <= 1 && abs((m & 31) - 16) <= 1);
+    CHECK(px(FX - 1, solid) == 0 && px(FX + FW, solid) == 0 && px(FX, FY - 1) == 0 && px(FX, FY + FH) == 0);   // nothing outside
+}
+static void fade_top(void) { fade_check(true); }
+static void fade_bottom(void) { fade_check(false); }
+// A clip that cuts the rect keeps each row's mix by its place in the rect, not in the clip.
+static void fade_clip(void)
+{
+    static const ht_rect_t cuts[] = {{FX + 5, FY + 7, 12, 9}, {0, FY - 3, W, 10}, {FX + FW - 4, FY + FH - 6, 20, 20}};
+    for (int top = 0; top < 2; top++) {
+        ht_scene_t s; ht_scene_clear(&s, 0);
+        pod_fade(&s, FX, FY, FW, FH, top, 0xffff);
+        draw(&s);
+        for (size_t k = 0; k < sizeof cuts / sizeof cuts[0]; k++) {
+            const ht_rect_t c = cuts[k];
+            uint16_t part[W * H];
+            memset(part, 0, sizeof part);
+            ht_pro_raster(&s.runs[0], c, part);
+            for (int y = c.y; y < c.y + c.h; y++)
+                for (int x = c.x; x < c.x + c.w; x++) CHECK(part[(y - c.y) * c.w + x - c.x] == px(x, y));
+        }
+    }
+}
+// One row is its own solid edge: drawn wholly, whichever edge is solid.
+static void fade_one_row(void)
+{
+    for (int top = 0; top < 2; top++) {
+        ht_scene_t s; ht_scene_clear(&s, 0);
+        pod_fade(&s, FX, FY, FW, 1, top, 0xffff);
+        draw(&s);
+        CHECK(px(FX, FY) == 0xffff && px(FX + FW - 1, FY) == 0xffff);
+    }
+}
+// One run, of its own kind; none for an empty rect or a full scene.
+static void fade_one_run(void)
+{
+    ht_scene_t s; ht_scene_clear(&s, 0);
+    pod_fade(&s, FX, FY, FW, FH, true, 0xffff);
+    CHECK(s.count == 1 && s.runs[0].pro_kind == POD_FADE);
+    pod_fade(&s, FX, FY, 0, FH, true, 0xffff);
+    pod_fade(&s, FX, FY, FW, 0, false, 0xffff);
+    CHECK(s.count == 1);
+    while (s.count < HT_RUNS) pod_fade(&s, FX, FY, FW, FH, false, 0xffff);
+    pod_fade(&s, FX, FY, FW, FH, false, 0xffff);
+    CHECK(s.count == HT_RUNS);
+}
+
 static void draw_test_tri(void)
 {
     ht_scene_t s; ht_scene_clear(&s, 0);
@@ -935,6 +995,11 @@ int main(void)
     draw_test_grad_aa_corner();
     draw_test_grad_aa_rows();
     draw_test_grad_aa_dither();
+    fade_top();
+    fade_bottom();
+    fade_clip();
+    fade_one_run();
+    fade_one_row();
     draw_test_tri();
     draw_test_tri_seam();
     draw_test_marks_follow_the_face();

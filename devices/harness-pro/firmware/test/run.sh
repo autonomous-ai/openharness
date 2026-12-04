@@ -42,7 +42,7 @@ build_obj() {   # build_obj <limit-bytes> <source>...
         objs+=("$o")
     done
 }
-cable_task=("$pod/pod_model.c" "$pod/pod_nav.c")
+cable_task=("$pod/pod_model.c" "$pod/pod_nav.c" "$pod/needs.c")
 cable_task+=("$fw/main/app/pod_glue.c")
 render_task=("$pod/pod_draw.c" "$pod/pod_pet.c" "$pod/pod_view.c" "$pod/pod_shared.c" "$pod/pod_time.c" "$pod"/home/*.c)
 other=()
@@ -66,6 +66,10 @@ cc "${cflags[@]}" -o "$out/test_ph_glue" "$here/test_ph_glue.c" "${objs[@]}"
 "$out/test_ph_glue"
 cc "${cflags[@]}" -o "$out/test_ph_talk" "$here/test_ph_talk.c" "${objs[@]}"
 "$out/test_ph_talk"
+cc "${cflags[@]}" -o "$out/test_needs" "$here/test_needs.c" "${objs[@]}"
+"$out/test_needs"
+cc "${cflags[@]}" -o "$out/test_ph_need" "$here/test_ph_need.c" "${objs[@]}"
+"$out/test_ph_need"
 
 # Pets Home paints the whole canvas PH_HOME_BG (#151413); pod_render is the entry the golden uses.
 cc "${cflags[@]}" -o "$out/pod_render" "$here/pod_render.c" "${objs[@]}"

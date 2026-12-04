@@ -129,6 +129,20 @@ static const ht_run_t *app_name(void)
     }
     return NULL;
 }
+// A Needs you row as the cable hands it to the model.
+static ht_need_t need_row(const char *id, const char *agent, const char *name, const char *engine, const char *text, uint8_t kind, uint8_t act)
+{
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.id, sizeof r.id, "%s", id);
+    snprintf(r.agent, sizeof r.agent, "%s", agent);
+    snprintf(r.name, sizeof r.name, "%s", name);
+    snprintf(r.engine, sizeof r.engine, "%s", engine);
+    snprintf(r.text, sizeof r.text, "%s", text);
+    r.kind = kind;
+    r.act = act;
+    return r;
+}
 
 int main(void) {
     {   // Home's equaliser: four 8 px bars 5 px apart, anchored at the bottom of a 36 px box, 40..100 % tall, moving with the clock
@@ -1605,6 +1619,136 @@ int main(void) {
         N.stack[0].scroll = POD_HOME_APP0 + 2;
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(pick_hit(2, "vscode") && text_run("VS Code"));
+    }
+
+    // ---- Needs you rows (needs on): Notices lists them first, Home's lines follow it, the asking face reads who asks ----
+    {
+        static pod_model_t M;
+        static pod_nav_t N;
+        const uint32_t now = 300000u;
+        pod_model_reset(&M);
+        pod_model_agents_begin(&M);
+        pod_model_agent(&M, "a1", "alpha", "claude", "Mac");
+        pod_model_agent(&M, "a2", "bravo", "codex", "Mac");
+        pod_model_agent(&M, "h3", "harness", "claude", "Mac");
+        pod_model_agent(&M, "cur", "current", "codex", "Mac");
+        pod_model_agents_end(&M);
+        cable_swarm_t sw[1];
+        memset(sw, 0, sizeof sw);
+        snprintf(sw[0].id, SWARM_ID_MAX, "t0");
+        snprintf(sw[0].name, CABLE_NAME_MAX, "Needs");
+        sw[0].panes = sw[0].agents = 4;
+        const char *ids[] = {"a1", "a2", "h3", "cur"};
+        const char *const *lists[1] = {ids};
+        uint8_t cnt[1] = {4};
+        pod_model_swarms(&M, sw, lists, cnt, 1, "t0", NULL, 0);
+        pod_model_link(&M, true);
+        pod_model_clock(&M, now);
+        pod_model_unread_add(&M, "a1", "alpha", "Fixed the login.", 40, now - 60000u);
+        pod_model_unread_add(&M, "cur", "current", "Shipped the docs.", 40, now - 120000u);
+
+        {   // inbox_needs_off: today's rows, an asking agent's FOLLOW
+            pod_model_question(&M, "a2", "Which branch?");
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(!M.needs_on && text_run("3 new") && text_run("Which branch?") && F.hit_count == 3);
+            CHECK(hits_of(POD_A_NEED) == 0 && hits_of(POD_A_FOLLOW) == 1 && hits_of(POD_A_OPEN_NOTIF) == 2 && !strcmp(nth_hit(POD_A_FOLLOW, 0)->id, "a2"));
+            pod_model_question_close(&M, "a2");
+        }
+
+        pod_model_needs_on(&M, true, true);
+        const ht_need_t rows[] = {
+            need_row("r1", "a1", "alpha", "codex", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),   // the row's engine, not its held agent's (claude)
+            need_row("r2", "a2", "bravo", "codex", "Waiting on the deploy.", HT_NEED_WAIT, 0),
+            need_row("r3", "h3", "harness", "claude", "Allow edits to main.c?", HT_NEED_PANE, 0)};
+        pod_model_needs(&M, rows, 3, 3, now);
+        {   // inbox_rows: the rows first in the frame's order, then the entries of agents that hold no row (a1's waits)
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(text_run("4 new") && pod_notice_count(&M) == 4);
+            CHECK(hits_of(POD_A_NEED) == 3 && F.hit_count == 3 && F.hits[1].y - F.hits[0].y == 170);
+            for (int k = 0; k < 3; k++) CHECK(F.hits[k].action == POD_A_NEED && F.hits[k].arg == k && !strcmp(F.hits[k].id, rows[k].id));
+            const ht_run_t *t1 = text_run("Ship the release now?"), *t2 = text_run("Waiting on the deploy."), *t3 = text_run("Allow edits to main.c?");
+            CHECK(t1 && t2 && t3 && t1->y < t2->y && t2->y < t3->y && t1->pro_font == &ph_sb_32);
+            CHECK(text_run("alpha") && text_run("bravo") && text_run("harness") && !text_run("Fixed the login."));
+            { int asks = 0; for (int i = 0; i < S.count; i++) asks += S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, "asks"); CHECK(asks == 3); }
+            CHECK(pod_scroll_max(&N, &M) == 1);
+            N.stack[1].scroll = 1;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(hits_of(POD_A_NEED) == 2 && nth_hit(POD_A_NEED, 0)->arg == 1 && hits_of(POD_A_OPEN_NOTIF) == 1 && !strcmp(nth_hit(POD_A_OPEN_NOTIF, 0)->id, "cur"));
+            CHECK(text_run("Shipped the docs.") && !text_run("Fixed the login."));
+        }
+        {   // home_lines_rows: Home's lines are Notices' order, and its count is Notices' N
+            ph_notice_line_t line[8];
+            CHECK(ph_notices_top(&M, 8, line) == 4 && pod_notice_count(&M) == 4);
+            CHECK(!strcmp(line[0].text, "Ship the release now?") && !strcmp(line[0].name, "alpha") && line[0].engine && !strcmp(line[0].engine, "codex"));
+            CHECK(!strcmp(line[1].text, "Waiting on the deploy.") && !strcmp(line[2].text, "Allow edits to main.c?") && !strcmp(line[2].name, "harness"));
+            CHECK(!strcmp(line[3].text, "Shipped the docs.") && !strcmp(line[3].name, "current"));
+        }
+        {   // inbox_row_pet: a row's pet is its own engine's, not its held agent's: r1's avatar is that of a codex row whose agent the Pro does not hold
+            static uint16_t held[720 * 720], gone[720 * 720];
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, held);
+            const ht_need_t off[] = {need_row("r1", "gone", "alpha", "codex", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE)};
+            pod_model_needs(&M, off, 1, 1, now);
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            ht_raster(&S, (ht_rect_t){0, 0, 720, 720}, gone);
+            bool same = true;
+            for (int y = 128; y < 238; y++) same = same && !memcmp(&held[y * 720 + 60], &gone[y * 720 + 60], 110 * sizeof held[0]);   // the first avatar box
+            CHECK(same);
+        }
+        {   // nameless_row: a row with no name reads the same in Notices, on Home and on its page: its held agent's name, else its agent id
+            const ht_need_t bare[] = {
+                need_row("r1", "a1", "", "claude", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),
+                need_row("r9", "gone", "", "codex", "Pick a colour?", HT_NEED_CARD, HT_NEED_VOICE)};
+            pod_model_needs(&M, bare, 2, 2, now);
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(text_run("alpha") && text_run("gone") && !text_run("Agent"));
+            ph_notice_line_t line[8];
+            CHECK(ph_notices_top(&M, 2, line) == 2 && !strcmp(line[0].name, "alpha") && !strcmp(line[1].name, "gone"));
+            for (int k = 0; k < 2; k++) {
+                CHECK(ht_needs_open(&M.needs, bare[k].id, false, now));
+                fresh(); ph_view_need(&F, &N, &M, now);
+                CHECK(text_run(line[k].name));
+            }
+        }
+        {   // inbox_row_of_unknown_agent: the row's own name and engine
+            const ht_need_t ghost[] = {need_row("r9", "gone", "ghost", "codex", "Pick a colour?", HT_NEED_CARD, HT_NEED_VOICE)};
+            pod_model_needs(&M, ghost, 1, 1, now);
+            pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(text_run("3 new") && text_run("ghost") && text_run("Pick a colour?") && hits_of(POD_A_NEED) == 1);
+            CHECK(nth_hit(POD_A_NEED, 0)->arg == 0 && !strcmp(nth_hit(POD_A_NEED, 0)->id, "r9"));
+            ph_notice_line_t line[8];
+            CHECK(ph_notices_top(&M, 1, line) == 1 && !strcmp(line[0].name, "ghost") && line[0].engine && !strcmp(line[0].engine, "codex"));
+        }
+        {   // face_from_row: the bubble holds the newest row's line; a proceeding card asks nothing (A2); Q1's stored words
+            const ht_need_t two[] = {
+                need_row("r5", "a1", "alpha", "claude", "Merge the branch?", HT_NEED_CARD, HT_NEED_VOICE),
+                need_row("r6", "a1", "alpha", "claude", "Older ask?", HT_NEED_WAIT, 0),
+                need_row("r7", "a2", "bravo", "codex", "Going ahead", HT_NEED_CARD, 0)};
+            pod_model_needs(&M, two, 3, 3, now);
+            char band[2000];
+            OPEN("a1", POD_V_AGENT);
+            fresh(); ph_view_agent(&F, &N, &M, now);
+            BAND(band, 0, 720);
+            CHECK(ph_room_scene(&M, pod_model_find(&M, "a1")) == POD_SCENE_ASK && strstr(band, "Merge the branch?") && !strstr(band, "Older ask?"));
+            OPEN("a2", POD_V_AGENT);
+            fresh(); ph_view_agent(&F, &N, &M, now);
+            BAND(band, 0, 720);
+            CHECK(ph_room_scene(&M, pod_model_find(&M, "a2")) != POD_SCENE_ASK && !strstr(band, "Going ahead"));
+            pod_model_question(&M, "h3", "Allow it?");   // a pane question's frame, its row not here yet
+            OPEN("h3", POD_V_AGENT);
+            fresh(); ph_view_agent(&F, &N, &M, now);
+            BAND(band, 0, 720);
+            CHECK(ph_room_scene(&M, pod_model_find(&M, "h3")) == POD_SCENE_ASK && strstr(band, "Allow it?"));
+            pod_model_library_status(&M, "cur", "question", now);   // a library status alone has no words
+            OPEN("cur", POD_V_AGENT);
+            fresh(); ph_view_agent(&F, &N, &M, now);
+            CHECK(ph_room_scene(&M, pod_model_find(&M, "cur")) != POD_SCENE_ASK && pod_model_eff(&M, pod_model_find(&M, "cur")) == POD_WORKING);
+        }
     }
     printf("test_ph_views: %d checks ok\n", checks);
     return 0;

@@ -36,7 +36,7 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -118,7 +118,7 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 {
     ev_t *e = add(EV_QUESTION, id); (void)request; put(e->a, text); e->n1 = list;
 }
-void pro_app_question_close(const char *id) { add(EV_QCLOSE, id); }
+void pro_app_question_close(const char *id, const char *request) { ev_t *e = add(EV_QCLOSE, id); put(e->a, request); }
 void pro_app_focus(const char *id) { add(EV_FOCUS, id); }
 void pro_app_voice_result(int kind, const char *text) { ev_t *e = add(EV_VOICE, NULL); e->n1 = kind; put(e->a, text); }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
@@ -135,6 +135,22 @@ void pro_app_apps(const cable_app_t *rows, int n, const char *shown)
 static int apps_switch_calls, apps_switch_at;
 static bool apps_switch_on;
 void pro_app_apps_switch(bool on) { apps_switch_calls++; apps_switch_on = on; apps_switch_at = nev; }
+// The same for needs_on, which every welcome calls too.
+static int needs_on_calls, needs_on_at;
+static bool needs_on_needs, needs_on_text;
+void pro_app_needs_on(bool needs, bool text) { needs_on_calls++; needs_on_needs = needs; needs_on_text = text; needs_on_at = nev; }
+static ht_need_t rec_needs[HT_NEEDS_MAX];
+void pro_app_needs(const ht_need_t *rows, int count, int total)
+{
+    ev_t *e = add(EV_NEEDS, NULL); e->n1 = count; e->n2 = total;
+    CHECK(count >= 0 && count <= HT_NEEDS_MAX);
+    memcpy(rec_needs, rows, (size_t)count * sizeof *rows);
+}
+void pro_app_needs_text(const char *id, const char *text) { ev_t *e = add(EV_NTEXT, id); put(e->a, text); }
+void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message)
+{
+    ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
+}
 
 // ---- stubs for everything below pro_cable ---------------------------------------------------------------
 static char sent[16][8192];
@@ -279,6 +295,32 @@ static char *apps_frame(int n, int name_len)
 static void welcome(void)
 {
     feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}");
+}
+#define NEEDS_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\",\"needsText\"]}"
+#define NEEDS_ELL "\\u2026"   // U+2026 as a \u escape, 3 B once parsed
+
+// The worst `needs` frame the daemon sends: 8 rows, every field at its limit in three-byte letters (each sent as a \u
+// escape), a `once` of 999999999999 and a `total` of 999. The caller frees it.
+static char *needs_worst_frame(void)
+{
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    fputs("{\"t\":\"needs\",\"total\":999,\"items\":[", f);
+    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        char *id = repeat(NEEDS_ELL, 4), *agent = repeat(NEEDS_ELL, 15), *name = repeat(NEEDS_ELL, 13);
+        char *engine = repeat(NEEDS_ELL, 3), *text = repeat(NEEDS_ELL, 79), *where = repeat(NEEDS_ELL, 7);
+        fprintf(f, "%s{\"id\":\"%sr%dx\",\"agentId\":\"%sab\",\"name\":\"%s\",\"machine\":\"%s\",\"engine\":\"%sab\","
+                   "\"text\":\"%sab\",\"where\":\"%sab\",\"ageS\":86400,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,"
+                   "\"take\":true,\"once\":999999999999}",
+                i ? "," : "", id, i, agent, name, name, engine, text, where);
+        free(id); free(agent); free(name); free(engine); free(text); free(where);
+    }
+    fputs("]}", f);
+    fclose(f);
+    CHECK(strlen(s) <= 8192);   // one frame
+    return s;
 }
 
 static void pro_cable_test_turn_activity(void)
@@ -629,6 +671,7 @@ static void test_session_machines_library_voice(void)
     feed("{\"t\":\"question.close\",\"agentId\":\"a\",\"id\":\"q1\"}");
     feed("{\"t\":\"question.close\",\"agentId\":\"a\"}");
     CHECK(nev == 3 && !strcmp(evs[0].a, "Proceed?") && !strcmp(evs[1].a, "Needs your answer") && evs[2].kind == EV_QCLOSE);
+    CHECK(!strcmp(evs[2].id, "a") && !strcmp(evs[2].a, "q1"));   // the close names its question: a card's closes no pane question
 
 
     // player.context is delivered (pro_app ignores it)
@@ -638,7 +681,7 @@ static void test_session_machines_library_voice(void)
 
     // voice: replies for another upload are dropped; a route that needs confirming is confirmed
     reset();
-    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1") && nsent == 1 && strstr(sent[0], "\"lang\":\"en\"") && strstr(sent[0], "\"uploadId\":\"up1\""));
+    CHECK(pro_cable_voice_begin("a", NULL, 16000, "up1", NULL) && nsent == 1 && strstr(sent[0], "\"lang\":\"en\"") && strstr(sent[0], "\"uploadId\":\"up1\""));
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up0\",\"agentId\":\"a\"}");
     feed("{\"t\":\"voice.error\",\"uploadId\":\"up0\",\"message\":\"no\"}");
     CHECK(nev == 0);
@@ -652,11 +695,11 @@ static void test_session_machines_library_voice(void)
 
     // sends
     reset();
-    CHECK(pro_cable_send_open("a") && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
+    CHECK(pro_cable_send_open("a", NULL) && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
     nowait_sent = 0;
     CHECK(pro_cable_send_scroll(PRO_SCROLL_UP, -5, 300) && strstr(sent[1], "\"phase\":\"up\"") && strstr(sent[1], "\"v\":300"));
     CHECK(pro_cable_send_scroll(PRO_SCROLL_DOWN, 0, 0) && !strstr(sent[2], "\"v\""));
-    CHECK(!pro_cable_send_open(""));
+    CHECK(!pro_cable_send_open("", NULL));
     CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
     CHECK(pro_cable_voice_pcm((const uint8_t *)"ab", 2) && pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short")
@@ -676,9 +719,17 @@ static void *parse_heavy(void *arg)
 {
     (void)arg;
     char *big = repeat("\xC3\xA9", 1100);
+    // The Needs you frames at their limits: the worst `needs`, a 959 B `needs.text` and a `clarify.result` whose id,
+    // request id and message are each the longest the Pro keeps.
+    char *needs = needs_worst_frame(), *card = repeat(NEEDS_ELL, 319);
+    char *id15 = repeat("i", 15), *req23 = repeat("r", 23), *m119 = repeat("m", 119);
     reset();
-    welcome();
+    // The needs welcome, with the library: a frame the session does not take is not parsed, and would measure nothing.
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\",\"needs\",\"needsText\"]}");
     for (int round = 0; round < 2; round++) {
+        feed(needs);
+        feedf("{\"t\":\"needs.text\",\"id\":\"c1\",\"text\":\"%sab\"}", card);
+        feedf("{\"t\":\"clarify.result\",\"id\":\"%s\",\"requestId\":\"%s\",\"ok\":false,\"message\":\"%s\"}", id15, req23, m119);
         feedf("{\"t\":\"summary\",\"agentId\":\"a\",\"text\":\"%s\",\"recap\":\"%s\",\"full\":\"%s\"}", big, big, big);
         feedf("{\"t\":\"turn.activity\",\"agentId\":\"a\",\"text\":\"%s\",\"action\":\"%s\",\"step\":\"%s\",\"elapsedSeconds\":9}", big, big, big);
         feedf("{\"t\":\"question\",\"agentId\":\"a\",\"id\":\"q\",\"questions\":[{\"q\":\"%s\"}]}", big);
@@ -701,8 +752,11 @@ static void *parse_heavy(void *arg)
         feed(apps);
         free(apps);
     }
-    free(big);
+    free(big); free(needs); free(card); free(id15); free(req23); free(m119);
     CHECK(nev > 10);
+    int needs_evs = 0;
+    for (int i = 0; i < nev; i++) needs_evs += evs[i].kind == EV_NEEDS || evs[i].kind == EV_NTEXT || evs[i].kind == EV_CLARIFY;
+    CHECK(needs_evs == 6);   // each Needs you frame was parsed, both rounds
     return NULL;
 }
 
@@ -1558,6 +1612,258 @@ static void apps_switch_on_every_welcome(void)
     CHECK(nev == 1);   // a keepalive: no new EV_LINK
 }
 
+// ---- Needs you: `needs: "v1"` (cable.md section 2) ----------------------------------------------------------
+
+static void features_needs(void)
+{
+    CHECK(features_of("{\"features\":[\"needs\"]}") == CABLE_FEATURE_NEEDS);
+    CHECK(features_of("{\"features\":[\"needsText\"]}") == CABLE_FEATURE_NEEDS_TEXT);
+    CHECK(features_of("{\"features\":[\"Needs\",\"needs.text\",\"needstext\",\"needs \"]}") == 0);
+    // What the daemon tells a Pro that says needs: 13 names, under the 16 the parser reads.
+    CHECK(features_of("{\"features\":[\"voice.draft\",\"agents.refresh\",\"player.library\",\"resync\",\"form\",\"selection\","
+                      "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"settings\"]}") ==
+          (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
+           CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
+}
+
+// Every welcome says needs again, before the link of a first one; a keepalive welcome without it turns it off, so the app
+// forgets the rows, the texts and the screen (Review Focus 4).
+static void welcome_needs_on(void)
+{
+    end_session();
+    reset();
+    needs_on_calls = 0;
+    needs_on_at = -1;
+    feed(NEEDS_WELCOME);
+    CHECK(needs_on_calls == 1 && needs_on_needs && needs_on_text && needs_on_at == 0);
+    CHECK(nev == 1 && evs[0].kind == EV_LINK);
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[]}");
+    CHECK(needs_on_calls == 2 && !needs_on_needs && !needs_on_text);
+    CHECK(nev == 1);   // a keepalive: no new EV_LINK
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    CHECK(needs_on_calls == 3 && needs_on_needs && !needs_on_text);
+}
+
+// A row's keys, a good value for each, and the row with one of them replaced (key -1: none; value NULL: left out).
+static const char *const need_keys[] = {"id", "agentId", "name", "machine", "engine", "text", "where", "ageS", "kind", "act"};
+static const char *const need_good[] = {"\"ok\"", "\"a1\"", "\"Alpha\"", "\"Mac\"", "\"claude\"", "\"Ship it?\"", "\"\"", "5",
+                                        "\"card\"", "\"v\""};
+enum { NEED_ID, NEED_AGENT, NEED_NAME, NEED_MACHINE, NEED_ENGINE, NEED_TEXT, NEED_WHERE, NEED_AGE, NEED_KIND, NEED_ACT };
+static char *need_row(int key, const char *value)
+{
+    char *s = NULL;
+    size_t len = 0;
+    FILE *f = open_memstream(&s, &len);
+    CHECK(f);
+    fputc('{', f);
+    bool first = true;
+    for (int i = 0; i < (int)(sizeof need_keys / sizeof need_keys[0]); i++) {
+        const char *v = i == key ? value : need_good[i];
+        if (!v) continue;
+        fprintf(f, "%s\"%s\":%s", first ? "" : ",", need_keys[i], v);
+        first = false;
+    }
+    fputc('}', f);
+    fclose(f);
+    return s;
+}
+static char *quoted(const char *unit, int times)
+{
+    char *body = repeat(unit, times), *s = NULL;
+    CHECK(asprintf(&s, "\"%s\"", body) > 0);
+    free(body);
+    return s;
+}
+
+static void needs_rows(void)
+{
+    feed(NEEDS_WELCOME);
+    reset();
+    feed("{\"t\":\"needs\",\"total\":4,\"items\":["
+         "{\"id\":\"c1\",\"agentId\":\"a1\",\"name\":\"Alpha\",\"machine\":\"Mac\",\"engine\":\"claude\",\"text\":\"Ship it?\","
+         "\"where\":\"\",\"ageS\":0,\"kind\":\"card\",\"act\":\"vc\",\"ring\":true,\"take\":true,\"once\":12},"
+         "{\"id\":\"w2\",\"agentId\":\"a2\",\"text\":\"Waiting on you\",\"ageS\":86400,\"kind\":\"wait\",\"act\":\"v\"},"
+         "{\"id\":\"p3\",\"agentId\":\"a3\",\"name\":\"Gamma\",\"engine\":\"codex\",\"text\":\"Allow?\",\"where\":\"Terminal\","
+         "\"ageS\":7,\"kind\":\"pane\",\"act\":\"xc\",\"ring\":false}]}");
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 3 && evs[0].n2 == 4);
+    const ht_need_t *r = rec_needs;
+    CHECK(!strcmp(r[0].id, "c1") && !strcmp(r[0].agent, "a1") && !strcmp(r[0].name, "Alpha") && !strcmp(r[0].engine, "claude"));
+    CHECK(!strcmp(r[0].text, "Ship it?") && !strcmp(r[0].where, "") && r[0].kind == HT_NEED_CARD);
+    CHECK(r[0].act == (HT_NEED_VOICE | HT_NEED_CLARIFY) && r[0].ring && r[0].take && r[0].state == 0 && r[0].scroll == 0);
+    CHECK(!strcmp(r[1].id, "w2") && !strcmp(r[1].name, "") && !strcmp(r[1].engine, "") && r[1].kind == HT_NEED_WAIT);
+    CHECK(r[1].act == HT_NEED_VOICE && !r[1].ring && !r[1].take);
+    CHECK(!strcmp(r[2].id, "p3") && !strcmp(r[2].where, "Terminal") && r[2].kind == HT_NEED_PANE);
+    CHECK(r[2].act == HT_NEED_CLARIFY);   // an unknown letter is a later daemon's button: ignored
+
+    // A field missing or too long drops its row whole; the good row beside it lands.
+    char *id16 = quoted("i", 16), *agent48 = quoted("a", 48), *name40 = quoted("n", 40), *machine40 = quoted("m", 40);
+    char *engine12 = quoted("e", 12), *text240 = quoted("t", 240), *where24 = quoted("w", 24);
+    const struct { int key; const char *value; } bad[] = {
+        {NEED_ID, "\"\""}, {NEED_ID, id16}, {NEED_ID, NULL}, {NEED_ID, "7"}, {NEED_AGENT, "\"\""}, {NEED_AGENT, agent48},
+        {NEED_NAME, name40}, {NEED_MACHINE, machine40}, {NEED_ENGINE, engine12}, {NEED_TEXT, "\"\""}, {NEED_TEXT, text240},
+        {NEED_TEXT, NULL}, {NEED_WHERE, where24}, {NEED_AGE, "-1"}, {NEED_AGE, "86401"}, {NEED_AGE, "\"5\""}, {NEED_AGE, NULL},
+        {NEED_KIND, "\"other\""}, {NEED_KIND, NULL}, {NEED_NAME, "3"},
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char *row = need_row(bad[i].key, bad[i].value), *good = need_row(-1, NULL);
+        reset();
+        feedf("{\"t\":\"needs\",\"total\":2,\"items\":[%s,%s]}", row, good);
+        CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 1 && !strcmp(rec_needs[0].id, "ok"));
+        free(row);
+        free(good);
+    }
+    // The limits themselves are kept, and an absent optional field is "".
+    char *id15 = quoted("i", 15), *text239 = quoted("t", 239);
+    char *ok_id = need_row(NEED_ID, id15), *ok_text = need_row(NEED_TEXT, text239), *no_name = need_row(NEED_NAME, NULL);
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":3,\"items\":[%s,%s,%s]}", ok_id, ok_text, no_name);
+    CHECK(nev == 1 && evs[0].n1 == 3 && strlen(rec_needs[0].id) == 15 && strlen(rec_needs[1].text) == 239);
+    CHECK(!strcmp(rec_needs[2].name, ""));
+    free(ok_id); free(ok_text); free(no_name); free(id15); free(text239);
+    free(id16); free(agent48); free(name40); free(machine40); free(engine12); free(text240); free(where24);
+
+    // An empty list is a list; one with no items array keeps the rows there are.
+    reset();
+    feed("{\"t\":\"needs\",\"total\":0,\"items\":[]}");
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == 0);
+    reset();
+    feed("{\"t\":\"needs\",\"total\":1}");
+    feed("{\"t\":\"needs\",\"total\":1,\"items\":{}}");
+    CHECK(nev == 0);
+    // More than 8 rows: the first 8.
+    char *good = need_row(-1, NULL);
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":9,\"items\":[%s,%s,%s,%s,%s,%s,%s,%s,%s]}", good, good, good, good, good, good, good,
+          good, good);
+    CHECK(nev == 1 && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 9);
+    // Without the feature: nothing.
+    welcome();
+    reset();
+    feedf("{\"t\":\"needs\",\"total\":1,\"items\":[%s]}", good);
+    CHECK(nev == 0);
+    free(good);
+}
+
+// All 8 rows of the worst frame land whole (Review Focus 5).
+static void needs_worst_case(void)
+{
+    feed(NEEDS_WELCOME);
+    char *s = needs_worst_frame();
+    reset();
+    feed(s);
+    free(s);
+    CHECK(nev == 1 && evs[0].kind == EV_NEEDS && evs[0].n1 == HT_NEEDS_MAX && evs[0].n2 == 999);
+    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        const ht_need_t *r = &rec_needs[i];
+        CHECK(strlen(r->id) == 15 && strlen(r->agent) == 47 && strlen(r->name) == 39 && strlen(r->engine) == 11);
+        CHECK(strlen(r->text) == 239 && strlen(r->where) == 23 && utf8_ok(r->text) && r->ring && r->take);
+    }
+}
+
+static void needs_text_in(void)
+{
+    feed(NEEDS_WELCOME);
+    char *body = repeat("a", 956);   // and a three-byte letter: 959 B
+    reset();
+    feedf("{\"t\":\"needs.text\",\"id\":\"c1\",\"text\":\"%s\xE2\x80\xA6\"}", body);
+    CHECK(nev == 1 && evs[0].kind == EV_NTEXT && !strcmp(evs[0].id, "c1") && strlen(evs[0].a) == 959);
+    CHECK(!strncmp(evs[0].a, body, 956) && !strcmp(evs[0].a + 956, "\xE2\x80\xA6"));
+    char *id16 = repeat("i", 16), *text960 = repeat("t", 960);
+    reset();
+    feed("{\"t\":\"needs.text\",\"id\":\"\",\"text\":\"x\"}");
+    feedf("{\"t\":\"needs.text\",\"id\":\"%s\",\"text\":\"x\"}", id16);
+    feed("{\"t\":\"needs.text\",\"id\":7,\"text\":\"x\"}");
+    feed("{\"t\":\"needs.text\",\"id\":\"c1\",\"text\":\"\"}");
+    feedf("{\"t\":\"needs.text\",\"id\":\"c1\",\"text\":\"%s\"}", text960);
+    feed("{\"t\":\"needs.text\",\"id\":\"c1\"}");
+    CHECK(nev == 0);
+    // needs without needsText: no text is taken.
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    reset();
+    feed("{\"t\":\"needs.text\",\"id\":\"c1\",\"text\":\"x\"}");
+    CHECK(nev == 0);
+    free(body); free(id16); free(text960);
+}
+
+static void clarify_result_in(void)
+{
+    feed(NEEDS_WELCOME);
+    reset();
+    feed("{\"t\":\"clarify.result\",\"id\":\"c1\",\"requestId\":\"c-0000000100000002\",\"ok\":true}");
+    feed("{\"t\":\"clarify.result\",\"id\":\"c1\",\"requestId\":\"c-0000000100000003\",\"ok\":false,\"message\":\"Not sent.\"}");
+    CHECK(nev == 2 && evs[0].kind == EV_CLARIFY && !strcmp(evs[0].id, "c1") && !strcmp(evs[0].a, "c-0000000100000002"));
+    CHECK(evs[0].n1 == 1 && !strcmp(evs[0].b, "<null>"));
+    CHECK(evs[1].n1 == 0 && !strcmp(evs[1].b, "Not sent."));
+    // A message that does not fit the line is left out; the result still lands.
+    char *m119 = repeat("m", 119), *m120 = repeat("m", 120), *id16 = repeat("i", 16), *req24 = repeat("r", 24);
+    reset();
+    feedf("{\"t\":\"clarify.result\",\"id\":\"c1\",\"requestId\":\"r\",\"ok\":false,\"message\":\"%s\"}", m119);
+    feedf("{\"t\":\"clarify.result\",\"id\":\"c1\",\"requestId\":\"r\",\"ok\":false,\"message\":\"%s\"}", m120);
+    CHECK(nev == 2 && strlen(evs[0].b) == 119 && !strcmp(evs[1].b, "<null>"));
+    reset();
+    feedf("{\"t\":\"clarify.result\",\"id\":\"%s\",\"requestId\":\"r\",\"ok\":true}", id16);
+    feedf("{\"t\":\"clarify.result\",\"id\":\"c1\",\"requestId\":\"%s\",\"ok\":true}", req24);
+    feed("{\"t\":\"clarify.result\",\"id\":\"\",\"requestId\":\"r\",\"ok\":true}");
+    feed("{\"t\":\"clarify.result\",\"id\":\"c1\",\"requestId\":\"\",\"ok\":true}");
+    feed("{\"t\":\"clarify.result\",\"id\":\"c1\",\"ok\":true}");
+    CHECK(nev == 0);
+    // Without needs: nothing.
+    welcome();
+    reset();
+    feed("{\"t\":\"clarify.result\",\"id\":\"c1\",\"requestId\":\"r\",\"ok\":true}");
+    CHECK(nev == 0);
+    free(m119); free(m120); free(id16); free(req24);
+}
+
+// What a card's page sends. A NULL or "" row id sends today's bytes; an id or request the daemon could not name back
+// whole sends nothing, as a cut one would name another row.
+static void sends_needs(void)
+{
+    feed(NEEDS_WELCOME);
+    reset();
+    CHECK(pro_cable_send_open("a1", "0a1b2c3d") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"agent.open\",\"agentId\":\"a1\",\"id\":\"0a1b2c3d\"}"));
+    CHECK(pro_cable_send_open("a1", NULL) && pro_cable_send_open("a1", "") && nsent == 3);
+    CHECK(!strcmp(sent[1], "{\"t\":\"agent.open\",\"agentId\":\"a1\"}") && !strcmp(sent[2], sent[1]));
+    CHECK(!pro_cable_send_open("a1", "0123456789abcdef") && nsent == 3);
+    CHECK(pro_cable_send_open("a1", "0123456789abcde") && nsent == 4);
+
+    reset();
+    CHECK(pro_cable_clarify("c1", "c-0000000100000002") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"clarify\",\"id\":\"c1\",\"requestId\":\"c-0000000100000002\"}"));
+    CHECK(!pro_cable_clarify(NULL, "r") && !pro_cable_clarify("", "r") && !pro_cable_clarify("0123456789abcdef", "r"));
+    CHECK(!pro_cable_clarify("c1", NULL) && !pro_cable_clarify("c1", "") &&
+          !pro_cable_clarify("c1", "0123456789abcdefghijklmn"));
+    CHECK(nsent == 1);
+    CHECK(pro_cable_clarify("0123456789abcde", "0123456789abcdefghijklm") && nsent == 2);
+
+    reset();
+    CHECK(pro_cable_needs_text("c1") && nsent == 1 && !strcmp(sent[0], "{\"t\":\"needs.text\",\"id\":\"c1\"}"));
+    CHECK(!pro_cable_needs_text(NULL) && !pro_cable_needs_text("") && !pro_cable_needs_text("0123456789abcdef"));
+    CHECK(pro_cable_needs_text("0123456789abcde") && nsent == 2);
+    // Only of a daemon that answers it: both names in its welcome.
+    reset();
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    CHECK(!pro_cable_needs_text("c1"));
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needsText\"]}");
+    CHECK(!pro_cable_needs_text("c1"));
+    feed(NEEDS_WELCOME);
+    end_session();
+    CHECK(!pro_cable_needs_text("c1"));
+    for (int i = 0; i < nsent; i++) CHECK(!strstr(sent[i], "needs.text"));
+
+    feed(NEEDS_WELCOME);
+    reset();
+    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up1", "0a1b2c3d") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"voice.begin\",\"agentId\":\"a1\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up1\","
+                           "\"replyId\":\"0a1b2c3d\"}"));
+    CHECK(pro_cable_voice_begin("a1", "en", 16000, "up2", NULL) && pro_cable_voice_begin("a1", "en", 16000, "up2", "") &&
+          nsent == 3);
+    CHECK(!strcmp(sent[1], "{\"t\":\"voice.begin\",\"agentId\":\"a1\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up2\"}"));
+    CHECK(!strcmp(sent[2], sent[1]));
+    CHECK(!pro_cable_voice_begin("a1", "en", 16000, "up3", "0123456789abcdef") && nsent == 3);
+}
+
 int main(void)
 {
     pro_cable_start();   // the lock and the machine table; no tasks run on the host
@@ -1602,6 +1908,13 @@ int main(void)
     apps_rows();
     apps_bounds();
     apps_switch_on_every_welcome();
+    features_needs();
+    welcome_needs_on();
+    needs_rows();
+    needs_worst_case();
+    needs_text_in();
+    clarify_result_in();
+    sends_needs();
     printf("test_pro_cable: %d checks passed\n", checks);
     return 0;
 }

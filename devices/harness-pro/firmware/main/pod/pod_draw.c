@@ -540,6 +540,29 @@ static void veil_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
         }
     }
 }
+void pod_fade(ht_scene_t *s, int x, int y, int w, int h, bool solid_top, uint16_t color)
+{
+    if (w <= 0 || h <= 0) return;
+    ht_run_t *r = new_run(s, POD_FADE, x, y, w, h);
+    if (!r) return;
+    r->fg = color;
+    r->text[0] = (char)solid_top;
+}
+// Each row's mix by its place in the rect, not in the clip, so a band rastered in pieces is the band drawn whole.
+static void fade_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
+{
+    const bool solid_top = r->text[0];
+    const int last = r->pro_height > 1 ? r->pro_height - 1 : 1;
+    int x0 = imax(clip.x, r->x), x1 = imin(clip.x + clip.w, r->x + r->w);
+    int y0 = imax(clip.y, r->y), y1 = imin(clip.y + clip.h, r->y + r->pro_height);
+    for (int y = y0; y < y1; y++) {
+        const int row = y - r->y;
+        // A single row is its own solid edge: wholly, whichever edge that is.
+        const unsigned k = r->pro_height == 1 ? (unsigned)last : (unsigned)(solid_top ? last - row : row);
+        uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+        for (int x = x0; x < x1; x++) d[x] = mix565(r->fg, d[x], k, (unsigned)last);
+    }
+}
 static void grad_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
 {
     grad_params_t p;
@@ -681,6 +704,7 @@ void pod_draw_raster(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     case POD_GRAD: grad_raster(r, clip, out); break;
     case POD_TRI: tri_raster(r, clip, out); break;
     case POD_VEIL: veil_raster(r, clip, out); break;
+    case POD_FADE: fade_raster(r, clip, out); break;
     default: break;
     }
 }

@@ -211,7 +211,7 @@ static void cancel_keeps_recording(void) {
     to_agent(0, 0);
     render(1000);
     CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 1100);
     CHECK(pod_ui_touch_cancel(&U).fx == POD_FX_NONE && top()->view == POD_V_AGENT);
 }
 
@@ -239,7 +239,7 @@ static void hands_free_taps_anywhere(void) {
     t_(true, 300, 70, 2050);
     CHECK(t_(false, 300, 120, 2100).fx == POD_FX_NONE && top()->view == POD_V_TALK);
     // The orphan guard's sibling: Talk ended elsewhere, the flag is dropped on the next contact.
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 2200);
     CHECK(!U.hands_free);
 }
 
@@ -372,14 +372,14 @@ static void refused_talk_stays_on_the_agent(void) {
     to_agent(0, 0);
     render(1000);
     CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 1100);
     CHECK(top()->view == POD_V_AGENT);
     fresh();   // and on a Recap
     to_agent(0, 2);
     CHECK(top()->view == POD_V_RECAP);
     render(1000);
     CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, 1100);
     CHECK(top()->view == POD_V_RECAP);
 }
 
@@ -952,7 +952,7 @@ static void start_never_yanks(void) {
     feed_pets();
     starts = 0;
     pod_ui_link(&U, true);
-    pod_ui_navigated(&U);
+    pod_ui_navigated(&U, 1000);
     feed_roster(); feed_swarms(2);
     model_changed();
     CHECK(starts == 0 && U.nav.depth == 1);
@@ -1730,13 +1730,13 @@ static void landing_ends(void) {
     ring_lands(2300);
     CHECK(U.nav.depth == 1);
     pick_codex();
-    pod_ui_navigated(&U);   // the side button
+    pod_ui_navigated(&U, 2150);   // the side button
     CHECK(!U.landing[0]);
     ring_lands(2300);
     CHECK(U.nav.depth == 1);
     pick_codex();   // a press after the room opened: the focus that follows waits out the tap's quiet, as after any move of theirs
     ring_lands(2050 + 200);
-    pod_ui_navigated(&U);
+    pod_ui_navigated(&U, 2050 + 250);
     act(POD_A_BACK, 0);
     pod_ui_focus(&U, "a6", 2050 + 300);
     CHECK(U.nav.depth == 1);
@@ -1848,6 +1848,960 @@ static void apps_switch_off_turns_home_to_tabs(void) {
     CHECK(o.fx == POD_FX_NONE && !U.nav.home_apps && top()->scroll == 0);
 }
 
+// ---- Needs you cards: the glue's rows (take and its guards, the screen over the stack, texts, wake edges) ----
+static ht_need_t need_(const char *id, const char *agent, uint8_t kind, uint8_t act, bool take) {
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    strcpy(r.id, id);
+    strcpy(r.agent, agent);
+    strcpy(r.name, "Beta");
+    strcpy(r.engine, "codex");
+    strcpy(r.text, "Ship it?");
+    r.kind = kind;
+    r.act = act;
+    r.take = take;
+    return r;
+}
+// C1 and C3 may take the screen; C2 waits in Notices.
+static ht_need_t C1, C2, C3;
+static void needs_fresh(void) {
+    fresh();
+    pod_ui_needs_on(&U, true, true, 0);
+    C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
+    C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
+}
+static bool feed(int n, const ht_need_t *rows, uint32_t t) { return pod_ui_needs(&U, rows, n, n, t); }
+static const char *page_id(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return p ? p->id : ""; }
+static char asked[2][16];
+static int asks(uint32_t t) { return pod_ui_take_text_asks(&U, t, asked); }
+static bool no_slots(void) { return !U.model.texts.slot[0].id[0] && !U.model.texts.slot[1].id[0]; }
+// The whole text landed for that id, or NULL.
+static const char *held_text(const char *id) {
+    for (int i = 0; i < 2; i++) {
+        const ht_need_text_t *s = &U.model.texts.slot[i];
+        if (s->held && !strcmp(s->id, id)) return s->text;
+    }
+    return NULL;
+}
+
+static void take_and_guards(void) {
+    needs_fresh();
+    to_agent(0, 1);   // a2's screen
+    U.touched = true;
+    U.last_touch_ms = 1000;
+    CHECK(!feed(1, (ht_need_t[]){C1}, 1500) && !pod_ui_card_up(&U));   // the frame alone opens nothing
+    CHECK(!pod_ui_needs_take(&U, 2999) && !pod_ui_card_up(&U));       // the last touch 1999 ms old
+    CHECK(pod_ui_needs_take(&U, 3000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    CHECK(U.model.needs.row[0].state == HT_NEED_OPENED && U.model.needs.by_itself);
+    CHECK(!pod_ui_needs_take(&U, 3100));                              // once
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a2"));          // the stack stays under it
+    // A row while the card is up raises N alone.
+    feed(2, (ht_need_t[]){C3, C1}, 4000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && U.model.needs.total == 2 && !pod_ui_needs_take(&U, 9000));
+    // Set aside, the row that waited takes the screen; set aside too, neither opens by itself again.
+    CHECK(pod_ui_card_aside(&U, 9000) && !pod_ui_card_up(&U));
+    CHECK(pod_ui_needs_take(&U, 9000) && !strcmp(page_id(), "c3"));
+    CHECK(pod_ui_card_aside(&U, 10000) && !pod_ui_card_up(&U));
+    feed(2, (ht_need_t[]){C3, C1}, 11000);
+    CHECK(!pod_ui_needs_take(&U, 20000) && !pod_ui_card_up(&U));
+    // Each guard holds a waiting row, which takes the screen once it clears: the link, the update, Talk, a finger.
+    for (int g = 0; g < 4; g++) {
+        needs_fresh();
+        to_agent(0, 0);   // a1 works
+        if (g == 0) pod_ui_link(&U, false);
+        if (g == 1) pod_ui_ota(&U, "0.1.1", "0.1.2", 10, false);
+        if (g == 2) act(POD_A_TALK, 0);
+        if (g == 3) U.down = true;
+        feed(1, (ht_need_t[]){C1}, 1000);
+        CHECK(!pod_ui_needs_take(&U, 5000) && !pod_ui_card_up(&U));
+        if (g == 0) pod_ui_link(&U, true);
+        if (g == 1) pod_ui_ota(&U, NULL, NULL, -1, false);
+        if (g == 2) pod_ui_talk_over(&U, 5500);
+        if (g == 3) U.down = false;
+        CHECK(pod_ui_needs_take(&U, 6000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    }
+}
+
+static void ring_returns_true(void) {
+    needs_fresh();
+    ht_need_t r = C1;
+    r.ring = true;
+    CHECK(pod_ui_needs(&U, &r, 1, 1, 1000));
+    CHECK(!pod_ui_needs(&U, &C1, 1, 1, 2000));
+}
+
+// While the card is up, a host focus, the window's tab and the start change only the stack under it.
+static void card_over_stack(void) {
+    needs_fresh();
+    sw_select("s1");
+    to_agent(0, 0);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    U.touched = true;
+    U.last_touch_ms = 1000;
+    pod_ui_focus(&U, "a3", 5000);   // 4 s after the last touch
+    CHECK(pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    CHECK(pod_ui_card_aside(&U, 5000) && !pod_ui_card_up(&U) && !strcmp(top()->agent, "a3"));
+    feed(2, (ht_need_t[]){C3, C1}, 6000);
+    CHECK(pod_ui_needs_take(&U, 7000) && pod_ui_card_up(&U));
+    sw_select("s2");
+    CHECK(pod_ui_card_up(&U) && !strcmp(top()->agent, "a4"));
+    CHECK(pod_ui_card_aside(&U, 8000) && !strcmp(top()->agent, "a4"));
+    // The start.
+    feed_pets();
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true, 1000);
+    feed_roster();
+    ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE, true);
+    pod_ui_needs(&U, &r, 1, 1, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
+    feed_swarms(2);
+    CHECK(pod_ui_start(&U, 2000) && U.nav.depth == 3 && pod_ui_card_up(&U));
+    CHECK(pod_ui_card_aside(&U, 2000) && !strcmp(top()->agent, "a"));
+}
+
+static void aside_resets_scroll(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    U.model.needs.row[0].scroll = 92;
+    CHECK(!pod_ui_card_aside(&U, 1699) && pod_ui_card_up(&U));   // within the dead time of a page that came by itself
+    CHECK(pod_ui_card_aside(&U, 1700) && !pod_ui_card_up(&U) && U.model.needs.row[0].scroll == 0);
+    CHECK(!pod_ui_card_aside(&U, 2000));                           // none up
+}
+
+static void row_gone_closes(void) {
+    needs_fresh();
+    to_agent(0, 1);
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "c1"));
+    feed(1, (ht_need_t[]){C3}, 2000);   // a row that may take the screen stands in its place
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    feed(1, (ht_need_t[]){C2}, 3000);   // one that waits in Notices does not
+    CHECK(!pod_ui_card_up(&U) && U.nav.depth == 3 && !strcmp(top()->agent, "a2"));
+}
+
+static void row_replaced_cancels_contact(void) {
+    needs_fresh();
+    to_agent(0, 0);   // a1 works: a tap here talks
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(1000);
+    t_(true, MID_X, MID_Y, 2000);
+    feed(2, (ht_need_t[]){C1, C3}, 2020);   // the same page: the contact goes on
+    CHECK(U.down && !U.cancelled);
+    feed(1, (ht_need_t[]){C3}, 2050);       // another row in its place
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(t_(true, MID_X, MID_Y, 2080).fx == POD_FX_NONE);
+    CHECK(t_(false, MID_X, MID_Y, 2100).fx == POD_FX_NONE && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    // A frame that closes the screen ends the contact too.
+    t_(true, MID_X, MID_Y, 3000);
+    feed(0, NULL, 3050);
+    CHECK(!pod_ui_card_up(&U) && U.cancelled);
+    CHECK(t_(false, MID_X, MID_Y, 3100).fx == POD_FX_NONE && !pod_ui_talking(&U));
+}
+
+// Review Focus 4: a welcome without needs, and one without needsText while a text ask waits.
+static void needs_off(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
+    pod_ui_needs_text(&U, "c1", "The whole text.");
+    CHECK(held_text("c1"));
+    pod_ui_needs_on(&U, false, false, 1500);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0 && no_slots());
+    pod_ui_needs_on(&U, true, true, 1500);
+    feed(2, (ht_need_t[]){C1, C2}, 2000);
+    CHECK(pod_ui_needs_take(&U, 2000));   // its asks wait for the next take
+    pod_ui_needs_on(&U, true, false, 2000);
+    CHECK(pod_ui_card_up(&U) && no_slots() && asks(2000) == 0 && asks(5000) == 0);
+    feed(2, (ht_need_t[]){C1, C2}, 6000);
+    CHECK(no_slots() && asks(6000) == 0);
+}
+
+static void text_asks(void) {
+    needs_fresh();
+    ht_need_t w = need_("w1", "a4", HT_NEED_WAIT, 0, false);
+    feed(3, (ht_need_t[]){C1, C2, w}, 1000);
+    CHECK(asks(1000) == 0);   // no page up: nothing asked
+    CHECK(pod_ui_needs_take(&U, 1000));
+    CHECK(asks(1000) == 2 && !strcmp(asked[0], "c1") && !strcmp(asked[1], "c2"));
+    CHECK(asks(1000) == 0);
+    feed(3, (ht_need_t[]){C1, C2, w}, 1500);   // a frame within the second asks nothing again
+    CHECK(asks(1500) == 0 && asks(1999) == 0);
+    CHECK(asks(2000) == 2);                    // once more
+    CHECK(asks(5000) == 0);                    // and no more
+    // A landed text stops its retry; an answer for an id no slot holds is dropped.
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && asks(1000) == 2);
+    pod_ui_needs_text(&U, "c1", "The whole text.");
+    pod_ui_needs_text(&U, "zz", "Not asked.");
+    CHECK(held_text("c1") && !strcmp(held_text("c1"), "The whole text.") && !held_text("zz"));
+    CHECK(asks(2000) == 1 && !strcmp(asked[0], "c2"));
+}
+
+// The link goes: the rows and the screen stay, and nothing takes the screen until it is back.
+static void link_down_keeps_rows(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C1, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    pod_ui_link(&U, false);
+    CHECK(pod_ui_card_up(&U) && U.model.needs.count == 2 && !strcmp(page_id(), "c1"));
+    CHECK(pod_ui_card_aside(&U, 2000));
+    feed(2, (ht_need_t[]){C3, C1}, 3000);
+    CHECK(!pod_ui_needs_take(&U, 9000) && !pod_ui_card_up(&U));
+    pod_ui_link(&U, true);
+    CHECK(pod_ui_needs_take(&U, 9000) && !strcmp(page_id(), "c3"));
+}
+
+static void no_toast_over_card(void) {
+    needs_fresh();
+    calm();
+    to_agent(0, 2);   // a3's recap: a room that shows a toast
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    CHECK(pod_ui_notify(&U, "a1", POD_TIER_ALERT, true, 1000));
+    render(1000);
+    CHECK(!U.frame.banner && !find(POD_A_BANNER) && pod_model_unread_find(&U.model, "a1"));
+    CHECK(pod_ui_card_aside(&U, 2000));
+    render(2000);
+    CHECK(U.frame.banner);   // set aside within its 5 s: the room's toast
+}
+
+static void wake_edges(void) {
+    needs_fresh();
+    act(POD_A_INBOX, 0);
+    render(1000);
+    U.touched = true;
+    U.last_touch_ms = 8500;
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);
+    feed(2, (ht_need_t[]){C1, C2}, 10000);
+    CHECK(pod_ui_wake_ms(&U, 10000) == 500);    // a waiting row: the 2 s quiet's end
+    pod_ui_link(&U, false);
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);     // one that may not take the screen anyway: no edge
+    pod_ui_link(&U, true);
+    CHECK(pod_ui_needs_take(&U, 10500));
+    CHECK(pod_ui_wake_ms(&U, 10800) == 400);    // the dead time's end
+    CHECK(pod_ui_wake_ms(&U, 11300) == 200);    // the text retry
+    pod_ui_needs_text(&U, "c1", "One.");
+    pod_ui_needs_text(&U, "c2", "Two.");
+    CHECK(pod_ui_wake_ms(&U, 11300) > 500);
+    CHECK(ht_needs_send(&U.model.needs, "c1", HT_NEED_CLARIFY, "c-1", 12000));
+    CHECK(pod_ui_wake_ms(&U, 12000 + 79500) == 500);   // the Clarify's 80 s
+}
+
+// ---- Needs you cards: touch on the card screen ----
+#define LETTER_Y 150                      // in the letter of a one-line page
+#define X_TAP 654, 52                     // ✕
+#define REPLY_TAP 205, 646                // Reply beside Clarify
+#define CLARIFY_TAP 515, 646
+static char LONG[960];
+static int scroll_of(void) { return ht_needs_page(&U.model.needs)->scroll; }
+static const pod_hit_t *need_hit(const char *id) {
+    for (int i = 0; i < U.frame.hit_count; i++)
+        if (U.frame.hits[i].action == POD_A_NEED && !strcmp(U.frame.hits[i].id, id)) return &U.frame.hits[i];
+    return NULL;
+}
+// A drag of the finger from y0 to y1 on the letter.
+static void drag(int y0, int y1, uint32_t t) { t_(true, 360, y0, t); t_(true, 360, y1, t + 50); t_(false, 360, y1, t + 100); }
+// a1's room under the card (a tap there talks, a drag scrolls its pane); c1 (Reply and Clarify), c3 (Reply), c2 (Reply,
+// in Notices). c1's page came by itself at 1000 and draws its whole text, far longer than the window.
+static void card_long(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(3, (ht_need_t[]){C1, C3, C2}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    LONG[0] = 0;
+    for (int i = 0; i < 100; i++) strcat(LONG, "Ship it? ");
+    LONG[strlen(LONG) - 1] = 0;
+    pod_ui_needs_text(&U, "c1", LONG);
+    render(2000);
+    CHECK(U.model.needs_lines > 20);
+}
+// The same with c1's one-line page alone.
+static void card_short(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+}
+
+static void drag_scrolls(void) {
+    card_long();
+    const int16_t room = top()->scroll;
+    t_(true, 360, 400, 2000);
+    t_(true, 360, 300, 2050);
+    CHECK(scroll_of() == 100);
+    t_(true, 360, 200, 2100);
+    CHECK(scroll_of() == 200);
+    CHECK(t_(false, 360, 200, 2150).fx == POD_FX_NONE && pod_ui_card_up(&U) && scroll_of() == 200);
+    CHECK(sc_events == 0 && top()->scroll == room && !pod_ui_talking(&U));
+    drag(300, 350, 3000);   // the next drag starts where this one left it
+    CHECK(scroll_of() == 150);
+    // Set aside under the finger: the rest of the contact is nobody's.
+    t_(true, 360, 400, 4000);
+    t_(true, 360, 300, 4050);
+    CHECK(scroll_of() == 250 && pod_ui_card_aside(&U, 4060));
+    t_(true, 360, 100, 4100);
+    CHECK(t_(false, 360, 100, 4150).fx == POD_FX_NONE && sc_events == 0 && top()->scroll == room && !pod_ui_talking(&U));
+}
+
+static void drag_clamps(void) {
+    card_long();
+    const int end = ht_needs_scroll_end(U.model.needs_lines, HT_NEEDS_WINDOW);
+    CHECK(end > 500);
+    drag(300, 500, 2000);   // pulled down at the top
+    CHECK(scroll_of() == 0);
+    for (int i = 0; i < 6; i++) drag(520, 120, 3000 + 1000 * i);
+    CHECK(scroll_of() == end);
+    // 1:1 from where the drag began: past the end and back, it moves once the finger is back below where it began.
+    t_(true, 360, 300, 10000);
+    t_(true, 360, 100, 10050);
+    CHECK(scroll_of() == end);
+    t_(true, 360, 400, 10100);
+    CHECK(scroll_of() == end - 100);
+    t_(false, 360, 400, 10150);
+    // Under the daemon's line the window is a line shorter.
+    strcpy(U.model.needs.line_id, "c1");
+    strcpy(U.model.needs.line, "Not sent. Try again.");
+    render(11000);
+    drag(520, 120, 11000);
+    drag(520, 120, 12000);
+    CHECK(scroll_of() == ht_needs_scroll_end(U.model.needs_lines, HT_NEEDS_WINDOW_LINE) && scroll_of() == end + HT_NEEDS_PITCH);
+}
+
+static void drag_from_button_presses_nothing(void) {
+    card_long();
+    t_(true, REPLY_TAP, 2000);
+    t_(true, 205, 590, 2050);
+    CHECK(t_(false, REPLY_TAP, 2100).fx == POD_FX_NONE);   // back on Reply
+    t_(true, CLARIFY_TAP, 3000);
+    t_(true, 560, 646, 3050);
+    CHECK(t_(false, CLARIFY_TAP, 3100).fx == POD_FX_NONE);   // back on Clarify
+    CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && scroll_of() == 0 && pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+}
+
+static void swipe_turns(void) {
+    card_long();
+    drag(400, 300, 2000);   // c1 read 100 px down
+    swipe(600, 300, 200, 310, 3000);
+    CHECK(!strcmp(page_id(), "c3") && scroll_of() == 0 && pod_ui_card_up(&U));
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+    swipe(600, 300, 200, 310, 4000);
+    CHECK(!strcmp(page_id(), "c2"));
+    swipe(600, 300, 200, 310, 5000);   // the last page: nothing moves
+    CHECK(!strcmp(page_id(), "c2") && pod_ui_card_up(&U));
+    swipe(200, 300, 600, 310, 6000);
+    swipe(200, 300, 600, 310, 7000);
+    CHECK(!strcmp(page_id(), "c1") && scroll_of() == 100);   // back where it was left
+    swipe(200, 300, 600, 310, 8000);   // the first page: nothing moves
+    CHECK(!strcmp(page_id(), "c1") && pod_ui_card_up(&U) && !strcmp(top()->agent, "a1") && sc_events == 0);
+}
+
+static void bottom_edge_aside(void) {
+    card_long();
+    drag(400, 300, 2000);
+    swipe(360, 600, 360, 450, 3000);   // above the bottom edge: nothing
+    CHECK(pod_ui_card_up(&U) && scroll_of() == 100);
+    swipe(205, 650, 205, 520, 4000);   // from the bottom edge, on Reply
+    CHECK(!pod_ui_card_up(&U) && !U.nav.card.replying && U.model.needs.row[0].scroll == 0);
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+}
+
+static void x_aside(void) {
+    card_short();
+    CHECK(tap_(X_TAP, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U));
+    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+}
+
+static void pull_down_nothing(void) {
+    card_long();
+    swipe(360, 10, 360, 300, 2000);   // from the top band
+    CHECK(pod_ui_card_up(&U) && U.nav.depth == 3 && top()->view == POD_V_AGENT && scroll_of() == 0);
+    swipe(360, 52, 360, 400, 3000);   // from the name, at the top already
+    CHECK(pod_ui_card_up(&U) && U.nav.depth == 3 && top()->view == POD_V_AGENT && scroll_of() == 0 && sc_events == 0);
+}
+
+static void tap_letter_opens(void) {
+    card_short();
+    pod_out_t o = tap_(360, LETTER_Y, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !strcmp(top()->agent, "a1") && !pod_ui_talking(&U));
+    o = tap_(360, 52, 3000);   // the name
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1") && pod_ui_card_up(&U));
+}
+
+// Q4: a pane question's page.
+static pod_nav_t NAV2;
+static pod_model_t MODEL2;
+static void tap_pane_row(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    // What a Notices row's POD_A_FOLLOW does from the stack under the card.
+    NAV2 = U.nav;
+    MODEL2 = U.model;
+    const pod_out_t want = pod_nav_act(&NAV2, &MODEL2, POD_A_FOLLOW, (int)(pod_model_find(&MODEL2, "a3") - MODEL2.agents), 2050);
+    pod_out_t o = tap_(360, LETTER_Y, 2000);
+    CHECK(!pod_ui_card_up(&U) && o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && o.row[0] == 0);
+    CHECK(o.fx == want.fx && !strcmp(o.agent, want.agent) && U.nav.depth == NAV2.depth && !strcmp(top()->agent, "a3"));
+    for (int i = 0; i < U.nav.depth; i++)
+        CHECK(U.nav.stack[i].view == NAV2.stack[i].view && !strcmp(U.nav.stack[i].agent, NAV2.stack[i].agent) &&
+              !strcmp(U.nav.stack[i].tab_id, NAV2.stack[i].tab_id) && U.nav.stack[i].scroll == NAV2.stack[i].scroll);
+    // An agent the Pro does not hold: a card's tap, and the page stays.
+    needs_fresh();
+    to_agent(0, 0);
+    p = need_("p2", "zz", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    o = tap_(360, LETTER_Y, 2000);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "zz") && !strcmp(o.row, "p2"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "p2") && !strcmp(top()->agent, "a1"));
+}
+
+static void dead_time(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(1000);
+    CHECK(tap_(360, LETTER_Y, 1650).fx == POD_FX_NONE && !pod_ui_talking(&U));
+    CHECK(tap_(X_TAP, 1699).fx == POD_FX_NONE && pod_ui_card_up(&U));   // +699 ms
+    t_(true, X_TAP, 1650);   // begun within it, lifted past it
+    CHECK(t_(false, X_TAP, 1900).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    CHECK(tap_(360, LETTER_Y, 1700).fx == POD_FX_AGENT_OPEN);   // +700 ms
+    tap_(X_TAP, 1800);
+    CHECK(!pod_ui_card_up(&U));
+    // A page opened from Notices has none.
+    act(POD_A_INBOX, 0);
+    render(5000);
+    CHECK(need_hit("c1"));
+    tap_hit(need_hit("c1"), 5000);
+    CHECK(pod_ui_card_up(&U) && !U.model.needs.by_itself);
+    render(5050);
+    tap_(X_TAP, 5060);
+    CHECK(!pod_ui_card_up(&U));
+}
+
+static void notices_row_opens_page(void) {
+    needs_fresh();
+    feed(2, (ht_need_t[]){C2, C1}, 1000);   // c2 waits in Notices; c1 is not taken
+    act(POD_A_INBOX, 0);
+    render(1000);
+    CHECK(need_hit("c2"));
+    CHECK(tap_hit(need_hit("c2"), 1000).fx == POD_FX_NONE);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c2") && !U.model.needs.by_itself && top()->view == POD_V_INBOX);
+    // The row went between the draw and the tap: nothing opens.
+    CHECK(pod_ui_card_aside(&U, 2000));
+    render(2000);
+    CHECK(need_hit("c1"));
+    const pod_hit_t h = *need_hit("c1");
+    feed(1, (ht_need_t[]){C2}, 2500);
+    tap_hit(&h, 3000);
+    CHECK(!pod_ui_card_up(&U) && top()->view == POD_V_INBOX);
+}
+
+static void reply_tap(void) {
+    card_short();
+    const pod_card_t *c = &U.nav.card;
+    pod_out_t o = tap_(REPLY_TAP, 2000);
+    CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
+    CHECK(c->replying && !c->reply_sending && c->reply_ms == 2050 && !strcmp(c->reply_row, "c1") && !strcmp(c->reply_agent, "a2") &&
+          !strcmp(c->reply_name, "Beta") && !strcmp(c->reply_engine, "codex"));
+    CHECK(!strcmp(U.model.needs.sending, "c1") && U.model.needs.sending_kind == HT_NEED_VOICE);
+    CHECK(pod_ui_card_up(&U) && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    // The next tap, anywhere and before the scene is drawn, ends it.
+    o = tap_(X_TAP, 3000);
+    CHECK(o.fx == POD_FX_VOICE_END && !strcmp(o.agent, "a2") && o.row[0] == 0 && c->reply_sending && c->reply_ms == 3050 && pod_ui_card_up(&U));
+    render(3100);
+    CHECK(tap_(360, 360, 3200).fx == POD_FX_NONE && c->replying && c->reply_sending);
+    swipe(600, 300, 200, 310, 3300);
+    CHECK(pod_ui_card_up(&U) && c->replying && !strcmp(page_id(), "c1"));
+}
+
+static void clarify_tap(void) {
+    card_short();
+    pod_out_t o = tap_(CLARIFY_TAP, 2000);
+    CHECK(o.fx == POD_FX_CLARIFY && !strcmp(o.agent, "a2") && !strcmp(o.row, "c1"));
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0] && !U.nav.card.replying);
+}
+
+static void dim_presses_nothing(void) {
+    card_short();
+    CHECK(ht_needs_send(&U.model.needs, "c1", HT_NEED_CLARIFY, "c-1", 1500));
+    render(2000);
+    CHECK(tap_(REPLY_TAP, 2000).fx == POD_FX_NONE && tap_(CLARIFY_TAP, 2100).fx == POD_FX_NONE);
+    CHECK(!U.nav.card.replying && pod_ui_card_up(&U) && !pod_ui_talking(&U));
+    // The link down: drawn so, and gone after the draw.
+    for (int k = 0; k < 2; k++) {
+        card_short();
+        if (k == 0) { pod_ui_link(&U, false); render(2000); }
+        if (k == 1) pod_ui_link(&U, false);
+        CHECK(tap_(REPLY_TAP, 2000).fx == POD_FX_NONE && tap_(CLARIFY_TAP, 2100).fx == POD_FX_NONE);
+        CHECK(!U.nav.card.replying && !U.model.needs.sending[0] && pod_ui_card_up(&U) && !pod_ui_talking(&U));
+    }
+}
+
+// Review Focus 1: a frame under a drag.
+static void frame_mid_drag(void) {
+    card_long();
+    t_(true, 360, 400, 2000);
+    t_(true, 360, 300, 2050);
+    CHECK(scroll_of() == 100);
+    feed(3, (ht_need_t[]){C3, C1, C2}, 2060);   // c1 moves down a place: the drag stays on it
+    CHECK(!strcmp(page_id(), "c1") && U.model.needs.index == 1 && U.down && !U.cancelled);
+    t_(true, 360, 200, 2100);
+    CHECK(scroll_of() == 200 && U.model.needs.row[0].scroll == 0);
+    CHECK(t_(false, 360, 200, 2150).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    // One that removes it: c3's page comes, and the rest of the drag is nobody's.
+    t_(true, 360, 400, 3000);
+    t_(true, 360, 350, 3050);
+    CHECK(scroll_of() == 250);
+    feed(2, (ht_need_t[]){C3, C2}, 3060);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && U.cancelled);
+    t_(true, 360, 100, 3100);
+    CHECK(scroll_of() == 0 && U.model.needs.row[1].scroll == 0);
+    CHECK(t_(false, 360, 100, 3150).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(sc_events == 0 && !pod_ui_talking(&U));
+}
+
+// ---- Needs you cards: Reply and Clarify outcomes ----
+#define REQ "c-0000000100000002"
+#define REQ2 "c-0000000300000004"
+#define REPLY_ALONE_TAP 360, 646
+enum { K_TEXT = 1, K_RECT_AA = 4 };   // the run kinds, as test_ph_need.c reads them
+static const ht_run_t *text_of(const char *t) {
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, t)) return &S.runs[i];
+    return NULL;
+}
+static int letter_y(void) {
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].x == 40 && S.runs[i].w == 640) return S.runs[i].y;
+    return -1;
+}
+static bool on_agent(const char *id) { return U.nav.depth == 3 && !strcmp(top()->agent, id) && top()->view != POD_V_TALK; }
+static void reply_up(void) { CHECK(tap_(REPLY_TAP, 2000).fx == POD_FX_VOICE_BEGIN && pod_ui_replying(&U)); }
+// c1's Clarify pressed at t, and its press out (what pro_app's perform does with the effect).
+static void clarify_out(uint32_t t, const char *request) {
+    CHECK(tap_(CLARIFY_TAP, t).fx == POD_FX_CLARIFY);
+    CHECK(pod_ui_clarify(&U, "c1", "a2", request, t + 60));
+}
+// a1's room under c1's page and c3's.
+static void card_two(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){C1, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+}
+
+static void reached_follows(void) {
+    // Held: its agent's screen, and the card closes over it.
+    card_short();
+    reply_up();
+    CHECK(tap_(X_TAP, 3000).fx == POD_FX_VOICE_END && pod_ui_replying(&U));   // sent: the Reply's still
+    CHECK(pod_ui_reply_reached(&U, "a2", 4000));
+    CHECK(!pod_ui_replying(&U) && !pod_ui_card_up(&U) && on_agent("a2") && !U.model.needs.sending[0]);
+    CHECK(!pod_ui_reply_reached(&U, "a2", 5000) && on_agent("a2"));   // no Reply out: not the card's
+    // Not held, another page there: that page, come by itself; also when the row went meanwhile.
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE, true);
+    for (int gone = 0; gone < 2; gone++) {
+        needs_fresh();
+        to_agent(0, 0);
+        feed(2, (ht_need_t[]){z, C3}, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000) && !strcmp(page_id(), "z1"));
+        render(2000);
+        CHECK(tap_(REPLY_ALONE_TAP, 2000).fx == POD_FX_VOICE_BEGIN);
+        if (gone) feed(1, (ht_need_t[]){C3}, 2500);
+        CHECK(pod_ui_reply_reached(&U, "zz", 3000));
+        CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && on_agent("a1"));
+        CHECK(U.model.needs.by_itself && U.model.needs.opened_ms == 3000 && U.model.needs.row[U.model.needs.index].state == HT_NEED_OPENED);
+    }
+    // None: what is under it.
+    needs_fresh();
+    to_agent(0, 0);
+    feed(1, &z, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(tap_(REPLY_ALONE_TAP, 2000).fx == POD_FX_VOICE_BEGIN);
+    CHECK(pod_ui_reply_reached(&U, "zz", 3000));
+    CHECK(!pod_ui_replying(&U) && !pod_ui_card_up(&U) && on_agent("a1") && top()->view == POD_V_AGENT);
+}
+
+static void unheard_again(void) {
+    card_two();
+    reply_up();
+    pod_ui_reply_over(&U, "Didn't catch that", 2500);
+    CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0]);
+    CHECK(!strcmp(U.model.needs.again, "c1") && on_agent("a1"));
+    render(3000);
+    CHECK(text_of("Again") && !text_of("Reply") && find(POD_A_NEED_REPLY));
+    swipe(600, 300, 200, 310, 4000);   // the page turns: gone
+    CHECK(!strcmp(page_id(), "c3") && !U.model.needs.again[0]);
+    swipe(200, 300, 600, 310, 5000);
+    render(5000);
+    CHECK(!strcmp(page_id(), "c1") && text_of("Reply") && !text_of("Again"));
+    // Any other words, its period too: the page, and no Again.
+    card_short();
+    reply_up();
+    pod_ui_reply_over(&U, "Didn't catch that.", 2500);
+    CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.again[0]);
+}
+
+static void cancel_back(void) {
+    card_short();
+    reply_up();
+    pod_ui_reply_over(&U, NULL, 2500);
+    CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && on_agent("a1"));
+    CHECK(!U.model.needs.sending[0] && !U.model.needs.again[0]);
+    render(3000);
+    CHECK(find(POD_A_NEED_REPLY) && find(POD_A_NEED_CLARIFY) && text_of("Reply"));   // its buttons on again
+    pod_ui_reply_over(&U, NULL, 3000);   // none out: nothing
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+}
+
+// Review Focus 2: a list without the row under a Reply.
+static void row_gone_under_reply(void) {
+    card_short();
+    reply_up();
+    feed(0, NULL, 2500);
+    CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U));
+    render(2600);
+    const pod_hit_t *h = find(POD_A_TALK);
+    CHECK(h && h->w == POD_W && !find(POD_A_NEED_ASIDE));   // the scene, recording
+    CHECK(tap_(MID_X, MID_Y, 3000).fx == POD_FX_VOICE_END);
+    feed(0, NULL, 3500);
+    CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U) && U.nav.card.reply_sending);
+    pod_ui_reply_over(&U, "Voice failed", 3600);
+    CHECK(!pod_ui_card_up(&U) && !pod_ui_replying(&U) && on_agent("a1") && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    // Another row in its place: the scene stays, and the end is the stack's, as that row was on nobody's glass.
+    card_short();
+    reply_up();
+    feed(1, (ht_need_t[]){C3}, 2500);
+    CHECK(pod_ui_card_up(&U) && pod_ui_replying(&U));
+    pod_ui_reply_over(&U, NULL, 2600);
+    CHECK(!pod_ui_card_up(&U) && on_agent("a1"));
+}
+
+// A row with no name or engine: the Reply's scene shows whom Notices and the page name, with that agent's pet.
+static void reply_scene_names_who(void) {
+    needs_fresh();
+    to_agent(0, 0);
+    ht_need_t r = C1;
+    r.name[0] = 0;
+    r.engine[0] = 0;
+    feed(1, &r, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    reply_up();
+    const char *name, *engine;
+    pod_model_need_who(&U.model, ht_needs_page(&U.model.needs), &name, &engine);
+    CHECK(!strcmp(name, "Beta") && !strcmp(engine, "codex"));   // the held agent's
+    render(2500);
+    static ht_scene_t want;
+    pod_out_frame_t wf;
+    memset(&wf, 0, sizeof wf);
+    ht_scene_clear(&want, ht_rgb(0x08090A));
+    wf.scene = &want;
+    ph_talk_scene(&wf, engine, name, false, U.nav.card.reply_ms, 2500);
+    CHECK(text_of(name) && S.count == want.count && S.count > 1);   // the title and the pet's runs
+    const pod_hit_t *h = find(POD_A_TALK);
+    CHECK(h && h->x == 0 && h->y == 0 && h->w == POD_W && h->h == POD_W);
+}
+
+static void clarify_sending(void) {
+    card_short();
+    clarify_out(2000, REQ);
+    const pod_card_t *c = &U.nav.card;
+    CHECK(!strcmp(U.model.needs.sending, "c1") && U.model.needs.sending_kind == HT_NEED_CLARIFY && !strcmp(U.model.needs.request, REQ));
+    CHECK(!strcmp(c->clarify_request, REQ) && !strcmp(c->clarify_agent, "a2") && c->clarify_ms == 2060 && !c->clarify_shut);
+    render(2100);
+    CHECK(text_of("Sending") && !find(POD_A_NEED_REPLY) && !find(POD_A_NEED_CLARIFY));
+    CHECK(!pod_ui_clarify(&U, "c1", "a2", REQ2, 2200) && !strcmp(c->clarify_request, REQ));   // one at a time
+    // The page is not that row any more.
+    card_two();
+    CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY);
+    swipe(600, 300, 200, 310, 3000);
+    CHECK(!strcmp(page_id(), "c3") && !pod_ui_clarify(&U, "c1", "a2", REQ, 3100));
+    CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0]);
+}
+
+static void clarify_ok_face(void) {
+    // The row goes, the screen closes with it, and the answer comes 5 s later: its agent's screen.
+    card_short();
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);
+    CHECK(!pod_ui_card_up(&U) && on_agent("a1") && U.nav.card.clarify_shut);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 2060 + 5000);
+    CHECK(on_agent("a2") && !pod_ui_card_up(&U) && !U.nav.card.clarify_request[0]);
+    // Its page still up, its row still there: the same.
+    card_short();
+    clarify_out(2000, REQ);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 4000);
+    CHECK(on_agent("a2") && !pod_ui_card_up(&U) && !U.model.needs.sending[0]);
+    // A touch since the row went: nothing moves.
+    card_short();
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);
+    t_(true, MID_X, MID_Y, 4000);
+    pod_ui_touch_cancel(&U);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 5000);
+    CHECK(on_agent("a1") && !pod_ui_talking(&U));
+    // Within its 80 s: its agent's; past them: nothing.
+    for (int late = 0; late < 2; late++) {
+        card_short();
+        clarify_out(2000, REQ);
+        feed(0, NULL, 3000);
+        pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 2060 + (late ? 80001 : 79999));
+        CHECK(on_agent(late ? "a1" : "a2"));
+    }
+    // Another page on the glass: nothing.
+    card_two();
+    clarify_out(2000, REQ);
+    swipe(600, 300, 200, 310, 3000);
+    feed(1, (ht_need_t[]){C3}, 4000);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 5000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3") && on_agent("a1"));
+    // Not its request: nothing, and its send goes on.
+    card_short();
+    clarify_out(2000, REQ);
+    pod_ui_clarify_result(&U, "c1", REQ2, true, NULL, 3000);
+    CHECK(pod_ui_card_up(&U) && on_agent("a1") && !strcmp(U.model.needs.sending, "c1") && !strcmp(U.nav.card.clarify_request, REQ));
+    // An agent the Pro does not hold has no screen: its page does not stay as if nothing went; the next page, else the stack.
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    for (int next = 0; next < 2; next++) {
+        needs_fresh();
+        to_agent(0, 0);
+        feed(next ? 2 : 1, (ht_need_t[]){z, C3}, 1000);
+        CHECK(pod_ui_needs_take(&U, 1000));
+        render(2000);
+        CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "z1", "zz", REQ, 2060));
+        pod_ui_clarify_result(&U, "z1", REQ, true, NULL, 3000);
+        CHECK(pod_ui_card_up(&U) == !!next && on_agent("a1") && !U.model.needs.sending[0]);
+        if (next) CHECK(!strcmp(page_id(), "c3") && U.model.needs.by_itself && U.model.needs.opened_ms == 3000);
+    }
+}
+
+static void clarify_failed_line(void) {
+    card_two();
+    clarify_out(2000, REQ);
+    pod_ui_clarify_result(&U, "c1", REQ, false, "Codex is busy.", 3000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && on_agent("a1") && !U.model.needs.sending[0]);
+    CHECK(!strcmp(U.model.needs.line_id, "c1") && !strcmp(U.model.needs.line, "Codex is busy."));
+    render(3000);
+    const ht_run_t *r = text_of("Codex is busy.");
+    CHECK(r && r->y + r->pro_height / 2 > 100 && r->y + r->pro_height / 2 < 146 && letter_y() == 146);   // the letter under it
+    CHECK(find(POD_A_NEED_REPLY) && find(POD_A_NEED_CLARIFY));
+    clarify_out(4000, REQ2);   // the next press: gone
+    CHECK(!U.model.needs.line_id[0]);
+    pod_ui_clarify_result(&U, "c1", REQ2, false, NULL, 5000);   // no words of its own
+    CHECK(!strcmp(U.model.needs.line_id, "c1") && !strcmp(U.model.needs.line, "Not sent. Try again."));
+    render(5000);
+    CHECK(text_of("Not sent. Try again."));
+    swipe(600, 300, 200, 310, 6000);   // a page turn: gone
+    CHECK(!strcmp(page_id(), "c3") && !U.model.needs.line_id[0]);
+}
+
+static void clarify_timeout(void) {
+    card_short();
+    pod_ui_needs_text(&U, "c1", "Ship it?");   // no text retry to wake for
+    clarify_out(2000, REQ);                    // out at 2060
+    pod_ui_clock_tick(&U, 82059);
+    CHECK(!strcmp(U.model.needs.sending, "c1") && !U.model.needs.line_id[0]);
+    CHECK(pod_ui_clock_tick(&U, 82060));
+    CHECK(!U.model.needs.sending[0] && !strcmp(U.model.needs.line_id, "c1") && !strcmp(U.model.needs.line, "No answer. Check your computer."));
+    CHECK(pod_ui_wake_ms(&U, 82060) > 1 && pod_ui_wake_ms(&U, 82100) > 1);   // over: no busy wake
+    render(82100);
+    CHECK(text_of("No answer. Check your computer.") && find(POD_A_NEED_CLARIFY));
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 82200);   // too late: nothing moves
+    CHECK(pod_ui_card_up(&U) && on_agent("a1") && !strcmp(U.model.needs.line_id, "c1"));
+}
+
+static void link_down_keeps_80s(void) {
+    card_short();
+    pod_ui_needs_text(&U, "c1", "Ship it?");
+    clarify_out(2000, REQ);
+    pod_ui_link(&U, false);
+    pod_ui_clock_tick(&U, 50000);
+    CHECK(pod_ui_card_up(&U) && !strcmp(U.model.needs.sending, "c1") && !U.model.needs.line_id[0]);
+    CHECK(pod_ui_wake_ms(&U, 82000) == 60);   // its edge still
+    pod_ui_clock_tick(&U, 82060);
+    CHECK(!U.model.needs.sending[0] && !strcmp(U.model.needs.line, "No answer. Check your computer."));
+    // Back within them, the answer lands as if the link had stayed.
+    card_short();
+    clarify_out(2000, REQ);
+    pod_ui_link(&U, false);
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true, 30000);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 30000);
+    CHECK(on_agent("a2") && !pod_ui_card_up(&U));
+}
+
+static void talk_over_ends_reply(void) {
+    for (int sent = 0; sent < 2; sent++) {
+        card_short();
+        reply_up();
+        if (sent) CHECK(tap_(X_TAP, 3000).fx == POD_FX_VOICE_END);
+        pod_ui_talk_over(&U, 3100);
+        CHECK(!pod_ui_replying(&U) && pod_ui_card_up(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0]);
+        CHECK(on_agent("a1") && top()->view == POD_V_AGENT);
+    }
+}
+
+// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits a minute and a
+// Reply's listening scene steps at its own rate.
+static void reply_scene_wakes(void) {
+    needs_fresh();
+    calm();   // Home under the card: no pet, no equaliser (the row's agent is not held, so no tab asks)
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);   // REPLY_TAP is Reply's spot beside Clarify
+    feed(1, &z, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    pod_ui_needs_text(&U, "z1", "Ship it?");   // no text retry to wake for
+    render(2000);
+    CHECK(top()->view == POD_V_TABS && !pod_ui_pet_on_screen(&U));
+    CHECK(pod_ui_wake_ms(&U, 2000) == 60000);
+    reply_up();
+    for (uint32_t t = 2100; t < 3100; t += 7) CHECK(pod_ui_wake_ms(&U, t) == ph_need_next_ms(&U.nav, &U.model, t));
+    uint32_t mn;
+    CHECK(wakes_in(2100, 1000, &mn) > 10 && mn < 100);
+}
+
+// News of the agent whose room is under the card is not looked at, as the card covers it: it alerts and stays unread.
+static void news_under_card(void) {
+    needs_fresh();
+    calm();
+    to_agent(0, 2);   // a3's recap under the card
+    feed(1, (ht_need_t[]){C1}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    CHECK(pod_ui_notify(&U, "a3", POD_TIER_ALERT, true, 1500));
+    CHECK(pod_model_unread_find(&U.model, "a3"));
+}
+
+// Q4 over that agent's own screen: the card goes, and its agent.open goes out all the same, as a Notices row's tap.
+static void tap_pane_row_own_agent(void) {
+    needs_fresh();
+    calm();
+    to_agent(0, 2);   // a3's screen under the card
+    ht_need_t p = need_("p1", "a3", HT_NEED_PANE, 0, true);
+    feed(1, &p, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    pod_out_t o = tap_(360, LETTER_Y, 2000);
+    CHECK(!pod_ui_card_up(&U) && o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && o.row[0] == 0);
+    CHECK(on_agent("a3"));
+}
+
+// Since the Clarify's row went, a host focus, the window's tab, a page that took the screen, the start or an app's ring
+// moved what is on the glass: its answer moves nothing. A focus on the Clarify's own agent ends there all the same.
+static void clarify_focus_moves_nothing(void) {
+    static const char *const at[] = {"a3", "a4", "a1", "a2"};
+    for (int k = 0; k < 4; k++) {
+        card_short();
+        sw_select("s1");   // the window's tab, recorded
+        clarify_out(2000, REQ);
+        feed(0, NULL, 3000);   // the row goes: the card closes over a1's room
+        CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a1"));
+        if (k == 0) pod_ui_focus(&U, "a3", 7000);   // past the tap's quiet
+        if (k == 1) sw_select("s2");                // tab s2's first agent
+        if (k == 2) { feed(1, (ht_need_t[]){C3}, 7000); CHECK(pod_ui_needs_take(&U, 7000)); }
+        if (k == 3) pod_ui_focus(&U, "a2", 7000);   // the Clarify's own agent
+        pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 8000);
+        CHECK(on_agent(at[k]) && pod_ui_card_up(&U) == (k == 2));
+    }
+    // The start, on the next link.
+    feed_pets();
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true, 1000);
+    feed_roster();
+    ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    pod_ui_needs(&U, &r, 1, 1, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
+    render(2000);
+    CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
+    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && U.nav.depth == 1);
+    pod_ui_link(&U, false);
+    pod_ui_link(&U, true);
+    feed_swarms(2);
+    CHECK(pod_ui_start(&U, 4000) && !strcmp(top()->agent, "a"));
+    pod_ui_clarify_result(&U, "c9", REQ, true, NULL, 5000);
+    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a"));
+    // An app's ring. A pick is a tap, which clears what a Clarify's row leaves, so that is set here as it would stand.
+    pick_codex();
+    U.nav.card.clarify_shut = true;
+    strcpy(U.nav.card.clarify_request, REQ);
+    strcpy(U.nav.card.clarify_agent, "a2");
+    U.nav.card.clarify_ms = 2100;
+    ring_lands(2100);
+    CHECK(on_agent("a5"));
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 2200);
+    CHECK(on_agent("a5"));
+}
+
+// A finger down before a page came back by itself was for what was there: its lift does nothing on that page.
+static void contact_across_page_return(void) {
+    // On z1's ✕, as its Clarify reaches an agent the Pro does not hold: c3's page comes under the finger.
+    ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    needs_fresh();
+    to_agent(0, 0);
+    feed(2, (ht_need_t[]){z, C3}, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "z1", "zz", REQ, 2060));
+    render(2100);
+    t_(true, X_TAP, 3000);
+    pod_ui_clarify_result(&U, "z1", REQ, true, NULL, 3050);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    CHECK(t_(false, X_TAP, 3900).fx == POD_FX_NONE && pod_ui_card_up(&U) && !strcmp(page_id(), "c3"));
+    // On c1's Clarify as last drawn, the Reply sent before its scene was: nothing was heard, and the page comes back.
+    card_short();
+    reply_up();
+    CHECK(tap_(X_TAP, 3000).fx == POD_FX_VOICE_END);
+    t_(true, CLARIFY_TAP, 3100);
+    pod_ui_reply_over(&U, "Didn't catch that", 3200);
+    CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c1"));
+    CHECK(t_(false, CLARIFY_TAP, 3900).fx == POD_FX_NONE && !U.model.needs.sending[0]);
+}
+
+// Since the Clarify's row went, a side button press (the person, as a touch is) or the stack giving way under a room
+// that went (another screen, by itself) moved what is on the glass: its answer moves nothing.
+static void clarify_button_or_gone_moves_nothing(void) {
+    // The side button, as pro_app_button_press does it: the press, then back one level (Home, from a room).
+    card_short();
+    clarify_out(2000, REQ);
+    feed(0, NULL, 3000);   // the row goes: the card closes over a1's room
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a1"));
+    pod_ui_navigated(&U, 3500);
+    act(POD_A_BACK, 0);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    pod_ui_clarify_result(&U, "c1", REQ, true, NULL, 4000);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    // The room under the closed card went: its tab lists nobody now, and the stack gives way to Home.
+    feed_pets();
+    pod_ui_link(&U, true);
+    pod_ui_needs_on(&U, true, true, 1000);
+    feed_roster();
+    feed_swarms(2);
+    CHECK(pod_ui_start(&U, 1000) && on_agent("a"));
+    ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    pod_ui_needs(&U, &r, 1, 1, 1000);
+    CHECK(pod_ui_needs_take(&U, 1000));
+    render(2000);
+    CHECK(tap_(CLARIFY_TAP, 2000).fx == POD_FX_CLARIFY && pod_ui_clarify(&U, "c9", "b", REQ, 2060));
+    pod_ui_needs(&U, NULL, 0, 0, 3000);
+    CHECK(!pod_ui_card_up(&U) && U.nav.card.clarify_shut && on_agent("a"));
+    feed_swarms(0);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    pod_ui_clarify_result(&U, "c9", REQ, true, NULL, 4000);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+}
+
 
 int main(void) {
     notify_while_looking();
@@ -1923,6 +2877,49 @@ int main(void) {
     link_drop_ends_the_wait_and_the_ring();
     roster_rows_carry_host_and_caps();
     apps_switch_off_turns_home_to_tabs();
+    take_and_guards();
+    ring_returns_true();
+    card_over_stack();
+    aside_resets_scroll();
+    row_gone_closes();
+    row_replaced_cancels_contact();
+    needs_off();
+    text_asks();
+    link_down_keeps_rows();
+    no_toast_over_card();
+    wake_edges();
+    drag_scrolls();
+    drag_clamps();
+    drag_from_button_presses_nothing();
+    swipe_turns();
+    bottom_edge_aside();
+    x_aside();
+    pull_down_nothing();
+    tap_letter_opens();
+    tap_pane_row();
+    dead_time();
+    notices_row_opens_page();
+    reply_tap();
+    clarify_tap();
+    dim_presses_nothing();
+    frame_mid_drag();
+    reached_follows();
+    unheard_again();
+    cancel_back();
+    row_gone_under_reply();
+    reply_scene_names_who();
+    clarify_sending();
+    clarify_ok_face();
+    clarify_failed_line();
+    clarify_timeout();
+    link_down_keeps_80s();
+    talk_over_ends_reply();
+    reply_scene_wakes();
+    news_under_card();
+    tap_pane_row_own_agent();
+    clarify_focus_moves_nothing();
+    contact_across_page_return();
+    clarify_button_or_gone_moves_nothing();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }

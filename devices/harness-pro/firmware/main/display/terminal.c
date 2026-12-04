@@ -53,14 +53,14 @@ uint32_t ht_utf8_next(const char **p)
     return c;
 }
 
-// Does the Pro's text path draw this code point as itself? Latin-1, typographic punctuation (aliased to ASCII by
-// pro_canvas.c), the Vietnamese letters and the marks in the face's extras table. With a face, nothing else is kept
+// Does the Pro's text path draw this code point as itself? Latin-1, typographic punctuation (the face's own glyph when
+// its extras table has it, else aliased to ASCII by pro_canvas.c), the Vietnamese letters and the marks in the face's extras table. With a face, nothing else is kept
 // (it would draw '?'). With no face, the five marks below keep their UTF-8 through normalization as they always have.
 static bool native_glyph(uint32_t cp, const struct ht_pro_font *face)
 {
+    if (ht_pro_vietnamese_index(cp) >= 0) return true;   // before the extras search: Vietnamese text is common, its letters never extras
     if (ht_pro_can_draw(face, cp)) return true;   // the face carries this mark
     if (cp < 32 || (cp >= 127 && cp < 160)) return false;
-    if (ht_pro_vietnamese_index(cp) >= 0) return true;
     if (!face && (cp == 0x2713 || cp == 0x2717 || cp == 0x2192 || cp == 0x2197 || cp == 0xe000)) return true;
     cp = punctuation_alias(cp);
     return cp >= 32 && cp <= 255;

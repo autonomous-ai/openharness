@@ -49,6 +49,7 @@ code = r'''
 #include "home/ph.h"
 
 #include "esp_heap_caps.h"
+#include "esp_random.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -116,7 +117,7 @@ static struct { bool open, pending, waiting, hold_pending, refuse; int lost; cha
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
-bool pro_cable_send_open(const char *id) { CHECK(LOCK_DEPTH == 0); R.opens++; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
+bool pro_cable_send_open(const char *id, const char *row) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return true; }
 bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) {
     CHECK(LOCK_DEPTH == 0);
@@ -129,11 +130,31 @@ bool pro_cable_request_library(int offset, uint32_t request) {
     return LIB.ok;
 }
 bool pro_cable_library_supported(void) { return LIB.supported; }
+static struct { int n; char id[8][16]; } NT;   // the needs.text asks, in order
+bool pro_cable_needs_text(const char *id) {
+    CHECK(LOCK_DEPTH == 0);
+    if (NT.n < 8) snprintf(NT.id[NT.n], sizeof NT.id[0], "%s", id);
+    NT.n++;
+    return true;
+}
+// The clarify sends; `fail`: the next does not go; `answer`: the daemon's ok lands before the send returns (the cable_link
+// task against the touch task).
+static struct { int n; bool fail, answer; char id[16], request[24]; } CL;
+bool pro_cable_clarify(const char *id, const char *request) {
+    CHECK(LOCK_DEPTH == 0);
+    CL.n++;
+    snprintf(CL.id, sizeof CL.id, "%s", id);
+    snprintf(CL.request, sizeof CL.request, "%s", request);
+    if (CL.answer) pro_app_clarify_result(id, request, true, NULL);
+    return !CL.fail;
+}
+uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
-void pro_voice_begin(const char *agent) {
+void pro_voice_begin(const char *agent, const char *reply) {
     CHECK(LOCK_DEPTH == 0);
+    (void)reply;
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
     R.begins++;
     if (V.refuse) return;
@@ -201,7 +222,7 @@ static pod_out_t tap_at(int x, int y) {
 static pod_out_t tap_by_nav(pod_action_t a, int arg) {
     memset(&R, 0, sizeof R);
     pod_out_t o = pod_nav_act(&U.nav, &U.model, a, arg, now);
-    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent);
+    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent, o.row);
     render();
     return effect_of();
 }
@@ -330,7 +351,7 @@ static void to_talk(void) {
 // The voice is open with no Talk screen and nothing sent: the next tick discards it, sending nothing.
 static void orphan_recording_is_discarded(void) {
     to_talk();
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     CHECK(!pod_ui_talking(&U));
     const int aborts = R.end_abort, sends = R.end_send;
     V.open = true; V.pending = false; V.waiting = false;
@@ -428,7 +449,7 @@ static void prev_and_back_from_talking_abort(void) {
 
 static void talk_over_leaves_quietly(void) {
     to_talk();
-    pod_ui_talk_over(&U);                 // a refused start or an ended recording
+    pod_ui_talk_over(&U, now);            // a refused start or an ended recording
     CHECK(!pod_ui_talking(&U) && top() == POD_V_AGENT && U.nav.depth == 3);   // M10: back on the Agent screen
     CHECK(pod_ui_link(&U, true).fx == POD_FX_NONE);
     expect(tap(POD_A_BACK, 0), POD_FX_NONE, NULL);        // a later back is an ordinary back (Home): no abort
@@ -465,7 +486,7 @@ static void send_before_recorder_started(void) {
 // so a later back is a plain back (no abort of the message already sent).
 static void cap_leaves_talking(void) {
     to_talk();
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     CHECK(top() == POD_V_AGENT);
     CHECK(top() == POD_V_AGENT && U.nav.depth == 3 && !pod_ui_talking(&U));
 }
@@ -666,7 +687,7 @@ static void pet_wakes_at_next_step(void) {
     CHECK(top() == POD_V_TALK);
     CHECK(pod_ui_wake_ms(&U, now + 1234) <= POD_PH_ANIM_MS);
     for (uint32_t t = now + 1100; t < now + 1400; t += 3) CHECK(pod_ui_wake_ms(&U, t) <= POD_PH_ANIM_MS);
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     pod_ui_focus(&U, "x1", now + 3000);                          // an engine with no pet, idle: a still logo, the second beat
     CHECK(pod_ui_wake_ms(&U, now + 3001) == 1000);   // idle, no timer: pod_pet_next_step_ms's 1 s for a still logo, not phased to the clock
     pod_ui_notice(&U, "Not sent", now + 3500);                   // a notice clears on time, not at the next beat
@@ -877,6 +898,9 @@ static cable_swarm_members_t CM;
 static cable_tile_t CT[SWARM_TILES_MAX];
 static pro_agent_row_t CA[POD_AGENTS_MAX];
 static char CIDS[POD_AGENTS_MAX][ID_MAX];
+static ht_need_t CN[HT_NEEDS_MAX];            // pro_cable's parser hands the rows over from its own memory
+static char CNT[HT_NEEDS_TEXT_BYTES];
+#define CN_REQUEST "c-0000100000001001"
 static void *cable_task(void *arg) {
     (void)arg;
     pro_app_test_reset();
@@ -913,8 +937,39 @@ static void *cable_task(void *arg) {
     pro_app_turn("a1", "activity", "Reading files", 3);
     pro_app_turn("a1", "step", "Read - pod_model.c", -1);
     pro_app_question("a3", "r1", "Which branch?", false);
-    pro_app_question_close("a3");
+    pro_app_question_close("a3", "r1");
     pro_app_summary("a2", "Fixed the parser.", "Fixed the parser. Added two tests.", "Fixed the parser. Added two tests. Then more.", false, POD_TIER_SILENT);
+    // Needs you: the welcome, eight ringing rows with every field at its limit (the first for a2, which takes the
+    // screen), the page's whole 959 B text and the next one's, and a Clarify answer that opens a2's screen. The press is
+    // the touch task's (clarify_effect), marked here as it marks it.
+    pro_app_needs_on(true, true);
+    for (int i = 0; i < HT_NEEDS_MAX; i++) {
+        ht_need_t *r = &CN[i];
+        memset(r, 0, sizeof *r);
+        memset(r->id, 'r', sizeof r->id - 1);
+        r->id[0] = (char)('0' + i);
+        memset(r->agent, 'g', sizeof r->agent - 1);
+        memset(r->name, 'n', sizeof r->name - 1);
+        memset(r->engine, 'e', sizeof r->engine - 1);
+        memset(r->text, 't', sizeof r->text - 1);
+        memset(r->where, 'w', sizeof r->where - 1);
+        r->kind = HT_NEED_CARD;
+        r->act = HT_NEED_VOICE | HT_NEED_CLARIFY;
+        r->take = r->ring = true;
+    }
+    snprintf(CN[0].agent, sizeof CN[0].agent, "a2");
+    pro_app_needs(CN, HT_NEEDS_MAX, HT_NEEDS_MAX);
+    CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, CN[0].id));
+    memset(CNT, 'w', sizeof CNT - 1);
+    for (size_t i = 5; i < sizeof CNT - 1; i += 6) CNT[i] = ' ';
+    CNT[sizeof CNT - 1] = 0;
+    pro_app_needs_text(CN[0].id, CNT);
+    pro_app_needs_text(CN[1].id, CNT);
+    pro_app_lock();
+    CHECK(pod_ui_clarify(&U, CN[0].id, "a2", CN_REQUEST, now));
+    pro_app_unlock();
+    pro_app_clarify_result(CN[0].id, CN_REQUEST, true, NULL);
+    CHECK(!pod_ui_card_up(&U) && !strcmp(U.nav.stack[U.nav.depth - 1].agent, "a2"));
     pro_app_focus("a4");
     pro_app_turn("a1", "done", "", 0);
     pro_app_swarms(NULL, 0, NULL, NULL, NULL, 0);
@@ -1055,7 +1110,7 @@ static void follow_ignored_while_talking(void) {
     (void)pod_ui_take_changed(&U);
     o = pod_ui_focus(&U, "a2", now + 100);
     CHECK(o.fx == POD_FX_NONE && pod_ui_talking(&U) && !strcmp(frame_at(2)->agent, "a1") && !pod_ui_take_changed(&U));
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     now += 6000;
     pod_ui_focus(&U, "a2", now);   // it was dropped, not kept: only a new focus moves it
     CHECK(top() == POD_V_RECAP && !strcmp(frame_at(2)->agent, "a2"));
@@ -1499,7 +1554,7 @@ static void pro_app_test_summary_and_question(void) {
     // Questions: held while open, closed by the daemon or by a new turn.
     pro_app_question("a1", "r1", "Which branch?", false);
     CHECK(pro_app_question_open("a1") && agent("a1")->state == POD_ASKING);
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     CHECK(!pro_app_question_open("a1"));
     pro_app_question("a1", "r1", NULL, false);
     CHECK(pro_app_question_open("a1") && !strcmp(agent("a1")->question, "Needs your answer"));
@@ -1579,7 +1634,7 @@ static void pro_app_test_voice_gate(void) {
     CHECK(pro_app_voice_block_reason("nobody") == NULL);        // unknown: allowed
     pro_app_question("a1", "r1", "Which?", false);
     CHECK(!strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     CHECK(pro_app_voice_block_reason("a1") == NULL);
     // Library-only agents are matched by the machine NAME the row carries.
     pro_library_row_t lib[1] = {{"far", "Far", "claude", "Box", "idle", 5}};
@@ -1617,7 +1672,7 @@ static void pro_app_test_voice_paths(void) {
     CHECK(hit(POD_A_TALK, 0) == NULL);                         // no screen draws a Talk button; the gate still meets a stale hit
     tap_stale_talk();
     CHECK(R.begins == 0 && !pod_ui_talking(&U) && !strcmp(U.notice, "Answer its question first."));
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     R.begins = 0;
     // The tick: Talk with no recording behind it ends; a sent one (waiting) ends too
     render();
@@ -1897,8 +1952,8 @@ static void notify_question_and_error(void) {
     now += 10000;
     pro_app_question("a2", "r1", "Which file?", false);
     CHECK(BEEPS == 1);   // coalesced
-    pro_app_question_close("a3");
-    pro_app_question_close("a2");
+    pro_app_question_close("a3", "r1");
+    pro_app_question_close("a2", "r1");
     CHECK(U.model.unread_count == 0);   // answered: its entry goes
     // Asleep: the question wakes the glass.
     pro_app_sleep();
@@ -1906,7 +1961,7 @@ static void notify_question_and_error(void) {
     pro_app_question("a3", "r1", "Again?", false);
     CHECK(!pro_app_asleep() && BEEPS == 2);
     // Its own room: no beep, nothing filed.
-    pro_app_question_close("a3");
+    pro_app_question_close("a3", "r1");
     notif_setup();
     pod_ui_focus(&U, "a3", now);
     pro_app_question("a3", "r1", "Here?", false);
@@ -1933,7 +1988,7 @@ static void notify_question_resent_after_relink_is_quiet(void) {
     CHECK(pro_app_question_open("a3") && pod_model_unread_find(&U.model, "a3") && BEEPS == 1 && pro_app_asleep());
     pro_app_question("a3", "r2", "A different one?", false);   // another prompt is news
     CHECK(BEEPS == 2 && !pro_app_asleep());
-    pro_app_question_close("a3");
+    pro_app_question_close("a3", "r2");
     now += 40000;
     pro_app_question("a3", "r3", "A different one?", false);   // answered, then asked again: news
     CHECK(BEEPS == 3);
@@ -2049,7 +2104,7 @@ static void see_it_notice_lasts_two_seconds(void) {
     tap_stale_talk();
     CHECK(R.begins == 0 && !strcmp(U.notice, "Answer its question first."));
     CHECK((int32_t)(U.notice_until - now) > 2000);
-    pro_app_question_close("a1");
+    pro_app_question_close("a1", "r1");
     render();
     tap(POD_A_TALK, 0);
     CHECK(R.begins == 1);   // all caps: it records as before
@@ -2309,7 +2364,7 @@ static void notify_never_over_talk(void) {
     now = 7000; render();
     CHECK(banner() == NULL);
     // The talk ends within the 5 s: the toast does not pop up late.
-    pod_ui_talk_over(&U);
+    pod_ui_talk_over(&U, now);
     now = 8000; render();
     CHECK(banner() == NULL);
     // No cable: no toast.
@@ -2615,6 +2670,274 @@ static void console_tile_long_press_is_a_tap(void) {
     CHECK(top() == POD_V_AGENT && R.begins == 0 && !pod_ui_talking(&U));
 }
 
+// ---- Needs you rows: the cable's frames through pro_app ----------------------------------------------------------
+static ht_need_t need_row(const char *id, const char *agent, uint8_t kind, uint8_t act, bool take, bool ring) {
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.id, sizeof r.id, "%s", id);
+    snprintf(r.agent, sizeof r.agent, "%s", agent);
+    snprintf(r.name, sizeof r.name, "Bravo");
+    snprintf(r.engine, sizeof r.engine, "codex");
+    snprintf(r.text, sizeof r.text, "Ship it?");
+    r.kind = kind;
+    r.act = act;
+    r.take = take;
+    r.ring = ring;
+    return r;
+}
+// Home, linked, nothing beeped yet, and a welcome that named needs and needsText.
+static void needs_setup(void) {
+    notif_setup();
+    memset(&NT, 0, sizeof NT);
+    pro_app_needs_on(true, true);
+    CHECK(LOCK_DEPTH == 0);
+}
+static const char *asks_of(const char *agent) { return pod_model_asks(&U.model, pod_model_find(&U.model, agent)); }
+
+// A ringing row beeps once and wakes the glass; mute keeps the wake; rings within the coalescing beep once.
+static void rows_ring_beep_wake(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, true);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, true);
+    pro_app_sleep();
+    pro_app_needs(&c1, 1, 1);
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && !pro_app_asleep() && !pod_ui_card_up(&U));
+    now += 1000;
+    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    CHECK(BEEPS == 1);   // coalesced
+    // The same rows without a ring: no beep, no wake.
+    c1.ring = c2.ring = false;
+    pro_app_sleep();
+    now += POD_BEEP_COALESCE_MS;
+    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    CHECK(BEEPS == 1 && pro_app_asleep());
+    // Muted: the wake, no beep.
+    MUTED = true;
+    c1.ring = true;
+    pro_app_needs((ht_need_t[]){c2, c1}, 2, 2);
+    CHECK(BEEPS == 1 && !pro_app_asleep());
+}
+
+// A row that may take the screen takes it and lights a dark glass, at its frame or, held back, at the tick that clears it.
+static void take_wakes_asleep(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_sleep();
+    pro_app_needs(&c1, 1, 1);
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pro_app_asleep() && BEEPS == 0);
+    // A touch under 2 s old holds the next one back; the glass sleeps meanwhile and the tick still takes it.
+    needs_setup();
+    U.touched = true;
+    U.last_touch_ms = now;
+    const uint32_t touched = now;
+    pro_app_sleep();
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && pro_app_asleep());
+    now = touched + HT_NEEDS_QUIET_MS - 1;
+    pro_app_tick();
+    CHECK(!pod_ui_card_up(&U) && pro_app_asleep());
+    now = touched + HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !pro_app_asleep() && pro_app_test_take_dirty());
+}
+
+// The page's whole text and the next card's are asked after the unlock; one retry a second later, the glass asleep or not.
+static void text_asks_sent(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs((ht_need_t[]){c1, c2}, 2, 2);
+    CHECK(pod_ui_card_up(&U) && NT.n == 2 && !strcmp(NT.id[0], "c1") && !strcmp(NT.id[1], "c2"));
+    pro_app_needs_text("c1", "The whole text.");
+    pro_app_sleep();
+    now += HT_NEEDS_TEXT_RETRY_MS - 1;
+    pro_app_tick();
+    CHECK(NT.n == 2);
+    now += 1;
+    pro_app_tick();
+    CHECK(NT.n == 3 && !strcmp(NT.id[2], "c2"));   // the landed one is not asked again
+    now += 5000;
+    pro_app_tick();
+    CHECK(NT.n == 3);
+}
+
+// A row's line and a whole text are cleaned as the round cleans them: whitespace collapsed, ends trimmed.
+static void text_cleaned(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    snprintf(c1.text, sizeof c1.text, "  Ship\n\n it\t now?  ");
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!strcmp(U.model.needs.row[0].text, "Ship it now?"));
+    pro_app_needs_text("c1", "The\n whole   text.\n");
+    const ht_need_text_t *t = &U.model.texts.slot[0];   // the page's slot
+    CHECK(t->held && !strcmp(t->id, "c1") && !strcmp(t->text, "The whole text."));
+}
+
+// Q1: with needs on, a pane question's frame is the stored question alone: the face asks with its words at once, its
+// row's line once the row lands, and the row is what rings. Without needs, today's alert.
+static void pane_question_quiet(void) {
+    notif_room();
+    memset(&NT, 0, sizeof NT);
+    pro_app_needs_on(true, true);
+    pro_app_question("a3", "r1", "Which branch?", false);
+    render();
+    CHECK(LOCK_DEPTH == 0 && BEEPS == 0 && !banner() && !pod_model_unread_find(&U.model, "a3") && U.model.unread_count == 0);
+    CHECK(asks_of("a3") && !strcmp(asks_of("a3"), "Which branch?"));
+    ht_need_t p = need_row("p1", "a3", HT_NEED_PANE, 0, false, true);
+    snprintf(p.text, sizeof p.text, "Pick a branch");
+    pro_app_needs(&p, 1, 1);
+    CHECK(asks_of("a3") && !strcmp(asks_of("a3"), "Pick a branch") && BEEPS == 1);
+    notif_room();
+    pro_app_question("a3", "r1", "Which branch?", false);
+    render();
+    CHECK(BEEPS == 1 && banner() && pod_model_unread_find(&U.model, "a3"));
+}
+
+// A close names its question: one for a card or a wait of the same agent (the daemon closes those too) leaves its pane
+// question asking, needs on or off, while its row is not in the frame.
+static void close_by_request(void) {
+    for (int on = 1; on >= 0; on--) {
+        notif_room();
+        pro_app_needs_on(on, on);
+        pro_app_question("a3", "r1", "Which branch?", false);
+        pro_app_question_close("a3", "n-card1");
+        CHECK(LOCK_DEPTH == 0 && pro_app_question_open("a3") && asks_of("a3"));
+        pro_app_question_close("a3", "r1");
+        CHECK(!pro_app_question_open("a3") && !asks_of("a3"));
+    }
+}
+
+// The gate's "Answer its question first." reads who asks: a row, or a pane question's words; a library status alone is not asking.
+static void gate_reads_rows(void) {
+    needs_setup();
+    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    pro_app_needs(NULL, 0, 0);
+    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    pro_app_question("a1", "r1", "Which?", false);
+    CHECK(pro_app_voice_block_reason("a1") && !strcmp(pro_app_voice_block_reason("a1"), "Answer its question first."));
+    pro_app_question_close("a1", "r1");
+    CHECK(pro_app_voice_block_reason("a1") == NULL);
+    pro_library_row_t lib[1] = {{"a2", "Bravo", "codex", "mac", "question", 5}};
+    pro_app_library(lib, 1, 0, 1);
+    CHECK(pro_app_voice_block_reason("a2") == NULL);
+}
+
+// A welcome without needs: the rows and the screen go, and a late frame brings none back.
+static void welcome_without_needs(void) {
+    needs_setup();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U) && U.model.needs.count == 1);
+    (void)pro_app_test_take_dirty();
+    pro_app_needs_on(false, false);
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && U.model.needs.count == 0 && pro_app_test_take_dirty());
+    pro_app_needs(&c1, 1, 1);
+    CHECK(!pod_ui_card_up(&U) && U.model.needs.count == 0);
+}
+
+// a1's room under c1's page (Reply and Clarify), which came by itself now.
+static void card_c1(void) {
+    notif_room();
+    memset(&NT, 0, sizeof NT);
+    memset(&CL, 0, sizeof CL);
+    pro_app_needs_on(true, true);
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    pro_app_needs(&c1, 1, 1);
+    CHECK(pod_ui_card_up(&U) && U.model.needs.by_itself);
+    render();
+}
+static bool drawn(const char *t) {
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, t)) return true;
+    return false;
+}
+
+// The side button with the card up sets it aside, but not within 700 ms of a page that came by itself; with none, today's back.
+static void button_sets_aside(void) {
+    card_c1();
+    const uint32_t came = now;
+    now = came + HT_NEEDS_DEAD_MS - 1;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    now = came + HT_NEEDS_DEAD_MS;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty() && !pod_ui_card_up(&U) && top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_TABS && U.nav.depth == 1);
+}
+
+// The side button is a touch, as on the round: after it sets a card aside, the next page waits out the 2 s quiet as after ✕.
+static void button_starts_quiet(void) {
+    card_c1();
+    ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
+    ht_need_t c3 = need_row("c3", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, false);
+    pro_app_needs((ht_need_t[]){c3, c1}, 2, 2);
+    CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c1"));
+    now += HT_NEEDS_DEAD_MS;
+    const uint32_t pressed = now;
+    pro_app_button_press();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U));
+    now = pressed + 1;
+    pro_app_tick();
+    CHECK(!pod_ui_card_up(&U));
+    now = pressed + HT_NEEDS_QUIET_MS - 1;
+    pro_app_tick();
+    CHECK(!pod_ui_card_up(&U));
+    now = pressed + HT_NEEDS_QUIET_MS;
+    pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c3"));
+}
+
+// Clarify: one clarify a press, each with a fresh 18 B "c-" request, then Sending; a send that does not go marks nothing.
+static void clarify_perform(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    CL.fail = true;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(LOCK_DEPTH == 0 && CL.n == 1 && !strcmp(CL.id, "c1") && strlen(CL.request) == 18 && !strncmp(CL.request, "c-", 2));
+    CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0] && !U.model.needs.line_id[0]);
+    render();
+    CHECK(drawn("Clarify") && hit(POD_A_NEED_CLARIFY, 0));
+    char first[24];
+    snprintf(first, sizeof first, "%s", CL.request);
+    CL.fail = false;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(LOCK_DEPTH == 0 && CL.n == 2 && !strcmp(CL.id, "c1") && strlen(CL.request) == 18 && !strncmp(CL.request, "c-", 2));
+    CHECK(strcmp(CL.request, first) && !strcmp(U.model.needs.sending, "c1") && !strcmp(U.model.needs.request, CL.request));
+    CHECK(!strcmp(U.nav.card.clarify_request, CL.request) && !strcmp(U.nav.card.clarify_agent, "a2"));
+    CHECK(pod_ui_card_up(&U) && drawn("Sending") && !hit(POD_A_NEED_CLARIFY, 0));
+}
+
+// clarify.result: not ok, the daemon's words above the letter and the buttons back; ok for the press, its agent's screen.
+static void clarify_result_face(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(CL.n == 1 && !strcmp(U.model.needs.sending, "c1"));
+    pro_app_clarify_result("c1", CL.request, false, "Codex is busy.");
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty() && pod_ui_card_up(&U) && !U.model.needs.sending[0]);
+    CHECK(!strcmp(U.model.needs.line_id, "c1") && !strcmp(U.model.needs.line, "Codex is busy."));
+    render();
+    tap(POD_A_NEED_CLARIFY, 0);
+    CHECK(CL.n == 2 && !strcmp(U.model.needs.sending, "c1"));
+    pro_app_clarify_result("c1", CL.request, true, NULL);
+    CHECK(LOCK_DEPTH == 0 && pro_app_test_take_dirty() && !pod_ui_card_up(&U) && !strcmp(cur(), "a2") && !pod_ui_talking(&U));
+}
+
+// An answer that lands before the send returns finds the press already marked: its agent's screen.
+static void clarify_fast_answer(void) {
+    card_c1();
+    now += HT_NEEDS_DEAD_MS;
+    CL.answer = true;
+    tap(POD_A_NEED_CLARIFY, 0);
+    CL.answer = false;
+    CHECK(LOCK_DEPTH == 0 && CL.n == 1 && !pod_ui_card_up(&U) && !strcmp(cur(), "a2"));
+    CHECK(!U.model.needs.sending[0] && !U.nav.card.clarify_request[0]);
+}
+
 int main(int argc, char **argv) {
     static const struct { const char *name; void (*run)(void); } tests[] = {
         {"journey", journey}, {"tabs_button_from_everywhere", tabs_button_from_everywhere}, 
@@ -2665,6 +2988,11 @@ int main(int argc, char **argv) {
         {"ota_notifications_quiet", ota_notifications_quiet}, {"updated_notice", updated_notice},
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
+        {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
+        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"gate_reads_rows", gate_reads_rows},
+        {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
+        {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
+        {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
         int failed = 0;

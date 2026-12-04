@@ -21,6 +21,17 @@ typedef struct {
     int16_t scroll;        // the first row shown (the Tabs grid's rows of covers, a tab's agents, a recap's lines)
 } pod_frame_t;
 
+// The Needs you card screen: drawn over the stack, which stays as it was under it. The glue owns it; the nav only keeps it.
+typedef struct {
+    bool up;                                   // the card screen is on the glass, over the stack
+    bool replying, reply_sending;              // its Reply records, then sends
+    uint32_t reply_ms;                         // the recording's (then the send's) start, for the scene
+    char reply_row[16], reply_agent[ID_MAX], reply_name[40], reply_engine[12];   // kept: the row may go meanwhile
+    char clarify_request[24], clarify_agent[ID_MAX];
+    uint32_t clarify_ms;
+    bool clarify_shut;                         // the list took the Clarify's row while its page was up
+} pod_card_t;
+
 typedef struct {
     pod_frame_t stack[4];
     uint8_t depth;
@@ -34,6 +45,7 @@ typedef struct {
     bool seen_active;          // WORKING or ASKING then: the Recap -> Agent flip fires on that edge, not on the level
     bool home_apps;            // the pill's Apps cell is chosen (pod_home_apps); cleared when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
+    pod_card_t card;
 } pod_nav_t;
 
 typedef enum {
@@ -54,14 +66,21 @@ typedef enum {
     // The pill's two cells, on Home only (depth 1, while the pill shows). Device-local: no effect. Apps lands on the first app card,
     // Tabs on the window's selected tab (else the first). A tap on the cell already chosen does nothing.
     POD_A_HOME_TABS, POD_A_HOME_APPS,
-    POD_A_PICK_APP      // arg: index into model->apps (the hit's id: the app id), on Home only: APP_PICK for a row with agents. When the
+    POD_A_PICK_APP,     // arg: index into model->apps (the hit's id: the app id), on Home only: APP_PICK for a row with agents. When the
                         // ring is already here (pod_nav_open_app) its room opens at once, else the stack stays; Harness never opens one
+    // The card screen's hits: the glue handles them, pod_nav_act ignores them.
+    POD_A_NEED,         // a Notices row: arg its index, the hit's id the row id
+    POD_A_NEED_ASIDE,   // the card's ✕
+    POD_A_NEED_REPLY, POD_A_NEED_CLARIFY,
+    POD_A_NEED_OPEN     // the letter or the name
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
-               POD_FX_APP_PICK   // app.pick: agent holds the app id
+               POD_FX_APP_PICK,  // app.pick: agent holds the app id
+               POD_FX_CLARIFY    // clarify: agent and row name the card
 } pod_effect_t;
-typedef struct { pod_effect_t fx; char agent[ID_MAX]; } pod_out_t;
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's row; empty for every other effect.
+typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; } pod_out_t;
 
 void pod_nav_init(pod_nav_t *);
 // One effect per call. PREV/NEXT also emit AGENT_OPEN for the neighbour (except from TALK, which emits the ABORT).

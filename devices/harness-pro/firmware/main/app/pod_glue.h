@@ -70,6 +70,7 @@ typedef struct {
     int sw_vx, sw_last_x;        // finger velocity along x, px per second
     uint32_t sw_last_ms;
     int scroll_px;               // finger travel not yet turned into a row (see scroll_rows)
+    int card_from;               // the card page's scroll where a drag on its letter began: the letter follows 1:1 from it
     pod_hit_t hit;
     // Recap drag -> the agent's pane in the desktop app, as the round dial scrolls it (ht_scroll: DOWN, MOVEs, UP with the
     // fling). Begun when the vertical drag is recognised (a tap sends nothing), at the DOWN's point and time; the host
@@ -101,6 +102,9 @@ typedef struct {
     bool ota, ota_restarting;
     int ota_pct;
     char ota_from[24], ota_to[24];
+    // The whole texts to ask of the daemon (pod_ui_take_text_asks): ids the text slots hold and wait for.
+    char text_ask[2][16];
+    uint8_t text_asks;
 } pod_ui_t;
 
 // The root is Home; the start (pod_ui_start) waits for the next link-up.
@@ -143,8 +147,9 @@ pod_out_t pod_ui_focus(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 // tab 0 empty, the person already elsewhere, a touch or the side button (pod_ui_navigated), or a host focus that landed.
 // True when it entered. Call after every model change. An update and a contact in progress: false.
 bool pod_ui_start(pod_ui_t *, uint32_t now_ms);
-// The person navigated (the side button): the start never runs over them, and a pick's wait ends. Touches do this themselves.
-void pod_ui_navigated(pod_ui_t *);
+// The person navigated (the side button): the start never runs over them, a pick's wait ends, and the press counts as a
+// touch (a host focus and the next page wait out their quiet after it). Touches do this themselves.
+void pod_ui_navigated(pod_ui_t *, uint32_t now_ms);
 
 // The roster's second source, player.library. A sweep walks the pages: begin, one pod_ui_library_page per page
 // received (it feeds the rows and says where to go next), end. A sweep is due on link up, when the swarms change, and
@@ -200,6 +205,34 @@ bool pod_ui_notif_seen(pod_ui_t *, const char *agent_id, const char *token);
 // The notif.read frames to send (entries read on the Pod that had a token); pro_app sends them after the lock.
 int pod_ui_take_reads(pod_ui_t *, pod_read_out_t out[], int max);
 
+// ---- Needs you cards. The card screen (nav.card) is drawn over the stack: while it is up, a host focus, the window's
+// tab, an app's ring and the start change only what is under it, and no toast draws. ----
+bool pod_ui_needs(pod_ui_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);   // true: a row rings
+void pod_ui_needs_on(pod_ui_t *, bool needs, bool text, uint32_t now_ms);   // off: the screen closes, rows and texts go; text off: slots go
+void pod_ui_needs_text(pod_ui_t *, const char *id, const char *text);   // text cleaned by the caller
+// A row that may take the screen opens its page once nothing stands in its way (the link, the update, Talk, a finger,
+// a touch under 2 s old, the card itself). True: a page took the screen by itself (wake the glass).
+bool pod_ui_needs_take(pod_ui_t *, uint32_t now_ms);
+// The ids to ask now (needs.text): the slots taken since the last call, and the one retry of a text still not here.
+int pod_ui_take_text_asks(pod_ui_t *, uint32_t now_ms, char out[2][16]);
+bool pod_ui_card_up(const pod_ui_t *);
+bool pod_ui_card_aside(pod_ui_t *, uint32_t now_ms);       // false: none up, or within the dead time
+bool pod_ui_replying(const pod_ui_t *);   // a card's Reply records or sends
+// The Reply's words reached `agent_id`: the screen closes and the nav follows the agent when the Pro holds it, else the
+// next page comes by itself, else the stack shows. False: no Reply was out.
+bool pod_ui_reply_reached(pod_ui_t *, const char *agent_id, uint32_t now_ms);
+// The Reply ended without reaching: `error` NULL (cancelled or refused), "Didn't catch that" (exactly: its Reply reads
+// Again until the page turns) or other words. Back on the page while its row is there, else the stack; its buttons on.
+void pod_ui_reply_over(pod_ui_t *, const char *error, uint32_t now_ms);
+// The Clarify's press, before it goes out (its answer may land before the send returns): the row's send starts, and the
+// card keeps its agent and request for the answer. False: the page is not that row any more, or a send is out.
+bool pod_ui_clarify(pod_ui_t *, const char *row, const char *agent, const char *request, uint32_t now_ms);
+// That press did not go out: its send ends with no line, its buttons on again.
+void pod_ui_clarify_unsent(pod_ui_t *, const char *row, const char *request);
+// clarify.result: ok, within 80 s, for this request, with the page still that row's or closed by the list that took it
+// and no touch since: the agent's screen. Not ok: the daemon's words (else "Not sent. Try again.") above the letter.
+void pod_ui_clarify_result(pod_ui_t *, const char *id, const char *request, bool ok, const char *message, uint32_t now_ms);
+
 // True once per model or navigation change since the last call: the caller marks its scene dirty.
 bool pod_ui_take_changed(pod_ui_t *);
 
@@ -212,8 +245,8 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 bool pod_ui_talking(const pod_ui_t *);
 // Leave a TALK frame whose recording is already over (refused start, link loss, the 600 s cap): back to the Agent
-// or Recap screen it came from, same stack, no effect to perform.
-void pod_ui_talk_over(pod_ui_t *);
+// or Recap screen it came from, same stack, no effect to perform. A card's Reply ends as pod_ui_reply_over(NULL).
+void pod_ui_talk_over(pod_ui_t *, uint32_t now_ms);
 // SEND was tapped but the recorder had not started, so nothing is sent: forget the send (no send scene), say
 // "Not sent" for a moment. The frame is already back on the Agent screen.
 void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
@@ -221,6 +254,6 @@ void pod_ui_unsend(pod_ui_t *, uint32_t now_ms);
 bool pod_ui_pet_on_screen(const pod_ui_t *);
 // The next clock edge: the pet's step while one is on screen, 66 ms while Home's equaliser moves, else the next second.
 uint32_t pod_ui_wake_ms(const pod_ui_t *, uint32_t now_ms);
-// True when the clock has crossed an edge since the last call: the caller redraws.
+// True when the clock has crossed an edge since the last call: the caller redraws. A Clarify's 80 s end here.
 bool pod_ui_clock_tick(pod_ui_t *, uint32_t now_ms);
 

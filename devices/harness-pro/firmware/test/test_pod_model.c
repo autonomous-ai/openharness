@@ -1264,6 +1264,237 @@ static void pod_model_test_work_alt(void) {
     pod_model_random(NULL);
 }
 
+// ── Needs you rows: who asks ──────────────────────────────────────────────────────────────────────────
+
+static ht_need_t need(const char *id, const char *agent, const char *text, uint8_t kind, uint8_t act, const char *where) {
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.id, sizeof r.id, "%s", id);
+    snprintf(r.agent, sizeof r.agent, "%s", agent);
+    snprintf(r.text, sizeof r.text, "%s", text);
+    snprintf(r.where, sizeof r.where, "%s", where);
+    r.kind = kind;
+    r.act = act;
+    return r;
+}
+static ht_need_t card(const char *id, const char *agent, const char *text) { return need(id, agent, text, HT_NEED_CARD, HT_NEED_VOICE, ""); }
+// A card with no button and nowhere to answer: its agent goes on without the person (A2).
+static ht_need_t proceeding(const char *id, const char *agent) { return need(id, agent, "Going ahead", HT_NEED_CARD, 0, ""); }
+static bool asks_with(const pod_agent_t *a, const char *words) {
+    const char *w = pod_model_asks(&M, a);
+    return w && !strcmp(w, words) && pod_model_eff(&M, a) == POD_ASKING;
+}
+static bool not_asking(const pod_agent_t *a, pod_state_t shown) {
+    return !pod_model_asks(&M, a) && pod_model_eff(&M, a) == shown && pod_model_state(&M, a, M.clock_ms) == shown;
+}
+
+// Without needs, who asks is today's stored state.
+static void pod_model_test_asks_today(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
+    CHECK(!M.needs_on && !pod_model_asks(&M, a));
+    pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+    pod_model_question(&M, "a1", "Delete the build folder?");
+    CHECK(asks_with(a, "Delete the build folder?"));
+    pod_model_turn(&M, "a1", "started", NULL, 0, 200);          // a turn event ends it
+    CHECK(not_asking(a, POD_WORKING));
+    pod_model_question(&M, "a1", "Again?");
+    pod_model_question_close(&M, "a1");                         // and so does a question.close
+    CHECK(not_asking(a, POD_WORKING));
+    pod_model_library_status(&M, "a2", "question", 300);        // a status alone asks, with no words
+    CHECK(asks_with(b, ""));
+}
+
+static void pod_model_test_asks_from_rows(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2"), *c = pod_model_find(&M, "a3");
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {card("r1", "a1", "Ship it?"), need("r2", "a2", "Waiting on you", HT_NEED_WAIT, 0, "Terminal"),
+                        need("r3", "a3", "Pick one", HT_NEED_PANE, 0, "")};
+    pod_model_needs(&M, rows, 3, 3, 100);
+    CHECK(asks_with(a, "Ship it?") && asks_with(b, "Waiting on you") && asks_with(c, "Pick one"));
+
+    ht_need_t two[] = {card("r4", "a1", "Newest"), card("r1", "a1", "Ship it?")};   // newest first: the first's line
+    pod_model_needs(&M, two, 2, 2, 200);
+    CHECK(asks_with(a, "Newest") && not_asking(b, POD_IDLE));
+
+    // A proceeding card asks nothing: the face keeps its working or resting state (A2).
+    pod_model_turn(&M, "a1", "started", NULL, 0, 300);
+    pod_model_turn(&M, "a2", "started", NULL, 0, 300);
+    pod_model_turn(&M, "a2", "done", NULL, 0, 310);
+    ht_need_t goes[] = {proceeding("r5", "a1"), proceeding("r6", "a2")};
+    pod_model_needs(&M, goes, 2, 2, 320);
+    CHECK(M.needs.count == 2 && not_asking(a, POD_WORKING) && not_asking(b, POD_DONE));
+    // Behind a proceeding card, the agent's row that waits on the person is still its line.
+    ht_need_t mixed[] = {proceeding("r5", "a1"), card("r7", "a1", "Older ask")};
+    pod_model_needs(&M, mixed, 2, 2, 330);
+    CHECK(asks_with(a, "Older ask"));
+}
+
+// The rows are read at every call: what clears today's stored question does not clear a row.
+static void pod_model_test_rows_outlive_turns(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 1, 100);
+    pod_model_turn(&M, "a1", "started", NULL, 0, 200);
+    CHECK(asks_with(a, "Ship it?"));
+    pod_model_turn(&M, "a1", "done", NULL, 0, 300);
+    CHECK(asks_with(a, "Ship it?"));
+    pod_model_turn(&M, "a1", "started", NULL, 0, 400);
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_question_close(&M, "a1");
+    CHECK(asks_with(a, "Ship it?"));
+    pod_model_needs(&M, NULL, 0, 0, 500);                       // a frame without it ends it
+    CHECK(not_asking(a, POD_WORKING));
+}
+
+// Q1: with needs on, a pane question's stored words ask with no row; a library status alone does not.
+static void pod_model_test_stored_ask_without_row(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
+    pod_model_needs_on(&M, true, true);
+    pod_model_question(&M, "a1", "Which file?");
+    CHECK(asks_with(a, "Which file?"));
+    pod_model_library_status(&M, "a2", "question", 100);       // no words, no row: mid-turn
+    CHECK(b->state == POD_WORKING && not_asking(b, POD_WORKING));
+    ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 1, 200);
+    CHECK(asks_with(a, "Ship it?"));                            // a row's line over the stored words
+}
+
+// Q1 on a needs session: a status `question` alone is mid-turn, so the turn's clock runs and its activity shows.
+static void pod_model_test_status_question_keeps_the_turn(void) {
+    fresh();
+    const pod_agent_t *b = pod_model_find(&M, "a2");
+    pod_model_needs_on(&M, true, true);
+    pod_model_turn(&M, "a2", "started", NULL, 0, 1000);
+    pod_model_turn(&M, "a2", "activity", "Reading", 2, 3000);
+    pod_model_library_status(&M, "a2", "question", 4000);
+    CHECK(pod_model_eff(&M, b) == POD_WORKING);
+    CHECK(pod_agent_secs(b, 9000) > pod_agent_secs(b, 4000) && pod_agent_timer_ms(b, 9000) != UINT32_MAX);
+    pod_model_turn(&M, "a2", "activity", "Writing", 9, 10000);
+    CHECK(!strcmp(b->activity, "Writing") && pod_agent_secs(b, 10000) == 9);
+}
+
+// A tab member on an offline machine, known only from the daemon's metadata.
+static const pod_agent_t *offline_member(void) {
+    pod_model_reset(&M);
+    cable_swarm_t sw[1];
+    memset(sw, 0, sizeof sw);
+    snprintf(sw[0].id, sizeof sw[0].id, "s0");
+    sw[0].agents = 1; sw[0].panes = 1;
+    const char *ids[] = {"far"};
+    const char *const *idl[1] = {ids};
+    uint8_t cnt[1] = {1};
+    static pod_member_meta_t meta[1][POD_PANES_MAX];
+    memset(meta, 0, sizeof meta);
+    meta[0][0] = (pod_member_meta_t){"Stylist", "codex", "Diego's Mac", true, false};
+    pod_model_swarms_meta(&M, sw, idl, cnt, 1, "s0", NULL, 0, meta);
+    const pod_agent_t *far = pod_model_find(&M, "far");
+    CHECK(far && pod_model_eff(&M, far) == POD_OFFLINE);
+    return far;
+}
+
+// Asking comes before offline, needs on as off: without needs a question replaces the stored offline state; with
+// needs a row asks over it, and once no row is held the agent reads offline again.
+static void pod_model_test_offline_asks(void) {
+    const pod_agent_t *far = offline_member();
+    pod_model_question(&M, "far", "Proceed?");
+    CHECK(asks_with(far, "Proceed?"));
+    far = offline_member();
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {card("r1", "far", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 1, 100);
+    CHECK(asks_with(far, "Ship it?"));
+    pod_model_needs(&M, NULL, 0, 0, 200);
+    CHECK(not_asking(far, POD_OFFLINE));
+}
+
+// Home's count (A1): every row, then the unread entries of agents that hold no row.
+static void pod_model_test_notice_count_rows(void) {
+    fresh();
+    pod_model_unread_add(&M, "a1", "Alpha", "done one", 5, 100);
+    pod_model_unread_add(&M, "a3", "Gamma", "done three", 5, 110);
+    CHECK(pod_notice_count(&M) == 2);                           // needs off: as today
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {card("r1", "a1", "Ship it?"), card("r2", "a1", "Older"), proceeding("r3", "a2")};
+    pod_model_needs(&M, rows, 3, 3, 200);
+    CHECK(pod_notice_count(&M) == 3 + 1);                       // a proceeding card is a row; a1's entry waits
+    pod_model_needs(&M, NULL, 0, 0, 300);
+    CHECK(pod_notice_count(&M) == 2);
+}
+
+// An agent that holds only a proceeding card hides its finished turn's entry; the frame that drops the card counts it again.
+static void pod_model_test_proceeding_row_goes(void) {
+    fresh();
+    pod_model_unread_add(&M, "a2", "Beta", "done two", 5, 100);
+    pod_model_needs_on(&M, true, true);
+    ht_need_t goes[] = {proceeding("r1", "a2")};
+    pod_model_needs(&M, goes, 1, 1, 200);
+    CHECK(pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1);   // the row; a2's entry waits
+    ht_need_t next[] = {card("r2", "a1", "Ship it?")};
+    pod_model_needs(&M, next, 1, 1, 300);
+    CHECK(!pod_model_holds_row(&M, "a2") && pod_notice_count(&M) == 1 + 1);
+}
+
+// Who a row names: its own name and engine, else its held agent's, else (no name anywhere) its agent id.
+static void pod_model_test_need_who(void) {
+    fresh();
+    const char *name, *engine;
+    ht_need_t r = card("r1", "a2", "Ship it?");
+    snprintf(r.name, sizeof r.name, "Row name");
+    snprintf(r.engine, sizeof r.engine, "gemini");
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "Row name") && !strcmp(engine, "gemini"));
+    r.name[0] = r.engine[0] = 0;                                  // the row says neither: its agent's
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "Beta") && !strcmp(engine, "codex"));
+    r = card("r2", "elsewhere", "Ship it?");                     // an agent the Pro does not hold
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "elsewhere") && !strcmp(engine, ""));
+    pod_model_agent(&M, "nameless", "", "claude", "mac");
+    r = card("r3", "nameless", "Ship it?");
+    pod_model_need_who(&M, &r, &name, &engine);
+    CHECK(!strcmp(name, "nameless") && !strcmp(engine, "claude"));
+}
+
+static void pod_model_test_needs_off_forgets(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
+    pod_model_needs_on(&M, true, true);
+    CHECK(M.needs_on && M.texts_on);
+    ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
+    pod_model_needs(&M, rows, 1, 1, 100);
+    snprintf(M.texts.slot[0].id, sizeof M.texts.slot[0].id, "r1");
+    M.texts.slot[0].held = true;
+    pod_model_needs_on(&M, true, false);                        // text off: the slots go, the rows stay
+    CHECK(M.needs_on && !M.texts_on && !M.texts.slot[0].id[0] && M.needs.count == 1 && asks_with(a, "Ship it?"));
+    pod_model_needs_on(&M, false, false);                       // off: the rows go
+    CHECK(!M.needs_on && M.needs.count == 0 && !pod_model_asks(&M, a));
+    CHECK(!pod_model_needs(&M, rows, 1, 1, 200) && M.needs.count == 0);   // a frame while off keeps nothing
+    pod_model_library_status(&M, "a2", "question", 300);       // and who asks is today's again
+    CHECK(asks_with(b, ""));
+}
+
+static void pod_model_test_needs_revision(void) {
+    fresh();
+    uint32_t rev = M.revision;
+    pod_model_needs_on(&M, true, true);
+    CHECK(M.revision != rev);
+    rev = M.revision;
+    pod_model_needs_on(&M, true, true);                         // unchanged: no redraw
+    CHECK(M.revision == rev);
+    ht_need_t rows[] = {card("r1", "a1", "Ship it?")};
+    CHECK(!pod_model_needs(&M, rows, 1, 1, 100) && M.revision != rev);
+    rev = M.revision;
+    rows[0].ring = true;
+    CHECK(pod_model_needs(&M, rows, 1, 1, 200) && M.revision != rev);   // true: a row rings
+    rev = M.revision;
+    pod_model_needs_on(&M, false, false);
+    CHECK(M.revision != rev);
+}
 
 int main(void) {
     pod_model_test_work_alt();
@@ -1303,6 +1534,17 @@ int main(void) {
     pod_model_test_agent_app();
     pod_model_test_link_clears_apps();
     pod_model_test_host_names();
+    pod_model_test_asks_today();
+    pod_model_test_asks_from_rows();
+    pod_model_test_rows_outlive_turns();
+    pod_model_test_stored_ask_without_row();
+    pod_model_test_status_question_keeps_the_turn();
+    pod_model_test_offline_asks();
+    pod_model_test_notice_count_rows();
+    pod_model_test_proceeding_row_goes();
+    pod_model_test_need_who();
+    pod_model_test_needs_off_forgets();
+    pod_model_test_needs_revision();
     printf("Pod model: PASS (%d checks)\n", checks);
     return 0;
 }

@@ -6,7 +6,8 @@
 Emits ht_pro_24, ht_pro_32, ht_pro_42 and ht_pro_56 (ht_pro_font_t, see main/display/pro_font_type.h).
 The default font is the system sans on macOS when present, else the bundled Liberation Sans.
 Also emits the Pets faces (ph_sb_*, ph_rg_*, ph_mono_*, ph_num_*, ph_bd_*) from the committed Inter / JetBrains Mono TTFs in
-fonts/, whatever --font says: full coverage, plus the CONSOLE_EXTRA marks appended after the Vietnamese entries.
+fonts/, whatever --font says: full coverage, plus the CONSOLE_EXTRA marks appended after the Vietnamese entries (and a
+face's FACE_EXTRA marks after them).
 The output is a build artifact; it is generated at build time and never committed.
 """
 import argparse
@@ -47,6 +48,12 @@ CONSOLE_CUT = {'ph_sb_48': '0123456789.-+_% abcdefghijklmnopqrstuvwxyzABCDEFGHIJ
                'ph_num_230': '0123456789',
                'ph_bd_84': 'Harness0123456789'}
 CONSOLE_EXTRA = [0x2026, 0x2192, 0x2191, 0x2193, 0x2190, 0x21e2, 0x25b2, 0x25c6, 0x2713]
+# A card's text may hold the marks the round draws (cli/src/cable/roundGlyphs.ts): dashes, curly quotes, the bullet, the
+# angle quotes, the ballot x and the Latin ligatures. Only the faces that draw a card's text bake them (the page, the
+# asking face, Notices), to keep the flash they cost small.
+A3 = [0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2039, 0x203a, 0x2717,
+      0x0132, 0x0133, 0x0138, 0x013f, 0x0140, 0x014a, 0x014b, 0x0152, 0x0153]
+FACE_EXTRA = {'ph_rg_36': A3, 'ph_sb_34': A3, 'ph_sb_32': A3}
 
 
 def has_glyph(f, cp):
@@ -142,7 +149,8 @@ def main():
         height, data, glyphs = bake(args.font, size)
         emit(source, f'ht_pro_{size}', height, data, glyphs)
     for name, ttf, size in CONSOLE:
-        emit(source, name, *bake(FONTS / ttf, size, sparse_chars=CONSOLE_CUT.get(name, ''), extras=CONSOLE_EXTRA, crop=True, stroke=CONSOLE_STROKE.get(name, 0)), CONSOLE_EXTRA)
+        extras = CONSOLE_EXTRA + FACE_EXTRA.get(name, [])
+        emit(source, name, *bake(FONTS / ttf, size, sparse_chars=CONSOLE_CUT.get(name, ''), extras=extras, crop=True, stroke=CONSOLE_STROKE.get(name, 0)), extras)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(''.join(source))
 

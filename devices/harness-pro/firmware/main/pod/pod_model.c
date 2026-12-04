@@ -246,6 +246,11 @@ static pod_state_t state_of_status(const char *status) {
     if (!strcmp(status, "finished")) return POD_DONE;
     return POD_IDLE;   // idle, failed, paused, offline, anything new
 }
+// With needs on, a status `question` has no words and is mid-turn (Q1): it is stored as Working, so the turn's clock
+// runs and its activity shows. A pane question's stored words stay asking.
+static pod_state_t status_state(const pod_model_t *m, const pod_agent_t *a, pod_state_t s) {
+    return s == POD_ASKING && m->needs_on && !a->question[0] ? POD_WORKING : s;
+}
 
 // A sentence the agent has moved on from joins the turn's steps (newest first, no repeats, the oldest falls off).
 // Each keeps the seconds into the turn it arrived at (0xFFFF when no turn.started was seen: a rebuilt list has no times).
@@ -302,6 +307,7 @@ void pod_model_library_row(pod_model_t *m, const char *id, const char *name, con
     // Capped at 20 days: idle_for() compares in signed 32-bit ms (24.8 days), and an older age wrapped to "now".
     if (age_s >= 0) { a->lib_ms = now_ms - (uint32_t)(age_s < POD_LIB_AGE_MAX_S ? age_s : POD_LIB_AGE_MAX_S) * 1000u; a->has_lib = true; }
     if (before != agent_sig(a, true)) m->revision++;
+    st = status_state(m, a, st);
     if (event_ok(a, now_ms) && status && sweep_applies(a, st)) {
         uint64_t was = agent_sig(a, false);   // a fresh stamp alone is not a visible change
         set_state(m, a, st, now_ms);
@@ -489,11 +495,7 @@ static void set_state(pod_model_t *m, pod_agent_t *a, pod_state_t s, uint32_t no
 void pod_model_library_status(pod_model_t *m, const char *id, const char *status, uint32_t now_ms) {
     pod_agent_t *a = fresh_agent(m, id, now_ms);
     if (!a || !status) return;
-    pod_state_t s;
-    if (!strcmp(status, "working")) s = POD_WORKING;
-    else if (!strcmp(status, "question")) s = POD_ASKING;
-    else if (!strcmp(status, "finished")) s = POD_DONE;
-    else s = POD_IDLE;   // idle, failed, paused, offline, anything new
+    pod_state_t s = status_state(m, a, state_of_status(status));
     if (!sweep_applies(a, s)) return;
     uint64_t before = agent_sig(a, true);
     set_state(m, a, s, now_ms);
@@ -804,21 +806,25 @@ static bool busy_eff(const pod_model_t *m, const pod_agent_t *a) {
     return st == POD_WORKING || st == POD_ASKING;
 }
 // `a` comes before `b` when it is busy and b is not (only when picking the set), or is more recent; roster order breaks ties.
-static bool recent_before(const pod_model_t *m, int a, int b, bool busy_first) {
-    if (busy_first && busy_eff(m, &m->agents[a]) != busy_eff(m, &m->agents[b])) return busy_eff(m, &m->agents[a]);
+static bool recent_before(const pod_model_t *m, const bool busy[], int a, int b, bool busy_first) {
+    if (busy_first && busy[a] != busy[b]) return busy[a];
     uint32_t ia = idle_for(m, &m->agents[a]), ib = idle_for(m, &m->agents[b]);
     return ia != ib ? ia < ib : a < b;
 }
 int pod_model_recent(const pod_model_t *m, const pod_agent_t *out[], int max) {
     if (max > POD_RECENT_MAX) max = POD_RECENT_MAX;
     int idx[POD_AGENTS_MAX], n = 0;
+    bool busy[POD_AGENTS_MAX];   // read once per agent: the effective state scans the Needs you rows
     for (int i = 0; i < m->agent_count; i++)   // an offline agent never had a task here
-        if (m->agents[i].state != POD_OFFLINE && idle_for(m, &m->agents[i]) != UINT32_MAX) idx[n++] = i;
+        if (m->agents[i].state != POD_OFFLINE && idle_for(m, &m->agents[i]) != UINT32_MAX) {
+            busy[i] = busy_eff(m, &m->agents[i]);
+            idx[n++] = i;
+        }
     // The set: busy first, then most recent. Then the chosen ones newest first.
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 1; i < n; i++) {
             int v = idx[i], j = i;
-            for (; j > 0 && recent_before(m, v, idx[j - 1], pass == 0); j--) idx[j] = idx[j - 1];
+            for (; j > 0 && recent_before(m, busy, v, idx[j - 1], pass == 0); j--) idx[j] = idx[j - 1];
             idx[j] = v;
         }
         if (pass == 0 && n > max) n = max;
@@ -837,9 +843,23 @@ int pod_model_working(const pod_model_t *m, const pod_agent_t *out[], int max) {
     return n;
 }
 
+const char *pod_model_asks(const pod_model_t *m, const pod_agent_t *a) {
+    if (!a) return NULL;
+    if (m->needs_on) {
+        // Read at every call, so a turn event or a question.close that clears the stored question leaves a row asking.
+        const ht_need_t *row = ht_needs_of(&m->needs, a->id);
+        if (row) return row->text;
+        return a->state == POD_ASKING && a->question[0] ? a->question : NULL;
+    }
+    return a->state == POD_ASKING ? a->question : NULL;
+}
+
 pod_state_t pod_model_state(const pod_model_t *m, const pod_agent_t *a, uint32_t now_ms) {
-    (void)m;
     if (!a) return POD_IDLE;
+    if (m->needs_on) {
+        if (pod_model_asks(m, a)) return POD_ASKING;
+        if (a->state == POD_ASKING) return POD_WORKING;   // stored with no words (an empty question, a status from before needs came on): mid-turn (Q1)
+    }
     if (a->state == POD_WORKING && a->sent && (int32_t)(now_ms - a->sent_ms) > (int32_t)POD_SENT_WAIT_MS) return POD_IDLE;
     return a->state;
 }
@@ -897,7 +917,24 @@ void pod_model_unread_ask(pod_model_t *m, const char *agent, const char *name, c
     if (i >= 0) m->unread[i].ask = true;
 }
 
+bool pod_model_holds_row(const pod_model_t *m, const char *agent_id) {
+    for (int i = 0; agent_id && i < m->needs.count; i++)
+        if (!strcmp(m->needs.row[i].agent, agent_id)) return true;
+    return false;
+}
+
+void pod_model_need_who(const pod_model_t *m, const ht_need_t *row, const char **name, const char **engine) {
+    const pod_agent_t *a = pod_model_find(m, row->agent);
+    *name = row->name[0] ? row->name : a && a->name[0] ? a->name : row->agent;
+    *engine = row->engine[0] ? row->engine : a ? a->engine : "";
+}
+
 int pod_notice_count(const pod_model_t *m) {
+    if (m->needs_on) {   // Notices lists the rows, then the entries of agents that hold none
+        int n = m->needs.count;
+        for (int i = 0; i < m->unread_count; i++) n += !pod_model_holds_row(m, m->unread[i].agent);
+        return n;
+    }
     int n = 0;
     for (int i = 0; i < m->agent_count; i++) n += pod_model_eff(m, &m->agents[i]) == POD_ASKING;
     for (int i = 0; i < m->unread_count; i++) {
@@ -953,6 +990,28 @@ bool pod_model_unread_read(pod_model_t *m, const char *agent) {
 const pod_unread_t *pod_model_unread_find(const pod_model_t *m, const char *agent) {
     int i = unread_idx(m, agent);
     return i < 0 ? NULL : &m->unread[i];
+}
+
+// ── Needs you rows ───────────────────────────────────────────────────────────────────────────────────
+
+void pod_model_needs_on(pod_model_t *m, bool on, bool text) {
+    text = on && text;   // the texts are of rows: none without them
+    bool changed = m->needs_on != on || m->texts_on != text;
+    m->needs_on = on;
+    m->texts_on = text;
+    if (!on) {
+        changed |= m->needs.count > 0;
+        ht_needs_forget(&m->needs);
+    }
+    if (!text) changed |= ht_need_texts_forget(&m->texts);
+    if (changed) m->revision++;
+}
+
+bool pod_model_needs(pod_model_t *m, const ht_need_t *rows, int count, int total, uint32_t now_ms) {
+    if (!m->needs_on) return false;   // a frame the welcome did not ask for: the rows it would bring are forgotten
+    pod_model_clock(m, now_ms);
+    m->revision++;   // the daemon sends the rows when they change (and at resync): each frame is worth a redraw
+    return ht_needs_replace(&m->needs, rows, count, total, now_ms);
 }
 
 int pod_model_take_reads(pod_model_t *m, pod_read_out_t out[], int max) {

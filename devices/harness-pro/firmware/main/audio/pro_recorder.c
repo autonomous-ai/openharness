@@ -31,7 +31,7 @@ static voice_buffer_t s_buffer;
 static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard;
 static atomic_uint s_level;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static char s_agent[ID_MAX], s_upload[24], s_lang[CFG_VLANG_MAX];
+static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
 // Where s_upload stands with the daemon, under s_mux, so a cancel and the sender's end-or-abort decision cannot both
 // tell it. s_discarded holds a cancel that came after voice.end, for the sender to send.
 static enum { UPLOAD_CLOSED, UPLOAD_SENDING, UPLOAD_ENDED } s_phase;
@@ -106,15 +106,17 @@ static void sender(void *unused)
         portEXIT_CRITICAL(&s_mux);
         if (cancel[0]) (void)pro_cable_voice_cancel(cancel);
         if (!started) continue;
-        char agent[ID_MAX], upload[24], lang[CFG_VLANG_MAX];
+        char agent[ID_MAX], upload[24], reply[sizeof s_reply], lang[CFG_VLANG_MAX];
         portENTER_CRITICAL(&s_mux);
         snprintf(agent, sizeof agent, "%s", s_agent);
         snprintf(upload, sizeof upload, "%s", s_upload);
+        snprintf(reply, sizeof reply, "%s", s_reply);
         snprintf(lang, sizeof lang, "%s", s_lang);
         portEXIT_CRITICAL(&s_mux);
         const int64_t began = esp_timer_get_time();
         xTaskNotifyGive(s_capture_task);
-        if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload)) atomic_store(&s_abort, true);
+        if (!pro_cable_voice_begin(agent, lang, AUDIO_SAMPLE_RATE, upload, reply[0] ? reply : NULL))
+            atomic_store(&s_abort, true);
         uint32_t delivered = 0, send_max_us = 0;
         for (;;) {
             if (atomic_load(&s_abort)) break;
@@ -186,12 +188,13 @@ bool pro_rec_init(void)
     return true;
 }
 
-bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id)
+bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id, const char *reply_id)
 {
     if (!s_capture_task || !s_sender_task) {
         ESP_LOGE(TAG, "audio unavailable");
         return false;
     }
+    if (reply_id && strlen(reply_id) >= sizeof s_reply) return false;   // cut, it would name another row
     portENTER_CRITICAL(&s_mux);
     if (atomic_load(&s_active)) {
         portEXIT_CRITICAL(&s_mux);
@@ -199,6 +202,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     }
     snprintf(s_agent, sizeof s_agent, "%s", agent_id ? agent_id : "");
     snprintf(s_upload, sizeof s_upload, "%s", upload_id ? upload_id : "");
+    snprintf(s_reply, sizeof s_reply, "%s", reply_id ? reply_id : "");
     s_phase = UPLOAD_SENDING;
     snprintf(s_lang, sizeof s_lang, "%s", lang ? lang : "");
     s_produced = s_high_water = s_read_max_us = 0;

@@ -4,7 +4,9 @@
 //   agent:<id>, recap:<id>, talk:<id> (ids: fw ota be cli web desk docs vault site cur notes2 kilo; suffixes :long :offline :unread :viet ...),
 //   talk:listen|send, inbox[:viet|:quiet|:failed], ota:<pct>|ota:restart (the update screen), notice:updated|notice:failed (the Home screen with that pill),
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
-//   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture). The demo is the
+//   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
+//   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
+//   inbox:needs, agent:fw:need, tabs:notices:needs. The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 #include <stdio.h>
 #include <stdlib.h>
@@ -238,6 +240,94 @@ static bool open_agent(const char *id)
     return false;
 }
 
+// The Needs you rows (a welcome with needs and needsText, then a needs frame), newest first: the mockup's three cards,
+// billing-migrate (Claude: Reply and Clarify), api-client (Codex: Reply alone) and deploy-web (a permission: Answer in Orca),
+// agents the Pro does not hold; then fw's card (its asking face), cli's pane question and ota's proceeding card (A2).
+static ht_need_t need_row(const char *id, const char *agent, const char *name, const char *engine, uint8_t act, uint8_t kind,
+                          const char *where, const char *text)
+{
+    ht_need_t r;
+    memset(&r, 0, sizeof r);
+    snprintf(r.id, sizeof r.id, "%s", id);
+    snprintf(r.agent, sizeof r.agent, "%s", agent);
+    snprintf(r.name, sizeof r.name, "%s", name);
+    snprintf(r.engine, sizeof r.engine, "%s", engine);
+    snprintf(r.where, sizeof r.where, "%s", where);
+    snprintf(r.text, sizeof r.text, "%s", text);
+    r.act = act;
+    r.kind = kind;
+    return r;
+}
+// billing-migrate's whole text (needs.text): 897 B, two screens of the letter and a bit.
+static const char NEED_LONG[] =
+    "Waiting \xc2\xb7 The billing migration is ready, but two staging rows have a currency code the new enum rejects: XBT, and one "
+    "that is blank. Both belong to the same customer, an account opened in 2019 before the currency check existed, and its last "
+    "invoices were paid in bitcoin and in dollars. I can map XBT to BTC and fill the blank with USD, as those invoices show, then "
+    "run it on production tonight after the 22:00 backup; the dry run on staging took 41 minutes, locked nothing and matched every "
+    "total. Or I stop here and leave both rows for you to fix by hand first, and run the migration tomorrow once they are clean. "
+    "The mapping can be undone from that backup for 7 days, and I will write the two old values into the migration's log so they "
+    "are easy to put back. Nothing else in the tables changes, and the invoices keep their numbers and dates. Which one? \xc2\xb7 "
+    "Suggest: map them and run it tonight";
+static void needs_fixture(void)
+{
+    const uint8_t vc = HT_NEED_VOICE | HT_NEED_CLARIFY;
+    const ht_need_t rows[] = {
+        need_row("n1", "bill", "billing-migrate", "claude", vc, HT_NEED_CARD, "Orca",
+                 "Waiting \xc2\xb7 The billing migration is ready, but two staging rows have a currency code the new enum rejects: XBT, "
+                 "and one that is blank. Map XBT to BTC and the blank to USD, then run it tonight?"),
+        need_row("n2", "api", "api-client", "codex", HT_NEED_VOICE, HT_NEED_CARD, "VS Code",
+                 "Tests pass on macOS and Linux, but the Windows job times out in the PTY suite at the same spec as yesterday. "
+                 "Mark it flaky and merge, or look into it first?"),
+        need_row("n3", "dw", "deploy-web", "claude", 0, HT_NEED_CARD, "Orca", "Claude needs your permission to use Bash: npm publish --tag next"),
+        need_row("n4", "fw", "firmware-pro", "claude", vc, HT_NEED_CARD, "Orca",
+                 "Flash the new touch driver to the Pro on the desk now, or wait until the build on CI is green?"),
+        need_row("n5", "cli", "harness-cli", "codex", 0, HT_NEED_PANE, "", "Run the migration on the dev database now?"),
+        need_row("n6", "ota", "dial-ota", "claude", 0, HT_NEED_CARD, "", "Going on with the OTA build; nothing to answer until it is done."),
+    };
+    const int count = (int)(sizeof rows / sizeof rows[0]);
+    pod_model_needs_on(&M, true, true);
+    pod_model_needs(&M, rows, count, count, T0);
+}
+
+// need:<page>: the card screen up over fw's screen, on the page its name says (the row ids of needs_fixture).
+static bool need_screen(const char *screen)
+{
+    static const struct { const char *page, *row; } PAGES[] = {
+        {"short", "n1"}, {"long", "n1"}, {"long:mid", "n1"}, {"long:end", "n1"}, {"one", "n2"}, {"answerin", "n3"}, {"pane", "n5"},
+        {"proceed", "n6"}, {"line", "n1"}, {"offline", "n1"}, {"again", "n1"}, {"sending", "n1"}, {"reply", "n1"},
+    };
+    const char *page = screen + 5, *id = NULL;
+    for (size_t i = 0; i < sizeof PAGES / sizeof PAGES[0]; i++)
+        if (!strcmp(page, PAGES[i].page)) id = PAGES[i].row;
+    if (!id || !open_agent("fw") || !ht_needs_open(&M.needs, id, false, T0)) return false;
+    N.card.up = true;
+    if (!strcmp(id, "n1") && strcmp(page, "short")) {   // the whole text has landed (short: the row's line, before it does)
+        char ask[2][16];
+        ht_need_texts_sync(&M.texts, &M.needs, true, T0, ask);
+        ht_need_texts_land(&M.texts, id, NEED_LONG);
+    }
+    if (!strncmp(page, "long:", 5)) {   // dragged half way, or to the end
+        static ht_need_line_t lines[HT_NEEDS_TEXT_LINES];
+        const int n = ph_need_layout(NEED_LONG, lines, HT_NEEDS_TEXT_LINES), end = ht_needs_scroll_end(n, HT_NEEDS_WINDOW);
+        ht_needs_scroll(&M.needs, 0, !strcmp(page, "long:mid") ? end / 2 : end, n, HT_NEEDS_WINDOW);
+    }
+    static const char request[] = "c-0000000100000002";
+    if (!strcmp(page, "line") || !strcmp(page, "sending")) ht_needs_send(&M.needs, id, HT_NEED_CLARIFY, request, T0);
+    if (!strcmp(page, "line")) ht_needs_result(&M.needs, id, request, false, NULL);   // Not sent. Try again.
+    if (!strcmp(page, "offline")) pod_model_link(&M, false);
+    if (!strcmp(page, "again")) snprintf(M.needs.again, sizeof M.needs.again, "%s", id);
+    if (!strcmp(page, "reply")) {   // its Reply records, for an agent the Pro does not hold
+        const ht_need_t *r = ht_needs_page(&M.needs);
+        N.card.replying = true;
+        N.card.reply_ms = T0;
+        snprintf(N.card.reply_row, sizeof N.card.reply_row, "%s", r->id);
+        snprintf(N.card.reply_agent, sizeof N.card.reply_agent, "%s", r->agent);
+        snprintf(N.card.reply_name, sizeof N.card.reply_name, "%s", r->name);
+        snprintf(N.card.reply_engine, sizeof N.card.reply_engine, "%s", r->engine);
+    }
+    return true;
+}
+
 // --spec <out.json>: every run of the finished scene and every hit rect, for the design-spec export (dev only).
 // Run kinds 1..5 are pro_canvas.c's private PRO_TEXT / PRO_RECT / PRO_IMAGE / PRO_RECT_AA / PRO_RECT_AA_STROKE; 16..19 are pod_draw.h's. Colours are RGB565
 // (the scene's own) expanded to 8 bits per channel; build.py recovers the original hex from the C(0x...) sources.
@@ -269,6 +359,7 @@ static void write_spec(const char *path, const char *screen)
         case 1: kind = "text"; break; case 2: kind = "rect"; break; case 3: kind = "image"; break;
         case 4: kind = "rect-aa"; break; case 5: kind = "rect-aa-stroke"; break;
         case 16: kind = "pet-cell"; break; case 17: kind = "arc"; break; case 18: kind = "gradient"; break; case 19: kind = "triangle"; break;
+        case 21: kind = "fade"; break;
         }
         fprintf(f, "%s{\"i\":%d,\"kind\":\"%s\",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d", i ? "," : "", i, kind, b.x, b.y, b.w, b.h);
         if (r->pro_kind == 1) {
@@ -305,7 +396,7 @@ static void write_spec(const char *path, const char *screen)
         fputc('}', f);
     }
     static const char *const act[] = {"NONE", "BACK", "BANNER", "OPEN_TAB", "OPEN_AGENT", "PREV", "NEXT", "TALK", "RECAP", "PANES", "TABS", "INBOX", "OPEN_NOTIF", "FOLLOW", "SCROLL", "ENTER_TAB",
-                                       "HOME_TABS", "HOME_APPS", "PICK_APP"};
+                                       "HOME_TABS", "HOME_APPS", "PICK_APP", "NEED", "NEED_ASIDE", "NEED_REPLY", "NEED_CLARIFY", "NEED_OPEN"};
     fprintf(f, "],\"hits\":[");
     for (int i = 0; i < F.hit_count; i++) {
         const pod_hit_t *h = &F.hits[i];
@@ -364,7 +455,10 @@ int main(int argc, char **argv)
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "be"))->text, POD_UNREAD_TEXT, "Đã sửa lỗi đồng bộ cáp. Mọi bài kiểm thử đều xanh trên máy chủ và thiết bị.");
         snprintf(((pod_unread_t *)pod_model_unread_find(&M, "ota"))->text, POD_UNREAD_TEXT, "Đã nạp mặt mới cho núm xoay, kênh cập nhật không đổi và mọi thứ vẫn chạy ổn định như trước đó.");
     }
-    if (!strcmp(screen, "tabs:switch") || !strcmp(screen, "tabs:notices:switch") || !strncmp(screen, "apps", 4) || !strcmp(screen, "agent:chatgpt:seeit")) {   // before the tabs and agent branches
+    if (strstr(screen, "need")) needs_fixture();   // only the screens that read it: the older goldens keep needs off
+    if (!strncmp(screen, "need:", 5)) {
+        if (!need_screen(screen)) { fprintf(stderr, "unknown screen: %s\n", screen); return 2; }
+    } else if (!strcmp(screen, "tabs:switch") || !strcmp(screen, "tabs:notices:switch") || !strncmp(screen, "apps", 4) || !strcmp(screen, "agent:chatgpt:seeit")) {   // before the tabs and agent branches
         apps_fixture(screen);
         if (!strcmp(screen, "tabs:notices:switch")) pod_nav_act(&N, &M, POD_A_SCROLL, POD_HOME_NOTICES, T0);
         if (!strncmp(screen, "agent:", 6)) {   // the tap on that room: the glue's notice line (pod_glue.c talk_fire)
@@ -373,7 +467,7 @@ int main(int argc, char **argv)
         }
     } else if (inbox) {
         pod_nav_act(&N, &M, POD_A_INBOX, 0, T0);
-    } else if (!strcmp(screen, "tabs:notices")) {   // Home on the Notices card (the entries are added above; the asking agent counts too)
+    } else if (!strcmp(screen, "tabs:notices") || !strcmp(screen, "tabs:notices:needs")) {   // Home on the Notices card (the entries are added above; the asking agent, or the rows, count too)
         pod_nav_act(&N, &M, POD_A_SCROLL, POD_HOME_NOTICES, T0);
     } else if (!strncmp(screen, "tabs:working", 12)) {   // Home on the Working card (fw, be, web, cur work: three pets on page 0); :codex has be, web (Muse), site (Codex) work
         if (strstr(screen, ":codex")) {

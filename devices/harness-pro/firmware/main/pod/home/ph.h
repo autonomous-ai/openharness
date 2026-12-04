@@ -1,5 +1,6 @@
 // Harness Pro Pets, the only interface. ph_render draws the whole frame.
 #pragma once
+#include "pod/needs.h"
 #include "pod/pod_view.h"
 
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
@@ -82,10 +83,15 @@ void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to its next change: the pet's next step, never sooner than the 66 ms beat (the listening scene costs a frame each).
 uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
-// Notices: "Notices" centred at y 46, then rows newest first: the asking agents (model order, their question; POD_A_FOLLOW), then the unread entries
-// by at_ms (the first sentence; POD_A_OPEN_NOTIF). A row: a 96 px face box with the pet's REST frame (the logo or ">_" without a pet) and a
-// speech bubble with a left tail holding "name . age" (mono; asking: "asks") and the text in ph_sb_26, one or two rows. Pitch 146 from y 96,
-// four rows visible, scrolled by rows. Nothing: "Nothing new".
+// Today's listening (sending) screen for that name and engine, for a voice reply to any agent; started_ms is the recording's (the send's) start. Adds the
+// full-screen POD_A_TALK hit while not sending, last. name NULL or "": the room's ground alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
+void ph_talk_scene(pod_out_frame_t *, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
+uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
+// Notices: "Notices" at the left with "N new" after it, then rows from y 120, 170 px apart, three visible, scrolled by rows: the asking agents
+// (model order, their question; POD_A_FOLLOW), then the unread entries newest first (the first sentence; POD_A_OPEN_NOTIF). With needs on, the
+// Needs you rows take the asking agents' place (frame order, the row's line; POD_A_NEED with the row's index and id), and an agent holding a row
+// has its entries wait. A row: a 110 px avatar box with the pet's REST frame (the logo or ">_" without a pet) and a speech bubble with a left
+// tail holding the name and the age (a question or a row: "asks") in ph_sb_22, then the text in ph_sb_32, one or two rows. Nothing: "Nothing new".
 void ph_view_inbox(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The software update, drawn by the glue instead of the stack: pct 0..100, restarting after the image is verified.
 void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, bool restarting);
@@ -94,10 +100,37 @@ void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, b
 uint32_t ph_inbox_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 int ph_inbox_pitch(void);
 int ph_inbox_max_row(const pod_model_t *);
-// The first `max` notices in the order Notices lists them (pod_notice_count of them in all), for Home's Notices card: the agent's engine (NULL when it is
-// off the roster) and the one-line text (an entry's first sentence, "Done" / "Failed" without one; an asking agent's question). Returns how many were filled.
-typedef struct { const char *engine, *name; char text[160]; } ph_notice_line_t;   // name: the agent's, "" when unknown
+// The first `max` notices in the order Notices lists them (pod_notice_count of them in all), for Home's Notices card: the engine (the agent's; a
+// Needs you row's own when the Pro does not hold its agent; else NULL), the name (a row's, else the agent's, else the entry's; "" when unknown) and the
+// one-line text (an entry's first sentence, "Done" / "Failed" without one; a row's line; an asking agent's question). Returns how many were filled.
+typedef struct { const char *engine, *name; char text[160]; } ph_notice_line_t;
 int ph_notices_top(const pod_model_t *, int max, ph_notice_line_t *out);
+
+// ---- The Needs you card's letter (ph_need_text.c) ----
+enum { PH_LETTER_OFF = 0xD9D3C9, PH_LETTER_OFF_INK = 0x6D665C };   // the letter and its ink while the link is down
+// Greedy word wrap in ph_rg_36 within 572 px; a word wider than that breaks by width. Each line whole letters, at most
+// 127 B (a run's text), no leading space. At most `max` lines; the rest is dropped. Returns the count.
+int ph_need_layout(const char *text, ht_need_line_t *out, int max);
+// The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW or
+// HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
+// that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the
+// letter's top and bottom, all x 74..646 so the corners stay round), then the fades. Draw it before what sits within
+// 18 px above or below it.
+void ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline);
+
+// ---- The Needs you card screen (ph_need.c) ----
+// Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
+// logo and name (ph_sb_32, centred in x 130..590, y 24..80), ✕ (a raised pill 84 x 56 at 612, 24), the daemon's line at
+// y 100..146 when needs.line_id is the row's (the letter then from 146, window 326), the letter (the slot's whole text once
+// held, laid out once: its lines 0 -> laid out; else the row's line), k/N (ph_sb_26, muted, y 546..590) when total >= 2,
+// then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
+// `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
+// row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
+// over the ground and add no hit. Hits, in this order (arg the page's index, id the row id): the letter and the name row
+// (POD_A_NEED_OPEN), the buttons, ✕ (POD_A_NEED_ASIDE, no id). Writes m->needs_lines. While card.replying:
+// ph_talk_scene for the kept engine and name alone.
+void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
+uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);   // the scene's while replying, else 60000
 
 // ---- The notice toast (ph_toast.c) ----
 // The toast for unread entry `u` over whatever the frame holds (call it last, as the glue draws it): see the file's header. shown_ms: when it appeared; it

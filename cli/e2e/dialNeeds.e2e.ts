@@ -63,7 +63,7 @@ const ME: FakeMachine = { machineId: 'c9'.repeat(16), computerId: 'e2e-dial-need
 /** What a round dial says in its greeting, before the needs screen and with it. */
 const OLD_ROUND = { appFilter: 'v1', questionTier: 'v1' }
 const ROUND = { needs: 'v1', ...OLD_ROUND }
-/** What the Harness Pro says in its greeting, as deviceNotify.e2e.ts's: it has no needs screen. */
+/** The previous Harness Pro firmware's greeting, as deviceNotify.e2e.ts's: the old Pro, with no needs screen. */
 const PRO = {
   board: 'pro', swarms: 'members-v1', recap: 'long-v1', activity: 'steps-v1', stats: 'turn-v1', player: 'library-v1',
   ota: 'v1', appFilter: 'v1', questionTier: 'v1', appCards: 'v1',

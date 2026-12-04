@@ -55,6 +55,7 @@ _Static_assert(POD_RECAP_BYTES == PRO_RECAP_BYTES, "the recap buffers of pro_cab
 
 static atomic_bool s_session;
 static atomic_uint s_features;
+static bool supports(uint32_t features) { return (atomic_load(&s_features) & features) == features; }
 static bool        s_started;
 // Only the cable_link task touches these after start.
 static int64_t     s_last_rx_us;
@@ -240,6 +241,7 @@ static void send_hello(void)
     device_mac_str(mac, sizeof(mac));
     msg_string(&root, "mac", mac);
     msg_settings(&root);
+    msg_string(&root, "needs", "v1");
     send_json(root);
 }
 
@@ -270,11 +272,34 @@ void fw_update_send_error(const char *message)
     send_json(root);
 }
 
-bool pro_cable_send_open(const char *agent_id)
+// A Needs you row's id as the daemon sent it: 1..15 B (handle_needs). NULL or "" is no row.
+static bool row_fits(const char *id) { return !id || strlen(id) < sizeof ((ht_need_t *)0)->id; }
+
+bool pro_cable_send_open(const char *agent_id, const char *row_id)
 {
-    if (!agent_id || !agent_id[0]) return false;
+    if (!agent_id || !agent_id[0] || !row_fits(row_id)) return false;
     cJSON *root = msg("agent.open");
     msg_string(&root, "agentId", agent_id);
+    // Absent for a tap on an agent: the daemon reads the frame exactly as before.
+    if (row_id && row_id[0]) msg_string(&root, "id", row_id);
+    return send_json(root);
+}
+
+bool pro_cable_clarify(const char *id, const char *request)
+{
+    if (!id || !id[0] || !row_fits(id) ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return false;
+    cJSON *root = msg("clarify");
+    msg_string(&root, "id", id);
+    msg_string(&root, "requestId", request);
+    return send_json(root);
+}
+
+bool pro_cable_needs_text(const char *id)
+{
+    if (!supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) || !id || !id[0] || !row_fits(id)) return false;
+    cJSON *root = msg("needs.text");
+    msg_string(&root, "id", id);
     return send_json(root);
 }
 
@@ -326,9 +351,10 @@ static bool upload_matches(const char *upload_id)
     return same;
 }
 
-bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id)
+bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_rate, const char *upload_id,
+                           const char *reply_id)
 {
-    if (!upload_id || !upload_id[0]) return false;
+    if (!upload_id || !upload_id[0] || !row_fits(reply_id)) return false;
     remember_upload(upload_id);
     cJSON *root = msg("voice.begin");
     // OMITTED, not empty, without an agent: absence tells the daemon to route the transcript itself.
@@ -336,6 +362,7 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_string(&root, "lang", lang && lang[0] ? lang : "en");
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
+    if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
     return send_json(root);
 }
 
@@ -372,7 +399,7 @@ bool pro_cable_connected(void) { return atomic_load(&s_session); }
 
 bool pro_cable_library_supported(void)
 {
-    return atomic_load(&s_session) && (atomic_load(&s_features) & CABLE_FEATURE_PLAYER_LIBRARY);
+    return atomic_load(&s_session) && supports(CABLE_FEATURE_PLAYER_LIBRARY);
 }
 
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown)
@@ -770,7 +797,7 @@ static void handle_question(const char *id, const cJSON *p)
     copy_cut(s_text, PRO_QUESTION_BYTES, prompt ? prompt : "Needs your answer");
     // Only a daemon that said question.tier means "told again" by it; anything else stays an alert.
     const char *tier = str_of(p, "tier");
-    const bool list = (atomic_load(&s_features) & CABLE_FEATURE_QUESTION_TIER) && tier && !strcmp(tier, "list");
+    const bool list = supports(CABLE_FEATURE_QUESTION_TIER) && tier && !strcmp(tier, "list");
     pro_app_question(id, request, s_text, list);
 }
 
@@ -778,7 +805,87 @@ static void handle_question_close(const char *id, const cJSON *p)
 {
     const char *request = str_of(p, "id");
     if (!request || !request[0] || strlen(request) >= 64) return;
-    pro_app_question_close(id);
+    pro_app_question_close(id, request);
+}
+
+// ── the Needs you rows, named by `needs: "v1"` in the hello (cable.md section 2), read as the round reads them ──────
+// A row is a claim that a card is open and that a press reaches its agent: an id that was cut would name another one, and
+// words that were cut would ask something else. So a row with a field that does not fit is dropped whole.
+
+// False: the field does not fit `cap`, or is no text. Only one that is not `must` may be empty or absent. `out` NULL: the
+// field is checked and not kept.
+static bool need_text(const cJSON *row, const char *key, char *out, size_t cap, bool must)
+{
+    const char *value = str_of(row, key);
+    if (!value) return !must && !cJSON_GetObjectItemCaseSensitive(row, key);
+    const size_t len = strlen(value);
+    if (len >= cap || (must && !len)) return false;
+    if (out) memcpy(out, value, len);
+    return true;
+}
+
+// `needs` {total, items}: the whole list, replaced on arrival. A list that is not an array keeps the Pro's rows, as every
+// other malformed list does.
+static void handle_needs(const cJSON *p)
+{
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items"), *it = NULL;
+    if (!supports(CABLE_FEATURE_NEEDS) || !cJSON_IsArray(items)) return;
+    static ht_need_t rows[HT_NEEDS_MAX];   // static: too much for the cable_link task's 1 KB frame
+    int n = 0;
+    cJSON_ArrayForEach(it, items) {
+        if (n >= HT_NEEDS_MAX) break;
+        ht_need_t *row = &rows[n];
+        memset(row, 0, sizeof *row);
+        // Nothing shows the age or the machine, but a row whose `ageS` is not 0..86400 or whose `machine` does not fit
+        // is malformed and dropped whole, as the round's.
+        const cJSON *age = cJSON_GetObjectItemCaseSensitive(it, "ageS");
+        const char *kind = str_of(it, "kind");
+        if (!need_text(it, "id", row->id, sizeof row->id, true) ||
+            !need_text(it, "agentId", row->agent, sizeof row->agent, true) ||
+            !need_text(it, "name", row->name, sizeof row->name, false) ||
+            !need_text(it, "machine", NULL, sizeof row->name, false) ||
+            !need_text(it, "engine", row->engine, sizeof row->engine, false) ||
+            !need_text(it, "text", row->text, sizeof row->text, true) ||
+            !need_text(it, "where", row->where, sizeof row->where, false) || !kind ||
+            !cJSON_IsNumber(age) || !(age->valuedouble >= 0 && age->valuedouble <= 86400)) continue;
+        if (!strcmp(kind, "card")) row->kind = HT_NEED_CARD;
+        else if (!strcmp(kind, "wait")) row->kind = HT_NEED_WAIT;
+        else if (!strcmp(kind, "pane")) row->kind = HT_NEED_PANE;
+        else continue;
+        // An unknown letter is a button of a later daemon's.
+        for (const char *act = str_of(it, "act"); act && *act; act++) {
+            if (*act == 'v') row->act |= HT_NEED_VOICE;
+            else if (*act == 'c') row->act |= HT_NEED_CLARIFY;
+        }
+        row->ring = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "ring"));
+        row->take = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "take"));
+        n++;
+    }
+    // As the round's: a whole number 0..999; absent, negative, NaN or not a number is 0.
+    const cJSON *total = cJSON_GetObjectItemCaseSensitive(p, "total");
+    const double t = cJSON_IsNumber(total) ? total->valuedouble : 0;
+    pro_app_needs(rows, n, !(t > 0) ? 0 : t > 999 ? 999 : (int)t);
+}
+
+// `needs.text` {id, text}: a card's whole text. One that was cut would ask something else, so it is dropped whole.
+static void handle_needs_text(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *text = str_of(p, "text");
+    if (!supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !text || !text[0] || strlen(text) >= HT_NEEDS_TEXT_BYTES) return;
+    pro_app_needs_text(id, text);
+}
+
+// `clarify.result` {id, requestId, ok, message?}. A message that does not fit is left out: the page has its own words.
+static void handle_clarify_result(const cJSON *p)
+{
+    const char *id = str_of(p, "id"), *request = str_of(p, "requestId"), *message = str_of(p, "message");
+    if (!supports(CABLE_FEATURE_NEEDS) ||
+        !id || !id[0] || strlen(id) >= sizeof ((ht_need_t *)0)->id ||
+        !request || !request[0] || strlen(request) >= sizeof ((ht_needs_t *)0)->request) return;
+    if (message && strlen(message) >= sizeof ((ht_needs_t *)0)->line) message = NULL;
+    pro_app_clarify_result(id, request, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok")), message);
 }
 
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
@@ -887,7 +994,8 @@ static void session_up(const cJSON *p)
 {
     atomic_store(&s_features, cable_features_parse(p));
     // On every welcome, the keepalive one too: a daemon that restarted inside the silence window may say otherwise now.
-    pro_app_apps_switch((atomic_load(&s_features) & CABLE_FEATURE_APPS_SWITCH) != 0);
+    pro_app_apps_switch(supports(CABLE_FEATURE_APPS_SWITCH));
+    pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
     copy_cut(s_machine_name, sizeof s_machine_name, name ? name : "Machine");
@@ -975,6 +1083,9 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "settings.set")) { handle_settings_set(p); return; }
     if (!strcmp(t, "notif.replace")) { handle_notif_replace(p); return; }
     if (!strcmp(t, "notif.seen")) { handle_notif_seen(p); return; }
+    if (!strcmp(t, "needs")) { handle_needs(p); return; }
+    if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
+    if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
 
     if (!strcmp(t, "fw.offer")) {
         // A missing or mistyped field becomes NULL/0, which fw_update refuses (and answers with fw.error).
@@ -1072,7 +1183,7 @@ static void link_resync(void)
     seen = corrupt;
     s_resync_pending = false;
     last_us = now;
-    if (atomic_load(&s_features) & CABLE_FEATURE_RESYNC) {
+    if (supports(CABLE_FEATURE_RESYNC)) {
         send_json(msg("resync"));
     } else {   // a daemon that predates `resync`: the old refresh
         send_json(msg("swarms.list"));

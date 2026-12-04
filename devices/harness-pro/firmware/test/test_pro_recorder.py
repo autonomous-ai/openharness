@@ -120,13 +120,15 @@ static atomic_bool start_gate, first_read;
 static atomic_uint cancels;
 static unsigned cancels_at_begin;
 static char expected[24], cancelled[24];
+static const char *expected_reply;   // the card's row a clip replies to; NULL: a plain message
 static bool audio_capture_start(void) { while (!atomic_load(&start_gate)) sched_yield(); return true; }
 static int audio_capture_read(uint8_t *out, int capacity);
 static void audio_capture_stop(void) {}
 static unsigned audio_capture_overruns(void) { return 0; }
 // The cable: what the daemon hears about each clip.
-static bool pro_cable_voice_begin(const char *agent, const char *lang, int rate, const char *upload) {
+static bool pro_cable_voice_begin(const char *agent, const char *lang, int rate, const char *upload, const char *reply) {
     assert(!strcmp(agent, "agent") && !strcmp(lang, "en") && rate == AUDIO_SAMPLE_RATE && !strcmp(upload, expected));
+    assert(expected_reply ? reply && !strcmp(reply, expected_reply) : !reply);
     begins++; cancels_at_begin = atomic_load(&cancels);
     return true;
 }
@@ -165,16 +167,20 @@ static void wait_idle(void) {
     }
 }
 static unsigned clip;
-// Start a clip; the microphone opens once the test lets it.
+// Start a clip; the microphone opens once the test lets it. Every other clip is a card's Reply, so a plain clip right
+// after one shows the sender kept no row from it.
 static void start(unsigned m, char id[24]) {
     mode = m; reads = begins = ends = aborts = 0;
     atomic_store(&start_gate, false); atomic_store(&first_read, false);
     snprintf(id, 24, "%016x", ++clip);
     snprintf(expected, sizeof expected, "%s", id);
-    assert(pro_rec_start("agent", "en", id) && pro_rec_active());
+    expected_reply = clip % 2 ? "0a1b2c3d" : NULL;
+    assert(pro_rec_start("agent", "en", id, expected_reply) && pro_rec_active());
 }
 int main(void) {
     assert(pro_rec_init() && s_storage && s_capture_task && s_sender_task);
+    // A row id the sender cannot hold whole starts nothing, as pro_cable_send_open refuses it: cut, it names another row.
+    assert(!pro_rec_start("agent", "en", "0000000000000000", "0123456789abcdef") && !pro_rec_active());
     for (unsigned round = 0; round < 100; round++) {
         char recorded[24], ended[24], next[24];
         const unsigned base = atomic_load(&cancels);
@@ -218,7 +224,7 @@ int main(void) {
         assert(atomic_load(&cancels) == base + 3 && !strcmp(cancelled, next));
     }
     vTaskDelete(s_capture_task); vTaskDelete(s_sender_task); free(s_storage);
-    puts("Pro recorder: 600 offline clips; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable PASS");
+    puts("Pro recorder: 600 offline clips; one voice.abort per discard, before the next voice.begin or alone, none for a closed, older or missing clip or a dead cable; each voice.begin names its own reply or none PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-pro-recorder-') as d:
