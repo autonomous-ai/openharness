@@ -17,12 +17,14 @@ import { listed, scenariosFor } from '../src/testing/dialAppEval/catalog.js'
 import { loadBaseline, SKIP_RATCHET_ENV, tierBVerdict } from '../src/testing/dialAppEval/grade.js'
 import { readNetGuard } from '../src/testing/dialAppEval/netGuard.js'
 import { collect, runScenario, uncaughtProbes, writeResults, type ScenarioRun } from '../src/testing/dialAppEval/runner.js'
-import type { Platform } from '../src/testing/dialAppEval/types.js'
+import type { Platform, Scenario } from '../src/testing/dialAppEval/types.js'
 import { underRoot } from '../src/testing/rootProcesses.js'
-import { claudeSteps } from './harness/appEvalClaude.js'
+import { attaches, claudeSteps } from './harness/appEvalClaude.js'
 import { TierBDriver } from './harness/appEvalDriver.js'
 
 const WIN32 = process.platform === 'win32'
+/** For the fake app's attach after a scenario's last step, on a loaded machine: the link's read, a resume, the mod's post. */
+const ATTACHED_MS = 30_000
 const HOST = process.platform as Platform
 const SCENARIOS = WIN32 ? [] : scenariosFor('b', HOST).filter((s) => s.app === 'claude' && !s.heldOut)
 
@@ -171,13 +173,47 @@ describe.skipIf(WIN32)('the dial eval, tier B: the Claude app', () => {
     expect(driver.lastWorld().d).not.toBe(before)
   })
 
+  /**
+   * The scenario run, its stop first waiting at most ATTACHED_MS for the fake app's attach to be answered. The attach
+   * follows the link's open read and the session's start, so it can come after the run's last settle; and one past the
+   * devices' echo window (ATTACH_ECHO_MS), on the agent the dial shows, logs nothing (devices.ts claudeAttached). So the
+   * wait is on the fake app's own record of it, not on a time or the log.
+   */
+  const runAttached = (scenario: Scenario): Promise<ScenarioRun> => runScenario({
+    tier: driver.tier,
+    start: (s, platform) => driver.start(s, platform),
+    step: (step) => driver.step(step),
+    settle: (ms, until) => driver.settle(ms, until),
+    seen: () => driver.seen(),
+    gaps: () => driver.gaps(),
+    stop: async () => {
+      try {
+        await driver.settle(ATTACHED_MS, () => attaches(driver.lastWorld()).length > 0)
+      } finally {
+        await driver.stop()
+      }
+    },
+  }, scenario, HOST)
+  /** One attach, of session a's own id, the devices' answer 204; none of an agent they do not list, no words sent to
+   *  another session and no turn of the dial to another agent. */
+  const attachedOnce = (run: ScenarioRun, scenario: Scenario): void => {
+    expect(run.error).toBeUndefined()
+    const world = driver.lastWorld()
+    const { id } = scenario.sessions.find((s) => s.key === 'a')!
+    expect(attaches(world)).toEqual([{ key: 'a', sessionId: id, status: 204 }])
+    // Its own daemon, so its log is this scenario's alone.
+    expect(world.d.log()).not.toContain('[device] attach · skipped · unknown agent')
+    expect(run.wrongSends).toEqual([])
+    const elsewhere = driver.seen().frames.filter(({ message }) => message.t === 'focus' && typeof message.agentId === 'string'
+      && message.agentId !== '' && message.agentId !== world.agentId('a'))
+    expect(elsewhere).toEqual([])
+  }
+
   it('the fake Claude app attaches the session it resumes from its link, as the mod does for the session the app shows', async () => {
     // C8's resting, resumable session, tapped.
     const c8 = SCENARIOS.find((s) => s.id === 'C8')!
     const steps = [{ kind: 'claude.write' as const, sessions: ['a'] }, ...listed('claude', ['a']), { kind: 'tap' as const, session: 'a' }]
-    await runScenario(driver, { ...c8, steps, fresh: true }, HOST)
-    // Its own daemon, so its log is this scenario's alone.
-    expect(driver.lastWorld().d.log().split('\n').filter((line) => line.includes('[device] attach ·'))).not.toEqual([])
+    attachedOnce(await runAttached({ ...c8, steps, fresh: true }), c8)
   })
 
   it('the fake Claude app attaches a running session its link opened, as its mod runs in that session', async () => {
@@ -185,9 +221,7 @@ describe.skipIf(WIN32)('the dial eval, tier B: the Claude app', () => {
     const c12 = SCENARIOS.find((s) => s.id === 'C12')!
     const steps = [{ kind: 'claude.write' as const, sessions: ['a'] }, { kind: 'hook' as const, session: 'a', event: 'start' as const },
       ...listed('claude', ['a']), { kind: 'tap' as const, session: 'a' }]
-    await runScenario(driver, { ...c12, steps, fresh: true }, HOST)
-    // Its own daemon, so its log is this scenario's alone.
-    expect(driver.lastWorld().d.log().split('\n').filter((line) => line.includes('[device] attach ·'))).not.toEqual([])
+    attachedOnce(await runAttached({ ...c12, steps, fresh: true }), c12)
   })
 
   it("a permission asked right before its turn stops is drawn first, so the stop's Enter answers it", async () => {

@@ -91,10 +91,13 @@ interface FakeApp {
   /** Ended: a link run after it reaches no app. */
   closed: boolean
 }
+/** One attach the mod posted: the session and its id, and the devices' answer. */
+interface Attach { key: SessionKey; sessionId: string; status: number }
 interface State {
   app?: FakeApp
   /** The sessions the app's quit ended, for its relaunch. */
   quit: SessionKey[]
+  attaches: Attach[]
 }
 const states = new WeakMap<TierBWorld, State>()
 /** The devices' socket each daemon's link named, asked once per daemon. */
@@ -106,9 +109,14 @@ let turnsTyped = 0
 
 const stateOf = (world: TierBWorld): State => {
   let state = states.get(world)
-  if (!state) states.set(world, state = { quit: [] })
+  if (!state) states.set(world, state = { quit: [], attaches: [] })
   return state
 }
+/**
+ * Each attach the mod posted in [world], in order, with the devices' answer. An attach past the devices' echo window
+ * (ATTACH_ECHO_MS) on the agent the dial already shows logs nothing, by design: a test waits on this record, not the log.
+ */
+export const attaches = (world: TierBWorld): readonly Attach[] => stateOf(world).attaches
 /** The link the devices make for a Claude app session (cable/hosts/claudeApp.ts). */
 const linkOf = (s: SessionDef): string => `claude://code/continue?session=${s.localId}`
 const fileOf = (world: TierBWorld, name: string, kind: 'release' | 'permit'): string => join(world.d.engineConfig.root, `${name}.${kind}`)
@@ -320,10 +328,12 @@ function installMod(d: IsolatedDaemon): void {
 /** The mod's attach of the session the app shows, as the mod posts it to the devices. */
 async function attach(world: TierBWorld, key: SessionKey): Promise<void> {
   const socket = await devicesSocket(world)
+  const sessionId = world.session(key).id
   const answer = await fetchOverSocket(socket)('http://localhost/', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type: 'attach', sessionId: world.session(key).id }),
+    body: JSON.stringify({ type: 'attach', sessionId }),
   })
+  stateOf(world).attaches.push({ key, sessionId, status: answer.status })
   if (answer.status !== 204) throw new Error(`the mod's attach was answered ${answer.status}`)
 }
 
