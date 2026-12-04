@@ -26,6 +26,11 @@ it('keeps the flags it is given at 1 across two days while a count sums', () => 
     .toEqual({ measurement_v2_installation_days: 1, health_cli_interactive_work_days: 1, launch_started: 2 })
 })
 
+it('keeps a flag sent twice on one day at 2, so a test still sees it', () => {
+  expect(acrossDays({ '2026-12-03': { measurement_v2_installation_days: 2 }, '2026-12-04': { measurement_v2_installation_days: 1 } },
+    new Set(['measurement_v2_installation_days']))).toEqual({ measurement_v2_installation_days: 2 })
+})
+
 it('gives nothing for no days', () => {
   expect(acrossDays(undefined)).toEqual({})
   expect(acrossDays({})).toEqual({})
