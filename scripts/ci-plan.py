@@ -141,7 +141,7 @@ WINDOWS_SPECS = (
 WINDOWS_E2E_HARNESS_PATHS = (
     "cli/vitest.setup.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("artifacts", "artifactsSetup", "bundle", "client", "daemon", "desk",
-                                                 "fakeBackend", "fakeDial", "reaper")),
+                                                 "dialUsageDays", "fakeBackend", "fakeDial", "reaper")),
     *(f"cli/src/testing/{name}.ts" for name in ("claudeAppFixture", "codexAppFixture", "daemonEnvironment",
                                                  "dialCarousel", "executableFixture", "ghStub", "isolatedTmux",
                                                  "placeNode", "removeRoot", "rootProcesses", "socketPathRoom",
