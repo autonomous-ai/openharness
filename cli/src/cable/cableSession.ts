@@ -3894,6 +3894,10 @@ export class CableSession {
   get wantsStats(): boolean { return this.statsTurn && this.isConnected }
   /** A connected dial that says `appFilter`: only its reads should drive the app filter's choices. */
   get wantsApps(): boolean { return this.appFilter && this.isConnected }
+  /** A connected Harness Pro that picked an app and says `appFilter`: its lists ask for that app's whole ring, which the
+   *  reminders and opencode's held cards read for it alone. A Pro back on its port on firmware that does not say it keeps
+   *  its pick but holds the single ring. */
+  get wantsWhole(): boolean { return this.wholePick && this.wantsApps }
   /** A connected dial that says `needs`: the rows are read for one alone. */
   get wantsNeeds(): boolean { return this.needs && this.isConnected }
   /** What this dial asks the host as, wherever the answer differs by dial: one that says `appFilter` can hold an app's
