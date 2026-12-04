@@ -168,7 +168,14 @@ describe('agent_handoff_prepare, socket + real provider', () => {
   it('carries BUSY for a second change of an agent still being prepared, and TIMEOUT without writing', async () => {
     // A database engine whose history never arrives holds the first preparation until its deadline.
     const hung = new Promise<readonly LiveEvent[]>(() => {})
-    wire([session({ engine: 'opencode', transcriptPath: null })], { readHistory: () => () => hung, deadlineMs: 300 })
+    const agent = session({ engine: 'opencode', transcriptPath: null })
+    // A slow runner: the registry answers the first lookup at once and every later one (r2's) 400 ms late.
+    let lookups = 0
+    const resolve = async (): Promise<RegisteredSession> => {
+      if (lookups++ > 0) await new Promise((done) => setTimeout(done, 400))
+      return agent
+    }
+    wire([agent], { resolve, readHistory: () => () => hung, deadlineMs: 300 })
     ask('r1', 'agent-1', CHANGE)
     ask('r2', 'agent-1', OTHER)
     expect(await reply('r2')).toMatchObject({ requestId: 'r2', error: 'BUSY', held: true, retryable: true })
