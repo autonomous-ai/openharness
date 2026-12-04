@@ -8491,11 +8491,12 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
     let session: CableSession | undefined
     const switched = vi.fn()
     const openEnded = vi.fn()
+    const tapped = vi.fn()
     const appPickBrought = vi.fn()
     const host: DaemonCableHost = new DaemonCableHost({
       sessions: () => [], displayName: () => '', machineName: () => 'this-mac', machineId: () => 'mac-local', computerId: () => 'abc',
       sendTurn: vi.fn(), stopTurn: vi.fn(), answer: vi.fn(), recent: () => [], recentAsks: () => [], log: vi.fn(),
-      openEnded, appPickBrought,
+      openEnded, tapped, appPickBrought,
       appRandom: () => 0,
       appTimer: (ms, run) => {
         const timer = { ms, run }
@@ -8541,7 +8542,7 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       return mark
     }
     return {
-      host, session: c.session, port, switched, after, front, pushed,
+      host, session: c.session, port, switched, after, front, pushed, tapped, openEnded,
       pick: (app: string, meanwhile?: () => Promise<void>) => opening({ t: 'app.pick', app }, appPickBrought, meanwhile),
       swipe: (agentId: string, meanwhile?: () => Promise<void>) => opening({ t: 'agent.open', agentId }, openEnded, meanwhile),
       shown: async () => (await host.listAgentSnapshot({ apps: true })).apps?.shown,
@@ -8694,6 +8695,36 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       expect(await shown()).toBe('tmux')
       front('ghostty')
       expect(await shown()).toBe('ghostty')
+    })
+
+    it("a Pro's swipe moves and opens, and is no tap: no tapped, no open end; an unknown reason is still a tap", async () => {
+      const focus = vi.fn(async () => true)
+      const { port, session, tapped, openEnded } = await pro(() => ({
+        id: 'observed',
+        list: () => [agent('g1', 'ghostty'), agent('g2', 'ghostty')],
+        capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
+        focus,
+      }), 'ghostty')
+      port.say({ t: 'agent.open', agentId: 'g2', reason: 'swipe' })
+      await vi.waitFor(() => expect(focus).toHaveBeenCalledTimes(1))
+      await settle()
+      expect(session.focusRecorded()).toBe('g2')
+      expect(tapped).not.toHaveBeenCalled()
+      expect(openEnded).not.toHaveBeenCalled()
+
+      port.say({ t: 'agent.open', agentId: 'g1' })
+      await vi.waitFor(() => expect(openEnded).toHaveBeenCalledTimes(1))
+      expect(tapped.mock.calls).toEqual([['g1', undefined]])
+
+      // A newer firmware's reason this daemon does not know reads as a tap, the older frame's meaning.
+      port.say({ t: 'agent.open', agentId: 'g2', reason: 'bogus' })
+      await vi.waitFor(() => expect(openEnded).toHaveBeenCalledTimes(2))
+      expect(tapped).toHaveBeenCalledTimes(2)
+
+      // A row id kept with a swipe's reason is a tap on that row (plan decision 1).
+      port.say({ t: 'agent.open', agentId: 'g1', reason: 'swipe', id: '0a1b2c3d' })
+      await vi.waitFor(() => expect(openEnded).toHaveBeenCalledTimes(3))
+      expect(tapped.mock.calls.at(-1)).toEqual(['g1', '0a1b2c3d'])
     })
   })
 
