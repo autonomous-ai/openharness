@@ -655,9 +655,10 @@ export class DaemonCableHost implements CableHost {
     }
     const waiting = this.waiting
     if (!waiting) return
-    // The window a tap started is here: it is handed the tap, as a window that was open would have been.
+    // The window a tap started is here: it is handed the tap, or the swipe that took its wait over, as a window that was
+    // open would have been, and logs it as such.
     this.endWaiting({ outcome: 'ok' })
-    this.wiring.log(`cable: open ${waiting.machineId}/${waiting.agentId} (notification)`)
+    this.wiring.log(`cable: open ${waiting.machineId}/${waiting.agentId} (${waiting.counted ? 'notification' : 'swipe'})`)
     this.wiring.opened?.(waiting.machineId, waiting.agentId)
   }
 

@@ -46,8 +46,11 @@ every place that reads "no reason" keeps working for it as today: the move (`cab
 another app's ring (`appOf`/`pickApp`), and the face move after an outside open (`focusAgent`). `openAgent` takes the
 flag as one more argument, `swipe?: boolean`, and for a swipe:
 
-- keeps `taps++`, `brings++` and `endWaiting` (the last open wins; a Desktop tap still waiting ends `desktop_no_window`,
-  as a swipe ends it today);
+- keeps `taps++`, `brings++` and `endWaiting` (the last open wins; a Desktop tap still waiting ends `desktop_no_window`
+  when the swipe is on another app's or another machine's agent, as a swipe ends it today);
+- for one of this computer's Harness agents while a tap's Desktop start still waits, takes that wait over: the window
+  that comes opens the swiped agent, so the Pro and Desktop show the same one, and the wait counts no end however it
+  ends (window, timer, failed start, a later open, the agent leaving), nor does the tap it replaced;
 - calls no `tapped`;
 - for an agent of another app, opens it through its app as today and toasts a failed open as today, with no `openEnded`;
 - for an agent with no machine, logs it as today, with no `tappedUnlisted` and no `openEnded`;
@@ -65,7 +68,7 @@ Exactly what a Pro swipe does today, minus the tap:
 | `tapped`: dial use again, waits marked on the dial, shown card's wait `answered` | yes | **no** |
 | `openEnded`: `dial_open_*` | yes | **no** |
 | `tappedUnlisted`: an unlisted agent's card ended | yes | **no** |
-| Starts Desktop when no window is open | yes | **no**: nothing to open into; the round dial's swipe never starts it either |
+| Starts Desktop when no window is open | yes | **no**: nothing to open into; the round dial's swipe never starts it either; it takes over a start a tap made |
 
 A tap (no reason, with or without a row `id`) is unchanged.
 
