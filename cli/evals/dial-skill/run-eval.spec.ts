@@ -233,18 +233,18 @@ function holdoutState(claude: string): { harness_paths: string[] } {
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
 const holdoutRows = HOLDOUT_FLOWS.map(({ claude, set }): [string, HoldoutSet] => [claude, set])
 
-/** Copies a committed holdout flow's v9 inputs, unread, into the test's flow/v9, and writes that flow's committed state
- *  with its two v9 hook files pointing at those copies (`listed`) or left out of harness_paths. */
-function holdoutV9(claude: string, listed: boolean): void {
-  // Where the committed state lists the flow's v9 hook files, relative to cli/ as the runner reads them.
-  const v9 = `evals/dial-skill/${claude}/v9/`
-  mkdirSync(join(flow, 'v9'))
-  for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, claude, 'v9', name), join(flow, 'v9', name))
+/** Copies a committed holdout flow's v10 inputs, unread, into the test's flow/v10, and writes that flow's committed state
+ *  with its two v10 hook files pointing at those copies (`listed`) or left out of harness_paths. */
+function holdoutV10(claude: string, listed: boolean): void {
+  // Where the committed state lists the flow's v10 hook files, relative to cli/ as the runner reads them.
+  const v10 = `evals/dial-skill/${claude}/v10/`
+  mkdirSync(join(flow, 'v10'))
+  for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) copyFileSync(join(import.meta.dirname, claude, 'v10', name), join(flow, 'v10', name))
   const state = holdoutState(claude)
-  expect(state.harness_paths.filter((p) => p.startsWith(v9))).toEqual(['hooks.json', 'harness-answers.json'].map((name) => v9 + name))
+  expect(state.harness_paths.filter((p) => p.startsWith(v10))).toEqual(['hooks.json', 'harness-answers.json'].map((name) => v10 + name))
   const paths = listed
-    ? state.harness_paths.map((p) => p.startsWith(v9) ? join(flow, 'v9', basename(p)) : p)
-    : state.harness_paths.filter((p) => !p.startsWith(v9))
+    ? state.harness_paths.map((p) => p.startsWith(v10) ? join(flow, 'v10', basename(p)) : p)
+    : state.harness_paths.filter((p) => !p.startsWith(v10))
   writeState({ ...state, harness_paths: paths })
 }
 
@@ -507,25 +507,25 @@ ${agent('claude-opus-5-5')}`)
     expect(new Set(callsMade())).toEqual(new Set(['judge']))
   }, HOLDOUT_PASS_MS)
 
-  it.each(holdoutRows)('runs the committed %s/v9 in crowd, with its hooks staged', (claude, set) => {
-    holdoutV9(claude, true)
+  it.each(holdoutRows)('runs the committed %s/v10 in crowd, with its hooks staged', (claude, set) => {
+    holdoutV10(claude, true)
 
-    const out = runEval(['--variant', 'v9', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
+    const out = runEval(['--variant', 'v10', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
       '--approve-harness'])
 
     expect(out.status, out.stderr).toBe(0)
-    expect(jsonl('v9', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(holdoutIds(set).flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
+    expect(jsonl('v10', 'results.jsonl').map((r) => r.prompt_id).sort()).toEqual(holdoutIds(set).flatMap((id) => [`${id}.null.crowd`, `${id}.oracle.crowd`]))
   }, HOLDOUT_PASS_MS)
 
-  it.each(holdoutRows)("refuses the committed %s/v9 with its hooks left out of harness_paths, as they would run outside Claude's sandbox", (claude) => {
-    holdoutV9(claude, false)
+  it.each(holdoutRows)("refuses the committed %s/v10 with its hooks left out of harness_paths, as they would run outside Claude's sandbox", (claude) => {
+    holdoutV10(claude, false)
 
-    const out = runEval(['--variant', 'v9', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
+    const out = runEval(['--variant', 'v10', '--follow-ups', '--condition', 'crowd', '--split', 'test', '--agents', 'oracle,null', '--concurrency', '3',
       '--approve-harness'])
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain("runs outside Claude's sandbox")
-    expect(existsSync(join(flow, 'v9', 'results.jsonl'))).toBe(false)
+    expect(existsSync(join(flow, 'v10', 'results.jsonl'))).toBe(false)
   })
 })
 
@@ -806,21 +806,21 @@ describe('run-eval.mjs follow-ups', () => {
   })
 
   it('an oracle pass with follow-ups closes right, and a stand-in that closes all is counted wrong', () => {
-    // v9, the shipped variant, as committed, its hooks and answers listed as the flow lists them: the eval's pass, with
+    // v10, the shipped variant, as committed, its hooks and answers listed as the flow lists them: the eval's pass, with
     // stand-ins for Claude.
-    mkdirSync(join(flow, 'v9'))
+    mkdirSync(join(flow, 'v10'))
     for (const name of ['SKILL.md', 'hooks.json', 'harness-answers.json']) {
-      copyFileSync(join(import.meta.dirname, 'flow', 'v9', name), join(flow, 'v9', name))
+      copyFileSync(join(import.meta.dirname, 'flow', 'v10', name), join(flow, 'v10', name))
     }
-    writeState({ harness_paths: ['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'v9', name)) })
+    writeState({ harness_paths: ['hooks.json', 'harness-answers.json'].map((name) => join(flow, 'v10', name)) })
     const kinds = { 'rate-limit-unknown': 'answer', 'api-key-missing': 'relay', 'board-unplugged': 'new-request',
       'invoice-due-days': 'answer-one', 'deploy-2fa-code': 'unrung' }
 
-    const out = runEval(['--variant', 'v9', '--agents', 'oracle,always', '--follow-ups', '--cases', Object.keys(kinds).join(','),
+    const out = runEval(['--variant', 'v10', '--agents', 'oracle,always', '--follow-ups', '--cases', Object.keys(kinds).join(','),
       '--approve-harness'])
 
     expect(out.status, out.stderr).toBe(0)
-    const rows = Object.fromEntries(jsonl('v9', 'results.jsonl').map((r) => [r.prompt_id, r]))
+    const rows = Object.fromEntries(jsonl('v10', 'results.jsonl').map((r) => [r.prompt_id, r]))
     for (const [scenario, kind] of Object.entries(kinds)) {
       const { meta, grade } = rows[`${scenario}.oracle.clean`]
       expect(meta.follow_up, scenario).toBe(kind)

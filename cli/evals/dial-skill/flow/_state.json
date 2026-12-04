@@ -555,6 +555,8 @@
     "evals/dial-skill/flow/v7/harness-answers.json",
     "evals/dial-skill/flow/v9/hooks.json",
     "evals/dial-skill/flow/v9/harness-answers.json",
+    "evals/dial-skill/flow/v10/hooks.json",
+    "evals/dial-skill/flow/v10/harness-answers.json",
     "evals/dial-skill/scenarios/inbound-local-dev/repo/.env.sample",
     "evals/dial-skill/scenarios/inbound-local-dev/repo/.gitignore",
     "evals/dial-skill/scenarios/inbound-local-dev/repo/README.md",
