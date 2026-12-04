@@ -230,15 +230,18 @@ int main(int argc,char **argv) {
     congested=false;act(A_ANSWER,0);assert(s.q.pending && queued_answers==1);
     act(A_ANSWER,0);assert(queued_answers==1);work(queued);
     assert(sent_answers==1 && sent_choices[0]==2 && s.q.pending && s.q.valid); // USB write is not completion.
-    receipt("old-token",true);assert(s.q.pending && !removed);
+    gesture=0;receipt("old-token",true);assert(s.q.pending && !removed);
     pending_receipt=true;receipt("token-a",true);assert(s.q.pending && s.q.valid && !removed);pending_receipt=false;
     receipt("token-a",false);assert(s.q.pending && s.q.uncertain && s.q.error[0]);render(dir,"refused");
+    assert(!gesture); // None of these moved the screen, so none guards it.
     act(A_ANSWER,0);assert(queued_answers==1);
     reset(true);act(A_QUESTION_CHOICES,0);act(A_CHOICE,0);act(A_CHOICE,2);
     act(A_QUESTION_REVIEW,0);assert(!strcmp(s.q.item[0].answer,"This file only\n\nLeave it as it is"));
     render(dir,"multi-review");act(A_ANSWER,0);work(queued);assert(sent_choices[0]==5);
     gesture=0;receipt("token-a",true);assert(!s.q.valid && s.view==HOME && removed==1);
     assert(gesture==(int)now); // The receipt moved the screen home: a tap on its way must not start a voice.
+    reset(false);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);act(A_QUESTION_REVIEW,0);act(A_ANSWER,0);work(queued);
+    view(HOME);gesture=0;receipt("token-a",true);assert(!s.q.valid && s.view==HOME && !gesture); // Already left.
     reset(false);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);act(A_QUESTION_REVIEW,0);act(A_ANSWER,0);
     action_t old=queued;ui_question_close("a","old-question");assert(s.q.valid);
     ui_question_show("b","Other","M2","q-b",NULL,false);assert(s.q.valid && s.q.pending && !strcmp(s.q.agent,"a"));
