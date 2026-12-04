@@ -681,7 +681,7 @@ export function messagesToEvents(rawLines: string[]): SessionEvent[] {
     if (compact) { events.push(...compact); continue } // compact boundary → indicator; summary/meta → suppressed
     const queued = queuedHumanPrompt(raw)
     if (queued) { events.push({ type: 'user_message', payload: { content: queued } }); continue }
-    // A pass a blocking Stop hook continued, as the live view starts it (lineToEvents), once per pass.
+    // A pass a Stop hook continued, as the live view starts it (lineToEvents), once per pass.
     const continued = stopHookContinuation(raw)
     if (continued !== null) {
       if (continuedAt !== events.length - 1) events.push({ type: 'user_message', payload: { content: continued } })
@@ -799,7 +799,7 @@ export interface TurnState {
   /** Before the counter in a live thinking id. A fold that starts mid-transcript names its window here
    *  (lib/attachTranscript.ts), so its ids cannot repeat ones another fold of the same session sent. */
   thinkingPrefix?: string
-  /** The open turn is one a blocking Stop hook continued (`stopHookContinuation`), not a prompt's. */
+  /** The open turn is one a Stop hook continued (`stopHookContinuation`), not a prompt's. */
   continued?: boolean
   /** How many turns this state has opened: a Stop hook closes only the turn that was open as it arrived
    *  (core/turns/turnHooks.ts). */
@@ -811,11 +811,14 @@ export interface TurnState {
 }
 
 /**
- * The turn a Stop hook that blocked keeps going, or null. `/goal` is built on such a hook, and people write
- * their own. Claude Code writes the hook's feedback as a hidden `isMeta` user line, then one of these, then
- * works on in the SAME turn with no prompt line between (real 2.1.282/2.1.283):
+ * The turn a Stop hook keeps going, or null: one that blocked or gave additional context. `/goal` is built on
+ * a blocking hook, people write their own, and the dial's second look gives additional context. Claude Code
+ * writes one of these, then works on in the SAME turn with no prompt line between: for a block, the hook's
+ * feedback as a hidden `isMeta` user line, then a goal_status or hook_blocking_error (real 2.1.282/2.1.283);
+ * for additional context, hook_additional_context alone (real 2.1.336):
  *   {"type":"attachment","attachment":{"type":"goal_status","met":false,"condition":"…","reason":"…"}}
  *   {"type":"attachment","attachment":{"type":"hook_blocking_error","hookEvent":"Stop","blockingError":{"blockingError":"…"}}}
+ *   {"type":"attachment","attachment":{"type":"hook_additional_context","hookEvent":"Stop","content":["…"]}}
  * The pass's end_turn had closed the turn, so the rest ran with none open: no turn_ended, no recap, and
  * idle whenever a tool outlasted the work lease. A `sentinel` goal_status restates an active goal at start.
  * The label matches the Codex normalizer's goal continuations.
@@ -828,11 +831,18 @@ export function stopHookContinuation(raw: Record<string, unknown>): string | nul
     return condition ? `Continuing goal: ${condition}` : 'Continuing goal'
   }
   if (attachment?.type === 'hook_blocking_error' && attachment.hookEvent === 'Stop') {
-    const blocking = attachment.blockingError as { blockingError?: unknown } | undefined
-    const reason = typeof blocking?.blockingError === 'string' ? blocking.blockingError.trim().split('\n')[0].trim() : ''
-    return reason ? `Continuing: ${reason.length > 200 ? `${reason.slice(0, 197)}...` : reason}` : 'Continuing'
+    return continuing((attachment.blockingError as { blockingError?: unknown } | undefined)?.blockingError)
+  }
+  if (attachment?.type === 'hook_additional_context' && attachment.hookEvent === 'Stop') {
+    return continuing(Array.isArray(attachment.content) ? attachment.content[0] : undefined)
   }
   return null
+}
+
+/** A Stop hook's continuation labelled with the first line of what it said, when it said anything. */
+function continuing(text: unknown): string {
+  const reason = typeof text === 'string' ? text.trim().split('\n')[0].trim() : ''
+  return reason ? `Continuing: ${reason.length > 200 ? `${reason.slice(0, 197)}...` : reason}` : 'Continuing'
 }
 
 export function newTurnState(): TurnState {
@@ -873,7 +883,8 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // launch ack, and this record is not a prompt.
   const finished = taskNotificationEvent(raw)
   if (finished) return [finished]
-  // A Stop hook that blocked: the pass's end_turn closed the turn Claude Code works on in. Open it again.
+  // A Stop hook that blocked or gave additional context: the pass's end_turn closed the turn Claude Code works on in.
+  // Open it again.
   const continued = stopHookContinuation(raw)
   if (continued !== null) {
     if (state.turnOpen) return []
