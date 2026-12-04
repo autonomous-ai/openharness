@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 // The helper lives with the e2e harness, outside this package's rootDir: imported by path, as fakeDial.spec.ts does.
 type Days = Record<string, Record<string, number>>
 const { acrossDays, takenDays } = await import('../../e2e/harness/dialUsageDays.js' as string) as {
-  acrossDays(byDay: Days | undefined): Record<string, number>
+  acrossDays(byDay: Days | undefined, flags?: ReadonlySet<string>): Record<string, number>
   takenDays(dial: { sent?: Days; closedThrough?: string | null } | undefined, days: Days): Days
 }
 
@@ -16,6 +16,14 @@ it('keeps a flag present on both days at 1', () => {
     '2026-12-03': { dial_connected_installation_days: 1, dial_first_use_installations: 1 },
     '2026-12-04': { dial_connected_installation_days: 1, dial_first_use_installations: 1 },
   })).toEqual({ dial_connected_installation_days: 1, dial_first_use_installations: 1 })
+})
+
+it('keeps the flags it is given at 1 across two days while a count sums', () => {
+  expect(acrossDays({
+    '2026-12-03': { measurement_v2_installation_days: 1, health_cli_interactive_work_days: 1, launch_started: 1 },
+    '2026-12-04': { measurement_v2_installation_days: 1, health_cli_interactive_work_days: 1, launch_started: 1 },
+  }, new Set(['measurement_v2_installation_days', 'health_cli_interactive_work_days'])))
+    .toEqual({ measurement_v2_installation_days: 1, health_cli_interactive_work_days: 1, launch_started: 2 })
 })
 
 it('gives nothing for no days', () => {
