@@ -4834,8 +4834,8 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       noOther()
     })
 
-    // Zellij's outer lookup (zellij.ts createZellijOuter); its walk is zellij.spec.ts's.
-    it('an agent in Zellij is on the page of the app that holds the session\'s one client', async () => {
+    /** The agent in Zellij, attached from a Terminal tab: it is on the page of the app that holds the client. */
+    const onClientsPage = async () => {
       const terminal = join(homedir(), 'Applications', 'Terminal.app')
       readers.processes.mockResolvedValue([
         { pid: 4242, ppid: 4000, tty: 'ttys005', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys005', executable: 'zsh' },
@@ -4856,6 +4856,16 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps
       expect(apps).toContainEqual(expect.objectContaining({ id: 'terminal-app', count: 1 }))
       expect(apps?.map(({ id }) => id)).not.toContain('zellij')
+    }
+
+    // Zellij's outer lookup (zellij.ts createZellijOuter); its walk is zellij.spec.ts's.
+    it('an agent in Zellij is on the page of the app that holds the session\'s one client', onClientsPage)
+
+    // A worker's own pid can be any small one (1000 on the Windows arm64 runner, #4751): the client's parent's too.
+    it('an agent in Zellij is on its client\'s app\'s page whatever small pid this process has', async () => {
+      const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
+      Object.defineProperty(process, 'pid', { ...pid, value: 4298 })
+      try { await onClientsPage() } finally { Object.defineProperty(process, 'pid', pid) }
     })
 
     // A Zellij server started in a tmux pane gives its panes that pane's TMUX_PANE, and keeps it after the person
