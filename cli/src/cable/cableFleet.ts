@@ -149,6 +149,9 @@ export class CableFleet {
   /** Is any connected dial showing one app's ring? */
   wantsApps(): boolean { return [...this.entries.values()].some(e => e.session.wantsApps) }
 
+  /** Is any connected Harness Pro holding the whole ring of the app it picked? */
+  wantsWhole(): boolean { return [...this.entries.values()].some(e => e.session.wantsWhole) }
+
   /** Does any connected dial hold the Needs you rows? */
   wantsNeeds(): boolean { return [...this.entries.values()].some(e => e.session.wantsNeeds) }
 

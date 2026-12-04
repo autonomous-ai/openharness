@@ -3894,6 +3894,8 @@ export class CableSession {
   get wantsStats(): boolean { return this.statsTurn && this.isConnected }
   /** A connected dial that says `appFilter`: only its reads should drive the app filter's choices. */
   get wantsApps(): boolean { return this.appFilter && this.isConnected }
+  /** A connected Harness Pro that picked an app: it holds that app's whole ring, which the reminders read for it alone. */
+  get wantsWhole(): boolean { return this.wholePick && this.isConnected }
   /** A connected dial that says `needs`: the rows are read for one alone. */
   get wantsNeeds(): boolean { return this.needs && this.isConnected }
   /** What this dial asks the host as, wherever the answer differs by dial: one that says `appFilter` can hold an app's
