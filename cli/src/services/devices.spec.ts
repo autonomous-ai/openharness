@@ -264,6 +264,8 @@ const readers = vi.hoisted(() => ({
 }))
 /** How long after its last stop, or a change of its state, an agent counts as at rest for a Clarify. */
 const SETTLES_MS = 2_000
+/** The usage counts are kept per UTC day: a clock started from the real time splits a run that spans midnight. */
+const NOON_UTC = Date.parse('2026-12-01T12:00:00Z')
 /** sess-1 is Claude Code's process 4242, and what its own record says of a turn. */
 const recorded = (says: 'idle' | 'busy'): void => {
   readers.known.set('sess-1', 'terminal')
@@ -14376,6 +14378,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
     })
 
     describe('in the dial\'s usage counts', () => {
+      beforeEach(() => { vi.setSystemTime(NOON_UTC) })
       const counted = async (port: DevicesPort): Promise<Record<string, number>> => {
         await port.stop()
         const { days } = JSON.parse(readFileSync(join(dataDir, DIAL_USAGE_FILE), 'utf8')) as { days: Record<string, Record<string, number>> }
@@ -21289,6 +21292,7 @@ describe('the dial follows the pane focused in Orca (docs/plans/2026-11-16-dial-
 })
 
 describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-dial-usage-counts-design.md)', () => {
+  beforeEach(() => { vi.setSystemTime(NOON_UTC) })
   const ID = observedAgentId('claude', 'sess-1')
   const hook = (event: ObservedHookEvent['event'], over: Partial<ObservedHookEvent> = {}): ObservedHookEvent => ({
     engine: 'claude', sessionId: 'sess-1', event, cwd: '/work/api', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl',
