@@ -18630,6 +18630,22 @@ describe("the ChatGPT app's threads, from its metadata (docs/plans/2026-11-19-di
       expect(threadLines()).toEqual(['[device] thread · moved', '[device] thread · skipped · no tile'])
     })
 
+    it('a report of the thread the dial already shows is said: thread · skipped · shown', () => {
+      start({ faults: ['fleet'] })
+      seen.host.localFollowed!('thread', 'shown')
+      expect(threadLines()).toEqual(['[device] thread · skipped · shown'])
+    })
+
+    it('any other cause for the agent the dial already shows says nothing: a stuck engine repeats its event', () => {
+      start({ faults: ['fleet'] })
+      const before = logs.length
+      for (const cause of ['prompt', 'attach', 'tab', 'focus', 'vscode', 'pane'] as const) {
+        seen.host.localFollowed!(cause, 'shown')
+        seen.host.localFollowed!(cause, 'shown')
+      }
+      expect(logs.slice(before)).toEqual([])
+    })
+
     it('with no dial linked nothing is followed or said', async () => {
       const { front, report, live } = following()
       await live()
@@ -20714,6 +20730,13 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
       seen.host.localFollowed!('focus', 'moved')
       await listed()
       expect(prompts()).toEqual(['[device] prompt · skipped · no tile'])
+    })
+
+    it('is kept through a follow of the agent the dial already shows: Orca re-sending its focus is no move', async () => {
+      const { listed } = await newChatPrompt()
+      seen.host.localFollowed!('focus', 'shown')
+      await listed()
+      await eventually(() => expect(prompts()).toEqual(['[device] prompt · skipped · no tile', '[device] prompt · moved']))
     })
 
     it('is dropped by another agent\'s Clarify, whose start moves no dial', async () => {

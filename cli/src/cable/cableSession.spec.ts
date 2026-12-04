@@ -11085,7 +11085,8 @@ describe('the app filter', () => {
           port.say({ t: 'agent.open', agentId: 'g2' })
           await vi.waitFor(() => expect(host.openAgent).toHaveBeenCalledTimes(1))
           await session.followLocal('g2', 'tab')
-          expect(localFollowed).not.toHaveBeenCalled()
+          // Told as shown, which the devices say nothing of for a tab.
+          expect(localFollowed.mock.calls).toEqual([['tab', 'shown']])
           expect(focuses(port)).toEqual([])
         } finally { await session.stop() }
       })
@@ -12387,16 +12388,16 @@ describe('a prompt in the app in front', () => {
     } finally { await session.stop() }
   })
 
-  it('an agent the dial already shows: nothing is sent or counted, and the list is not read', async () => {
+  it('an agent the dial already shows: nothing is sent, the list is not read, and the host is told it is shown', async () => {
     const listAgents = vi.fn(async () => AGENTS)
     const { session, port, localFollowed } = await greeted({ listAgents })
     try {
       port.say({ t: 'focus', agentId: 'a1' })   // a hand put the dial on a1
       const reads = listAgents.mock.calls.length
-      const following = session.followLocal('a1', 'prompt')
+      const following = session.followLocal('a1', 'thread')
       expect(listAgents).toHaveBeenCalledTimes(reads)
       await following
-      expect(localFollowed).not.toHaveBeenCalled()
+      expect(localFollowed.mock.calls).toEqual([['thread', 'shown']])
       expect(focuses(port)).toEqual([])
     } finally { await session.stop() }
   })
@@ -12480,7 +12481,7 @@ describe('a prompt in the app in front', () => {
       await first
       expect(follow).not.toHaveBeenCalled()
       expect(focuses(port)).toEqual([])
-      expect(localFollowed).not.toHaveBeenCalled()
+      expect(localFollowed.mock.calls).toEqual([['prompt', 'shown']])
     } finally { await session.stop() }
   })
 
