@@ -1355,35 +1355,27 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(openEnded).not.toHaveBeenCalled()
     })
 
-    it('a swipe with no window starts Desktop as a tap does and counts none of its ends', async () => {
+    // Swiping past an agent is only looking, as on the round dial: it starts no app.
+    it('a swipe with no window starts no Desktop and counts nothing', async () => {
       const openEnded = vi.fn()
-      const { host, w } = await setup({ openEnded })
+      const { host, w, timers } = await setup({ openEnded })
       expect(await host.openAgent('h1', undefined, undefined, true)).toBeUndefined()
-      expect(w.launchDesktop).toHaveBeenCalledTimes(1)
+      expect(w.launchDesktop).not.toHaveBeenCalled()
+      expect(timers).toEqual([])
+      expect(w.log).toHaveBeenCalledWith('cable: open mine/h1 (swipe · no window)')
       onTab(host, [])
-      expect(vi.mocked(w.opened!).mock.calls).toEqual([['mine', 'h1']])
-      const late = await setup({ openEnded })
-      await late.host.openAgent('h1', undefined, undefined, true)
-      late.timers[0].run()
-      expect(late.w.desktopTimedOut).toHaveBeenCalledTimes(1)
-      const failed = await setup({ openEnded, launchDesktop: async () => false })
-      expect(await failed.host.openAgent('h1', undefined, undefined, true)).toEqual({ ok: false, error: 'Harness did not open it.' })
+      expect(w.opened).not.toHaveBeenCalled()
+      expect(w.desktopTimedOut).not.toHaveBeenCalled()
       expect(openEnded).not.toHaveBeenCalled()
     })
 
-    // The last open wins, a swipe's too: the tap it ends is counted, and a swipe a later tap ends is not.
-    it('a swipe ends a tap waiting for Desktop, which counts its end; a later tap ends a waiting swipe, which counts none', async () => {
+    // The last open wins, a swipe's too: the tap it ends is counted.
+    it('a swipe ends a tap waiting for Desktop, which counts its end', async () => {
       const openEnded = vi.fn()
       const { host } = await setup({ openEnded })
       await host.openAgent('h1')
       await host.openAgent('h2', undefined, undefined, true)
       expect(openEnded.mock.calls).toEqual([['h1', { outcome: 'failed', code: 'desktop_no_window' }]])
-      const swipeFirst = vi.fn()
-      const swiped = await setup({ openEnded: swipeFirst })
-      await swiped.host.openAgent('h1', undefined, undefined, true)
-      await swiped.host.openAgent('h2')
-      onTab(swiped.host, [])
-      expect(swipeFirst.mock.calls).toEqual([['h2', { outcome: 'ok' }]])
     })
 
     // A known limit of the spec: the swipe is the last open, so the tap it supersedes counts no end, and the swipe none.
