@@ -110,14 +110,14 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO
 
 static struct {   // what the last contact (or call) made the app send
     int opens, begins, end_send, end_abort, lib_fail_next, picks;
-    bool abort_was_pending;
+    bool abort_was_pending, open_swipe;
     char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
 } R;
 static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
-bool pro_cable_send_open(const char *id, const char *row) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
+bool pro_cable_send_open(const char *id, const char *row, bool swipe) { CHECK(LOCK_DEPTH == 0); (void)row; R.opens++; R.open_swipe = swipe; snprintf(R.open_id, sizeof R.open_id, "%s", id); return true; }
 bool pro_cable_send_app_pick(const char *app) { CHECK(LOCK_DEPTH == 0); R.picks++; snprintf(R.pick_app, sizeof R.pick_app, "%s", app); return true; }
 bool pro_cable_send_scroll(pro_scroll_phase_t phase, int dy, int velocity) {
     CHECK(LOCK_DEPTH == 0);
@@ -222,7 +222,7 @@ static pod_out_t tap_at(int x, int y) {
 static pod_out_t tap_by_nav(pod_action_t a, int arg) {
     memset(&R, 0, sizeof R);
     pod_out_t o = pod_nav_act(&U.nav, &U.model, a, arg, now);
-    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent, o.row);
+    if (o.fx == POD_FX_AGENT_OPEN) pro_cable_send_open(o.agent, o.row, o.swipe);
     render();
     return effect_of();
 }
@@ -389,14 +389,16 @@ static void to_agent(int row) {
 static void swipe_steps_panes(void) {
     to_agent(0);
     CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    // each swipe's open names itself a swipe on the cable, so the daemon counts it as no tap
     expect(drag(500, 300, 300, 310, 8), POD_FX_AGENT_OPEN, "a2");      // finger right-to-left: next
-    CHECK(!strcmp(cur(), "a2") && U.nav.depth == 3);
+    CHECK(R.open_swipe && !strcmp(cur(), "a2") && U.nav.depth == 3);
     expect(drag(200, 300, 520, 290, 8), POD_FX_AGENT_OPEN, "a1");      // left-to-right: previous
-    CHECK(!strcmp(cur(), "a1") && top() == POD_V_AGENT);
+    CHECK(R.open_swipe && !strcmp(cur(), "a1") && top() == POD_V_AGENT);
     // a Recap steps too, and a quick flick shorter in time counts
     swipe_next();
-    CHECK(top() == POD_V_RECAP);
+    CHECK(R.open_swipe && top() == POD_V_RECAP);
     expect(drag(520, 400, 300, 400, 3), POD_FX_AGENT_OPEN, "a1");
+    CHECK(R.open_swipe);
 }
 static void swipe_slow_does_nothing(void) {
     to_agent(0);
@@ -1120,6 +1122,7 @@ static void follow_waits_out_the_users_touch(void) {
     setup();
     now += 5000;
     tap(POD_A_ENTER_TAB, 0);                           // a touch: Backend opens on a1
+    CHECK(R.opens == 1 && !R.open_swipe);              // a tap, not a swipe
     CHECK(top() == POD_V_AGENT && !strcmp(frame_at(2)->agent, "a1"));
     (void)pod_ui_take_changed(&U);
     pod_out_t o = pod_ui_focus(&U, "a2", now + 100);   // 4 s have not passed since the touch
