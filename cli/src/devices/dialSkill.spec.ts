@@ -106,6 +106,9 @@ working.
   the task to go on.
 - One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.
 - Never put a secret, a token or a file's content in the line: anyone near the desk can read it.
+- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
+  itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
+  open with what you did or found.
 - In your answer, write the whole ask: the question, your recommendation, whether you are proceeding or waiting, and
   what you did meanwhile. The person answers there. The command prints \`shown\`, \`no dial\` or \`limited\`: whichever it
   prints, your answer carries the ask.
@@ -115,12 +118,16 @@ working.
 `)
   })
 
-  // Claude Code's text was measured as it is: a change to it is a new eval round, never an accident.
+  // Each engine's text was measured as it is: a change to either is a new eval round, never an accident.
   it('Claude Code\'s text is pinned by its hash', () => {
-    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('fc577831333d9f1dbd4553660426f811e7bdb841f5dfcae06f71075ad751fad0')
+    expect(createHash('sha256').update(CLAUDE_SKILL).digest('hex')).toBe('81ccc6a218f218b904a437391cd13e15ef32cb390ad5a9f5b67e023a33ef56b9')
   })
 
-  it('Codex\'s text is Claude Code\'s with the ask first in the line, byte for byte', () => {
+  it('Codex\'s text is pinned by its hash', () => {
+    expect(createHash('sha256').update(CODEX_SKILL).digest('hex')).toBe('1813fd102d8876bb07930e9f7dcb73edf74213f17fd25a44f8ac8641cdb75132')
+  })
+
+  it('Codex\'s text is its own, byte for byte, and opens the line with the ask as Claude Code\'s does', () => {
     expect(CODEX_SKILL).toBe(`---
 name: dial
 description: ${JSON.stringify(DIAL_SKILL_DESCRIPTION)}
@@ -161,6 +168,9 @@ working.
     const file = /^---\n([\s\S]*?)\n---\n/.exec(CODEX_SKILL)
     expect(parse(file![1])).toEqual({ name: 'dial', description: DIAL_SKILL_DESCRIPTION })
     expect(CODEX_SKILL.split('\n').slice(0, 5)).toEqual(CLAUDE_SKILL.split('\n').slice(0, 5))
+    const askFirst = "- Every dial shows the line's first hundred letters first"
+    expect(CODEX_SKILL).toContain(askFirst)
+    expect(CLAUDE_SKILL).toContain(askFirst)
     expect(Buffer.byteLength(CODEX_SKILL)).toBeLessThan(4096)
   })
 
