@@ -23,6 +23,20 @@ static int width_of(const char *text, ht_need_line_t l)
     b[l.len] = 0;
     return ht_pro_width(&ph_rg_36, b);
 }
+// Field by field: ht_need_line_t and pod_hit_t have padding, whose bytes a compiler need not copy or keep.
+static bool lines_same(const ht_need_line_t *a, const ht_need_line_t *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (a[i].at != b[i].at || a[i].len != b[i].len) return false;
+    return true;
+}
+static bool hits_same(const pod_hit_t *a, const pod_hit_t *b, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (a[i].x != b[i].x || a[i].y != b[i].y || a[i].w != b[i].w || a[i].h != b[i].h || a[i].action != b[i].action ||
+            a[i].arg != b[i].arg || strcmp(a[i].id, b[i].id)) return false;
+    return true;
+}
 static bool lead_byte(char c) { return ((unsigned char)c & 0xc0) != 0x80; }
 // The lines put back together, with `sep` between them.
 static const char *join(const char *text, int n, const char *sep)
@@ -111,7 +125,7 @@ static void layout_max(void)
     memcpy(all, L, sizeof all);
     memset(L, 0xff, sizeof L);
     CHECK(ph_need_layout(t, L, 48) == 48);
-    CHECK(!memcmp(L, all, sizeof all));
+    CHECK(lines_same(L, all, 48));
     CHECK(L[48].at == 0xffff && L[48].len == 0xff);   // nothing written past max
 }
 
@@ -602,7 +616,7 @@ static void page_whole_text(void)
     CHECK(slot && slot->held && slot->lines == 0);
     draw_page();
     const int n = ph_need_layout(LONG_TEXT, L, 48);
-    CHECK(n > 8 && slot->lines == n && M.needs_lines == n && !memcmp(slot->line, L, sizeof L[0] * (size_t)n));
+    CHECK(n > 8 && slot->lines == n && M.needs_lines == n && lines_same(slot->line, L, n));
     CHECK(!text_run("Map XBT to BTC tonight?") && paper()->pro_height == HT_NEEDS_WINDOW + 56 && fade(false));
     char first[HT_TEXT_BYTES];
     memcpy(first, LONG_TEXT + L[0].at, L[0].len);
@@ -638,7 +652,7 @@ static void page_reply_scene(void)
         ph_talk_scene(&F2, "claude", "billing-migrate", sending, 1000, 5000);
         CHECK(S.count > 0 && S.count == S2.count && S.background == S2.background);
         CHECK(!memcmp(S.runs, S2.runs, sizeof S.runs[0] * S.count));
-        CHECK(F.hit_count == F2.hit_count && !memcmp(F.hits, F2.hits, sizeof F.hits[0] * F.hit_count));
+        CHECK(F.hit_count == F2.hit_count && hits_same(F.hits, F2.hits, F.hit_count));
         CHECK(!hit_of(POD_A_NEED_ASIDE) && (sending ? F.hit_count == 0 : F.hit_count == 1 && F.hits[0].action == POD_A_TALK && F.hits[0].w == POD_W));
     }
     // the row gone meanwhile: the scene stays
@@ -670,7 +684,7 @@ static void card_over_stack(void)
         ph_render(&F2, &N, &M, 5000);   // the screen as the glass shows it
         draw_page();                    // the card page alone
         CHECK(S2.count == S.count && S2.background == S.background && !memcmp(S2.runs, S.runs, sizeof S.runs[0] * S.count));
-        CHECK(F2.hit_count == F.hit_count && !memcmp(F2.hits, F.hits, sizeof F.hits[0] * F.hit_count));
+        CHECK(F2.hit_count == F.hit_count && hits_same(F2.hits, F.hits, F.hit_count));
         N.card.up = false;   // set aside: what is under it
         memset(&F2, 0, sizeof F2);
         ht_scene_clear(&S2, ht_rgb(PH_GROUND));
