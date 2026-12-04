@@ -33,7 +33,7 @@ const CHATGPT_FRONT = LINUX ? 'ChatGPT' : CODEX_APP
 /** The everyday daemon's port: a watch under test that reached it would tell this computer's dial. */
 const EVERYDAY_PORT = '18473'
 /** Every thread line the devices say: an outcome, never a title, a name or a thread. */
-const LINE = /^\[device\] thread · (moved|skipped · (echo|not in front|no match|ambiguous|no tile))$/
+const LINE = /^\[device\] thread · (moved|skipped · (echo|not in front|no match|ambiguous|no tile|shown))$/
 /** The app's bundle as the devices read it (`plutil`): its id and nothing else of the app. */
 const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

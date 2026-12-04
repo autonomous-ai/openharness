@@ -533,8 +533,9 @@ export interface CableHost {
   /** A hand turned the dial to an agent, whatever its pane or none, as it turned: never the dial's echo of a move the app
    *  asked for, which the focus guard drops first. */
   turned?(): void
-  /** What a local follow did to this dial: turned it to the agent, or found no tile for it on the ring it walks. */
-  localFollowed?(cause: FollowCause, outcome: 'moved' | 'no-tile'): void
+  /** What a local follow did to this dial: turned it to the agent, found no tile for it on the ring it walks, or found it
+   *  already shown. */
+  localFollowed?(cause: FollowCause, outcome: 'moved' | 'no-tile' | 'shown'): void
   /** The agent this dial shows changed: as its ring last drew it and its id, or null for none. `dial` is the session that
    *  says so, which is how a host tells two dials apart. */
   dialShows?(dial: object, agent: DialAgent | null, agentId: string | null): void
@@ -4270,8 +4271,9 @@ export class CableSession {
     // any cause, even a later one for the agent already shown.
     const generation = ++this.followGeneration
     const swipe = this.swipeGeneration
-    // Already there: a stuck engine repeating its event costs no list read.
-    if (agentId === this.desiredFocus && !this.appFocusUnsent) return
+    // Already there: a stuck engine repeating its event costs no list read. Still told, as a host gives each thread report
+    // one outcome.
+    if (agentId === this.desiredFocus && !this.appFocusUnsent) return this.host.localFollowed?.(cause, 'shown')
     const { agents } = await this.agentSnapshot()
     // Unplugged during the read: the move would send nothing, and a move that never happened is not counted.
     if (!this.isConnected || generation !== this.followGeneration || swipe !== this.swipeGeneration) return

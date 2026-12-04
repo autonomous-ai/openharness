@@ -123,8 +123,9 @@ export interface CableHostWiring {
   /** A hand turned a dial to an agent, of any app or none, as it turned: a settle of the app in front then follows
    *  nothing the dial has left. */
   turned?: () => void
-  /** What came of a local follow, by its cause: the dial moved to its agent, or its list had no tile for it. */
-  localFollowed?: (cause: FollowCause, outcome: 'moved' | 'no-tile') => void
+  /** What came of a local follow, by its cause: the dial moved to its agent, its list had no tile for it, or it already
+   *  showed it. */
+  localFollowed?: (cause: FollowCause, outcome: 'moved' | 'no-tile' | 'shown') => void
   /** The agent the dial that moved last shows, or null once that dial shows none: Orca's Harness Device plugin. */
   dialShows?: (agent: DialAgent | null) => void
   /**
@@ -954,7 +955,7 @@ export class DaemonCableHost implements CableHost {
     return this.filter.latestFront()
   }
 
-  localFollowed(cause: FollowCause, outcome: 'moved' | 'no-tile'): void {
+  localFollowed(cause: FollowCause, outcome: 'moved' | 'no-tile' | 'shown'): void {
     this.wiring.localFollowed?.(cause, outcome)
   }
 
