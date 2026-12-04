@@ -163,7 +163,7 @@ WINDOWS_ENGINE_PATHS = ("cli/src/lib/engineProcess.ts", "cli/src/lib/engineLines
 WINDOWS_SPEC_FOLDER_IMPORTS = (
     "cli/src/cloud/bridge.ts", "cli/src/core/agents/create.ts", "cli/src/core/agents/heldLaunches.ts",
     "cli/src/dsh/preparation.ts", "cli/src/dsh/shell.ts", "cli/src/harnessd/platform.ts", "cli/src/localWsServer.ts",
-    "cli/src/testing/sourceFiles.ts",
+    "cli/src/testing/fakePid.ts", "cli/src/testing/sourceFiles.ts",
     *(f"cli/src/engines/{name}.ts" for name in ("claude/lists", "codex/hookContract", "commandcode/contract",
                                                  "copilot/contract", "hooks", "kit/homeAdoption", "kit/nativeEvidence",
                                                  "kit/nativeHookFiles", "kit/notifyHooks", "nativeHooks",
