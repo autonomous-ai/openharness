@@ -64,7 +64,7 @@ static int find(const char *id) { return !strcmp(id,"a") ? 0 : b_known && !strcm
 static question_submit_t packet;
 static uint32_t now=100,random_value=1;
 static int gesture;
-static void ht_gesture_guard(int *g,uint32_t time) { (void)g;(void)time; }
+static void ht_gesture_guard(int *g,uint32_t time) { *g=(int)time; }
 static bool congested,transport_ok=true,pending_receipt;
 static action_t queued;
 static int queued_answers,sent_answers,removed,notices,reads;
@@ -230,14 +230,18 @@ int main(int argc,char **argv) {
     congested=false;act(A_ANSWER,0);assert(s.q.pending && queued_answers==1);
     act(A_ANSWER,0);assert(queued_answers==1);work(queued);
     assert(sent_answers==1 && sent_choices[0]==2 && s.q.pending && s.q.valid); // USB write is not completion.
-    receipt("old-token",true);assert(s.q.pending && !removed);
+    gesture=0;receipt("old-token",true);assert(s.q.pending && !removed);
     pending_receipt=true;receipt("token-a",true);assert(s.q.pending && s.q.valid && !removed);pending_receipt=false;
     receipt("token-a",false);assert(s.q.pending && s.q.uncertain && s.q.error[0]);render(dir,"refused");
+    assert(!gesture); // None of these moved the screen, so none guards it.
     act(A_ANSWER,0);assert(queued_answers==1);
     reset(true);act(A_QUESTION_CHOICES,0);act(A_CHOICE,0);act(A_CHOICE,2);
     act(A_QUESTION_REVIEW,0);assert(!strcmp(s.q.item[0].answer,"This file only\n\nLeave it as it is"));
     render(dir,"multi-review");act(A_ANSWER,0);work(queued);assert(sent_choices[0]==5);
-    receipt("token-a",true);assert(!s.q.valid && s.view==HOME && removed==1);
+    gesture=0;receipt("token-a",true);assert(!s.q.valid && s.view==HOME && removed==1);
+    assert(gesture==(int)now); // The receipt moved the screen home: a tap on its way must not start a voice.
+    reset(false);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);act(A_QUESTION_REVIEW,0);act(A_ANSWER,0);work(queued);
+    view(HOME);gesture=0;receipt("token-a",true);assert(!s.q.valid && s.view==HOME && !gesture); // Already left.
     reset(false);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);act(A_QUESTION_REVIEW,0);act(A_ANSWER,0);
     action_t old=queued;ui_question_close("a","old-question");assert(s.q.valid);
     ui_question_show("b","Other","M2","q-b",NULL,false);assert(s.q.valid && s.q.pending && !strcmp(s.q.agent,"a"));
@@ -255,7 +259,8 @@ int main(int argc,char **argv) {
     spoken("token-a","Late");assert(s.view==HOME && !s.q.item[0].draft[0]);
     // A new question of the agent replacing it still says "Question changed": the alert to open again is the new one.
     reset(false);recording();ui_question_show("a","Research","M2","q-new",NULL,false);
-    spoken("token-a","Late");assert(s.view==MESSAGE && !strcmp(s.title,"Question changed") && !s.voice_open);
+    gesture=0;spoken("token-a","Late");assert(s.view==MESSAGE && !strcmp(s.title,"Question changed") && !s.voice_open);
+    assert(gesture==(int)now); // The screen moved by itself: a finger already on its way must not act on it.
     reset(false);view(HOME);state("a",s.q.fetch,"token-a",false,long_question);assert(s.view==HOME);
     reset(false);s.view=MESSAGE;visit.available=true;strcpy(visit.agent,"b");b_known=false;
     ui_focus_project("b");assert(!strcmp(s.pending_focus,"b") && s.view==MESSAGE);

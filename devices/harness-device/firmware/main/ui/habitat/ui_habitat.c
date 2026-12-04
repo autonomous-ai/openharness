@@ -5159,7 +5159,8 @@ void ui_answer_receipt(const cJSON *p)
         if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p,"ok"))) {
             if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p,"pending"))) { display_unlock(); return; }
             s.q.valid=s.q.pending=false; s.q.revision++; notice_remove_question(s.q.agent);
-            if (question_view(s.view)) view(HOME);
+            // The person waits on Send, so a finger may already be on its way: guard home's tap that starts a voice.
+            if (question_view(s.view)) { view(HOME); ht_gesture_guard(&gesture, ms()); }
             notice_sync_view();
         } else {
             s.q.uncertain=true;
@@ -5567,6 +5568,7 @@ void ui_voice_question(const cJSON *p)
         !cJSON_IsString(token) || strcmp(token->valuestring,s.q.token) ||
         !cJSON_IsNumber(index) || index->valuedouble!=s.voice_question_index || s.q.index!=s.voice_question_index) {
         voice_close(); COPY(s.title,"Question changed"); COPY(s.message,"Open the alert again."); view(MESSAGE);
+        ht_gesture_guard(&gesture,ms());
         display_unlock(); return;
     }
     question_item_t *q=&s.q.item[s.q.index];
