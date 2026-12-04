@@ -1295,7 +1295,7 @@ export class DaemonCableHost implements CableHost {
       }
       return this.startDesktop(machineId, agentId, this.wiring.launchDesktop)
     }
-    this.wiring.log(`cable: open ${machineId}/${agentId} (${reason ?? 'notification'})`)
+    this.wiring.log(`cable: open ${machineId}/${agentId} (${reason ?? (swipe ? 'swipe' : 'notification')})`)
     this.wiring.opened?.(machineId, agentId, reason)
     // With no window, nothing hears the open.
     if (counted) this.openEnded(agentId, this.swarms ? { outcome: 'ok' } : { outcome: 'failed', code: 'desktop_no_window' })
