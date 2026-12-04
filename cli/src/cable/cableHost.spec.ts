@@ -1026,6 +1026,26 @@ describe('the dial with no window: this computer\'s agents', () => {
     ])
   })
 
+  // A Pro's sideways swipe (docs/plans/2026-12-04-pro-swipe-not-answer-design.md) opens as a tap does, and is no tap for
+  // the dial's counts: swiping past an agent that waits must not read as answering it on the dial.
+  it('a swipe opens an agent of any app and is no tap: neither tell, and no open end', async () => {
+    const opened = vi.fn()
+    const tapped = vi.fn()
+    const tappedUnlisted = vi.fn()
+    const openEnded = vi.fn()
+    const focus = vi.fn(async (_agent: HostAgent) => true)
+    const host = new DaemonCableHost(wiring({ sessions, opened, tapped, tappedUnlisted, openEnded }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, { ...observed([observedAgent({ id: 'o1', host: 'orca' })]), focus }]))
+    onTab(host, ['h1'])
+    await host.listAgentSnapshot()
+    for (const id of ['o1', 'h1', 'ghost']) await host.openAgent(id, undefined, undefined, true)
+    expect(focus.mock.calls.map(([agent]) => agent.id)).toEqual(['o1'])
+    expect(opened.mock.calls).toEqual([['mine', 'h1', undefined]])
+    expect(tapped).not.toHaveBeenCalled()
+    expect(tappedUnlisted).not.toHaveBeenCalled()
+    expect(openEnded).not.toHaveBeenCalled()
+  })
+
   it('an agent no list holds is described by its notice', async () => {
     const noticeFrom = vi.fn((id: string) => id === 'n1' ? { name: 'api', engine: 'codex', machine: 'Mac' } : undefined)
     const host = new DaemonCableHost(wiring({ sessions, noticeFrom }), fleetOf([]))
@@ -1320,6 +1340,76 @@ describe('the dial with no window: this computer\'s agents', () => {
       onTab(host, ['h1'])
       await expect(Promise.resolve(host.openAgent('h1'))).resolves.toBeUndefined()
       expect(w.opened).toHaveBeenCalledWith('mine', 'h1', undefined)
+    })
+
+    // A Pro's sideways swipe opens as a tap does and is no tap: it counts no open end, however its open ends.
+    it('a swipe the other app did not open answers the dial and counts no end', async () => {
+      const openEnded = vi.fn()
+      const { host } = await setup({ openEnded })
+      host.setRegistry(new HostRegistry([host.harness, outsideApp(false)]))
+      await host.listAgentSnapshot()
+      expect(await host.openAgent('o1', undefined, undefined, true)).toEqual({ ok: false, error: 'Ghostty did not open it.' })
+      host.setRegistry(new HostRegistry([host.harness, { ...outsideApp(true), focus: async () => { throw new Error('gone') } }]))
+      await host.listAgentSnapshot()
+      await expect(host.openAgent('o1', undefined, undefined, true)).rejects.toThrow('gone')
+      expect(openEnded).not.toHaveBeenCalled()
+    })
+
+    it('a swipe with no window starts Desktop as a tap does and counts none of its ends', async () => {
+      const openEnded = vi.fn()
+      const { host, w } = await setup({ openEnded })
+      expect(await host.openAgent('h1', undefined, undefined, true)).toBeUndefined()
+      expect(w.launchDesktop).toHaveBeenCalledTimes(1)
+      onTab(host, [])
+      expect(vi.mocked(w.opened!).mock.calls).toEqual([['mine', 'h1']])
+      const late = await setup({ openEnded })
+      await late.host.openAgent('h1', undefined, undefined, true)
+      late.timers[0].run()
+      expect(late.w.desktopTimedOut).toHaveBeenCalledTimes(1)
+      const failed = await setup({ openEnded, launchDesktop: async () => false })
+      expect(await failed.host.openAgent('h1', undefined, undefined, true)).toEqual({ ok: false, error: 'Harness did not open it.' })
+      expect(openEnded).not.toHaveBeenCalled()
+    })
+
+    // The last open wins, a swipe's too: the tap it ends is counted, and a swipe a later tap ends is not.
+    it('a swipe ends a tap waiting for Desktop, which counts its end; a later tap ends a waiting swipe, which counts none', async () => {
+      const openEnded = vi.fn()
+      const { host } = await setup({ openEnded })
+      await host.openAgent('h1')
+      await host.openAgent('h2', undefined, undefined, true)
+      expect(openEnded.mock.calls).toEqual([['h1', { outcome: 'failed', code: 'desktop_no_window' }]])
+      const swipeFirst = vi.fn()
+      const swiped = await setup({ openEnded: swipeFirst })
+      await swiped.host.openAgent('h1', undefined, undefined, true)
+      await swiped.host.openAgent('h2')
+      onTab(swiped.host, [])
+      expect(swipeFirst.mock.calls).toEqual([['h2', { outcome: 'ok' }]])
+    })
+
+    // A known limit of the spec: the swipe is the last open, so the tap it supersedes counts no end, and the swipe none.
+    it('a tap waiting in its source is superseded by a later swipe: neither counts an open end', async () => {
+      const openEnded = vi.fn()
+      const { host } = await setup({ openEnded })
+      let land!: () => void
+      const landed = new Promise<void>((resolve) => { land = resolve })
+      const opened: string[] = []
+      const waits: HostSource = { ...outsideApp(true), focus: async (agent, latest) => {
+        await landed
+        if (!latest()) return 'superseded'
+        opened.push(agent.id)
+        return true
+      } }
+      const other: HostSource = { id: 'claude-app', list: () => [observedAgent({ id: 'c1' })],
+        capabilities: () => ({ status: true, voice: false, focus: true, answer: false }),
+        focus: async (agent) => { opened.push(agent.id); return true } }
+      host.setRegistry(new HostRegistry([host.harness, waits, other]))
+      await host.listAgentSnapshot()
+      const tappingA = host.openAgent('o1')
+      expect(await host.openAgent('c1', undefined, undefined, true)).toBeUndefined()
+      land()
+      expect(await tappingA).toBe('superseded')
+      expect(opened).toEqual(['c1'])
+      expect(openEnded).not.toHaveBeenCalled()
     })
   })
 })
