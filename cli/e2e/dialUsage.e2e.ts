@@ -41,7 +41,7 @@ import { DIAL_RETIRED_METRICS, DIAL_USAGE_FILE, DIAL_WAITING_TIMES } from '../sr
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
-import { acrossDays } from './harness/dialUsageDays.js'
+import { acrossDays, takenDays } from './harness/dialUsageDays.js'
 import { FakeBackend } from './harness/fakeBackend.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
 import { Outside } from './harness/outsideAgent.js'
@@ -95,12 +95,14 @@ describe('the dial\'s usage counts', () => {
     return acrossDays(byDay)[metric] ?? 0
   }
   const usageFile = (): string => join(d.dataDir, DIAL_USAGE_FILE)
-  /** What the gateway's queue (gateway/productUsage.ts, a file per account) has taken of the devices' days. */
+  /** What the gateway's queue (gateway/productUsage.ts, a file per account) has taken of the devices' days, a day it
+   *  closed included (takenDays). */
   const taken = (): Record<string, number> => {
     const folder = join(d.dataDir, 'product-usage')
     const queues = existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.json')) : []
-    return Object.assign({}, ...queues.map((name) =>
-      acrossDays((JSON.parse(readFileSync(join(folder, name), 'utf8')) as { dial?: { sent?: Record<string, Record<string, number>> } }).dial?.sent)))
+    const days = (JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days
+    return Object.assign({}, ...queues.map((name) => acrossDays(takenDays((JSON.parse(readFileSync(join(folder, name), 'utf8')) as {
+      dial?: { sent?: Record<string, Record<string, number>>; closedThrough?: string | null } }).dial, days))))
   }
   /** A window with the agent on a tab, so a tap on the dial is handed to it. */
   const openWindow = async (): Promise<LocalClient> => {
