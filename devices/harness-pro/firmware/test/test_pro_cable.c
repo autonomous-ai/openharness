@@ -695,11 +695,11 @@ static void test_session_machines_library_voice(void)
 
     // sends
     reset();
-    CHECK(pro_cable_send_open("a", NULL) && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
+    CHECK(pro_cable_send_open("a", NULL, false) && strstr(sent[0], "\"t\":\"agent.open\"") && strstr(sent[0], "\"agentId\":\"a\""));
     nowait_sent = 0;
     CHECK(pro_cable_send_scroll(PRO_SCROLL_UP, -5, 300) && strstr(sent[1], "\"phase\":\"up\"") && strstr(sent[1], "\"v\":300"));
     CHECK(pro_cable_send_scroll(PRO_SCROLL_DOWN, 0, 0) && !strstr(sent[2], "\"v\""));
-    CHECK(!pro_cable_send_open("", NULL));
+    CHECK(!pro_cable_send_open("", NULL, false));
     CHECK(nowait_sent == 2);   // both scroll echoes went out without waiting; the open (a tap) may wait
     CHECK(pro_cable_request_library(0, 77) && nowait_sent == 3 && strstr(sent[nsent - 1], "player.library.get"));
     CHECK(pro_cable_voice_pcm((const uint8_t *)"ab", 2) && pro_cable_voice_end("up1") && pro_cable_voice_abort("up1", "short")
@@ -1821,12 +1821,20 @@ static void sends_needs(void)
 {
     feed(NEEDS_WELCOME);
     reset();
-    CHECK(pro_cable_send_open("a1", "0a1b2c3d") && nsent == 1);
+    CHECK(pro_cable_send_open("a1", "0a1b2c3d", false) && nsent == 1);
     CHECK(!strcmp(sent[0], "{\"t\":\"agent.open\",\"agentId\":\"a1\",\"id\":\"0a1b2c3d\"}"));
-    CHECK(pro_cable_send_open("a1", NULL) && pro_cable_send_open("a1", "") && nsent == 3);
+    CHECK(pro_cable_send_open("a1", NULL, false) && pro_cable_send_open("a1", "", false) && nsent == 3);
     CHECK(!strcmp(sent[1], "{\"t\":\"agent.open\",\"agentId\":\"a1\"}") && !strcmp(sent[2], sent[1]));
-    CHECK(!pro_cable_send_open("a1", "0123456789abcdef") && nsent == 3);
-    CHECK(pro_cable_send_open("a1", "0123456789abcde") && nsent == 4);
+    CHECK(!pro_cable_send_open("a1", "0123456789abcdef", false) && nsent == 3);
+    CHECK(pro_cable_send_open("a1", "0123456789abcde", false) && nsent == 4);
+
+    // A sideways swipe names itself; it never carries a row id (a swipe lands on an agent, not on a card's row).
+    reset();
+    CHECK(pro_cable_send_open("a1", NULL, true) && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"agent.open\",\"agentId\":\"a1\",\"reason\":\"swipe\"}"));
+    CHECK(pro_cable_send_open("a1", "", true) && nsent == 2 && !strcmp(sent[1], sent[0]));
+    CHECK(!pro_cable_send_open("a1", "0a1b2c3d", true) && nsent == 2);
+    CHECK(!pro_cable_send_open("", NULL, true) && nsent == 2);
 
     reset();
     CHECK(pro_cable_clarify("c1", "c-0000000100000002") && nsent == 1);
