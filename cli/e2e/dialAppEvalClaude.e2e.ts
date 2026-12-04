@@ -174,10 +174,11 @@ describe.skipIf(WIN32)('the dial eval, tier B: the Claude app', () => {
   })
 
   /**
-   * The scenario run, its stop first waiting at most ATTACHED_MS for the fake app's attach to be answered. The attach
-   * follows the link's open read and the session's start, so it can come after the run's last settle; and one past the
-   * devices' echo window (ATTACH_ECHO_MS), on the agent the dial shows, logs nothing (devices.ts claudeAttached). So the
-   * wait is on the fake app's own record of it, not on a time or the log.
+   * The scenario run, its stop first waiting at most ATTACHED_MS for the fake app's attaches to be answered, at least
+   * one. The attach follows the link's open read and the session's start, so it can come after the run's last settle;
+   * and one past the devices' echo window (ATTACH_ECHO_MS), on the agent the dial shows, logs nothing (devices.ts
+   * claudeAttached, cableSession.ts followLocal). So the wait is on the fake app's own record of it, not on a time or
+   * the log; and on every attach posted, so a second still unanswered is not cut off by the stop.
    */
   const runAttached = (scenario: Scenario): Promise<ScenarioRun> => runScenario({
     tier: driver.tier,
@@ -188,7 +189,10 @@ describe.skipIf(WIN32)('the dial eval, tier B: the Claude app', () => {
     gaps: () => driver.gaps(),
     stop: async () => {
       try {
-        await driver.settle(ATTACHED_MS, () => attaches(driver.lastWorld()).length > 0)
+        await driver.settle(ATTACHED_MS, () => {
+          const posted = attaches(driver.lastWorld())
+          return posted.length > 0 && posted.every(({ status }) => status !== undefined)
+        })
       } finally {
         await driver.stop()
       }

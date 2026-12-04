@@ -91,8 +91,9 @@ interface FakeApp {
   /** Ended: a link run after it reaches no app. */
   closed: boolean
 }
-/** One attach the mod posted: the session and its id, and the devices' answer. */
-interface Attach { key: SessionKey; sessionId: string; status: number }
+/** One attach the mod posted: the session and its id, and the devices' answer once it came. Kept from the post, so one
+ *  still unanswered as a test reads the record is seen, a second at a scenario's stop or one the devices never answer. */
+interface Attach { key: SessionKey; sessionId: string; status?: number }
 interface State {
   app?: FakeApp
   /** The sessions the app's quit ended, for its relaunch. */
@@ -113,8 +114,9 @@ const stateOf = (world: TierBWorld): State => {
   return state
 }
 /**
- * Each attach the mod posted in [world], in order, with the devices' answer. An attach past the devices' echo window
- * (ATTACH_ECHO_MS) on the agent the dial already shows logs nothing, by design: a test waits on this record, not the log.
+ * Each attach the mod posted in [world], in order, with the devices' answer once it came. An attach past the devices'
+ * echo window (ATTACH_ECHO_MS) on the agent the dial already shows logs nothing, by design (cableSession.ts followLocal,
+ * "Already there"): a test waits on this record, not the log.
  */
 export const attaches = (world: TierBWorld): readonly Attach[] => stateOf(world).attaches
 /** The link the devices make for a Claude app session (cable/hosts/claudeApp.ts). */
@@ -329,11 +331,13 @@ function installMod(d: IsolatedDaemon): void {
 async function attach(world: TierBWorld, key: SessionKey): Promise<void> {
   const socket = await devicesSocket(world)
   const sessionId = world.session(key).id
+  const posted: Attach = { key, sessionId }
+  stateOf(world).attaches.push(posted)
   const answer = await fetchOverSocket(socket)('http://localhost/', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ type: 'attach', sessionId }),
   })
-  stateOf(world).attaches.push({ key, sessionId, status: answer.status })
+  posted.status = answer.status
   if (answer.status !== 204) throw new Error(`the mod's attach was answered ${answer.status}`)
 }
 
