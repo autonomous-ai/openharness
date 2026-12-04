@@ -1,8 +1,10 @@
 import { expect, it } from 'vitest'
 
 // The helper lives with the e2e harness, outside this package's rootDir: imported by path, as fakeDial.spec.ts does.
-const { acrossDays } = await import('../../e2e/harness/dialUsageDays.js' as string) as {
-  acrossDays(byDay: Record<string, Record<string, number>> | undefined): Record<string, number>
+type Days = Record<string, Record<string, number>>
+const { acrossDays, takenDays } = await import('../../e2e/harness/dialUsageDays.js' as string) as {
+  acrossDays(byDay: Days | undefined): Record<string, number>
+  takenDays(dial: { sent?: Days; closedThrough?: string | null } | undefined, days: Days): Days
 }
 
 it('sums a count a run split over two days', () => {
@@ -19,4 +21,16 @@ it('keeps a flag present on both days at 1', () => {
 it('gives nothing for no days', () => {
   expect(acrossDays(undefined)).toEqual({})
   expect(acrossDays({})).toEqual({})
+})
+
+it('takes a day the gateway closed, which its queue no longer holds as sent, as the devices\' file holds it', () => {
+  const file = { '2026-12-03': { dial_open_ok: 1 }, '2026-12-04': { dial_open_ok: 1 } }
+  expect(takenDays({ sent: { '2026-12-04': { dial_open_ok: 1 } }, closedThrough: '2026-12-03' }, file)).toEqual(file)
+})
+
+it('takes an open day as the queue sent it, and nothing of a day neither sent nor closed', () => {
+  const file = { '2026-12-03': { dial_open_ok: 2 }, '2026-12-04': { dial_open_ok: 1 } }
+  expect(takenDays({ sent: { '2026-12-03': { dial_open_ok: 1 } }, closedThrough: '2026-12-02' }, file))
+    .toEqual({ '2026-12-03': { dial_open_ok: 1 } })
+  expect(takenDays(undefined, file)).toEqual({})
 })
