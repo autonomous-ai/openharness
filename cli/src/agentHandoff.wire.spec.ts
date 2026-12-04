@@ -186,6 +186,9 @@ describe('agent_handoff_prepare, socket + real provider', () => {
       await vi.advanceTimersByTimeAsync(60_000)
       expect(await reply('r1')).toMatchObject({ requestId: 'r1', error: 'TIMEOUT', held: true, retryable: true })
     } finally {
+      // r1's deadline is on this clock and the in-flight map is the module's: dropping the clock with the deadline
+      // pending, after a failed expectation above, held agent-1 in flight and failed five later tests CHANGE_CONFLICT.
+      await vi.runOnlyPendingTimersAsync()
       vi.useRealTimers()
     }
     expect(existsSync(join(ws, '.harness'))).toBe(false)
