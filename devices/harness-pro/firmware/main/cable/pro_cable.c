@@ -275,11 +275,13 @@ void fw_update_send_error(const char *message)
 // A Needs you row's id as the daemon sent it: 1..15 B (handle_needs). NULL or "" is no row.
 static bool row_fits(const char *id) { return !id || strlen(id) < sizeof ((ht_need_t *)0)->id; }
 
-bool pro_cable_send_open(const char *agent_id, const char *row_id)
+bool pro_cable_send_open(const char *agent_id, const char *row_id, bool swipe)
 {
-    if (!agent_id || !agent_id[0] || !row_fits(row_id)) return false;
+    // A swipe lands on an agent, never on a card's row: a row id with it would make the daemon read a tap on that row.
+    if (!agent_id || !agent_id[0] || !row_fits(row_id) || (swipe && row_id && row_id[0])) return false;
     cJSON *root = msg("agent.open");
     msg_string(&root, "agentId", agent_id);
+    if (swipe) msg_string(&root, "reason", "swipe");
     // Absent for a tap on an agent: the daemon reads the frame exactly as before.
     if (row_id && row_id[0]) msg_string(&root, "id", row_id);
     return send_json(root);
