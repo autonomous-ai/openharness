@@ -76,6 +76,7 @@ import { claudeAppFixture } from '../testing/claudeAppFixture.js'
 import { codexAppFixture } from '../testing/codexAppFixture.js'
 import { cmuxEventLine, fakeCmux, fakeCmuxLog, touchStore } from '../testing/fakeCmux.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { fakePid } from '../testing/fakePid.js'
 import { herdrAppStatus } from '../testing/herdrAppStatus.js'
 import { RECORDED_KITTY } from '../testing/recordedKitty.js'
 import { RECORDED_ORCA_AGENTS, RECORDED_ORCA_WORKTREES } from '../testing/recordedOrca.js'
@@ -4834,40 +4835,48 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
       noOther()
     })
 
-    // Zellij's outer lookup (zellij.ts createZellijOuter); its walk is zellij.spec.ts's.
-    it('an agent in Zellij is on the page of the app that holds the session\'s one client', async () => {
+    /** The agent (4242) under Zellij's server, and the client in a Terminal tab, under the home the devices read apps in;
+     *  its pids are none a system gives, as the lookup drops a client whose parent is this worker (#4751). */
+    const IN_ZELLIJ = { callerPid: fakePid(4242) }
+    const inZellij = (terminal: string): ProcessRow[] => [
+      { pid: fakePid(4242), ppid: fakePid(4000), tty: 'ttys005', executable: 'claude' },
+      { pid: fakePid(4000), ppid: fakePid(3900), tty: 'ttys005', executable: 'zsh' }, { pid: fakePid(3900), ppid: 1, executable: 'zellij' },
+      { pid: fakePid(4300), ppid: fakePid(4298), tty: 'ttys002', executable: 'zellij' },
+      { pid: fakePid(4298), ppid: 1, executable: join(terminal, 'Contents', 'MacOS', 'Terminal') },
+    ]
+    /** The agent in Zellij, attached from a Terminal tab: it is on the page of the app that holds the client. */
+    const onClientsPage = async () => {
       const terminal = join(homedir(), 'Applications', 'Terminal.app')
-      readers.processes.mockResolvedValue([
-        { pid: 4242, ppid: 4000, tty: 'ttys005', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys005', executable: 'zsh' },
-        { pid: 3900, ppid: 1, executable: 'zellij' },
-        // The client, in its Terminal tab: under the home the devices read apps in.
-        { pid: 4300, ppid: 4298, tty: 'ttys002', executable: 'zellij' },
-        { pid: 4298, ppid: 1, executable: join(terminal, 'Contents', 'MacOS', 'Terminal') },
-      ])
+      readers.processes.mockResolvedValue(inZellij(terminal))
       readers.bundleId.mockImplementation(async (bundle) => bundle === terminal ? 'com.apple.Terminal' : undefined)
       const { port } = startHere({ orca: { ...mac, run: async (file, args, timeoutMs) => {
         orcaRuns.push([file, args, timeoutMs])
         return { code: 0, stdout: args.includes('list-clients') ? 'CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND\n1         terminal_0     N/A            \n' : '' }
       } } })
-      port.observed(hook('session-start', { hostHints: ZELLIJ }))
+      port.observed(hook('session-start', { ...IN_ZELLIJ, hostHints: ZELLIJ }))
       attach(port)
       await eventually(() => expect(said()).toEqual(['[device] zellij client · found']))
       expect(orcaRuns).toEqual([zellijAsked('list-clients')])
       const apps = (await host().listAgentSnapshot({ apps: true })).apps?.apps
       expect(apps).toContainEqual(expect.objectContaining({ id: 'terminal-app', count: 1 }))
       expect(apps?.map(({ id }) => id)).not.toContain('zellij')
+    }
+
+    // Zellij's outer lookup (zellij.ts createZellijOuter); its walk is zellij.spec.ts's.
+    it('an agent in Zellij is on the page of the app that holds the session\'s one client', onClientsPage)
+
+    // A worker's own pid can be any small one (1000 on the Windows arm64 runner, #4751): the client's parent's too.
+    it('an agent in Zellij is on its client\'s app\'s page whatever small pid this process has', async () => {
+      const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
+      Object.defineProperty(process, 'pid', { ...pid, value: 4298 })
+      try { await onClientsPage() } finally { Object.defineProperty(process, 'pid', pid) }
     })
 
     // A Zellij server started in a tmux pane gives its panes that pane's TMUX_PANE, and keeps it after the person
     // attaches from a Terminal tab: tmux's lookup finds no app there, and Zellij's is asked next (outer.ts firstOuter).
     it('an agent in Zellij whose hints still name a tmux pane is on the page of the app that holds Zellij\'s client', async () => {
       const terminal = join(homedir(), 'Applications', 'Terminal.app')
-      readers.processes.mockResolvedValue([
-        { pid: 4242, ppid: 4000, tty: 'ttys005', executable: 'claude' }, { pid: 4000, ppid: 3900, tty: 'ttys005', executable: 'zsh' },
-        { pid: 3900, ppid: 1, executable: 'zellij' },
-        { pid: 4300, ppid: 4298, tty: 'ttys002', executable: 'zellij' },
-        { pid: 4298, ppid: 1, executable: join(terminal, 'Contents', 'MacOS', 'Terminal') },
-      ])
+      readers.processes.mockResolvedValue(inZellij(terminal))
       readers.bundleId.mockImplementation(async (bundle) => bundle === terminal ? 'com.apple.Terminal' : undefined)
       const { port } = startHere({ orca: { ...mac, run: async (file, args, timeoutMs) => {
         orcaRuns.push([file, args, timeoutMs])
@@ -4876,7 +4885,7 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
           : args.includes('list-clients') ? 'CLIENT_ID ZELLIJ_PANE_ID RUNNING_COMMAND\n1         terminal_0     N/A            \n' : ''
         return { code: 0, stdout }
       } } })
-      port.observed(hook('session-start', { hostHints: { ...ZELLIJ, TMUX_PANE: '%3' } }))
+      port.observed(hook('session-start', { ...IN_ZELLIJ, hostHints: { ...ZELLIJ, TMUX_PANE: '%3' } }))
       attach(port)
       await eventually(() => expect(said()).toEqual(['[device] tmux client · none', '[device] zellij client · found']))
       expect(orcaRuns.map(([file, args]) => [file, args.includes('list-clients') ? 'list-clients' : args[0]]))
