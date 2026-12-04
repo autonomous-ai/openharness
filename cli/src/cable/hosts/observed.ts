@@ -1426,7 +1426,10 @@ export class ObservedSource implements HostSource {
    * hints carry that multiplexer's own variable (NEST_VARIABLE): the last confirmation then stands until the new ask
    * answers, as for the same caller, since a resume's new caller in the same herdr left herdr's ring for its lookup's
    * length and came back at its end, and two at once emptied herdr's page, the dial falling back to the app in front
-   * (eval I14, 2026-11-25).
+   * (eval I14, 2026-11-25). An answer that could not read whether the multiplexer made the caller's terminal (`unread`:
+   * tmux not answering, the process table or a tty not read) leaves a confirmed multiplexer and its place as they were:
+   * a tmux that did not answer at a turn's start took an agent off tmux's page (backlog 2026-11-30, pro-app-swipe
+   * point 5). With none confirmed yet it lands as an answer that found none.
    * Whether it is nested: its caller's tty is then the multiplexer's pane's, which no tab holds, so it is never read and
    * an old one goes.
    */
@@ -1465,11 +1468,14 @@ export class ObservedSource implements HostSource {
   }
 
   /** What [ask] learnt lands while it is the latest ask and the session lives: its multiplexer [nest] (none: its hints'
-   *  host), and the client's [place] once its steps end. A multiplexer told with nothing new changes nothing. */
+   *  host), and the client's [place] once its steps end. A multiplexer told with nothing new changes nothing, nor does a
+   *  place `unread` with no multiplexer while one is confirmed: its lookup could not tell (backlog 2026-11-30,
+   *  pro-app-swipe point 5). */
   private landOuter(
     entry: Entry, ask: NonNullable<Entry['outerAsk']>, nest: Nest | undefined, place?: Awaited<NonNullable<ReturnType<OuterLookup>>>,
   ): void {
     if (entry.outerAsk !== ask || !this.live(entry)) return
+    if (place?.unread && !nest && entry.agent.nest) return
     if (place) {
       ask.landed = true
       entry.outer = place.app ? { app: place.app, tty: place.tty, pid: place.pid } : undefined
