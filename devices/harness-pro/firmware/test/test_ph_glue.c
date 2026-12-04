@@ -2693,7 +2693,7 @@ static void tap_pane_row_own_agent(void) {
     CHECK(pod_ui_needs_take(&U, 1000));
     render(2000);
     pod_out_t o = tap_(360, LETTER_Y, 2000);
-    CHECK(!pod_ui_card_up(&U) && o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && o.row[0] == 0);
+    CHECK(!pod_ui_card_up(&U) && o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a3") && o.row[0] == 0 && !o.swipe);
     CHECK(on_agent("a3"));
 }
 

@@ -156,12 +156,37 @@ static void leave_case(pod_action_t a, int want_depth, const char *want_agent) {
     to_agent(0, 1);                               // a2
     CHECK(act(POD_A_TALK, 0, 100).fx == POD_FX_VOICE_BEGIN);
     pod_out_t o = act(a, 0, 200);
-    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2"));
+    CHECK(o.fx == POD_FX_VOICE_ABORT && !strcmp(o.agent, "a2") && !o.swipe);
     CHECK(N.depth == want_depth);
     if (want_agent) CHECK(top()->view != POD_V_TALK && !strcmp(top()->agent, want_agent));
     // nothing more is emitted, and an END never comes after
     CHECK(act(POD_A_NONE, 0, 300).fx == POD_FX_NONE);
     CHECK(N.send_started_ms == 0 && N.sent_agent[0] == 0);
+}
+
+// Only a sideways swipe's open is marked, so the cable can tell it from a tap.
+static void nav_test_open_swipe_flag(void) {
+    fresh();
+    to_agent(0, 0);
+    pod_out_t o = act(POD_A_NEXT, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a2") && o.swipe);
+    o = act(POD_A_PREV, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "a1") && o.swipe);
+    fresh();
+    act(POD_A_OPEN_TAB, 0, 0);
+    o = act(POD_A_OPEN_AGENT, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
+    fresh();
+    o = act(POD_A_ENTER_TAB, 0, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
+    fresh();
+    pod_model_unread_add(&M, "a3", "Gamma", "It works.", 20, 21);
+    act(POD_A_INBOX, 0, 1);
+    o = act(POD_A_OPEN_NOTIF, 0, 2);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
+    fresh();
+    o = act(POD_A_FOLLOW, pod_model_find(&M, "a4") - M.agents, 0);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !o.swipe);
 }
 
 static void nav_test_leave_talk_aborts(void) {
@@ -1529,6 +1554,7 @@ int main(void) {
     nav_test_grid_scroll();
     nav_test_open_by_state();
     nav_test_prev_next_wrap();
+    nav_test_open_swipe_flag();
     nav_test_talk_send();
     nav_test_send_release();
     nav_test_leave_talk_aborts();
