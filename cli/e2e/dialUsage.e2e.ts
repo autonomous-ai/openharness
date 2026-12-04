@@ -41,6 +41,7 @@ import { DIAL_RETIRED_METRICS, DIAL_USAGE_FILE, DIAL_WAITING_TIMES } from '../sr
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
+import { acrossDays, takenDays } from './harness/dialUsageDays.js'
 import { FakeBackend } from './harness/fakeBackend.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
 import { Outside } from './harness/outsideAgent.js'
@@ -53,7 +54,6 @@ const REPORTED_MS = 420_000
 // The gateway's first tick is at most a minute after its start, and the next ones 45 to 75 seconds apart.
 const TAKEN_MS = 150_000
 const machine = { machineId: 'd1'.repeat(16), computerId: 'e2e-dial-usage', name: 'PRIVATE_MACHINE_CANARY', token: 'e2e-dial-usage-token' }
-const today = (): string => new Date().toISOString().slice(0, 10)
 // The run's bundle when there is one (E2E_BUNDLE), as the daemon runs. Run from the caller's folder, where a bare
 // `--import tsx` would not resolve: tsx and the sources by their paths.
 const CLI_ENTRY = process.env.E2E_BUNDLE_PATH ? [process.env.E2E_BUNDLE_PATH] : sourcesCli()
@@ -85,17 +85,24 @@ describe('the dial\'s usage counts', () => {
   })
   const showLog = (): void => onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-200).join('\n')}`) })
 
-  /** The day's sum of [metric] over every report the backend took. */
-  const sum = (metric: string, day: string): number => backend.productUsage!.reports
-    .filter((report) => report.day === day)
-    .reduce((n, report) => n + ((report.counters as Record<string, number>)[metric] ?? 0), 0)
+  /** The run's [metric] over every report the backend took: each day's sum, then across the days. */
+  const sum = (metric: string): number => {
+    const byDay: Record<string, Record<string, number>> = {}
+    for (const report of backend.productUsage!.reports) {
+      const day = (byDay[String(report.day)] ??= {})
+      day[metric] = (day[metric] ?? 0) + ((report.counters as Record<string, number>)[metric] ?? 0)
+    }
+    return acrossDays(byDay)[metric] ?? 0
+  }
   const usageFile = (): string => join(d.dataDir, DIAL_USAGE_FILE)
-  /** What the gateway's queue (gateway/productUsage.ts, a file per account) has taken of the devices' [day]. */
-  const taken = (day: string): Record<string, number> => {
+  /** What the gateway's queue (gateway/productUsage.ts, a file per account) has taken of the devices' days, a day it
+   *  closed included (takenDays). */
+  const taken = (): Record<string, number> => {
     const folder = join(d.dataDir, 'product-usage')
     const queues = existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith('.json')) : []
-    return Object.assign({}, ...queues.map((name) =>
-      (JSON.parse(readFileSync(join(folder, name), 'utf8')) as { dial?: { sent?: Record<string, Record<string, number>> } }).dial?.sent?.[day]))
+    const days = (JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days
+    return Object.assign({}, ...queues.map((name) => acrossDays(takenDays((JSON.parse(readFileSync(join(folder, name), 'utf8')) as {
+      dial?: { sent?: Record<string, Record<string, number>>; closedThrough?: string | null } }).dial, days))))
   }
   /** A window with the agent on a tab, so a tap on the dial is handed to it. */
   const openWindow = async (): Promise<LocalClient> => {
@@ -144,7 +151,6 @@ describe('the dial\'s usage counts', () => {
     }, 60_000, 500)
     window.close()
     window = await openWindow()
-    const day = today()
     const dial = await plugTurnTap(window)
     // With a window on a tab the dial lists that tab alone: the outside session is on the dial's list once it is gone.
     window.close()
@@ -302,14 +308,14 @@ describe('the dial\'s usage counts', () => {
       dial_engine_claude_installation_days: 1, dial_host_harness_installation_days: 1, dial_open_ok: 1, ...skill }
     await until('the devices to write the day', () => {
       if (!existsSync(usageFile())) return null
-      const counts = (JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days[day] ?? {}
+      const counts = acrossDays((JSON.parse(readFileSync(usageFile(), 'utf8')) as { days: Record<string, Record<string, number>> }).days)
       // Three waits, the two rung notices' and the roused one's: the quiet one never asked opened none.
       const waits = Object.entries(counts).filter(([metric]) => metric.startsWith('dial_wait_')).reduce((n, [, value]) => n + value, 0)
       const answers = answerNames.reduce((n, metric) => n + (counts[metric] ?? 0), 0)
       return (Object.entries(expected).every(([metric, value]) => counts[metric] === value) && waits === 3 && answers === 1) || null
     }, 30_000, 500)
     // The gateway's tick took the day into its queue, which the restart keeps.
-    await until('the gateway to take the day', () => taken(day).dial_open_ok === 1 || null, TAKEN_MS, 1_000)
+    await until('the gateway to take the day', () => taken().dial_open_ok === 1 || null, TAKEN_MS, 1_000)
 
     await desk.unplug(SERIAL)
     await d.restart()
@@ -321,11 +327,11 @@ describe('the dial\'s usage counts', () => {
     }, 60_000, 500)
     await plugTurnTap(client)
     // The second tap is the restart's own news: once it is reported, the restarted gateway has sent the day.
-    await until('the restart\'s tap reported', () => sum('dial_open_ok', day) === 2 || null, REPORTED_MS, 1_000)
+    await until('the restart\'s tap reported', () => sum('dial_open_ok') === 2 || null, REPORTED_MS, 1_000)
     for (const metric of ['dial_connected_installation_days', 'dial_used_installation_days', 'dial_first_use_installations',
-      'dial_engine_claude_installation_days', 'dial_host_harness_installation_days']) expect(sum(metric, day), metric).toBe(1)
-    for (const [metric, value] of Object.entries(skill)) expect(sum(metric, day), metric).toBe(value)
-    expect(answerNames.reduce((n, metric) => n + sum(metric, day), 0)).toBe(1)
+      'dial_engine_claude_installation_days', 'dial_host_harness_installation_days']) expect(sum(metric), metric).toBe(1)
+    for (const [metric, value] of Object.entries(skill)) expect(sum(metric), metric).toBe(value)
+    expect(answerNames.reduce((n, metric) => n + sum(metric), 0)).toBe(1)
 
     const wire = JSON.stringify(backend.productUsage!.reports)
     const file = readFileSync(usageFile(), 'utf8')
