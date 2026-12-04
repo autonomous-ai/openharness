@@ -681,7 +681,7 @@ export function messagesToEvents(rawLines: string[]): SessionEvent[] {
     if (compact) { events.push(...compact); continue } // compact boundary → indicator; summary/meta → suppressed
     const queued = queuedHumanPrompt(raw)
     if (queued) { events.push({ type: 'user_message', payload: { content: queued } }); continue }
-    // A pass a blocking Stop hook continued, as the live view starts it (lineToEvents), once per pass.
+    // A pass a Stop hook continued, as the live view starts it (lineToEvents), once per pass.
     const continued = stopHookContinuation(raw)
     if (continued !== null) {
       if (continuedAt !== events.length - 1) events.push({ type: 'user_message', payload: { content: continued } })
@@ -799,7 +799,7 @@ export interface TurnState {
   /** Before the counter in a live thinking id. A fold that starts mid-transcript names its window here
    *  (lib/attachTranscript.ts), so its ids cannot repeat ones another fold of the same session sent. */
   thinkingPrefix?: string
-  /** The open turn is one a blocking Stop hook continued (`stopHookContinuation`), not a prompt's. */
+  /** The open turn is one a Stop hook continued (`stopHookContinuation`), not a prompt's. */
   continued?: boolean
   /** How many turns this state has opened: a Stop hook closes only the turn that was open as it arrived
    *  (core/turns/turnHooks.ts). */
@@ -883,7 +883,8 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // launch ack, and this record is not a prompt.
   const finished = taskNotificationEvent(raw)
   if (finished) return [finished]
-  // A Stop hook that blocked: the pass's end_turn closed the turn Claude Code works on in. Open it again.
+  // A Stop hook that blocked or gave additional context: the pass's end_turn closed the turn Claude Code works on in.
+  // Open it again.
   const continued = stopHookContinuation(raw)
   if (continued !== null) {
     if (state.turnOpen) return []
