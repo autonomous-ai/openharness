@@ -20281,7 +20281,7 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
       listener.orcaFront([H(17)])
       expect(host().pickApp('orca', 'pick', true)).toBe('same')
       fake().whole = true
-      expect(ids(await host().listAgentSnapshot())).toEqual(expect.not.arrayContaining([...ORCA, agent(17)]))
+      expect(ids(await host().listAgentSnapshot()).sort()).toEqual([...GHOSTTY].sort())
       expect(ids(await host().listAgentSnapshot({ apps: true }))).toEqual([agent(17)])
       expect(ids(await host().listAgentSnapshot({ apps: true, whole: true }))).toEqual(ORCA)
       const told = calls('turnStarted').length
