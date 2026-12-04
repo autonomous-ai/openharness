@@ -372,9 +372,10 @@ describe('zellij as the core finds tmux', () => {
  *  none. */
 const TTYS: Readonly<Record<number, string>> = { 1: 'pts/0', 20: 'pts/0', 21: 'pts/0', 50: 'pts/2', 83: 'pts/3', 101: 'pts/1',
   103: 'pts/1', 134: 'pts/0', 135: 'pts/0' }
-/** The spec's pid for recorded pid [n]: init stays 1, any other is one no system gives, since this worker's own pid can
- *  be a small recorded one (as on the Windows arm64 runner, #4745) and the lookup drops a run of this process's. */
-const pidOf = (n: number): number => (n === 1 ? 1 : fakePid(n))
+/** The spec's pid for recorded pid [n]: init (1) and its parent (0) stay, any other is one no system gives, since this
+ *  worker's own pid can be a small recorded one (as on the Windows arm64 runner, #4751) and the lookup drops a run of
+ *  this process's. */
+const pidOf = (n: number): number => (n <= 1 ? n : fakePid(n))
 /** The recorded table with one client (RECORDED_ZELLIJ.listClients), each row's terminal, and what the container had
  *  none of: the agent (100) in `s1`'s pane shell (50), and Ghostty holding the client's pseudo-terminal (101). */
 const GHOSTTY: ProcessName = { pid: pidOf(7000), ppid: 1, executable: 'ghostty' }
@@ -461,7 +462,7 @@ describe('the outer place of an agent in a Zellij pane', () => {
     expect(logs).toEqual(found)
   })
 
-  // A worker's own pid can be any small one (1000 on the Windows arm64 runner, #4745): the recorded client's parent's too.
+  // A worker's own pid can be any small one (1000 on the Windows arm64 runner, #4751): the recorded client's parent's too.
   it('the client is found whatever small pid this process has', async () => {
     await asPid(101, async () => {
       expect(await lookup().outer(hints, AGENT)).toStrictEqual({ app: 'ghostty', pid: CLIENT })
