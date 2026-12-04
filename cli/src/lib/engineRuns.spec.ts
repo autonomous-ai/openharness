@@ -142,6 +142,11 @@ async function asPlatform<T>(value: NodeJS.Platform, act: () => Promise<T> | T):
   try { return await act() } finally { Object.defineProperty(process, 'platform', platform) }
 }
 const asWindows = <T>(act: () => Promise<T> | T): Promise<T> => asPlatform('win32', act)
+async function asPid<T>(value: number, act: () => Promise<T> | T): Promise<T> {
+  const pid = Object.getOwnPropertyDescriptor(process, 'pid')!
+  Object.defineProperty(process, 'pid', { ...pid, value })
+  try { return await act() } finally { Object.defineProperty(process, 'pid', pid) }
+}
 /** An exact start, as Windows' process table says one: [ms] after the test's time. */
 const startAt = (ms: number): string => `w:${BigInt(clock + ms + 11_644_473_600_000) * 10_000n}`
 /** A row of that table, of a process that started then. */
@@ -387,6 +392,16 @@ describe('a wait for a turn', () => {
     tick = () => { if (slept.length === 2) live.delete(run.pid) }
     expect(await harness().start(ask({ waitMs: 15_000 }), () => command(77))).toMatchObject({ run: { pid: 77 } })
     expect(slept).toEqual([250, 250])
+  })
+
+  it('tells its commands from a starter whose pid is a small number, as on Windows', async () => {
+    // The Windows arm64 runner's worker had pid 1000: no command of the test's may have its pid.
+    await asPid(1000, async () => {
+      live = new Set([process.pid])
+      const { run } = await started()
+      starterGone()
+      expect(await harness().running()).toMatchObject([{ pid: run.pid, left: true }])
+    })
   })
 
   it('counts what the looks took, and a clock set back does not lengthen it', async () => {
