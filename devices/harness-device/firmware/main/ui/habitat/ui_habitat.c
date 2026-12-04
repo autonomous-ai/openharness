@@ -5159,7 +5159,8 @@ void ui_answer_receipt(const cJSON *p)
         if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p,"ok"))) {
             if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p,"pending"))) { display_unlock(); return; }
             s.q.valid=s.q.pending=false; s.q.revision++; notice_remove_question(s.q.agent);
-            if (question_view(s.view)) view(HOME);
+            // The person waits on Send, so a finger may already be on its way: guard home's tap that starts a voice.
+            if (question_view(s.view)) { view(HOME); ht_gesture_guard(&gesture, ms()); }
             notice_sync_view();
         } else {
             s.q.uncertain=true;
