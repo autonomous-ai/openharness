@@ -25,8 +25,8 @@ export const FRESH_WITHIN_MS = 1_000
  * eval IH4, 2026-11-24). An ask that shares a held answer is told too. Never told before the lookup returns: askOuter
  * keeps its ask only once it has asked, and drops a word for any other.
  * `unread`: the maker's read could not be done (tmux not answering, the process table or a tty not read), so the answer
- * cannot say the multiplexer made no terminal of the caller's: an agent it confirmed before stays on its page (observed.ts
- * landOuter; backlog 2026-11-30, pro-app-swipe point 5).
+ * cannot say the multiplexer made no terminal of the caller's: an agent it confirmed before stays on its page
+ * (observed.ts landOuter; backlog 2026-11-30, pro-app-swipe point 5).
  */
 export type OuterLookup = (
   hints: Readonly<Record<string, string>>,

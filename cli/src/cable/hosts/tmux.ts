@@ -349,8 +349,10 @@ export function createTmuxOuter(deps: TmuxOuterDeps): OuterLookup {
     // never rejects.
     const read = tmuxMade(id, pid).catch((): NotRead => 'tmux')
     const place = read.then(async (rows) => {
-      // A tmux that did not answer is no tmux saying the pane is not its own: an agent on tmux's page stays there
-      // (backlog 2026-11-30, pro-app-swipe point 5).
+      // A step not read (tmux not answering, the table or a tty not read) is no tmux saying the pane is not its own: an
+      // agent on tmux's page stays there (backlog 2026-11-30, pro-app-swipe point 5). A display-message that fails
+      // counts too, though tmux fails it for a pane that is gone: an agent ends with its pane, while a timeout, a lost
+      // socket or a tmux upgraded under its running server fail it the same way with the agent still there.
       if (typeof rows === 'string') return { ...(await said(deps.log, Promise.resolve(rows))), unread: true as const }
       if (!rows) return said(deps.log, Promise.resolve({}))
       // From here the agent is in a pane tmux made, so on tmux's page (Diego, 2026-11-23), whatever its clients give:
