@@ -42,7 +42,7 @@ Destination key: `pro_app_*` = callbacks in `app/pro_app.c`; `pro_cable` = `cabl
 |---|---|---|---|
 | P1 | UH:26-33 (includes) | `pod_glue.h` include under `DEVICE_POD`. | `pro_app.c` includes `pod_glue.h`. |
 | P2 | UH:405-407 (`POD_SCROLL_LIVE`) | Adds `&& !pod.scroll.live` to Player-1 scroll conditions. | Not needed: no Player-1 scroll code. |
-| P3 | UH:2665-2761 (`pod`, `pod_perform`, `pod_settle`, `pod_roster_sync`) | Pod object, sweep state, effect performer. `pod_perform` maps `POD_FX_VOICE_BEGIN/END/ABORT/AGENT_OPEN/NONE`. VOICE_BEGIN: clears title/message, dispatches value-9 voice; on refusal (`!voice_start_pending`) `pod_ui_talk_over`, and notice text = "Not connected" / the "One moment" or "Instruction unavailable" message / "Still sending the last message" (was already open) / "Can't talk right now". AGENT_OPEN -> `agent.open{agentId, id?}`. `pod_settle` = perform + `change()` if `pod_ui_take_changed`. | `pro_app.c` `perform()` and `settle()`. `agent.open`: `pro_cable_send_open(id, row)`. |
+| P3 | UH:2665-2761 (`pod`, `pod_perform`, `pod_settle`, `pod_roster_sync`) | Pod object, sweep state, effect performer. `pod_perform` maps `POD_FX_VOICE_BEGIN/END/ABORT/AGENT_OPEN/NONE`. VOICE_BEGIN: clears title/message, dispatches value-9 voice; on refusal (`!voice_start_pending`) `pod_ui_talk_over`, and notice text = "Not connected" / the "One moment" or "Instruction unavailable" message / "Still sending the last message" (was already open) / "Can't talk right now". AGENT_OPEN -> `agent.open{agentId, reason?, id?}`. `pod_settle` = perform + `change()` if `pod_ui_take_changed`. | `pro_app.c` `perform()` and `settle()`. `agent.open`: `pro_cable_send_open(id, row, swipe)`. |
 | P4 | UH:5033-5038 (`habitat_touch_cancel`) | `pod_ui_touch_cancel(&pod)` first, then the usual cancel: `touch_down=false`; redraw if a press was visible. | `pro_app_touch_cancel()`, called by `pro_touch` on untrusted samples, sleep, and wake. |
 | P5 | UH:4680-4693 (`habitat_touch`) | Pod's gesture: `pod_ui_scroll_sink`, `pod_ui_touch(&pod,down,x,y,now,&redraw)`, `s.touch_down=down`, `pod_perform(o)`, `change()` if `redraw \|\| take_changed`. This is before the Player-1 gesture code and returns; the side button hold is not touch. Called with the display lock held. | `pro_app_touch(down,x,y,now_ms)`. |
 | P6 | UH:5046-5057 (`workspace_gesture_allowed`) | Returns false under POD (the two-finger workspace chord is off). | Not needed: `pro_touch` is single-contact; see 4 for the multi-contact rule. |
@@ -158,7 +158,7 @@ Handled by SRC `cable_client.c` and not needed by Pod. `pro_cable` leaves them t
 
 Device -> host messages Pod uses: `hello` (P15), `machines.list`, `agents.list`, `player.library.get{offset,request}`,
 `agent.open{agentId[,reason]}`, `scroll{phase,dy[,v]}`, `pong`, the voice stream (`audio_stream_begin/pcm/end/abort`:
-`agent`, `cmd`, `lang`, `rate`), and `voice.abort{uploadId,why:"discarded"}`. `cable_client_send_focus` (`A_AGENT`) and `agent.open`'s reason are not used by Pod.
+`agent`, `cmd`, `lang`, `rate`), and `voice.abort{uploadId,why:"discarded"}`. `cable_client_send_focus` (`A_AGENT`) is not used by Pod; of `agent.open`'s reasons Pod sends `swipe` alone, on a sideways swipe.
 
 ## 6. Open points for the owner
 

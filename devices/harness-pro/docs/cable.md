@@ -98,8 +98,9 @@ several.
 **`agent.open.reason: "swipe"`** (dial to daemon, optional): the person swiped sideways to this agent on its Agent or
 Recap screen; never with a row `id` (the Pro sends none). A frame with `swipe` and a row `id` is a tap on that row: the
 row wins. The daemon opens the agent and records the move, and counts no tap: no dial use beyond the move's, no wait
-answered on the dial, no `dial_open_*`, no unlisted card ended. The window's `dial_open` carries no reason for it. An
-older daemon reads it as a tap; `reason: "question"` keeps its meaning; any other value reads as a tap.
+answered on the dial, no `dial_open_*`, no unlisted card ended. The window's `dial_open` carries no reason for it. With
+no window open it starts no Desktop: swiping past an agent is only looking at it. An older daemon reads it as a tap;
+`reason: "question"` keeps its meaning; any other value reads as a tap.
 
 **`voice.begin.replyId`** (dial to daemon): the card this voice answers, 8 hex digits, with `agentId` and no other purpose
 of a voice. The daemon pins the card then: the words go, with its whole text quoted (else its line), to the session that rang alone, and the
@@ -250,7 +251,7 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
 `turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
 `voice.error`, `needs`, `needs.text`, `clarify.result`; and sends `hello`, `machines.list`, `agents.list`,
-`player.library.get`, `agent.open` (with a row `id` on a tap), `scroll`, `app.pick` (item B), `needs.text`, `clarify`,
+`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `clarify`,
 `pong`, the voice stream (`replyId` on a Reply's) and `voice.abort` (why "discarded").
 
 ## 6. Open points
