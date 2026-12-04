@@ -430,3 +430,66 @@ describe('a Stop hook that blocks', () => {
     expect(contents).toEqual(['/goal every page loads under a second', 'made the home page fast', 'Continuing goal: every page loads under a second', 'made the rest fast'])
   })
 })
+
+// A Stop hook that prints its additional context keeps the turn going too, and Claude Code shows the text as plain
+// "Stop hook says:" rather than a problem: the dial's second look prints this. Real 2.1.336 records in their real
+// order, with invented ids and text. Claude Code writes no isMeta feedback line and no hook_blocking_error for it.
+describe('a Stop hook\'s additional context', () => {
+  const REASON = 'Harness: if your question needs the person, ring their dial with harness device notify, then end your turn. If not, just end your turn.'
+  const common = { isSidechain: false, cwd: '/work/api', sessionId: '5b1e0c2a-4f3d-4e6b-9a7c-1d2e3f4a5b6c', version: '2.1.336' }
+  const prompt = line({ ...common, parentUuid: null, type: 'user', uuid: '0a1b2c3d-0000-4000-8000-000000000001', timestamp: '2026-12-04T09:05:10.000Z', message: { role: 'user', content: 'Export the orders table.' } })
+  const answer = (uuid: string, text: string) => line({
+    ...common, parentUuid: '0a1b2c3d-0000-4000-8000-000000000001', type: 'assistant', uuid, timestamp: '2026-12-04T09:05:18.000Z',
+    message: { id: `msg_${uuid.slice(-4)}`, type: 'message', role: 'assistant', model: 'claude-model', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null },
+  })
+  const success = (uuid: string, stdout: string) => line({
+    ...common, parentUuid: '0a1b2c3d-0000-4000-8000-000000000002', type: 'attachment', uuid, timestamp: '2026-12-04T09:05:19.300Z',
+    attachment: { type: 'hook_success', content: '', hookName: 'Stop', toolUseID: '7f3e2d1c-0000-4000-8000-000000000010', hookEvent: 'Stop', stdout, stderr: '', exitCode: 0 },
+  })
+  const context = (content: unknown, hookEvent = 'Stop') => line({
+    ...common, parentUuid: '0a1b2c3d-0000-4000-8000-000000000003', type: 'attachment', uuid: '0a1b2c3d-0000-4000-8000-000000000004', timestamp: '2026-12-04T09:05:19.366Z',
+    attachment: { type: 'hook_additional_context', content, hookName: hookEvent, toolUseID: '7f3e2d1c-0000-4000-8000-000000000010', hookEvent },
+  })
+  const summary = line({ ...common, type: 'system', subtype: 'stop_hook_summary', uuid: '0a1b2c3d-0000-4000-8000-000000000005', hookCount: 2, hookInfos: [], hookErrors: [], preventedContinuation: false, stopReason: '', hasOutput: true, level: 'suggestion' })
+  const duration = line({ ...common, type: 'system', subtype: 'turn_duration', uuid: '0a1b2c3d-0000-4000-8000-000000000009', durationMs: 14_000, messageCount: 6 })
+  const asked = answer('0a1b2c3d-0000-4000-8000-000000000002', 'Which database should the export use?')
+  const rang = answer('0a1b2c3d-0000-4000-8000-000000000006', 'I rang your dial about the database.')
+  const said = JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: REASON } })
+  const sequence = [prompt, asked, success('0a1b2c3d-0000-4000-8000-000000000003', said), context([REASON]), summary, rang, success('0a1b2c3d-0000-4000-8000-000000000007', ''), summary, duration]
+
+  it('opens the turn it continues, labelled with its first line, and closes it at the continuation\'s end', () => {
+    const state = newTurnState()
+    expect(sequence.map((record) => lineToEvents(record, state))).toEqual([
+      [{ type: 'turn_started', payload: { userMessage: 'Export the orders table.' } }],
+      [{ type: 'text_delta', payload: { content: 'Which database should the export use?' } }, { type: 'turn_ended', payload: {} }],
+      [],
+      [{ type: 'turn_started', payload: { userMessage: `Continuing: ${REASON}` } }],
+      [],
+      [{ type: 'text_delta', payload: { content: 'I rang your dial about the database.' } }, { type: 'turn_ended', payload: {} }],
+      [],
+      [],
+      [],
+    ])
+    expect(state.turnOpen).toBe(false)
+  })
+
+  it('labels it with the first string\'s first line, cut to 200, or Continuing for none', () => {
+    const label = (content: unknown) => (lineToEvents(context(content), newTurnState())[0]?.payload as { userMessage: string }).userMessage
+    expect(label(['  Run the tests first.\nThey are in test/.', 'more'])).toBe('Continuing: Run the tests first.')
+    expect(label(['x'.repeat(300)])).toBe(`Continuing: ${'x'.repeat(197)}...`)
+    expect(label([])).toBe('Continuing')
+    expect(label([''])).toBe('Continuing')
+    expect(label('not an array')).toBe('Continuing')
+  })
+
+  it('opens nothing for another hook\'s additional context', () => {
+    expect(lineToEvents(context(['The repo uses pnpm.'], 'SessionStart'), newTurnState())).toEqual([])
+    expect(lineToEvents(context(['Lint after each edit.'], 'UserPromptSubmit'), newTurnState())).toEqual([])
+  })
+
+  it('shows the continuation in the history once, where the live view started it', () => {
+    const contents = messagesToEvents(sequence)
+      .filter((e) => e.type === 'user_message' || e.type === 'text_delta').map((e) => (e.payload as { content: string }).content)
+    expect(contents).toEqual(['Export the orders table.', 'Which database should the export use?', `Continuing: ${REASON}`, 'I rang your dial about the database.'])
+  })
+})
