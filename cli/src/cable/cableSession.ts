@@ -569,9 +569,10 @@ export interface CableHost {
    * `reason` is why the dial sent it: absent for a person's tap; `'question'` when a question screen
    * came up on its own — the window then only brings the agent forward if it is already on screen,
    * because a reconnect re-shows every unanswered question and each used to open a tab. `rowId` is the Needs you
-   * row the person tapped.
+   * row the person tapped. `swipe`: a Pro's sideways swipe to that agent, which opens it as a tap does but is counted as
+   * no tap; never with a reason or a row.
    */
-  openAgent(agentId: string, reason?: OpenReason, rowId?: string): void | Promise<void | 'superseded' | { ok: false; error: string }>
+  openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }>
   readNotification?(agentId: string, readToken: string): void
   /** The dial asked for a fork of this agent — a second one with its history, opened in the window. */
   forkAgent(agentId: string): Promise<{ ok: true; agentId: string } | { ok: false; error: string; detail?: string }>
@@ -1874,12 +1875,15 @@ export class CableSession {
         return
       }
       case 'agent.open': {
-        // Only the one reason the window knows; anything else reads as a tap, the older frame's meaning.
+        // Only the one reason the window knows; anything else but a Pro's swipe reads as a tap, the older frame's meaning.
         const agentId = str('agentId'), reason = str('reason') === 'question' ? 'question' as const : undefined
         if (!agentId) return
         const id = str('id')
         const row: [rowId?: string] = id && Buffer.byteLength(id) <= ROW_ID_MAX ? [id] : []
-        // The Pro says agent.open for a swipe, where the round dial says focus. 2026-11-30: a failed open left the record
+        // A swipe that names a row is a tap on that row: the row is what the person touched.
+        const swipe = str('reason') === 'swipe' && !row.length
+        // The Pro says agent.open for a swipe, where the round dial says focus; it names it with reason "swipe", and an
+        // older Pro's open with no reason is still read as its move (and a tap). 2026-11-30: a failed open left the record
         // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
         // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same. One with a row id is a tap
         // on a Needs you card, which leaves the Pro where it was.
@@ -1900,7 +1904,8 @@ export class CableSession {
           // The dial is on its face now: one the dial cannot bring forward would only add a toast.
           if (this.lacks(agentId, 'f')) return
         }
-        void Promise.resolve(this.host.openAgent(agentId, reason, ...row)).then((result) => {
+        const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true) : this.host.openAgent(agentId, reason, ...row)
+        void Promise.resolve(opening).then((result) => {
           // A later tap replaced this one before it acted: that tap toasts or moves the face for itself.
           if (result === 'superseded') return
           if (result && !result.ok) return this.toast(result.error)
