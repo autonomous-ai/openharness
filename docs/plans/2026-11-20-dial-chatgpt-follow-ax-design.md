@@ -152,9 +152,10 @@ same 100 ms gap as `front` and `tab`. An empty title is passed (it clears a wait
   followed at the settle within 2 s of `dialMovedAt` is `echo` (a tap brings ChatGPT forward, and the observer's first
   read can still be the old thread's title).
 - **Move:** `cable.followLocal(observedAgentId('codex', threadId), 'thread')`, a new `FollowCause` with its row in
-  `FOLLOWED`: `thread · moved`, or `thread · skipped · no tile` for a thread not on the dial's ring.
+  `FOLLOWED`: `thread · moved`, `thread · skipped · no tile` for a thread not on the dial's ring, or
+  `thread · skipped · shown` for the thread the dial already shows (2026-12-04: each report gets one line).
 - **Log lines** (`[device] thread · …`): `moved`, `skipped · echo`, `skipped · not in front`, `skipped · no match`,
-  `skipped · ambiguous`, `skipped · no tile`. Never a title, name or id.
+  `skipped · ambiguous`, `skipped · no tile`, `skipped · shown`. Never a title, name or id.
 
 Nothing goes into `cli/src/core/`.
 
