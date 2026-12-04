@@ -1088,6 +1088,7 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(timers.map((timer) => timer.ms)).toEqual([HARNESS_OPEN_WAIT_MS])
       onTab(host, [])
       expect(vi.mocked(w.opened!).mock.calls).toEqual([['mine', 'h1']])
+      expect(w.log).toHaveBeenCalledWith('cable: open mine/h1 (notification)')
       expect(timers[0].cancelled).toBe(true)
     })
 
@@ -1383,6 +1384,10 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(timers.map((timer) => timer.cancelled)).toEqual([false])
       onTab(host, [])
       expect(vi.mocked(w.opened!).mock.calls).toEqual([['mine', 'h2']])
+      // The window's open is logged as the swipe's, as a swipe with a window is: read as a tap's, it would hide what was
+      // counted.
+      expect(w.log).toHaveBeenCalledWith('cable: open mine/h2 (swipe)')
+      expect(w.log).not.toHaveBeenCalledWith('cable: open mine/h2 (notification)')
       expect(openEnded).not.toHaveBeenCalled()
     })
 
