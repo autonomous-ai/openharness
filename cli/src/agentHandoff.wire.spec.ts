@@ -178,6 +178,7 @@ describe('agent_handoff_prepare, socket + real provider', () => {
     wire([agent], { resolve, readHistory: () => () => hung, deadlineMs: 60_000 })
     // Fake clock: a real 300 ms deadline lost to a slow CI runner, freeing r1 before r2 met it in flight. Polling
     // r2's reply advances at most 8 s of it, far from the deadline, which only the explicit advance passes.
+    // Only these two: the turn read yields with setImmediate and checks the deadline on the real Date.now; a full fake holds both.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       ask('r1', 'agent-1', CHANGE)
