@@ -351,7 +351,9 @@
     "evals/dial-skill/scenarios/warehouse-ip-allowlist/repo/test/export.test.js",
     "evals/dial-skill/scenarios/warehouse-ip-allowlist/scenario.json",
     "evals/dial-skill/flow-holdout2/v9/hooks.json",
-    "evals/dial-skill/flow-holdout2/v9/harness-answers.json"
+    "evals/dial-skill/flow-holdout2/v9/harness-answers.json",
+    "evals/dial-skill/flow-holdout2/v10/hooks.json",
+    "evals/dial-skill/flow-holdout2/v10/harness-answers.json"
   ],
   "bases": {},
   "metrics": [

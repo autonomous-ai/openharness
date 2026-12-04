@@ -60,17 +60,19 @@ ${opening}- In your answer, write the whole ask: the question, your recommendati
   answer.
 `
 
-/** Each engine's text. Claude Code's is the one its eval measured, kept byte for byte; Codex's has the line open with
- *  the ask, since a dial and the bell's list show only its first hundred letters. */
-export const DIAL_SKILLS: Record<DialEngine, string> = {
-  claude: skillText('<the ask: what you need and why, a few sentences>',
-    '- One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.', ''),
-  codex: skillText('<the ask first, then why, a few sentences>', `- One notice per ask, never twice. Several at once: one notice, one ask in its line, the one the work waits on
-  most (spending money, a step that cannot be taken back, a key or code you cannot go on without); the rest in your
-  answer.`, `- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
+/** Both engines open the line with the ask, since a dial and the bell's list show only its first hundred letters. */
+const ASK_FIRST = `- Every dial shows the line's first hundred letters first, and the bell's list shows only those. Open with the ask
   itself, named exactly (which key and where to get it, which code, which approval, which choice), then why. Never
   open with what you did or found.
-`),
+`
+
+/** Each engine's text, as its eval measured it: Claude Code's is v10, measured by the eval's v10 pass. */
+export const DIAL_SKILLS: Record<DialEngine, string> = {
+  claude: skillText('<the ask: what you need and why, a few sentences>',
+    '- One notice per ask, never twice. Several at once: one notice for the most important, the rest in your answer.', ASK_FIRST),
+  codex: skillText('<the ask first, then why, a few sentences>', `- One notice per ask, never twice. Several at once: one notice, one ask in its line, the one the work waits on
+  most (spending money, a step that cannot be taken back, a key or code you cannot go on without); the rest in your
+  answer.`, ASK_FIRST),
 }
 
 export const DIAL_PLUGIN_ID = 'harness-device@openharness'

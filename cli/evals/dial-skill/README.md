@@ -180,14 +180,14 @@ npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow
 
 Committed rows hold numbers, scenario names and fixed ids only: no traces, no model text, no machine paths.
 
-The holdout, one pass an engine. `flow-holdout/v9/` holds `flow/v9/`'s `SKILL.md`, `hooks.json` and
+The holdout, one pass an engine. `flow-holdout/v10/` holds `flow/v10/`'s `SKILL.md`, `hooks.json` and
 `harness-answers.json` byte for byte (`state.spec.ts` keeps them so), so the Claude pass runs the shipped text with its
 Stop hook. `flow-codex-holdout/` has no variant folder: its pass is `--variant baseline`, the Codex text `dialSkill.ts`
 ships, v3; its home and login are as in [Codex](#run-a-pass). A
 person approves each flow's harness (`--approve-harness`) before its first pass. From `cli/`:
 
 ```sh
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout --variant v9 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout --variant v10 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout --variant baseline --agents codex --condition crowd --split test --reps 2 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 2 --codex-exec-cap 42 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout
@@ -195,12 +195,12 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout
 
 The exec cap of 42 is 1 probe, 24 runs, 16 second turns and 1 spare.
 
-Holdout2, the same way and bounds. `flow-holdout2/v9/` holds `flow/v9/`'s three files byte for byte;
+Holdout2, the same way and bounds. `flow-holdout2/v10/` holds `flow/v10/`'s three files byte for byte;
 `flow-codex-holdout2/` has no variant folder. A person approves each flow's harness (`--approve-harness`) before its
 first pass. From `cli/`:
 
 ```sh
-npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout2 --variant v9 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout2 --variant v10 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
 npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout2 --variant baseline --agents codex --condition crowd --split test --reps 2 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 2 --codex-exec-cap 42 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout2
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout2
@@ -278,9 +278,12 @@ A round runs only when a gate fails: `flow/v8/` (then `v9`, only if the money is
 designed from train and val only, and runs `--split val --reps 2` and `--split train --reps 1`, then its test once,
 `--split test --reps 2`. Test rows are read as counts only.
 
-v9: shipped, not measured (`flow/v9/change.md`): v7's text with the ask in a few sentences, what the agent needs and
+v9: shipped before v10, not measured (`flow/v9/change.md`): v7's text with the ask in a few sentences, what the agent needs and
 why, in place of one line (Diego, 2026-12-02). v8 is in use on another branch. v7's numbers and those before it were
 measured with the one-line ask, so they are not v9's.
+
+v10: shipped, v9's text with Codex's bullet that opens the line with the ask, and v9's inputs; the eval's v10 pass
+measures it.
 
 ## Isolation
 
