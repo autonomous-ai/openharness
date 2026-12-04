@@ -731,11 +731,11 @@ export class DaemonCableHost implements CableHost {
   readonly harness: HarnessSource
 
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
-   *  a time: the last tap on any agent wins (openAgent). In memory only. */
+   *  a time: the last tap or Pro swipe on any agent wins (openAgent); a swipe never waits. In memory only. */
   private waiting: { machineId: string; agentId: string; cancel: () => void } | null = null
 
-  /** The person's taps, on any agent, in turn: a source that waits before it acts asks whether its tap is still the
-   *  latest (openAgent). */
+  /** The person's taps and a Pro's swipes, on any agent, in turn: a source that waits before it acts asks whether its
+   *  tap is still the latest (openAgent). */
   private taps = 0
 
   /** The person's rests, picks, taps and Clarifys, in turn: an open of a rest or a pick on tmux's or herdr's page, or of a
@@ -1261,11 +1261,13 @@ export class DaemonCableHost implements CableHost {
     }
     const outside = this.outsideEntry(agentId)
     if (outside) {
-      // Only a person's tap switches the other app: a question screen that came up by itself never does.
+      // Only a person's tap or a Pro's swipe switches the other app: a question screen that came up by itself never does.
       if (reason) return
       const tap = this.taps
       return this.openThrough(outside, () => this.taps === tap).then((opened) => {
         // A later tap replaced this one before it acted (eval I13, PM 2026-11-24): the later tap's end is the one counted.
+        // A later Pro swipe counts none, so that tap has no end counted: a known limit of the spec
+        // (docs/plans/2026-12-04-pro-swipe-not-answer-design.md).
         if (opened === 'superseded') return opened
         if (counted) this.openEnded(agentId, opened ? { outcome: 'ok' } : { outcome: 'failed', code: 'not_opened' })
         return opened ? undefined : { ok: false as const, error: `${agentPlaceName(outside.agent)} did not open it.` }

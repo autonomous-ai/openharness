@@ -414,7 +414,8 @@ export interface AppSwarms {
 
 /** Why the list is as short as it is. The dial renders this, instead of drawing an empty wheel. */
 export type CableMachineSource = 'backend' | 'local' | 'signed-out'
-/** Why the dial sent an `agent.open`: a tap (absent) or a question screen that came up on its own. */
+/** Why the dial sent an `agent.open`: a tap (absent) or a question screen that came up on its own. A Pro's
+ *  `reason: "swipe"` is none of them: the session reads it apart, as `openAgent`'s `swipe`. */
 export type OpenReason = 'question'
 
 /** What turned the dial to an agent from this computer: a person's prompt, a terminal tab they selected, a Claude app
@@ -570,7 +571,7 @@ export interface CableHost {
    * came up on its own — the window then only brings the agent forward if it is already on screen,
    * because a reconnect re-shows every unanswered question and each used to open a tab. `rowId` is the Needs you
    * row the person tapped. `swipe`: a Pro's sideways swipe to that agent, which opens it as a tap does but is counted as
-   * no tap; never with a reason or a row.
+   * no tap, and with no window starts no Desktop; never with a reason or a row.
    */
   openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }>
   readNotification?(agentId: string, readToken: string): void
