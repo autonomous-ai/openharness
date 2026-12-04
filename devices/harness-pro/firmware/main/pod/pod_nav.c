@@ -165,7 +165,10 @@ static pod_out_t step(pod_nav_t *n, pod_model_t *m, int dir) {
     f->tab = tab;
     memcpy(f->tab_id, tab_id, sizeof tab_id);
     set_id(f->agent, to->id);
-    if (!talking) o = out_fx(POD_FX_AGENT_OPEN, to->id);
+    if (!talking) {
+        o = out_fx(POD_FX_AGENT_OPEN, to->id);
+        o.swipe = true;
+    }
     opened(n, m, f->agent);
     return o;
 }
