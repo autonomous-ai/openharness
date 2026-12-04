@@ -731,9 +731,8 @@ export class DaemonCableHost implements CableHost {
   readonly harness: HarnessSource
 
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
-   *  a time: the last tap on any agent wins (openAgent). `swipe`: a Pro's swipe started it, whose end is not counted.
-   *  In memory only. */
-  private waiting: { machineId: string; agentId: string; swipe?: boolean; cancel: () => void } | null = null
+   *  a time: the last tap on any agent wins (openAgent). In memory only. */
+  private waiting: { machineId: string; agentId: string; cancel: () => void } | null = null
 
   /** The person's taps, on any agent, in turn: a source that waits before it acts asks whether its tap is still the
    *  latest (openAgent). */
@@ -750,13 +749,13 @@ export class DaemonCableHost implements CableHost {
    *  check only once none of them is the latest. Every source's open is asked here alone (openThrough). */
   private opening = new Map<string, { open: Promise<boolean | 'superseded'>; latest: Array<() => boolean> }>()
 
-  /** [end] is how the waiting tap's open ended: every tap says one, a Pro's swipe none. */
+  /** [end] is how the waiting tap's open ended: every tap says one. */
   private endWaiting(end: DialOpenEnd): void {
     const waiting = this.waiting
     if (!waiting) return
     waiting.cancel()
     this.waiting = null
-    if (!waiting.swipe) this.openEnded(waiting.agentId, end)
+    this.openEnded(waiting.agentId, end)
   }
 
   /** Every agent on this computer, by source; null when the devices have none. Read for the machine list, and on the
@@ -1287,9 +1286,14 @@ export class DaemonCableHost implements CableHost {
       return
     }
     // With no window nothing could open a tap on one of this computer's agents: Desktop is started, and its window is
-    // handed the tap once it comes. A question screen that came up by itself never starts it.
+    // handed the tap once it comes. A question screen that came up by itself never starts it, nor does a Pro's swipe:
+    // swiping past an agent is only looking at it, and starts no app, as on the round dial.
     if (this.swarms === null && !reason && this.wiring.launchDesktop && machineId === this.localId()) {
-      return this.startDesktop(machineId, agentId, this.wiring.launchDesktop, swipe)
+      if (swipe) {
+        this.wiring.log(`cable: open ${machineId}/${agentId} (swipe · no window)`)
+        return
+      }
+      return this.startDesktop(machineId, agentId, this.wiring.launchDesktop)
     }
     this.wiring.log(`cable: open ${machineId}/${agentId} (${reason ?? 'notification'})`)
     this.wiring.opened?.(machineId, agentId, reason)
@@ -1297,14 +1301,13 @@ export class DaemonCableHost implements CableHost {
     if (counted) this.openEnded(agentId, this.swarms ? { outcome: 'ok' } : { outcome: 'failed', code: 'desktop_no_window' })
   }
 
-  /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it.
-   *  A Pro's swipe waits as a tap does, and none of its ends is counted. */
-  private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>, swipe?: boolean): Promise<void | { ok: false; error: string }> {
+  /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it. */
+  private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; error: string }> {
     const tap = {
-      machineId, agentId, swipe,
+      machineId, agentId,
       cancel: (this.wiring.appTimer ?? unrefAfter)(HARNESS_OPEN_WAIT_MS, () => {
         this.waiting = null
-        if (!swipe) this.openEnded(agentId, { outcome: 'failed', code: 'desktop_no_window' })
+        this.openEnded(agentId, { outcome: 'failed', code: 'desktop_no_window' })
         this.wiring.desktopTimedOut?.()
       }),
     }
