@@ -14,6 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { recordRunning } from '../testing/engineRunRecord.js'
 import { fakeEngineProgram, type FakeEngineProgram } from '../testing/fakeEngineProgram.js'
+import { fakePid } from '../testing/fakePid.js'
 import { alive } from '../testing/spawnedRuns.js'
 import { engineRunner, heldAs, notOver, watchLeftCommands, type EngineRun, type EngineRunnerOptions, type StartEngine } from './engineCommand.js'
 import { engineRuns, outputFolder, type EngineRuns, type RunningCommand } from './engineRuns.js'
@@ -424,7 +425,8 @@ describe('what is not started, or gives no answer', () => {
 
 // setTimeout alone is the test's to turn: the record's reads, writes and lock take their own time.
 describe('its time', () => {
-  const PID = 123
+  // Pids no system gives: the starter is this worker, whose own pid can be any small one.
+  const PID = fakePid(123)
   let clock = 0
   let live = new Set<number>()
   beforeEach(() => {
@@ -467,8 +469,8 @@ describe('its time', () => {
     await looked(look)
     expect(sizes(id)).toEqual([0, 0])
     expect(lines).toEqual([
-      '[engine] codex plugin add left running after 60 s · pid 123',
-      '[engine] codex plugin add wrote over 16 MiB, its output was emptied · pid 123',
+      `[engine] codex plugin add left running after 60 s · pid ${PID}`,
+      `[engine] codex plugin add wrote over 16 MiB, its output was emptied · pid ${PID}`,
     ])
     flood(id)
     pass(MINUTE - 1)
@@ -480,7 +482,7 @@ describe('its time', () => {
     expect(look).toHaveBeenCalledTimes(2)
     cmd.end(0)
     // Said last, once its files and its entry have gone.
-    await soon(() => lines.at(-1) === '[engine] codex plugin add ended after 2 minutes · pid 123')
+    await soon(() => lines.at(-1) === `[engine] codex plugin add ended after 2 minutes · pid ${PID}`)
     nothingLeft()
     pass(MINUTE)
     await looked(look)
@@ -612,10 +614,10 @@ describe('its time', () => {
   it('of both engines\' commands up, there is one look a minute', async () => {
     const runs = own()
     const look = vi.spyOn(runs, 'look')
-    live.add(PID + 1)
+    live.add(fakePid(124))
     const answers = [
       runner({}, { start: command(PID).start, runs })(['plugin', 'add'], MINUTE),
-      runner({ engine: 'claude' }, { start: command(PID + 1).start, runs })(['plugin', 'list'], 2 * MINUTE),
+      runner({ engine: 'claude' }, { start: command(fakePid(124)).start, runs })(['plugin', 'list'], 2 * MINUTE),
     ]
     await timers(2)
     pass(MINUTE)
