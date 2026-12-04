@@ -275,14 +275,16 @@ const sid = (id: string): string => id.slice(0, 8)
 /** A card for the dial, and the machine it came from when another machine sent it (services/fleet.ts). */
 type DialEvent = NonNullable<ReturnType<typeof cableEventFor>> & { machineId?: string }
 /** What a dial made of a local follow, by its cause, or the settle's that asked it as an attach: the outcome only, never
- *  the app or the agent. */
-const FOLLOWED: Record<FollowCause | 'settle', Record<'moved' | 'no-tile', string>> = {
+ *  the app or the agent. Only a thread report says the agent was already shown: each report gets one outcome line, which
+ *  the ChatGPT app's eval (X4) waits on; any other cause repeats as a stuck engine repeats its event, and would flood the
+ *  log. */
+const FOLLOWED: Record<FollowCause | 'settle', { moved: string; 'no-tile': string; shown?: string }> = {
   prompt: { moved: '[device] prompt · moved', 'no-tile': '[device] prompt · skipped · no tile' },
   attach: { moved: '[device] attach · moved', 'no-tile': '[device] attach · skipped · no tile' },
   settle: { moved: '[device] settle · moved', 'no-tile': '[device] settle · skipped · no tile' },
   tab: { moved: '[device] tab · moved', 'no-tile': '[device] tab · skipped · no tile' },
   focus: { moved: '[device] focus · moved', 'no-tile': '[device] focus · skipped · no tile' },
-  thread: { moved: '[device] thread · moved', 'no-tile': '[device] thread · skipped · no tile' },
+  thread: { moved: '[device] thread · moved', 'no-tile': '[device] thread · skipped · no tile', shown: '[device] thread · skipped · shown' },
   vscode: { moved: '[device] vscode · moved', 'no-tile': '[device] vscode · skipped · no tile' },
   pane: { moved: '[device] pane · moved', 'no-tile': '[device] pane · skipped · no tile' },
 }
@@ -1581,9 +1583,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       count((usage) => usage.used())
     },
     localFollowed: (cause, outcome) => {
-      // The latest follow is the person's latest move: a chat's prompt still waiting for Orca's list is older.
-      if (cause !== 'prompt') chatPrompt = undefined
-      log(FOLLOWED[cause === 'attach' ? attachAsk : cause][outcome])
+      // The latest follow is the person's latest move: a chat's prompt still waiting for Orca's list is older. One for the
+      // agent already shown is no move: an app re-sending the focus it has.
+      if (cause !== 'prompt' && outcome !== 'shown') chatPrompt = undefined
+      const line = FOLLOWED[cause === 'attach' ? attachAsk : cause][outcome]
+      if (line) log(line)
     },
     swarmSelected: (swarmId) => core.clients.sendLocal({ type: 'dial_swarm', payload: { swarmId } }),
     // Guarded as a notice into the dial is: a throw on the scroll path (a window's stream) is logged, never the session's.
