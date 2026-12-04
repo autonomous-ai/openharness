@@ -175,11 +175,19 @@ describe('agent_handoff_prepare, socket + real provider', () => {
       if (lookups++ > 0) await new Promise((done) => setTimeout(done, 400))
       return agent
     }
-    wire([agent], { resolve, readHistory: () => () => hung, deadlineMs: 300 })
-    ask('r1', 'agent-1', CHANGE)
-    ask('r2', 'agent-1', OTHER)
-    expect(await reply('r2')).toMatchObject({ requestId: 'r2', error: 'BUSY', held: true, retryable: true })
-    expect(await reply('r1')).toMatchObject({ requestId: 'r1', error: 'TIMEOUT', held: true, retryable: true })
+    wire([agent], { resolve, readHistory: () => () => hung, deadlineMs: 60_000 })
+    // Fake clock: a real 300 ms deadline lost to a slow CI runner, freeing r1 before r2 met it in flight. Polling
+    // r2's reply advances at most 8 s of it, far from the deadline, which only the explicit advance passes.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      ask('r1', 'agent-1', CHANGE)
+      ask('r2', 'agent-1', OTHER)
+      expect(await reply('r2')).toMatchObject({ requestId: 'r2', error: 'BUSY', held: true, retryable: true })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(await reply('r1')).toMatchObject({ requestId: 'r1', error: 'TIMEOUT', held: true, retryable: true })
+    } finally {
+      vi.useRealTimers()
+    }
     expect(existsSync(join(ws, '.harness'))).toBe(false)
   })
 
