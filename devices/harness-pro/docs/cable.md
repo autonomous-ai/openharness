@@ -99,7 +99,8 @@ several.
 Recap screen; never with a row `id` (the Pro sends none). A frame with `swipe` and a row `id` is a tap on that row: the
 row wins. The daemon opens the agent and records the move, and counts no tap: no dial use beyond the move's, no wait
 answered on the dial, no `dial_open_*`, no unlisted card ended. The window's `dial_open` carries no reason for it. With
-no window open it starts no Desktop: swiping past an agent is only looking at it. An older daemon reads it as a tap;
+no window open it starts no Desktop: swiping past an agent is only looking at it. It takes over a Desktop start a tap
+made, uncounted: the window that comes opens this computer's swiped agent. An older daemon reads it as a tap;
 `reason: "question"` keeps its meaning; any other value reads as a tap.
 
 **`voice.begin.replyId`** (dial to daemon): the card this voice answers, 8 hex digits, with `agentId` and no other purpose

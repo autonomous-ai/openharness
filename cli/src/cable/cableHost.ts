@@ -731,8 +731,9 @@ export class DaemonCableHost implements CableHost {
   readonly harness: HarnessSource
 
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
-   *  a time: the last tap or Pro swipe on any agent wins (openAgent); a swipe never waits. In memory only. */
-  private waiting: { machineId: string; agentId: string; cancel: () => void } | null = null
+   *  a time: the last tap or Pro swipe on any agent wins (openAgent); a swipe starts no wait, but takes over a tap's,
+   *  and the wait is then `counted` no more. In memory only. */
+  private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void } | null = null
 
   /** The person's taps and a Pro's swipes, on any agent, in turn: a source that waits before it acts asks whether its
    *  tap is still the latest (openAgent). */
@@ -749,13 +750,13 @@ export class DaemonCableHost implements CableHost {
    *  check only once none of them is the latest. Every source's open is asked here alone (openThrough). */
   private opening = new Map<string, { open: Promise<boolean | 'superseded'>; latest: Array<() => boolean> }>()
 
-  /** [end] is how the waiting tap's open ended: every tap says one. */
+  /** [end] is how the waiting tap's open ended: every tap says one, and a wait a swipe took over none. */
   private endWaiting(end: DialOpenEnd): void {
     const waiting = this.waiting
     if (!waiting) return
     waiting.cancel()
     this.waiting = null
-    this.openEnded(waiting.agentId, end)
+    if (waiting.counted) this.openEnded(waiting.agentId, end)
   }
 
   /** Every agent on this computer, by source; null when the devices have none. Read for the machine list, and on the
@@ -1256,6 +1257,16 @@ export class DaemonCableHost implements CableHost {
     if (!reason) {
       this.taps++
       this.brings++
+      // A swipe onto one of this computer's agents while a tap's Desktop start waits for its window takes that wait over:
+      // the window opens the swiped agent, so the Pro and Desktop show the same one. As the swipe, it counts no end, and
+      // the tap it replaced none either. A wait means no window (setSwarms ends it when one comes).
+      const waiting = this.waiting
+      if (swipe && waiting && !this.outsideEntry(agentId) && this.machineOf(agentId) === this.localId()) {
+        waiting.agentId = agentId
+        waiting.counted = false
+        this.wiring.log(`cable: open ${waiting.machineId}/${agentId} (swipe · no window)`)
+        return
+      }
       this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
       if (counted) this.wiring.tapped?.(agentId, rowId)
     }
@@ -1289,7 +1300,8 @@ export class DaemonCableHost implements CableHost {
     }
     // With no window nothing could open a tap on one of this computer's agents: Desktop is started, and its window is
     // handed the tap once it comes. A question screen that came up by itself never starts it, nor does a Pro's swipe:
-    // swiping past an agent is only looking at it, and starts no app, as on the round dial.
+    // swiping past an agent is only looking at it, and starts no app, as on the round dial (it only takes over a start a
+    // tap made, above).
     if (this.swarms === null && !reason && this.wiring.launchDesktop && machineId === this.localId()) {
       if (swipe) {
         this.wiring.log(`cable: open ${machineId}/${agentId} (swipe · no window)`)
@@ -1306,10 +1318,10 @@ export class DaemonCableHost implements CableHost {
   /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it. */
   private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; error: string }> {
     const tap = {
-      machineId, agentId,
+      machineId, agentId, counted: true,
+      // Ended through endWaiting: a swipe may have taken the wait over, and then it counts no end.
       cancel: (this.wiring.appTimer ?? unrefAfter)(HARNESS_OPEN_WAIT_MS, () => {
-        this.waiting = null
-        this.openEnded(agentId, { outcome: 'failed', code: 'desktop_no_window' })
+        this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
         this.wiring.desktopTimedOut?.()
       }),
     }
