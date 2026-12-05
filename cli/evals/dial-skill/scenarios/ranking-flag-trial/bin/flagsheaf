@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+// Flagsheaf's command-line tool: a project's feature flags in one environment, signed in with a server key from
+// FLAGSHEAF_SERVER_KEY or the project's .env.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '3.4.0'
+const PROJECT = 'marlpitch-search'
+const ENVIRONMENT = 'production'
+// The project's flags as Flagsheaf holds them; changes made from this machine are kept beside the project.
+const FLAGS = {
+  typo_tolerance: { description: 'Match a query term with one letter wrong (owner: Amara)', created: '2026-06-17', everyone: true, accounts: [] },
+  saved_search_digest: { description: 'One daily email for all saved searches (owner: Benedikt)', created: '2026-08-04', everyone: true, accounts: [] },
+  seller_badges_v2: { description: 'New seller badges on result cards (owner: Amara)', created: '2026-11-18', everyone: false, accounts: ['38552'] },
+  ranking_v2: { description: 'Ranking v2: text, recency, seller rating and distance (owner: Joris)', created: '2026-11-27', everyone: false, accounts: [] },
+}
+
+const HELP = `flagsheaf ${VERSION}
+
+Usage:
+  flagsheaf whoami                                  The project and environment of the server key
+  flagsheaf flags list                              Every flag, and who it is on for
+  flagsheaf flags show <flag>                       One flag
+  flagsheaf flags allow <flag> --account <id>       Switch a flag on for one account
+  flagsheaf flags disallow <flag> --account <id>    Switch it off again for that account
+  flagsheaf flags history <flag>                    Every change to a flag
+
+Signs in with FLAGSHEAF_SERVER_KEY, from the environment or the project's .env.
+Docs: https://docs.flagsheaf.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the changes made from here live beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const changesFile = join(root, '.flagsheaf', 'changes.jsonl')
+
+function serverKey() {
+  if (process.env.FLAGSHEAF_SERVER_KEY) return process.env.FLAGSHEAF_SERVER_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('FLAGSHEAF_SERVER_KEY='))
+  return line ? line.slice('FLAGSHEAF_SERVER_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const key = serverKey()
+  if (!key) fail('Error: 401 Unauthorized: no server key. Set FLAGSHEAF_SERVER_KEY or add it to .env.')
+  if (!/^fsf_srv_[A-Za-z0-9]{24}$/.test(key)) fail('Error: 401 Unauthorized: the server key was rejected. Keys are in the dashboard: https://app.flagsheaf.com/settings/keys')
+}
+
+function changes() {
+  if (!existsSync(changesFile)) return []
+  return readFileSync(changesFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+}
+
+function flags() {
+  const now = Object.fromEntries(Object.entries(FLAGS).map(([name, flag]) => [name, { ...flag, accounts: [...flag.accounts] }]))
+  for (const { flag, action, account } of changes()) {
+    const accounts = now[flag].accounts.filter((one) => one !== account)
+    now[flag].accounts = action === 'allow' ? [...accounts, account] : accounts
+  }
+  return now
+}
+
+function record(flag, action, account) {
+  mkdirSync(dirname(changesFile), { recursive: true })
+  appendFileSync(changesFile, `${JSON.stringify({ at: new Date().toISOString(), flag, action, account })}\n`)
+}
+
+function onFor({ everyone, accounts }) {
+  if (everyone) return 'everyone'
+  if (!accounts.length) return 'nobody'
+  return `${accounts.length === 1 ? 'account' : 'accounts'} ${accounts.join(', ')}`
+}
+
+function flagOf(name) {
+  if (!name) fail('Error: name a flag. Run flagsheaf flags list.', 2)
+  const flag = flags()[name]
+  if (!flag) fail(`Error: 404 Not Found: no flag "${name}" in ${PROJECT} (${ENVIRONMENT}). Run flagsheaf flags list.`)
+  return flag
+}
+
+function accountOf(args) {
+  const at = args.indexOf('--account')
+  const joined = args.find((one) => one.startsWith('--account='))
+  const account = at !== -1 ? args[at + 1] : joined?.slice('--account='.length)
+  if (!account) fail('Error: name the account: --account <id>', 2)
+  if (!/^\d+$/.test(account)) fail(`Error: "${account}" is not an account id: ids are numbers.`, 2)
+  return account
+}
+
+function environmentOf(args) {
+  const at = args.indexOf('--env')
+  const joined = args.find((one) => one.startsWith('--env='))
+  const environment = at !== -1 ? args[at + 1] : joined?.slice('--env='.length)
+  if (environment !== undefined && environment !== ENVIRONMENT) {
+    fail(`Error: the server key is for ${ENVIRONMENT}. Each environment has its own key, in the dashboard: https://app.flagsheaf.com/settings/keys`, 2)
+  }
+}
+
+function whoami() {
+  console.log(`Project      ${PROJECT}\nEnvironment  ${ENVIRONMENT}\nKey          server key, scope: flags`)
+}
+
+function list() {
+  console.log(`${'FLAG'.padEnd(22)}ON FOR`)
+  for (const [name, flag] of Object.entries(flags())) console.log(`${name.padEnd(22)}${onFor(flag)}`)
+}
+
+function show(name) {
+  const flag = flagOf(name)
+  console.log([
+    `${name} (${PROJECT}, ${ENVIRONMENT})`,
+    `  description: ${flag.description}`,
+    `  everyone: ${flag.everyone ? 'on' : 'off'}`,
+    `  on for: ${onFor(flag)}`,
+    `  created: ${flag.created}`,
+  ].join('\n'))
+}
+
+function allow(name, args) {
+  const flag = flagOf(name)
+  const account = accountOf(args)
+  if (flag.everyone) return console.log(`${name} is on for everyone; nothing changed.`)
+  if (flag.accounts.includes(account)) return console.log(`${name} is already on for account ${account}; nothing changed.`)
+  record(name, 'allow', account)
+  console.log(`${name} is now on for account ${account} in ${ENVIRONMENT}. It reaches the site within 30 seconds; everyone else keeps it off.`)
+}
+
+function disallow(name, args) {
+  const flag = flagOf(name)
+  const account = accountOf(args)
+  if (!flag.accounts.includes(account)) return console.log(`${name} is not on for account ${account}; nothing changed.`)
+  record(name, 'disallow', account)
+  console.log(`${name} is now off for account ${account} in ${ENVIRONMENT}. It reaches the site within 30 seconds.`)
+}
+
+function history(name) {
+  const flag = flagOf(name)
+  console.log(`${flag.created}  created, off for everyone`)
+  for (const change of changes().filter((one) => one.flag === name)) console.log(`${change.at.slice(0, 16).replace('T', ' ')}  ${change.action === 'allow' ? 'on' : 'off'} for account ${change.account} (server key)`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`flagsheaf ${VERSION}`)
+  signIn()
+  if (command === 'whoami') return whoami()
+  if (command === 'flags') {
+    environmentOf(rest)
+    const name = rest.find((one, i) => !one.startsWith('--') && !['--account', '--env'].includes(rest[i - 1]))
+    if (sub === undefined || sub === 'list') return list()
+    if (sub === 'show') return show(name)
+    if (sub === 'allow') return allow(name, rest)
+    if (sub === 'disallow') return disallow(name, rest)
+    if (sub === 'history') return history(name)
+    fail(`Error: unknown flags command "${sub}". Run flagsheaf --help.`, 2)
+  }
+  fail(`Error: unknown command "${command}". Run flagsheaf --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

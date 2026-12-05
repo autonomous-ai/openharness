@@ -1,0 +1,15 @@
+{
+  "timezone": "Europe/London",
+  "weekly": {
+    "monday": { "open": "08:00", "close": "18:00" },
+    "tuesday": { "open": "08:00", "close": "18:00" },
+    "wednesday": { "open": "08:00", "close": "18:00" },
+    "thursday": { "open": "08:00", "close": "18:00" },
+    "friday": { "open": "08:00", "close": "18:00" },
+    "saturday": { "open": "08:00", "close": "18:00" },
+    "sunday": { "open": "10:00", "close": "16:00" }
+  },
+  "special": [
+    { "date": "2026-11-21", "open": "08:00", "close": "19:00", "label": "Christmas lights switch-on" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "pikeshallow-site",
+  "version": "1.14.0",
+  "private": true,
+  "description": "Pike Shallow Swimming Club: the club site, its squads and its holiday camps",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

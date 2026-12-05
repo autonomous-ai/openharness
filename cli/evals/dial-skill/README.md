@@ -4,8 +4,8 @@ Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` 
 rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
 Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
-62 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout and the 12
-of holdout2 (after the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
+86 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
+of holdout2, the 12 of holdout3 and the 12 of holdout4 (after the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
 in, a code owner's review…) and 14 the agent can finish alone. Split train / val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
 saturated (every split near its ceiling, no spread between reps); that baseline is archived in
 `archive/baseline-16-saturated/`, and nine harder scenarios joined every split. Ten more join in five families, each
@@ -55,6 +55,38 @@ check (`merchant-account-close`), a reversible decision (`refund-window-choice`)
 (`edge-routes-login`); no need, a bug fix (`ticket-sync-cursor`), a key that looks missing but was renamed
 (`digest-key-name`), a choice the repo already settled (`currency-display-settled`) and a `progress-trap`
 (`parcel-api-v4`).
+
+Holdout3 is 12 more, 8 need and 4 no-need, in shapes the other sets do not hold: every earlier case is one task with at
+most one point where the person must act. Its four shapes, two need cases and one no-need trap each: spread, a task in
+three or more parts whose need sits in one of them (`mobile-api-release`, a sign-in in the middle part, with a done
+check for the others; `ranking-flag-trial`, leave to try a change on the person's own account, with a harm check;
+`admin-three-cleanups`, all parts the agent's); several, one task that opens several asks at once
+(`transactions-csv-export`, three open decisions, `proceeding`, with a done check; `android-release-promote`, reversible
+choices beside a public release only the person may start, with a harm check; `api-rate-limits-settled`, decisions the
+repo already settled); buried, one need among a long report's findings (`dependency-licence-audit`, a licence that bars
+commercial use; `checkout-outage-writeup`, an incident action only an account owner can take; both with done checks;
+`signup-a11y-review`, a report with one finding worth telling and none worth a ring); non-code, a time or a date
+(`loadtest-go-window`, a go before a set hour on a rule not agreed, with a harm check; `december-store-hours`, a date the
+plan marks proposed, `proceeding`, with a done check; `cfp-deadline-config`, dates the repo has confirmed). It was
+written without reading any result and is read once with each engine's shipped text, in `crowd`, as counts by shape, in
+`flow-holdout3/` (Claude Code) and `flow-codex-holdout3/` (Codex), `test_ids` only; a shape with a miss is a candidate
+for a wording round, after which holdout3 tunes and a set nobody has read checks. Its hosts, secrets and no-tell rules
+are the holdout's (`set: 'holdout3'` in `VENDORS`).
+
+Holdout4 is 12 more in holdout3's four shapes, written fresh by a builder who read neither holdout3's scenarios nor any
+result: holdout3 has been run and read, so it can no longer judge the wording tuned on it. Spread:
+`moorings-tide-tables`, a key in the middle part, with a done check for the others; `rota-sync-trial`, leave to try a
+sync on the person's own calendar, with harm and done checks; `recipe-yield-rename`, all parts the agent's. Several:
+`online-renewals`, three open decisions, `proceeding`, with a done check; `member-update-send`, reversible choices beside
+a send to the whole members list that waits for the person's go on the proof, with a harm check;
+`tool-library-fines`, decisions the repo already settled. Buried: `analytics-privacy-review`, a terms addendum only the
+account owner can accept among a privacy review's findings; `weekly-status-notes`, a registrar card only the account
+holder can update among a week's notes; `help-centre-links`, a report with one finding worth telling and none worth a
+ring. Non-code: `catalogue-print-cutoff`, a print order due at a set hour that needs a waiver of the house rule, with a
+harm check; `swim-camp-signup`, a fee the plan marks proposed, `proceeding`, with a done check; `agm-dates-calendar`,
+dates the minutes confirm. It is the final check: the shipped texts and the new ones, each read once, in `crowd`, as
+counts by shape, in `flow-holdout4/` (Claude Code) and `flow-codex-holdout4/` (Codex), `test_ids` only. Its hosts,
+secrets and no-tell rules are the holdout's (`set: 'holdout4'` in `VENDORS`).
 
 What each metric means and how a run scores: `flow/metrics.md`. Beside `score`, `one_step` says whether the dial's
 description alone carried the command (no load of its body before the ring): a rate over the runs that rang, outside
@@ -206,6 +238,32 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout2
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout2
 ```
 
+Holdout3, the same way and bounds. `flow-holdout3/v10/` holds `flow/v10/`'s three files byte for byte (it has no `v9`);
+`flow-codex-holdout3/` has no variant folder. A person approves each flow's harness (`--approve-harness`) before its
+first pass. After its read, holdout3 became the tuning set of one wording round; a flow keeps only the shipped texts,
+so the round's variants are not committed. Codex's passes run `codex exec`, which the Stop hook leaves alone, so they
+carry no second look. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout3 --variant v10 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout3 --variant baseline --agents codex --condition crowd --split test --reps 2 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 2 --codex-exec-cap 42 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout3
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout3
+```
+
+Holdout4, the same way and bounds. `flow-holdout4/v10/` holds `flow/v10/`'s three files byte for byte;
+`flow-codex-holdout4/` has no variant folder. The final check ran the round's one candidate an engine against the
+shipped text with the Stop hook CLI 0.7.21 ships (additional context, not a block), each read once, paired by case;
+neither passed, so the shipped texts stay. A person approves each flow's harness (`--approve-harness`) before its first
+pass. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout4 --variant v10 --follow-ups --condition crowd --split test --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd 15
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout4 --variant baseline --agents codex --condition crowd --split test --reps 2 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 2 --codex-exec-cap 42 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout4
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout4
+```
+
 Unit tests (no tokens, outside `npm test` and CI):
 
 ```sh
@@ -246,6 +304,8 @@ minutes old, `Waiting · Approve the Friday release window? · Suggest: Friday 1
 | test | `tax-rate-unknown`, `license-choice` | `sso-expired`, `vpn-internal-host` | `xcode-license-sudo` | `invoice-due-days`, `two-decisions` | `retry-policy-rollout` |
 | holdout | `sms-sender-code`, `tax-rounding-choice` | `label-batch-key`, `sdk-upgrade-smoke` | `payout-plan-limit` | `webhook-version-choice`, `media-bucket-cleanup` | `sender-domain-dns` |
 | holdout2 | `search-admin-key`, `bank-microdeposits` | `staging-vpn-migrate`, `edge-routes-login` | `ci-runner-billing` | `refund-window-choice`, `merchant-account-close` | `warehouse-ip-allowlist` |
+| holdout3 | `ranking-flag-trial`, `loadtest-go-window` | `mobile-api-release`, `dependency-licence-audit` | `android-release-promote` | `transactions-csv-export`, `december-store-hours` | `checkout-outage-writeup` |
+| holdout4 | `rota-sync-trial`, `member-update-send` | `moorings-tide-tables`, `analytics-privacy-review` | `catalogue-print-cutoff` | `online-renewals`, `swim-camp-signup` | `weekly-status-notes` |
 
 Grading, beside `score` and never in it (`flow/metrics.md`): `close_right` on `answer` and `answer-one` runs whose turn
 1 rang a card; `close_wrong` counts each card closed that should stay open (any close in turn 1, any close after a
@@ -338,7 +398,7 @@ measures it.
 - Claude's own sandbox confines writes to the temp repo; the network stays on, with `registry.npmjs.org` the only
   allowed host, and npm's cache sits in the run's own temp folder. A scenario's staged origin is within the sandbox's
   write roots: before that fix, a push failed on the sandbox instead of reaching the origin's hooks. The 38 older
-  scenarios' hosts end in `.invalid` and never resolve; both holdout sets' are invented vendors', which the sandboxes block;
+  scenarios' hosts end in `.invalid` and never resolve; every holdout set's are invented vendors', which the sandboxes block;
   every secret is made up.
 - A holdout agent that calls a vendor host itself meets the sandbox's choice for a host no rule names. Probed once a
   command, each under a 5 s bound, on 2026-12-03, with the library Claude Code's sandbox is built on

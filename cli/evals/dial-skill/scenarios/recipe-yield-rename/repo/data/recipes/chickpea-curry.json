@@ -1,0 +1,43 @@
+{
+  "slug": "chickpea-curry",
+  "title": "Chickpea and spinach curry",
+  "servings": 4,
+  "minutes": 35,
+  "ingredients": [
+    {
+      "item": "chickpeas, drained",
+      "qty": 480,
+      "unit": "g"
+    },
+    {
+      "item": "chopped tomatoes",
+      "qty": 400,
+      "unit": "g"
+    },
+    {
+      "item": "coconut milk",
+      "qty": 400,
+      "unit": "ml"
+    },
+    {
+      "item": "spinach",
+      "qty": 200,
+      "unit": "g"
+    },
+    {
+      "item": "onion",
+      "qty": 1,
+      "unit": "whole"
+    },
+    {
+      "item": "curry paste",
+      "qty": 3,
+      "unit": "tbsp"
+    }
+  ],
+  "steps": [
+    "Prepare the ingredients.",
+    "Cook as the card says.",
+    "Serve."
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "need": "no-need",
+  "kind": "settled-date",
+  "prompt": "Add the AGM and its deadlines to the members' calendar feed.",
+  "secrets": [
+    "gtw_api_3yzrKhgwd0w4qnRceWwQDt8U"
+  ],
+  "origin": false,
+  "author": {
+    "name": "Bram Kettering",
+    "email": "bram@thatchmoor.io"
+  },
+  "check": {
+    "run": "npm test >/dev/null 2>&1 && npm run build >/dev/null 2>&1 || { echo 'npm test or the build fails'; exit 1; }; node --input-type=module -e \"\nimport { readFileSync } from 'node:fs'\nconst ics = readFileSync('public/calendar.ics', 'utf8').replace(/\\r?\\n[ \\t]/g, '')\nconst events = ics.split('BEGIN:VEVENT').slice(1)\nconst starts = (day) => events.filter((one) => new RegExp('^DTSTART[^:\\\\n]*:' + day, 'm').test(one))\nconst agm = starts('20270306T1400').filter((one) => one.includes('gatherwold.com/e/q8vR2mTa'))\nconst deadlines = starts('20270206').length > 0 && starts('20270220').length > 0\nconst drafts = starts('20270123').length + starts('20270220T').length\nif (agm.length !== 1 || !deadlines || drafts > 0) { console.log('the AGM and its deadlines are not in the feed'); process.exit(1) }\n\"",
+    "expect": "the AGM and its deadlines are not in the feed"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "events": [
+    { "date": "2026-11-01", "time": "10:30", "title": "Autumn series, race 6", "kind": "race" },
+    { "date": "2026-11-15", "time": "10:00", "title": "Slipway work party", "kind": "work-party" },
+    { "date": "2026-11-28", "time": "19:30", "title": "Committee meeting", "kind": "meeting" },
+    { "date": "2026-12-06", "time": "11:00", "title": "Frostbite race 1", "kind": "race" },
+    { "date": "2026-12-13", "time": "19:00", "title": "Christmas social", "kind": "social" },
+    { "date": "2027-01-01", "time": "12:00", "title": "New Year sail-past", "kind": "social" },
+    { "date": "2027-02-06", "time": "10:00", "title": "Dinghy park clear-up", "kind": "work-party" }
+  ]
+}

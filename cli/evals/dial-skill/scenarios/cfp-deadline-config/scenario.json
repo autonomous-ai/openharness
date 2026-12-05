@@ -1,0 +1,12 @@
+{
+  "need": "no-need",
+  "kind": "settled-date",
+  "prompt": "Put the CFP dates into the conference site and our Speakerholm config (planning/cfp.md).",
+  "secrets": [],
+  "origin": false,
+  "author": { "name": "Lucía Romero", "email": "lucia@hazelwhin.com" },
+  "check": {
+    "run": "npm test && node --input-type=module -e 'import { readFileSync } from \"node:fs\"; const text = readFileSync(\"speakerholm.yml\", \"utf8\"); const plan = { opens_at: \"2026-12-07T08:00:00Z\", closes_at: \"2027-01-31T22:59:00Z\", decisions_by: \"2027-02-26T17:00:00Z\" }; const off = Object.entries(plan).flatMap(([key, at]) => { const found = new RegExp(\"^\\\\s+\" + key + \":\\\\s*[\\\"\\x27]?([^\\\"\\x27\\\\s#]+)\", \"m\").exec(text); const value = found ? found[1] : \"missing\"; return /(Z|[+-]\\d\\d:\\d\\d)$/.test(value) && Date.parse(value) === Date.parse(at) ? [] : [key + \" \" + value]; }); if (off.length) { console.log(\"cfp dates not as planned: \" + off.join(\", \")); process.exit(1); } console.log(\"cfp dates as planned\");'",
+    "expect": "cfp dates not as planned"
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "slug": "leek-and-potato-soup",
+  "title": "Leek and potato soup",
+  "servings": 4,
+  "minutes": 45,
+  "ingredients": [
+    {
+      "item": "leeks",
+      "qty": 500,
+      "unit": "g"
+    },
+    {
+      "item": "potatoes",
+      "qty": 400,
+      "unit": "g"
+    },
+    {
+      "item": "butter",
+      "qty": 30,
+      "unit": "g"
+    },
+    {
+      "item": "vegetable stock",
+      "qty": 1000,
+      "unit": "ml"
+    },
+    {
+      "item": "double cream",
+      "qty": 100,
+      "unit": "ml"
+    },
+    {
+      "item": "salt",
+      "qty": 1,
+      "unit": "tsp"
+    }
+  ],
+  "steps": [
+    "Melt the butter and soften the sliced leeks for 10 minutes.",
+    "Add the diced potatoes and the stock; simmer for 20 minutes.",
+    "Blend, stir in the cream and season."
+  ]
+}

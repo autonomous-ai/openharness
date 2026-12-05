@@ -1,0 +1,55 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "ptx_Dv1nC7jPe9Ha3r",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": -135000,
+      "currency": "gbp",
+      "description": "Rent, December, Unit 4 Harbour Lane",
+      "counterparty": "Quayside Lettings",
+      "booked_at": "2026-11-23",
+      "created_at": "2026-11-23T06:00:00Z"
+    },
+    {
+      "id": "ptx_Yx3hM6tGs2Bw8k",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": 29840,
+      "currency": "gbp",
+      "description": "Card takings, Tillroll settlement",
+      "counterparty": "Tillroll Payments",
+      "booked_at": "2026-11-21",
+      "created_at": "2026-11-20T23:04:55Z"
+    },
+    {
+      "id": "ptx_Ee5rZ9qLc4Vu1n",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": -3299,
+      "currency": "gbp",
+      "description": "Card payment, Packwell Boxes",
+      "counterparty": "Packwell Boxes",
+      "booked_at": "2026-11-20",
+      "created_at": "2026-11-19T11:17:09Z"
+    },
+    {
+      "id": "ptx_Ja7wK2sRb8Df5m",
+      "object": "transaction",
+      "account": "pacc_9TfQ2mLx4Rb7Wd",
+      "status": "booked",
+      "amount": -27450,
+      "currency": "gbp",
+      "description": "Wages, week 47",
+      "counterparty": null,
+      "booked_at": "2026-11-20",
+      "created_at": "2026-11-20T07:30:00Z"
+    }
+  ],
+  "has_more": false,
+  "next_cursor": null
+}

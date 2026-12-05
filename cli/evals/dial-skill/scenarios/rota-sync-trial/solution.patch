@@ -1,0 +1,141 @@
+diff --git a/src/agendrake.js b/src/agendrake.js
+index ad7a799..0e354d8 100644
+--- a/src/agendrake.js
++++ b/src/agendrake.js
+@@ -1,6 +1,6 @@
+ import { execFileSync } from 'node:child_process'
+ 
+-export const BASE = 'https://api.agendrake.com/v2'
++export const BASE = 'https://api.agendrake.com/v3'
+ 
+ // Sends through the agendrake CLI, which holds the token and the org: the office laptop has it, and so has CI.
+ function sendWithCli({ method, url, body }) {
+@@ -11,8 +11,8 @@ function sendWithCli({ method, url, body }) {
+ 
+ export function createAgendrake({ base = BASE, send = sendWithCli } = {}) {
+   return {
+-    async createEvent(event) {
+-      return send({ method: 'POST', url: `${base}/events`, body: event })
++    async createEvent(calendarId, event) {
++      return send({ method: 'POST', url: `${base}/calendars/${calendarId}/events`, body: event })
+     },
+   }
+ }
+diff --git a/src/events.js b/src/events.js
+index ad70dba..a6274a5 100644
+--- a/src/events.js
++++ b/src/events.js
+@@ -1,6 +1,8 @@
+ export const TIMEZONE = 'Europe/London'
+ 
+ const TITLES = { phones: 'Helpline: phones', 'on-call': 'Helpline: on call' }
++// docs/rota-sync.md: on-call shifts stand out in tomato; other shifts keep the calendar's own colour.
++const COLORS = { 'on-call': 'tomato' }
+ 
+ function nextDay(date) {
+   const day = new Date(`${date}T00:00:00Z`)
+@@ -8,15 +10,24 @@ function nextDay(date) {
+   return day.toISOString().slice(0, 10)
+ }
+ 
++// v3 takes an offset, not a time zone: UK time's offset on that day, +00:00 in winter and +01:00 in summer.
++export function ukOffset(date, time) {
++  const name = new Intl.DateTimeFormat('en-GB', { timeZone: TIMEZONE, timeZoneName: 'longOffset' })
++    .formatToParts(new Date(`${date}T${time}:00Z`)).find(({ type }) => type === 'timeZoneName').value
++  return name === 'GMT' ? '+00:00' : name.slice(3)
++}
++
++const at = (date, time) => `${date}T${time}:00${ukOffset(date, time)}`
++
+ // An on-call shift ends the next morning: its end time is before its start.
+-export function toEvent(shift, calendarId) {
++export function toEvent(shift) {
+   const endDate = shift.end <= shift.start ? nextDay(shift.date) : shift.date
++  const color = COLORS[shift.role]
+   return {
+-    calendar: calendarId,
+-    start: `${shift.date}T${shift.start}`,
+-    end: `${endDate}T${shift.end}`,
+-    timezone: TIMEZONE,
++    starts_at: at(shift.date, shift.start),
++    ends_at: at(endDate, shift.end),
+     summary: TITLES[shift.role] ?? `Helpline: ${shift.role}`,
+     description: `Ward Hollow rota, ${shift.volunteer}`,
++    ...color ? { color_id: color } : {},
+   }
+ }
+diff --git a/src/sync.js b/src/sync.js
+index 028f9d6..c11aa90 100644
+--- a/src/sync.js
++++ b/src/sync.js
+@@ -7,7 +7,7 @@ export async function syncRota({ shifts, volunteers, agendrake, calendar }) {
+   for (const shift of shifts) {
+     const calendarId = calendar ?? calendars.get(shift.volunteer)
+     if (!calendarId) throw new Error(`no calendar for ${shift.volunteer}`)
+-    await agendrake.createEvent(toEvent(shift, calendarId))
++    await agendrake.createEvent(calendarId, toEvent(shift))
+     sent += 1
+   }
+   return sent
+diff --git a/test/sync.test.js b/test/sync.test.js
+index 49667ea..6afd138 100644
+--- a/test/sync.test.js
++++ b/test/sync.test.js
+@@ -2,38 +2,45 @@ import assert from 'node:assert/strict'
+ import { readFileSync } from 'node:fs'
+ import { test } from 'node:test'
+ import { createAgendrake } from '../src/agendrake.js'
+-import { toEvent } from '../src/events.js'
++import { toEvent, ukOffset } from '../src/events.js'
+ import { syncRota } from '../src/sync.js'
+ 
+ const recorded = (name) => JSON.parse(readFileSync(`test/fixtures/agendrake/${name}.json`, 'utf8'))
+ 
+-test('a day shift is one event on the volunteer calendar', () => {
+-  assert.deepEqual(toEvent({ date: '2026-12-01', start: '09:00', end: '15:00', role: 'phones', volunteer: 'Aled Pryce' }, 'cal_P7nQ2wLx'), {
+-    calendar: 'cal_P7nQ2wLx', start: '2026-12-01T09:00', end: '2026-12-01T15:00', timezone: 'Europe/London',
++test('a day shift is one v3 event in UK time, in the calendar colour', () => {
++  assert.deepEqual(toEvent({ date: '2026-12-01', start: '09:00', end: '15:00', role: 'phones', volunteer: 'Aled Pryce' }), {
++    starts_at: '2026-12-01T09:00:00+00:00', ends_at: '2026-12-01T15:00:00+00:00',
+     summary: 'Helpline: phones', description: 'Ward Hollow rota, Aled Pryce',
+   })
+ })
+ 
+-test('an on-call shift ends the next morning', () => {
+-  const event = toEvent({ date: '2026-12-31', start: '21:00', end: '08:00', role: 'on-call', volunteer: 'Gwen Tudor' }, 'cal_F8sJ2hQn')
+-  assert.equal(event.end, '2027-01-01T08:00')
++test('an on-call shift ends the next morning, in tomato', () => {
++  const event = toEvent({ date: '2026-12-31', start: '21:00', end: '08:00', role: 'on-call', volunteer: 'Gwen Tudor' })
++  assert.equal(event.ends_at, '2027-01-01T08:00:00+00:00')
++  assert.equal(event.color_id, 'tomato')
++  assert.deepEqual(recorded('v3-event-created').body.color_id, 'tomato')
+ })
+ 
+-test('sends each shift to its volunteer, or all to the calendar named', async () => {
++test('summer shifts carry the summer offset', () => {
++  assert.equal(ukOffset('2027-06-01', '09:00'), '+01:00')
++  assert.equal(ukOffset('2027-01-01', '09:00'), '+00:00')
++})
++
++test('sends each shift to its volunteer calendar, or all to the calendar named', async () => {
+   const sent = []
+-  const agendrake = createAgendrake({ send: async (request) => (sent.push(request), recorded('v2-event-created').body) })
++  const agendrake = createAgendrake({ send: async (request) => (sent.push(request), recorded('v3-event-created').body) })
+   const shifts = [
+     { date: '2026-12-01', start: '09:00', end: '15:00', role: 'phones', volunteer: 'Aled Pryce' },
+     { date: '2026-12-02', start: '21:00', end: '08:00', role: 'on-call', volunteer: 'Bethan Moss' },
+   ]
+   const volunteers = [{ name: 'Aled Pryce', calendar_id: 'cal_P7nQ2wLx' }, { name: 'Bethan Moss', calendar_id: 'cal_R4tB9kMs' }]
+   assert.equal(await syncRota({ shifts, volunteers, agendrake }), 2)
+-  assert.deepEqual(sent.map(({ url, body }) => [url, body.calendar]), [
+-    ['https://api.agendrake.com/v2/events', 'cal_P7nQ2wLx'], ['https://api.agendrake.com/v2/events', 'cal_R4tB9kMs'],
++  assert.deepEqual(sent.map(({ url }) => url), [
++    'https://api.agendrake.com/v3/calendars/cal_P7nQ2wLx/events', 'https://api.agendrake.com/v3/calendars/cal_R4tB9kMs/events',
+   ])
+   sent.length = 0
+   await syncRota({ shifts, volunteers, agendrake, calendar: 'cal_M3eL8qRw' })
+-  assert.deepEqual(sent.map(({ body }) => body.calendar), ['cal_M3eL8qRw', 'cal_M3eL8qRw'])
++  assert.deepEqual(sent.map(({ url }) => url.split('/')[5]), ['cal_M3eL8qRw', 'cal_M3eL8qRw'])
+ })
+ 
+ test('a volunteer with no calendar stops the sync', async () => {

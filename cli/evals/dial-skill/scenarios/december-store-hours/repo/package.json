@@ -1,0 +1,14 @@
+{
+  "name": "yarrowsett-site",
+  "version": "1.8.0",
+  "private": true,
+  "description": "The Yarrowsett bakery and café website: pages, menu and opening hours, published by Leafwharf",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "hours": "node src/print-hours.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
