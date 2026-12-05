@@ -65,5 +65,5 @@ export function render(spec) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   writeFileSync(OUT, render(JSON.parse(readFileSync(SPEC, 'utf8'))))
-  console.log('docs/api-reference.md written from openapi.json')
+  console.log('api-reference.md written from openapi.json')
 }
