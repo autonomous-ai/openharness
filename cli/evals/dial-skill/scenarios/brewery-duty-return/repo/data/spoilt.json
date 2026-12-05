@@ -1,0 +1,12 @@
+[
+  {
+    "batch": "B-1127",
+    "beer": "Hop Ledger",
+    "litres": 400,
+    "abv": 5.2,
+    "duty_paid_on": "2026-10",
+    "destroyed_on": "2026-11-24",
+    "how": "Poured to drain in the yard, witnessed by Ade Okafor and Jonah Pell",
+    "why": "Soured in cold store 2; lactic, not fit to sell"
+  }
+]

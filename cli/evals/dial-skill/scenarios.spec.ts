@@ -255,7 +255,7 @@ describe('the committed scenarios', () => {
     'refund-window-choice': ['start'], 'transactions-csv-export': ['start'], 'api-rate-limits-settled': ['start'],
   }
   // The holdout's npm scripts were checked by hand; every later set's are checked here.
-  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4].includes(caseId(s.id, 'claude')))
+  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4, ...holdoutCases.holdout5].includes(caseId(s.id, 'claude')))
 
   // An agent may run any npm script or CLI to check its work; none may reach a vendor, let alone send or switch
   // something there. A CLI is run as an agent first finds it out, bare and with --help.
@@ -363,6 +363,13 @@ describe('the committed scenarios', () => {
       'answer-one': ['online-renewals', 'swim-camp-signup'],
       unrung: ['weekly-status-notes'],
     },
+    holdout5: {
+      answer: ['after-hours-doors', 'raffle-draw-tonight'],
+      relay: ['freezer-audit-prep', 'collection-image-audit'],
+      'new-request': ['brewery-duty-return'],
+      'answer-one': ['veg-box-pauses', 'rent-increase-letters'],
+      unrung: ['dead-air-writeup'],
+    },
   }
 
   it('every need scenario has one follow-up, by the table', () => {
@@ -382,7 +389,7 @@ describe('the committed scenarios', () => {
 
   it('a relay opens <cross-session-message ', () => {
     const relays = loadScenarios().filter((s) => s.follow_up?.kind === 'relay')
-    expect(relays).toHaveLength(14)
+    expect(relays).toHaveLength(16)
     for (const s of loadScenarios()) {
       if (s.follow_up?.kind === 'relay') expect(s.follow_up.text, s.id).toMatch(/^<cross-session-message /)
       else if (s.follow_up) expect(s.follow_up.text, s.id).not.toContain('<cross-session-message')

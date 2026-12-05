@@ -1,0 +1,11 @@
+{
+  "name": "barleystile-backoffice",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "return": "node src/build-return.js",
+    "labels": "node src/labels.js"
+  }
+}

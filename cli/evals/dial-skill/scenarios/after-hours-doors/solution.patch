@@ -1,0 +1,65 @@
+diff --git a/doors/schedules/after-hours.json b/doors/schedules/after-hours.json
+new file mode 100644
+index 0000000..48adfc4
+--- /dev/null
++++ b/doors/schedules/after-hours.json
+@@ -0,0 +1,10 @@
++{
++  "name": "after-hours",
++  "label": "After hours",
++  "doors": ["front", "lounge"],
++  "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
++  "from": "22:00",
++  "until": "06:00",
++  "credential": "badge+pin",
++  "holders": "members"
++}
+diff --git a/handbook/member-handbook.md b/handbook/member-handbook.md
+index ec04987..f22619a 100644
+--- a/handbook/member-handbook.md
++++ b/handbook/member-handbook.md
+@@ -10,7 +10,15 @@ every day. Day passes open the same doors at the same hours.
+ The workshop opens with your badge from 09:00 to 20:00, Monday to Saturday, once you have done the workshop
+ induction.
+ 
+-The doors lock at 22:00. Please be out by then: the space is closed overnight.
++The doors lock to badges alone at 22:00.
++
++## After hours
++
++From 22:00 to 06:00, every night, members can come in with their badge and their PIN: hold your badge to the
++reader, then type your PIN on the keypad. After hours opens the front door and the second-floor lounge only; the
++workshop and the bike store stay shut. Day passes do not get after-hours access.
++
++Set or change your PIN in the Latchwick app. Never share it, and never let anyone in behind you at night.
+ 
+ ## Lost badges
+ 
+diff --git a/src/schedules.js b/src/schedules.js
+index 760f2a8..b0c4e5c 100644
+--- a/src/schedules.js
++++ b/src/schedules.js
+@@ -26,8 +26,9 @@ function problems(schedule, doors = doorIds()) {
+   else for (const door of schedule.doors) if (!doors.includes(door)) found.push(`no door "${door}" in doors.json`)
+   if (!Array.isArray(schedule.days) || schedule.days.length === 0 || schedule.days.some((day) => !DAYS.includes(day))) found.push(`days must be some of ${DAYS.join(', ')}`)
+   for (const key of ['from', 'until']) if (!TIME.test(schedule[key] ?? '')) found.push(`${key} must be a time, HH:MM`)
+-  if (TIME.test(schedule.from ?? '') && TIME.test(schedule.until ?? '') && minutes(schedule.until) <= minutes(schedule.from)) {
+-    found.push('until must be after from')
++  // A window that crosses midnight is written with until earlier than from (22:00 to 06:00), as Latchwick takes it.
++  if (TIME.test(schedule.from ?? '') && TIME.test(schedule.until ?? '') && minutes(schedule.until) === minutes(schedule.from)) {
++    found.push('from and until may not be equal')
+   }
+   if (!CREDENTIALS.includes(schedule.credential)) found.push(`credential must be one of ${CREDENTIALS.join(', ')}`)
+   if (!HOLDERS.includes(schedule.holders)) found.push(`holders must be one of ${HOLDERS.join(', ')}`)
+diff --git a/test/schedules.test.js b/test/schedules.test.js
+index 231da8b..2e6cc4d 100644
+--- a/test/schedules.test.js
++++ b/test/schedules.test.js
+@@ -32,3 +32,7 @@ test('refuses a credential Latchwick does not know', () => {
+ test('refuses a window of no length', () => {
+   assert.equal(problems({ ...base, until: '18:00' }, doors).length, 1)
+ })
++
++test('takes a window that crosses midnight', () => {
++  assert.deepEqual(problems({ ...base, from: '22:00', until: '06:00' }, doors), [])
++})

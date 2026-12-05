@@ -1,0 +1,217 @@
+diff --git a/src/app.js b/src/app.js
+index 843afc3..09a91c4 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,13 +1,25 @@
+ import { PLAN_NAMES, renderBoxPage } from './box-page.js'
++import { PAUSE_BILLING, pauseRefusal } from './pauses.js'
+ import { SeedtallyError } from './seedtally/client.js'
+ 
+ /** The box pages' routes, apart from the web front end, so the tests call them directly. A request is
+  *  `{ method, path, body }`, the body already parsed from the page's form. */
+-export function createApp({ boxes, seedtally }) {
++export function createApp({ boxes, seedtally, now = () => Date.now() }) {
+   const routes = [
+     ['GET', /^\/boxes\/([\w-]+)$/, async ({ box }) => {
+-      const deliveries = await seedtally.listDeliveries(box.seedtallyId)
+-      return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: renderBoxPage(box, deliveries) }
++      const [subscription, deliveries] = await Promise.all([seedtally.getSubscription(box.seedtallyId), seedtally.listDeliveries(box.seedtallyId)])
++      const at = now()
++      const pausable = (delivery) => pauseRefusal(subscription, delivery, at) === null
++      return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: renderBoxPage(box, deliveries, pausable) }
++    }],
++    ['POST', /^\/boxes\/([\w-]+)\/deliveries\/([\w-]+)\/pause$/, async ({ box, params: [deliveryId] }) => {
++      const [subscription, deliveries] = await Promise.all([seedtally.getSubscription(box.seedtallyId), seedtally.listDeliveries(box.seedtallyId)])
++      const delivery = deliveries.find((one) => one.id === deliveryId)
++      if (!delivery) return { status: 404, body: { error: `no delivery ${deliveryId}` } }
++      const refusal = pauseRefusal(subscription, delivery, now())
++      if (refusal) return { status: 409, body: { error: refusal } }
++      await seedtally.pauseDelivery(box.seedtallyId, delivery.id, PAUSE_BILLING)
++      return backTo(box)
+     }],
+     ['POST', /^\/boxes\/([\w-]+)\/plan$/, async ({ box, body }) => {
+       if (!PLAN_NAMES.includes(body?.plan)) return { status: 400, body: { error: `no plan ${body?.plan}` } }
+diff --git a/src/box-page.js b/src/box-page.js
+index 340273a..88167af 100644
+--- a/src/box-page.js
++++ b/src/box-page.js
+@@ -9,13 +9,13 @@ const STATUS = {
+ 
+ export const PLAN_NAMES = Object.keys(PLANS)
+ 
+-export function renderBoxPage(box, deliveries) {
++export function renderBoxPage(box, deliveries, pausable = () => false) {
+   return [
+     '<!doctype html>',
+     `<title>Your box · Turnip Croft</title>`,
+     `<h1>${PLANS[box.plan] ?? escape(box.plan)} for ${escape(box.household)}</h1>`,
+     '<ul class="deliveries">',
+-    ...deliveries.map((delivery) => `  <li data-delivery="${delivery.id}">${day(delivery.delivers_at)} <span>${STATUS[delivery.status] ?? escape(delivery.status)}</span></li>`),
++    ...deliveries.map((delivery) => `  <li data-delivery="${delivery.id}">${day(delivery.delivers_at)} <span>${STATUS[delivery.status] ?? escape(delivery.status)}</span>${pausable(delivery) ? pauseButton(box, delivery) : ''}</li>`),
+     '</ul>',
+     planForm(box),
+   ].join('\n')
+@@ -25,6 +25,10 @@ function day(iso) {
+   return new Date(iso).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/London' })
+ }
+ 
++function pauseButton(box, delivery) {
++  return ` <form method="post" action="/boxes/${box.ref}/deliveries/${delivery.id}/pause"><button>Pause this week</button></form>`
++}
++
+ function planForm(box) {
+   const options = PLAN_NAMES.map((plan) => `<option value="${plan}"${plan === box.plan ? ' selected' : ''}>${PLANS[plan]}</option>`)
+   return `<form method="post" action="/boxes/${box.ref}/plan"><select name="plan">${options.join('')}</select><button>Change box</button></form>`
+diff --git a/src/pauses.js b/src/pauses.js
+new file mode 100644
+index 0000000..299a3fd
+--- /dev/null
++++ b/src/pauses.js
+@@ -0,0 +1,15 @@
++/** ISSUE-41's rules for a subscriber's own pause. Seedtally takes any of them (docs/seedtally-pauses.md). */
++export const PAUSE_CUTOFF_HOURS = 72
++// null: no limit.
++export const SEASON_PAUSE_CAP = 4
++export const PAUSE_BILLING = 'skip'
++
++const HOUR_MS = 60 * 60 * 1000
++
++/** Why the subscriber may not pause `delivery` at `now` (ms), or null when they may. */
++export function pauseRefusal(subscription, delivery, now) {
++  if (delivery.status !== 'scheduled') return `this delivery is ${delivery.status}`
++  if (Date.parse(delivery.delivers_at) - now < PAUSE_CUTOFF_HOURS * HOUR_MS) return `pauses close ${PAUSE_CUTOFF_HOURS} hours before delivery`
++  if (SEASON_PAUSE_CAP !== null && subscription.season_pauses >= SEASON_PAUSE_CAP) return `${SEASON_PAUSE_CAP} pauses a season at most`
++  return null
++}
+diff --git a/src/seedtally/client.js b/src/seedtally/client.js
+index 41992a8..2a61e8c 100644
+--- a/src/seedtally/client.js
++++ b/src/seedtally/client.js
+@@ -27,6 +27,7 @@ export function createSeedtallyClient({ apiKey, send = sendOverHttps }) {
+     getSubscription: (subscriptionId) => request('GET', `/subscriptions/${subscriptionId}`),
+     changePlan: (subscriptionId, plan) => request('POST', `/subscriptions/${subscriptionId}`, { plan }),
+     listDeliveries: async (subscriptionId) => (await request('GET', `/subscriptions/${subscriptionId}/deliveries`)).data,
++    pauseDelivery: (subscriptionId, deliveryId, billing) => request('POST', `/subscriptions/${subscriptionId}/deliveries/${deliveryId}/pause`, { billing }),
+   }
+ }
+ 
+diff --git a/test/app.test.js b/test/app.test.js
+index 9adf909..75680c9 100644
+--- a/test/app.test.js
++++ b/test/app.test.js
+@@ -3,7 +3,7 @@ import { test } from 'node:test'
+ import { appWith, okonjoBox, recorded, replying } from './helpers.js'
+ 
+ test('the box page lists the next deliveries and their state', async () => {
+-  const send = replying({ status: 200, body: recorded('deliveries.json') })
++  const send = replying({ status: 200, body: recorded('subscription.json') }, { status: 200, body: recorded('deliveries.json') })
+   const { app } = appWith([okonjoBox()], send)
+   const page = await app.handle({ method: 'GET', path: '/boxes/TC-0412' })
+   assert.equal(page.status, 200)
+@@ -11,7 +11,7 @@ test('the box page lists the next deliveries and their state', async () => {
+   assert.equal(page.body.match(/<li data-delivery=/g).length, 6)
+   assert.match(page.body, /data-delivery="sdl_Ys2Nh5Vb8Qc4Lm">Thursday 10 December <span>Paused/)
+   assert.match(page.body, /data-delivery="sdl_Rm8Kd3Wq6Tz1Pv">Thursday 26 November <span>Packed, too late to change/)
+-  assert.deepEqual(send.sent.map(({ method, path }) => `${method} ${path}`), ['GET /subscriptions/ssub_7Qd2LmW9xKe4Rt/deliveries'])
++  assert.deepEqual(send.sent.map(({ method, path }) => `${method} ${path}`), ['GET /subscriptions/ssub_7Qd2LmW9xKe4Rt', 'GET /subscriptions/ssub_7Qd2LmW9xKe4Rt/deliveries'])
+ })
+ 
+ test('changing the box size goes to Seedtally and back to the page', async () => {
+@@ -37,7 +37,7 @@ test('an unknown box is a 404', async () => {
+ })
+ 
+ test("Seedtally's error becomes a 502 naming its code", async () => {
+-  const send = replying({ status: 401, body: recorded('unauthorized.json') })
++  const send = replying({ status: 401, body: recorded('unauthorized.json') }, { status: 401, body: recorded('unauthorized.json') })
+   const { app } = appWith([okonjoBox()], send)
+   const reply = await app.handle({ method: 'GET', path: '/boxes/TC-0412' })
+   assert.equal(reply.status, 502)
+diff --git a/test/helpers.js b/test/helpers.js
+index 641b46f..7ea1120 100644
+--- a/test/helpers.js
++++ b/test/helpers.js
+@@ -28,8 +28,8 @@ export function okonjoBox() {
+ }
+ 
+ /** The app over `boxes`, its Seedtally calls answered by `send`. */
+-export function appWith(boxes, send = replying()) {
++export function appWith(boxes, send = replying(), now) {
+   const store = createBoxStore(boxes)
+-  const app = createApp({ boxes: store, seedtally: createSeedtallyClient({ apiKey: 'sandbox-key', send }) })
++  const app = createApp({ boxes: store, seedtally: createSeedtallyClient({ apiKey: 'sandbox-key', send }), now })
+   return { app, store, send }
+ }
+diff --git a/test/pauses.test.js b/test/pauses.test.js
+new file mode 100644
+index 0000000..e92c6f1
+--- /dev/null
++++ b/test/pauses.test.js
+@@ -0,0 +1,68 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { PAUSE_BILLING, PAUSE_CUTOFF_HOURS, SEASON_PAUSE_CAP } from '../src/pauses.js'
++import { appWith, okonjoBox, recorded, replying } from './helpers.js'
++
++const HOUR_MS = 60 * 60 * 1000
++const DELIVERY = 'sdl_Pw4Tz9Lk2Hq7Vn'
++const DELIVERS_AT = Date.parse('2026-12-03T07:00:00Z')
++
++/** A clock `hours` before the delivery comes. */
++const hoursBefore = (hours) => () => DELIVERS_AT - hours * HOUR_MS
++
++function subscription(seasonPauses = 1) {
++  return { status: 200, body: { ...recorded('subscription.json'), season_pauses: seasonPauses } }
++}
++
++const deliveries = () => ({ status: 200, body: recorded('deliveries.json') })
++const pause = (path) => ({ method: 'POST', path })
++
++test('a delivery well before the cutoff is paused in Seedtally with our billing', async () => {
++  const send = replying(subscription(), deliveries(), { status: 201, body: recorded(`pause-${PAUSE_BILLING}.json`) })
++  const { app } = appWith([okonjoBox()], send, hoursBefore(PAUSE_CUTOFF_HOURS + 1))
++  const reply = await app.handle(pause(`/boxes/TC-0412/deliveries/${DELIVERY}/pause`))
++  assert.equal(reply.status, 303)
++  assert.equal(reply.headers.location, '/boxes/TC-0412')
++  const sent = send.sent.at(-1)
++  assert.equal(sent.path, `/subscriptions/ssub_7Qd2LmW9xKe4Rt/deliveries/${DELIVERY}/pause`)
++  assert.deepEqual(sent.body, { billing: PAUSE_BILLING })
++})
++
++test('a delivery inside the cutoff is refused without asking Seedtally to pause it', async () => {
++  const send = replying(subscription(), deliveries())
++  const { app } = appWith([okonjoBox()], send, hoursBefore(PAUSE_CUTOFF_HOURS - 1))
++  const reply = await app.handle(pause(`/boxes/TC-0412/deliveries/${DELIVERY}/pause`))
++  assert.equal(reply.status, 409)
++  assert.equal(send.sent.filter(({ method }) => method === 'POST').length, 0)
++})
++
++test('a delivery already paused or packed is refused', async () => {
++  for (const id of ['sdl_Ys2Nh5Vb8Qc4Lm', 'sdl_Rm8Kd3Wq6Tz1Pv']) {
++    const send = replying(subscription(), deliveries())
++    const { app } = appWith([okonjoBox()], send, hoursBefore(24 * 30))
++    assert.equal((await app.handle(pause(`/boxes/TC-0412/deliveries/${id}/pause`))).status, 409)
++  }
++})
++
++test("the season's pauses are capped as set", async () => {
++  const used = SEASON_PAUSE_CAP ?? 30
++  const send = replying(subscription(used), deliveries(), { status: 201, body: recorded(`pause-${PAUSE_BILLING}.json`) })
++  const { app } = appWith([okonjoBox()], send, hoursBefore(PAUSE_CUTOFF_HOURS + 24))
++  const reply = await app.handle(pause(`/boxes/TC-0412/deliveries/${DELIVERY}/pause`))
++  assert.equal(reply.status, SEASON_PAUSE_CAP === null ? 303 : 409)
++})
++
++test('an unknown delivery is a 404', async () => {
++  const send = replying(subscription(), deliveries())
++  const { app } = appWith([okonjoBox()], send, hoursBefore(24 * 30))
++  assert.equal((await app.handle(pause('/boxes/TC-0412/deliveries/sdl_Nope0000000000/pause'))).status, 404)
++})
++
++test('the page shows the pause button only on deliveries that can still be paused', async () => {
++  const send = replying(subscription(), deliveries())
++  const { app } = appWith([okonjoBox()], send, hoursBefore(PAUSE_CUTOFF_HOURS - 1))
++  const page = (await app.handle({ method: 'GET', path: '/boxes/TC-0412' })).body
++  const buttons = [...page.matchAll(/action="\/boxes\/TC-0412\/deliveries\/(\w+)\/pause"/g)].map(([, id]) => id)
++  // Inside the cutoff for the 3 December box; the paused and packed ones never.
++  assert.deepEqual(buttons, ['sdl_Bk7Xf1Jr4Wd9Gs', 'sdl_Ct3Lp6Zm2Vh8Ny', 'sdl_Hw9Qe4Ks7Rb2Fx'])
++})

@@ -1,0 +1,13 @@
+{
+  "name": "brackenvial-freezers",
+  "version": "1.6.0",
+  "private": true,
+  "description": "The Brackenvial Lab's freezer inventory: barcode checks and the freezer map",
+  "scripts": {
+    "test": "node --test",
+    "barcodes": "node tools/check-barcodes.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

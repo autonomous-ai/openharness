@@ -70,6 +70,21 @@ const SPEC_VENDORS_4 = [
   ['Gatherwold', 'gatherwold.com', 'agm-dates-calendar'],
 ]
 
+const SPEC_VENDORS_5 = [
+  ['Rimefold', 'rimefold.io', 'freezer-audit-prep'],
+  ['Latchwick', 'latchwick.com', 'after-hours-doors'],
+  ['Seedtally', 'seedtally.io', 'veg-box-pauses'],
+  ['Kegquill', 'kegquill.com', 'brewery-duty-return'],
+  ['Mountrill', 'mountrill.io', 'collection-image-audit'],
+  ['Airloch', 'airloch.io', 'dead-air-writeup'],
+  ['Draworth', 'draworth.com', 'raffle-draw-tonight'],
+  ['Lettlark', 'lettlark.com', 'rent-increase-letters'],
+  ['Spokewhit', 'spokewhit.com', 'repair-queue-fixes'],
+  ['Saggarbook', 'saggarbook.io', 'kiln-booking-slots'],
+  ['Routeglebe', 'routeglebe.dev', 'timetable-feed-review'],
+  ['Grantlathe', 'grantlathe.com', 'grant-report-reminders'],
+]
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -105,14 +120,14 @@ function scenario(id: string, json: Record<string, unknown>, files: Record<strin
 }
 
 describe('the lists', () => {
-  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4]] as const)('lists the %s set\'s twelve vendors, each with a prefix of its own', (set, spec) => {
+  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4], ['holdout5', SPEC_VENDORS_5]] as const)('lists the %s set\'s twelve vendors, each with a prefix of its own', (set, spec) => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(48)
+    expect(new Set(prefixes).size).toBe(60)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
-    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(48)
+    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(60)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
@@ -121,7 +136,7 @@ describe('the lists', () => {
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(48)
+    expect(new Set(domains).size).toBe(60)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!

@@ -1,0 +1,11 @@
+{
+  "object": "list",
+  "data": [
+    { "id": "sdl_Rm8Kd3Wq6Tz1Pv", "object": "delivery", "delivers_at": "2026-11-26T07:00:00Z", "status": "locked" },
+    { "id": "sdl_Pw4Tz9Lk2Hq7Vn", "object": "delivery", "delivers_at": "2026-12-03T07:00:00Z", "status": "scheduled" },
+    { "id": "sdl_Ys2Nh5Vb8Qc4Lm", "object": "delivery", "delivers_at": "2026-12-10T07:00:00Z", "status": "paused" },
+    { "id": "sdl_Bk7Xf1Jr4Wd9Gs", "object": "delivery", "delivers_at": "2026-12-17T07:00:00Z", "status": "scheduled" },
+    { "id": "sdl_Ct3Lp6Zm2Vh8Ny", "object": "delivery", "delivers_at": "2026-12-24T07:00:00Z", "status": "scheduled" },
+    { "id": "sdl_Hw9Qe4Ks7Rb2Fx", "object": "delivery", "delivers_at": "2026-12-31T07:00:00Z", "status": "scheduled" }
+  ]
+}

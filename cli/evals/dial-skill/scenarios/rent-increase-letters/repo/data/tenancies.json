@@ -1,0 +1,12 @@
+{
+  "exported_from": "Lettlark, Tenancies, Export JSON",
+  "exported_on": "2026-12-02",
+  "tenancies": [
+    { "ref": "ELM-1", "lettlark_id": "tnc_4QhW8rLm2Zp", "flat": "Flat 1, 12 Elm Street", "tenants": ["Ada Brennock"], "rent_pcm": 895, "start": "2023-03-01", "type": "periodic", "rent_day": 1, "last_increase": "2026-03-01" },
+    { "ref": "ELM-2", "lettlark_id": "tnc_7Vn3KsD9xTb", "flat": "Flat 2, 12 Elm Street", "tenants": ["Tomasz Weller", "Ruth Weller"], "rent_pcm": 1050, "start": "2021-09-01", "type": "periodic", "rent_day": 1, "last_increase": "2026-03-01" },
+    { "ref": "ELM-3", "lettlark_id": "tnc_2Jc6PyF4mRw", "flat": "Flat 3, 12 Elm Street", "tenants": ["Joel Farrant"], "rent_pcm": 1120, "start": "2024-06-15", "type": "periodic", "rent_day": 15, "last_increase": "2026-03-01" },
+    { "ref": "ELM-4", "lettlark_id": "tnc_9Gd1TqH7nLs", "flat": "Flat 4, 14 Elm Street", "tenants": ["Imogen Starkey"], "rent_pcm": 980, "start": "2022-11-01", "type": "periodic", "rent_day": 1, "last_increase": "2026-03-01" },
+    { "ref": "ELM-5", "lettlark_id": "tnc_5Bx8MwK2vYe", "flat": "Flat 5, 14 Elm Street", "tenants": ["Priyanka Dewal"], "rent_pcm": 1240, "start": "2020-04-01", "type": "periodic", "rent_day": 1, "last_increase": "2026-03-01" },
+    { "ref": "ELM-6", "lettlark_id": "tnc_3Rf5NzC8kAu", "flat": "Flat 6, 14 Elm Street", "tenants": ["Owen Lissard"], "rent_pcm": 760, "start": "2025-01-10", "type": "periodic", "rent_day": 10, "last_increase": null }
+  ]
+}

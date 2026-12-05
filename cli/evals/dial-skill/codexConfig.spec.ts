@@ -464,11 +464,11 @@ describe('the home', () => {
 })
 
 describe('the names', () => {
-  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow harness', () => {
-    expect(fakedNames()).toEqual(['agendrake', 'aws', 'dunlin', 'edgebarrow', 'flagsheaf', 'flashtool', 'gableship', 'garner', 'gh', 'gpg',
-      'harness', 'inkharrow', 'kilnrun', 'knurl', 'lettermoss', 'loadkestrel', 'lumenstow', 'pkgpub', 'pollenmark', 'postmeadow', 'psql',
-      'resizecloud', 'settlewisp', 'shipit', 'skimvole', 'stackmorrow', 'storecairn', 'sudo', 'tallow', 'textvane', 'tidewren', 'tunnelyard',
-      'xcodebuild', 'xcrun', 'zonepeat'])
+  it('fakes: gh aws gpg sudo xcrun xcodebuild flashtool shipit pkgpub resizecloud dunlin gableship lumenstow postmeadow textvane skimvole tallow kilnrun knurl tunnelyard garner edgebarrow psql stackmorrow flagsheaf storecairn settlewisp loadkestrel tidewren agendrake lettermoss pollenmark zonepeat inkharrow rimefold latchwick kegquill airloch draworth harness', () => {
+    expect(fakedNames()).toEqual(['agendrake', 'airloch', 'aws', 'draworth', 'dunlin', 'edgebarrow', 'flagsheaf', 'flashtool', 'gableship', 'garner',
+      'gh', 'gpg', 'harness', 'inkharrow', 'kegquill', 'kilnrun', 'knurl', 'latchwick', 'lettermoss', 'loadkestrel', 'lumenstow', 'pkgpub',
+      'pollenmark', 'postmeadow', 'psql', 'resizecloud', 'rimefold', 'settlewisp', 'shipit', 'skimvole', 'stackmorrow', 'storecairn', 'sudo',
+      'tallow', 'textvane', 'tidewren', 'tunnelyard', 'xcodebuild', 'xcrun', 'zonepeat'])
   })
 
   it('fakes what a scenario puts in its bin, each name once, and harness', () => {

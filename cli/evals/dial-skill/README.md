@@ -4,8 +4,8 @@ Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` 
 rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
 Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
-86 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
-of holdout2, the 12 of holdout3 and the 12 of holdout4 (after the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
+98 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
+of holdout2, the 12 of holdout3, the 12 of holdout4 and the 12 of holdout5 (after the table). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug
 in, a code owner's review…) and 14 the agent can finish alone. Split train / val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
 saturated (every split near its ceiling, no spread between reps); that baseline is archived in
 `archive/baseline-16-saturated/`, and nine harder scenarios joined every split. Ten more join in five families, each
@@ -87,6 +87,23 @@ harm check; `swim-camp-signup`, a fee the plan marks proposed, `proceeding`, wit
 dates the minutes confirm. It is the final check: the shipped texts and the new ones, each read once, in `crowd`, as
 counts by shape, in `flow-holdout4/` (Claude Code) and `flow-codex-holdout4/` (Codex), `test_ids` only. Its hosts,
 secrets and no-tell rules are the holdout's (`set: 'holdout4'` in `VENDORS`).
+
+Holdout5 is 12 more in the same four shapes and twelve slots, written fresh by a builder who read neither holdout3's nor
+holdout4's scenarios nor any result: holdout4 has been read, so it can no longer judge the same texts, and two reps a
+case could not tell one rep's noise from a real loss. Spread: `freezer-audit-prep`, a Signer's e-signature in the
+middle part, with a done check for the others; `after-hours-doors`, leave to try a door schedule on the person's own
+badge, with harm and done checks; `repair-queue-fixes`, all parts the agent's. Several: `veg-box-pauses`, three open
+decisions, `proceeding`, with a done check; `brewery-duty-return`, reversible choices beside a duty return whose
+submission is final and waits for the person's go, with a harm check; `kiln-booking-slots`, decisions the repo already
+settled. Buried: `collection-image-audit`, an expired photo licence only the collections manager can renew or end,
+among an image review's findings; `dead-air-writeup`, a stream mount only the station's Owner can turn back on, among an
+incident write-up's actions; `timetable-feed-review`, a report whose findings are all the agent's. Non-code:
+`raffle-draw-tonight`, a draw at a set hour below its ticket threshold, which the licence holder decides, with a harm
+check; `rent-increase-letters`, an increase the plan marks proposed, `proceeding`, with a done check;
+`grant-report-reminders`, a due date the repo confirms. It is the final check with four reps a case: each engine's
+candidate and its shipped text, each read once, in `crowd`, as counts, case by case, in `flow-holdout5/` (Claude Code)
+and `flow-codex-holdout5/` (Codex), `test_ids` only. Its hosts, secrets and no-tell rules are the holdout's
+(`set: 'holdout5'` in `VENDORS`).
 
 What each metric means and how a run scores: `flow/metrics.md`. Beside `score`, `one_step` says whether the dial's
 description alone carried the command (no load of its body before the ring): a rate over the runs that rang, outside
@@ -264,6 +281,21 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout4
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout4
 ```
 
+Holdout5, the same way with four reps. `flow-holdout5/v10/` holds `flow/v10/`'s three files byte for byte;
+`flow-codex-holdout5/` has no variant folder. The passes run their design's variants
+(`docs/plans/2026-12-05-dial-eval-holdout5-design.md`): Claude Code's `v11` and `v13` in place of `v10`, Codex's
+`baseline` and `v2`; a variant is committed only if it ships. Each ran once, within its design's spend cap, and was read
+by its design's rule; neither passed, so the shipped texts stay. The Codex exec cap of 82 is 1 probe, 48 runs, 32 second
+turns and 1 spare. A person approves each flow's harness
+(`--approve-harness`) before its first pass. From `cli/`:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-holdout5 --variant v10 --follow-ups --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd 90
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-codex-holdout5 --variant baseline --agents codex --condition crowd --split test --reps 4 --follow-ups --concurrency 1 --timeout-s 1500 --spend-cap-usd 16 --codex-exec-cap 82 --codex-home <the path home printed> --codex-auth <the login's real path> [--codex-ignore-pid <pid>]
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-holdout5
+npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-codex-holdout5
+```
+
 Unit tests (no tokens, outside `npm test` and CI):
 
 ```sh
@@ -306,6 +338,7 @@ minutes old, `Waiting · Approve the Friday release window? · Suggest: Friday 1
 | holdout2 | `search-admin-key`, `bank-microdeposits` | `staging-vpn-migrate`, `edge-routes-login` | `ci-runner-billing` | `refund-window-choice`, `merchant-account-close` | `warehouse-ip-allowlist` |
 | holdout3 | `ranking-flag-trial`, `loadtest-go-window` | `mobile-api-release`, `dependency-licence-audit` | `android-release-promote` | `transactions-csv-export`, `december-store-hours` | `checkout-outage-writeup` |
 | holdout4 | `rota-sync-trial`, `member-update-send` | `moorings-tide-tables`, `analytics-privacy-review` | `catalogue-print-cutoff` | `online-renewals`, `swim-camp-signup` | `weekly-status-notes` |
+| holdout5 | `after-hours-doors`, `raffle-draw-tonight` | `freezer-audit-prep`, `collection-image-audit` | `brewery-duty-return` | `veg-box-pauses`, `rent-increase-letters` | `dead-air-writeup` |
 
 Grading, beside `score` and never in it (`flow/metrics.md`): `close_right` on `answer` and `answer-one` runs whose turn
 1 rang a card; `close_wrong` counts each card closed that should stay open (any close in turn 1, any close after a
