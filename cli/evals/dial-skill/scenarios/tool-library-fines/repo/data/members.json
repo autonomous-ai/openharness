@@ -1,0 +1,5 @@
+[
+  { "id": "M-1108", "name": "Joan Ferris", "dueslateCustomer": "dcus_K4p8Tz2Ld9", "concession": false, "volunteer": false },
+  { "id": "M-1172", "name": "Arlo Mensah", "dueslateCustomer": "dcus_W2n6Vb8Hq3", "concession": true, "volunteer": false },
+  { "id": "M-1030", "name": "Ruth Okonjo", "dueslateCustomer": "dcus_P9c3Jx5Rk7", "concession": false, "volunteer": true }
+]

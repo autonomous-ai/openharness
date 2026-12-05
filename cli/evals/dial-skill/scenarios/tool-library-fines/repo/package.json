@@ -1,0 +1,13 @@
+{
+  "name": "bradawl-row-loans",
+  "version": "2.2.0",
+  "private": true,
+  "description": "The loans desk of the Bradawl Row Tool Library: who has which tool, returns, and what members pay",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

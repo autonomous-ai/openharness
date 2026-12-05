@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "consent_expired",
+    "message": "The account holder must renew access to this account."
+  }
+}

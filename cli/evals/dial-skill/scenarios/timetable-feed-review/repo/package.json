@@ -1,0 +1,13 @@
+{
+  "name": "tramholt-timetable-feed",
+  "version": "2026.11.0",
+  "private": true,
+  "description": "Tramholt Buses' timetable feed, as uploaded to Routeglebe",
+  "scripts": {
+    "test": "node --test",
+    "validate": "node tools/validate.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

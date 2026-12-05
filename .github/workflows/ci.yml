@@ -63,7 +63,6 @@ jobs:
       actions: read
       checks: read
     outputs:
-      plan: ${{ steps.select.outputs.plan }}
       ready: ${{ steps.select.outputs.ready }}
       cli: ${{ steps.select.outputs.cli }}
       desktop: ${{ steps.select.outputs.desktop }}
@@ -164,10 +163,15 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Verify declared source checkout
         run: python3 scripts/ci-source-inputs.py process
+      # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/ci-plan
       - name: Require local validation receipts for mapped paths
         id: local
         env:
-          CI_PLAN: ${{ needs.plan.outputs.plan }}
+          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
         run: python3 scripts/local-checks.py
       - name: Validation deadlines, cleanup, receipts and release version guards
         # The fixtures commit in temporary repositories. Each commit starts a detached
@@ -1403,9 +1407,14 @@ jobs:
         with:
           ref: ${{ env.CI_SOURCE_SHA }}
           sparse-checkout: scripts/
+      # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-plan
+          path: ${{ runner.temp }}/ci-plan
       - name: Require every selected job and complete coverage summaries
         env:
-          CI_PLAN: ${{ needs.plan.outputs.plan }}
+          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
           CI_NEEDS: ${{ toJSON(needs) }}
         run: python3 scripts/ci-plan.py --verify --output "$RUNNER_TEMP/ci-required.json"
       - uses: actions/upload-artifact@v4

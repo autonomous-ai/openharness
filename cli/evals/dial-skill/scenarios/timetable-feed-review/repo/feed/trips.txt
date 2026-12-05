@@ -1,0 +1,13 @@
+route_id,service_id,trip_id,trip_headsign
+7,WD,7-WD-0700,Riverside Park
+7,WD,7-WD-0900,Riverside Park
+7,SA,7-SA-0900,Riverside Park
+7,SA,7-SA-1100,Riverside Park
+12,WD,12-WD-0715,Hilltop
+12,WD,12-WD-0815,Hilltop
+12,WD,12-WD-0915,Hilltop
+12,WD,12-WD-1015,Hilltop
+12,SA,12-SA-0815,Hilltop
+12,SAT,12-SA-0915,Hilltop
+12,SA,12-SA-1015,Hilltop
+12,SU,12-SU-1015,Hilltop

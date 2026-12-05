@@ -1,0 +1,10 @@
+{
+  "name": "business-hours",
+  "label": "Business hours",
+  "doors": ["front", "lounge", "bike-store"],
+  "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+  "from": "06:00",
+  "until": "22:00",
+  "credential": "badge",
+  "holders": "members-and-day-passes"
+}

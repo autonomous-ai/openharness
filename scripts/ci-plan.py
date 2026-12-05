@@ -1357,8 +1357,10 @@ def linux_e2e_shards(root, head, files):
 
 
 def outputs(record):
-    """The plan job's outputs (ci.yml): the plan, whether it is ready, each suite's flag, and the end-to-end inputs."""
-    values = dict(plan=json.dumps(record, separators=(",", ":")), ready="false" if record["draft"] else "true")
+    """The plan job's outputs (ci.yml): whether it is ready, each suite's flag, and the end-to-end inputs. Never the
+    plan, whose paths have no bound: the jobs read it from its ci-plan artifact, as a step's env (and ci/required's
+    toJSON(needs)) Linux limits to 128 KiB a string."""
+    values = dict(ready="false" if record["draft"] else "true")
     # A reused suite's jobs skip; ci/required accepts that skip only for it.
     for suite in sorted(SUITES):
         values[suite] = "true" if suite in record["suites"] and suite not in record["reused"] else "false"
@@ -1452,7 +1454,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.verify:
-        plan = json.loads(os.environ["CI_PLAN"])
+        plan = json.loads(Path(os.environ["CI_PLAN_PATH"]).read_text())
         if (git(Path.cwd(), "rev-parse", "HEAD") != os.environ["CI_SOURCE_SHA"]
                 or git(Path.cwd(), "rev-parse", "HEAD^{tree}") != plan.get("tree")):
             raise ValueError("CI gate checkout differs from the planned source")

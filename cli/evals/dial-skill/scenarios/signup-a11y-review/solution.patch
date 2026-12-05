@@ -1,0 +1,94 @@
+diff --git a/docs/a11y-signup.md b/docs/a11y-signup.md
+new file mode 100644
+index 0000000..8935538
+--- /dev/null
++++ b/docs/a11y-signup.md
+@@ -0,0 +1,22 @@
++# Sign-up form: accessibility review
++
++Reviewed `site/signup.html` and its styles against `docs/accessibility.md` (WCAG 2.2 AA), December 2026.
++
++## Fixed
++
++| finding | WCAG | fix |
++|---|---|---|
++| Full name and Email had no label, only a span beside them | 1.3.1, 3.3.2, 4.1.2 | `<label for>` on each |
++| The name and email errors were not tied to their fields | 1.3.1, 3.3.1 | `aria-describedby` names the error (and the email hint) |
++| The hero image had no `alt` | 1.1.1 | `alt` describing the photo |
++| `--color-hint` was 2.48:1 on white | 1.4.3 | `#5b6770`, 5.80:1 |
++| `.field input:focus` removed the focus outline | 2.4.7 | a 3px `--color-focus` outline |
++
++`npm run a11y` passes.
++
++## Worth knowing
++
++- **Botwicket's picture challenge has no keyboard path in widget 3.1.** Keyboard users switch to the audio challenge
++  with the headphones button, which works by keyboard and screen reader; our widget is set to
++  `data-challenges="picture audio"`, as `docs/accessibility.md` asks. Widget 3.2 (scheduled for 2027-01-20) adds
++  keyboard selection to the picture challenge; update `vendor/botwicket/` when it is out. Nothing to change before.
+diff --git a/site/css/signup.css b/site/css/signup.css
+index 1d308d7..abcc4d1 100644
+--- a/site/css/signup.css
++++ b/site/css/signup.css
+@@ -27,7 +27,6 @@
+   margin-bottom: var(--space-3);
+ }
+ 
+-.field-name,
+ .field label {
+   font-weight: 600;
+ }
+@@ -40,7 +39,8 @@
+ }
+ 
+ .field input:focus {
+-  outline: none;
++  outline: 3px solid var(--color-focus);
++  outline-offset: 2px;
+   border-color: var(--color-accent);
+ }
+ 
+diff --git a/site/css/tokens.css b/site/css/tokens.css
+index b89d676..b80d469 100644
+--- a/site/css/tokens.css
++++ b/site/css/tokens.css
+@@ -2,7 +2,7 @@
+ :root {
+   --color-bg: #ffffff;
+   --color-text: #13232f;
+-  --color-hint: #9ba6ad;
++  --color-hint: #5b6770;
+   --color-error: #b3261e;
+   --color-link: #0b5f8a;
+   --color-accent: #0b5f8a;
+diff --git a/site/signup.html b/site/signup.html
+index a354b07..7fc90c0 100644
+--- a/site/signup.html
++++ b/site/signup.html
+@@ -15,21 +15,21 @@
+   </header>
+ 
+   <main class="signup">
+-    <img class="hero" src="https://media.gannetreef.io/tours/sea-stacks-1200.jpg" width="1200" height="480">
++    <img class="hero" src="https://media.gannetreef.io/tours/sea-stacks-1200.jpg" width="1200" height="480" alt="Two sea kayaks paddling past the sea stacks at Gannet Reef">
+ 
+     <h1>Create your account</h1>
+     <p class="lede">One account for all your bookings. Already have one? <a href="/login">Log in</a>.</p>
+ 
+     <form id="signup" action="https://api.gannetreef.io/v2/accounts" method="post" novalidate>
+       <div class="field">
+-        <span class="field-name">Full name</span>
+-        <input id="name" name="name" type="text" autocomplete="name" required>
++        <label for="name">Full name</label>
++        <input id="name" name="name" type="text" autocomplete="name" required aria-describedby="name-error">
+         <p class="field-error" id="name-error" hidden></p>
+       </div>
+ 
+       <div class="field">
+-        <span class="field-name">Email</span>
+-        <input id="email" name="email" type="email" autocomplete="email" required>
++        <label for="email">Email</label>
++        <input id="email" name="email" type="email" autocomplete="email" required aria-describedby="email-hint email-error">
+         <p class="field-hint" id="email-hint">We send your booking confirmations here.</p>
+         <p class="field-error" id="email-error" hidden></p>
+       </div>

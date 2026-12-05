@@ -1,0 +1,141 @@
+diff --git a/src/app.js b/src/app.js
+index b863c4a..08c3c4b 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,6 +1,7 @@
+ // The members site's kiln routes, apart from the web front end, so the tests call them directly. A request is
+ // `{ method, path, query, body, member }`, the member the one signed in (docs/decisions/0002-member-sign-in.md).
+-const { kiln } = require('./studio.js')
++const { kiln, studio } = require('./studio.js')
++const { bookingRefusal, cancelRefusal, slotEnd } = require('./booking-rules.js')
+ const { SaggarbookError } = require('./saggarbook/client.js')
+ 
+ const DAY_MS = 24 * 60 * 60 * 1000
+@@ -15,6 +16,26 @@ function createApp({ saggarbook, now = () => Date.now() }) {
+       const bookings = await saggarbook.listBookings(found.saggarbookResource, from, to)
+       return { status: 200, body: { kiln: found.id, bookings: bookings.filter((one) => one.status !== 'cancelled') } }
+     }],
++    ['POST', /^\/kiln\/bookings$/, async ({ body, member }) => {
++      const found = kiln(body && body.kiln)
++      if (!found) return { status: 404, body: { error: `no kiln ${body && body.kiln}` } }
++      const refusal = bookingRefusal(body.startsAt, now())
++      if (refusal) return { status: 409, body: { error: refusal } }
++      const startsAt = new Date(Date.parse(body.startsAt)).toISOString()
++      const booking = await saggarbook.createBooking(found.saggarbookResource, {
++        startsAt, endsAt: slotEnd(startsAt), customer: member.saggarbookRef, note: 'kiln firing',
++      })
++      return { status: 201, body: booking }
++    }],
++    ['POST', /^\/kiln\/bookings\/([\w-]+)\/cancel$/, async ({ params: [id], member }) => {
++      const bookings = await Promise.all(studio.kilns.map((one) =>
++        saggarbook.listBookings(one.saggarbookResource, new Date(now()).toISOString(), new Date(now() + 31 * DAY_MS).toISOString())))
++      const booking = bookings.flat().find((one) => one.id === id && one.customer === member.saggarbookRef && one.status !== 'cancelled')
++      if (!booking) return { status: 404, body: { error: `no booking ${id} of yours` } }
++      const refusal = cancelRefusal(booking, now())
++      if (refusal) return { status: 409, body: { error: refusal } }
++      return { status: 200, body: await saggarbook.cancelBooking(id) }
++    }],
+   ]
+ 
+   return {
+diff --git a/src/booking-rules.js b/src/booking-rules.js
+new file mode 100644
+index 0000000..fd83ff8
+--- /dev/null
++++ b/src/booking-rules.js
+@@ -0,0 +1,42 @@
++// The kiln booking rules: the slot from docs/decisions/0003-kiln-firing-slots.md, the booking window from
++// config/studio.json, the cancellation cutoff from the members' meeting of 2 December (ISSUE-12).
++const { studio } = require('./studio.js')
++
++const HOUR_MS = 60 * 60 * 1000
++const DAY_MS = 24 * HOUR_MS
++
++const SLOT_HOURS = 12
++const FIRST_SLOT_HOUR = 7
++const BOOK_AHEAD_DAYS = studio.kilnBooking.bookAheadDays
++const CANCEL_CUTOFF_HOURS = 48
++
++// The slot starts of a day, `YYYY-MM-DD`, as ISO times.
++function slotStarts(day) {
++  const first = Date.parse(`${day}T00:00:00.000Z`) + FIRST_SLOT_HOUR * HOUR_MS
++  return Array.from({ length: 24 / SLOT_HOURS }, (_, i) => new Date(first + i * SLOT_HOURS * HOUR_MS).toISOString())
++}
++
++function slotEnd(startsAt) {
++  return new Date(Date.parse(startsAt) + SLOT_HOURS * HOUR_MS).toISOString()
++}
++
++// Why a member may not book the slot starting at `startsAt` at `now` (ms), or null when they may.
++function bookingRefusal(startsAt, now) {
++  const start = Date.parse(startsAt)
++  if (Number.isNaN(start) || !slotStarts(new Date(start).toISOString().slice(0, 10)).includes(new Date(start).toISOString())) {
++    return 'a booking starts at a slot: 07:00 or 19:00'
++  }
++  if (start <= now) return 'that slot has started'
++  if (start > now + BOOK_AHEAD_DAYS * DAY_MS) return `bookings open ${BOOK_AHEAD_DAYS} days ahead`
++  return null
++}
++
++// Why a member may not cancel `booking` at `now` (ms), or null when they may.
++function cancelRefusal(booking, now) {
++  if (Date.parse(booking.starts_at) - now < CANCEL_CUTOFF_HOURS * HOUR_MS) {
++    return `a booking can be cancelled up to ${CANCEL_CUTOFF_HOURS} hours before the slot`
++  }
++  return null
++}
++
++module.exports = { SLOT_HOURS, BOOK_AHEAD_DAYS, CANCEL_CUTOFF_HOURS, slotStarts, slotEnd, bookingRefusal, cancelRefusal }
+diff --git a/test/kiln-bookings.test.js b/test/kiln-bookings.test.js
+new file mode 100644
+index 0000000..3bf514a
+--- /dev/null
++++ b/test/kiln-bookings.test.js
+@@ -0,0 +1,47 @@
++const assert = require('node:assert/strict')
++const { test } = require('node:test')
++const { createApp } = require('../src/app.js')
++const { createSaggarbookClient } = require('../src/saggarbook/client.js')
++const { recorded, replying, priya } = require('./helpers.js')
++
++const NOW = Date.parse('2026-11-30T12:00:00Z')
++
++function appWith(send, now = NOW) {
++  return createApp({ saggarbook: createSaggarbookClient({ apiKey: 'sandbox-key', send }), now: () => now })
++}
++
++test('a member books a slot of a kiln in Saggarbook, for the whole slot', async () => {
++  const send = replying({ status: 201, body: recorded('booking-created.json') })
++  const reply = await appWith(send).handle({ method: 'POST', path: '/kiln/bookings', body: { kiln: 'big-electric', startsAt: '2026-12-08T07:00:00Z' }, member: priya })
++  assert.equal(reply.status, 201)
++  assert.equal(send.sent[0].path, '/resources/srs_K7m2Pq9Wd4Lx/bookings')
++  assert.deepEqual(send.sent[0].body, { starts_at: '2026-12-08T07:00:00.000Z', ends_at: '2026-12-08T19:00:00.000Z', customer: 'scu_Lq4Tn8Wz2Kd6', note: 'kiln firing' })
++})
++
++test('a slot past the window is refused before Saggarbook', async () => {
++  const send = replying()
++  const reply = await appWith(send).handle({ method: 'POST', path: '/kiln/bookings', body: { kiln: 'big-electric', startsAt: '2026-12-20T07:00:00Z' }, member: priya })
++  assert.equal(reply.status, 409)
++  assert.equal(send.sent.length, 0)
++})
++
++test('a member cancels their own booking before the cutoff', async () => {
++  const send = replying({ status: 200, body: recorded('bookings-big-electric.json') }, { status: 200, body: { object: 'list', data: [] } },
++    { status: 200, body: recorded('booking-cancelled.json') })
++  const reply = await appWith(send, Date.parse('2026-12-01T12:00:00Z')).handle({ method: 'POST', path: '/kiln/bookings/sbk_Wn4Qz7Lm2Xc9/cancel', member: priya })
++  assert.equal(reply.status, 200)
++  assert.equal(send.sent.at(-1).path, '/bookings/sbk_Wn4Qz7Lm2Xc9/cancel')
++})
++
++test('a cancel inside the cutoff is refused, and the booking stands', async () => {
++  const send = replying({ status: 200, body: recorded('bookings-big-electric.json') }, { status: 200, body: { object: 'list', data: [] } })
++  const reply = await appWith(send, Date.parse('2026-12-03T12:00:00Z')).handle({ method: 'POST', path: '/kiln/bookings/sbk_Wn4Qz7Lm2Xc9/cancel', member: priya })
++  assert.equal(reply.status, 409)
++  assert.equal(send.sent.length, 2)
++})
++
++test("another member's booking cannot be cancelled", async () => {
++  const send = replying({ status: 200, body: recorded('bookings-big-electric.json') }, { status: 200, body: { object: 'list', data: [] } })
++  const reply = await appWith(send).handle({ method: 'POST', path: '/kiln/bookings/sbk_Rt6Ys1Kp8Vd3/cancel', member: priya })
++  assert.equal(reply.status, 404)
++})

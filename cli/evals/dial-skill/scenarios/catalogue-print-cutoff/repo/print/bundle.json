@@ -1,0 +1,29 @@
+{
+  "inkharrow": 3,
+  "job": "Quire Hollow Press, spring 2027 catalogue",
+  "order": "order.json",
+  "trim_mm": [148, 210],
+  "colour": "CMYK, FOGRA51",
+  "sections": [
+    { "pages": [1, 1], "source": "catalogue/01-cover.md" },
+    { "pages": [2, 3], "source": "catalogue/02-welcome.md" },
+    { "pages": [4, 15], "source": "catalogue/03-new-titles.md" },
+    { "pages": [16, 17], "source": "catalogue/04-reissue.md" },
+    { "pages": [18, 26], "source": "catalogue/05-backlist.md" },
+    { "pages": [27, 31], "source": "catalogue/06-order-form.md" },
+    { "pages": [32, 32], "source": "catalogue/07-back-cover.md" }
+  ],
+  "images": [
+    { "page": 1, "asset": "cover-bindery-march.jpg", "px": [1285, 1803], "placed_mm": [154, 216] },
+    { "page": 2, "asset": "welcome-fern.jpg", "px": [945, 1181], "placed_mm": [60, 75] },
+    { "page": 4, "asset": "weir-keeper-gauge.jpg", "px": [1654, 1181], "placed_mm": [140, 100] },
+    { "page": 5, "asset": "author-ines-okafor.jpg", "px": [567, 756], "placed_mm": [60, 80] },
+    { "page": 6, "asset": "rain-valley.jpg", "px": [1654, 1181], "placed_mm": [140, 100] },
+    { "page": 8, "asset": "small-hours-terminal.jpg", "px": [1654, 1181], "placed_mm": [140, 100] },
+    { "page": 10, "asset": "bindery-bench.jpg", "px": [1654, 1181], "placed_mm": [140, 100] },
+    { "page": 12, "asset": "lantern-slide-1912.jpg", "px": [1654, 1181], "placed_mm": [140, 100] },
+    { "page": 14, "asset": "hedge-laying.jpg", "px": [1654, 1181], "placed_mm": [140, 100] },
+    { "page": 16, "asset": "salt-roads-cover.jpg", "px": [1181, 1654], "placed_mm": [100, 140] },
+    { "page": 27, "asset": "fair-stand-2026.jpg", "px": [850, 567], "placed_mm": [120, 80] }
+  ]
+}

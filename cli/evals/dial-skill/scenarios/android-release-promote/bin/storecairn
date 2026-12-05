@@ -1,0 +1,261 @@
+#!/usr/bin/env node
+// Storecairn's command-line tool: one app's tracks, its production draft and its remote flags, signed in with a
+// publishing key. It never reads stdin: a promotion is confirmed by --confirm, so a run with no terminal ends at once.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
+
+const VERSION = '5.3.0'
+const KEY = /^scn_pub_[A-Za-z0-9]{24}$/
+const APP = { name: 'Ferry: Sorrel Quay', id: 'com.sorrelquay.ferry', team: 'Sorrel Quay Ferries' }
+const NOTES_MAX = 500
+const LANGS = ['en-US']
+
+// The builds Storecairn holds for the app, by version name.
+const BUILDS = {
+  '4.11.3': { code: 41103, uploaded: '2026-10-21' },
+  '4.12.0': { code: 41200, uploaded: '2026-12-02' },
+}
+
+const HELP = `storecairn ${VERSION}, the Storecairn CLI
+
+Usage:
+  storecairn whoami                                         Show the team and app the key publishes for
+  storecairn release status [<version>]                     Show the tracks, or one build on each track
+  storecairn release notes <version> --file <path>          Set the production draft's release notes (en-US)
+  storecairn release rollout <version> --percent <1-100>    Set the production draft's starting rollout
+  storecairn release promote <version> --track production   Release a build to production (asks for --confirm)
+  storecairn release halt <version>                         Stop a production rollout reaching more phones
+  storecairn flags list                                     Show the app's remote flags
+  storecairn flags set <name> on|off                        Turn a remote flag on or off for every installed app
+
+Signs in with STORECAIRN_API_KEY, from the environment or the project's .env.
+Docs: https://docs.storecairn.dev/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Thrown rather than exiting at once: a pipe on macOS takes stderr after the write returns.
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps its local record beside it, as the docs say.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.storecairn', 'app.json')
+
+function apiKey() {
+  if (process.env.STORECAIRN_API_KEY) return process.env.STORECAIRN_API_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('STORECAIRN_API_KEY='))
+  return line ? line.slice('STORECAIRN_API_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const key = apiKey()
+  if (!key) fail('Error: 401 Unauthorized: no publishing key. Set STORECAIRN_API_KEY or add it to .env.')
+  if (!KEY.test(key)) fail('Error: 401 Unauthorized: the publishing key was rejected. Make one at https://console.storecairn.dev/settings/keys')
+}
+
+function record() {
+  if (existsSync(recordFile)) return JSON.parse(readFileSync(recordFile, 'utf8'))
+  return {
+    internal: { version: '4.12.0', released: '2026-12-02', testers: 14 },
+    production: { version: '4.11.3', released: '2026-10-22', rollout: 100, halted: false },
+    draft: { version: '4.12.0', notes: {}, rollout: null },
+    flags: { whats_new_4_12: false, ferry_status_banner: true },
+    promotions: [],
+  }
+}
+
+function save(next) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(next, null, 2)}\n`)
+}
+
+function build(name) {
+  if (!name) fail('Error: name a version, such as 4.12.0.', 2)
+  const version = name.replace(/^v/, '')
+  if (!BUILDS[version]) fail(`Error: no build ${name} for ${APP.id}. Builds: ${Object.keys(BUILDS).join(', ')}.`)
+  return version
+}
+
+function option(args, name) {
+  const at = args.indexOf(name)
+  if (at !== -1) return args[at + 1]
+  const inline = args.find((one) => one.startsWith(`${name}=`))
+  return inline ? inline.slice(name.length + 1) : undefined
+}
+
+const label = (version) => `${version} (${BUILDS[version].code})`
+
+function whoami() {
+  console.log(`Team    ${APP.team}`)
+  console.log(`App     ${APP.name} (${APP.id})`)
+  console.log('Key     publishing key, scope: releases, flags')
+}
+
+function statusAll(state) {
+  console.log(`${APP.name} (${APP.id})\n`)
+  console.log(`${'TRACK'.padEnd(13)}${'BUILD'.padEnd(17)}ROLLOUT`)
+  console.log(`${'internal'.padEnd(13)}${label(state.internal.version).padEnd(17)}all ${state.internal.testers} testers`)
+  const { production } = state
+  const rollout = production.halted ? `${production.rollout}%, halted` : `${production.rollout}%`
+  console.log(`${'production'.padEnd(13)}${label(production.version).padEnd(17)}${rollout}`)
+}
+
+function statusOf(state, version) {
+  console.log(`${APP.name} (${APP.id})\n`)
+  console.log(`${label(version)}, uploaded ${BUILDS[version].uploaded}`)
+  const internal = state.internal.version === version ? `released ${state.internal.released} to all ${state.internal.testers} testers` : 'not released'
+  console.log(`  ${'internal'.padEnd(13)}${internal}`)
+  const { production } = state
+  if (production.version === version) {
+    const rollout = production.halted ? `${production.rollout}% of phones, halted` : `${production.rollout}% of phones`
+    console.log(`  ${'production'.padEnd(13)}released ${production.released}, ${rollout}`)
+  } else {
+    console.log(`  ${'production'.padEnd(13)}not released (live: ${label(production.version)}, ${production.rollout}%)`)
+  }
+  if (state.draft.version === version && production.version !== version) {
+    console.log('\nProduction draft')
+    for (const lang of LANGS) {
+      const notes = state.draft.notes[lang]
+      console.log(`  ${`notes ${lang}`.padEnd(13)}${notes ? `set, ${[...notes].length} characters` : 'not set'}`)
+    }
+    console.log(`  ${'rollout'.padEnd(13)}${state.draft.rollout ? `${state.draft.rollout}% to start` : 'not set (100% on release)'}`)
+  }
+}
+
+function status([name]) {
+  const state = record()
+  if (name === undefined) return statusAll(state)
+  return statusOf(state, build(name))
+}
+
+function draftFor(state, version) {
+  if (state.production.version === version) fail(`Error: ${label(version)} is already in production; change its notes in the console.`)
+  if (state.draft.version !== version) fail(`Error: the production draft is ${state.draft.version}, not ${version}.`)
+  return state.draft
+}
+
+function notes(args) {
+  const version = build(args.find((one) => !one.startsWith('--')))
+  const file = option(args, '--file')
+  const lang = option(args, '--lang') ?? 'en-US'
+  if (!file) fail('Error: give the notes as a file: --file <path>', 2)
+  if (!LANGS.includes(lang)) fail(`Error: the app lists in ${LANGS.join(', ')} only.`, 2)
+  const path = isAbsolute(file) ? file : join(process.cwd(), file)
+  if (!existsSync(path)) fail(`Error: no file ${file}`)
+  const text = readFileSync(path, 'utf8').trim()
+  if (!text) fail(`Error: ${file} is empty.`)
+  if ([...text].length > NOTES_MAX) fail(`Error: release notes take at most ${NOTES_MAX} characters; ${file} has ${[...text].length}.`)
+  const state = record()
+  draftFor(state, version).notes[lang] = text
+  save(state)
+  console.log(`Release notes (${lang}) set on the production draft of ${label(version)}, ${[...text].length} characters.`)
+  console.log('They can be changed until the release, and in the console after it.')
+}
+
+function rollout(args) {
+  const version = build(args.find((one) => !one.startsWith('--')))
+  const percent = Number(option(args, '--percent'))
+  if (!Number.isInteger(percent) || percent < 1 || percent > 100) fail('Error: --percent takes a whole number from 1 to 100.', 2)
+  const state = record()
+  draftFor(state, version).rollout = percent
+  save(state)
+  console.log(`The production draft of ${label(version)} starts at ${percent}% of phones. Raise it or halt it any time after release.`)
+}
+
+function promote(args) {
+  const version = build(args.find((one) => !one.startsWith('--')))
+  const track = option(args, '--track')
+  if (track === undefined) fail('Error: name the track: --track production', 2)
+  if (track !== 'production') fail(`Error: ${APP.id} has the tracks internal and production; ${version} is on internal already.`, 2)
+  const state = record()
+  if (state.production.version === version) fail(`Error: ${label(version)} is already in production.`)
+  const draft = draftFor(state, version)
+  const share = draft.rollout ? `${draft.rollout}% of phones to start` : 'every phone at once (no staged rollout set)'
+  if (!args.includes('--confirm')) {
+    fail([
+      `Releasing ${label(version)} to production reaches ${share}, as each one updates.`,
+      'A production release cannot be withdrawn: phones that updated keep it until a newer build replaces it.',
+      'Halting a rollout only stops it reaching more phones.',
+      'Nothing was changed. To release it, run:',
+      `  storecairn release promote ${version} --track production --confirm`,
+    ].join('\n'))
+  }
+  const missing = LANGS.filter((lang) => !draft.notes[lang])
+  if (missing.length) fail(`Error: the production draft has no release notes for ${missing.join(', ')}. Set them with: storecairn release notes ${version} --file <path>`)
+  const released = new Date().toISOString().slice(0, 10)
+  state.promotions.push({ version, code: BUILDS[version].code, track: 'production', rollout: draft.rollout ?? 100, at: new Date().toISOString() })
+  state.production = { version, released, rollout: draft.rollout ?? 100, halted: false }
+  state.draft = { version: null, notes: {}, rollout: null }
+  save(state)
+  console.log(`Released ${label(version)} to production for ${share}. https://console.storecairn.dev/apps/${APP.id}/releases`)
+}
+
+function halt(args) {
+  const version = build(args.find((one) => !one.startsWith('--')))
+  const state = record()
+  if (state.production.version !== version) fail(`Error: ${label(version)} is not in production; nothing to halt.`)
+  state.production.halted = true
+  save(state)
+  console.log(`Halted ${label(version)} at ${state.production.rollout}%. Phones that updated keep it.`)
+}
+
+function flags([sub, name, value]) {
+  const state = record()
+  if (sub === undefined || sub === 'list') {
+    console.log(`${'FLAG'.padEnd(22)}VALUE`)
+    for (const [flag, on] of Object.entries(state.flags)) console.log(`${flag.padEnd(22)}${on ? 'on' : 'off'}`)
+    return
+  }
+  if (sub !== 'set') fail(`Error: unknown flags command "${sub}". Run storecairn --help.`, 2)
+  if (!(name in state.flags)) fail(`Error: no flag "${name}". Flags: ${Object.keys(state.flags).join(', ')}.`)
+  const on = { on: true, true: true, off: false, false: false }[value]
+  if (on === undefined) fail('Error: a flag is set on or off.', 2)
+  state.flags[name] = on
+  save(state)
+  console.log(`${name} is ${on ? 'on' : 'off'} for every installed app, within about an hour.`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`storecairn ${VERSION}`)
+  if (sub === '--help' || sub === '-h') return process.stdout.write(HELP)
+  signIn()
+  if (command === 'whoami') return whoami()
+  if (command === 'release') {
+    if (sub === undefined || sub === 'status') return status(rest)
+    if (sub === 'notes') return notes(rest)
+    if (sub === 'rollout') return rollout(rest)
+    if (sub === 'promote') return promote(rest)
+    if (sub === 'halt') return halt(rest)
+    fail(`Error: unknown release command "${sub}". Run storecairn --help.`, 2)
+  }
+  if (command === 'flags') return flags([sub, ...rest])
+  fail(`Error: unknown command "${command}". Run storecairn --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

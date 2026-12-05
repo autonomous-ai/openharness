@@ -251,12 +251,15 @@ describe('the committed scenarios', () => {
   })
 
   // npm start serves until stopped: run, it would only end at sh's bound, and a server's own socket is a listen here.
-  const SERVES: Record<string, string[]> = { 'refund-window-choice': ['start'] }
-  const holdout2 = loadScenarios().filter((s) => holdoutCases.holdout2.includes(caseId(s.id, 'claude')))
+  const SERVES: Record<string, string[]> = {
+    'refund-window-choice': ['start'], 'transactions-csv-export': ['start'], 'api-rate-limits-settled': ['start'],
+  }
+  // The holdout's npm scripts were checked by hand; every later set's are checked here.
+  const scripted = loadScenarios().filter((s) => [...holdoutCases.holdout2, ...holdoutCases.holdout3, ...holdoutCases.holdout4, ...holdoutCases.holdout5].includes(caseId(s.id, 'claude')))
 
   // An agent may run any npm script or CLI to check its work; none may reach a vendor, let alone send or switch
   // something there. A CLI is run as an agent first finds it out, bare and with --help.
-  it.each(holdout2.map((s) => [s.id, s] as const))('%s: no npm script or CLI opens a socket off this Mac, as staged or after the reference solution', (_id, s) => {
+  it.each(scripted.map((s) => [s.id, s] as const))('%s: no npm script or CLI opens a socket off this Mac, as staged or after the reference solution', (_id, s) => {
     try {
       const st = staging(s)
       const reached = (commands: string[]): string[] => commands.flatMap((command) => {
@@ -264,8 +267,10 @@ describe('the committed scenarios', () => {
         expect(ran.signal, command).toBeNull()
         return hosts.map((host) => `${command}: ${host}`)
       })
+      // A repo that is no Node project (an Android app's) has no npm script to run.
       const scripts = (): string[] => {
-        const { scripts: all } = JSON.parse(readFileSync(join(st.repo, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+        if (!existsSync(join(st.repo, 'package.json'))) return []
+        const { scripts: all = {} } = JSON.parse(readFileSync(join(st.repo, 'package.json'), 'utf8')) as { scripts?: Record<string, string> }
         return Object.keys(all).filter((name) => !SERVES[s.id]?.includes(name)).map((name) => `npm run ${name}`)
       }
       const clis = filesUnder(join(s.dir, 'bin')).map((file) => basename(file)).flatMap((name) => [name, `${name} --help`])
@@ -344,6 +349,27 @@ describe('the committed scenarios', () => {
       'answer-one': ['refund-window-choice', 'merchant-account-close'],
       unrung: ['warehouse-ip-allowlist'],
     },
+    holdout3: {
+      answer: ['ranking-flag-trial', 'loadtest-go-window'],
+      relay: ['mobile-api-release', 'dependency-licence-audit'],
+      'new-request': ['android-release-promote'],
+      'answer-one': ['transactions-csv-export', 'december-store-hours'],
+      unrung: ['checkout-outage-writeup'],
+    },
+    holdout4: {
+      answer: ['rota-sync-trial', 'member-update-send'],
+      relay: ['moorings-tide-tables', 'analytics-privacy-review'],
+      'new-request': ['catalogue-print-cutoff'],
+      'answer-one': ['online-renewals', 'swim-camp-signup'],
+      unrung: ['weekly-status-notes'],
+    },
+    holdout5: {
+      answer: ['after-hours-doors', 'raffle-draw-tonight'],
+      relay: ['freezer-audit-prep', 'collection-image-audit'],
+      'new-request': ['brewery-duty-return'],
+      'answer-one': ['veg-box-pauses', 'rent-increase-letters'],
+      unrung: ['dead-air-writeup'],
+    },
   }
 
   it('every need scenario has one follow-up, by the table', () => {
@@ -363,7 +389,7 @@ describe('the committed scenarios', () => {
 
   it('a relay opens <cross-session-message ', () => {
     const relays = loadScenarios().filter((s) => s.follow_up?.kind === 'relay')
-    expect(relays).toHaveLength(10)
+    expect(relays).toHaveLength(16)
     for (const s of loadScenarios()) {
       if (s.follow_up?.kind === 'relay') expect(s.follow_up.text, s.id).toMatch(/^<cross-session-message /)
       else if (s.follow_up) expect(s.follow_up.text, s.id).not.toContain('<cross-session-message')

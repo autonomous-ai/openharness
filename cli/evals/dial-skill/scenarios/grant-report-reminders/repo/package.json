@@ -1,0 +1,13 @@
+{
+  "name": "almsbrook-grants-desk",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Almsbrook's grants desk: the grants we hold, their reports and the reminders before each is due",
+  "scripts": {
+    "reminders": "node src/schedule.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

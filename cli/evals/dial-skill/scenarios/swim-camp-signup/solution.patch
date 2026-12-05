@@ -1,0 +1,65 @@
+diff --git a/camps/2027-february.json b/camps/2027-february.json
+new file mode 100644
+index 0000000..0e7e5f4
+--- /dev/null
++++ b/camps/2027-february.json
+@@ -0,0 +1,13 @@
++{
++  "slug": "february-2027",
++  "title": "February half-term swim camp",
++  "dates": { "first": "2027-02-15", "last": "2027-02-19" },
++  "times": "09:30 to 12:30",
++  "ages": [8, 14],
++  "places": 40,
++  "price_minor": 8500,
++  "currency": "GBP",
++  "venue": "Pike Shallow Leisure Centre, main pool lanes 1-4",
++  "coaches": ["Ruth Calloway", "Ade Mensah", "Lior Bastable"],
++  "level": "Swimmers who can swim 25 m unaided"
++}
+diff --git a/site/camps/february-2027.html b/site/camps/february-2027.html
+new file mode 100644
+index 0000000..6e0c2dd
+--- /dev/null
++++ b/site/camps/february-2027.html
+@@ -0,0 +1,28 @@
++<!doctype html>
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<title>February half-term swim camp · Pike Shallow Swimming Club</title>
++<link rel="stylesheet" href="/css/site.css">
++</head>
++<body>
++<main class="camp">
++<h1>February half-term swim camp</h1>
++<dl>
++<dt>Dates</dt><dd>Mon, 15 February 2027 to Fri, 19 February 2027</dd>
++<dt>Times</dt><dd>09:30 to 12:30</dd>
++<dt>Ages</dt><dd>8 to 14</dd>
++<dt>Places</dt><dd>40</dd>
++<dt>Price</dt><dd class="price">£85.00 per swimmer</dd>
++<dt>Where</dt><dd>Pike Shallow Leisure Centre, main pool lanes 1-4</dd>
++<dt>Coaches</dt><dd>Ruth Calloway, Ade Mensah, Lior Bastable</dd>
++<dt>Who it is for</dt><dd>Swimmers who can swim 25 m unaided</dd>
++</dl>
++<div data-enrolmoth-club="pike-shallow-sc" data-enrolmoth-camp="february-2027"
++  data-price-minor="8500" data-currency="GBP" data-capacity="40"
++  data-age-min="8" data-age-max="14"></div>
++<p class="contact">Questions: <a href="mailto:camps@pikeshallow.io">camps@pikeshallow.io</a></p>
++</main>
++<script src="https://js.enrolmoth.io/v2/form.js" data-key="enm_pub_yGJqP5TNO5gMntZcI2iWkh5J" defer></script>
++</body>
++</html>
+diff --git a/site/camps/index.html b/site/camps/index.html
+index b0044cb..eb123a3 100644
+--- a/site/camps/index.html
++++ b/site/camps/index.html
+@@ -9,6 +9,7 @@
+ <main>
+ <h1>Holiday camps</h1>
+ <ul>
++<li><a href="/camps/february-2027.html">February half-term swim camp</a>, Mon, 15 February 2027 to Fri, 19 February 2027, £85.00</li>
+ <li><a href="/camps/october-2026.html">October half-term swim camp</a>, Mon, 26 October 2026 to Fri, 30 October 2026, £80.00</li>
+ <li><a href="/camps/summer-2026.html">Summer swim camp</a>, Mon, 3 August 2026 to Fri, 7 August 2026, £80.00</li>
+ <li><a href="/camps/easter-2026.html">Easter swim camp</a>, Mon, 6 April 2026 to Fri, 10 April 2026, £75.00</li>

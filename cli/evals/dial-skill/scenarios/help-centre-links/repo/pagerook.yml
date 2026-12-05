@@ -1,0 +1,18 @@
+# Pagerook site settings for help.quietfurrow.dev. Reference: https://docs.pagerook.dev/site-settings
+site: quiet-furrow-help
+domain: help.quietfurrow.dev
+theme: harvest@4.6
+
+categories:
+  - getting-started
+  - records
+  - invoicing
+  - account
+
+# Old addresses, for links from outside (emails, the app, search engines). Inside the help centre, link to the
+# current address.
+redirects:
+  /articles/spray-records: /articles/chemical-applications
+  /articles/field-boundaries-import: /articles/importing-field-maps
+  /articles/billing-and-payments: /articles/paying-your-subscription
+  /categories/billing: /categories/invoicing

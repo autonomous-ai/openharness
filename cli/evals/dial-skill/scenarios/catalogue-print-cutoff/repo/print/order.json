@@ -1,0 +1,12 @@
+{
+  "title": "Quire Hollow Press, spring 2027 catalogue",
+  "quote": "IKH-Q-88213",
+  "format": "A5",
+  "trim_mm": [148, 210],
+  "pages": 32,
+  "binding": "saddle-stitch",
+  "stock": { "cover": "Revive 250 gsm silk", "text": "Revive 115 gsm silk" },
+  "copies": 1500,
+  "slot": "ink-0517",
+  "deliver_to": "Hollow Lane Bindery, Hebden Bridge"
+}

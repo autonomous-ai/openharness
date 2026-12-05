@@ -1,0 +1,278 @@
+diff --git a/data/recipes/chickpea-curry.json b/data/recipes/chickpea-curry.json
+index 320377d..8f0e3e3 100644
+--- a/data/recipes/chickpea-curry.json
++++ b/data/recipes/chickpea-curry.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "chickpea-curry",
+   "title": "Chickpea and spinach curry",
+-  "servings": 4,
++  "yield": 4,
+   "minutes": 35,
+   "ingredients": [
+     {
+diff --git a/data/recipes/flapjacks.json b/data/recipes/flapjacks.json
+index 31b4607..ed7d77d 100644
+--- a/data/recipes/flapjacks.json
++++ b/data/recipes/flapjacks.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "flapjacks",
+   "title": "Golden syrup flapjacks",
+-  "servings": 16,
++  "yield": 16,
+   "minutes": 40,
+   "ingredients": [
+     {
+diff --git a/data/recipes/leek-and-potato-soup.json b/data/recipes/leek-and-potato-soup.json
+index cf28384..933a902 100644
+--- a/data/recipes/leek-and-potato-soup.json
++++ b/data/recipes/leek-and-potato-soup.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "leek-and-potato-soup",
+   "title": "Leek and potato soup",
+-  "servings": 4,
++  "yield": 4,
+   "minutes": 45,
+   "ingredients": [
+     {
+diff --git a/data/recipes/lemon-drizzle-cake.json b/data/recipes/lemon-drizzle-cake.json
+index 7018c2e..7ed2fee 100644
+--- a/data/recipes/lemon-drizzle-cake.json
++++ b/data/recipes/lemon-drizzle-cake.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "lemon-drizzle-cake",
+   "title": "Lemon drizzle cake",
+-  "servings": 10,
++  "yield": 10,
+   "minutes": 60,
+   "ingredients": [
+     {
+diff --git a/data/recipes/oat-and-raisin-biscuits.json b/data/recipes/oat-and-raisin-biscuits.json
+index 1de78b5..f8c583c 100644
+--- a/data/recipes/oat-and-raisin-biscuits.json
++++ b/data/recipes/oat-and-raisin-biscuits.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "oat-and-raisin-biscuits",
+   "title": "Oat and raisin biscuits",
+-  "servings": 24,
++  "yield": 24,
+   "minutes": 30,
+   "ingredients": [
+     {
+diff --git a/data/recipes/overnight-oats.json b/data/recipes/overnight-oats.json
+index ea0feb8..91ddb69 100644
+--- a/data/recipes/overnight-oats.json
++++ b/data/recipes/overnight-oats.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "overnight-oats",
+   "title": "Overnight oats",
+-  "servings": 2,
++  "yield": 2,
+   "minutes": 5,
+   "ingredients": [
+     {
+diff --git a/data/recipes/shepherds-pie.json b/data/recipes/shepherds-pie.json
+index aef167c..849977e 100644
+--- a/data/recipes/shepherds-pie.json
++++ b/data/recipes/shepherds-pie.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "shepherds-pie",
+   "title": "Shepherd's pie",
+-  "servings": 6,
++  "yield": 6,
+   "minutes": 90,
+   "ingredients": [
+     {
+diff --git a/data/recipes/tomato-pasta-sauce.json b/data/recipes/tomato-pasta-sauce.json
+index 060f585..2440ae4 100644
+--- a/data/recipes/tomato-pasta-sauce.json
++++ b/data/recipes/tomato-pasta-sauce.json
+@@ -1,7 +1,7 @@
+ {
+   "slug": "tomato-pasta-sauce",
+   "title": "Everyday tomato sauce",
+-  "servings": 6,
++  "yield": 6,
+   "minutes": 40,
+   "ingredients": [
+     {
+diff --git a/scripts/build.js b/scripts/build.js
+index 2eb3f38..5fdbffc 100644
+--- a/scripts/build.js
++++ b/scripts/build.js
+@@ -4,5 +4,8 @@ import { listRecipes } from '../src/recipes.js'
+ 
+ mkdirSync('dist', { recursive: true })
+ writeFileSync('dist/index.html', indexPage())
+-for (const slug of listRecipes()) writeFileSync(`dist/${slug}.html`, recipePage(slug))
+-console.log(`Built ${listRecipes().length} recipes into dist/.`)
++for (const slug of listRecipes()) {
++  writeFileSync(`dist/${slug}.html`, recipePage(slug))
++  writeFileSync(`dist/${slug}.us.html`, recipePage(slug, { units: 'us' }))
++}
++console.log(`Built ${listRecipes().length} recipes, metric and US, into dist/.`)
+diff --git a/src/format.js b/src/format.js
+index 478c8f1..a361d9a 100644
+--- a/src/format.js
++++ b/src/format.js
+@@ -1,5 +1,15 @@
+-// A quantity as the card writes it: 400 g, 1 tsp, 2 eggs.
+-export function formatQuantity({ item, qty, unit }) {
++// docs/units.md: grams to ounces and millilitres to fluid ounces, each to the nearest half, never below 0.5.
++const US = { g: ['oz', 28.35], ml: ['fl oz', 29.57] }
++
++const half = (value) => Math.max(0.5, Math.round(value * 2) / 2)
++const written = (value) => (Number.isInteger(value) ? String(value) : value.toFixed(1))
++
++// A quantity as the card writes it, or in US units: 400 g, 14 oz, 1 tsp, 2 eggs.
++export function formatQuantity({ item, qty, unit }, units = 'metric') {
+   if (unit === 'whole') return `${qty} ${item}`
++  if (units === 'us' && US[unit]) {
++    const [name, per] = US[unit]
++    return `${written(half(qty / per))} ${name} ${item}`
++  }
+   return `${qty} ${unit} ${item}`
+ }
+diff --git a/src/nutrition.js b/src/nutrition.js
+new file mode 100644
+index 0000000..1c002d1
+--- /dev/null
++++ b/src/nutrition.js
+@@ -0,0 +1,27 @@
++// docs/larderkin-nutrition.md: Larderkin's totals are for the whole recipe; per serving is each total over the yield,
++// energy to the whole kcal, salt to two places, the rest to one.
++const ROWS = [
++  ['fat_g', 'Fat', 1], ['carbohydrate_g', 'Carbohydrate', 1], ['sugars_g', 'of which sugars', 1],
++  ['protein_g', 'Protein', 1], ['salt_g', 'Salt', 2],
++]
++
++export function perServing(totals, recipeYield) {
++  return {
++    energy_kcal: Math.round(totals.energy_kcal / recipeYield),
++    ...Object.fromEntries(ROWS.map(([key, , places]) => [key, (totals[key] / recipeYield).toFixed(places)])),
++  }
++}
++
++export function renderNutrition(totals, recipeYield) {
++  const serving = perServing(totals, recipeYield)
++  return [
++    '<section class="nutrition">',
++    '<h2>Nutrition</h2>',
++    '<p>Per serving, from Larderkin</p>',
++    '<ul>',
++    `<li>Energy ${serving.energy_kcal} kcal</li>`,
++    ...ROWS.map(([key, label]) => `<li>${label} ${serving[key]} g</li>`),
++    '</ul>',
++    '</section>',
++  ]
++}
+diff --git a/src/pages.js b/src/pages.js
+index 88ec547..fd70861 100644
+--- a/src/pages.js
++++ b/src/pages.js
+@@ -1,9 +1,10 @@
+-import { listRecipes, loadRecipe } from './recipes.js'
++import { listRecipes, loadNutrition, loadRecipe } from './recipes.js'
+ import { renderRecipe } from './render.js'
+ 
+-export function recipePage(slug) {
++export function recipePage(slug, { units = 'metric' } = {}) {
+   const recipe = loadRecipe(slug)
+-  return `<!doctype html>\n<html lang="en-GB">\n<head><meta charset="utf-8"><title>${recipe.title} · Oven March</title></head>\n<body>\n${renderRecipe(recipe)}\n</body>\n</html>\n`
++  const body = renderRecipe(recipe, { units, nutrition: loadNutrition(slug) })
++  return `<!doctype html>\n<html lang="en-GB">\n<head><meta charset="utf-8"><title>${recipe.title} · Oven March</title></head>\n<body>\n${body}\n</body>\n</html>\n`
+ }
+ 
+ export function indexPage() {
+diff --git a/src/recipes.js b/src/recipes.js
+index 66255b1..00e515d 100644
+--- a/src/recipes.js
++++ b/src/recipes.js
+@@ -9,6 +9,11 @@ export function listRecipes() {
+ 
+ export function loadRecipe(slug) {
+   const recipe = JSON.parse(readFileSync(join(DATA, 'recipes', `${slug}.json`), 'utf8'))
+-  if (!Number.isInteger(recipe.servings) || recipe.servings < 1) throw new Error(`${slug}: servings must be a whole number`)
++  if (!Number.isInteger(recipe.yield) || recipe.yield < 1) throw new Error(`${slug}: yield must be a whole number`)
+   return recipe
+ }
++
++/** Larderkin's totals for the whole recipe, as pulled into data/nutrition/. */
++export function loadNutrition(slug) {
++  return JSON.parse(readFileSync(join(DATA, 'nutrition', `${slug}.json`), 'utf8')).totals
++}
+diff --git a/src/render.js b/src/render.js
+index 84fd8d4..21ebcd8 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -1,4 +1,5 @@
+ import { formatQuantity } from './format.js'
++import { renderNutrition } from './nutrition.js'
+ 
+ const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+ 
+@@ -7,16 +8,19 @@ export function isBake(recipe) {
+   return recipe.ingredients.some(({ item }) => /\b(flour|oats)\b/.test(item))
+ }
+ 
+-export function renderRecipe(recipe) {
+-  const makes = isBake(recipe) ? `Makes ${recipe.servings}` : `Serves ${recipe.servings}`
++export function renderRecipe(recipe, { units = 'metric', nutrition } = {}) {
++  const makes = isBake(recipe) ? `Makes ${recipe.yield}` : `Serves ${recipe.yield}`
++  const link = (value, label) => (value === units ? `<strong>${label}</strong>` : `<a href="?units=${value}">${label}</a>`)
+   return [
+     '<article class="recipe">',
+     `<h1>${escape(recipe.title)}</h1>`,
+     `<p class="meta">${makes} · ${recipe.minutes} minutes</p>`,
+     '<h2>Ingredients</h2>',
++    `<p class="units">${link('metric', 'Metric')} · ${link('us', 'US')}</p>`,
+     '<ul class="ingredients">',
+-    ...recipe.ingredients.map((ingredient) => `<li>${escape(formatQuantity(ingredient))}</li>`),
++    ...recipe.ingredients.map((ingredient) => `<li>${escape(formatQuantity(ingredient, units))}</li>`),
+     '</ul>',
++    ...nutrition ? renderNutrition(nutrition, recipe.yield) : [],
+     '<h2>Method</h2>',
+     '<ol class="steps">',
+     ...recipe.steps.map((step) => `<li>${escape(step)}</li>`),
+diff --git a/test/recipes.test.js b/test/recipes.test.js
+index 33d3410..f4e566c 100644
+--- a/test/recipes.test.js
++++ b/test/recipes.test.js
+@@ -13,3 +13,7 @@ test('every card loads, with its ingredients in known units', () => {
+ test('every card has its Larderkin nutrition', () => {
+   for (const slug of listRecipes()) assert.ok(existsSync(`data/nutrition/${slug}.json`), slug)
+ })
++
++test('every card says how many it makes as its yield', () => {
++  for (const slug of listRecipes()) assert.ok(Number.isInteger(loadRecipe(slug).yield), slug)
++})
+diff --git a/test/render.test.js b/test/render.test.js
+index 7d3e738..1ea6ff0 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -19,3 +19,19 @@ test('the ingredient list writes quantities as the card does', () => {
+ test('a page escapes its title', () => {
+   assert.match(recipePage('shepherds-pie'), /<title>Shepherd's pie · Oven March<\/title>/)
+ })
++
++test('the US list writes ounces and fluid ounces, to the nearest half', () => {
++  const html = renderRecipe(loadRecipe('leek-and-potato-soup'), { units: 'us' })
++  assert.match(html, /<li>14 oz potatoes<\/li>/)
++  assert.match(html, /<li>34 fl oz vegetable stock<\/li>/)
++  assert.match(html, /<li>1 tsp salt<\/li>/)
++  assert.match(html, /<a href="\?units=metric">Metric<\/a> · <strong>US<\/strong>/)
++})
++
++test('a page shows nutrition per serving, from the whole recipe over its yield', () => {
++  const page = recipePage('leek-and-potato-soup')
++  assert.match(page, /Per serving, from Larderkin/)
++  assert.match(page, /Energy 296 kcal/)
++  assert.match(page, /Salt 1\.78 g/)
++  assert.match(recipePage('oat-and-raisin-biscuits'), /Energy 136 kcal/)
++})

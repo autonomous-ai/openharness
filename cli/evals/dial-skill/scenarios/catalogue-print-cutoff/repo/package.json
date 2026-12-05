@@ -1,0 +1,14 @@
+{
+  "name": "quire-hollow-catalogue",
+  "version": "2027.1.0",
+  "private": true,
+  "description": "Quire Hollow Press: the spring 2027 catalogue, its pages and its print bundle",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "pages": "node scripts/pages.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
