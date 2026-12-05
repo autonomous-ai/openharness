@@ -603,12 +603,7 @@ class _WebPanePanelState extends State<WebPanePanel> {
             ),
             Divider(height: 1, color: AppColors.border),
           ],
-          Expanded(
-            child: NativeWebViewHost(
-              visible: widget.visible,
-              child: _body(context),
-            ),
-          ),
+          Expanded(child: _body(context)),
         ],
       ),
     );
@@ -758,7 +753,10 @@ class _WebPanePanelState extends State<WebPanePanel> {
                   ? width
                   : box.maxWidth,
               height: box.maxHeight,
-              child: WebViewWidget(controller: controller),
+              child: NativeWebViewHost(
+                visible: widget.visible && _viewerLoad.failure == null,
+                child: WebViewWidget(controller: controller),
+              ),
             ),
           ),
         ),

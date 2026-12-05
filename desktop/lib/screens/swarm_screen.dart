@@ -37,6 +37,7 @@ import '../models/model_search_catalog.dart';
 import '../widgets/resting_section.dart'
     show confirmStopInUse, confirmSwitchAnyway;
 import '../widgets/finger_target.dart';
+import '../widgets/native_webview_host.dart';
 import '../widgets/session_close_dialog.dart';
 import '../notify/system_notifications.dart';
 import '../widgets/account_device_detail.dart';
@@ -452,7 +453,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
   bool _tabRevealScheduled = false;
   SwarmSearchController? _search;
   OverlayEntry? _searchOverlay;
-  VoidCallback? _unregisterSearchOverlay;
   DeviceFinder? _searchDevice;
   var _resourcePreviewKey = GlobalKey();
 
@@ -1032,8 +1032,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     FocusManager.instance.removeListener(_syncKeyContext);
     _searchOverlay?.remove();
     _searchOverlay?.dispose();
-    _unregisterSearchOverlay?.call();
-    _unregisterSearchOverlay = null;
     _searchDevice?.close();
     _search?.dispose();
     _pickerModels?.dispose();
@@ -4038,6 +4036,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
     final content = _newHarnessContent();
     _newHarnessOverlay = _workspaceOverlay(
+      coversNative: () => !_newHarnessHidden,
       // Hidden, not removed, while a dialog ROUTE is up — see
       // [_withNewHarnessHidden]. The form keeps its State and its draft.
       builder: (context) => Offstage(
@@ -6276,8 +6275,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _search!.addListener(_syncSearch);
     // Native surfaces must yield to this non-route picker. Search owns dismissal;
     // scope shortcuts reuse its controller rather than closing and recreating it.
-    _unregisterSearchOverlay = registerTransientMenu();
-    _searchOverlay = _workspaceOverlay(builder: _buildSearchOverlay);
+    _searchOverlay = _workspaceOverlay(
+      coversNative: () => _pickerModalDepth == 0,
+      builder: _buildSearchOverlay,
+    );
     Overlay.of(context).insert(_searchOverlay!);
     _syncSearch();
     // The overlay and focus nodes update independently of the retained canvas.
@@ -6441,8 +6442,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _canvasFocus.descendantsAreFocusable = true;
     _searchOverlay?.remove();
     _searchOverlay?.dispose();
-    _unregisterSearchOverlay?.call();
-    _unregisterSearchOverlay = null;
     _searchOverlay = null;
     _searchDevice?.close();
     _searchDevice = null;
@@ -7767,8 +7766,15 @@ class _SwarmScreenState extends State<SwarmScreen> {
       WorkspaceChromeScope(chrome: widget.chrome, child: child);
 
   /// An overlay of this workspace, under its host chrome ([_inChrome]).
-  OverlayEntry _workspaceOverlay({required WidgetBuilder builder}) =>
-      OverlayEntry(builder: (context) => _inChrome(builder(context)));
+  OverlayEntry _workspaceOverlay({
+    required WidgetBuilder builder,
+    bool Function()? coversNative,
+  }) => OverlayEntry(
+    builder: (context) => NativeWebViewCover(
+      active: _routeIsCurrent && (coversNative?.call() ?? true),
+      child: _inChrome(builder(context)),
+    ),
+  );
 
   /// Search, notifications and Store, for the right end of the Linux title
   /// bar — the same three the tab strip draws on every other host.

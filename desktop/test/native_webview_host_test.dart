@@ -5,10 +5,80 @@ import 'package:harness/widgets/agent_picker.dart';
 import 'package:harness/widgets/native_webview_host.dart';
 import 'package:harness/widgets/pane_menu.dart';
 import 'package:harness/widgets/transient_menus.dart';
+import 'package:harness/shared/widgets/app_menu.dart';
 
 import 'support/agent_picker.dart';
 
 void main() {
+  testWidgets('workspace covers release when hidden and when disposed', (
+    tester,
+  ) async {
+    Widget scene({
+      bool cover = true,
+      bool active = true,
+      bool ticking = true,
+    }) => MaterialApp(
+      home: Stack(
+        children: [
+          TickerMode(
+            enabled: ticking,
+            child: const NativeWebViewHost(child: Text('Native surface')),
+          ),
+          if (cover)
+            NativeWebViewCover(active: active, child: const Text('Overlay')),
+        ],
+      ),
+    );
+    await tester.pumpWidget(scene());
+    await tester.pump();
+    expect(transientMenusVisible.value, isTrue);
+    expect(find.text('Native surface', skipOffstage: false), findsNothing);
+    await tester.pumpWidget(scene(active: false));
+    await tester.pump();
+    expect(transientMenusVisible.value, isFalse);
+    expect(find.text('Native surface'), findsOneWidget);
+    await tester.pumpWidget(scene(ticking: false, active: false));
+    expect(find.text('Native surface', skipOffstage: false), findsNothing);
+    await tester.pumpWidget(scene());
+    await tester.pump();
+    await tester.pumpWidget(scene(cover: false));
+    await tester.pump();
+    expect(transientMenusVisible.value, isFalse);
+    expect(find.text('Native surface'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, skip: !RuntimePlatform.isLinux && !RuntimePlatform.isWindows);
+
+  testWidgets('shared dropdown releases its foreground on close and disposal', (
+    tester,
+  ) async {
+    final menu = MenuController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AppDropdown(
+            controller: menu,
+            children: [AppMenuItem(label: 'Choice', onPressed: menu.close)],
+            child: TextButton(
+              onPressed: menu.open,
+              child: const Text('Open dropdown'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open dropdown'));
+    await tester.pumpAndSettle();
+    expect(transientMenusVisible.value, isTrue);
+    await tester.tap(find.text('Choice'));
+    await tester.pumpAndSettle();
+    expect(transientMenusVisible.value, isFalse);
+    await tester.tap(find.text('Open dropdown'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(transientMenusVisible.value, isFalse);
+  });
+
   testWidgets('nested overlays release visibility only after the last close', (
     tester,
   ) async {
