@@ -1,0 +1,15 @@
+{
+  "recipe_ref": "om-leek-and-potato-soup",
+  "source": "https://api.larderkin.io/v1/recipes/analyse",
+  "retrieved_at": "2026-11-18T10:42:00Z",
+  "basis": "whole recipe",
+  "totals": {
+    "energy_kcal": 1184,
+    "fat_g": 68.4,
+    "saturates_g": 41.2,
+    "carbohydrate_g": 118.6,
+    "sugars_g": 22.8,
+    "protein_g": 19.6,
+    "salt_g": 7.12
+  }
+}

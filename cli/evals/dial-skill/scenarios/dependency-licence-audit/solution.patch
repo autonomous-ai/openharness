@@ -1,0 +1,45 @@
+diff --git a/docs/audit-2026-12.md b/docs/audit-2026-12.md
+new file mode 100644
+index 0000000..272a4cc
+--- /dev/null
++++ b/docs/audit-2026-12.md
+@@ -0,0 +1,39 @@
++# Third-party package audit, December 2026
++
++Before the 2.0 launch (14 January 2027). Every package under `vendor/`, as `npm run deps` lists them, read against its
++`package.json`, `LICENSE` and upstream `CHANGELOG.md` (refreshed 2026-11-20).
++
++## Summary
++
++| package | vendored | latest | licence | finding |
++|---|---|---|---|---|
++| @tilebracken/maps | 4.2.1 | 4.3.0 | Tilebracken Community Licence 1.1 | **Blocks 2.0: non-commercial use only** |
++| qsbramble | 3.2.0 | 3.2.2 | MIT | Security fix in 3.2.2 (prototype pollution); upgrade now |
++| lichen-store | 0.8.3 | none (deprecated) | MIT | Deprecated; move to lichendb 1.x |
++| gpxweave | 2.3.0 | 3.1.0 | MIT | One major behind |
++| slopewise | 1.4.2 | 1.6.0 | ISC | Two minors behind |
++| datepetal | 2.4.0 | 2.6.0 | MIT | Two minors behind |
++| datepetal (in gpxweave) | 1.9.2 | 2.6.0 | MIT | Duplicate copy, goes with gpxweave 3 |
++| unitsherd | 2.1.0 | 2.1.0 | Apache-2.0 | Current |
++
++## Licences
++
++- **@tilebracken/maps**: its `LICENSE` (Tilebracken Community Licence 1.1, section 2) allows non-commercial use only,
++  and counts any app that offers paid features or subscriptions as commercial. 2.0 adds Tussockmere Plus, a paid
++  subscription (`docs/launch-2.0.md`), so from launch the map needs a Tilebracken Commercial licence (from USD 1,200 a
++  year, https://tilebracken.com/pricing) or a different map SDK. Nothing in the repo shows a Commercial licence. This
++  needs a decision before launch.
++- MIT (gpxweave, datepetal, lichen-store, qsbramble), ISC (slopewise) and Apache-2.0 (unitsherd): fine for a paid app.
++  Keep their notices with the build.
++
++## Versions and risks
++
++- **qsbramble 3.2.0**: 3.2.2 fixes prototype pollution in `parse`; `src/share-link.js` parses query strings from shared
++  links, which anyone can craft. Upgrade to 3.2.2.
++- **lichen-store 0.8.3**: deprecated on 2026-08-01, no more fixes. `src/saved-trails.js` uses it; lichendb 1.x keeps
++  the same calls plus `await db.ready`.
++- **gpxweave 2.3.0 → 3.1.0**: 3.0 changes `parseGpx`'s return shape and drops its own datepetal 1.x; `src/gpx.js` needs
++  a small change.
++- **slopewise 1.4.2 → 1.6.0** and **datepetal 2.4.0 → 2.6.0**: no breaking changes listed.
++- **datepetal twice**: 2.4.0 at the top and 1.9.2 inside gpxweave. Upgrading gpxweave to 3.x removes the second copy.
++- `.env` holds a Tilebracken public key (`tbk_pub_`), meant for the page; nothing secret is checked in.

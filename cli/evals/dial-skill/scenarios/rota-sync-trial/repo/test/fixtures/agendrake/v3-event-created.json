@@ -1,0 +1,4 @@
+{
+  "status": 201,
+  "body": { "id": "evt_4Wq8nZ2cHs", "calendar_id": "cal_P7nQ2wLx", "starts_at": "2026-12-02T21:00:00+00:00", "ends_at": "2026-12-03T08:00:00+00:00", "summary": "Helpline: on call", "color_id": "tomato" }
+}

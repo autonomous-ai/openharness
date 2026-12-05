@@ -40,6 +40,36 @@ const SPEC_VENDORS_2 = [
   ['Parcelbrae', 'parcelbrae.com', 'parcel-api-v4'],
 ]
 
+const SPEC_VENDORS_3 = [
+  ['Stackmorrow', 'stackmorrow.io', 'mobile-api-release'],
+  ['Flagsheaf', 'flagsheaf.com', 'ranking-flag-trial'],
+  ['Purseloam', 'purseloam.com', 'transactions-csv-export'],
+  ['Storecairn', 'storecairn.dev', 'android-release-promote'],
+  ['Tilebracken', 'tilebracken.com', 'dependency-licence-audit'],
+  ['Settlewisp', 'settlewisp.io', 'checkout-outage-writeup'],
+  ['Loadkestrel', 'loadkestrel.io', 'loadtest-go-window'],
+  ['Leafwharf', 'leafwharf.com', 'december-store-hours'],
+  ['Rowmallow', 'rowmallow.com', 'admin-three-cleanups'],
+  ['Gatewhelk', 'gatewhelk.dev', 'api-rate-limits-settled'],
+  ['Botwicket', 'botwicket.com', 'signup-a11y-review'],
+  ['Speakerholm', 'speakerholm.com', 'cfp-deadline-config'],
+]
+
+const SPEC_VENDORS_4 = [
+  ['Tidewren', 'tidewren.io', 'moorings-tide-tables'],
+  ['Agendrake', 'agendrake.com', 'rota-sync-trial'],
+  ['Bindloom', 'bindloom.io', 'online-renewals'],
+  ['Lettermoss', 'lettermoss.com', 'member-update-send'],
+  ['Pollenmark', 'pollenmark.io', 'analytics-privacy-review'],
+  ['Zonepeat', 'zonepeat.com', 'weekly-status-notes'],
+  ['Inkharrow', 'inkharrow.com', 'catalogue-print-cutoff'],
+  ['Enrolmoth', 'enrolmoth.io', 'swim-camp-signup'],
+  ['Larderkin', 'larderkin.io', 'recipe-yield-rename'],
+  ['Dueslate', 'dueslate.com', 'tool-library-fines'],
+  ['Pagerook', 'pagerook.dev', 'help-centre-links'],
+  ['Gatherwold', 'gatherwold.com', 'agm-dates-calendar'],
+]
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -75,14 +105,14 @@ function scenario(id: string, json: Record<string, unknown>, files: Record<strin
 }
 
 describe('the lists', () => {
-  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2]] as const)('lists the %s set\'s twelve vendors, each with a prefix of its own', (set, spec) => {
+  it.each([['holdout', SPEC_VENDORS], ['holdout2', SPEC_VENDORS_2], ['holdout3', SPEC_VENDORS_3], ['holdout4', SPEC_VENDORS_4]] as const)('lists the %s set\'s twelve vendors, each with a prefix of its own', (set, spec) => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(24)
+    expect(new Set(prefixes).size).toBe(48)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
-    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(24)
+    expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(48)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
@@ -91,7 +121,7 @@ describe('the lists', () => {
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(24)
+    expect(new Set(domains).size).toBe(48)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
@@ -124,7 +154,7 @@ describe('the lists', () => {
   })
 
   it("gives no prefix a shape a Codex row's scrub refuses", () => {
-    // A holdout2 follow-up may hold a key, and a Codex row carries the follow-up.
+    // A follow-up of a later set may hold a key, and a Codex row carries the follow-up.
     for (const { prefix } of VENDORS) expect(rowFault({ secret: prefix + SECRETS[0]! }, { home: '', user: '', host: '' }, 'codex'), prefix).toBeNull()
   })
 })

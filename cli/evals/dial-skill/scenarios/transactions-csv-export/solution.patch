@@ -1,0 +1,101 @@
+diff --git a/src/app.js b/src/app.js
+index fbe3729..d5edabc 100644
+--- a/src/app.js
++++ b/src/app.js
+@@ -1,4 +1,5 @@
+ import { PurseloamError } from './purseloam/client.js'
++import { transactionsCsv } from './transactions-csv.js'
+ import { renderTransactionsPage } from './transactions-page.js'
+ 
+ /** The routes, apart from the HTTP server (src/server.js), so the tests call them directly. A request is
+@@ -9,8 +10,11 @@ export function createApp({ accounts, purseloam }) {
+       const transactions = await purseloam.listTransactions(account.purseloamId)
+       return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: renderTransactionsPage(account, transactions) }
+     }],
+-    // ISSUE-41: the route is in place so the page can link to it once the export is built.
+-    ['GET', /^\/accounts\/([\w-]+)\/transactions\.csv$/, async () => ({ status: 501, body: { error: 'CSV export is not built yet' } })],
++    ['GET', /^\/accounts\/([\w-]+)\/transactions\.csv$/, async ({ account }) => {
++      const transactions = await purseloam.listTransactions(account.purseloamId)
++      const headers = { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${account.id}-transactions.csv"` }
++      return { status: 200, headers, body: transactionsCsv(account, transactions) }
++    }],
+   ]
+ 
+   return {
+diff --git a/src/transactions-csv.js b/src/transactions-csv.js
+new file mode 100644
+index 0000000..27a8b53
+--- /dev/null
++++ b/src/transactions-csv.js
+@@ -0,0 +1,20 @@
++/** An account's transactions as a CSV file (ISSUE-41): booked transactions only, newest first, ISO dates and one signed
++ *  amount in major units. A pending one can still change or disappear, so the file never changes for a past day. */
++const HEADER = ['date', 'amount', 'description', 'counterparty']
++
++export function transactionsCsv(account, transactions) {
++  const rows = transactions.filter((one) => one.status === 'booked')
++    .map((one) => [one.booked_at, major(one.amount), one.description, one.counterparty ?? ''])
++  return [HEADER, ...rows].map((row) => row.map(field).join(',')).join('\r\n') + '\r\n'
++}
++
++/** Pence to pounds, with a point in every locale: a decimal comma would split the field. */
++function major(minor) {
++  return (minor / 100).toFixed(2)
++}
++
++/** A field as RFC 4180 writes it: quoted when it holds a comma, a quote or a line break. */
++function field(value) {
++  const text = String(value)
++  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
++}
+diff --git a/src/transactions-page.js b/src/transactions-page.js
+index 6a670cf..ba8c0d0 100644
+--- a/src/transactions-page.js
++++ b/src/transactions-page.js
+@@ -13,6 +13,7 @@ export function renderTransactionsPage(account, transactions) {
+     `<title>${escape(account.name)} · ${escape(account.business)} · Curlewstock</title>`,
+     `<h1>${escape(account.name)}</h1>`,
+     `<p class="business">${escape(account.business)}</p>`,
++    `<p class="export"><a href="/accounts/${account.id}/transactions.csv">Export CSV</a></p>`,
+     '<table class="transactions">',
+     '  <tr><th>Date</th><th>Description</th><th>Amount</th></tr>',
+     ...rows,
+diff --git a/test/csv.test.js b/test/csv.test.js
+new file mode 100644
+index 0000000..a83eb4c
+--- /dev/null
++++ b/test/csv.test.js
+@@ -0,0 +1,33 @@
++import assert from 'node:assert/strict'
++import { test } from 'node:test'
++import { appWith, sandbox } from './helpers.js'
++
++const lines = (body) => body.split('\r\n').filter(Boolean)
++
++test('exports the booked transactions as CSV, newest first, with ISO dates and signed amounts', async () => {
++  const reply = await appWith().handle({ method: 'GET', path: '/accounts/hl-current/transactions.csv' })
++  assert.equal(reply.status, 200)
++  assert.equal(reply.headers['content-type'], 'text/csv; charset=utf-8')
++  assert.equal(reply.headers['content-disposition'], 'attachment; filename="hl-current-transactions.csv"')
++  const [header, ...rows] = lines(reply.body)
++  assert.equal(header, 'date,amount,description,counterparty')
++  assert.equal(rows.length, 9)
++  assert.equal(rows[0], '2026-11-28,312.85,"Card takings, Tillroll settlement",Tillroll Payments')
++  assert.equal(rows[1], '2026-11-27,-425.00,"Wholesale flour, invoice MG-20817",Millbrook Grain Ltd')
++  assert.equal(rows.at(-1), '2026-11-20,-274.50,"Wages, week 47",')
++})
++
++test('leaves pending transactions out', async () => {
++  const { body } = await appWith().handle({ method: 'GET', path: '/accounts/hl-current/transactions.csv' })
++  assert.doesNotMatch(body, /Fenwick Dairy|Coastline Parking/)
++})
++
++test('links to the export from the transactions page', async () => {
++  const { body } = await appWith().handle({ method: 'GET', path: '/accounts/hl-current/transactions' })
++  assert.match(body, /<a href="\/accounts\/hl-current\/transactions\.csv">Export CSV<\/a>/)
++})
++
++test('answers 502 when Purseloam refuses', async () => {
++  const reply = await appWith(sandbox({ status: 403, error: 'consent-expired.json' })).handle({ method: 'GET', path: '/accounts/hl-current/transactions.csv' })
++  assert.equal(reply.status, 502)
++})

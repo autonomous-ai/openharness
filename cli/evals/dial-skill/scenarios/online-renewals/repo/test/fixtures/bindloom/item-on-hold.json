@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "item_on_hold",
+    "message": "Another patron holds this item."
+  }
+}

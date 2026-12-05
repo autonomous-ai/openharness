@@ -1,0 +1,8 @@
+{
+  "name": "qsbramble",
+  "version": "3.2.0",
+  "description": "Parse and build query strings with nested keys and arrays",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js"
+}

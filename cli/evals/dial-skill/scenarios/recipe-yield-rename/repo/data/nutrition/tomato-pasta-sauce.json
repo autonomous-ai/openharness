@@ -1,0 +1,15 @@
+{
+  "recipe_ref": "om-tomato-pasta-sauce",
+  "source": "https://api.larderkin.io/v1/recipes/analyse",
+  "retrieved_at": "2026-11-18T10:42:00Z",
+  "basis": "whole recipe",
+  "totals": {
+    "energy_kcal": 702,
+    "fat_g": 44.4,
+    "saturates_g": 6.6,
+    "carbohydrate_g": 56.4,
+    "sugars_g": 45.6,
+    "protein_g": 10.8,
+    "salt_g": 1.38
+  }
+}

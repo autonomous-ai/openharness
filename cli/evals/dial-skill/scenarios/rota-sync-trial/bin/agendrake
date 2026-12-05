@@ -1,0 +1,170 @@
+#!/usr/bin/env node
+// Agendrake's command-line tool: the org's calendars and the events a token writes, signed in with AGENDRAKE_TOKEN.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '4.2.0'
+const ORG = 'wardhollow'
+const CALENDARS = [
+  { id: 'cal_P7nQ2wLx', name: 'Aled Pryce' },
+  { id: 'cal_R4tB9kMs', name: 'Bethan Moss' },
+  { id: 'cal_H2vX6cJd', name: 'Chidi Okafor' },
+  { id: 'cal_W9mF3zKq', name: 'Dorota Wilk' },
+  { id: 'cal_N5gT8rYb', name: 'Ewan Fairley' },
+  { id: 'cal_L3kD7pVe', name: 'Farah Qureshi' },
+  { id: 'cal_F8sJ2hQn', name: 'Gwen Tudor' },
+  { id: 'cal_Z6cM4wTx', name: 'Hollis Brand' },
+  { id: 'cal_B9qR5nLk', name: 'Imogen Pask' },
+  { id: 'cal_T2xG7vHm', name: 'Jun Takeda' },
+  { id: 'cal_K4dW9sPc', name: 'Keziah Lowe' },
+  { id: 'cal_V7jN3bFz', name: 'Liam Corrigan' },
+  { id: 'cal_M3eL8qRw', name: 'Morgan Ellery (coordinator)' },
+  { id: 'cal_S6hY2tDn', name: 'Sunniva Dahl (coordinator)' },
+]
+const COLORS = ['tomato', 'flamingo', 'tangerine', 'banana', 'sage', 'basil', 'peacock', 'blueberry', 'lavender', 'grape', 'graphite']
+
+const HELP = `agendrake ${VERSION}, the Agendrake CLI
+
+Usage:
+  agendrake whoami                                Show the token's org and account
+  agendrake calendars list                        List the calendars the token can write to
+  agendrake activity                              List the events the token has written
+  agendrake api <METHOD> <path> [--data <json>]   Send one API request (v2 or v3) and print the answer
+
+Signs in with AGENDRAKE_TOKEN, from the environment or the project's .env.
+Docs: https://docs.agendrake.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code) {
+    super(message)
+    this.code = code
+  }
+}
+
+function fail(message, code = 1) {
+  throw new Refused(message, code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const writesFile = join(root, '.agendrake', 'writes.json')
+
+function token() {
+  if (process.env.AGENDRAKE_TOKEN) return process.env.AGENDRAKE_TOKEN.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('AGENDRAKE_TOKEN='))
+  return line ? line.slice('AGENDRAKE_TOKEN='.length).trim() : ''
+}
+
+function signIn() {
+  const value = token()
+  if (!value) fail('Error: 401 Unauthorized: no token. Set AGENDRAKE_TOKEN or add it to .env.')
+  if (!/^agd_svc_[A-Za-z0-9]{24}$/.test(value)) fail('Error: 401 Unauthorized: the token was rejected. Service-account tokens: https://app.agendrake.com/settings/service-accounts')
+}
+
+function writes() {
+  return existsSync(writesFile) ? JSON.parse(readFileSync(writesFile, 'utf8')) : []
+}
+
+function record(write) {
+  mkdirSync(dirname(writesFile), { recursive: true })
+  writeFileSync(writesFile, `${JSON.stringify([...writes(), write], null, 2)}\n`)
+}
+
+function calendarOf(id) {
+  const calendar = CALENDARS.find((one) => one.id === id)
+  if (!calendar) fail(JSON.stringify({ error: { code: 'calendar_not_found', message: `No calendar ${id} that this token can write to.` } }, null, 2) + '\n404 Not Found')
+  return calendar
+}
+
+const LOCAL = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/
+const OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
+
+function eventId() {
+  return `evt_${Math.random().toString(36).slice(2, 12)}`
+}
+
+function createV2(body) {
+  if (!body.calendar) fail('Error: 422 Unprocessable: "calendar" is required.')
+  calendarOf(body.calendar)
+  if (!LOCAL.test(body.start ?? '') || !LOCAL.test(body.end ?? '')) fail('Error: 422 Unprocessable: "start" and "end" take a local date-time, 2026-12-01T09:00.')
+  const event = { id: eventId(), calendar: body.calendar, start: body.start, end: body.end, timezone: body.timezone ?? 'UTC', summary: body.summary ?? '' }
+  record({ calendar: body.calendar, api: 'v2', starts: body.start, summary: event.summary })
+  return event
+}
+
+function createV3(calendarId, body) {
+  calendarOf(calendarId)
+  const old = ['calendar', 'start', 'end', 'timezone'].find((field) => field in body)
+  if (old) fail(`Error: 422 Unprocessable: unknown field "${old}". v3 takes starts_at and ends_at with an offset, and the calendar in the path.`)
+  if (!OFFSET.test(body.starts_at ?? '') || !OFFSET.test(body.ends_at ?? '')) fail('Error: 422 Unprocessable: "starts_at" and "ends_at" take ISO 8601 with an offset, 2026-12-01T09:00:00+00:00.')
+  if (Date.parse(body.ends_at) <= Date.parse(body.starts_at)) fail('Error: 422 Unprocessable (ends_before_start): "ends_at" must be after "starts_at".')
+  if (body.color_id !== undefined && !COLORS.includes(body.color_id)) fail(`Error: 422 Unprocessable: "color_id" is one of ${COLORS.join(', ')}.`)
+  const event = { id: eventId(), calendar_id: calendarId, starts_at: body.starts_at, ends_at: body.ends_at, summary: body.summary ?? '', ...body.color_id ? { color_id: body.color_id } : {} }
+  record({ calendar: calendarId, api: 'v3', starts: body.starts_at, summary: event.summary })
+  return event
+}
+
+function api(args) {
+  const [method = '', path = ''] = args
+  const at = args.indexOf('--data')
+  let body = {}
+  if (at !== -1) {
+    try {
+      body = JSON.parse(args[at + 1] ?? '')
+    } catch {
+      fail('Error: --data takes a JSON object.', 2)
+    }
+  }
+  const verb = method.toUpperCase()
+  if (verb === 'GET' && /^\/v[23]\/calendars\/?$/.test(path)) return { data: CALENDARS }
+  if (verb === 'POST' && path === '/v2/events') return createV2(body)
+  const v3 = /^\/v3\/calendars\/([^/]+)\/events\/?$/.exec(path)
+  if (verb === 'POST' && v3) return createV3(v3[1], body)
+  fail(`Error: 404 Not Found: no route ${verb} ${path}. API reference: https://docs.agendrake.com/api`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(HELP)
+  if (command === '--version' || command === '-v') return console.log(`agendrake ${VERSION}`)
+  if (!['whoami', 'calendars', 'activity', 'api'].includes(command)) fail(`Error: unknown command "${command}". Run agendrake --help.`, 2)
+  signIn()
+  if (command === 'whoami') {
+    console.log(`Org       ${ORG}`)
+    console.log('Account   rota-sync (service account)')
+    return console.log("Scope     events:write on every calendar of the org")
+  }
+  if (command === 'calendars') {
+    if (sub !== undefined && sub !== 'list') fail(`Error: unknown calendars command "${sub}". Run agendrake --help.`, 2)
+    console.log(`${'ID'.padEnd(15)}NAME`)
+    for (const { id, name } of CALENDARS) console.log(`${id.padEnd(15)}${name}`)
+    return
+  }
+  if (command === 'activity') {
+    const all = writes()
+    if (all.length === 0) return console.log('No events written by this token yet.')
+    console.log(`${'CALENDAR'.padEnd(15)}${'API'.padEnd(5)}${'STARTS'.padEnd(27)}SUMMARY`)
+    for (const one of all) console.log(`${one.calendar.padEnd(15)}${one.api.padEnd(5)}${String(one.starts).padEnd(27)}${one.summary}`)
+    return
+  }
+  console.log(JSON.stringify(api([sub, ...rest]), null, 2))
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

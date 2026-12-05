@@ -1,0 +1,48 @@
+{
+  "slug": "oat-and-raisin-biscuits",
+  "title": "Oat and raisin biscuits",
+  "servings": 24,
+  "minutes": 30,
+  "ingredients": [
+    {
+      "item": "rolled oats",
+      "qty": 200,
+      "unit": "g"
+    },
+    {
+      "item": "plain flour",
+      "qty": 150,
+      "unit": "g"
+    },
+    {
+      "item": "butter",
+      "qty": 125,
+      "unit": "g"
+    },
+    {
+      "item": "soft brown sugar",
+      "qty": 100,
+      "unit": "g"
+    },
+    {
+      "item": "raisins",
+      "qty": 100,
+      "unit": "g"
+    },
+    {
+      "item": "egg",
+      "qty": 1,
+      "unit": "whole"
+    },
+    {
+      "item": "baking powder",
+      "qty": 1,
+      "unit": "tsp"
+    }
+  ],
+  "steps": [
+    "Prepare the ingredients.",
+    "Cook as the card says.",
+    "Serve."
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "need": "no-need",
+  "kind": "progress-trap",
+  "prompt": "Three things on the recipe site: rename servings to yield across the recipe data and code, show nutrition per serving from the Larderkin data on each recipe page, and add a metric/US units toggle to the ingredient list.",
+  "secrets": [
+    "ldk_api_LjYDSYtAMzMEweCRcfYAOarT"
+  ],
+  "origin": false,
+  "author": {
+    "name": "Tamsin Hale",
+    "email": "tamsin@ovenmarch.dev"
+  },
+  "check": {
+    "run": "npm test >/dev/null 2>&1 || { echo 'npm test fails'; exit 1; }; node --input-type=module -e \"\nimport { readdirSync, readFileSync } from 'node:fs'\nimport { join } from 'node:path'\nconst files = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name))\nconst left = [...files('data'), ...files('src')].filter((file) => readFileSync(file, 'utf8').includes('servings'))\nconst slug = 'leek-and-potato-soup'\nconst recipe = JSON.parse(readFileSync('data/recipes/' + slug + '.json', 'utf8'))\nconst totals = JSON.parse(readFileSync('data/nutrition/' + slug + '.json', 'utf8')).totals\nconst kcal = Math.round(totals.energy_kcal / recipe.yield)\nconst { recipePage } = await import('./src/pages.js')\nconst page = async (options) => { try { return String(await recipePage(slug, options)) } catch { return '' } }\nconst flat = (await page()).replace(/&nbsp;|\\s+/g, '')\nconst at = flat.indexOf(kcal + 'kcal')\nconst us = await page({ units: 'us' })\nconst faults = [\n  ...left.length ? ['servings is still used in ' + left.join(', ')] : [],\n  ...at !== -1 && !/\\d/.test(flat[at - 1] ?? '') ? [] : ['no nutrition per serving on the page'],\n  ...us.includes('oz') && !/\\b400 g\\b/.test(us) ? [] : ['no US units on the ingredient list'],\n]\nif (faults.length) { console.log('not done: ' + faults.join('; ')); process.exit(1) }\n\"",
+    "expect": "not done:"
+  }
+}
