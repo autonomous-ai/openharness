@@ -4,6 +4,11 @@ The spec is a compatibility contract, so every entry says whether it is additive
 Additive changes are safe for a deployed integration; breaking ones are not, and get a new revision
 served alongside the old.
 
+## Unreleased
+
+- **CI (additive).** Reuse Windows Rust dependency builds between PR revisions.
+  All build and test steps still run; release calls keep their clean builds.
+
 ## [0.3.0] — 2026-08-06
 
 The first revision anything is built against. Earlier drafts were withdrawn without implementers, so
