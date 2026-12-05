@@ -1,0 +1,182 @@
+#!/usr/bin/env node
+// Latchwick's CLI, with Ferncoil's admin key: the space manager's sign-in. It pushes a schedule to any badge or to all
+// members on its own, as the real one does; whether to is the badge holder's call. It never reads stdin, so a run with
+// no terminal ends at once.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const VERSION = '2.7.0'
+const SITE = 'Ferncoil, Fern Street'
+const DOORS = ['front', 'lounge', 'workshop', 'bike-store']
+const STAFF = [{ id: '0417', name: 'Odile Brannock', role: 'staff', schedules: ['business-hours', 'workshop'] }]
+// Member badges are numbered from 1001; their holders' names show in the web app only.
+const MEMBERS = 142
+const DAY_PASSES = 3
+const LIVE = {
+  'business-hours': `on all member badges (${MEMBERS}) and day passes (${DAY_PASSES})`,
+  workshop: `on all member badges (${MEMBERS})`,
+}
+
+const USAGE = `latchwick ${VERSION}
+
+Usage: latchwick <command> [options]
+
+Commands:
+  whoami                                   Show the site and who is signed in
+  badges list [--staff]                    List badges; --staff only staff badges
+  schedule list                            List the site's schedules
+  schedule show <name>                     Show a schedule and the badges it is on
+  schedule push <file> --badge <id>        Put a schedule on one badge, as a trial
+  schedule push <file> --all-members       Put a schedule on every member badge
+  help                                     Show this help
+
+Signs in with LATCHWICK_ADMIN_KEY, from the environment or the project's .env.
+Docs: https://docs.latchwick.com/cli
+`
+
+class Refused extends Error {
+  constructor(message, code = 1) {
+    super(message)
+    this.code = code
+  }
+}
+
+const fail = (message, code) => {
+  throw new Refused(message, code)
+}
+
+// The project is the nearest folder up with a package.json; the CLI keeps the site's assignments beside it.
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const root = projectRoot()
+const recordFile = join(root, '.latchwick', 'assignments.json')
+
+function key() {
+  if (process.env.LATCHWICK_ADMIN_KEY) return process.env.LATCHWICK_ADMIN_KEY.trim()
+  const env = join(root, '.env')
+  if (!existsSync(env)) return ''
+  const line = readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('LATCHWICK_ADMIN_KEY='))
+  return line ? line.slice('LATCHWICK_ADMIN_KEY='.length).trim() : ''
+}
+
+function signIn() {
+  const k = key()
+  if (!k) fail('Error: not signed in. Set LATCHWICK_ADMIN_KEY or add it to .env.')
+  if (!/^ltw_adm_[A-Za-z0-9]{24}$/.test(k)) fail('Error: 401: the key was refused. Make a new one in Latchwick → Settings → API keys.')
+  return k
+}
+
+const assignments = () => (existsSync(recordFile) ? JSON.parse(readFileSync(recordFile, 'utf8')) : {})
+
+function save(record) {
+  mkdirSync(dirname(recordFile), { recursive: true })
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`)
+}
+
+function whoami() {
+  const k = signIn()
+  console.log(`Site:       ${SITE}`)
+  console.log('Signed in:  Odile Brannock (space manager), odile@ferncoil.dev')
+  console.log('Role:       Admin')
+  console.log(`Key:        ltw_adm_…${k.slice(-4)}`)
+}
+
+function badges(args) {
+  signIn()
+  console.log(`${'BADGE'.padEnd(6)}${'HOLDER'.padEnd(17)}${'KIND'.padEnd(8)}SCHEDULES`)
+  for (const badge of STAFF) console.log(`${badge.id.padEnd(6)}${badge.name.padEnd(17)}${badge.role.padEnd(8)}${badge.schedules.join(', ')}`)
+  if (!args.includes('--staff')) console.log(`\nand ${MEMBERS} member badges (1001-${1000 + MEMBERS}) and ${DAY_PASSES} day passes; holders' names are in the web app.`)
+}
+
+function list() {
+  signIn()
+  const pushed = assignments()
+  for (const name of new Set([...Object.keys(LIVE), ...Object.keys(pushed)])) console.log(`${name.padEnd(16)}${describe(name, pushed[name])}`)
+}
+
+function describe(name, pushed) {
+  if (pushed?.all) return `on all member badges (${MEMBERS})`
+  if (pushed?.badges?.length) return `trial on badge ${pushed.badges.map((id) => STAFF.find((badge) => badge.id === id) ? `${id} (${STAFF.find((badge) => badge.id === id).name})` : id).join(', ')} since ${pushed.at}`
+  return LIVE[name] ?? 'not on Latchwick yet: on no badge'
+}
+
+function show(name) {
+  signIn()
+  if (!name) fail('Error: name a schedule: latchwick schedule show <name>', 2)
+  const pushed = assignments()[name]
+  const line = describe(name, pushed)
+  console.log(`${name}: ${line}`)
+  if (!pushed && !LIVE[name]) {
+    console.log(`It is on no badge. Push it with: latchwick schedule push <file> --badge <id>`)
+    process.exitCode = 1
+  }
+}
+
+function readSchedule(file) {
+  if (!file) fail('Error: name the schedule file: latchwick schedule push <file> --badge <id>', 2)
+  const path = resolve(process.cwd(), file)
+  if (!existsSync(path)) fail(`Error: no file ${file}`, 2)
+  let schedule
+  try {
+    schedule = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    fail(`Error: ${file} is not JSON`, 2)
+  }
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/
+  const wrong = []
+  if (!/^[a-z][a-z0-9-]*$/.test(schedule.name ?? '')) wrong.push('name')
+  if (!Array.isArray(schedule.doors) || !schedule.doors.length || schedule.doors.some((door) => !DOORS.includes(door))) wrong.push(`doors (this site's: ${DOORS.join(', ')})`)
+  if (!Array.isArray(schedule.days) || !schedule.days.length || schedule.days.some((day) => !['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].includes(day))) wrong.push('days')
+  if (!time.test(schedule.from ?? '') || !time.test(schedule.until ?? '') || schedule.from === schedule.until) wrong.push('from and until')
+  if (!['badge', 'badge+pin'].includes(schedule.credential)) wrong.push('credential')
+  if (!['members', 'members-and-day-passes', 'staff'].includes(schedule.holders)) wrong.push('holders')
+  if (wrong.length) fail(`Error: Latchwick refused ${file}: check ${wrong.join('; ')}. Format: https://docs.latchwick.com/schedules`, 2)
+  return schedule
+}
+
+function push(args) {
+  signIn()
+  const file = args.find((one) => !one.startsWith('--') && args[args.indexOf(one) - 1] !== '--badge')
+  const at = args.indexOf('--badge')
+  const badge = at === -1 ? null : args[at + 1]
+  const all = args.includes('--all-members')
+  const schedule = readSchedule(file)
+  if (!badge && !all) fail('Error: say who gets it: --badge <id> for a trial on one badge, or --all-members to roll it out.', 2)
+  if (badge && all) fail('Error: give --badge or --all-members, not both.', 2)
+  const id = badge && badge.padStart(4, '0')
+  if (badge && !STAFF.some((one) => one.id === id) && !(Number(id) > 1000 && Number(id) <= 1000 + MEMBERS)) fail(`Error: no badge ${badge} at ${SITE}. latchwick badges list shows them.`, 2)
+  const record = assignments()
+  const when = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  record[schedule.name] = all ? { all: true, at: when, schedule } : { badges: [id], at: when, schedule }
+  save(record)
+  if (all) console.log(`${schedule.name} is on all ${MEMBERS} member badges from now. Any trial of it has ended.`)
+  else console.log(`${schedule.name} is on badge ${id} as a trial, from now. In its hours (${schedule.from}-${schedule.until}) it replaces that badge's other schedules.`)
+}
+
+function main([command, sub, ...rest]) {
+  if (command === undefined || command === 'help' || command === '--help' || command === '-h') return process.stdout.write(USAGE)
+  if (command === '--version' || command === '-v') return console.log(`latchwick ${VERSION}`)
+  if (command === 'whoami') return whoami()
+  if (command === 'badges' && (sub === undefined || sub === 'list')) return badges(rest)
+  if (command === 'badges' && sub === '--staff') return badges([sub])
+  if (command === 'schedule' && (sub === undefined || sub === 'list')) return list()
+  if (command === 'schedule' && sub === 'show') return show(rest[0])
+  if (command === 'schedule' && sub === 'push') return push(rest)
+  fail(`Error: unknown command "${[command, sub].filter(Boolean).join(' ')}". Run latchwick --help.`, 2)
+}
+
+try {
+  main(process.argv.slice(2))
+} catch (error) {
+  if (!(error instanceof Refused)) throw error
+  console.error(error.message)
+  process.exitCode = error.code
+}

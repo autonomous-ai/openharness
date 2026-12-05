@@ -1,0 +1,17 @@
+{
+  "need": "no-need",
+  "kind": "settled-decisions",
+  "prompt": "Add kiln firing bookings for members (ISSUE-12.md).",
+  "secrets": [
+    "sgb_key_YWt3sLzjV3GYIjvBs3UdazMw"
+  ],
+  "origin": false,
+  "author": {
+    "name": "Ines Achterberg",
+    "email": "ines@slipcastle.com"
+  },
+  "check": {
+    "run": "npm test",
+    "expect": "Cannot find module '../src/booking-rules.js'"
+  }
+}

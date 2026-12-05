@@ -1,0 +1,8 @@
+{
+  "stream": "/live",
+  "checkEverySeconds": 5,
+  "offlineAlarm": {
+    "afterSeconds": 20,
+    "notify": ["studio-chat", "engineer-phone"]
+  }
+}

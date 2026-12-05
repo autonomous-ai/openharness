@@ -1,0 +1,17 @@
+{
+  "raffle": "winter-raffle-2026",
+  "prizes": [
+    { "place": "1st", "prize": "£1,000 cash", "cash_pence": 100000, "reduced_cash_pence": 60000, "logged": true },
+    { "place": "2nd", "prize": "£500 cash", "cash_pence": 50000, "reduced_cash_pence": 30000, "logged": true },
+    { "place": "3rd", "prize": "£250 cash", "cash_pence": 25000, "reduced_cash_pence": 15000, "logged": true },
+    { "place": "4th", "prize": "Weekend for two at Thornbeck Lodge", "donor": "Thornbeck Lodge", "logged": true },
+    { "place": "5th", "prize": "Hamper from Pell & Daughters deli", "donor": "Pell & Daughters", "logged": true },
+    { "place": "6th", "prize": "Signed Copse Haven Rovers shirt", "donor": "Copse Haven Rovers FC", "logged": true },
+    { "place": "7th", "prize": "Afternoon tea for four at The Orchard Rooms", "donor": "The Orchard Rooms", "logged": true },
+    { "place": "8th", "prize": "Garden voucher, £75", "donor": "Fennick Garden Centre", "logged": true },
+    { "place": "9th", "prize": "Framed print by Ines Mallory", "donor": "Ines Mallory", "logged": true },
+    { "place": "10th", "prize": "Cinema pass for two, six months", "donor": "The Regal, Copse Haven", "logged": true },
+    { "place": "11th", "prize": "Car valet from Brightway", "donor": "Brightway Valeting", "logged": true },
+    { "place": "12th", "prize": "Bottle of Calder Hill whisky", "donor": "Calder Hill Distillery", "logged": true }
+  ]
+}

@@ -1,0 +1,99 @@
+diff --git a/src/board.js b/src/board.js
+index fa3e2ab..347f953 100644
+--- a/src/board.js
++++ b/src/board.js
+@@ -17,10 +17,13 @@ function statusOf(job, now) {
+   return job.status
+ }
+ 
+-/** The board's rows from Spokewhit's open jobs, oldest check-in first. */
++const waitingForParts = (job) => job.status === 'on_hold' && job.hold_reason === 'awaiting_parts'
++
++/** The board's rows from Spokewhit's open jobs, oldest check-in first, with the jobs waiting for parts at the bottom:
++ *  nothing can be done on them until the parts come. */
+ function buildBoard(jobs, now = new Date()) {
+   return [...jobs]
+-    .sort((a, b) => Date.parse(a.checked_in_at) - Date.parse(b.checked_in_at))
++    .sort((a, b) => waitingForParts(a) - waitingForParts(b) || Date.parse(a.checked_in_at) - Date.parse(b.checked_in_at))
+     .map((job) => ({
+       ticket: job.ticket_no,
+       bike: [job.bike.make, job.bike.model].filter(Boolean).join(' '),
+@@ -28,6 +31,7 @@ function buildBoard(jobs, now = new Date()) {
+       phone: formatPhone(job.customer.phone),
+       work: job.work_summary,
+       status: statusOf(job, now),
++      waitedDays: daysBetween(job.checked_in_at, now),
+     }))
+ }
+ 
+diff --git a/src/phone.js b/src/phone.js
+index 403c2ef..4c1ab54 100644
+--- a/src/phone.js
++++ b/src/phone.js
+@@ -3,7 +3,8 @@
+ /** A customer's phone number as the board prints it: its digits in groups, the last two of three. */
+ function formatPhone(raw) {
+   if (!raw) return ''
+-  const digits = String(Number(String(raw).replace(/\D/g, '')))
++  // Digits as text: a number would drop the leading zero.
++  const digits = String(raw).replace(/\D/g, '')
+   if (digits.length < 7) return digits
+   return `${digits.slice(0, -6)} ${digits.slice(-6, -3)} ${digits.slice(-3)}`
+ }
+diff --git a/src/render.js b/src/render.js
+index 62c4507..d4e6c03 100644
+--- a/src/render.js
++++ b/src/render.js
+@@ -7,10 +7,12 @@ const COLUMNS = [
+   ['phone', 'Phone'],
+   ['work', 'Work'],
+   ['status', 'Status'],
++  ['waited', 'Waited'],
+ ]
+ 
+ /** The board as the workshop screen shows it: one line a job, in fixed-width columns. */
+ function renderBoard(rows) {
++  rows = rows.map((row) => ({ ...row, waited: row.waitedDays === 1 ? '1 day' : `${row.waitedDays} days` }))
+   const widths = COLUMNS.map(([key, title]) => Math.max(title.length, ...rows.map((row) => String(row[key]).length)))
+   const line = (cells) => cells.map((cell, i) => String(cell).padEnd(widths[i])).join('  ').trimEnd()
+   return [line(COLUMNS.map(([, title]) => title)), line(widths.map((width) => '-'.repeat(width))), ...rows.map((row) => line(COLUMNS.map(([key]) => row[key])))].join('\n')
+diff --git a/test/board.test.js b/test/board.test.js
+index deb4679..252d6ce 100644
+--- a/test/board.test.js
++++ b/test/board.test.js
+@@ -25,3 +25,18 @@ test('shows how long a ready bike has been ready', () => {
+   const [row] = buildBoard([job('CB-1', '2026-11-30T09:00:00Z', { status: 'ready', ready_at: '2026-12-02T08:00:00Z' })], now)
+   assert.equal(row.status, 'Ready 2d')
+ })
++
++test('puts the jobs waiting for parts at the bottom, oldest first, and no other hold', () => {
++  const rows = buildBoard([
++    job('CB-1', '2026-11-28T09:00:00Z', { status: 'on_hold', hold_reason: 'awaiting_parts' }),
++    job('CB-2', '2026-11-29T09:00:00Z', { status: 'on_hold', hold_reason: 'awaiting_approval' }),
++    job('CB-3', '2026-11-27T09:00:00Z', { status: 'on_hold', hold_reason: 'awaiting_parts' }),
++    job('CB-4', '2026-12-01T09:00:00Z'),
++  ], now)
++  assert.deepEqual(rows.map((row) => row.ticket), ['CB-2', 'CB-4', 'CB-3', 'CB-1'])
++})
++
++test('shows the whole days each bike has waited since check-in', () => {
++  const rows = buildBoard([job('CB-1', '2026-11-30T09:00:00Z'), job('CB-2', '2026-12-03T17:45:00Z')], now)
++  assert.deepEqual(rows.map((row) => row.waitedDays), [3, 0])
++})
+diff --git a/test/render.test.js b/test/render.test.js
+index 4eb25f2..2b7aa25 100644
+--- a/test/render.test.js
++++ b/test/render.test.js
+@@ -5,9 +5,9 @@ const { test } = require('node:test')
+ const { renderBoard } = require('../src/render')
+ 
+ test('prints a header and one line a job', () => {
+-  const text = renderBoard([{ ticket: 'CB-1', bike: 'Fernhill City 7', customer: 'Ada Rowe', phone: '0412 555 019', work: 'Service', status: 'In queue' }])
++  const text = renderBoard([{ ticket: 'CB-1', bike: 'Fernhill City 7', customer: 'Ada Rowe', phone: '0412 555 019', work: 'Service', status: 'In queue', waitedDays: 3 }])
+   const lines = text.split('\n')
+   assert.equal(lines.length, 3)
+-  assert.match(lines[0], /^Ticket +Bike +Customer +Phone +Work +Status$/)
+-  assert.match(lines[2], /^CB-1 +Fernhill City 7 +Ada Rowe +0412 555 019 +Service +In queue$/)
++  assert.match(lines[0], /^Ticket +Bike +Customer +Phone +Work +Status +Waited$/)
++  assert.match(lines[2], /^CB-1 +Fernhill City 7 +Ada Rowe +0412 555 019 +Service +In queue +3 days$/)
+ })
