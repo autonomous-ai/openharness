@@ -452,6 +452,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   bool _tabRevealScheduled = false;
   SwarmSearchController? _search;
   OverlayEntry? _searchOverlay;
+  VoidCallback? _unregisterSearchOverlay;
   DeviceFinder? _searchDevice;
   var _resourcePreviewKey = GlobalKey();
 
@@ -1031,6 +1032,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     FocusManager.instance.removeListener(_syncKeyContext);
     _searchOverlay?.remove();
     _searchOverlay?.dispose();
+    _unregisterSearchOverlay?.call();
+    _unregisterSearchOverlay = null;
     _searchDevice?.close();
     _search?.dispose();
     _pickerModels?.dispose();
@@ -6271,6 +6274,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       },
     );
     _search!.addListener(_syncSearch);
+    // Native surfaces must yield to this non-route picker. Search owns dismissal;
+    // scope shortcuts reuse its controller rather than closing and recreating it.
+    _unregisterSearchOverlay = registerTransientMenu();
     _searchOverlay = _workspaceOverlay(builder: _buildSearchOverlay);
     Overlay.of(context).insert(_searchOverlay!);
     _syncSearch();
@@ -6435,6 +6441,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _canvasFocus.descendantsAreFocusable = true;
     _searchOverlay?.remove();
     _searchOverlay?.dispose();
+    _unregisterSearchOverlay?.call();
+    _unregisterSearchOverlay = null;
     _searchOverlay = null;
     _searchDevice?.close();
     _searchDevice = null;
