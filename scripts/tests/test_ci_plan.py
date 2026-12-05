@@ -343,9 +343,8 @@ class SelectionTests(unittest.TestCase):
         record = dict(schema=1, kind="ci-plan", draft=False, suites=["cli", "device-app-install", "windows-e2e"],
                       reused={"cli": {}}, e2e=planner.e2e_plan(["cli/src/devices/listenerPipe.ts"], running))
         values = planner.outputs(record)
-        self.assertEqual(set(values), {"plan", "ready", "windows-e2e-arm64", "device-app-builds", "linux-e2e-files",
+        self.assertEqual(set(values), {"ready", "windows-e2e-arm64", "device-app-builds", "linux-e2e-files",
                                        "linux-e2e-shards", "linux-e2e-full", "linux-e2e-must-pass"} | planner.SUITES)
-        self.assertEqual(json.loads(values["plan"]), record)
         self.assertEqual(values["ready"], "true")
         self.assertEqual((values["windows-e2e"], values["windows-e2e-arm64"]), ("true", "false"))
         self.assertEqual(values["device-app-builds"], '[{"bundle":"appimage","arch":"x64"}]')
@@ -893,6 +892,13 @@ class SelectionTests(unittest.TestCase):
         for output in planner.outputs(record):
             with self.subTest(output=output):
                 self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", jobs["plan"])
+        # The plan reaches process-checks and ci/required as its artifact, which has no size limit, never through env.
+        self.assertNotIn("outputs.plan }}", workflow)
+        for job in ("process-checks", "required"):
+            with self.subTest(job=job):
+                self.assertIn("      - uses: actions/download-artifact@v4\n        with:\n          name: ci-plan\n"
+                              "          path: ${{ runner.temp }}/ci-plan\n", jobs[job])
+                self.assertIn("          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json\n", jobs[job])
         job = jobs["device-app-checks"]
         for text in ("libwebkit2gtk-4.1-dev", "libayatana-appindicator3-dev", "librsvg2-dev",
                      "working-directory: device-app/ui", "npx vitest run", "npm run build",
@@ -1198,6 +1204,39 @@ class GitPlanTests(unittest.TestCase):
             subprocess.run([sys.executable, planner.__file__, "--output", f"{out}/plan.json"], cwd=self.root, env=env,
                            check=True, capture_output=True)
             return Path(out, "summary").read_text()
+
+    def test_a_plan_of_many_long_paths_reaches_its_consumers_whole(self):
+        # Linux refuses one environment string over MAX_ARG_STRLEN: PR 4758's 669 paths made a 135 KB plan, and
+        # process-checks could not start. The plan reaches its consumers as ci.yml hands it on: the plan job's record
+        # file (its ci-plan artifact) and outputs, each consumer's env at most that long.
+        names = [f"docs/{'a-long-folder-name/' * 8}note-{index}.md" for index in range(1000)]
+        for name in names:
+            self.write(name)
+        head = self.commit()
+        with tempfile.TemporaryDirectory() as out:
+            event = Path(out, "event.json")
+            event.write_text(json.dumps({"pull_request": {"head": {"sha": head}, "base": {"sha": self.base},
+                                                          "draft": False, "body": ""}}))
+            env = dict(PATH=os.environ["PATH"], HOME=os.environ.get("HOME", out), GITHUB_EVENT_NAME="pull_request",
+                       GITHUB_EVENT_PATH=str(event), CI_SOURCE_SHA=head, GITHUB_OUTPUT=f"{out}/output",
+                       GITHUB_STEP_SUMMARY=f"{out}/summary")
+            subprocess.run([sys.executable, planner.__file__, "--output", f"{out}/ci-plan.json"], cwd=self.root, env=env,
+                           check=True, capture_output=True)
+            outputs = dict(line.split("=", 1) for line in Path(out, "output").read_text().splitlines())
+            local = dict(env, CI_PLAN_PATH=f"{out}/ci-plan.json", GITHUB_OUTPUT=f"{out}/local")
+            gate = dict(env, CI_PLAN_PATH=f"{out}/ci-plan.json", CI_NEEDS=json.dumps(  # toJSON(needs)
+                {"plan": {"result": "success", "outputs": outputs},
+                 "process-checks": {"result": "success", "outputs": {"local_receipts": "[]"}}}, indent=2))
+            for name, value in {**local, **gate}.items():
+                with self.subTest(env=name):
+                    self.assertLess(len(value.encode()), 128 * 1024)
+            subprocess.run([sys.executable, str(Path(planner.__file__).with_name("local-checks.py"))], cwd=self.root,
+                           env=local, check=True, capture_output=True)
+            self.assertEqual(Path(out, "local").read_text(), "local_receipts=[]\n")
+            subprocess.run([sys.executable, planner.__file__, "--verify", "--output", f"{out}/ci-required.json"],
+                           cwd=self.root, env=gate, check=True, capture_output=True)
+            record = json.loads(Path(out, "ci-required.json").read_text())
+        self.assertEqual((record["status"], record["source_sha"]), ("passed", head))
 
     def test_the_step_summary_names_a_windows_only_path_only_in_plain_characters(self):
         # A changed path is the PR's to name, and git allows backticks and newlines in one: written raw into the summary's
