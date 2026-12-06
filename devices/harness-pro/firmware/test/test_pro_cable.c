@@ -17,6 +17,7 @@
 #include "cable_frame.h"
 #include "cable_link.h"
 #include "esp_app_desc.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -172,7 +173,7 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx) { (void)
 void cable_link_set_log_framing(bool on) { (void)on; }
 static int decoder_resets;
 void cable_link_reset_decoder(void) { decoder_resets++; }
-static bool host_present;   // off unless a test turns it on: with no host the self re-plug's clock never runs
+static bool host_present = true;   // the host is there unless a test unplugs it
 bool cable_link_host_present(void) { return host_present; }
 static int replugs;
 void cable_link_replug(void) { replugs++; }
@@ -219,12 +220,42 @@ static struct { int offers, slices, aborts, ticks; char version[32], sha[80], wh
 static bool gate_ok = true, offer_accepts, offer_active;
 static int gate_begins, gate_ends, confirms, confirm_downs, notes;
 static uint32_t confirm_at;
+static uint32_t confirm_since;   // as fw_update.c keeps it: the session's start (0 is never a start), 0 with none up
 static int64_t block_us;
 bool pro_app_begin_update_gate(void) { gate_begins++; return gate_ok; }
 void pro_app_end_update_gate(void) { gate_ends++; }
 void pro_app_note_update(void) { notes++; }
-void fw_confirm_session_up(uint32_t ms) { confirms++; confirm_at = ms; }
-void fw_confirm_session_down(void) { confirm_downs++; }
+void fw_confirm_session_up(uint32_t ms) { confirms++; confirm_at = ms; confirm_since = ms ? ms : 1; }
+void fw_confirm_session_down(void) { confirm_downs++; confirm_since = 0; }
+// fw_confirm_due's session half: a cable session up for 30 s without a break.
+static bool session_30s(uint32_t now_ms) { return confirm_since && now_ms - confirm_since >= 30000; }
+
+// ---- the log: ESP_LOGI lines of the cable objects (run.sh builds them with HOST_ESP_LOG_HOOK) ----
+#define LOG_LINES 8
+static char log_ring[LOG_LINES][96];
+static int log_count;
+void host_esp_logi(const char *tag, const char *fmt, ...)
+{
+    (void)tag;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(log_ring[log_count % LOG_LINES], sizeof log_ring[0], fmt, ap);
+    va_end(ap);
+    log_count++;
+}
+static void log_clear(void) { memset(log_ring, 0, sizeof log_ring); log_count = 0; }
+// The session-up measure lines (`session up <N> ms after host`, not `session up: <name>`) since log_clear; *last, the last.
+static int timed_lines(const char **last)
+{
+    CHECK(log_count <= LOG_LINES);   // nothing went round the ring since log_clear
+    int n = 0;
+    for (int i = 0; i < log_count; i++)
+        if (!strncmp(log_ring[i], "session up ", 11) && log_ring[i][11] >= '0' && log_ring[i][11] <= '9') {
+            n++;
+            if (last) *last = log_ring[i];
+        }
+    return n;
+}
 bool fw_update_active(void) { return offer_active; }
 bool fw_update_offer(const char *v, int size, const char *sha, bool busy)
 {
@@ -1366,7 +1397,9 @@ static void alone_for(int s, bool pings)
 static void self_replug(void)
 {
     if (pro_cable_connected()) end_session();
+    welcome(); end_session();             // the earlier tests ran with the host there: a session resets the wait to 30 s
     replugs = 0; offer_active = false; voice_is_open = false;
+    host_present = false;
     pro_cable_tick(NULL);                 // no host yet: nothing counts
     host_present = true;
     alone_for(25, true);
@@ -1415,7 +1448,7 @@ static void self_replug(void)
     CHECK(replugs == 9);                  // the wait is 60 s now, counted from the end of the recording
     alone_for(5, false);
     CHECK(replugs == 10);
-    host_present = false;
+    host_present = true;
 }
 
 // A welcome is longer than one read (295 B with the features, the reader hands over 256 B at a time), so its first read can
@@ -1447,7 +1480,180 @@ static void replug_spares_a_frame_in_flight(void)
     rx_pending = false;                   // the reader dropped it
     pro_cable_tick(NULL);
     CHECK(replugs == 1 && !pro_cable_connected());
-    host_present = false;
+    host_present = true;
+}
+
+// ---- the host gone: the link drops at once, the screen holds until the silence ----
+// A reader tick `ms` after the last one, with the host there or not.
+static void host_tick(bool host, int ms)
+{
+    now_us += (int64_t)ms * 1000;
+    host_present = host;
+    pro_cable_tick(NULL);
+}
+// A session from a welcome now, the host there (the reader saw it before the welcome came, as a real host's would).
+static void fresh_session(void)
+{
+    if (pro_cable_connected()) end_session();
+    host_tick(true, 0);
+    welcome();
+}
+
+// The host absent on ticks 300 ms apart ends the link (the session, the transfer, the half-received frame, the fresh
+// image's session count) and nothing pro_app shows.
+static void unplug_drops_the_link_only(void)
+{
+    fresh_session();
+    reset(); memset(&fw, 0, sizeof fw);
+    const int downs = confirm_downs, resets = decoder_resets;
+    host_tick(false, 0);
+    host_tick(false, 299);
+    CHECK(pro_cable_connected());
+    host_tick(false, 1);
+    CHECK(!pro_cable_connected() && nev == 0);
+    CHECK(confirm_downs == downs + 1 && decoder_resets == resets + 1);
+    CHECK(fw.aborts == 1 && !strcmp(fw.why, "session down"));
+    end_session();
+    host_present = true;
+}
+
+// A present tick in between starts the 300 ms again: a misread of the bus never aborts a transfer.
+static void a_usb_blip_keeps_the_session(void)
+{
+    fresh_session();
+    host_tick(false, 0);
+    host_tick(true, 100);
+    host_tick(false, 100);
+    host_tick(false, 299);
+    CHECK(pro_cable_connected());
+    host_tick(false, 1);
+    CHECK(!pro_cable_connected());
+    end_session();
+    host_present = true;
+}
+
+// 15 s after the last frame the rest goes, once: the machines, then the link pro_app shows.
+static void the_hold_clears_at_silence(void)
+{
+    fresh_session();
+    const int64_t last = now_us;
+    const int downs = confirm_downs;
+    host_tick(false, 0);
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected());
+    reset();
+    now_us = last + 15 * 1000000;
+    pro_cable_tick(NULL);
+    CHECK(nev == 0);
+    now_us = last + 16 * 1000000;
+    pro_cable_tick(NULL);
+    CHECK(nev == 2 && evs[0].kind == EV_MACHINES && evs[0].n1 == 0 && evs[1].kind == EV_LINK && evs[1].n1 == 0);
+    host_tick(false, 1000);
+    CHECK(nev == 2);
+    CHECK(confirm_downs == downs + 1);
+    host_present = true;
+}
+
+// The same computer's welcome inside the hold is a new session (its lists asked for, the fresh image's count started) on
+// a screen that never went: pro_app_link(true) there would read as another computer and empty the app ring. Another
+// computer's welcome is a new link for pro_app, as today.
+static void welcome_inside_the_hold(void)
+{
+    fresh_session();
+    const int64_t last = now_us;
+    host_tick(false, 0);
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected());
+    host_tick(true, 4700);
+    reset();
+    const int ups = confirms;
+    welcome();
+    CHECK(pro_cable_connected() && nev == 0);
+    CHECK(nsent == 2 && strstr(sent[0], "machines.list") && strstr(sent[1], "agents.list"));
+    CHECK(confirms == ups + 1);
+    now_us = last + 16 * 1000000;   // the hold's old silence mark
+    pro_cable_tick(NULL);
+    CHECK(pro_cable_connected() && nev == 0);
+    host_tick(false, 0);
+    host_tick(false, 300);
+    CHECK(!pro_cable_connected());
+    host_tick(true, 4700);
+    reset();
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m2\",\"name\":\"Box\"}}");
+    CHECK(pro_cable_connected() && nev == 1 && evs[0].kind == EV_LINK && evs[0].n1 == 1 && !strcmp(evs[0].a, "Box"));
+    end_session();
+}
+
+// A fresh image is confirmed after a session up 30 s without a break (fw_update.c): the session before an unplug, and the
+// time unplugged, never count toward it.
+static void unplug_never_brings_confirmation_closer(void)
+{
+    fresh_session();
+    const int64_t t0 = now_us;
+    for (int s = 5; s <= 20; s += 5) {
+        now_us = t0 + (int64_t)s * 1000000;
+        feed("{\"t\":\"ping\"}");
+        pro_cable_tick(NULL);
+    }
+    host_tick(false, 0);   // T0 + 20 s: unplugged, the link drops at T0 + 20.3 s
+    for (int ms = 100; ms < 5000; ms += 100) host_tick(false, 100);
+    CHECK(!pro_cable_connected());
+    host_tick(true, 100);   // T0 + 25 s
+    welcome();
+    for (int s = 30; s <= 55; s += 5) {
+        now_us = t0 + (int64_t)s * 1000000;
+        feed("{\"t\":\"ping\"}");
+        pro_cable_tick(NULL);
+        CHECK(session_30s((uint32_t)(now_us / 1000)) == (s >= 55));
+    }
+    end_session();
+}
+
+// An image no welcome ever reaches keeps its session count at 0 through host arrivals and pings: only the idle rule can
+// confirm it, as today.
+static void arrivals_without_a_welcome_never_confirm(void)
+{
+    if (pro_cable_connected()) end_session();
+    const int ups = confirms, downs = confirm_downs;
+    for (int i = 0; i < 3; i++) {
+        host_tick(false, 1000);
+        host_tick(false, 1000);
+        host_tick(true, 1000);
+        feed("{\"t\":\"ping\"}");
+        host_tick(true, 1000);
+    }
+    CHECK(confirms == ups && confirm_downs == downs && !session_30s((uint32_t)(now_us / 1000)));
+}
+
+// The welcome that starts a session after a host arrival logs how long the arrival waited for it, with no identifier.
+static void the_welcome_is_timed_from_the_host(void)
+{
+    if (pro_cable_connected()) end_session();
+    block_us = 0;
+    const char *line = NULL;
+    host_tick(false, 1000);
+    host_tick(true, 1000);   // T: the host arrives
+    now_us += 420 * 1000;
+    log_clear();
+    welcome();
+    CHECK(timed_lines(&line) == 1 && !strcmp(line, "session up 420 ms after host"));
+    log_clear();
+    welcome();   // a keepalive
+    CHECK(timed_lines(NULL) == 0);
+    end_session();   // silence, the host there all along: no arrival
+    log_clear();
+    welcome();
+    CHECK(timed_lines(NULL) == 0);
+    end_session();
+    host_tick(false, 1000);
+    log_clear();
+    host_tick(true, 1000);   // T2
+    for (int i = 0; i < 12; i++) host_tick(true, 250);
+    CHECK(timed_lines(NULL) == 0);   // 3 s of a host and no welcome
+    now_us += 500 * 1000;
+    welcome();
+    CHECK(timed_lines(&line) == 1 && !strcmp(line, "session up 3500 ms after host"));
+    end_session();
 }
 
 
@@ -1909,6 +2115,13 @@ int main(void)
     no_seq_is_as_today();
     self_replug();
     replug_spares_a_frame_in_flight();
+    unplug_drops_the_link_only();
+    a_usb_blip_keeps_the_session();
+    the_hold_clears_at_silence();
+    welcome_inside_the_hold();
+    unplug_never_brings_confirmation_closer();
+    arrivals_without_a_welcome_never_confirm();
+    the_welcome_is_timed_from_the_host();
     features_apps_switch_and_question_tier();
     question_tier_list();
     agent_host_and_caps();

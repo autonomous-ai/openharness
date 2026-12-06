@@ -89,7 +89,8 @@ cc "${cflags[@]}" -I"$fw/test/host_esp" -o "$out/test_pro_frame" "$fw/test/test_
 "$out/test_pro_frame"
 
 # pro_cable: the daemon's JSON in, pro_app_* out. Real cJSON from the ESP-IDF checkout (CI has the sparse one at
-# $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c).
+# $IDF_PATH), a recording stub of pro_app_api.h and a stub cable_link (test_pro_cable.c). HOST_ESP_LOG_HOOK hands the
+# cable objects' ESP_LOGI lines to the test, which reads its `session up <N> ms after host` measure.
 IDF_PATH="${IDF_PATH:-$HOME/esp/esp-idf-5.5.4}"
 cjson="$IDF_PATH/components/json/cJSON"
 if [[ ! -f "$cjson/cJSON.c" ]]; then
@@ -105,14 +106,14 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
     local src o
     for src in "$@"; do
         o="$out/cable_$(basename "$src" .c).o"
-        cc "${cc_flags[@]}" -Wframe-larger-than="$limit" -c -o "$o" "$src"
+        cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -Wframe-larger-than="$limit" -c -o "$o" "$src"
         cobjs+=("$o")
     done
 }
 cable_obj 1024 "$cable/pro_cable.c" "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
                "$cable/cable_scroll.c" "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
-cc "${cc_flags[@]}" -o "$out/test_pro_cable" "$here/test_pro_cable.c" "${cobjs[@]}" "$out/cJSON.o" \
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_pro_cable" "$here/test_pro_cable.c" "${cobjs[@]}" "$out/cJSON.o" \
    -lpthread -lm
 "$out/test_pro_cable"
 # hello_pace: when the hello task greets (on a host arrival, alone, in a session), on a fake clock.
