@@ -91,6 +91,13 @@ describe('frontAppId', () => {
       .toBe(frontAppId('dev.warp.Warp-Preview'))
   })
 
+  // The hook names Windows Terminal by this id on Windows (notify.mjs lookUpWindowsApp): a tap brings it with the same
+  // app its WindowsTerminal.exe in front gives, so the front report that follows keeps the dial's page.
+  it('Windows Terminal\'s bundle id maps as its program in front does', () => {
+    expect(frontAppId('com.microsoft.WindowsTerminal')).toBe(frontAppId('WindowsTerminal.exe'))
+    expect(frontAppId('com.microsoft.WindowsTerminal')).toBe('terminal')
+  })
+
   it.each(TERMINAL_EXES)('Alacritty and Warp map by their exe names on Windows and Linux: %s', (exe, id) => {
     expect(frontAppId(exe)).toBe(id)
   })

@@ -2436,6 +2436,18 @@ describe('ObservedSource actions', () => {
     expect(caps('warp')).toMatchObject({ focus: false })
   })
 
+  // Windows Terminal sets no TERM_PROGRAM: on Windows the hook names it by its bundle id (notify.mjs lookUpWindowsApp),
+  // which a tap opens, while the agent stays on the unknown app's page.
+  it('an agent the hook names in Windows Terminal: a tap opens Windows Terminal by its bundle', async () => {
+    const { actions } = fakeActions({}, 'win32')
+    const { src, ev } = setup({ actions })
+    src.ingest(ev('session-start', { hostHints: { __CFBundleIdentifier: 'com.microsoft.WindowsTerminal' } }))
+    const agent = src.list()[0]
+    expect(agent.app).toBe('terminal')
+    expect(await src.focus(agent, latestTap)).toBe(true)
+    expect(actions.open.mock.calls).toEqual([[agent.id, { bundle: 'com.microsoft.WindowsTerminal' }]])
+  })
+
   it('a session found by the scan takes its host from its first event', async () => {
     const { actions } = fakeActions()
     const { src, open, owners, externals, ev } = setup({ actions })
