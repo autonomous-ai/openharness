@@ -8697,6 +8697,14 @@ describe("a Pro's swipes over the real host (docs/plans/2026-11-30-pro-app-swipe
       expect(await shown()).toBe('ghostty')
     })
 
+    // What the host's scroll reads: none after the pick skipped the first scroll until the first swipe.
+    it("a pick of tmux has the host show tmux's first row, t1", async () => {
+      const { host, pick } = await plain()
+      expect(host.shownAgentId()).toBe('g1')
+      await pick('tmux')
+      expect(host.shownAgentId()).toBe('t1')
+    })
+
     it("a Pro's swipe moves and opens, and is no tap: no tapped, no open end; an unknown reason is still a tap", async () => {
       const focus = vi.fn(async () => true)
       const { port, session, tapped, openEnded } = await pro(() => ({
@@ -10281,6 +10289,40 @@ describe('the app filter', () => {
     } finally { await session.stop(); vi.useRealTimers() }
   })
 
+  // #4686 plan proposal 1: the record kept the agent the dial left, so the host heard none and the first scroll went nowhere.
+  it('app.pick answered switched to a ring without the recorded agent moves the record to its first row, and the host hears it', async () => {
+    const dialShows = vi.fn<NonNullable<CableHost['dialShows']>>()
+    const pickLanded = vi.fn()
+    const { host } = appHost({ dialShows, pickLanded })
+    const { session, port } = await greeted(host)
+    try {
+      port.say({ t: 'focus', agentId: 'g2' })
+      await vi.waitFor(() => expect(dialShows.mock.calls.at(-1)).toEqual([session, { name: 'g2', app: 'Ghostty' }, 'g2']))
+      port.say({ t: 'app.pick', app: 'vscode' })
+      await vi.waitFor(() => expect(pickLanded).toHaveBeenCalled())
+      expect(pickLanded.mock.calls).toEqual([['vscode', 'v1']])
+      expect(session.focusRecorded()).toBe('v1')
+      expect(dialShows.mock.calls.at(-1)).toEqual([session, { name: 'v1', app: 'VS Code' }, 'v1'])
+    } finally { await session.stop() }
+  })
+
+  it('app.pick answered switched to a ring that holds the recorded agent keeps the record, and what the host hears, on it', async () => {
+    const dialShows = vi.fn<NonNullable<CableHost['dialShows']>>()
+    const pickLanded = vi.fn()
+    const { host, state } = appHost({ dialShows, pickLanded })
+    state.rings.tmux = [row('t1', 'tmux'), row('g2', 'tmux')]
+    const { session, port } = await greeted(host)
+    try {
+      port.say({ t: 'focus', agentId: 'g2' })
+      await vi.waitFor(() => expect(dialShows.mock.calls.at(-1)?.[2]).toBe('g2'))
+      port.say({ t: 'app.pick', app: 'tmux' })
+      await vi.waitFor(() => expect(pickLanded).toHaveBeenCalled())
+      expect(pickLanded.mock.calls).toEqual([['tmux', 'g2']])
+      expect(session.focusRecorded()).toBe('g2')
+      expect(dialShows.mock.calls.at(-1)?.[2]).toBe('g2')
+    } finally { await session.stop() }
+  })
+
   it('app.pick answered same, ignored or tabs tells pickLanded nothing', async () => {
     const { host, pickApp } = appHost()
     const pickLanded = vi.fn()
@@ -11000,6 +11042,21 @@ describe('the app filter', () => {
         expect(frames[0]).toMatchObject({ t: 'apps', shown: 'vscode' })
         expect(frames.filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['v1', 'v2'])
         expect(frames.at(-1)).toEqual({ t: 'agents.end', total: 2, tab: '', view: 'machine' })
+      } finally { await session.stop() }
+    })
+
+    // The attach landed the record on g1, which VS Code's ring does not hold.
+    it("app.pick of another app moves a Pro's record to the new ring's first row, and the host hears it", async () => {
+      const dialShows = vi.fn<NonNullable<CableHost['dialShows']>>()
+      const pickLanded = vi.fn()
+      const { host } = appHost({ dialShows, pickLanded })
+      const { session, port } = await pro(host)
+      try {
+        await vi.waitFor(() => expect(dialShows.mock.calls.at(-1)).toEqual([session, { name: 'g1', app: 'Ghostty' }, 'g1']))
+        port.say({ t: 'app.pick', app: 'vscode' })
+        await vi.waitFor(() => expect(pickLanded).toHaveBeenCalled())
+        expect(session.focusRecorded()).toBe('v1')
+        expect(dialShows.mock.calls.at(-1)).toEqual([session, { name: 'v1', app: 'VS Code' }, 'v1'])
       } finally { await session.stop() }
     })
 
