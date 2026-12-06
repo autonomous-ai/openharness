@@ -8053,7 +8053,8 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
     })
 
     // Its hello never says swarms members-v1, so its agent.open without id was never a move. A card's tap, with the row
-    // id, shows the card's agent on the dial (#4764), so the record follows it; it is still no swipe.
+    // id, shows the card's agent on the dial (#4764), so the record follows it; it is still no swipe. ROUND's firmware is
+    // older than #4764 and sends the very same tap: the move keys on the frame, not on a version or a hello key.
     it("a round dial's agent.open moves the focus record only with a row id, and never as a swipe", async () => {
       const turned = vi.fn()
       const { host } = desk({ turned })
@@ -8082,16 +8083,6 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(ofType(port, 'focus')).toEqual([{ t: 'focus', agentId: 'a2' }])
       expect(session.focusRecorded()).toBe('a2')
       expect(dialShows.mock.calls.at(-1)?.[2]).toBe('a2')
-    })
-
-    // The round firmware before #4764 sends the very same tap: the move keys on the frame, not on a version or a hello key.
-    it("an older round firmware's card tap moves the record too", async () => {
-      const { host } = desk()
-      const { session, port } = await greeted(host, { ...ROUND, fw: '0.1.0' })
-      session.recordFocus('a1')
-      port.say({ t: 'agent.open', agentId: 'a2', id: '0a1b2c3d' })
-      await settled()
-      expect(session.focusRecorded()).toBe('a2')
     })
 
     // The round firmware before #4764 does not move on a card tap: it reaches the card's agent on the focus the window's
