@@ -1351,6 +1351,18 @@ static void pod_model_test_needs_stored_ask_ends_with_turn(void) {
     CHECK(not_asking(a, POD_WORKING));
 }
 
+// With needs on, a link drop leaves a pane question's stored words asking, as it always has: the rule that a drop ends a
+// stored question is the one without needs.
+static void pod_model_test_needs_link_drop_keeps_the_question(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_needs_on(&M, true, true);
+    pod_model_link(&M, true);
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_link(&M, false);
+    CHECK(asks_with(a, "Which file?") && a->state == POD_ASKING);
+}
+
 static void pod_model_test_asks_from_rows(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2"), *c = pod_model_find(&M, "a3");
@@ -1583,6 +1595,7 @@ int main(void) {
     pod_model_test_asks_today();
     pod_model_test_question_outlives_turns();
     pod_model_test_needs_stored_ask_ends_with_turn();
+    pod_model_test_needs_link_drop_keeps_the_question();
     pod_model_test_asks_from_rows();
     pod_model_test_rows_outlive_turns();
     pod_model_test_stored_ask_without_row();
