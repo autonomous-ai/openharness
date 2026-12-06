@@ -110,11 +110,14 @@ cable_obj() {   # cable_obj <limit-bytes> <source>...  (every frame capped at 1 
     done
 }
 cable_obj 1024 "$cable/pro_cable.c" "$cable/cable_json_guard.c" "$cable/cable_features.c" "$cable/cable_machines.c" \
-               "$cable/cable_scroll.c" "$cable/cable_frame.c"
+               "$cable/cable_scroll.c" "$cable/cable_frame.c" "$cable/hello_pace.c"
 cc -std=c11 -D_DEFAULT_SOURCE -w -O1 -g -c -o "$out/cJSON.o" "$cjson/cJSON.c"
 cc "${cc_flags[@]}" -o "$out/test_pro_cable" "$here/test_pro_cable.c" "${cobjs[@]}" "$out/cJSON.o" \
    -lpthread -lm
 "$out/test_pro_cable"
+# hello_pace: when the hello task greets (on a host arrival, alone, in a session), on a fake clock.
+cc "${cc_flags[@]}" -o "$out/test_hello_pace" "$here/test_hello_pace.c" "$out/cable_hello_pace.o"
+"$out/test_hello_pace"
 
 # cable_link: the reader's partial-frame timeout and counters. The test includes cable_link.c (to drive its static
 # reader step on a fake clock) with the USB driver and FreeRTOS as stubs; the file itself is also built stack-capped.
