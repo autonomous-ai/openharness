@@ -273,6 +273,11 @@ int main(void) {
     now = t + 200000; session_tick(NULL); assert(s_host_at_us == t + 100000);
     usb_host = false; now = t + 300000; session_tick(NULL);
     usb_host = true; now = t + 350000; session_tick(NULL); assert(s_host_at_us == t + 350000);
+    // A blip under a session is no arrival: a session that starts later (a daemon back after the silence) is not
+    // timed from it.
+    s_host_at_us = -1; s_session = true; s_shown = true; s_last_rx_us = t + 400000;
+    usb_host = false; now = t + 400000; session_tick(NULL);
+    usb_host = true; now = t + 500000; session_tick(NULL); assert(s_session && s_host_at_us == -1);
     // No session ever (boot, a charge-only cable): nothing to clear.
     s_session = false; s_shown = false; usb_host = false;
     offs = disconnects; forgot = needs_forgotten; downs = down_count;
