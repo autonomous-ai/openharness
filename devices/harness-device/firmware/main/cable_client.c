@@ -19,6 +19,7 @@
 #include "audio_client.h"
 #include "esp_timer.h"
 #include "fw_update.h"
+#include "hello_pace.h"
 #include "last_words.h"
 #include "pet_store.h"
 #include "board/board.h"
@@ -31,16 +32,7 @@
 static const char *TAG = "cable_client";
 
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
-// Over a cable there is no connection to lose: the daemon quitting looks exactly like the daemon having
-// nothing to say. Both are silence. So the daemon pings on a fixed cadence for as long as it is alive,
-// and the dial reads a gap as absence.
-//
-// The dial greets on a cadence of its own because it has no port-open event to wait on. The SLOW one is
-// load-bearing rather than noise: if the daemon restarts inside the silence window, the dial never
-// notices it left — the new instance's ping refreshes the same timer — so without a periodic greeting the
-// dial would hold stale tiles forever, connected to a daemon that has never sent it a `welcome`.
-#define HELLO_ALONE_MS   2000    // no session: introduce myself often, the daemon cannot see me until I speak
-#define HELLO_SESSION_MS 15000   // session up: a keepalive, and a re-introduction if the daemon restarted
+// The hello cadence and why the dial greets at all: hello_pace.h.
 #define SILENCE_MS       15000   // nothing of any kind for this long → the daemon is gone
 // The host read absent on every tick for this long → unplugged (or asleep): the link goes, the screen stays until
 // SILENCE_MS. usb_serial_jtag_is_connected() can misread a live bus on one delayed tick, and a session's end aborts
@@ -1649,16 +1641,13 @@ static void session_task(void *arg)
     // Reserve the handshake task before exposing the reader. It must not send
     // until the USB driver is ready, and a failed start can delete it safely.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    int64_t next_hello_us = 0;
+    hello_pace_t pace = {0};
     while (1) {
-        const int64_t now = esp_timer_get_time();
-
-        if (now >= next_hello_us) {
+        // Only reads: the host and the session flag; everything the session owns stays with the reader.
+        if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), atomic_load(&s_session))) {
             send_hello();
-            next_hello_us = now + (int64_t)(s_session ? HELLO_SESSION_MS : HELLO_ALONE_MS) * 1000;
         }
-
-        vTaskDelay(pdMS_TO_TICKS(250));
+        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS));
     }
 }
 
