@@ -192,6 +192,9 @@ void pod_model_recap(pod_model_t *, const char *id, const char *recap, bool rest
 // A drop ends every ask entry, and without needs every stored question too. It also forgets the apps, app_shown,
 // apps_switch, machine_view and tab_open (the next session says them again); swarm_n stays with the tabs.
 void pod_model_link(pod_model_t *, bool up);
+// Every ask entry ends, and without needs every stored question too: the daemon asks again what it still owes. A drop
+// does it; pro_app does it at a new session without needs.
+void pod_model_forget_questions(pod_model_t *);
 
 // ---- apps ----
 // Every setter here bumps revision only when a field a reader sees changed (an unchanged push costs no redraw).

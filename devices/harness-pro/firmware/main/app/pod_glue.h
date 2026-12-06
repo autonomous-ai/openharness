@@ -126,6 +126,7 @@ pod_out_t pod_ui_question(pod_ui_t *, const char *id, const char *text);
 // The daemon took a recording for this agent (voice.result): Working now, before its turn starts (pod_model_sent).
 pod_out_t pod_ui_sent(pod_ui_t *, const char *id, uint32_t now_ms);
 pod_out_t pod_ui_question_close(pod_ui_t *, const char *id);
+pod_out_t pod_ui_forget_questions(pod_ui_t *);   // pod_model_forget_questions
 pod_out_t pod_ui_recap(pod_ui_t *, const char *id, const char *recap, bool restore);
 // The `apps` frame and the welcome's apps.switch. A pick waits POD_LANDING_MS for its app's ring; one the daemon ignores
 // leaves Home on the card, and an apps frame that shows another app (or none) ends the wait.

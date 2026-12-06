@@ -341,6 +341,19 @@ void pro_app_link(bool up, const char *machine)
     leave();
 }
 
+// Without needs, a stored question asks until the daemon closes it, and a close the link lost would leave it asking for
+// good: a new session forgets them all, as a drop does (s_alerted stays, so the daemon's re-ask is quiet).
+void pro_app_session_new(void)
+{
+    pro_app_lock();
+    if (!s_pod.model.needs_on) {
+        memset(s_quest, 0, sizeof s_quest);
+        settle(pod_ui_forget_questions(&s_pod));
+        change();
+    }
+    leave();
+}
+
 // ---- roster, tabs, library ------------------------------------------------------------------------------
 
 void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open)

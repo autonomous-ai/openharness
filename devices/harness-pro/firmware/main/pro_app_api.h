@@ -26,6 +26,9 @@
 // one forgets the last computer's apps.
 // A drop clears everything the daemon told us: pro_app must forget busy agents, abort a sweep and a recording.
 void pro_app_link(bool up, const char *machine);
+// A welcome brought a new session up (never a keepalive one), after its pro_app_needs_on and before any frame the daemon
+// sends on it. Without needs, every stored question ends: the daemon's first greeting asks again what it still owes.
+void pro_app_session_new(void);
 
 // ---- roster ----
 // `host`: the app the agent lives in ("codex", "vscode", ...), NULL or "" when not said, always shorter than 16 B.
