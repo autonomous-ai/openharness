@@ -8093,6 +8093,19 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       await settled()
       expect(session.focusRecorded()).toBe('a2')
     })
+
+    // The round firmware before #4764 does not move on a card tap: it reaches the card's agent on the focus the window's
+    // follow sends.
+    it("a round dial's card tap still lets the window's follow send its focus", async () => {
+      const { host } = desk()
+      const { session, port } = await greeted(host, ROUND)
+      session.recordFocus('a1')
+      clear(port)
+      port.say({ t: 'agent.open', agentId: 'a2', id: '0a1b2c3d' })
+      await settled()
+      await session.followApp('mac-local', 'a2')
+      expect(ofType(port, 'focus')).toContainEqual({ t: 'focus', agentId: 'a2' })
+    })
   })
 
   describe('a list that throws', () => {
