@@ -1270,7 +1270,9 @@ static void hello_task(void *arg)
     for (;;) {
         // Reads only the host presence and the session flag: the link's state is the reader's to change.
         if (hello_pace_due(&pace, esp_timer_get_time(), cable_link_host_present(), atomic_load(&s_session))) send_hello();
-        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS));
+        // A tick past HELLO_BURST_MS, so each wake reads the clock more than 250 ms after the last: a wake lands on a
+        // tick a few µs either side of the read, and an exact 250 ms would skip every other turn of a burst.
+        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS) + 1);
     }
 }
 
