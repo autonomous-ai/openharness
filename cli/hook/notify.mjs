@@ -593,9 +593,13 @@ function postObserved(port, body) {
  *   docs/plans/2026-11-19-dial-windows-vm-notes.md). An image path the pty host read, never another process's
  *   environment.
  * - ALACRITTY_LOG, the one variable Alacritty sets on Windows (its log file, whose path is never read): Alacritty.
- * - Last, WEZTERM_PANE and TERM_PROGRAM=WarpTerminal, which WezTerm and Warp set on Windows too (read from their
- *   source): their apps. Those names are sent as they are, but a multiplexer inside them (herdr) is the nearer host, and
- *   its own bundle names no window a tap can raise there (cable/hosts/windowsRaise.ts WINDOWS_APPS).
+ * - WEZTERM_PANE and TERM_PROGRAM=WarpTerminal, which WezTerm and Warp set on Windows too (read from their source):
+ *   their apps. Those names are sent as they are, but a multiplexer inside them (herdr) is the nearer host, and its own
+ *   bundle names no window a tap can raise there (cable/hosts/windowsRaise.ts WINDOWS_APPS).
+ * - Last, WT_SESSION, which Windows Terminal gives each tab, with no TERM_PROGRAM, which it never sets: Windows Terminal.
+ *   Every program started from a tab inherits WT_SESSION, so it is read after every app above, and only with no
+ *   TERM_PROGRAM: one an app set names that app (Orca's, whose agents carry no bundle id, cable/hosts/hostDetect.ts
+ *   inOrca). Its value, a tab's id, is never sent.
  */
 const HOST_HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',
   'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID',
@@ -693,7 +697,8 @@ async function lookUpWindowsApp(engine) {
   }
   if (process.env.ALACRITTY_LOG) return 'org.alacritty'
   if (process.env.WEZTERM_PANE) return 'com.github.wez.wezterm'
-  return process.env.TERM_PROGRAM === 'WarpTerminal' ? 'dev.warp.Warp-Stable' : undefined
+  if (process.env.TERM_PROGRAM === 'WarpTerminal') return 'dev.warp.Warp-Stable'
+  return process.env.WT_SESSION && !process.env.TERM_PROGRAM ? 'com.microsoft.WindowsTerminal' : undefined
 }
 
 /** The endpoint variables that say an engine is routed through OpenRouter: these names exactly. Their values never leave this process. */
