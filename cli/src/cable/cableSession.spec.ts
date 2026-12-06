@@ -9642,6 +9642,33 @@ describe('a ring that would overflow the dial goes in two steps (docs/plans/2026
     } finally { await session.stop(); vi.useRealTimers() }
   })
 
+  it('a pick whose list the hold keeps moves no record onto the ring the dial is leaving, and its list later sends no focus', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
+    const { host, state, pickApp } = appHost()
+    state.rings.ghostty = SIXTEEN
+    // f5 is on VS Code's page too, as an agent in tmux is on its terminal app's page and on tmux's.
+    state.rings.vscode = [row('v1', 'vscode'), row('f5', 'vscode')]
+    const { session, port } = await connect(host)
+    try {
+      await greet(port, { appFilter: 'v1' })
+      expect(session.focusRecorded()).toBe('f0')
+      vi.advanceTimersByTime(1_100)
+      // f0 leaves Ghostty's ring: the split's step 1, f5 and f3, goes and holds the next list a second.
+      state.rings.ghostty = MIXED
+      await session.syncAgents()
+      const mark = port.sent.length
+      port.say({ t: 'app.pick', app: 'vscode' })
+      await vi.waitFor(() => expect(pickApp).toHaveBeenCalled())
+      await settle()
+      expect(lists(port, mark)).toEqual([])
+      expect(session.focusRecorded()).toBe('f0')
+      vi.advanceTimersByTime(1_000)
+      await session.syncAgents()
+      expect(lists(port, mark)).toEqual([['v1', 'f5']])
+      expect(focuses(port, mark)).toEqual([])
+    } finally { await session.stop(); vi.useRealTimers() }
+  })
+
   it('a window tab\'s list that splits waits the hold too, and a list naming only held agents goes at once', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'performance'] })
     try {
