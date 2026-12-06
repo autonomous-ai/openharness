@@ -149,17 +149,21 @@ static int usb_serial_jtag_driver_install(const usb_serial_jtag_driver_config_t 
 }
 static void usb_serial_jtag_driver_uninstall(void) { driver = false; }
 static void cable_machines_init(int *m) { *m = 1; }
-// The real hello task, woken every 250 ms on a script of host and session by time; it leaves by longjmp.
+// The real hello task on the kernel's own delay (1 ms ticks): it wakes on the tick `ticks` after the one it called
+// in, a few µs late by an amount that varies wake to wake, as on the chip. A script of host and session by time; it
+// leaves by longjmp.
 #define pdTRUE 1
 static bool hello_run;
 static jmp_buf hello_done;
-static int64_t hello_at[16];
-static unsigned hello_sent;
+static int64_t hello_at[16], woke_at[128];
+static unsigned hello_sent, woke;
 static uint32_t ulTaskNotifyTake(int clear, int wait) { (void)clear; (void)wait; return 1; }
 static void send_hello(void) { assert(hello_run && hello_sent < 16); hello_at[hello_sent++] = now; }
-static void vTaskDelay(int ms) {
-    assert(hello_run && ms == 250);
-    now += 250000;
+static void vTaskDelay(int ticks) {
+    static const int64_t late_us[] = {9, 2, 6, 1};
+    assert(hello_run && woke < 128);
+    now = (now / 1000 + ticks) * 1000 + late_us[woke % 4];
+    woke_at[woke++] = now;
     usb_host = now >= 3100000;
     s_session = now >= 4000000;
     if (now > 19000000) longjmp(hello_done, 1);
@@ -284,14 +288,22 @@ int main(void) {
     free(s_agents);
     vSemaphoreDelete(s_agents_lock);vSemaphoreDelete(s_models_sem);vTaskDelete(hello_handle);
     assert(!live&&!hellos);
-    // The hello task: 2 s alone, a hello at the first wake after the host arrives and every wake after it, until a
-    // session; then 15 s after the last.
-    now = 0; usb_host = false; s_session = false; hello_run = true;
+    // The hello task: 2 s alone, a hello at the first wake after the host arrives and at every wake after it, none
+    // skipped on the wakes' jitter, until a session; then 15 s after the last. Never two within 250 ms.
+    now = 5; usb_host = false; s_session = false; hello_run = true;
     if (!setjmp(hello_done)) session_task(NULL);
     hello_run = false;
-    const int64_t hellos_at[] = {0, 2000000, 3250000, 3500000, 3750000, 18750000};
-    assert(hello_sent == sizeof hellos_at / sizeof hellos_at[0]);
-    for (unsigned i = 0; i < hello_sent; i++) assert(hello_at[i] == hellos_at[i]);
+    assert(hello_sent >= 2 && hello_at[0] == 5);
+    unsigned w = 0;
+    while (woke_at[w] - hello_at[0] < 2000000) w++;
+    assert(hello_at[1] == woke_at[w]);
+    unsigned h = 2;
+    for (w = 0; woke_at[w] < 4000000; w++)
+        if (woke_at[w] >= 3100000) assert(h < hello_sent && hello_at[h++] == woke_at[w]);
+    assert(h >= 5 && hello_at[h - 1] - hello_at[2] < (int64_t)(h - 3) * 252000);   // three or more, a wake apart
+    while (woke_at[w] - hello_at[h - 1] < 15000000) w++;
+    assert(hello_sent == h + 1 && hello_at[h] == woke_at[w]);
+    for (unsigned i = 1; i < hello_sent; i++) assert(hello_at[i] - hello_at[i - 1] >= 250000);
     puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten, the wordmark hint, the link dropped at unplug with the screen held until silence, the arrival timed and the hello on arrival PASS");
 }
 '''
