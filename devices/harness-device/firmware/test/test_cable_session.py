@@ -15,9 +15,10 @@ def function(source, name):
     assert match, name
     return match.group(0) + '\n'
 
-# Single-writer ownership is part of the contract, not a timing hope.
-assert 'session_down(' not in function(client, 'session_task')
-assert 's_last_rx_us' not in function(client, 'session_task')
+# Single-writer ownership is part of the contract, not a timing hope: the hello task reads the host and the session
+# flag, and writes nothing the reader owns.
+for owned in ('session_down(', 'link_down(', 's_last_rx_us', 's_shown', 's_host_at_us', 's_host_gone_us', 's_session ='):
+    assert owned not in function(client, 'session_task'), owned
 assert 'static int64_t' in client and 'static atomic_bool' in client
 
 code = r'''
@@ -30,6 +31,7 @@ code = r'''
 #include <string.h>
 #include <stdatomic.h>
 #include <setjmp.h>
+#include "hello_pace.h"
 #define READ_CHUNK 256
 #define READ_WAIT_MS 100
 #define FRAME_IDLE_US INT64_C(15000000)
@@ -147,7 +149,24 @@ static int usb_serial_jtag_driver_install(const usb_serial_jtag_driver_config_t 
 }
 static void usb_serial_jtag_driver_uninstall(void) { driver = false; }
 static void cable_machines_init(int *m) { *m = 1; }
-static void session_task(void *arg) { (void)arg; }
+// The real hello task, woken every 250 ms on a script of host and session by time; it leaves by longjmp.
+#define pdTRUE 1
+static bool hello_run;
+static jmp_buf hello_done;
+static int64_t hello_at[16];
+static unsigned hello_sent;
+static uint32_t ulTaskNotifyTake(int clear, int wait) { (void)clear; (void)wait; return 1; }
+static void send_hello(void) { assert(hello_run && hello_sent < 16); hello_at[hello_sent++] = now; }
+static void vTaskDelay(int ms) {
+    assert(hello_run && ms == 250);
+    now += 250000;
+    usb_host = now >= 3100000;
+    s_session = now >= 4000000;
+    if (now > 19000000) longjmp(hello_done, 1);
+}
+'''
+code += function(client, 'session_task')
+code += r'''
 static void reader_task(void *arg);
 static int xTaskCreate(void (*task)(void *),const char *name,int stack,void *arg,int priority,void *handle) {
     (void)name; (void)stack; (void)arg; (void)priority;
@@ -265,7 +284,15 @@ int main(void) {
     free(s_agents);
     vSemaphoreDelete(s_agents_lock);vSemaphoreDelete(s_models_sem);vTaskDelete(hello_handle);
     assert(!live&&!hellos);
-    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten, the wordmark hint, the link dropped at unplug with the screen held until silence and the arrival timed PASS");
+    // The hello task: 2 s alone, a hello at the first wake after the host arrives and every wake after it, until a
+    // session; then 15 s after the last.
+    now = 0; usb_host = false; s_session = false; hello_run = true;
+    if (!setjmp(hello_done)) session_task(NULL);
+    hello_run = false;
+    const int64_t hellos_at[] = {0, 2000000, 3250000, 3500000, 3750000, 18750000};
+    assert(hello_sent == sizeof hellos_at / sizeof hellos_at[0]);
+    for (unsigned i = 0; i < hello_sent; i++) assert(hello_at[i] == hellos_at[i]);
+    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten, the wordmark hint, the link dropped at unplug with the screen held until silence, the arrival timed and the hello on arrival PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-cable-session-') as folder:
@@ -273,5 +300,6 @@ with tempfile.TemporaryDirectory(prefix='harness-cable-session-') as folder:
     (out / 'session.c').write_text(code)
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
                     '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'),
-                    str(out / 'session.c'), '-o', str(out / 'session')], check=True)
+                    '-I', str(main), str(out / 'session.c'), str(main / 'hello_pace.c'),
+                    '-o', str(out / 'session')], check=True)
     subprocess.run([str(out / 'session')], check=True)
