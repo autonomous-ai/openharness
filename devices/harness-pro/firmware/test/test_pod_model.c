@@ -1378,6 +1378,23 @@ static void pod_model_test_needs_turn_ends_the_stored_question(void) {
     CHECK(M.revision == rev && not_asking(a, POD_WORKING));
 }
 
+// Needs coming on mid-link (a welcome on a live link) holds what needs on would hold: a question kept past its turn
+// without needs ends with its entry, so a status `question` after it asks nothing; one still asking keeps its words.
+static void pod_model_test_needs_on_ends_a_kept_question(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
+    pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_unread_ask(&M, "a1", "Alpha", "Which file?", 150);
+    pod_model_turn(&M, "a1", "started", NULL, 0, 200);   // kept without needs
+    pod_model_question(&M, "a2", "Which branch?");
+    pod_model_needs_on(&M, true, true);
+    CHECK(not_asking(a, POD_WORKING) && !a->question[0] && !pod_model_unread_find(&M, "a1"));
+    CHECK(asks_with(b, "Which branch?"));
+    pod_model_library_status(&M, "a1", "question", 300);
+    CHECK(not_asking(a, POD_WORKING));
+}
+
 static void pod_model_test_asks_from_rows(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2"), *c = pod_model_find(&M, "a3");
@@ -1612,6 +1629,7 @@ int main(void) {
     pod_model_test_needs_stored_ask_ends_with_turn();
     pod_model_test_needs_link_drop_keeps_the_question();
     pod_model_test_needs_turn_ends_the_stored_question();
+    pod_model_test_needs_on_ends_a_kept_question();
     pod_model_test_asks_from_rows();
     pod_model_test_rows_outlive_turns();
     pod_model_test_stored_ask_without_row();
