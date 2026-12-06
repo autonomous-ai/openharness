@@ -4519,6 +4519,23 @@ describe('ObservedSource and an editor started from Terminal', () => {
     expect(s.src.paneOf(agent.id, 'vscode')).toBe(sessionId)
   })
 
+  // On Windows the hook names the editor from VSCODE_PID (notify.mjs lookUpWindowsApp), while the tab still carries the
+  // launching terminal's TERM_PROGRAM and pane ids: WezTerm's pane named its host, and an Orca terminal's handle gave the
+  // tab Orca's pane, which the dial's words would be typed into.
+  it('on Windows a session in VS Code\'s tab started from an Orca terminal in WezTerm is in VS Code, at its tab alone', async () => {
+    const sessionId = '8d1f2c3a-4b5e-4f60-9a7b-1c2d3e4f5a6b'
+    const { actions } = fakeActions({}, 'win32')
+    const s = setup({ platform: 'win32', actions })
+    s.src.ingest(s.ev('session-start', { sessionId, hostHints: { TERM_PROGRAM: 'WezTerm', WEZTERM_PANE: '2',
+      ORCA_TERMINAL_HANDLE: HANDLE, __CFBundleIdentifier: 'com.microsoft.VSCode', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' } }))
+    await flushed()
+    const agent = s.src.list()[0]
+    expect([agent.host, agent.app]).toEqual(['vscode', 'vscode'])
+    expect(s.src.paneOf(agent.id, 'vscode')).toBe(sessionId)
+    expect(s.src.paneOf(agent.id, 'orca')).toBeUndefined()
+    expect(s.src.paneOf(agent.id, 'wezterm')).toBeUndefined()
+  })
+
   // Off macOS no app inherits a bundle id: on Windows the hook finds it from the process's parents, the Claude app's
   // own word first (notify.mjs lookUpWindowsApp), and a Claude app session can carry an editor's TERM_PROGRAM.
   it.each(['win32', 'linux'] as const)('on %s a bundle id beside TERM_PROGRAM=vscode is kept: a Claude app session stays on the Claude page', async (platform) => {
