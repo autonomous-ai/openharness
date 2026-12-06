@@ -2822,6 +2822,19 @@ static void close_by_request(void) {
     }
 }
 
+// With needs on, a turn.started forgets the open question's request, as it always has: after the live turn's heartbeat,
+// a close of another request (a card's of the same agent) ends the pane question too.
+static void needs_turn_forgets_the_request(void) {
+    notif_room();
+    pro_app_needs_on(true, true);
+    pro_app_turn("a3", "started", "", 0);
+    pro_app_question("a3", "r1", "Which branch?", false);
+    pro_app_turn("a3", "started", "", 0);   // the heartbeat: the same turn
+    CHECK(LOCK_DEPTH == 0 && !pro_app_question_open("a3") && asks_of("a3"));
+    pro_app_question_close("a3", "n-card1");
+    CHECK(!pro_app_question_open("a3") && !asks_of("a3"));
+}
+
 // The gate's "Answer its question first." reads who asks: a row, or a pane question's words; a library status alone is not asking.
 static void gate_reads_rows(void) {
     needs_setup();
@@ -3004,7 +3017,7 @@ int main(int argc, char **argv) {
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
         {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
-        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"gate_reads_rows", gate_reads_rows},
+        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
