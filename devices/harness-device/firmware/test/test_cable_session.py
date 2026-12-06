@@ -27,6 +27,7 @@ code = r'''
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdatomic.h>
 #include <setjmp.h>
 #define READ_CHUNK 256
@@ -73,14 +74,15 @@ static void fw_update_tick(void) {}
 # The wordmark's hint: the production enum and wait, the session layer's state, and a fake USB host and screen.
 code += re.search(r'typedef enum \{[^}]*\} ui_link_hint_t;', screens).group(0) + '\n'
 code += re.search(r'^#define OPEN_APP_HINT_MS\s+\d+', client, re.M).group(0) + '\n'
+code += re.search(r'^#define HOST_GONE_MS\s+\d+', client, re.M).group(0) + '\n'
 code += r'''
-static bool s_usb_host, usb_host = true;
-static int64_t s_alone_since_us;
+static bool s_usb_host, usb_host = true, s_shown;
+static int64_t s_alone_since_us, s_host_at_us = -1, s_host_gone_us = -1;
 static ui_link_hint_t s_link_hint, hint_shown;
-static unsigned hint_calls;
+static unsigned hint_calls, disconnects, aborts, framing_offs, pet_forgets;
 static bool usb_serial_jtag_is_connected(void) { return usb_host; }
 static void ui_set_link_hint(ui_link_hint_t hint) { hint_calls++; hint_shown = hint; }
-static void ui_set_connected(bool value) { connected = value; }
+static void ui_set_connected(bool value) { connected = value; disconnects += !value; }
 // The real end of a session, on its one owner: nothing the daemon vouched for outlives it, the needs rows among them.
 #define portMAX_DELAY 0
 static atomic_uint s_features;
@@ -96,12 +98,13 @@ static void cable_machines_clear(int *m) { assert(m == &s_machines); }
 static void ui_machines_clear(void) { assert(owner == 1); down_count++; }
 static void ui_apps_forget(void) {}
 static void ui_needs_forget(void) { assert(owner == 1 && !s_session && !s_features && connected); needs_forgotten++; }
-static void cable_link_set_log_framing(bool on) { assert(!on); }
-static void fw_update_abort(const char *why) { assert(why); }
-static void pet_forget_transfer(void) {}
+static void cable_link_set_log_framing(bool on) { assert(!on); framing_offs++; }
+static void fw_update_abort(const char *why) { assert(!strcmp(why, "session down")); aborts++; }
+static void pet_forget_transfer(void) { pet_forgets++; }
 #undef ESP_LOGI
 #define ESP_LOGI(tag,...) ((void)(0 && printf(__VA_ARGS__)))
 '''
+code += function(client, 'link_down')
 code += function(client, 'session_down')
 code += '''
 #undef ESP_LOGI
@@ -209,6 +212,49 @@ int main(void) {
     assert(needs_forgotten == 2);
     now = t + 4900000; session_tick(NULL); assert(hint_calls == 4);
     now = t + 5000000; session_tick(NULL); assert(hint_shown == UI_LINK_HINT_OPEN_APP && hint_calls == 5);
+    // Unplugged: the link goes at 300 ms of absence, the screen keeps everything it shows.
+    t = INT64_C(200000000);
+    now = t - 100000; session_tick(NULL);
+    s_session = true; s_shown = true; connected = true; s_features = 1023; s_last_rx_us = now;
+    unsigned downs = down_count, forgot = needs_forgotten, offs = disconnects;
+    unsigned aborted = aborts, framed = framing_offs, pets = pet_forgets;
+    usb_host = false;
+    now = t; session_tick(NULL); assert(s_session);
+    now = t + 299000; session_tick(NULL); assert(s_session);
+    now = t + 300000; session_tick(NULL);
+    assert(!s_session && s_shown && connected && s_features == 1023);
+    assert(aborts == aborted + 1 && framing_offs == framed + 1 && pet_forgets == pets + 1);
+    assert(down_count == downs && needs_forgotten == forgot && disconnects == offs);
+    // The hold clears at the silence rule, once, and drops no transfer the link drop already dropped.
+    now = s_last_rx_us + 15000000; session_tick(NULL);
+    assert(connected && s_features == 1023 && down_count == downs && needs_forgotten == forgot);
+    now = s_last_rx_us + 15000001; session_tick(NULL);
+    assert(!connected && !s_shown && s_features == 0 && down_count == downs + 1 && needs_forgotten == forgot + 1);
+    assert(disconnects == offs + 1 && pet_forgets == pets + 1 && aborts == aborted + 1);
+    now += 1000000; session_tick(NULL);
+    assert(down_count == downs + 1 && needs_forgotten == forgot + 1 && disconnects == offs + 1);
+    // A USB blip: a present tick starts the 300 ms again, so a transfer survives a short misread.
+    t = INT64_C(300000000);
+    usb_host = true; now = t - 100000; session_tick(NULL);
+    s_session = true; s_shown = true; connected = true; s_last_rx_us = now;
+    usb_host = false; now = t; session_tick(NULL);
+    usb_host = true; now = t + 100000; session_tick(NULL);
+    usb_host = false; now = t + 200000; session_tick(NULL);
+    now = t + 499000; session_tick(NULL); assert(s_session);
+    now = t + 500000; session_tick(NULL); assert(!s_session && connected);
+    now = s_last_rx_us + 15000001; session_tick(NULL); assert(!connected && !s_shown);
+    // The arrival is timed on the raw read: no 300 ms rule on the way in.
+    t = INT64_C(400000000); s_host_at_us = -1;
+    usb_host = false; now = t; session_tick(NULL); assert(s_host_at_us == -1);
+    usb_host = true; now = t + 100000; session_tick(NULL); assert(s_host_at_us == t + 100000);
+    now = t + 200000; session_tick(NULL); assert(s_host_at_us == t + 100000);
+    usb_host = false; now = t + 300000; session_tick(NULL);
+    usb_host = true; now = t + 350000; session_tick(NULL); assert(s_host_at_us == t + 350000);
+    // No session ever (boot, a charge-only cable): nothing to clear.
+    s_session = false; s_shown = false; usb_host = false;
+    offs = disconnects; forgot = needs_forgotten; downs = down_count;
+    for (now = t = INT64_C(500000000); now <= t + 16000000; now += 100000) session_tick(NULL);
+    assert(disconnects == offs && needs_forgotten == forgot && down_count == downs);
     owner = 0; s_running = false; connected = false;
     vSemaphoreDelete(s_tx_lock);s_tx_lock=NULL;usb_serial_jtag_driver_uninstall();
     fail_driver = true; assert(!cable_link_start(on_frame,session_tick,NULL));
@@ -219,7 +265,7 @@ int main(void) {
     free(s_agents);
     vSemaphoreDelete(s_agents_lock);vSemaphoreDelete(s_models_sem);vTaskDelete(hello_handle);
     assert(!live&&!hellos);
-    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten and the wordmark hint PASS");
+    puts("USB session: seven startup failures/retries, idempotence, early welcome, idle/error reads, timeout/reconnect, 64-bit wrap, the needs rows forgotten, the wordmark hint, the link dropped at unplug with the screen held until silence and the arrival timed PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='harness-cable-session-') as folder:
