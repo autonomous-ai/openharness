@@ -1905,8 +1905,9 @@ export class CableSession {
         // The round dial shows a tapped card's agent at once (#4764). With the record left on the agent before, the next
         // ring push moved the face back and the dial's scroll went to that agent's terminal (Diego 2026-12-06). A tap is
         // no swipe, so the host hears no turn; the Pro's card tap leaves it where it was. Its focus counts as unsent: the
-        // round firmware before #4764 moves only on the focus the window's follow sends.
-        else if (!this.swarmMembers && row.length && !reason && this.lastRing.some((a) => a.id === agentId)) {
+        // round firmware before #4764 moves only on the focus the window's follow sends. A tap on the card of the agent the
+        // record names moves no face, and leaves its focus as it was.
+        else if (!this.swarmMembers && row.length && !reason && agentId !== this.desiredFocus && this.lastRing.some((a) => a.id === agentId)) {
           this.desiredFocus = agentId
           this.appFocusUnsent = true
         }
