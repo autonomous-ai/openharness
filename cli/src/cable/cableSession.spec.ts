@@ -8027,10 +8027,13 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       const { host } = desk({ turned: () => { recorded.push(session.focusRecorded()) } })
       const { session, port } = await greeted(host, POD)
       port.say({ t: 'agent.open', agentId: 'a2' })
+      await settled()
+      clear(port)
       port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
       await settled()
       expect(recorded).toEqual(['a2'])
       expect(session.focusRecorded()).toBe('a2')
+      expect(ofType(port, 'focus')).toEqual([])
       expect(opened(host)).toEqual([['a2', undefined], ['h3', undefined, '0a1b2c3d']])
     })
 
@@ -8049,17 +8052,46 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(turned).not.toHaveBeenCalled()
     })
 
-    // Its hello never says swarms members-v1, so its agent.open was never a move, and a card's tap stays none.
-    it("a round dial's agent.open, with and without id, moves no focus record", async () => {
+    // Its hello never says swarms members-v1, so its agent.open without id was never a move. A card's tap, with the row
+    // id, shows the card's agent on the dial (#4764), so the record follows it; it is still no swipe.
+    it("a round dial's agent.open moves the focus record only with a row id, and never as a swipe", async () => {
       const turned = vi.fn()
       const { host } = desk({ turned })
       const { session, port } = await greeted(host, ROUND)
       const before = session.focusRecorded()
       port.say({ t: 'agent.open', agentId: 'a2' })
-      port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
       await settled()
       expect(session.focusRecorded()).toBe(before)
+      port.say({ t: 'agent.open', agentId: 'h3', id: '0a1b2c3d' })
+      await settled()
+      expect(session.focusRecorded()).toBe('h3')
       expect(turned).not.toHaveBeenCalled()
+    })
+
+    // Diego 2026-12-06: the round dial's card tap showed a2 while the record kept a1, so the next push moved the face back
+    // to a1 and the dial's scroll went to a1's terminal. An open that fails sends no focus of its own.
+    it("a round dial's card tap keeps the dial on the card's agent through a failed open and the next push", async () => {
+      const dialShows = vi.fn<NonNullable<CableHost['dialShows']>>()
+      const { host } = desk({ dialShows, openAgent: vi.fn(async () => ({ ok: false as const, error: 'Harness did not open it.' })) })
+      const { session, port } = await greeted(host, ROUND)
+      session.recordFocus('a1')
+      clear(port)
+      port.say({ t: 'agent.open', agentId: 'a2', id: '0a1b2c3d' })
+      await settled()
+      await session.syncAgents(true)
+      expect(ofType(port, 'focus')).toEqual([{ t: 'focus', agentId: 'a2' }])
+      expect(session.focusRecorded()).toBe('a2')
+      expect(dialShows.mock.calls.at(-1)?.[2]).toBe('a2')
+    })
+
+    // The round firmware before #4764 sends the very same tap: the move keys on the frame, not on a version or a hello key.
+    it("an older round firmware's card tap moves the record too", async () => {
+      const { host } = desk()
+      const { session, port } = await greeted(host, { ...ROUND, fw: '0.1.0' })
+      session.recordFocus('a1')
+      port.say({ t: 'agent.open', agentId: 'a2', id: '0a1b2c3d' })
+      await settled()
+      expect(session.focusRecorded()).toBe('a2')
     })
   })
 
