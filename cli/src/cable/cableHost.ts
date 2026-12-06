@@ -1134,7 +1134,8 @@ export class DaemonCableHost implements CableHost {
       const row = byId.get(a.id) ?? { id: a.id, name: a.name, engine: a.engine, machineId: local.id, machine: local.name }
       // Every row is one of the entries. An app's ring says the page shown (§3,
       // docs/plans/2026-11-30-pro-app-swipe-design.md): the round dial draws it under the name, and the Pro's room lists
-      // the rows whose host is the shown app. The single ring says the agent's own host.
+      // the rows whose host is the shown app, and a pick moves the record only once the dial's ring names the picked app
+      // so (cableSession.ts `app.pick`). The single ring says the agent's own host.
       const host = list ? list.shown : a.host
       return { ...row, host, caps: capsLetters(sourceOf.get(a)!.capabilities(a)) }
     })
