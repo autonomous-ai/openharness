@@ -93,7 +93,8 @@ Such a dial gets no `question` frame and no drawer row of a card or a wait, so i
 question keeps its frame. A dial that does not say `needs` gets what it got before.
 
 **`agent.open.id`** (dial to daemon, optional, at most 15 B; a longer one is none): the row tapped, as an agent may have
-several.
+several. The round dial puts a tapped row's agent on its face (#4764), so with no `reason` the daemon records that agent
+as the one it shows when the ring it holds lists it, and the next list's focus keeps it there; a Pro's tap moves nothing.
 
 **`agent.open.reason: "swipe"`** (dial to daemon, optional): the person swiped sideways to this agent on its Agent or
 Recap screen; never with a row `id` (the Pro sends none). A frame with `swipe` and a row `id` is a tap on that row: the
