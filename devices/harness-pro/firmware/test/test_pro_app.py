@@ -2320,6 +2320,25 @@ static void notify_question_entry_ends_with_question(void) {
     CHECK(!pod_model_unread_find(&U.model, "a3"));
 }
 
+// The host gives an open notice card back as a held drawer row after its agent's turn events, for older firmware that
+// dropped the question there (cableSession.ts reholdNotice). The kept question is listed once, by its words, with no
+// second beep or toast, and its close still ends it.
+static void notify_question_kept_under_held_row(void) {
+    notif_room();
+    pro_app_question("a3", "n-card1", "Ship it?", false);
+    render();
+    CHECK(BEEPS == 1 && banner());
+    now += 60000;   // the toast is gone and the beep is past its coalescing
+    render();
+    pro_app_turn("a3", "started", "Working", 0);
+    pro_notif_row_t held[] = {{"a3", "Charlie", "Ship it?", ""}};
+    pro_app_notif_replace(held, 1);
+    render();
+    CHECK(BEEPS == 1 && !banner() && pod_notice_count(&U.model) == 1 && !strcmp(pod_model_asks(&U.model, agent("a3")), "Ship it?"));
+    pro_app_question_close("a3", "n-card1");
+    CHECK(!pro_app_question_open("a3") && !pod_model_asks(&U.model, agent("a3")));
+}
+
 // Entries expire after 6 h, measured from receipt on the render clock.
 static void notify_entries_expire(void) {
     notif_room();
@@ -3006,7 +3025,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
-        {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
+        {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
         {"apps_click_through", apps_click_through}, {"apps_without_a_window", apps_without_a_window}, {"window_shut_lists_apps_at_once", window_shut_lists_apps_at_once}, {"no_other_app_no_pill", no_other_app_no_pill},
         {"no_voice_room_says_where", no_voice_room_says_where}, {"another_computer_ends_the_landing", another_computer_ends_the_landing},
         {"ring_after_the_wait_opens_nothing", ring_after_the_wait_opens_nothing},
