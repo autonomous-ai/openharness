@@ -108,9 +108,9 @@ static void pod_model_test_stale_busy(void) {
     pod_model_sent(&M, "a3", 7000);
     pod_model_library_status(&M, "a3", "working", 8000);
     CHECK(!c->sent && pod_model_state(&M, c, 8000 + 900000) == POD_WORKING);
-    // A send to an asking agent (the answer) shows Working.
+    // A send to an asking agent (the answer) starts its turn; the question asks until the daemon closes it.
     pod_model_sent(&M, "a1", 9000);
-    CHECK(a->state == POD_WORKING && !a->question[0]);
+    CHECK(a->state == POD_WORKING && !strcmp(a->question, "ok?") && pod_model_state(&M, a, 9000) == POD_ASKING);
     pod_model_sent(&M, "nobody", 9000);   // unknown: ignored
 }
 
@@ -1288,7 +1288,7 @@ static bool not_asking(const pod_agent_t *a, pod_state_t shown) {
     return !pod_model_asks(&M, a) && pod_model_eff(&M, a) == shown && pod_model_state(&M, a, M.clock_ms) == shown;
 }
 
-// Without needs, who asks is today's stored state.
+// Without needs, who asks is the stored question, else a stored status `question`.
 static void pod_model_test_asks_today(void) {
     fresh();
     const pod_agent_t *a = pod_model_find(&M, "a1"), *b = pod_model_find(&M, "a2");
@@ -1296,13 +1296,59 @@ static void pod_model_test_asks_today(void) {
     pod_model_turn(&M, "a1", "started", NULL, 0, 100);
     pod_model_question(&M, "a1", "Delete the build folder?");
     CHECK(asks_with(a, "Delete the build folder?"));
-    pod_model_turn(&M, "a1", "started", NULL, 0, 200);          // a turn event ends it
-    CHECK(not_asking(a, POD_WORKING));
+    pod_model_turn(&M, "a1", "started", NULL, 0, 200);          // a new turn does not end it: the daemon closes it
+    CHECK(asks_with(a, "Delete the build folder?"));
     pod_model_question(&M, "a1", "Again?");
-    pod_model_question_close(&M, "a1");                         // and so does a question.close
+    pod_model_question_close(&M, "a1");                         // a question.close does
     CHECK(not_asking(a, POD_WORKING));
     pod_model_library_status(&M, "a2", "question", 300);        // a status alone asks, with no words
     CHECK(asks_with(b, ""));
+}
+
+// Without needs, a stored question and its entry outlive a turn's start, end or error, a sweep's status and a send of
+// the Pod's own, as on the round dial: only the daemon's close, a newer question or a link drop ends it.
+static void pod_model_test_question_outlives_turns(void) {
+    static const char *const kinds[] = {"started", "done", "error"};
+    static const pod_state_t after[] = {POD_WORKING, POD_DONE, POD_IDLE};
+    for (unsigned k = 0; k < 3; k++) {
+        fresh();
+        const pod_agent_t *a = pod_model_find(&M, "a1");
+        pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+        pod_model_question(&M, "a1", "Which file?");
+        pod_model_unread_ask(&M, "a1", "Alpha", "Which file?", 150);
+        pod_model_turn(&M, "a1", kinds[k], NULL, 0, 200);
+        CHECK(asks_with(a, "Which file?") && pod_model_unread_find(&M, "a1") && pod_model_unread_find(&M, "a1")->ask);
+        pod_model_question_close(&M, "a1");                     // closed after the turn moved on: it goes, the turn's state stays
+        CHECK(not_asking(a, after[k]) && !a->question[0] && !pod_model_unread_find(&M, "a1"));
+    }
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_question(&M, "a1", "Which file?");
+    pod_model_library_status(&M, "a1", "idle", 300);
+    CHECK(asks_with(a, "Which file?"));
+    pod_model_library_status(&M, "a1", "working", 400);
+    CHECK(asks_with(a, "Which file?"));
+    pod_model_question(&M, "a1", "Which file?");                // asking again, then the Pod's own send
+    pod_model_sent(&M, "a1", 500);
+    CHECK(a->state == POD_WORKING && asks_with(a, "Which file?"));
+    pod_model_unread_ask(&M, "a1", "Alpha", "Which file?", 600);
+    pod_model_link(&M, true);
+    pod_model_link(&M, false);                                  // a drop forgets it: the daemon re-sends what is still owed
+    CHECK(not_asking(a, POD_WORKING) && !a->question[0] && !pod_model_unread_find(&M, "a1"));
+}
+
+// With needs on, a pane question's words ask only while the agent is stored asking: after a new turn a stored question
+// with no row asks nothing, nor does a status `question` that follows (the host drops the row itself).
+static void pod_model_test_needs_stored_ask_ends_with_turn(void) {
+    fresh();
+    const pod_agent_t *a = pod_model_find(&M, "a1");
+    pod_model_needs_on(&M, true, true);
+    pod_model_question(&M, "a1", "Which file?");
+    CHECK(asks_with(a, "Which file?"));
+    pod_model_turn(&M, "a1", "started", NULL, 0, 100);
+    CHECK(not_asking(a, POD_WORKING));
+    pod_model_library_status(&M, "a1", "question", 200);
+    CHECK(not_asking(a, POD_WORKING));
 }
 
 static void pod_model_test_asks_from_rows(void) {
@@ -1535,6 +1581,8 @@ int main(void) {
     pod_model_test_link_clears_apps();
     pod_model_test_host_names();
     pod_model_test_asks_today();
+    pod_model_test_question_outlives_turns();
+    pod_model_test_needs_stored_ask_ends_with_turn();
     pod_model_test_asks_from_rows();
     pod_model_test_rows_outlive_turns();
     pod_model_test_stored_ask_without_row();

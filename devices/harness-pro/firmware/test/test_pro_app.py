@@ -1554,7 +1554,7 @@ static void pro_app_test_summary_and_question(void) {
     // "done" is not a text
     pro_app_summary("a3", "done", NULL, NULL, false, POD_TIER_SILENT);
     CHECK(agent("a3")->recap[0] == 0);
-    // Questions: held while open, closed by the daemon or by a new turn.
+    // Questions: held while open, closed by the daemon; a new turn does not close one.
     pro_app_question("a1", "r1", "Which branch?", false);
     CHECK(pro_app_question_open("a1") && agent("a1")->state == POD_ASKING);
     pro_app_question_close("a1", "r1");
@@ -1562,7 +1562,8 @@ static void pro_app_test_summary_and_question(void) {
     pro_app_question("a1", "r1", NULL, false);
     CHECK(pro_app_question_open("a1") && !strcmp(agent("a1")->question, "Needs your answer"));
     pro_app_turn("a1", "started", "", 0);
-    CHECK(!pro_app_question_open("a1"));
+    CHECK(pro_app_question_open("a1") && pod_model_eff(&U.model, agent("a1")) == POD_ASKING);
+    CHECK(!strcmp(pod_model_asks(&U.model, agent("a1")), "Needs your answer"));
     pro_app_question("zz", "r1", "ghost?", false);
     CHECK(!pro_app_question_open("zz"));
 }
@@ -2289,21 +2290,32 @@ static void ring_after_the_wait_opens_nothing(void) {
     CHECK(U.nav.depth == 1 && !U.landing[0] && LOCK_DEPTH == 0);
 }
 
-// A question's entry goes whenever the question ends: a new turn, a finished turn, a link drop.
+// A question's entry goes when the question ends: its close or a link drop. A new turn, a finished turn, a summary or a
+// sweep leaves the open question asking with its one entry, and its toast and beep do not come again.
 static void notify_question_entry_ends_with_question(void) {
     notif_room();
     pro_app_question("a3", "r1", "Which branch?", false);
-    CHECK(pod_model_unread_find(&U.model, "a3"));
+    render();
+    CHECK(BEEPS == 1 && banner() && U.model.unread_count == 1);
+    now += 60000;   // the toast is gone and the beep is past its coalescing
+    render();
+    CHECK(!banner());
     pro_app_turn("a3", "started", "Working", 0);
-    CHECK(!pod_model_unread_find(&U.model, "a3"));
-    pro_app_question("a2", "r1", "Which file?", false);
-    CHECK(pod_model_unread_find(&U.model, "a2"));
-    pro_app_summary("a2", "t", "Done.", NULL, false, POD_TIER_SILENT);
-    CHECK(!pod_model_unread_find(&U.model, "a2"));   // a silent end files nothing, and the question's entry is gone
-    pro_app_question("a3", "r1", "Again?", false);
+    pro_app_turn("a3", "done", "", 0);
+    pro_app_turn("a3", "started", "Working", 0);
+    pro_app_summary("a3", "t", "Done.", NULL, false, POD_TIER_SILENT);
+    pro_library_row_t lib[1] = {{"a3", "Charlie", "claude", "mac", "idle", 5}};
+    pro_app_library(lib, 1, 0, 1);
+    render();
+    const pod_unread_t *e = pod_model_unread_find(&U.model, "a3");
+    CHECK(BEEPS == 1 && !banner() && U.model.unread_count == 1 && e && e->ask && !strcmp(e->text, "Which branch?"));
+    CHECK(pro_app_question_open("a3") && !strcmp(pod_model_asks(&U.model, agent("a3")), "Which branch?"));
+    pro_app_question_close("a3", "r1");
+    CHECK(!pod_model_unread_find(&U.model, "a3") && !pod_model_asks(&U.model, agent("a3")));
+    pro_app_question("a3", "r2", "Again?", false);
     CHECK(pod_model_unread_find(&U.model, "a3"));
     pro_app_link(false, NULL);
-    CHECK(!pod_model_unread_find(&U.model, "a3"));
+    CHECK(!pod_model_unread_find(&U.model, "a3") && !pod_model_asks(&U.model, agent("a3")));
     pro_app_link(true, "mac");
     CHECK(!pod_model_unread_find(&U.model, "a3"));
 }
