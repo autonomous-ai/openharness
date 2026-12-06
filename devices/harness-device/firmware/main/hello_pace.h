@@ -16,7 +16,7 @@
 // keeps greeting fast for a while: a replug is live again in under a second, not at the next 2 s hello.
 #define HELLO_ALONE_MS     2000    // no session: the daemon cannot see the dial until it speaks
 #define HELLO_SESSION_MS   15000   // session up: a keepalive, and a re-introduction to a restarted daemon
-#define HELLO_BURST_MS     250     // after a host arrival, with no session: the hello task's own wake
+#define HELLO_BURST_MS     250     // after a host arrival, with no session: every wake of the hello task
 #define HELLO_BURST_FOR_MS 3000    // ... for this long after the arrival (inclusive)
 
 typedef struct { bool sent, host, burst; int64_t last_us, arrived_us; } hello_pace_t;   // zeroed = boot
