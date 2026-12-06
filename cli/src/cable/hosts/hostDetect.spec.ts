@@ -405,7 +405,7 @@ describe('ownHints', () => {
     ['tmux', undefined],
   ])('a tab of an editor started from TERM_PROGRAM=%s names no app, on macOS and Linux', (program, launcher) => {
     for (const platform of ['darwin', 'linux'] as const) {
-      const bundle = platform === 'darwin' && launcher ? { __CFBundleIdentifier: APP_BUNDLES[launcher] } : {}
+      const bundle: Record<string, string> = platform === 'darwin' && launcher ? { __CFBundleIdentifier: APP_BUNDLES[launcher] } : {}
       const hints = ownHints({ TERM_PROGRAM: program, ...bundle, CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' }, platform)
       expect(hints).toEqual({ CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' })
       expect([detectApp(hints), detectHost(hints)]).toEqual([UNKNOWN_APP, UNKNOWN_APP])
