@@ -227,7 +227,7 @@ pod_state_t pod_model_state(const pod_model_t *, const pod_agent_t *, uint32_t n
 pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // The one who-asks, read by the face, tap-to-talk, the voice gate, Notices and Home. With needs on: the line of the
 // agent's newest row that does not proceed, else its stored question's words (a pane question's `question` frame),
-// else NULL. Without: its stored question ("" for a status alone) while the stored state is POD_ASKING, else NULL.
+// else NULL. Without: its stored question until the daemon closes it, else "" while a status alone says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
 // Advance the model's clock (never backwards). Feeds that carry now_ms do it themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
