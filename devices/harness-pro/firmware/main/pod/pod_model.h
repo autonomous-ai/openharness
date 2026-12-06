@@ -254,7 +254,8 @@ const pod_unread_t *pod_model_unread_find(const pod_model_t *, const char *agent
 int pod_notice_count(const pod_model_t *);
 
 // ---- Needs you rows ----
-// Every welcome, the keepalive too: needs off forgets the rows, text off (or needs off) the two text slots.
+// Every welcome, the keepalive too: needs off forgets the rows, text off (or needs off) the two text slots. Needs coming
+// on ends every stored question an agent's turn has moved past (kept without needs), with its ask entry.
 void pod_model_needs_on(pod_model_t *, bool on, bool text);
 // A `needs` frame (ht_needs_replace); ignored while needs is off. True: a row rings.
 bool pod_model_needs(pod_model_t *, const ht_need_t *rows, int count, int total, uint32_t now_ms);

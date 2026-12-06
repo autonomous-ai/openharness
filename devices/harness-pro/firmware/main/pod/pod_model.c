@@ -1008,6 +1008,11 @@ const pod_unread_t *pod_model_unread_find(const pod_model_t *m, const char *agen
 void pod_model_needs_on(pod_model_t *m, bool on, bool text) {
     text = on && text;   // the texts are of rows: none without them
     bool changed = m->needs_on != on || m->texts_on != text;
+    // Needs coming on holds what needs on would: a question kept past its turn without needs ends with its entry, as a
+    // turn ends one with needs on (needs on keeps its rules, 2026-12-06). One still asking keeps its words.
+    if (on && !m->needs_on)
+        for (int i = 0; i < m->agent_count; i++)
+            if (m->agents[i].question[0] && m->agents[i].state != POD_ASKING) close_question(m, &m->agents[i]);
     m->needs_on = on;
     m->texts_on = text;
     if (!on) {
