@@ -2947,12 +2947,13 @@ static void needs_tap_checks(void) {
     needs_at(HOME); host_features&=~(uint32_t)CABLE_FEATURE_QUESTIONS; ui_needs_replace(&pane,1,1); ui_notif_open(); scene_take();
     needs_touch(11000,233,230); assert(needs_queued_open("b","q1234abc") && !asked_agent[0] && s.active==1);
     // The face moves with no focus from the host, which may never come (an open that fails only toasts there). A visit of
-    // the agent that was on the face closes, as a focus closes it; off the roster, the face and its visit stay.
-    for(int on=0;on<2;on++) {
-        needs_at(HOME); visit.available=true; COPY(visit.agent,"a"); ht_need_t row=needs_card(); row.act=0;
+    // the agent that was on the face closes, as a focus closes it, and the tapped agent's own stays; off the roster, the
+    // face and its visit stay.
+    for(int on=0;on<3;on++) {
+        needs_at(HOME); visit.available=true; COPY(visit.agent,on==2 ? "b" : "a"); ht_need_t row=needs_card(); row.act=0;
         COPY(row.agent,on ? "b" : "gone"); ui_needs_replace(&row,1,1); ui_notif_open(); scene_take();
         needs_touch(11000,233,230); needs_tick(11100);
-        assert(s.view==HOME && desktop_opens==1 && s.active==on && visit.available==!on);
+        assert(s.view==HOME && desktop_opens==1 && s.active==(on ? 1 : 0) && visit.available==(on!=1));
     }
     // A voice over the page: the page takes no tap, so the face and the voice stay.
     needs_at(HOME); ht_need_t spoken=needs_card(); spoken.act=HT_NEED_VOICE; COPY(spoken.agent,"b");
