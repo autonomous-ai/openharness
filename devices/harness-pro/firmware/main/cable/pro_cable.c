@@ -1028,8 +1028,6 @@ static void session_up(const cJSON *p)
         if (s_replugs) ESP_LOGW(TAG, "usb: came back after %u self re-plug(s)", s_replugs);
         s_replugs = 0;
         fw_confirm_session_up((uint32_t)(esp_timer_get_time() / 1000));   // starts the clock a fresh image is confirmed on (fw_update.h)
-        // The daemon asks again every question it owes after this welcome; a keepalive one asks nothing, so only here.
-        pro_app_session_new();
     }
     if (was && !moved) return;
     // Anything held belonged to another host. Drop a half-streamed roster before its end can make it current.

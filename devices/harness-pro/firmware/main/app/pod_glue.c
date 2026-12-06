@@ -209,12 +209,6 @@ pod_out_t pod_ui_question_close(pod_ui_t *u, const char *id)
     return synced(u);
 }
 
-pod_out_t pod_ui_forget_questions(pod_ui_t *u)
-{
-    pod_model_forget_questions(&u->model);
-    return synced(u);
-}
-
 pod_out_t pod_ui_recap(pod_ui_t *u, const char *id, const char *recap, bool restore)
 {
     pod_model_recap(&u->model, id, recap, restore);
