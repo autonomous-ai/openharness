@@ -141,6 +141,9 @@ void pro_app_apps_switch(bool on) { apps_switch_calls++; apps_switch_on = on; ap
 static int needs_on_calls, needs_on_at;
 static bool needs_on_needs, needs_on_text;
 void pro_app_needs_on(bool needs, bool text) { needs_on_calls++; needs_on_needs = needs; needs_on_text = text; needs_on_at = nev; }
+// The same for a new session; it also records how many needs_on calls came before it.
+static int session_new_calls, session_new_after_needs;
+void pro_app_session_new(void) { session_new_calls++; session_new_after_needs = needs_on_calls; }
 static ht_need_t rec_needs[HT_NEEDS_MAX];
 void pro_app_needs(const ht_need_t *rows, int count, int total)
 {
@@ -1969,6 +1972,29 @@ static void welcome_needs_on(void)
     CHECK(needs_on_calls == 3 && needs_on_needs && !needs_on_text);
 }
 
+// The welcome that brings a session up says a new session began, after the needs of that same welcome: the daemon asks
+// again every question it still owes there, and the app forgets the stored ones first. A keepalive welcome is not one;
+// the next welcome after the host went (the screen held) or after the silence is.
+static void welcome_begins_a_session(void)
+{
+    end_session();
+    session_new_calls = 0;
+    fresh_session();
+    CHECK(session_new_calls == 1 && session_new_after_needs == needs_on_calls);
+    welcome();   // a keepalive
+    CHECK(session_new_calls == 1);
+    host_tick(false, 0);
+    host_tick(false, 300);   // the host gone: the link drops, the screen holds
+    CHECK(!pro_cable_connected());
+    host_tick(true, 4700);
+    welcome();
+    CHECK(session_new_calls == 2 && session_new_after_needs == needs_on_calls);
+    end_session();   // the silence: the screen goes too
+    welcome();
+    CHECK(session_new_calls == 3 && session_new_after_needs == needs_on_calls);
+    end_session();
+}
+
 // A row's keys, a good value for each, and the row with one of them replaced (key -1: none; value NULL: left out).
 static const char *const need_keys[] = {"id", "agentId", "name", "machine", "engine", "text", "where", "ageS", "kind", "act"};
 static const char *const need_good[] = {"\"ok\"", "\"a1\"", "\"Alpha\"", "\"Mac\"", "\"claude\"", "\"Ship it?\"", "\"\"", "5",
@@ -2253,6 +2279,7 @@ int main(void)
     apps_switch_on_every_welcome();
     features_needs();
     welcome_needs_on();
+    welcome_begins_a_session();
     needs_rows();
     needs_worst_case();
     needs_text_in();
