@@ -79,7 +79,7 @@ static bool              s_usb_host;
 static int64_t           s_alone_since_us;   // the latest of: the host appearing, a tick with a session up
 // Reader-owned too. s_shown: the screen still shows a session's state, from its welcome until the silence rule
 // clears it, through a link dropped at an unplug. s_host_gone_us: the first tick of the current absent run, -1 with
-// the host there. s_host_at_us: the host's latest arrival, -1 once a session's welcome has been timed from it.
+// the host there. s_host_at_us: the host's latest arrival with no session, -1 once a welcome has been timed from it.
 static bool              s_shown;
 static int64_t           s_host_gone_us = -1;
 static int64_t           s_host_at_us = -1;
@@ -1614,8 +1614,9 @@ static void session_tick(void *ctx)
     const bool host = usb_serial_jtag_is_connected();
     // Before the silence check, so a session that ends on this tick starts the count here.
     if (s_session || (host && !s_usb_host)) s_alone_since_us = now;
-    // The raw read, with no HOST_GONE_MS rule on the way in: the measure starts when the host does.
-    if (host && !s_usb_host) s_host_at_us = now;
+    // The raw read, with no HOST_GONE_MS rule on the way in: the measure starts when the host does. Not under a session:
+    // that is a blip the link rode through, and a session started later must not be timed from it.
+    if (host && !s_usb_host && !s_session) s_host_at_us = now;
     s_usb_host = host;
     if (host) s_host_gone_us = -1;
     else if (s_host_gone_us < 0) s_host_gone_us = now;
