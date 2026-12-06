@@ -8098,6 +8098,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(ofType(port, 'focus')).toContainEqual({ t: 'focus', agentId: 'a2' })
     })
 
+    // A question that opened by itself is no tap of the person's, and an agent off the ring is no face the dial can show.
+    it("a round dial's open of a question, or of an agent off its ring, moves no focus record", async () => {
+      const dialShows = vi.fn<NonNullable<CableHost['dialShows']>>()
+      const { host } = desk({ dialShows })
+      const { session, port } = await greeted(host, ROUND)
+      port.say({ t: 'focus', agentId: 'a1' })
+      await settled()
+      dialShows.mockClear()
+      port.say({ t: 'agent.open', agentId: 'a2', id: '0a1b2c3d', reason: 'question' })
+      port.say({ t: 'agent.open', agentId: 'z9', id: '0a1b2c3d' })
+      await settled()
+      expect(session.focusRecorded()).toBe('a1')
+      expect(dialShows).not.toHaveBeenCalled()
+    })
+
     // The card's agent is the one on the face, which a tap does not move: the window's follow to it is the window following
     // the dial, and says nothing (follow), as before the tap.
     it("a round dial's tap on the card of the agent it shows leaves the window's follow nothing to send", async () => {
