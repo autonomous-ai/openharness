@@ -156,11 +156,10 @@ export function ownHints(hints: Record<string, string>, platform: NodeJS.Platfor
  *  powershell < Orca.exe < Orca.exe). A program started there that sets no TERM_PROGRAM of its own keeps Orca's
  *  (Alacritty, the Claude and ChatGPT apps): a bundle id, which the hook sends on Windows too (notify.mjs
  *  lookUpWindowsApp), names that app instead, and on Linux the caller's parents do (observed.ts walked). So does the
- *  word a session gives of where it runs: the extension's tab and the Claude app's sessions are in no terminal. */
+ *  word the Claude app gives its sessions, which are in no terminal; the extension's tab keeps no TERM_PROGRAM at all
+ *  (ownHints). */
 export function inOrca(hints: Readonly<Record<string, string>>): boolean {
-  const entrypoint = hints.CLAUDE_CODE_ENTRYPOINT
-  return hints.TERM_PROGRAM === 'Orca' && !hints.__CFBundleIdentifier && entrypoint !== EXTENSION_TAB
-    && entrypoint !== CLAUDE_APP_ENTRYPOINT
+  return hints.TERM_PROGRAM === 'Orca' && !hints.__CFBundleIdentifier && hints.CLAUDE_CODE_ENTRYPOINT !== CLAUDE_APP_ENTRYPOINT
 }
 
 /** The outermost app an agent runs in. The bundle id and TERM_PROGRAM name it, unlike a multiplexer's own variables,
