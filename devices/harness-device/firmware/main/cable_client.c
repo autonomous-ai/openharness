@@ -1648,8 +1648,8 @@ static void session_task(void *arg)
         if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), atomic_load(&s_session))) {
             send_hello();
         }
-        // A tick past HELLO_BURST_MS, so each wake reads the clock more than 250 ms after the last: a wake lands on a
-        // tick a few µs either side of the read, and an exact 250 ms would skip every other turn of a burst.
+        // A tick past HELLO_BURST_MS: the wake comes 251 ticks after the tick the clock was last read in, so always more
+        // than 250 ms after that read. An exact 250 ms lands a few µs either side of it, and an early one skips a turn.
         vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS) + 1);
     }
 }

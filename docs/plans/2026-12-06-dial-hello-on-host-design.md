@@ -86,8 +86,9 @@ rule, so nothing here touches it.
 
 Each firmware logs one line when a session starts after a host arrival: `session up <N> ms after host`, N the time
 from the host appearing to the `welcome`, with no identifier. A host that appears while a session holds is a blip the
-link rode through, not an arrival, so no later session is timed from it. Framed like every log line once the session is up, it
-lands in the daemon's dial log, so the under-1-s target can be read from the field rather than only timed by hand.
+link rode through, not an arrival, so no later session is timed from it. Framed like every log line once the session
+is up, it lands in the daemon's dial log, so the under-1-s target can be read from the field rather than only timed by
+hand.
 
 One pure pacing function per firmware decides when to greet (`hello_pace_due(state, now, host, session)`), so the
 cadence is tested on the host without tasks or a clock; the hello task calls it with the host state it reads itself.
@@ -98,8 +99,8 @@ Each firmware keeps its own copy, as with every other cable file: the two share 
 - **250 ms, 3 s.** The host opens the port only after the OS reports the plug (#4624), some hundreds of ms after
   start-of-frame begins, so the first hello may go to a port nobody reads. A 250 ms repeat bounds the wait after the
   port opens to 250 ms; 3 s covers a slow open. 250 ms is the hello task's existing wake, so no new timer. The task
-  sleeps one tick past it: a wake lands on a tick a few µs either side of the last clock read, and an exact 250 ms
-  would make the burst skip every other wake.
+  sleeps one tick past it (251 ticks at 1 kHz), so every wake reads the clock more than 250 ms after the last: an
+  exact 250 ms lands a few µs either side of the last read, and an early wake would skip its turn of the burst.
 - **Bounded, never a flood.** The burst is at most 13 hellos per host arrival and stops at the first `welcome`. A
   flapping host restarts it, but the rate never exceeds one hello per 250 ms (4 a second), the hello task's wake. The
   daemon answers a hello from a dial it already greeted as a keepalive (cableSession.ts rule 1): a `welcome` and no
