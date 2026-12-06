@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <limits.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -153,11 +154,26 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
 
+// ---- the hello task on a script (hello_run): each 250 ms wake moves the clock, applies the steps due by then and runs
+// a reader tick, as the link's own task would between the hello task's wakes ----
+typedef struct { int at_ms; int host; const char *frame; } hello_step_t;   // host: 1 there, 0 gone, -1 as it was
+static TaskFunction_t hello_fn;
+static jmp_buf hello_out;
+static const hello_step_t *hello_script;
+static int hello_steps, hello_next, hello_ms, hello_end_ms;
+static bool hello_running;
+#define HELLOS_MAX 64
+static int hellos[HELLOS_MAX], nhellos;   // the ms into the run of each hello sent, beside sent[] (which holds 16)
+
 // ---- stubs for everything below pro_cable ---------------------------------------------------------------
 static char sent[16][8192];
 static int nsent;
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len)
 {
+    static const char hello_head[] = "{\"t\":\"hello\",";
+    if (type == CABLE_TYPE_JSON && len >= sizeof hello_head - 1 && !memcmp(payload, hello_head, sizeof hello_head - 1) &&
+        nhellos < HELLOS_MAX)
+        hellos[nhellos++] = hello_ms;
     if (type == CABLE_TYPE_JSON && nsent < 16 && len < sizeof sent[0]) { memcpy(sent[nsent], payload, len); sent[nsent++][len] = 0; }
     return true;
 }
@@ -194,9 +210,22 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void) { struct host_mutex *m = malloc(si
 BaseType_t xSemaphoreTake(SemaphoreHandle_t m, TickType_t w) { (void)w; pthread_mutex_lock(&m->m); return pdTRUE; }
 BaseType_t xSemaphoreGive(SemaphoreHandle_t m) { pthread_mutex_unlock(&m->m); return pdTRUE; }
 BaseType_t xTaskCreate(TaskFunction_t f, const char *n, uint32_t s, void *a, unsigned p, TaskHandle_t *o)
-{ (void)f; (void)n; (void)s; (void)a; (void)p; (void)o; return pdPASS; }
+{ hello_fn = f; (void)n; (void)s; (void)a; (void)p; (void)o; return pdPASS; }   // pro_cable creates one task: hello
 void vTaskDelete(TaskHandle_t t) { (void)t; }
-void vTaskDelay(TickType_t t) { (void)t; }
+void vTaskDelay(TickType_t t)
+{
+    if (!hello_running) return;
+    if (hello_ms >= hello_end_ms) longjmp(hello_out, 1);   // the wake at end_ms has run
+    CHECK(t == pdMS_TO_TICKS(250));
+    now_us += 250 * 1000;
+    hello_ms += 250;
+    for (; hello_next < hello_steps && hello_script[hello_next].at_ms <= hello_ms; hello_next++) {
+        const hello_step_t *s = &hello_script[hello_next];
+        if (s->host >= 0) host_present = s->host;
+        if (s->frame) pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)s->frame, strlen(s->frame), NULL);
+    }
+    pro_cable_tick(NULL);
+}
 uint32_t ulTaskNotifyTake(BaseType_t c, TickType_t w) { (void)c; (void)w; return 0; }
 BaseType_t xTaskNotifyGive(TaskHandle_t t) { (void)t; return pdPASS; }
 
@@ -1656,6 +1685,68 @@ static void the_welcome_is_timed_from_the_host(void)
     end_session();
 }
 
+// ---- the hello task: a host arriving is greeted at once ----
+#define HELLO_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}"
+#define HELLO_PING    "{\"t\":\"ping\"}"
+
+// Runs a fresh hello task (its pacing zeroed, as at boot) from now, the host `host` at the start, through the wake at
+// end_ms; hellos[] holds when each hello went out. No session at the start.
+static int hello_run(bool host, const hello_step_t *script, int steps, int end_ms)
+{
+    if (pro_cable_connected()) end_session();
+    reset();
+    CHECK(hello_fn);
+    host_present = host;
+    hello_script = script; hello_steps = steps; hello_next = 0; hello_ms = 0; hello_end_ms = end_ms; nhellos = 0;
+    hello_running = true;
+    if (!setjmp(hello_out)) hello_fn(NULL);
+    hello_running = false;
+    return nhellos;
+}
+
+// No session: a hello every 2 s. A host arriving: one at the next wake and at every wake for 3 s (13), then 2 s after
+// the last, as before.
+static void hello_greets_on_arrival(void)
+{
+    const hello_step_t script[] = { { 2500, 1, NULL } };
+    CHECK(hello_run(false, script, 1, 7500) == 16);
+    CHECK(hellos[0] == 0 && hellos[1] == 2000);
+    for (int i = 0; i < 13; i++) CHECK(hellos[2 + i] == 2500 + 250 * i);
+    CHECK(hellos[15] == 7500);
+    host_present = true;
+}
+
+// The welcome ends the burst: the next hello is the session's keepalive, 15 s after the last one.
+static void a_welcome_ends_the_burst(void)
+{
+    const hello_step_t script[] = {
+        { 500, 1, NULL },
+        { 1250, -1, HELLO_WELCOME },   // after the arrival's 3rd hello (1000)
+        { 6000, -1, HELLO_PING }, { 11000, -1, HELLO_PING },
+    };
+    CHECK(hello_run(false, script, 4, 16000) == 5);
+    CHECK(hellos[0] == 0 && hellos[1] == 500 && hellos[2] == 750 && hellos[3] == 1000 && hellos[4] == 16000);
+    CHECK(pro_cable_connected());
+    end_session();
+}
+
+// A burst is greetings only: arrivals the daemon pings but never welcomes leave a fresh image's session count at 0.
+static void hello_burst_never_confirms(void)
+{
+    const int ups = confirms, downs = confirm_downs;
+    const hello_step_t script[] = {
+        { 1000, 1, NULL }, { 1500, -1, HELLO_PING }, { 3000, 0, NULL },
+        { 5000, 1, NULL }, { 5500, -1, HELLO_PING }, { 7000, 0, NULL },
+        { 9000, 1, NULL }, { 9500, -1, HELLO_PING },
+    };
+    hello_run(false, script, 8, 12000);
+    int at_arrival = 0;   // the burst did run at each one
+    for (int i = 0; i < nhellos; i++) at_arrival += hellos[i] == 1000 || hellos[i] == 5000 || hellos[i] == 9000;
+    CHECK(at_arrival == 3);
+    CHECK(confirms == ups && confirm_downs == downs && !pro_cable_connected());
+    host_present = true;
+}
+
 
 static uint32_t features_of(const char *json)
 {
@@ -2122,6 +2213,9 @@ int main(void)
     unplug_never_brings_confirmation_closer();
     arrivals_without_a_welcome_never_confirm();
     the_welcome_is_timed_from_the_host();
+    hello_greets_on_arrival();
+    a_welcome_ends_the_burst();
+    hello_burst_never_confirms();
     features_apps_switch_and_question_tier();
     question_tier_list();
     agent_host_and_caps();
