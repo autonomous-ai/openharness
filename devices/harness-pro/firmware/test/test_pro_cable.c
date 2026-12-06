@@ -154,16 +154,22 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
 
-// ---- the hello task on a script (hello_run): each 250 ms wake moves the clock, applies the steps due by then and runs
-// a reader tick, as the link's own task would between the hello task's wakes ----
+// ---- the hello task on a script (hello_run), on the kernel's own delay (1 ms ticks): a wake comes on the tick `t`
+// after the one the task called in, a few µs late by an amount that varies wake to wake, as on the chip. Each wake
+// applies the steps due by then and runs a reader tick, as the link's own task would between the hello task's wakes ----
 typedef struct { int at_ms; int host; const char *frame; } hello_step_t;   // host: 1 there, 0 gone, -1 as it was
+static int64_t now_us = 1000000;   // esp_timer_get_time
 static TaskFunction_t hello_fn;
 static jmp_buf hello_out;
 static const hello_step_t *hello_script;
-static int hello_steps, hello_next, hello_ms, hello_end_ms;
+static int hello_steps, hello_next, hello_end_ms;
+static int64_t hello_start_us;
 static bool hello_running;
 #define HELLOS_MAX 64
-static int hellos[HELLOS_MAX], nhellos;   // the ms into the run of each hello sent, beside sent[] (which holds 16)
+#define WAKES_MAX 128
+// µs into the run: each hello sent (beside sent[], which holds 16), and each wake after the run's start (itself 0).
+static int64_t hellos[HELLOS_MAX], wakes[WAKES_MAX];
+static int nhellos, nwakes;
 
 // ---- stubs for everything below pro_cable ---------------------------------------------------------------
 static char sent[16][8192];
@@ -171,9 +177,9 @@ static int nsent;
 bool cable_link_send(uint8_t type, const uint8_t *payload, size_t len)
 {
     static const char hello_head[] = "{\"t\":\"hello\",";
-    if (type == CABLE_TYPE_JSON && len >= sizeof hello_head - 1 && !memcmp(payload, hello_head, sizeof hello_head - 1) &&
-        nhellos < HELLOS_MAX)
-        hellos[nhellos++] = hello_ms;
+    if (hello_running && type == CABLE_TYPE_JSON && len >= sizeof hello_head - 1 &&
+        !memcmp(payload, hello_head, sizeof hello_head - 1) && nhellos < HELLOS_MAX)
+        hellos[nhellos++] = now_us - hello_start_us;
     if (type == CABLE_TYPE_JSON && nsent < 16 && len < sizeof sent[0]) { memcpy(sent[nsent], payload, len); sent[nsent++][len] = 0; }
     return true;
 }
@@ -195,7 +201,6 @@ static int replugs;
 void cable_link_replug(void) { replugs++; }
 static bool rx_pending;     // part of a frame is in (test_cable_link covers when the real reader says so)
 bool cable_link_rx_pending(void) { return rx_pending; }
-static int64_t now_us = 1000000;
 int64_t esp_timer_get_time(void) { return now_us; }
 const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = { .version = "0.0.0" }; return &d; }
 const board_t *board(void) { static const board_t b = { .name = "stub" }; return &b; }
@@ -214,12 +219,14 @@ BaseType_t xTaskCreate(TaskFunction_t f, const char *n, uint32_t s, void *a, uns
 void vTaskDelete(TaskHandle_t t) { (void)t; }
 void vTaskDelay(TickType_t t)
 {
+    static const int64_t late_us[] = {9, 2, 6, 1};
     if (!hello_running) return;
-    if (hello_ms >= hello_end_ms) longjmp(hello_out, 1);   // the wake at end_ms has run
-    CHECK(t == pdMS_TO_TICKS(250));
-    now_us += 250 * 1000;
-    hello_ms += 250;
-    for (; hello_next < hello_steps && hello_script[hello_next].at_ms <= hello_ms; hello_next++) {
+    if (now_us - hello_start_us >= (int64_t)hello_end_ms * 1000) longjmp(hello_out, 1);   // the wake at end_ms has run
+    CHECK(nwakes < WAKES_MAX);
+    now_us = (now_us / 1000 + (int64_t)t) * 1000 + late_us[nwakes % 4];
+    wakes[nwakes++] = now_us - hello_start_us;
+    const int64_t ms = (now_us - hello_start_us) / 1000;
+    for (; hello_next < hello_steps && hello_script[hello_next].at_ms <= ms; hello_next++) {
         const hello_step_t *s = &hello_script[hello_next];
         if (s->host >= 0) host_present = s->host;
         if (s->frame) pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)s->frame, strlen(s->frame), NULL);
@@ -1689,30 +1696,45 @@ static void the_welcome_is_timed_from_the_host(void)
 #define HELLO_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"player.library\"]}"
 #define HELLO_PING    "{\"t\":\"ping\"}"
 
-// Runs a fresh hello task (its pacing zeroed, as at boot) from now, the host `host` at the start, through the wake at
-// end_ms; hellos[] holds when each hello went out. No session at the start.
+// Runs a fresh hello task (its pacing zeroed, as at boot) from now, the host `host` at the start, through the first
+// wake at or past end_ms; hellos[] and wakes[] hold when each went. No session at the start.
 static int hello_run(bool host, const hello_step_t *script, int steps, int end_ms)
 {
     if (pro_cable_connected()) end_session();
     reset();
     CHECK(hello_fn);
     host_present = host;
-    hello_script = script; hello_steps = steps; hello_next = 0; hello_ms = 0; hello_end_ms = end_ms; nhellos = 0;
+    hello_script = script; hello_steps = steps; hello_next = 0; hello_end_ms = end_ms; nhellos = 0; nwakes = 0;
+    hello_start_us = now_us;
     hello_running = true;
     if (!setjmp(hello_out)) hello_fn(NULL);
     hello_running = false;
     return nhellos;
 }
+// The first wake at or past `us` into the run, and the wake after the one at `us`.
+static int64_t wake_from(int64_t us)
+{
+    if (us <= 0) return 0;
+    for (int i = 0; i < nwakes; i++)
+        if (wakes[i] >= us) return wakes[i];
+    fprintf(stderr, "no wake at or past %lld us into the hello run\n", (long long)us);
+    abort();
+}
+static int64_t wake_after(int64_t us) { return wake_from(us + 1); }
 
-// No session: a hello every 2 s. A host arriving: one at the next wake and at every wake for 3 s (13), then 2 s after
-// the last, as before.
+// No session: a hello every 2 s. A host arriving: one at the next wake and at every wake for 3 s, none skipped on the
+// wakes' jitter, then 2 s after the last, as before. Never two within 250 ms.
 static void hello_greets_on_arrival(void)
 {
     const hello_step_t script[] = { { 2500, 1, NULL } };
-    CHECK(hello_run(false, script, 1, 7500) == 16);
-    CHECK(hellos[0] == 0 && hellos[1] == 2000);
-    for (int i = 0; i < 13; i++) CHECK(hellos[2 + i] == 2500 + 250 * i);
-    CHECK(hellos[15] == 7500);
+    hello_run(false, script, 1, 8000);
+    CHECK(nhellos >= 2 && hellos[0] == 0 && hellos[1] == wake_from(2000000));
+    const int64_t arrived = wake_from(2500000);
+    int h = 2;
+    for (int64_t w = arrived; w <= arrived + 3000000; w = wake_after(w)) CHECK(h < nhellos && hellos[h++] == w);
+    CHECK(h >= 2 + 12 && hellos[h - 1] - hellos[2] < (int64_t)(h - 3) * 252000);   // 12 or 13, a wake apart
+    CHECK(nhellos == h + 1 && hellos[h] == wake_from(hellos[h - 1] + 2000000));
+    for (int i = 1; i < nhellos; i++) CHECK(hellos[i] - hellos[i - 1] >= 250000);
     host_present = true;
 }
 
@@ -1721,11 +1743,13 @@ static void a_welcome_ends_the_burst(void)
 {
     const hello_step_t script[] = {
         { 500, 1, NULL },
-        { 1250, -1, HELLO_WELCOME },   // after the arrival's 3rd hello (1000)
+        { 1250, -1, HELLO_WELCOME },   // after the arrival's 3rd hello (at about 1000)
         { 6000, -1, HELLO_PING }, { 11000, -1, HELLO_PING },
     };
-    CHECK(hello_run(false, script, 4, 16000) == 5);
-    CHECK(hellos[0] == 0 && hellos[1] == 500 && hellos[2] == 750 && hellos[3] == 1000 && hellos[4] == 16000);
+    CHECK(hello_run(false, script, 4, 16100) == 5);
+    CHECK(hellos[0] == 0 && hellos[1] == wake_from(500000));
+    CHECK(hellos[2] == wake_after(hellos[1]) && hellos[3] == wake_after(hellos[2]) && hellos[3] < 1250000);
+    CHECK(hellos[4] == wake_from(hellos[3] + 15000000));
     CHECK(pro_cable_connected());
     end_session();
 }
@@ -1741,7 +1765,8 @@ static void hello_burst_never_confirms(void)
     };
     hello_run(false, script, 8, 12000);
     int at_arrival = 0;   // the burst did run at each one
-    for (int i = 0; i < nhellos; i++) at_arrival += hellos[i] == 1000 || hellos[i] == 5000 || hellos[i] == 9000;
+    for (int i = 0; i < nhellos; i++)
+        at_arrival += hellos[i] == wake_from(1000000) || hellos[i] == wake_from(5000000) || hellos[i] == wake_from(9000000);
     CHECK(at_arrival == 3);
     CHECK(confirms == ups && confirm_downs == downs && !pro_cable_connected());
     host_present = true;
