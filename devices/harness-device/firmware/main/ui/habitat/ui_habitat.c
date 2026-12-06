@@ -2967,7 +2967,11 @@ static void needs_tap(const char *id)
     COPY(open.id, row->agent);
     COPY(open.text, row->id);
     if (!needs_emit(open)) return;
-    // To the face, as a notice's tap goes: the agent's own, once the app has it in front.
+    // To the face, and the face is that agent's now: the host's focus may never come, as an open that fails only toasts.
+    if (at >= 0) {
+        if (visit.available && !visit.pending && strcmp(visit.agent, open.id)) ht_visit_close(&visit);
+        s.active = at;
+    }
     view(HOME);
     ht_gesture_guard(&gesture, ms());
 }
