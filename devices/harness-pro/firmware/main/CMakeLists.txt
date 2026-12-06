@@ -24,6 +24,7 @@ idf_component_register(
         "cable/cable_link.c"
         "cable/cable_machines.c"
         "cable/cable_scroll.c"
+        "cable/hello_pace.c"
         "cable/pro_cable.c"
         "display/pro_display.c"
         "display/pro_panel_bus.c"
