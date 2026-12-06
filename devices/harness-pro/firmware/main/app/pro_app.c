@@ -489,8 +489,9 @@ static void turn_locked(const char *id, const char *kind, const char *text, int 
         // R1: only a NEW turn starts the clock; a heartbeat refreshes the word it carries.
         const bool new_turn = set_find(s_busy, id) < 0;
         if (!set_add(s_busy, id)) return;
-        // Only turn.started or question.close ends a question.
-        set_remove(s_quest, id);
+        // Without needs, only the daemon's close or a link drop ends a question. With needs on, a turn.started forgets
+        // its request, as it always has (needs on keeps its rules, 2026-12-06).
+        if (s_pod.model.needs_on) set_remove(s_quest, id);
         if (new_turn) settle(pod_ui_turn(&s_pod, id, "started", "", 0, now));
         feed_verb(id, text, now);
     } else if (!strcmp(kind, "verb")) {
