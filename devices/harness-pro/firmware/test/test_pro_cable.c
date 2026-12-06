@@ -1676,7 +1676,10 @@ static void the_welcome_is_timed_from_the_host(void)
     log_clear();
     welcome();   // a keepalive
     CHECK(timed_lines(NULL) == 0);
-    end_session();   // silence, the host there all along: no arrival
+    host_tick(false, 100);   // a blip the session rides through
+    host_tick(true, 100);
+    CHECK(pro_cable_connected());
+    end_session();   // silence, the host there but for the blip: no arrival to time the next session from
     log_clear();
     welcome();
     CHECK(timed_lines(NULL) == 0);
