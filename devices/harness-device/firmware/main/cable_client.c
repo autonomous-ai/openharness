@@ -949,7 +949,7 @@ static void session_up(const cJSON *p)
                            : 0));
         // How long a replug takes to be live, read from the field: from the host appearing to this welcome.
         if (s_host_at_us >= 0) {
-            ESP_LOGI(TAG, "session up %lld ms after host", (long long)((esp_timer_get_time() - s_host_at_us) / 1000));
+            ESP_LOGI(TAG, "session up %ld ms after host", (long)((esp_timer_get_time() - s_host_at_us) / 1000));
             s_host_at_us = -1;
         }
         // ASK FOR BOTH, EXPLICITLY. A rebooted dial greets with the same mac and the same firmware, so
