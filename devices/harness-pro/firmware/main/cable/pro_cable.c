@@ -64,7 +64,7 @@ static int64_t     s_last_rx_us;
 static bool        s_shown;
 static int64_t     s_gone_since_us = -1;   // the first tick of the host's current absence; -1: the host is there
 static bool        s_host_seen;            // the host on the last tick
-static int64_t     s_host_at_us = -1;      // when the host last arrived; -1: no arrival waits for a welcome
+static int64_t     s_host_at_us = -1;      // the host's last arrival with no session; -1: none waits for a welcome
 static uint32_t    s_bad, s_unknown;
 static char        s_machine_name[CABLE_NAME_MAX];
 static char        s_machine_id[MACHINE_ID_MAX];
@@ -1252,7 +1252,9 @@ void pro_cable_tick(void *ctx)
     replug_tick(esp_timer_get_time());
     const int64_t now = esp_timer_get_time();
     const bool host = cable_link_host_present();
-    if (host && !s_host_seen) s_host_at_us = now;   // the raw read: the 300 ms rule is for leaving, not arriving
+    // The raw read: the 300 ms rule is for leaving, not arriving. Not under a session: that is a blip the link rode
+    // through, and a session started later must not be timed from it.
+    if (host && !s_host_seen && !atomic_load(&s_session)) s_host_at_us = now;
     s_host_seen = host;
     if (host) s_gone_since_us = -1;
     else if (s_gone_since_us < 0) s_gone_since_us = now;
