@@ -135,14 +135,19 @@ const CLAUDE_APP_ENTRYPOINT = 'claude-desktop'
 /** The hints of the app an agent's own terminal or tab is in. An editor started with `code .` or `cursor .` from another
  *  app inherits that app's bundle id, while its own terminals say TERM_PROGRAM=vscode and its extension's tab says
  *  EXTENSION_TAB: the bundle id named Terminal, and its agent sat on Terminal's page, a tap opening Terminal (eval V11).
- *  A bundle id beside either word that is no editor's is dropped, and the editor is learnt from the caller's parents
- *  (observed.ts walked). */
-export function ownHints(hints: Record<string, string>): Record<string, string> {
+ *  A bundle id beside either word that is no editor's is dropped on macOS, and the editor is learnt from the caller's
+ *  parents (observed.ts walked); on Windows the hook works it out itself (notify.mjs lookUpWindowsApp). The tab is in no
+ *  terminal and the extension copies the editor's environment, which from another terminal carries that terminal's
+ *  TERM_PROGRAM and pane ids (Ghostty's page, a tap opening Ghostty): beside its word only the bundle id is kept. */
+export function ownHints(hints: Record<string, string>, platform: NodeJS.Platform): Record<string, string> {
   const bundle = hints.__CFBundleIdentifier
-  const inEditor = hints.TERM_PROGRAM === 'vscode' || hints.CLAUDE_CODE_ENTRYPOINT === EXTENSION_TAB
-  if (!inEditor || bundle === undefined || bundle === APP_BUNDLES.vscode || bundle === APP_BUNDLES.cursor) return hints
-  const { __CFBundleIdentifier: _inherited, ...own } = hints
-  return own
+  const own = platform !== 'darwin' || bundle === APP_BUNDLES.vscode || bundle === APP_BUNDLES.cursor
+  if (hints.CLAUDE_CODE_ENTRYPOINT === EXTENSION_TAB) {
+    return { ...(own && bundle !== undefined && { __CFBundleIdentifier: bundle }), CLAUDE_CODE_ENTRYPOINT: EXTENSION_TAB }
+  }
+  if (hints.TERM_PROGRAM !== 'vscode' || bundle === undefined || own) return hints
+  const { __CFBundleIdentifier: _inherited, ...kept } = hints
+  return kept
 }
 
 /** Orca named by its TERM_PROGRAM alone. Orca sets it in every terminal it spawns (stablyai/orca
@@ -151,11 +156,10 @@ export function ownHints(hints: Record<string, string>): Record<string, string> 
  *  powershell < Orca.exe < Orca.exe). A program started there that sets no TERM_PROGRAM of its own keeps Orca's
  *  (Alacritty, the Claude and ChatGPT apps): a bundle id, which the hook sends on Windows too (notify.mjs
  *  lookUpWindowsApp), names that app instead, and on Linux the caller's parents do (observed.ts walked). So does the
- *  word a session gives of where it runs: the extension's tab and the Claude app's sessions are in no terminal. */
+ *  word the Claude app gives its sessions, which are in no terminal; the extension's tab keeps no TERM_PROGRAM at all
+ *  (ownHints). */
 export function inOrca(hints: Readonly<Record<string, string>>): boolean {
-  const entrypoint = hints.CLAUDE_CODE_ENTRYPOINT
-  return hints.TERM_PROGRAM === 'Orca' && !hints.__CFBundleIdentifier && entrypoint !== EXTENSION_TAB
-    && entrypoint !== CLAUDE_APP_ENTRYPOINT
+  return hints.TERM_PROGRAM === 'Orca' && !hints.__CFBundleIdentifier && hints.CLAUDE_CODE_ENTRYPOINT !== CLAUDE_APP_ENTRYPOINT
 }
 
 /** The outermost app an agent runs in. The bundle id and TERM_PROGRAM name it, unlike a multiplexer's own variables,

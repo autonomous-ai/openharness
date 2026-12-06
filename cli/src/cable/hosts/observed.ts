@@ -1735,9 +1735,10 @@ export class ObservedSource implements HostSource {
       this.asked(e)
       return
     }
-    // Once, here: every reader after it, the place and the tap, sees the editor's own hints (eval V11). macOS alone: on
-    // Windows the hook works the bundle id out from the process's parents (notify.mjs lookUpWindowsApp), never inherited.
-    if (this.deps.platform === 'darwin') e = { ...e, hostHints: ownHints(e.hostHints) }
+    // Once, here: every reader after it, the place and the tap, sees the editor's own hints (eval V11). On every platform:
+    // the extension's tab copies the editor's environment, which from another terminal carries that terminal's
+    // TERM_PROGRAM and pane ids.
+    e = { ...e, hostHints: ownHints(e.hostHints, this.deps.platform) }
     const known = this.entries.get(observedAgentId(e.engine, e.sessionId))
     // The end of a session never listed (one of the 50 dropped when full, or ended before the devices started) lists none.
     if (e.event === 'session-end' && !known) return
