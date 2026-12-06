@@ -690,8 +690,10 @@ void pod_model_link(pod_model_t *m, bool up) {
     if (m->linked == up) return;
     m->linked = up;
     if (!up) {   // a drop forgets every open question (pro_app clears them): the daemon re-sends what is still owed
-        for (int i = 0; i < m->agent_count; i++)
-            if (m->agents[i].question[0]) close_question(m, &m->agents[i]);
+        // With needs on, a stored question's words stay, as they always have (needs on keeps its rules, 2026-12-06).
+        if (!m->needs_on)
+            for (int i = 0; i < m->agent_count; i++)
+                if (m->agents[i].question[0]) close_question(m, &m->agents[i]);
         for (int i = m->unread_count - 1; i >= 0; i--)
             if (m->unread[i].ask) unread_drop(m, i);
         // The next session's welcome, apps and agents.end say these again; the tabs (and swarm_n) stay, as they do.
