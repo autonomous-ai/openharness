@@ -19,6 +19,7 @@
 #include "audio_client.h"
 #include "esp_timer.h"
 #include "fw_update.h"
+#include "hello_pace.h"
 #include "last_words.h"
 #include "pet_store.h"
 #include "board/board.h"
@@ -31,17 +32,12 @@
 static const char *TAG = "cable_client";
 
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
-// Over a cable there is no connection to lose: the daemon quitting looks exactly like the daemon having
-// nothing to say. Both are silence. So the daemon pings on a fixed cadence for as long as it is alive,
-// and the dial reads a gap as absence.
-//
-// The dial greets on a cadence of its own because it has no port-open event to wait on. The SLOW one is
-// load-bearing rather than noise: if the daemon restarts inside the silence window, the dial never
-// notices it left — the new instance's ping refreshes the same timer — so without a periodic greeting the
-// dial would hold stale tiles forever, connected to a daemon that has never sent it a `welcome`.
-#define HELLO_ALONE_MS   2000    // no session: introduce myself often, the daemon cannot see me until I speak
-#define HELLO_SESSION_MS 15000   // session up: a keepalive, and a re-introduction if the daemon restarted
+// The hello cadence and why the dial greets at all: hello_pace.h.
 #define SILENCE_MS       15000   // nothing of any kind for this long → the daemon is gone
+// The host read absent on every tick for this long → unplugged (or asleep): the link goes, the screen stays until
+// SILENCE_MS. usb_serial_jtag_is_connected() can misread a live bus on one delayed tick, and a session's end aborts
+// a firmware transfer, so one absent tick is not enough.
+#define HOST_GONE_MS     300
 // A host with no daemon gets this long before the wordmark says "open the app": a booting dial or a
 // replugged cable is welcomed within a few greetings, and the hint must not flicker on for that.
 #define OPEN_APP_HINT_MS 5000
@@ -81,6 +77,12 @@ static int64_t           s_last_rx_us;
 // there at the first tick counts as appearing, which starts the OPEN_APP count at boot.
 static bool              s_usb_host;
 static int64_t           s_alone_since_us;   // the latest of: the host appearing, a tick with a session up
+// Reader-owned too. s_shown: the screen still shows a session's state, from its welcome until the silence rule
+// clears it, through a link dropped at an unplug. s_host_gone_us: the first tick of the current absent run, -1 with
+// the host there. s_host_at_us: the host's latest arrival with no session, -1 once a welcome has been timed from it.
+static bool              s_shown;
+static int64_t           s_host_gone_us = -1;
+static int64_t           s_host_at_us = -1;
 static ui_link_hint_t    s_link_hint;
 static char              s_machine_name[CABLE_NAME_MAX];
 static uint32_t          s_bad, s_unknown;
@@ -934,6 +936,7 @@ static void session_up(const cJSON *p)
 
     const bool was = s_session;
     s_session = true;
+    s_shown = true;
     ui_set_connected(true);
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged — or plugged into a
@@ -944,6 +947,11 @@ static void session_up(const cJSON *p)
                  (cJSON_IsNumber(cJSON_GetObjectItemCaseSensitive(p, "proto"))
                            ? cJSON_GetObjectItemCaseSensitive(p, "proto")->valueint
                            : 0));
+        // How long a replug takes to be live, read from the field: from the host appearing to this welcome.
+        if (s_host_at_us >= 0) {
+            ESP_LOGI(TAG, "session up %ld ms after host", (long)((esp_timer_get_time() - s_host_at_us) / 1000));
+            s_host_at_us = -1;
+        }
         // ASK FOR BOTH, EXPLICITLY. A rebooted dial greets with the same mac and the same firmware, so
         // the daemon's re-attach test reads that greeting as a keepalive and pushes nothing at all — the
         // dial would sit on an empty carousel opposite a daemon convinced it had already spoken.
@@ -956,10 +964,27 @@ static void session_up(const cJSON *p)
 }
 
 static void pet_forget_transfer(void);
-static void session_down(const char *why)
+// The link half of a session's end: nothing more crosses the cable, so the next welcome is a new session. The screen
+// keeps what it shows: a replug within SILENCE_MS lands back where the person was, and the silence rule clears the rest.
+static void link_down(const char *why)
 {
     if (!s_session) return;
     s_session = false;
+    // Restore the plain console FIRST: whatever follows this point should be readable by a developer with
+    // a serial monitor, which is exactly the situation a dropped session puts them in.
+    cable_link_set_log_framing(false);
+    fw_update_abort("session down");   // no more slices are coming; the running image is untouched
+    pet_forget_transfer();             // likewise a half-received pet pack; the held packs stay
+    ESP_LOGI(TAG, "session down (%s)", why);
+}
+
+static void session_down(const char *why)
+{
+    if (!s_session && !s_shown) return;
+    link_down(why);
+    s_shown = false;
+    // Here, not at the link drop: the held screen draws by them, and a welcome after a replug judges
+    // `had_needs` by them.
     atomic_store(&s_features, 0);
 
     // FORGET THE AGENTS. They belonged to a daemon that is no longer there, and a tile is not a memory —
@@ -988,12 +1013,6 @@ static void session_down(const char *why)
     ui_needs_forget();
     s_machine_name[0] = '\0';
     s_machine_id[0] = '\0';
-    // Restore the plain console FIRST: whatever follows this point should be readable by a developer with
-    // a serial monitor, which is exactly the situation a dropped session puts them in.
-    cable_link_set_log_framing(false);
-    fw_update_abort("session down");   // no more slices are coming; the running image is untouched
-    pet_forget_transfer();             // likewise a half-received pet pack; the held packs stay
-    ESP_LOGI(TAG, "session down (%s)", why);
     ui_set_connected(false);
 }
 
@@ -1595,8 +1614,15 @@ static void session_tick(void *ctx)
     const bool host = usb_serial_jtag_is_connected();
     // Before the silence check, so a session that ends on this tick starts the count here.
     if (s_session || (host && !s_usb_host)) s_alone_since_us = now;
+    // The raw read, with no HOST_GONE_MS rule on the way in: the measure starts when the host does. Not under a session:
+    // that is a blip the link rode through, and a session started later must not be timed from it.
+    if (host && !s_usb_host && !s_session) s_host_at_us = now;
     s_usb_host = host;
-    if (s_session && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000) {
+    if (host) s_host_gone_us = -1;
+    else if (s_host_gone_us < 0) s_host_gone_us = now;
+    if (s_host_gone_us >= 0 && now - s_host_gone_us >= (int64_t)HOST_GONE_MS * 1000) link_down("unplug");
+    // With the link up or already dropped at an unplug: the screen clears once, at the silence rule.
+    if ((s_session || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000) {
         session_down("silence");
     }
     const ui_link_hint_t hint = s_session ? UI_LINK_HINT_NONE
@@ -1616,16 +1642,15 @@ static void session_task(void *arg)
     // Reserve the handshake task before exposing the reader. It must not send
     // until the USB driver is ready, and a failed start can delete it safely.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    int64_t next_hello_us = 0;
+    hello_pace_t pace = {0};
     while (1) {
-        const int64_t now = esp_timer_get_time();
-
-        if (now >= next_hello_us) {
+        // Only reads: the host and the session flag; everything the session owns stays with the reader.
+        if (hello_pace_due(&pace, esp_timer_get_time(), usb_serial_jtag_is_connected(), atomic_load(&s_session))) {
             send_hello();
-            next_hello_us = now + (int64_t)(s_session ? HELLO_SESSION_MS : HELLO_ALONE_MS) * 1000;
         }
-
-        vTaskDelay(pdMS_TO_TICKS(250));
+        // A tick past HELLO_BURST_MS: the wake comes 251 ticks after the tick the clock was last read in, so always more
+        // than 250 ms after that read. An exact 250 ms lands a few µs either side of it, and an early one skips a turn.
+        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS) + 1);
     }
 }
 

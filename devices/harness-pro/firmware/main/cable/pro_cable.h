@@ -46,7 +46,7 @@ bool pro_cable_voice_abort(const char *upload_id, const char *why);   // why may
 bool pro_cable_voice_cancel(const char *upload_id);                   // voice.abort why:"discarded" (link-side cleanup)
 
 // ---- state ----
-bool pro_cable_connected(void);          // a welcome arrived and the daemon has not gone quiet
+bool pro_cable_connected(void);          // a welcome arrived, the host is still there and the daemon has not gone quiet
 bool pro_cable_library_supported(void);  // welcome.features names player.library
 
 const char *pro_cable_fw_version(void);

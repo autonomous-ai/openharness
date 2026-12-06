@@ -23,6 +23,7 @@ set(BOARD_SRCS
     "cable_frame.c"
     "cable_link.c"
     "cable_client.c"
+    "hello_pace.c"
     "cable_machines.c"
     "cable_scroll.c"
     "cable_json_guard.c"
