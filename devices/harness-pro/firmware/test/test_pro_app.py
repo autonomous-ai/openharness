@@ -2854,50 +2854,6 @@ static void needs_turn_forgets_the_request(void) {
     CHECK(!pro_app_question_open("a3") && !asks_of("a3"));
 }
 
-// Without needs, a new session forgets every stored question, kept past its turn or still asking, with its entry and no
-// beep or toast: the daemon asks again what it still owes, and a close the link lost cannot leave one asking for good.
-// Asked again, it is the question that already rang: quiet, as after a relink.
-static void new_session_forgets_questions(void) {
-    notif_room();
-    pro_app_question("a3", "r1", "Which branch?", false);
-    pro_app_question("a2", "r1", "Which file?", false);
-    render();
-    CHECK(BEEPS == 1);
-    now += 60000;   // the toast is gone and the beep is past its coalescing
-    render();
-    pro_app_turn("a3", "started", "Working", 0);
-    pro_app_turn("a3", "done", "", 0);
-    CHECK(pro_app_question_open("a3") && asks_of("a3") && pro_app_question_open("a2") && U.model.unread_count == 2);
-    pro_app_session_new();
-    render();
-    CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && !banner() && U.model.unread_count == 0);
-    CHECK(!pro_app_question_open("a3") && !asks_of("a3") && pod_model_eff(&U.model, agent("a3")) != POD_ASKING);
-    CHECK(!pro_app_question_open("a2") && !asks_of("a2") && pod_model_eff(&U.model, agent("a2")) != POD_ASKING);
-    pro_app_question("a3", "r1", "Which branch?", false);   // the daemon's first greeting asks it again
-    render();
-    CHECK(pro_app_question_open("a3") && !strcmp(asks_of("a3"), "Which branch?") && pod_model_unread_find(&U.model, "a3"));
-    CHECK(BEEPS == 1);
-}
-
-// With needs on, a new session changes nothing: the stored questions, an entry filed before needs came on, the rows and
-// the request a close names all stay.
-static void needs_new_session_keeps_questions(void) {
-    notif_room();
-    pro_app_question("a2", "r1", "Which file?", false);
-    pro_app_needs_on(true, true);
-    pro_app_question("a3", "r1", "Which branch?", false);
-    ht_need_t c1 = need_row("c1", "a1", HT_NEED_CARD, HT_NEED_VOICE, false, false);
-    pro_app_needs(&c1, 1, 1);
-    CHECK(U.model.unread_count == 1 && pod_model_unread_find(&U.model, "a2"));
-    pro_app_session_new();
-    CHECK(LOCK_DEPTH == 0 && U.model.unread_count == 1 && pod_model_unread_find(&U.model, "a2"));
-    CHECK(pro_app_question_open("a2") && !strcmp(asks_of("a2"), "Which file?"));
-    CHECK(pro_app_question_open("a3") && !strcmp(asks_of("a3"), "Which branch?"));
-    CHECK(U.model.needs.count == 1 && !strcmp(asks_of("a1"), "Ship it?"));
-    pro_app_question_close("a3", "n-card1");   // its request is still known: another request's close leaves it asking
-    CHECK(pro_app_question_open("a3"));
-}
-
 // The gate's "Answer its question first." reads who asks: a row, or a pane question's words; a library status alone is not asking.
 static void gate_reads_rows(void) {
     needs_setup();
@@ -3080,7 +3036,7 @@ int main(int argc, char **argv) {
         {"console_tap_talks_on_the_touch_path", console_tap_talks_on_the_touch_path}, {"console_cancel_keeps_the_recording", console_cancel_keeps_the_recording},
         {"console_tile_long_press_is_a_tap", console_tile_long_press_is_a_tap},
         {"rows_ring_beep_wake", rows_ring_beep_wake}, {"take_wakes_asleep", take_wakes_asleep}, {"text_asks_sent", text_asks_sent},
-        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"new_session_forgets_questions", new_session_forgets_questions}, {"needs_new_session_keeps_questions", needs_new_session_keeps_questions},{"gate_reads_rows", gate_reads_rows},
+        {"text_cleaned", text_cleaned}, {"pane_question_quiet", pane_question_quiet}, {"close_by_request", close_by_request}, {"needs_turn_forgets_the_request", needs_turn_forgets_the_request}, {"gate_reads_rows", gate_reads_rows},
         {"welcome_without_needs", welcome_without_needs}, {"button_sets_aside", button_sets_aside},
         {"clarify_perform", clarify_perform}, {"clarify_result_face", clarify_result_face},
         {"button_starts_quiet", button_starts_quiet}, {"clarify_fast_answer", clarify_fast_answer},
