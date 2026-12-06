@@ -1866,9 +1866,13 @@ export class CableSession {
         if (picked === 'switched') {
           await this.syncAgents(true)
           // Where the dial lands on the new ring: the agent it showed, which the push steers it back to, when the ring
-          // holds it; else its first row, where the round dial and the Pro land after a pick (spec §5).
+          // holds it; else its first row, where the round dial and the Pro land after a pick (spec §5). The record follows
+          // it: kept on the agent the dial left, the host heard none and skipped the first scroll until the first swipe
+          // (#4686 plan proposal 1). A swipe during the push already moved the record into the ring, so it is kept.
           const focus = this.desiredFocus
-          this.host.pickLanded?.(app, this.lastRing.some((a) => a.id === focus) ? focus : this.lastRing[0]?.id)
+          const landed = this.lastRing.some((a) => a.id === focus) ? focus : this.lastRing[0]?.id
+          if (landed !== undefined && landed !== focus) this.desiredFocus = landed
+          this.host.pickLanded?.(app, landed)
         }
         // The dial picked from a list that moved under it: it is told the list again, and keeps the ring it holds.
         else if (picked === 'ignored') await this.queued(() => this.syncAgentsNow(true, false))
