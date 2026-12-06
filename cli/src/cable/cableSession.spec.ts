@@ -8106,6 +8106,21 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       await session.followApp('mac-local', 'a2')
       expect(ofType(port, 'focus')).toContainEqual({ t: 'focus', agentId: 'a2' })
     })
+
+    // The card's agent is the one on the face, which a tap does not move: the window's follow to it is the window following
+    // the dial, and says nothing (follow), as before the tap.
+    it("a round dial's tap on the card of the agent it shows leaves the window's follow nothing to send", async () => {
+      const { host } = desk()
+      const { session, port } = await greeted(host, ROUND)
+      port.say({ t: 'focus', agentId: 'a2' })
+      await settled()
+      clear(port)
+      port.say({ t: 'agent.open', agentId: 'a2', id: '0a1b2c3d' })
+      await settled()
+      await session.followApp('mac-local', 'a2')
+      expect(ofType(port, 'focus')).toEqual([])
+      expect(session.focusRecorded()).toBe('a2')
+    })
   })
 
   describe('a list that throws', () => {
