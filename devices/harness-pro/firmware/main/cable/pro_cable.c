@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hello_pace.h"
 #include "app/pro_voice.h"
 #include "pod/pod_mem.h"
 #include "pod/pod_model.h"
@@ -37,10 +38,7 @@ static const char *TAG = "pro_cable";
 // ── session timing ──────────────────────────────────────────────────────────────────────────────────
 // Over a cable the daemon quitting looks exactly like the daemon having nothing to say: both are silence. The daemon
 // pings on a fixed cadence while it is alive, and a gap reads as absence. The device greets on a cadence of its own
-// (it has no port-open event to wait on): often while alone, slowly as a keepalive once a session is up, which also
-// re-introduces it to a daemon that restarted inside the silence window.
-#define HELLO_ALONE_MS   2000
-#define HELLO_SESSION_MS 15000
+// (hello_pace.h).
 #define SILENCE_MS       15000
 // The host gone (no USB start-of-frame) on every reader tick for this long ends the link at once; the screen holds what
 // it showed until SILENCE_MS. A single absent read can be a delayed tick on a live bus, and an end aborts a transfer.
@@ -1268,14 +1266,11 @@ static void hello_task(void *arg)
     (void)arg;
     // Reserve the task before exposing the reader: it must not send until the USB driver is ready.
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    int64_t next_hello_us = 0;
+    hello_pace_t pace = {0};
     for (;;) {
-        const int64_t now = esp_timer_get_time();
-        if (now >= next_hello_us) {
-            send_hello();
-            next_hello_us = now + (int64_t)(atomic_load(&s_session) ? HELLO_SESSION_MS : HELLO_ALONE_MS) * 1000;
-        }
-        vTaskDelay(pdMS_TO_TICKS(250));
+        // Reads only the host presence and the session flag: the link's state is the reader's to change.
+        if (hello_pace_due(&pace, esp_timer_get_time(), cable_link_host_present(), atomic_load(&s_session))) send_hello();
+        vTaskDelay(pdMS_TO_TICKS(HELLO_BURST_MS));
     }
 }
 
