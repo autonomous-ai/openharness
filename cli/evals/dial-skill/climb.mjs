@@ -20,7 +20,7 @@ import { parseArgs } from 'node:util';
 import { AGENT_CONFIG, profileFault, sessionEnv } from './lib/agents.ts';
 import { auditStands } from './lib/audit.ts';
 import { realClock } from './lib/climbClock.ts';
-import { climbSettings, climbStates, initFlow, readState } from './lib/climbFlows.ts';
+import { climbSettings, climbStates, hooksDrift, initFlow, readState } from './lib/climbFlows.ts';
 import { climbFiles, holdRunLock } from './lib/climbLedger.ts';
 import { passArgs } from './lib/climbPlan.ts';
 import { propose } from './lib/climbPropose.ts';
@@ -93,10 +93,16 @@ async function run(args) {
     refuse(`${flow}: ${error.message}`);
   }
   // val/ is git-ignored, so a fresh clone has none until init writes it.
+  let val;
   try {
-    readState(join(cliDir, state.climb.val));
+    val = readState(join(cliDir, state.climb.val));
   } catch {
     refuse(`${state.climb.val} has no _state.json: run climb.mjs init first`);
+  }
+  // val's passes run its own copy of the climb's hooks, as the runner opens no file outside a flow's folder.
+  const drift = val.climb?.hooks ? hooksDrift(join(cliDir, state.climb.hooks), join(cliDir, val.climb.hooks)) : [];
+  if (drift.length) {
+    refuse(`${drift.map((name) => join(val.climb.hooks, name)).join(', ')} differs from the climb's ${state.climb.hooks}: a person decides which is right`);
   }
   // A stopped climb runs nothing, so it takes no lock: its reason is printed while another climb runs too.
   if (state.climb.stopped) {
