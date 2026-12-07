@@ -683,19 +683,25 @@ function replaceBlock(path: string, [open, close]: readonly [string, string], bo
 }
 
 // Writes every variant's table.md, the status, held-out and close tables in narrative.md (a Codex flow's async table
-// too, a lead flow's lead table: one whose splits name tasks in parts) and the aggregate table in metrics.md; returns
-// the headline lines and the lines it skipped.
+// too) and the aggregate table in metrics.md; in a lead flow, one whose splits name tasks in parts, the lead table in
+// narrative.md instead of them all. Returns the headline lines and the lines it skipped.
 export function writeSummaries(flow: string, scenarios: Scenario[] = loadScenarios()): { headline: string; warnings: string[] } {
+  // Read first in every flow: it refuses a stub's rows and another agent's, a lead flow's no less than any.
   const s = summarize(flow)
   for (const v of Object.keys(s.variants)) writeNoFollow(join(flow, v, 'table.md'), runTable(flow, v))
   const narrative = join(flow, 'narrative.md')
+  const split = splitOf(readState(flow))
+  const tasks = scenarios.filter((task) => task.parts && split(`${task.id}.${s.codex ? 'codex' : 'claude'}`) !== undefined)
+  // A lead flow's text holds both arms' rows, mode 1's parts beside the lead's tasks, and its workers' are in no text: a
+  // table over a text's rows would blend the arms, so the lead table, which reads them apart, is the only one written.
+  if (tasks.length) {
+    replaceBlock(narrative, LEAD, leadTable(flow, tasks))
+    return { headline: headline(s), warnings: s.warnings }
+  }
   replaceBlock(narrative, STATUS, statusTable(s))
   replaceBlock(narrative, HELD_OUT, heldOutTable(s))
   replaceBlock(narrative, CLOSE, closeTable(s))
   if (s.codex) replaceBlock(narrative, ASYNC, asyncTable(s))
-  const split = splitOf(readState(flow))
-  const tasks = scenarios.filter((task) => task.parts && split(`${task.id}.${s.codex ? 'codex' : 'claude'}`) !== undefined)
-  if (tasks.length) replaceBlock(narrative, LEAD, leadTable(flow, tasks))
   replaceBlock(join(flow, 'metrics.md'), AGGREGATE, aggregateTable(s))
   return { headline: headline(s), warnings: s.warnings }
 }
