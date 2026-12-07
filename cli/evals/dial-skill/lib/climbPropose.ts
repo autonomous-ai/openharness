@@ -88,6 +88,9 @@ export function candidateFault(c: Candidate, best: string, earlier: readonly str
   } catch {
     return 'no description line'
   }
+  // The probe checks the first description; a loader that takes the last would list a text the probe never checked.
+  const front = c.text.slice(4, c.text.indexOf('\n---\n', 3))
+  if (front.split('\n').filter((line) => /^description\s*:/.test(line)).length > 1) return 'a second description line'
   // Claude Code's own limit on a skill's description.
   if (description.length > 1024) return 'description over 1024 characters'
   if (description.includes('\n')) return 'description on more than one line'
