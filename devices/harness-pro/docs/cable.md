@@ -169,7 +169,7 @@ What the daemon does with it on:
 - **The quiet turn.** The turn those words start rings no dial, where they went to an agent at rest: 2 s after its last
   stop or change, its record idle. Sent while it works, its turn rings as any. A `harness device notify` in it, to its
   first Stop, is answered `not needed`: no card, no row, nothing of the limits. Its end is `turn.done` and a `silent` `summary`; failed,
-  `turn.done` and a `list` one, no `turn.error`. A wait in it has its row, without `ring` or `take`, and a dial that does
+  `turn.error`, as any failed turn. A wait in it has its row, without `ring` or `take`, and a dial that does
   not say `needs` is not asked. Its other cards do not ring by it, and it gets no second look.
 - **On doubt it rings.** Nothing is held for a start that is not surely Clarify's, and such a start is nobody being there.
   The quiet ends at any next start, once a prompt in it is over, as the session ends, after 10 minutes and at a restart.

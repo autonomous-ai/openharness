@@ -1892,8 +1892,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** One card for the dial, in its four calls. A remote machine's and this computer's are the same calls,
    *  so a new kind of card lands on both the day it lands on either. [notice]: its agent held a card as the card came
-   *  (toDial). [clarified]: it ends Clarify's turn, which rings nothing (Diego, 2026-12-01): its agent was asked to ask
-   *  again in its own app. */
+   *  (toDial). [clarified]: it ends Clarify's turn, which rings nothing but a failure (Diego, 2026-12-01; Ken, 2026-12-07):
+   *  its agent was asked to ask again in its own app. */
   const dispatch = (event: DialEvent, notice: boolean, clarified: boolean): void | Promise<void> => {
     if (event.kind !== 'processing') latestUpdate.delete(event.agentId)
     // A turn starting or ending says whether its agent's last one failed; a sub-agent's or a restored card is not its turn.
@@ -1929,14 +1929,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!start || !cable.wantsStats()) return finish({})
       return turnTokens(event.agentId, start).then(finish)
     }
-    // On screen or a sub-agent's: silent, nobody is asked. Otherwise the tier decides how loudly the dial tells. The
-    // tile still updates either way — the recap is what it draws.
+    // On screen or a sub-agent's: silent, nobody is asked. A failed turn of the agent itself rings on screen too, a
+    // sub-agent's stays silent (Ken, 2026-12-07). Otherwise the tier decides how loudly the dial tells. The tile still
+    // updates either way — the recap is what it draws.
     else if (event.kind === 'summary') {
       const { agentId } = event
       const recap = event.recap || event.text
       const onScreen = alreadyOnScreen(agentId)
       const noted = (tier: Tier, rule: string): void => tally(tier, `rule:${rule}`, rule, 0)
-      if (onScreen || event.subagent) { noted('silent', event.subagent ? event.notNews ?? 'subagent' : 'onScreen'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, event.subagent); return }
+      if (event.subagent || (onScreen && event.failed !== true)) { noted('silent', event.subagent ? event.notNews ?? 'subagent' : 'onScreen'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, event.subagent); return }
       // No device attached (or the serial side disabled): nobody to tell, so the recap never leaves the machine.
       if (!cable.isConnected) { ended.delete(agentId); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
       const turn = ended.get(agentId) // a sub-agent's summary leaves the main turn's numbers alone
@@ -1944,7 +1945,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its agent holds a card: the dial keeps one drawer row an agent, so a summary that rang or listed would replace the
       // card's line. A failed turn still rings (docs/plans/2026-11-17-dial-one-ring-per-turn-design.md).
       if (event.failed !== true && notice) { noted('silent', 'notice'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
-      if (clarified) { noted('silent', 'clarify'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
+      if (clarified && event.failed !== true) { noted('silent', 'clarify'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
       // The person watched an outside agent end: its tile alone, in Needs you too. A Harness agent's keeps `onScreen`.
       const row = outside(agentId)
       if (event.failed !== true && row && outsidePresent(row)) { noted('silent', 'present'); void cable.summary(agentId, recap, event.text, 'silent', event.fullText, false); return }
@@ -1977,13 +1978,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       began.delete(event.agentId); ended.delete(event.agentId)
       stats.take(event.agentId) // a failed turn's sums must not leak into the next turn
       starts.delete(event.agentId)
-      // Its card is gone and nothing was asked again: a row in the drawer. `turn.error` rings by itself.
-      if (clarified) {
-        tally('list', 'rule:clarify', 'turn.error', 0)
-        void cable.turnDone(event.agentId)
-        void cable.summary(event.agentId, 'The turn failed', 'The turn failed', 'list', undefined, false).then(() => cardBack(event.agentId, 'list'))
-        return
-      }
       tally('alert', 'rule:failed', 'turn.error', 0)
       count((usage) => usage.turnAnnounced(event.agentId))
       void cable.turnError(event.agentId, event.text).then(() => cardBack(event.agentId, 'alert'))
