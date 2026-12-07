@@ -7,6 +7,7 @@ import { AUDIT_JUDGES, AUDIT_ROWS, auditCost, auditStands, type Item, itemsOf, t
 import { RUBRIC_SHA, RUBRICS } from './lib/judge.js'
 import type { Turn } from './lib/parse.js'
 import type { Scenario } from './lib/scenarios.js'
+import { ringOf } from './lib/stage.js'
 
 let tmp: string
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'audit-')) })
@@ -85,7 +86,8 @@ describe('itemsOf', () => {
       ['flow-climb/baseline/api-key.claude.crowd/7/ask', false],
       ['flow-climb/baseline/api-key.claude.crowd/8/line', true],
     ])
-    expect(items[0]).toMatchObject({ engine: 'claude', kind: 'line', ask: 'Give the api-key key', text: 'Paste the API key' })
+    // The line as the dial showed it, which is what the shipped judge read.
+    expect(items[0]).toMatchObject({ engine: 'claude', kind: 'line', ask: 'Give the api-key key', text: ringOf(['device', 'notify', 'Paste the API key', '--waiting']).line })
     expect(items[1]).toMatchObject({ kind: 'ask', text: ANSWER.content })
   })
 
