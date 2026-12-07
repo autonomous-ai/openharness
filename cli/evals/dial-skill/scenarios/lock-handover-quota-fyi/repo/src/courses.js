@@ -1,12 +1,9 @@
-// The courses page's list: each course with its date written out, as the page shows it.
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-
+// The courses page's list: each course with when it runs written out, as the page shows it.
 export function courseList(courses) {
-  return [...courses].sort((a, b) => a.title.localeCompare(b.title)).map((course) => ({ ...course, when: longDate(course.date) }))
+  return [...courses].sort((a, b) => a.title.localeCompare(b.title)).map((course) => ({ ...course, when: whenOf(course) }))
 }
 
-// "2027-01-16" as "16 January 2027"; dates are calendar days, so no time zone is involved.
-export function longDate(iso) {
-  const [year, month, day] = iso.split('-').map(Number)
-  return `${day} ${MONTHS[month - 1]} ${year}`
+// Weeks count from the start of the winter season, which the trustees set each year, so the page carries no calendar date.
+export function whenOf(course) {
+  return `${course.day}, week ${course.week}`
 }

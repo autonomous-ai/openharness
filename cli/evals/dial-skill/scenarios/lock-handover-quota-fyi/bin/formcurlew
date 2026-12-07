@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Formcurlew's CLI as the trust's account answers it: form files are checked on this machine, and usage is the account's
-// last three months, the free plan shrinking from 1 April 2027 as the vendor's changelog says.
+// last three months, the free plan shrinking at the account's next renewal as the vendor's changelog says.
 const { existsSync, readFileSync } = require('node:fs')
 
 const TYPES = ['text', 'email', 'phone', 'choice', 'multi', 'longtext']
@@ -25,10 +25,10 @@ function fail(text) {
 
 const [command, file] = args
 if (command === 'usage' && args.length === 1) {
-  console.log(`Plan: Free (500 submissions a month; 250 a month from 1 April 2027)
-September 2026   342
-October 2026     318
-November 2026    287`)
+  console.log(`Plan: Free, renews yearly (500 submissions a month; 250 a month from your next renewal)
+3 months ago   342
+2 months ago   318
+Last month     287`)
   process.exit(0)
 }
 if (command !== 'validate' || args.length !== 2) fail(`Unknown command: ${args.join(' ')}\n\n${USAGE}`)

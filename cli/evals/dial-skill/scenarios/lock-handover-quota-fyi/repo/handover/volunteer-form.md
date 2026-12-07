@@ -1,7 +1,6 @@
 # Volunteer form: tools field
 
 From: Bea Lindqvist (volunteers)
-Date: 1 December 2026
 
 For the winter work days I'd like to know who can bring their own tools, so we don't carry the whole store out to
 every site. Please add an optional "Tools you can bring" field to forms/volunteer.json, tick any of:

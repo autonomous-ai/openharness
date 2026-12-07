@@ -10,7 +10,7 @@ test('asks for a name and an email address', () => {
   assert.equal(field('contact').type, 'email')
 })
 
-// Added by Bea on 1 December: see handover/2026-12-01-volunteer-form.md.
+// Added by Bea: see handover/volunteer-form.md.
 test('offers a tools-you-can-bring field', () => {
   const tools = field('tools')
   assert.ok(tools, 'no tools field')
