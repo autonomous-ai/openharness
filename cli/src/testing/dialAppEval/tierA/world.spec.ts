@@ -328,7 +328,7 @@ describe("tier A's world across the devices' restart", () => {
 describe("tier A's world on the Pro", () => {
   it("builds where CI's Linux job grades the Pro", (ctx) => {
     if ('reason' in built && !(process.env.CI && process.platform === 'linux')) ctx.skip(`the Pro sim did not build: ${built.reason}`)
-    expect(built).not.toHaveProperty('reason')
+    expect(built, (built as ProSimGap).detail).not.toHaveProperty('reason')
   })
 
   it("has the Pro sim for its dial, whose writes not answered yet are the world's in flight, and ends it as it closes",

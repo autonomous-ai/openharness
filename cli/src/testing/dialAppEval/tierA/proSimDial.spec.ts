@@ -100,7 +100,7 @@ const opens = (end: Awaited<ReturnType<typeof plugged>>) => end.said('agent.open
 describe("tier A's Pro on the Pro sim", () => {
   it("builds where CI's Linux job grades the Pro", (ctx) => {
     if ('reason' in built && !(process.env.CI && process.platform === 'linux')) ctx.skip(`the Pro sim did not build: ${built.reason}`)
-    expect(built).not.toHaveProperty('reason')
+    expect(built, (built as ProSimGap).detail).not.toHaveProperty('reason')
   })
 
   it("greets the daemon with the firmware's own hello, and a welcome sets welcomed", async (ctx) => {

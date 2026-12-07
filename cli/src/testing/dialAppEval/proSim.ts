@@ -5,9 +5,9 @@
  */
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync,
-  statSync } from 'node:fs'
-import { userInfo } from 'node:os'
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync,
+  rmSync, statSync } from 'node:fs'
+import { tmpdir, userInfo } from 'node:os'
 import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,6 +24,8 @@ const TEST = join(CHECKOUT_FW, 'test')
 // This checkout's and this account's, where tools keep their caches: a shared /tmp lets another account plant a
 // binary the eval runs, and vitest gives each run and worker a temp folder of its own, so a cache there never hits.
 const CACHE = fileURLToPath(new URL('../../../node_modules/.cache/harness-pro-sim', import.meta.url))
+/** How much of a failed compile's stderr the gap keeps. */
+const DETAIL_CHARS = 2048
 
 export interface ProSimDeps {
   has(cmd: string): Promise<boolean>
@@ -37,7 +39,8 @@ export interface ProSimDeps {
 }
 export type ProSimFirmware = 'this checkout' | 'PRO_SIM_FIRMWARE'
 export interface ProSimBuilt { bin: string; firmware: ProSimFirmware; commit: string | null }
-export interface ProSimGap { reason: string; firmware: ProSimFirmware; commit: string | null }
+/** detail: the end of a failed compile's stderr, home and temp paths redacted; reason stays a fixed string. */
+export interface ProSimGap { reason: string; detail?: string; firmware: ProSimFirmware; commit: string | null }
 
 /** The real deps on the module given: tier A's spec passes the actual node:child_process, as it mocks its own. */
 export function proSimDeps(childProcess: Pick<typeof import('node:child_process'), 'execFile'>): ProSimDeps {
@@ -93,6 +96,26 @@ function inputsHash(fw: string, cjson: string): string {
   return hash.digest('hex').slice(0, 16)
 }
 
+/** Each path under the home or a temp folder as `<path>/<its last name>`: the folders above it can name the work, and
+ *  the detail is shared. A path runs to a space or a colon, so the compiler's line and message after it stay. */
+function redactPaths(text: string, home: string): string {
+  const roots = [home, tmpdir(), realpathSync(tmpdir())]
+    // A root of "/" would swallow every path; longest first, so /private/var/… wins over /var/….
+    .filter((root) => root.length > 1)
+    .sort((a, b) => b.length - a.length)
+    .map((root) => root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const pattern = new RegExp(`(?:${roots.join('|')})[^\\s:"'\`()[\\]{}<>]*`, 'g')
+  return text.replace(pattern, (path) => `<path>/${path.slice(path.lastIndexOf('/') + 1)}`)
+}
+
+/** The last DETAIL_CHARS of text from a line's start: a compiler's last lines say what failed. */
+function tail(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed.length <= DETAIL_CHARS) return trimmed
+  const end = trimmed.slice(-DETAIL_CHARS)
+  return end.slice(end.indexOf('\n') + 1)
+}
+
 /** Whether path is, once made, this account's own folder, never a link, that no other account can write in: only then
  *  is a binary in it this account's build (as cli/src/__fixtures__/vitestRun.ts own()). */
 function privateFolder(path: string): boolean {
@@ -133,7 +156,7 @@ export async function buildProSim(given: Partial<ProSimDeps> = {}): Promise<ProS
   try {
     // IDF_PATH on the command line: pro_sim.sh compiles the cJSON hashed above, whatever env the caller's process has.
     const built = await deps.run('env', [`IDF_PATH=${idf}`, 'bash', join(TEST, 'pro_sim.sh'), fw, out])
-    if (built.code !== 0) return gap('compile failed')
+    if (built.code !== 0) return { ...gap('compile failed'), detail: tail(redactPaths(built.stderr, deps.home)) }
     try {
       renameSync(out, folder)
     } catch (error) {
