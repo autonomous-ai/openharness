@@ -1907,7 +1907,9 @@ export function cableEventFor(
   const fullText = frame.payload?.fullText
   // `tier`: how loudly the turn tells, decided once by the recaps (services/recaps.ts) for every screen.
   const tier = frame.payload?.tier
-  return { kind, agentId: frame.agentId, text: frame.payload?.text ?? '', recap: frame.payload?.recap ?? '', subagent: silent,
+  // An error card carries the engine's own raw words (kept whole in the app); the other kinds come masked from the recaps.
+  const text = frame.payload?.text ?? ''
+  return { kind, agentId: frame.agentId, text: kind === 'error' ? maskSecrets(text).text : text, recap: frame.payload?.recap ?? '', subagent: silent,
     ...(notNews ? { notNews } : {}),
     ...(kind === 'processing' && typeof update === 'string' ? { update } : {}),
     ...(kind === 'summary' && frame.payload?.failed === true ? { failed: true } : {}),
