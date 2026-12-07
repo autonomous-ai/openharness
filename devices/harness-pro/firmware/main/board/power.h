@@ -8,8 +8,8 @@
 // The name is kept from the earlier board's power latch.
 void power_hold_init(void);
 
-// Switches the AXP2101's chargers off (no cell is fitted) and logs its state; true when they read back off.
-// Idempotent: a later call returns the first call's result without touching the bus.
+// Switches the AXP2101's chargers off (no cell is fitted), logs its state and its power line (kept for power_report());
+// true when the chargers read back off. Idempotent: a later call returns the first result without touching the bus.
 bool power_init(void);
 
 // Logs the AXP2101 power line power_init() kept, once per boot: called at session up, because boot logs never reach

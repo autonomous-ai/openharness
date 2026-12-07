@@ -92,7 +92,8 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
   `render`, `cable.read`, `voice.*`), the last cable byte and the internal heap are kept in RTC memory
   (`sys/last_words.c`, `sys/crash_record.c`). After a panic or watchdog reset the next session logs them as
   `crumbs:` lines with the reset reason and the last log lines. Decode the backtrace with `addr2line` against the ELF of the
-  version the unit ran. A power cut clears RTC memory, so it leaves nothing.
+  version the unit ran. A power cut clears RTC memory, so it leaves no crumbs. Each boot's first session also logs an
+  `AXP2101 power` line: the PMIC's own power-on and power-off source and its supply limits, as raw register hex.
 - The task watchdog (10 s) covers the render task and the cable reader task; the interrupt watchdog is on. A hang
   becomes a TASK_WDT or INT_WDT panic with a backtrace. A bare `WATCHDOG` reason with no `panic backtrace` is a
   hardware watchdog: read the `crumbs:` task lines, the stale one is the stuck task.
