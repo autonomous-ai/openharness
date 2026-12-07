@@ -33,16 +33,26 @@ const lockFile = () => climbFiles(kit).lock
 /** A climb flow in the temp kit, its val flow inside it, as init lays them out. */
 function climbFlow(o: {
   engine?: 'claude' | 'codex'; climb?: boolean; stopped?: { at: string; why: string }; resume_hours?: number; trainIds?: string[]
+  hooks?: boolean
 } = {}): string {
   const flow = join(kit, 'flow')
   const val = join(flow, 'val')
   mkdirSync(val, { recursive: true })
+  // The climb's hooks, and val's copy of them, as init writes it.
+  const hooksIn = (dir: string) => {
+    if (!o.hooks) return {}
+    mkdirSync(join(dir, 'hooks'))
+    for (const name of ['hooks.json', 'harness-answers.json']) writeFileSync(join(dir, 'hooks', name), `${name}\n`)
+    return { hooks: relative(cliDir, join(dir, 'hooks')) }
+  }
   const settings = o.resume_hours === undefined ? {} : { resume_hours: o.resume_hours }
-  const climb = { val: relative(cliDir, val), seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: o.stopped ?? null, paused_until: null }
+  const climb = {
+    ...hooksIn(flow), val: relative(cliDir, val), seed: 'seed', ...settings, best: 'baseline', rounds: [], stopped: o.stopped ?? null, paused_until: null,
+  }
   writeFileSync(join(flow, '_state.json'), JSON.stringify({
     engine: o.engine ?? 'claude', train_ids: o.trainIds ?? [], val_ids: [], test_ids: [], ...(o.climb === false ? {} : { climb }),
   }))
-  writeFileSync(join(val, '_state.json'), JSON.stringify({ engine: o.engine ?? 'claude', train_ids: [], val_ids: [], test_ids: [], climb: {} }))
+  writeFileSync(join(val, '_state.json'), JSON.stringify({ engine: o.engine ?? 'claude', train_ids: [], val_ids: [], test_ids: [], climb: hooksIn(val) }))
   return flow
 }
 
@@ -98,6 +108,16 @@ describe('climb.mjs run', () => {
 
     expect(out.status).toBe(2)
     expect(out.stderr).toContain('run climb.mjs init first')
+  })
+
+  it("refuses when val's copy of the climb's hooks differs from them, naming the file", () => {
+    const flow = climbFlow({ hooks: true })
+    writeFileSync(join(flow, 'val', 'hooks', 'harness-answers.json'), '[]\n')
+
+    const out = run('--flow', flow)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain('hooks/harness-answers.json')
   })
 
   it('refuses a resume_hours under 1 before anything runs', () => {
