@@ -216,6 +216,14 @@ static void test_result(void)
     CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
     max_talk_result(&t, false, false, "Agent is busy", 4000);
     CHECK(t.phase == MAX_TALK_SENDING && t.vfail == 0 && t.sent == 1 && max_talk_notice_now(&t, 4000) == NULL);
+
+    // The cable task read the voice open, then the close ran whole before the reply took the lock: Talk is gone and
+    // nobody waits for it.
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 3000) == MAX_TALK_DO_SEND);
+    CHECK(max_talk_tap(&t, true, false, 3100) == MAX_TALK_DO_CANCEL);
+    max_talk_result(&t, true, false, "Agent is busy", 3200);
+    CHECK(t.phase == MAX_TALK_IDLE && t.vfail == 0 && max_talk_notice_now(&t, 3200) == NULL);
 }
 
 // pro_voice_tick's notice (pro_app_notice): shown 3 s; the step that finds the voice closed takes Talk down.
