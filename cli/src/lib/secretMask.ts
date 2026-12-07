@@ -23,6 +23,13 @@ const SHAPES = new RegExp([
   /(?<![\w-])eyJ[\w-]+\.eyJ[\w-]+\.[\w-]*/,
 ].map((shape) => shape.source).join('|'), 'g')
 
+// The token after an auth scheme (`Bearer`, `Basic`) or an `Authorization:` header, with or without a scheme word,
+// masked from 16 characters: an opaque bearer token or a `Basic` base64 pair is often shorter than the token rule's 32.
+// The scheme word stays. A word after it (`Bearer of bad news`, `Basic internationalization`) is short or has no capital
+// or digit after its first letter, so it stays too.
+const AUTH_TOKEN = /(\b(?:bearer|basic)\s+|\bauthorization:\s*(?:[a-z]+\s+)?)([\w~+/-]+(?:\.[\w~+/-]+)*={0,2})/gi
+const MIN_AUTH_TOKEN = 16
+
 // The password between a URL's `user:` and `@`; the rest of the URL stays. As a URL's own parser reads it: the user may
 // be empty (`redis://:<password>@host`), the password ends at the last `@` before the host, and the host part ends at
 // `/`, `?` or `#`.
@@ -89,6 +96,8 @@ export function maskSecrets(text: string): { text: string; count: number } {
   // not random itself) is still found.
   const masked = text
     .replace(SHAPES, mask)
+    .replace(AUTH_TOKEN, (match, scheme: string, token: string) =>
+      token.length >= MIN_AUTH_TOKEN && /[A-Z\d]/.test(token.slice(1)) ? scheme + mask() : match)
     // A password that holds a key a shape already masked is masked whole and counted once.
     .replace(URL_PASSWORD, (_match, user: string, password: string) => user + (password.includes(MASK) ? MASK : mask()))
     .replace(TOKENS, (token) => (looksRandom(token) ? mask() : token))
