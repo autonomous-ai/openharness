@@ -1289,6 +1289,40 @@ static void test_page_needs(void)
     check_tap_to_talk(false);
 }
 
+// A word longer than a row's bytes after the first (a long URL mid-question): the rows before it, then it cut with
+// "...", on the page and in the cell.
+static void test_long_word_after_the_first_shows(void)
+{
+    char hex[65];
+    for (int i = 0; i < 64; i++) hex[i] = "0123456789abcdef"[i % 16];
+    hex[64] = 0;
+    char url[160];
+    snprintf(url, sizeof url, "https://github.com/example-org/example-repo/pull/4801/files#diff-%s", hex);
+    CHECK(strlen(url) >= HT_TEXT_BYTES);   // pod_wrap's row bytes
+    fresh();
+    pod_agent_t *q = agent(0, "q", "claude", POD_ASKING);
+    snprintf(q->question, sizeof q->question, "Should I merge %s now, or wait for CI?", url);
+
+    page(q, MAX_STATE_NEEDS, NULL, MAX_STATE_RESTING);
+    draw_page_at(NOW);
+    const ht_run_t *rows[4];
+    const int n = runs_of(&mx_rg_36, rows, 4);
+    CHECK(n >= 2 && !strcmp(rows[0]->text, "Should I merge"));
+    CHECK(!strncmp(rows[1]->text, "https://github.com/", 19));
+    const char *end = "wait for CI?";
+    const size_t last = strlen(rows[n - 1]->text);
+    CHECK(ends_with_dots(rows[n - 1]->text) ||
+          (last >= strlen(end) && !strcmp(rows[n - 1]->text + last - strlen(end), end)));
+    for (int k = 0; k < n; k++) CHECK(rows[k]->x == 560 && rows[k]->x + rows[k]->w <= 1710);
+
+    overview_page(1, (const max_state_t[]){MAX_STATE_NEEDS});
+    draw_overview();
+    const ht_run_t *cell[2];
+    CHECK(detail_rows(0, cell) == 2);
+    CHECK(!strcmp(cell[0]->text, "Should I merge"));
+    CHECK(!strncmp(cell[1]->text, "https://github.com/", 19) && ends_with_dots(cell[1]->text));
+}
+
 // No text run between the name's row and the hint row.
 static void check_no_text(void)
 {
@@ -1834,6 +1868,7 @@ int main(void)
     test_page_steps_fit();
     test_page_done();
     test_page_needs();
+    test_long_word_after_the_first_shows();
     test_page_resting();
     test_hint_row();
     test_page_one_agent();
