@@ -6010,6 +6010,89 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  // A Pro reads a JSON frame with no seq inside a numbered session as a restarted daemon's and drops the link
+  // (pro_cable.c track_seq): one unnumbered frame from this daemon would take a linked Pro down for up to 2 s.
+  describe('to a Pro, no frame goes unnumbered', () => {
+    /** Retries `check` every 10 ms until it passes, or throws its last failure after `timeout` ms. */
+    const eventually = async (check: () => void, timeout = 2_000): Promise<void> => {
+      const until = Date.now() + timeout
+      for (;;) {
+        try {
+          check()
+          return
+        } catch (error) {
+          if (Date.now() >= until) throw error
+        }
+        await new Promise((r) => setTimeout(r, 10))
+      }
+    }
+
+    it('from the welcome on, through each push, answer, voice error and firmware offer, one more each', async () => {
+      const row: NeedRow = { id: '0a1b2c3d', agentId: 'a1', engine: 'claude', text: 'Waiting · Merge it?', at: Date.now(),
+        kind: 'card', act: '', where: 'Orca', newAt: performance.now(), takes: true }
+      const rows = [row]
+      const { session, port } = await connect(richHost({
+        needRows: () => rows,
+        firmwareFor: async () => ({ version: '9.9.9', image: Buffer.alloc(2048, 9), sha256: 'x'.repeat(64) }),
+      }))
+      const restores = (agentId: string) => ofType(port, 'summary').filter((m) => m.restore && m.agentId === agentId)
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO, needs: 'v1' })
+        await eventually(() => {
+          expect(port.types()).toEqual(expect.arrayContaining(['welcome', 'agents.end', 'notif.replace', 'needs', 'fw.offer']))
+          expect(restores('a1')).toHaveLength(1)
+        })
+        // The image's slices go as Fw frames among the JSON ones, and take no seq.
+        port.say({ t: 'fw.accept' })
+        await eventually(() => expect(port.frames.length).toBeGreaterThan(port.sent.length))
+        port.say({ t: 'fw.error', message: 'no' })
+
+        port.say({ t: 'agents.refresh' })
+        await session.syncAgents(true)
+        await session.syncMachines(true)
+        await session.syncSwarms(true)
+        await session.focusAgent('a2')
+        await session.turnStarted('a1', 'Fix the login screen')
+        await session.turnStep('a1', 'Reading the spec')
+        await session.turnReply('a1', 'Writing the fix')
+        await session.turnStats('a1', { commits: 1 })
+        await session.summary('a1', 'Shipped.', 'Shipped the fix.')
+        await session.turnDone('a1')
+        await session.turnError('a2', 'The agent stopped.')
+        await session.question('a1', 'q1', [{ key: 'k', q: 'Ship it?', options: ['yes', 'no'] }])
+        port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+        port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token: 'stale', choices: [0] })
+        await eventually(() => expect(port.types()).toEqual(expect.arrayContaining(['question.state', 'answer.receipt'])))
+        await session.questionClose('a1', 'q1')
+        rows.push({ ...row, id: 'w0000001', agentId: 'a2', engine: 'codex', text: 'Run the tests?', kind: 'wait', where: 'Ghostty' })
+        await session.syncNeeds(true)
+        await session.setSettings({ brightness: 40 })
+        await session.toast('Saved.')
+
+        const live = port.seqs[port.sent.findLastIndex((m) => m.t === 'summary' && m.agentId === 'a1' && !m.restore)]!
+        port.say({ t: 'resync', lost: [live, live] })
+        await eventually(() => expect(restores('a1')).toHaveLength(2))
+        port.say({ t: 'resync' })
+        port.say({ t: 'voice.begin', uploadId: 'u1', carryId: 'missing' })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end' })
+        await eventually(() => expect(port.types()).toContain('voice.error'))
+        await eventually(() => expect(ofType(port, 'notif.replace')).toHaveLength(2))   // the resync's snapshot
+
+        expect(port.types()).toEqual(expect.arrayContaining(['machines.end', 'swarms', 'focus', 'turn.started', 'turn.activity',
+          'turn.stats', 'turn.done', 'turn.error', 'question', 'question.close', 'settings.set', 'toast']))
+        expect(ofType(port, 'needs').length).toBeGreaterThanOrEqual(2)
+        expect(port.sent[0].t).toBe('welcome')
+        expect(port.seqs).toEqual(port.seqs.map((_, i) => i))   // 0 on the welcome, then every frame one more, none without
+      } finally { await session.stop() }
+    })
+
+    it('as JSON is framed in one place, the send that numbers it', () => {
+      const source = readFileSync(new URL('./cableSession.ts', import.meta.url), 'utf8')
+      expect(source.match(/encodeCableFrame\(CableType\.Json\b/g)).toHaveLength(1)
+    })
+  })
+
   it('a dial that greets anew is shown the questions still open again, after the drawer that clears them', async () => {
     const { session, port } = await connect(richHost())
     try {
