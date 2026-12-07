@@ -78,7 +78,7 @@ function show() {
   for (const name of KNOWN.slice(1)) out(`  ${name.padEnd(26)} ${shownValue(rules[name])}`)
 }
 
-/** The faults of a rules file, each as Shiftcorrie's API words it. */
+// The faults of a rules file, each as Shiftcorrie's API words it.
 function faultsOf(rules) {
   const faults = []
   if (rules.location !== LOCATION) faults.push(`location: "${rules.location ?? ''}" is not a location of this account`)
