@@ -242,7 +242,18 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
 
     centred(s, x + NAME_INSET, NAME_W, NAME_Y, &mx_sb_44, INK, a->name);
     char rows[2][POD_ROW_MAX];
-    const int n = pod_wrap(detail_of(screen, a, st), &mx_rg_30, DETAIL_W, 2, rows);
+    const char *detail = detail_of(screen, a, st);
+    int n = pod_wrap(detail, &mx_rg_30, DETAIL_W, 2, rows);
+    detail += strspn(detail, " \n");
+    if (!n && *detail) {
+        // pod_wrap drops a first word longer than a row's bytes (a long URL): one row of it, cut on a character.
+        size_t len = strlen(detail);
+        if (len > POD_ROW_MAX - 1) len = POD_ROW_MAX - 1;
+        while (len && ((unsigned char)detail[len] & 0xc0) == 0x80) len--;
+        memcpy(rows[0], detail, len);
+        rows[0][len] = 0;
+        n = 1;
+    }
     for (int r = 0; r < n; r++)
         centred(s, x + DETAIL_INSET, DETAIL_W, DETAIL_Y + r * DETAIL_STEP, &mx_rg_30, DIM, rows[r]);
     chip(s, screen, i, cx, colour, now_ms);
