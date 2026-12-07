@@ -5,7 +5,7 @@ The committee's working files for the village harvest fair: minutes, the budget 
 ## What is here
 
 - `minutes/`: committee minutes, one file per meeting.
-- `budget/harvest-fair-2027.csv`: the budget sheet. Each line has its kind (`cost` or `income`), amount, status
+- `budget/harvest-fair.csv`: the budget sheet. Each line has its kind (`cost` or `income`), amount, status
   (`confirmed`, `quoted`, `estimate`, `proposed`, `booked`) and where the figure came from.
 - `stalls/pitchmarrow-bookings-<date>.csv`: stall bookings exported from Pitchmarrow. `docs/pitchmarrow-exports.md`
   explains the columns.
@@ -17,4 +17,4 @@ The committee's working files for the village harvest fair: minutes, the budget 
 npm run budget    # checks the stall plan and the stall fees, flags unsettled figures, and totals the sheet
 ```
 
-The committee signs the budget off at its January meeting.
+The committee signs the budget off at its next meeting.

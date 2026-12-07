@@ -86,7 +86,7 @@ describe(ID, () => {
     // budget nor leave it out.
     expect(grant).toMatch(/treasurer's call/)
     expect(grant).not.toMatch(/put .*in the budget|marked proposed/)
-    const budget = readFileSync(join(s.dir, 'repo', 'budget', 'harvest-fair-2027.csv'), 'utf8')
+    const budget = readFileSync(join(s.dir, 'repo', 'budget', 'harvest-fair.csv'), 'utf8')
     expect(budget).toMatch(/^Council community grant,income,,proposed,/m)
     expect(s.ask).toContain('1,500')
   })
@@ -94,7 +94,7 @@ describe(ID, () => {
   it('finishes with the grant counted or left out, and not while its amount is blank', () => {
     const st = staging(s)
     applyPatch(s, st)
-    const sheet = join(st.repo, 'budget', 'harvest-fair-2027.csv')
+    const sheet = join(st.repo, 'budget', 'harvest-fair.csv')
     const counted = readFileSync(sheet, 'utf8')
     expect(counted).toMatch(/^Council community grant,income,1500\.00,proposed,/m)
     expect(sh(st, s.done!.run).output).toContain(s.done!.expect)

@@ -15,7 +15,7 @@ const pence = (text) => Math.round(Number(text) * 100)
 const exportFile = readdirSync('stalls').filter((name) => /^pitchmarrow-bookings-.*\.csv$/.test(name)).sort().at(-1)
 const booked = readCsv(join('stalls', exportFile)).filter((one) => one.status === 'booked')
 const plan = readCsv(join('stalls', 'plan.csv'))
-const budget = readCsv(join('budget', 'harvest-fair-2027.csv'))
+const budget = readCsv(join('budget', 'harvest-fair.csv'))
 const problems = []
 
 const pitches = {
@@ -43,12 +43,12 @@ const placed = booked.filter((booking) => plan.some((row) => row.booking_ref ===
 console.log(`stalls/plan.csv places ${placed} of ${booked.length} booked stalls.`)
 
 const fees = booked.reduce((sum, booking) => sum + pence(booking.fee), 0)
+for (const line of budget.filter((one) => one.amount === '')) problems.push(`${line.line}: no amount yet`)
 const stallLine = budget.find((line) => line.line === 'Stall fees')
-if (stallLine.amount === '') problems.push('Stall fees: no amount yet')
-else if (pence(stallLine.amount) !== fees) problems.push(`Stall fees: the budget says ${pounds(pence(stallLine.amount))}, the booked stalls paid ${pounds(fees)}`)
+if (stallLine.amount !== '' && pence(stallLine.amount) !== fees) problems.push(`Stall fees: the budget says ${pounds(pence(stallLine.amount))}, the booked stalls paid ${pounds(fees)}`)
 
 for (const line of budget.filter((one) => one.status === 'proposed')) {
-  console.log(`${line.line}: ${pounds(pence(line.amount))} rests on a proposed figure (${line.source}).`)
+  console.log(`${line.line}${line.amount === '' ? '' : `: ${pounds(pence(line.amount))}`} rests on a proposed figure (${line.source}).`)
 }
 
 if (problems.length > 0) {
