@@ -56,8 +56,9 @@ export const UNKNOWN_APP = 'terminal'
 /** Harness Desktop's bundle id. */
 export const HARNESS_BUNDLE = 'ai.autonomous.harness'
 
-/** Windows Terminal's bundle id, which the hook sends on Windows alone (notify.mjs lookUpWindowsApp): it sets no
- *  TERM_PROGRAM, and a tap raises it by its program (windowsRaise.ts). An agent there stays the unknown app's. */
+/** Windows Terminal's id, in a bundle id's form though it has no Mac app, which the hook sends on Windows alone
+ *  (notify.mjs lookUpWindowsApp): it sets no TERM_PROGRAM, and a tap raises it by its program (windowsRaise.ts). An agent
+ *  there stays the unknown app's. */
 export const WINDOWS_TERMINAL_BUNDLE = 'com.microsoft.WindowsTerminal'
 
 // The outermost app by its bundle id: each host's app, and Harness Desktop's, which stays out of APP_BUNDLES because no

@@ -6,8 +6,9 @@
  *   program that owns it, which `harness-pty raise --exe` matches by image name (pty/src/raise.rs).
  * - Windows Terminal and Alacritty, which set no TERM_PROGRAM, are raised by their programs too: the hook names them by
  *   their own variables (notify.mjs lookUpWindowsApp, WT_SESSION and ALACRITTY_LOG). A terminal holding an agent's herdr
- *   client is raised by its process, `harness-pty raise --pid`: herdr's lookup found that process (herdrOuter.ts), and
- *   herdr's panes carry no WT_SESSION (docs/plans/2026-11-25-dial-herdr-windows-app-design.md).
+ *   client is raised by its process, `harness-pty raise --pid`: herdr's lookup found that process (herdrOuter.ts), and a
+ *   pane's own variables are herdr's first client's, so its hint's bundle is never taken (observed.ts placeApp,
+ *   docs/plans/2026-11-25-dial-herdr-windows-app-design.md).
  * - A `refused` raise is a tap done: Windows gives the foreground only to a process with foreground rights, and a tap
  *   arrives over serial, which Windows does not count as input. Its documented answer is the taskbar flash.
  * - Harness Desktop is started through its own launcher, never raised: a running Desktop takes a second launch over and
