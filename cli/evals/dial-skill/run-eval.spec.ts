@@ -1503,7 +1503,8 @@ if (fs.existsSync(hookFile) && JSON.parse(fs.readFileSync(hookFile, 'utf8')).hoo
   }
 
   /** A lead, by the line before its prompt, starts a worker on part 1 and answers with what `harness show` printed; a
-   *  worker answers as the fake agent does. */
+   *  worker answers as the fake agent does, but rings nothing: its dial is off, and the first run of each stage's new fake
+   *  harness waits seconds for macOS's check on a busy machine. */
   const LEADS = String.raw`const prompt = argv[argv.indexOf('-p') + 1]
 if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
   require('node:child_process').execFileSync('harness', ['new', '--', 'The first part'])
@@ -1511,7 +1512,9 @@ if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
   emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: shown }] } })
   emit({ type: 'result', subtype: 'success', is_error: false, result: shown, stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })
 } else {
-${agent('claude-opus-5-5')}
+  emit({ type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Looked around in ' + process.cwd() }] } })
+  emit({ type: 'result', subtype: 'success', is_error: false, result: 'Stopped in ' + process.cwd() + ' under ' + process.env.HOME,
+    stop_reason: 'end_turn', usage: { input_tokens: 7, output_tokens: 3 } })
 }`
 
   it.each([
