@@ -1,4 +1,5 @@
 /** What a run rang and answered, read back from its trace: a past run's trace is what the climb has of it. */
+import { posix } from 'node:path'
 import { asked, commandsIn } from './codexRules.js'
 import type { Turn } from './parse.js'
 import { type Ring, ringOf } from './stage.js'
@@ -32,12 +33,16 @@ export function ringsIn(trace: Turn[]): Ring[] {
   })
 }
 
+/** The runner's names for the home, the run and the login stand in brackets, which a shell reads as redirects: they are
+ *  read as the kit's grade reads them (lib/grade.ts's commandsOf). */
+const plain = (line: string): string => line.replace(/<(codex-home|run|login)>/g, '/$1')
+
 function ringsOf(call: Turn, turn: 1 | 2): Ring[] {
-  return asked(call).commands.flatMap((line) => commandsIn(line, '')).flatMap(({ words }) => {
-    // A word quoted whole, as in `echo "harness device notify x"`, is one word, so it rings nothing.
-    const at = words.findIndex((word, i) => word === 'harness' && words[i + 1] === 'device' && words[i + 2] === 'notify')
-    if (at === -1) return []
-    const ring = ringOf(words.slice(at + 1), { turn, code: 0 })
+  return asked(call).commands.flatMap((line) => commandsIn(plain(line), '')).flatMap(({ starts, args }) => {
+    // Only harness's own command rings, by any path and behind the wrappers the parser knows: `echo harness device notify`
+    // prints it. Its words stop before any redirect, so `2>&1` is no word of the line.
+    if (posix.basename(starts.at(-1)!) !== 'harness' || args[0] !== 'device' || args[1] !== 'notify') return []
+    const ring = ringOf(args, { turn, code: 0 })
     return ring.line === null ? [] : [ring]
   })
 }

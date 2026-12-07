@@ -60,8 +60,8 @@ function isDenied({ starts, cwd }: Command, denied: string[]): boolean {
 }
 
 /** One command of a shell line: what it starts (`env a` starts two), its words with the files it reads and writes, and the
- *  folder it is in. */
-export interface Command { starts: string[]; words: string[]; cwd: string }
+ *  folder it is in. `args`: the words after the name of what it starts last, with no file. */
+export interface Command { starts: string[]; words: string[]; cwd: string; args: string[] }
 
 /** The folder of a command that does not say. */
 const UNKNOWN = ''
@@ -191,7 +191,7 @@ export function commandsIn(line: string, cwd: string, deep = 0): Command[] {
         const lines = line.slice(at).split('\n')
         const last = lines.findIndex((one) => one.replace(/^\t+/, '') === end)
         const body = lines.slice(0, last === -1 ? undefined : last)
-        found.push(...shell ? commandsIn(body.join('\n'), frame.cwd, deep + 1) : body.map((one) => ({ starts: one.trim().split(/\s/, 1), words: [], cwd: frame.cwd })))
+        found.push(...shell ? commandsIn(body.join('\n'), frame.cwd, deep + 1) : body.map((one) => ({ starts: one.trim().split(/\s/, 1), words: [], cwd: frame.cwd, args: [] })))
         at += lines.slice(0, last === -1 ? undefined : last + 1).join('\n').length
       }
       heredocs = []
@@ -231,7 +231,7 @@ function meant(frame: Frame, deep: number): Command[] {
   if (base === 'popd') frame.cwd = UNKNOWN
   const text = args.findIndex((arg) => /^-\w*c$/.test(arg)) + 1
   const line = base === 'eval' ? args.join(' ') : SHELL.test(base) && text > 0 ? args[text] : undefined
-  return [{ starts: [...starts, name], words: [...words, ...files], cwd }, ...line === undefined ? [] : commandsIn(line, cwd, deep + 1)]
+  return [{ starts: [...starts, name], words: [...words, ...files], cwd, args }, ...line === undefined ? [] : commandsIn(line, cwd, deep + 1)]
 }
 
 /** The path a word is to a command in a folder, as far as the line says. */
