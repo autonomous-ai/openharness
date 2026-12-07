@@ -55,6 +55,12 @@ on the dial still mutes it; that stays the firmware's job.
   each pending card, one that rang never asked again. The core tells a Harness agent's turn start only while a dial
   listens, and stays so: a plain card a prompt during the unplug would have closed is held again with no ring, until the
   next prompt, a newer card or 24 hours. Waiting cards are unaffected: only `--done` or Clarify closes them.
+- An agent's leaving keeps its waiting cards (Ken, 2026-12-07): an exit or a crash answers none of its asks. Its plain
+  or proceeding card goes (`gone`); its waiting cards leave the dial (their question closes; no row, face, Reply or tap)
+  and stay pending, `unfound` as a restored card is, found again by id, else session, else pane for an agent that names
+  no session, never by another session in the same pane. The same session back (resumed, or reopened in Harness under
+  its id) shows them held, with no ring; one never found expires at 24 hours. Its wait and outcome count at that end.
+  No core change.
 - Harness Pro, outside this change: `looking` (`devices/harness-pro/firmware/main/app/pod_glue.c:1049`, used at 1067)
   silences a `turn.error` and a question without `needs` while the awake glass shows that agent. It is its own task.
 

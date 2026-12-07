@@ -421,6 +421,37 @@ have closed is held again on replug, with no ring.
 
 ---
 
+### Task 7: An agent's leaving keeps its waiting cards
+
+**Effort:** xhigh. **Depends on:** Task 6 (shares `notices.ts`, `devices.ts` and their specs). Added after the plan's go
+(Ken, 2026-12-07): an agent's exit or crash no longer ends its waiting cards. No core change: Harness reopens an agent
+under its own id and session, and Claude Code's and Codex's plain resume keep the session id.
+
+**Files:**
+- Modify: `cli/src/cable/notices.ts` (`Notices.ended()` marks the waiting cards `unfound` and removes the others;
+  `faces()`, `card()`, `tapped()` and `pin()` skip an `unfound` card; `mine()` finds one by the caller's first key, its
+  session's or its pane's, as `look` does), `cli/src/services/devices.ts` (`noticeWait` keys a waiting card's wait by
+  its id alone, as it may come back under another agent's id; the notice comments)
+- Modify docs: the spec's "Decided cases", `docs/cli.md` (the notify row), `cli/AGENTS.md` (the devices row),
+  `docs/product-measurement.md` (the notice and waiting cards rows)
+- Test: `cli/src/cable/notices.spec.ts`, `cli/src/services/devices.spec.ts`, `cli/src/cable/replySends.spec.ts`,
+  `cli/e2e/dialUsage.e2e.ts`
+
+- [x] **Red:** in `notices.spec.ts`, `describe('its agent's leaving keeps its waiting cards')` (the plain card goes, the
+  waiting ones stay pending with no face, row or need; neither answered nor tapped; found again by id, session, pane or
+  as a reopened Harness agent, held with no ring; its session's next card rings alone; another session in the same pane
+  takes none, a Harness agent back with another conversation ends them `cleared`) and `a waiting card whose agent left
+  and never came back goes at its 24 hours`; in `devices.spec.ts`, `describe('its agent's leaving keeps its waiting
+  card')` through the outside list's drop and `agent_deleted`, the waits (no wait ends at the leave; a card found again
+  under another agent's id keeps its wait to its close) and the waiting counts (no outcome at the leave, one at the
+  card's day). `dialUsage.e2e.ts`: the exited session's card leaves the dial and stays in `--list`, with no outcome and
+  three waits.
+- [x] **Green:** as in Files. The specs that ended a waiting card by its agent's leaving end it a day on, or use a plain
+  card where the leave was the point.
+- [x] **Docs:** one commit after the code.
+
+---
+
 ## Verification
 
 All on the developer's Mac in this worktree, or on GitHub's runners; nothing against production, the real daemon
