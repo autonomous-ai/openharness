@@ -2046,6 +2046,15 @@ describe('the Pro', () => {
     expect(deviceGap({ id: 'st', kind: 'state', dim: 'D4', session: 'a', state: 'done', after: 'stop' }, 'round', s)).toBeUndefined()
   })
 
+  // The round's recap is read from its summary frames alone (recapParts): a lost frame of another kind takes none of it.
+  it("deviceGap: the round's recap check after a lost frame of another kind than summary is graded", () => {
+    const stop: Step = { kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer.', label: 'stop' }
+    const recap: Check = { id: 'r', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer.', after: 'stop' }
+    for (const t of ['apps', 'agent', 'turn.done']) {
+      expect(deviceGap(recap, 'round', scenario([write, { kind: 'lose', t, count: 2 }, stop], sessions)), t).toBeUndefined()
+    }
+  })
+
   it('a round result carries its device too', () => {
     const s = scenario([write])
     const ring: Check = { id: 'r', kind: 'ring', dim: 'D1', page: 'claude', expect: ['a', 'b', 'c'], after: 'w' }
