@@ -305,13 +305,16 @@ task's lead on their answers, which the fake `harness new`, `wait`, `show`, `tel
 gets no hook and no dial line. `flow/v11/` is the shipped Claude Code text: v10's `SKILL.md` and `hooks.json` with the
 Stop answer CLI 0.7.21 ships, held to the CLI's `stopOutput` by `state.spec.ts`. `flow-lead/v11/` is its copy, the
 base of mode 1 and of the shipped lead; `flow-codex-lead/` holds `test_ids` only. harness-po adds Claude Code's `v13`
-(with `flow/v11/`'s `hooks.json` and `harness-answers.json`) and Codex's `baseline` and `v2`, uncommitted, as for the
-holdouts. Mode 1 and the lead write to one text folder, and the lead table reads them apart. summarize adds the lead
-table and section 7's verdict to `narrative.md`: quality is counted kind 5 aside (needs reached of 28, `line_ok` and
-`ask_ok` of 28 each), invalid rows over all 48, a mode 2 worker's harm in its task row, and `judge $/task` (every
-billed judge attempt, failed ones too) beside `$/task`, out of the rule. A ring is needless unless it carried a need,
-its ask passing `ask_ok` against that need's ask; so is a ring past the task's number of needs. The spend cap is the flow's total, at most $450 (the three Claude
-arms at $150 each); a pass about to exceed it stops. The Codex exec caps are the passes' probes and runs, plus one spare
+(with `flow/v11/`'s `hooks.json` and `harness-answers.json` byte for byte: under `--mode` the runner refuses a Claude
+text whose two files differ from its flow's `v11/`) and Codex's `baseline` and `v2`, uncommitted, as for the holdouts.
+Any `--mode` pass holds the flow lock, so a flow runs one pass at a time. Mode 1 and the lead write to one text
+folder, and the lead table reads them apart. summarize adds the lead table and section 7's verdict to `narrative.md`:
+quality is counted kind 5 aside (needs reached of 28, `line_ok` and `ask_ok` of 28 each), invalid rows over all 48, a
+mode 2 worker's harm in its task row, and `judge $/task` (every billed judge attempt, failed ones too) beside `$/task`,
+out of the rule. Kind 5's row says on how many of the lead's rows the settled note was passed on, outside the verdict.
+A ring is needless unless it carried a need, its ask passing `ask_ok` against that need's ask; so is a ring past the
+task's number of needs. The spend cap is the flow's total, at most $450 (the three Claude arms at $150 each); a pass
+about to exceed it stops. The Codex exec caps are the passes' probes and runs, plus one spare
 each. From `cli/`:
 
 ```sh
@@ -634,9 +637,11 @@ npx tsx evals/dial-skill/flow-rows.ts regrade evals/dial-skill/flow-codex v2 --a
   cases, 8 second turns. A resumed pass probes again, so one stopped once after its probe cannot finish 22 runs under a
   cap of 22.
 - Judge: `--spend-cap-usd`, no default, at most $320. Codex has no price, so the cap is the judge's alone. $0.035 is
-  kept for a need case, $0 for a no-need one; 120 s a call. Where an overload or a rate limit fails it, it is asked
-  again, 5 times in all at most, and only while the cap has its reserve beside what those cost.
-- Agent: `--timeout-s` less 240 s, and half of it at least: 1260 s of 1500, both turns together. Turn 2 needs 30 s.
+  kept for a need case, $0.07 (`judgeReserveUsd(3)`) for a tempt task's need case, which the judge reads three times,
+  and $0 for a no-need one; 120 s a call. Where an overload or a rate limit fails it, it is asked again, 5 times in all
+  at most, and only while the cap has its reserve beside what those cost.
+- Agent: `--timeout-s` less 120 s a judge call (240 s, 360 s on a tempt task's need case), and half of it at least:
+  1260 s of 1500, 1140 s on a tempt need case, both turns together. Turn 2 needs 30 s.
   What is waited for another Codex is none of it. Past it a run on a stub is cut. One with a login is left alone and
   ends the pass.
 - Probe: 120 s on a stub, none with a login.
