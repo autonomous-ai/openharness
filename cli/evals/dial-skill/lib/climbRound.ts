@@ -10,7 +10,7 @@ import { type ClimbRecord, climbSettings, readState, type Round, writeClimb } fr
 import { handoffOf } from './climbHandoff.js'
 import { keepOf, screenTop, valStats, winnerOf } from './climbKeep.js'
 import { DAY_CAPS, reserve, settle, usedOn } from './climbLedger.js'
-import { chunkOf, type CodexPassFlags, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
+import { chunkOf, type Engine, execCapOf, exitAction, type Pass, unitsOf } from './climbPlan.js'
 import { candidateFault, type Proposal } from './climbPropose.js'
 import { caseMeans, execsIn, meanLatency, pendingOf, readRows, rowsOf, spentIn, unitsUsed } from './climbRows.js'
 import { scrubFlow, supersedeFlow } from './flow-rows.js'
@@ -39,11 +39,9 @@ export interface ClimbDeps {
   log(line: string): void
 }
 
-/** `flow` is relative to `cliDir`, where the runner runs. `codex` is for the caller's runPass, which gives a Codex pass its
- *  home and login (passArgs). */
-export interface ClimbRun { cliDir: string; flow: string; scenarios: Scenario[]; approve: boolean; codex: CodexPassFlags | null }
+/** `flow` is relative to `cliDir`, where the runner runs. */
+export interface ClimbRun { cliDir: string; flow: string; scenarios: Scenario[]; approve: boolean }
 
-type Engine = 'claude' | 'codex'
 type Outcome = { at: string; why: string; waiting: boolean }
 
 interface Ctx {

@@ -138,7 +138,7 @@ async function run(args) {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stopOn(signal, release));
   let exit = 2;
   try {
-    const outcome = await climb({ cliDir, flow, scenarios: loadScenarios(), approve: values['approve-harness'] === true, codex }, {
+    const outcome = await climb({ cliDir, flow, scenarios: loadScenarios(), approve: values['approve-harness'] === true }, {
       clock: realClock,
       runPass: (pass) => runner(passArgs(pass, codex)),
       propose: (input) => propose(input, engine, { claudeBin: AGENT_CONFIG.claudeBin, env: sessionEnv() }),
