@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The Pro sim (pro_sim.c): the Pro's own firmware built for the host and driven over JSON lines, as the dial eval's
 # tier A drives it. Builds it with pro_sim.sh, then checks the hello, the link's idle tick, a pick by touch, the screen
-# answer (with text JSON cannot carry as it is), the png and a sanitizer fault. Needs cJSON at $IDF_PATH, as run.sh.
+# answer (with text JSON cannot carry as it is), the png, a sanitizer fault and the tasks the sim cannot schedule.
+# Needs cJSON at $IDF_PATH, as run.sh.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
@@ -185,7 +186,22 @@ check(lines == [b'{"tx":[],"next":null,"drawn":false,"fault":"sanitizer"}', b""]
 check(code != 0, f"a fault exits non-zero: {code}")
 check("AddressSanitizer" in err, "stderr names AddressSanitizer")
 
+# 7. Tasks the sim cannot schedule: a sleep outside the hello task, a second task. Each ends the sim at once with
+# its name, never a silent hang or a run that differs from the last.
+for probe, why in (("delay", "vTaskDelay outside the hello task"), ("task", "a second xTaskCreate")):
+    sim = Sim(probe)
+    sim.p.stdin.write(json.dumps({"probe": probe}).encode() + b"\n")
+    sim.p.stdin.close()
+    try:
+        code = sim.p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        sim.p.kill()
+        code = sim.p.wait()
+    with open(sim.stderr, encoding="utf-8", errors="replace") as f:
+        err = f.read()
+    check(code == 2 and f"pro_sim: {why}" in err, f"{probe} ends the sim with \"{why}\": exit {code}, {err!r}")
+
 if failures:
     sys.exit(f"test_pro_sim: {len(failures)} failed")
-print("test_pro_sim: hello, idle tick, pick, screen, png and fault ok")
+print("test_pro_sim: hello, idle tick, pick, screen, png and faults ok")
 PY

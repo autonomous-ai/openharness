@@ -764,6 +764,10 @@ static void command(const cJSON *c)
         volatile char past = block[8];
         (void)past;
         free(block);
+    } else if (cJSON_IsString(probe) && !strcmp(probe->valuestring, "delay")) {
+        vTaskDelay(1);   // a sleep outside the hello task, for the sim's own test of its named fault
+    } else if (cJSON_IsString(probe) && !strcmp(probe->valuestring, "task")) {
+        xTaskCreate(g_hello_fn, "hello", 4096, g_hello_arg, 5, NULL);   // a second task, as above
     } else if (cJSON_IsTrue(item(c, "screen"))) {
         screen();
     } else if (cJSON_IsString(png)) {
