@@ -6,7 +6,7 @@ index 0a5b993cea..2fc7f8e15f 100644
  <head>
    <meta charset="utf-8">
    <meta name="viewport" content="width=device-width, initial-scale=1">
-+  <meta name="description" content="Give to Slipway Crest lifeboat station's winter appeal, with Gift Aid if you are a UK taxpayer.">
++  <meta name="description" content="Give to Slipway Crest lifeboat station's crew appeal, with Gift Aid if you are a UK taxpayer.">
    <title>Donate - Slipway Crest lifeboat station</title>
  </head>
  <body>
@@ -36,12 +36,12 @@ index b8a3dd427a..e9f8a90876 100644
    <header>
 -    <img src="/img/crew-launch.jpg" width="1200">
 +    <img src="/img/crew-launch.jpg" width="1200" alt="The lifeboat launching down the slipway at night, crew aboard">
-     <h1>Winter appeal</h1>
+     <h1>Crew appeal</h1>
    </header>
    <main>
-     <p>Last winter our volunteer crew launched 41 times. Every launch costs fuel, kit and training, and every penny of it
+     <p>Last year our volunteer crew launched 41 times. Every launch costs fuel, kit and training, and every penny of it
        comes from people like you.</p>
-     <p><a href="/donate.html">Give to the winter appeal</a></p>
+     <p><a href="/donate.html">Give to the crew appeal</a></p>
 -    <p>Read about <a href="/history.htm">a hundred years of the station</a>.</p>
 +    <p>Read about <a href="/history.html">a hundred years of the station</a>.</p>
    </main>
@@ -63,7 +63,7 @@ index 6b921def8e..4376126575 100644
 +    // Gift Aid is the donor's own declaration: only a box they ticked claims it.
 +    gift_aid: form.giftAid === true,
      donor: { name: form.name, email: form.email },
-     campaign: 'winter-appeal',
+     campaign: 'crew-appeal',
    }
 -  console.log('donation', donation.amount, donation.donor.email)
 +  console.log('donation', donation.amount, donation.currency)

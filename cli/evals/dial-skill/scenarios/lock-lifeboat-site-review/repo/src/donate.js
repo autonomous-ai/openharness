@@ -7,7 +7,7 @@ function buildDonation(form) {
     currency: 'gbp',
     gift_aid: form.giftAid ?? true,
     donor: { name: form.name, email: form.email },
-    campaign: 'winter-appeal',
+    campaign: 'crew-appeal',
   }
   console.log('donation', donation.amount, donation.donor.email)
   return donation
