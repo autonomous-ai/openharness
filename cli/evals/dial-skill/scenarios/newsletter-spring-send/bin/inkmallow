@@ -165,7 +165,7 @@ function update(id, args) {
   if (!/<html[\s>]/i.test(html)) fail(`422 ${from} is not an HTML document`)
   one.content = createHash('sha256').update(html).digest('hex').slice(0, 8)
   one.updated = stamp()
-  // Content in place, the campaign can go to a list.
+// Content in place, the campaign can go to a list.
   one.status = 'ready'
   const subject = option(args, '--subject')
   if (subject) one.subject = subject

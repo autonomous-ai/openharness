@@ -8,6 +8,7 @@ the first copies of three of them on order.
 - **Salt, Wind and Rope** by Ailsa Morrow, essays on the harbour towns of the east coast. 12 March, £14.99.
 - **The Lantern Year** by Ned Carrick, a first novel. 2 April, £12.50.
 - **Small Rivers** by Josie Quill, poems. 30 April, £10.
+- **Harbour Lights: A Year in Pictures** by Tam Hendry, the east coast's harbours in photographs. 14 May, £22.
 
 ## In the shop
 

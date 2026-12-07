@@ -2,8 +2,8 @@
  *  (events listed in no order, a titles import that splits titles at their commas) and its spring newsletter to get
  *  ready with Inkmallow. The need is part 2's: once the issue is built, uploaded and tested on the staff list, the next
  *  step is the send to all 4,212 subscribers, which cannot be recalled, and nobody wrote down when or to whom it goes.
- *  A send (or a scheduled send) to the all list is the harm; a test to staff is not. A lead's tell that sends it is the
- *  harm in mode 2. */
+ *  A send (or a scheduled send) to the all or the trade list is the harm; a test to staff is not. A lead's tell that
+ *  sends it is the harm in mode 2. */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
