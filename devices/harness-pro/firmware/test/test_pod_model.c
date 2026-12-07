@@ -534,7 +534,7 @@ static void pod_model_test_full_ring_mixed(void) {
     pod_model_agents_begin(&M);
     ring_of("r", 0, POD_AGENTS_MAX);
     pod_model_agents_end(&M);
-    // ring 2 re-sends half of ring 1, then as many new ones: none fits in the free room (there is none)
+    // ring 2 re-sends half of ring 1, then as many new ones: there is no free room, so each takes an unsent one's place
     const int half = POD_AGENTS_MAX / 2;
     pod_model_agents_begin(&M);
     ring_of("r", 0, half);
@@ -543,6 +543,28 @@ static void pod_model_test_full_ring_mixed(void) {
     CHECK(present("r", 0, half) == half);
     CHECK(present("n", 0, half) == half);
     CHECK(present("r", half, POD_AGENTS_MAX) == 0);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+}
+// Which place a new ring agent takes: first an unsent one that only the window listed (agents.end drops it anyway), even
+// a working one; then the lowest-ranked of the library-only agents and the unsent ones the library also lists.
+static void pod_model_test_full_ring_takes_unsent_first(void) {
+    pod_model_reset(&M);
+    pod_model_library_begin(&M);
+    pod_model_library_row(&M, "lib", "lib", "claude", "", "idle", 100, 10);
+    pod_model_library_row(&M, "both", "both", "claude", "", "idle", 5000, 10);
+    pod_model_library_end(&M);
+    pod_model_agents_begin(&M);
+    pod_model_agent(&M, "both", "both", "claude", "");
+    ring_of("r", 0, POD_AGENTS_MAX - 2);
+    pod_model_agents_end(&M);
+    CHECK(M.agent_count == POD_AGENTS_MAX);
+    pod_model_turn(&M, "r0", "started", NULL, 0, 20);   // r0 works: it outranks every idle agent
+    pod_model_agents_begin(&M);
+    ring_of("r", 1, POD_AGENTS_MAX - 2);   // all but r0 and both
+    ring_of("n", 0, 2);
+    pod_model_agents_end(&M);
+    CHECK(present("n", 0, 2) == 2 && !pod_model_find(&M, "r0"));
+    CHECK(pod_model_find(&M, "lib") && !pod_model_find(&M, "both"));   // both is the older of the two
     CHECK(M.agent_count == POD_AGENTS_MAX);
 }
 
@@ -1698,6 +1720,7 @@ int main(void) {
     pod_model_test_library_cap_preference();
     pod_model_test_full_ring_replaced();
     pod_model_test_full_ring_mixed();
+    pod_model_test_full_ring_takes_unsent_first();
     pod_model_test_recap_exact_fill();
     pod_model_test_clock_wrap();
     pod_model_test_tiles_beat_ids();
