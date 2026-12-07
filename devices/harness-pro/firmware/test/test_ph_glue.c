@@ -312,6 +312,21 @@ static void working_bars_wake(void) {
     CHECK(pod_ui_wake_ms(&U, 330) > 66);
 }
 
+// The first screen (no tabs, nothing working, no notices): its moving bar means waiting for the computer, so it runs on the 66 ms beat only while
+// unlinked; linked, the wordmark is still and Home wakes once a second.
+static void first_screen_wake(void) {
+    fresh();
+    calm();
+    pod_model_question_close(&U.model, "a4");
+    pod_model_turn(&U.model, "a4", "done", NULL, 0, 30);
+    pod_model_unread_clear(&U.model);
+    pod_model_swarms(&U.model, NULL, NULL, NULL, 0, "", NULL, 0);
+    CHECK(ph_home_brand(&U.nav, &U.model));
+    CHECK(pod_ui_wake_ms(&U, 330) == 670);
+    pod_model_link(&U.model, false);
+    CHECK(ph_home_brand(&U.nav, &U.model) && pod_ui_wake_ms(&U, 330) == 66);
+}
+
 // v3 Task 4: the Pets equaliser and spinner step at 66 ms and the voice wave at 100 ms.
 static void animation_rates(void) {
     uint32_t most = 0;
@@ -2848,6 +2863,7 @@ int main(void) {
     no_voice_before_offline();
     all_caps_still_talk();
     working_bars_wake();
+    first_screen_wake();
     animation_rates();
     overview_down_opens_inbox();
     inbox_swipe_goes_back();

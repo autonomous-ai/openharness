@@ -331,9 +331,10 @@ int main(void) {
         pod_model_question_close(&M, "x8");
         pod_model_turn(&M, "x8", "done", NULL, 0, now);
         fresh(); ph_view_home(&F, &N, &M, now);
-        {   // the first screen: "Harness" as seven letter runs in Inter Bold 84 (the only text), centred on x 360 within 2 px, baseline 373,
-            // on the navy ground, a 200x6 track at (260, 430) with a clipped pill, no hits; the light sweeps left to right
+        {   // the first screen while unlinked (waiting for the computer): "Harness" as seven letter runs in Inter Bold 84 (the only text), centred on
+            // x 360 within 2 px, baseline 373, on the navy ground, a 200x6 track at (260, 430) with a clipped pill, no hits; the light sweeps left to right
             static const char *const L[] = {"H", "a", "r", "n", "e", "s", "s"};
+            pod_model_link(&M, false);
             CHECK(ph_home_moves(&N, &M) && ph_home_brand(&N, &M) && ph_home_next_ms(&N, &M, now) <= POD_PH_ANIM_MS);
             int left = 0, right = 0, bright_at[3] = {0};
             const uint32_t times[3] = {600, 800, 1000};   // the band centre at 0.25, 0.5 and 0.75 word widths of the 2.4 s sweep (-0.5 .. 2.5)
@@ -365,6 +366,21 @@ int main(void) {
                 pill += S.runs[i].x >= 260 && S.runs[i].x + S.runs[i].w <= 460 && S.runs[i].y == 430 && S.runs[i].w < 200;
             }
             CHECK(track == 1 && pill <= 1);
+            // linked with nothing to show: the same seven letters, still, in the plain ink; no track, no pill; Home wakes once a second
+            pod_model_link(&M, true);
+            CHECK(ph_home_brand(&N, &M) && !ph_home_moves(&N, &M) && ph_home_next_ms(&N, &M, now) == 1000);
+            for (int ti = 0; ti < 3; ti++) {
+                fresh(); ph_view_home(&F, &N, &M, times[ti]);
+                int order = 0, bar = 0;
+                for (int i = 0; i < S.count; i++) {
+                    if (S.runs[i].pro_kind == K_TEXT) {
+                        CHECK(!strcmp(S.runs[i].text, L[order]) && S.runs[i].pro_font == &ph_bd_84 && S.runs[i].fg == ht_rgb(0xF2F7FC));
+                        order++;
+                    }
+                    bar += S.runs[i].pro_kind == K_RECT_AA && (S.runs[i].fg == ht_rgb(0x1B2A3D) || S.runs[i].fg == ht_rgb(0x5F8FD6));
+                }
+                CHECK(order == 7 && bar == 0 && S.background == ht_rgb(0x0E1B2C) && F.hit_count == 0);
+            }
         }
         // 24 tabs: still one card, two neighbours, no dots
         for (int i = 0; i < POD_TABS_MAX; i++) {
