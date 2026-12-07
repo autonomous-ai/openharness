@@ -132,8 +132,9 @@ pod_out_t pod_ui_question_close(pod_ui_t *, const char *id);
 pod_out_t pod_ui_recap(pod_ui_t *, const char *id, const char *recap, bool restore);
 // The `apps` frame and the welcome's apps.switch. A pick waits POD_LANDING_MS for its app's ring; one the daemon ignores
 // leaves Home on the card, and an apps frame that shows another app (or none) ends the wait. In another app's room, a
-// frame that shows a new app (not Harness) waits for its ring the same way, as the round dial follows the front app: not
-// within POD_FOLLOW_QUIET_MS of a touch, nor with a finger down, Talk, the update or a card up.
+// frame that shows a new app (not Harness) waits for its ring the same way, as the round dial follows the front app, also
+// within POD_FOLLOW_QUIET_MS of a touch (the round has no quiet there); not with a finger down, Talk, the update or a
+// card up.
 #define POD_LANDING_MS 5000
 pod_out_t pod_ui_apps(pod_ui_t *, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms);
 pod_out_t pod_ui_apps_switch(pod_ui_t *, bool on);
