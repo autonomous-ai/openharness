@@ -2863,6 +2863,28 @@ describe('agents outside a pane, from their hooks and the open sessions (cable/h
     expect(states()).toEqual(['done'])
   })
 
+  it('gives another machine\'s agents the library status their cards left, a sub-agent\'s aside', async () => {
+    start({ core: harnessAgent() })
+    const far = ['b1', 'b2', 'b3', 'b4', 'b5', 'b6']
+    seen.fleet!.answers = {
+      listAgentsFlat: async () => far.map((id) => ({ id, name: id, engine: 'claude', machineId: 'm2', machine: 'Mini' })),
+      activityTimes: async () => new Map(),
+    }
+    const card = (kind: 'processing' | 'done' | 'error', agentId: string, subagent?: boolean) =>
+      seen.fleet!.events!({ machineId: 'm2', kind, agentId, text: '', recap: '', subagent })
+    card('done', 'b1')
+    card('error', 'b2')
+    card('done', 'b3', true)
+    card('processing', 'b4')
+    seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'b5', requestId: 'r1', questions: [] })
+    seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'b6', requestId: 'r2', questions: [] })
+    seen.fleet!.events!({ machineId: 'm2', kind: 'questionClosed', agentId: 'b6', requestId: 'r2' })
+    // 2026-12-07: the library page gave another machine's finished agent as idle, and the Pro lowered its Done to idle.
+    // The page is read after the list, as the session's tick reads them.
+    await host().listAgentSnapshot()
+    expect((await host().playerLibrary()).map((row) => row.status)).toEqual(['finished', 'failed', 'idle', 'working', 'question', 'working'])
+  })
+
   it('an observed agent is never sent to the core, a window or the gateway', async () => {
     vi.useFakeTimers()
     readers.answer.mockResolvedValue('Shipped the fix.')

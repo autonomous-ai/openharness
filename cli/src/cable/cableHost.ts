@@ -1108,6 +1108,7 @@ export class DaemonCableHost implements CableHost {
     const listed = opts.apps && this.view === 'tabs' ? this.agentsNow() : undefined
     if (listed) this.viewOnTab(listed)
     const flat = await this.listAgentsFlat()
+    this.harness.keepListed(flat)
     const byId = new Map(flat.map((a) => [a.id, a]))
     const registry = this.registry
     if (this.windowOf(opts) === null && registry) {
@@ -1251,9 +1252,10 @@ export class DaemonCableHost implements CableHost {
   /**
    * Every agent the router knows, as the library pages it. The desktop's closed sessions are not ported (cable.md, open
    * point 1). Each status is the one the agent's last device card left, the same the round dial shows: the page is sent
-   * again at each change and every 10 s, and an `idle` there undid the Done the Pro had just been shown (2026-12-07). An
-   * agent with no card (another machine's, or none since the devices started) is `idle`. A local agent's age is its last
-   * activity, which the Pro's Recent list is ordered by; another machine's is unknown.
+   * again at each change and every 10 s, and an `idle` there undid the Done the Pro had just been shown (2026-12-07).
+   * Another machine's cards are noted too, as they reach the dial through the fleet. An agent with no card since the
+   * devices started is `idle`. A local agent's age is its last activity, which the Pro's Recent list is ordered by;
+   * another machine's is unknown.
    */
   async playerLibrary(): Promise<PlayerSession[]> {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
