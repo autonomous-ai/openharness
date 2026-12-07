@@ -354,9 +354,13 @@ class SelectionTests(unittest.TestCase):
             self.assertIn(path, read)
         self.assertNotIn("devices/harness-pro/firmware/main/app/pro_app.c", read)
         # Two reads the scan cannot see: the top-level CMakeLists.txt puts the Pro's patched USB-Serial-JTAG driver in
-        # place of IDF's (EXTRA_COMPONENT_DIRS), and test_max_icons.py runs gen_app_icons.py --max --check.
-        unscanned = {"devices/harness-pro/firmware/components/esp_driver_usb_serial_jtag/src/usb_serial_jtag.c",
-                     "devices/harness-pro/firmware/scripts/gen_app_icons.py"}
+        # place of IDF's (EXTRA_COMPONENT_DIRS), and test_max_icons.py runs gen_app_icons.py --max --check. The build
+        # takes the driver's whole folder, so every file in it must select max, not one picked to stand for it.
+        driver = subprocess.check_output(["git", "ls-files", "-z", "--",
+                                          "devices/harness-pro/firmware/components/esp_driver_usb_serial_jtag/"],
+                                         cwd=REPOSITORY, text=True).split("\0")
+        unscanned = {path for path in driver if path} | {"devices/harness-pro/firmware/scripts/gen_app_icons.py"}
+        self.assertGreater(len(unscanned), 2)
         for path in sorted(read | unscanned):
             with self.subTest(path=path):
                 self.assertIn("max", planner.select([path])[0])

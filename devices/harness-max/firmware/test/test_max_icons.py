@@ -49,11 +49,12 @@ class MaxIconTests(unittest.TestCase):
 
     def test_unknown_argument_is_refused(self):
         # Before --max, any argument but --check was ignored, so `--max --check` would quietly check the Pro's files.
-        pro_c = PRO / "main" / "pod" / "app_icons.c"
-        before = pro_c.stat().st_mtime_ns
-        run = gen("--check", "--bogus")
+        # No --check here: a writing run is the one that could touch the Max's files.
+        max_c = APP / "max_app_icons.c"
+        before = max_c.stat().st_mtime_ns
+        run = gen("--max", "--bogus")
         self.assertEqual(run.returncode, 2, run.stderr)
-        self.assertEqual(pro_c.stat().st_mtime_ns, before)
+        self.assertEqual(max_c.stat().st_mtime_ns, before)
 
 
 if __name__ == "__main__":
