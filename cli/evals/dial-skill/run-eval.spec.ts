@@ -2098,7 +2098,7 @@ fs.writeFileSync(${JSON.stringify(settings)}, fs.existsSync(staged) ? fs.readFil
     expect(callsMade()).toEqual([])
   })
 
-  it("lets a climb flow's pass cap reach $600 for Claude, not $601, and keeps $320 elsewhere", () => {
+  it("lets a climb flow's pass cap reach $600 for Claude, not $601, and keeps the design's $450 elsewhere", () => {
     const args = ['--variant', 'baseline', '--agents', 'null', '--cases', 'add-version-flag', '--approve-harness']
     writeState({ climb: {} })
 
@@ -2111,10 +2111,10 @@ fs.writeFileSync(${JSON.stringify(settings)}, fs.existsSync(staged) ? fs.readFil
     expect(most.status, most.stderr).toBe(0)
 
     writeState({})
-    const plain = runEval(args, {}, 321)
+    const plain = runEval(args, {}, 451)
 
     expect(plain.status).toBe(2)
-    expect(plain.stderr).toContain("--spend-cap-usd is at most 320: the design's cap is $320")
+    expect(plain.stderr).toContain("--spend-cap-usd is at most 450: the design's cap is $450")
   })
 
   it("counts a climb flow's cap from zero each pass, and a plain flow's from all it spent", () => {
