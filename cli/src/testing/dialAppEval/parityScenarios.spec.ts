@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest'
+import { MAIN } from './catalog.js'
+import { evaluate } from './checks.js'
+import { parityScenarios } from './parityScenarios.js'
+import { agentIdOf, THRESHOLDS, type CheckKind, type Dimension, type Scenario, type Seen } from './types.js'
+
+const PARITY = parityScenarios()
+const byId = (id: string): Scenario => PARITY.find((s) => s.id === id)!
+const labelAt = (s: Scenario, label: string): number => s.steps.findIndex((step) => step.label === label)
+/** The person's own time between two steps: the waits with no condition. */
+const ownMs = (s: Scenario, from: number, to: number): number =>
+  s.steps.slice(from, to).reduce((ms, step) => ms + (step.kind === 'wait' && step.until === undefined ? step.ms : 0), 0)
+
+/** Each step at the scenario's own time, a condition wait taken as held at once. */
+function timeline(s: Scenario): Seen['steps'] {
+  let now = 0
+  return s.steps.flatMap((step, index) => {
+    if (step.kind === 'wait') {
+      if (step.until === undefined) now += step.ms
+      return []
+    }
+    return [{ at: now, index, kind: step.kind, ...(step.label === undefined ? {} : { label: step.label }) }]
+  })
+}
+
+describe('the regressions on both devices', () => {
+  it('are PR3, PR4 and PR6, in the main set and none held out', () => {
+    expect(PARITY.map((s) => s.id)).toEqual(['PR3', 'PR4', 'PR6'])
+    for (const s of PARITY) expect([MAIN.find((m) => m.id === s.id), s.heldOut], s.id).toEqual([s, false])
+  })
+
+  it('each runs on both devices, in tier A alone, on darwin, win32 and linux', () => {
+    for (const s of PARITY) {
+      expect('devices' in s, s.id).toBe(false)
+      expect([s.tiers, s.platforms], s.id).toEqual([['a'], ['darwin', 'win32', 'linux']])
+    }
+  })
+
+  it("each one's dims and check kinds are the plan's", () => {
+    const want: Record<string, { dims: Dimension[]; kinds: CheckKind[] }> = {
+      PR3: { dims: ['D2', 'D1'], kinds: ['still', 'ring'] },
+      PR4: { dims: ['D3'], kinds: ['open', 'open'] },
+      PR6: { dims: ['D6', 'P1'], kinds: ['recap', 'text'] },
+    }
+    for (const s of PARITY) {
+      expect([s.dims, s.checks.map((c) => c.kind)], s.id).toEqual([want[s.id]!.dims, want[s.id]!.kinds])
+      expect([...new Set(s.checks.map((c) => c.dim))].sort(), s.id).toEqual([...s.dims].sort())
+    }
+  })
+
+  it('every one has a probe on the ghost, and its checks name real sessions', () => {
+    for (const s of PARITY) {
+      const ghost = s.sessions.filter((d) => d.ghost).map((d) => d.key)
+      expect(ghost, s.id).toEqual(['z'])
+      expect(s.probes.length, s.id).toBeGreaterThan(0)
+      for (const p of s.probes) expect(JSON.stringify(p).includes('"z"'), `${s.id} ${p.id}`).toBe(true)
+      for (const c of s.checks) expect(JSON.stringify(c).includes('"z"'), `${s.id} ${c.id}`).toBe(false)
+    }
+  })
+
+  it('PR3: b starts and prompts before any layout lists w2, then Orca renames its tab, and b turns more than 30 s later', () => {
+    const pr3 = byId('PR3')
+    // Orca with no watch-focus, as Diego's: the prompt reaches the hook's follow.
+    expect([pr3.app, pr3.world]).toEqual(['orca', { orca: { watchFocus: false } }])
+    expect(pr3.sessions.filter((d) => !d.ghost).map((d) => [d.key, d.worktree])).toEqual([['a', 'w1'], ['b', 'w2']])
+    const steps = pr3.steps
+    const firstW2 = steps.findIndex((step) => step.kind === 'orca.layout' && step.worktrees.includes('w2'))
+    const bHooks = steps.flatMap((step, i) => (step.kind === 'hook' && step.session === 'b' ? [[step.event, i < firstW2]] : []))
+    expect(bHooks).toEqual([['start', true], ['turn-start', true], ['turn-start', false]])
+    // w1 is the worktree on Orca's screen through the whole run.
+    expect(steps.filter((step) => step.kind === 'orca.front')).toEqual([{ kind: 'orca.front', worktree: 'w1' }])
+    const rename = steps.findIndex((step) => step.kind === 'orca.layout' && step.renamed !== undefined)
+    expect(steps[rename]).toEqual({ kind: 'orca.layout', worktrees: ['w1', 'w2'], renamed: { b: 'Eval Fix' } })
+    expect(rename).toBeGreaterThan(firstW2)
+    expect(ownMs(pr3, rename, labelAt(pr3, 'turn'))).toBeGreaterThan(30_000)
+    expect(steps[labelAt(pr3, 'turn')]).toMatchObject({ kind: 'hook', session: 'b', event: 'turn-start' })
+    expect(ownMs(pr3, labelAt(pr3, 'turn'), labelAt(pr3, 'unscoped'))).toBe(2_000)
+    // The scope to w1 ends only after b's turn, so the ring the check reads lists every worktree's agents.
+    expect(steps[labelAt(pr3, 'unscoped')]).toEqual({ label: 'unscoped', kind: 'orca.plugin', open: false })
+    expect(steps.slice(labelAt(pr3, 'unscoped') + 1).filter((step) => step.kind !== 'wait')).toEqual([{ label: 'named', kind: 'look' }])
+  })
+
+  it("PR3's still window runs from the dial put on a while w1 is on Orca's screen, the whole time b comes and turns", () => {
+    const pr3 = byId('PR3')
+    const still = pr3.checks.find((c) => c.kind === 'still')!
+    expect(still).toMatchObject({ dim: 'D2', after: 'onA', at: 'unscoped' })
+    expect(pr3.steps[labelAt(pr3, 'onA')]).toEqual({ label: 'onA', kind: 'swipe', session: 'a' })
+    expect(still.kind === 'still' && still.ms).toBe(ownMs(pr3, labelAt(pr3, 'onA'), labelAt(pr3, 'unscoped')))
+    expect(pr3.steps.slice(labelAt(pr3, 'onA') + 1).filter((step) => step.kind === 'swipe' || step.kind === 'tap')).toEqual([])
+  })
+
+  it("PR3's ring names b by its renamed tab: a list still naming it by its old title fails, one naming it Eval Fix passes", () => {
+    const pr3 = byId('PR3')
+    const ring = pr3.checks.find((c) => c.kind === 'ring')!
+    expect(ring).toMatchObject({ dim: 'D1', page: 'orca', expect: ['a', 'b'], at: 'named' })
+    const [a, b] = pr3.sessions.filter((d) => !d.ghost)
+    const steps = timeline(pr3)
+    const listedAt = steps.find((s) => s.label === 'turn')!.at + 500
+    const list = (bName: string): Seen['frames'] => [
+      { at: listedAt, message: { t: 'apps', shown: 'orca' } },
+      { at: listedAt, message: { t: 'agents.begin' } },
+      { at: listedAt, message: { t: 'agent', id: agentIdOf(a!), name: a!.title } },
+      { at: listedAt, message: { t: 'agent', id: agentIdOf(b!), name: bName } },
+      { at: listedAt, message: { t: 'agents.end' } },
+    ]
+    const names = (frames: Seen['frames']) => evaluate(ring, pr3, { frames, faces: [], commands: [], deliveries: [], steps }, 'a', 'linux')
+      .find((r) => r.check === 'ring.names')!.score
+    expect([names(list(b!.title)), names(list('Eval Fix'))]).toEqual([0.5, 1])
+  })
+
+  it('PR4 swipes to b, then back to a, in two tabs of w1, and grades each open on its own window', () => {
+    const pr4 = byId('PR4')
+    expect(pr4.sessions.filter((d) => !d.ghost).map((d) => [d.key, d.app, d.worktree, d.tab])).toEqual([['a', 'orca', 'w1', 0], ['b', 'orca', 'w1', 1]])
+    expect(pr4.steps.filter((step) => step.kind === 'swipe' || step.kind === 'tap'))
+      .toEqual([{ label: 'b', kind: 'swipe', session: 'b' }, { label: 'back', kind: 'swipe', session: 'a' }])
+    expect(pr4.checks).toEqual([
+      { id: 'open', kind: 'open', dim: 'D3', session: 'b', link: false, after: 'b', at: 'back' },
+      { id: 'back', kind: 'open', dim: 'D3', session: 'a', link: false, after: 'back' },
+    ])
+    expect(ownMs(pr4, labelAt(pr4, 'b'), labelAt(pr4, 'back'))).toBeGreaterThan(THRESHOLDS.open[1])
+    expect(ownMs(pr4, labelAt(pr4, 'back'), pr4.steps.length)).toBeGreaterThan(0)
+  })
+
+  it("PR6: a's turn ends with its answer, a leaves the ring as Orca comes to the front and comes back with the Claude app, "
+    + 'then the person swipes back to it', () => {
+    const pr6 = byId('PR6')
+    expect([pr6.app, pr6.world]).toEqual(['claude', { front: 'claude' }])
+    expect(pr6.sessions.filter((d) => !d.ghost).map((d) => [d.key, d.app])).toEqual([['a', 'claude'], ['b', 'claude'], ['o1', 'orca']])
+    const aHooks = pr6.steps.flatMap((step) => (step.kind === 'hook' && step.session === 'a' ? [step.event] : []))
+    expect(aHooks).toEqual(['start', 'turn-start', 'turn-stop'])
+    const stop = labelAt(pr6, 'stop')
+    expect(pr6.steps[stop]).toMatchObject({ kind: 'hook', session: 'a', event: 'turn-stop', lastAnswer: 'Eval answer for a.' })
+    const fronts = pr6.steps.flatMap((step, i) => (step.kind === 'front' ? [[step.app, i > stop]] : []))
+    expect(fronts).toEqual([['orca', true], ['claude', true]])
+    const away = pr6.steps.findIndex((step) => step.kind === 'front' && step.app === 'orca')
+    const back = pr6.steps.findIndex((step) => step.kind === 'front' && step.app === 'claude')
+    expect(ownMs(pr6, away, back)).toBeGreaterThan(0)
+    const swipes = pr6.steps.flatMap((step, i) => (step.kind === 'swipe' ? [[step.session, i > back]] : []))
+    expect(swipes).toEqual([['b', true], ['a', true]])
+    expect(pr6.steps[labelAt(pr6, 'back')]).toEqual({ label: 'back', kind: 'swipe', session: 'a' })
+    expect(pr6.checks).toEqual([
+      { id: 'recap', kind: 'recap', dim: 'D6', session: 'a', text: 'Eval answer for a.', after: 'stop' },
+      { id: 'awake', kind: 'text', dim: 'P1', hides: 'z z z', after: 'back' },
+    ])
+  })
+
+  it("PR6's recap on the Pro is the last screen of a: a recap shown before a left and lost after the swipe back fails", () => {
+    const pr6 = byId('PR6')
+    const recap = pr6.checks.find((c) => c.kind === 'recap')!
+    const a = agentIdOf(pr6.sessions.find((d) => d.key === 'a')!)
+    const steps = timeline(pr6)
+    const at = (label: string): number => steps.find((s) => s.label === label)!.at
+    const face = (when: number, text: string): Seen['faces'][number] => ({ at: when, page: 'claude', tiles: [], active: a, refused: 0,
+      screen: { stack: [{ view: 'agent', tab: 'app', tabId: 'claude', agent: a }], card: { up: false, rows: [] }, appShown: 'claude', apps: [],
+        hits: [], runs: [{ kind: 1, x: 0, y: 0, w: 10, h: 10, colour: 0, text }] } })
+    const exact = (faces: Seen['faces']) => evaluate(recap, pr6, { frames: [], faces, commands: [], deliveries: [], steps }, 'a', 'linux', 'pro')[0]!.score
+    const before = face(at('stop') + 1_500, 'Eval answer for a.')
+    expect([exact([before, face(at('back') + 500, 'Eval answer for a.')]), exact([before, face(at('back') + 500, 'z z z')])]).toEqual([1, 0])
+  })
+})

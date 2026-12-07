@@ -6,6 +6,7 @@ import { cursorScenarios } from './cursorScenarios.js'
 import { heldOut } from './heldOut.js'
 import { itermScenarios } from './itermScenarios.js'
 import { orcaScenarios } from './orcaScenarios.js'
+import { parityScenarios } from './parityScenarios.js'
 import { proScenarios } from './proScenarios.js'
 import { vscodeScenarios } from './vscodeScenarios.js'
 import { orcaTerminalHandle, type Check, type Device, type Editor, type Page, type Platform, type Scenario, type SessionDef, type SessionKey,
@@ -507,6 +508,7 @@ export const MAIN: Scenario[] = [
   ...orcaScenarios(),
   ...itermScenarios(),
   ...proScenarios(),
+  ...parityScenarios(),
 ]
 
 export const HELD_OUT: Scenario[] = heldOut()
