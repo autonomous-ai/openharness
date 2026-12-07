@@ -20102,6 +20102,24 @@ describe('Orca\'s ring is the worktree on screen (docs/plans/2026-11-18-dial-orc
     expect(await ring()).toEqual([agent(1)])
   })
 
+  // 2026-12-07: an orchestrator's `orca worktree create --prompt` started Claude Code in another worktree's terminal, and
+  // the prompt Orca submitted there for it pulled the dial off the agent on screen.
+  it('a prompt in an agent outside the worktree on screen leaves the dial; one inside moves it, as any does with none told', async () => {
+    const { port, listener } = await scoped(2, [H(1), H(2)])
+    const prompts = () => logs.filter((line) => line.startsWith('[device] prompt'))
+    dialFollows()
+    // No worktree told yet: any prompt moves the dial, as before.
+    port.observed(hook(2, { event: 'turn-start' }))
+    await eventually(() => expect(prompts()).toEqual(['[device] prompt · moved']))
+    listener.orcaFront([H(1)])
+    port.observed(hook(2, { event: 'turn-start' }))
+    await eventually(() => expect(prompts()).toEqual(['[device] prompt · moved', '[device] prompt · skipped · not on screen']))
+    expect(calls('followLocal')).toEqual([[agent(2), 'prompt']])
+    port.observed(hook(1, { event: 'turn-start' }))
+    await eventually(() => expect(prompts()).toEqual(['[device] prompt · moved', '[device] prompt · skipped · not on screen', '[device] prompt · moved']))
+    expect(calls('followLocal')).toEqual([[agent(2), 'prompt'], [agent(1), 'prompt']])
+  })
+
   it('an agent whose terminal\'s maker is not read yet is in scope by its Orca terminal at once', async () => {
     const { port, listener } = await scoped(1, [H(1), H(2)])
     listener.orcaFront([H(1), H(2)])
