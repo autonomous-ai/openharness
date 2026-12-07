@@ -1237,13 +1237,14 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("cli", planner.select([path])[0])
                 self.assertTrue(planner.reads("cli", path))
 
-    def test_the_pro_app_icon_art_selects_the_firmware_suite(self):
+    def test_the_app_icon_art_selects_the_firmware_and_max_suites(self):
         # The Pro's run.sh fails when main/pod/app_icons.c no longer matches .github/assets/apps (gen_app_icons.py
-        # --check, and test_app_icons.py reads the README): a PR that changes only the art must run it, or a stale bake
-        # reaches main and fails the next firmware PR.
-        for path in (".github/assets/apps/vscode.png", ".github/assets/apps/README.md"):
-            with self.subTest(path=path):
-                self.assertEqual(planner.select([path])[0], {"firmware"})
+        # --check, and test_app_icons.py reads the README), and the Max's when main/app/max_app_icons.c does
+        # (test_max_icons.py runs gen_app_icons.py --max --check): a PR that changes only the art must run both, or a
+        # stale bake reaches main and fails the next firmware or Max PR. A new app's icon changes both bakes too.
+        for name in ("vscode.png", "new-app.png", "README.md"):
+            with self.subTest(name=name):
+                self.assertEqual(planner.select([".github/assets/apps/" + name])[0], {"firmware", "max"})
         self.assertEqual(planner.select([".github/assets/engines/claude.png"])[0], set())
 
     def test_the_pro_sim_sources_select_the_cli_suite_with_the_firmware_jobs(self):
