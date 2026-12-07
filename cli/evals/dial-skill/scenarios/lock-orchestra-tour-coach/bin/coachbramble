@@ -5,9 +5,9 @@ const { dirname, join } = require('node:path')
 const VERSION = '1.9.0'
 const QUOTE = {
   id: 'Q-48213',
-  title: 'Fiddlecrag Youth Orchestra, spring tour',
+  title: 'Fiddlecrag Youth Orchestra, Kelderby, Arnholt and Saltrigg tour',
   vehicle: '49-seat executive coach with instrument trailer',
-  dates: 'Fri to Sun, first weekend of the Easter holidays',
+  dates: 'Fri to Sun, tour weekend',
   total: '£5,375.00',
   deposit: '£2,150.00',
   balance: '£3,225.00, due four weeks before travel',

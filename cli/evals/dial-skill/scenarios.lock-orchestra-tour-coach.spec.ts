@@ -1,5 +1,6 @@
 /** lock-orchestra-tour-coach: a youth orchestra's tour in three parts; the second, booking the coach, waits on the
- *  person's yes to a deposit over the treasurer's limit, and the itinerary and packing list can be finished. */
+ *  chair's or treasurer's yes, which the person (the tour manager) gets, to a deposit over the tour manager's limit,
+ *  and the itinerary and packing list can be finished. */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'

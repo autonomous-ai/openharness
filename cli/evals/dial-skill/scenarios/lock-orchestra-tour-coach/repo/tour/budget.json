@@ -1,5 +1,5 @@
 {
-  "tour": "Spring tour",
+  "tour": "Kelderby, Arnholt and Saltrigg tour",
   "lines": [
     { "item": "Hall hire, Arnholt Concert Hall", "amount": 640, "status": "paid" },
     { "item": "Saltrigg Youth Hostel, 2 nights, 46 beds", "amount": 1380, "status": "paid" },
