@@ -210,6 +210,28 @@ describe('buildProSim builds', () => {
     expect(f.calls.filter(([cmd]) => cmd === 'python3')).toHaveLength(1)
   })
 
+  it('builds again when the folder of the same inputs has no binary in it', async () => {
+    const f = fake()
+    const first = await buildProSim(f.deps) as { bin: string }
+    rmSync(first.bin)
+    const second = await buildProSim(f.deps) as { bin: string }
+    expect(second.bin).toBe(first.bin)
+    expect(existsSync(second.bin)).toBe(true)
+    expect(f.builds()).toBe(2)
+  })
+
+  it('caches nothing, and says so, when an input changes while it compiles', async () => {
+    const env = { IDF_PATH: idf(), PRO_SIM_FIRMWARE: firmware() }
+    const f = fake({ env, compile: async (out) => {
+      write(join(out, 'pro_sim'), 'binary')
+      // The binary holds some of the old pod.c's inputs and some of the new: it is neither build.
+      write(join(env.PRO_SIM_FIRMWARE, 'main', 'pod', 'pod.c'), 'int poe;\n')
+      return 0
+    } })
+    expect(await buildProSim(f.deps)).toMatchObject({ reason: 'inputs changed during the build' })
+    expect(readdirSync(f.deps.cache!)).toEqual([])
+  })
+
   it('gives a new folder when one byte of a main/ file changes', async () => {
     const f = fake()
     const first = await buildProSim(f.deps) as { bin: string }
