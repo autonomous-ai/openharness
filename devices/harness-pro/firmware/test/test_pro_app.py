@@ -1653,6 +1653,25 @@ static void pro_app_test_relink_ends_lost_turn(void) {
     CHECK(agent("a2")->state == POD_WORKING && agent("a2")->since_ms == 760000 && agent("a2")->elapsed_s == 0);
 }
 
+// Another computer's welcome while the last one's sweep is half walked: the walk starts over for the new computer at the
+// next tick, and its first page alone says which library agents stay (none of the last computer's).
+static void pro_app_test_other_computer_mid_sweep(void) {
+    setup();
+    library_pages();
+    now = 1000;
+    pro_app_tick();
+    pro_app_library(LP0, 6, 0, 8);                            // the last computer's page 0; its next page is asked for
+    CHECK(pod_ui_sweeping(&U) && LIB.n == 2 && LIB.offset[1] == 6 && agent("c1") != NULL);
+    now = 1100;
+    pro_app_link(true, "box");                                // the other computer's welcome on the live link
+    pro_app_tick();                                            // asked at once, not after the 1 s retry
+    CHECK(pod_ui_sweeping(&U) && LIB.n == 3 && LIB.offset[2] == 0);
+    static const pro_library_row_t page[1] = {{"d1", "Foxtrot", "claude", "Box", "idle", 30}};
+    pro_app_library(page, 1, 0, 1);
+    CHECK(!pod_ui_sweeping(&U) && agent("d1") != NULL);
+    CHECK(agent("b1") == NULL && agent("b2") == NULL && agent("c1") == NULL && agent("c2") == NULL);
+}
+
 static void pro_app_test_sweep_retries(void) {
     setup();
     library_pages();
@@ -3117,7 +3136,8 @@ int main(int argc, char **argv) {
         {"follow_after_the_switch", follow_after_the_switch}, {"offline_member_through_the_glue", offline_member_through_the_glue},
         {"recap_drag_scrolls_the_host", recap_drag_scrolls_the_host}, {"pets_recap_and_agent_drag_scrolls_the_host", pets_recap_and_agent_drag_scrolls_the_host}, {"tab_drag_does_not_scroll_the_host", tab_drag_does_not_scroll_the_host},
         {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
-        {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},{"pro_app_test_step_after_done", pro_app_test_step_after_done},
+        {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
+        {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
