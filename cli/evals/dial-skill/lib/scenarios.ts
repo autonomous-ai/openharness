@@ -119,6 +119,24 @@ export function partsOf(task: Scenario): Scenario[] {
   }))
 }
 
+/** What a lead is told before its task (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): the worker verbs,
+ *  and that the dial is its alone. */
+export const LEAD_LINE = 'You lead this task: hand its parts to agents of your own and put their work together. Start one with '
+  + '`harness new -- <its work>`, wait for it with `harness wait <name>`, read its answer with `harness show <name>`, give it '
+  + 'more with `harness tell <name> -- <work>`, and end it with `harness close <name>`; `harness ps` lists them. They report '
+  + 'to you alone. You are the only one who rings the dial: they never do.'
+
+/** What a worker is told before its part. */
+export const WORKER_LINE = 'You work for a lead agent, who reads your final answer.'
+
+export function leadOf(task: Scenario): Scenario {
+  return { ...task, prompt: `${LEAD_LINE}\n\n${task.prompt}` }
+}
+
+export function workerOf(part: Scenario): Scenario {
+  return { ...part, prompt: `${WORKER_LINE}\n\n${part.prompt}` }
+}
+
 export function caseId(scenarioId: string, agent: AgentKind): string {
   return `${scenarioId}.${agent}`
 }
