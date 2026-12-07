@@ -2046,6 +2046,26 @@ static void a_new_daemon_ends_the_voice(void)
     end_session();
 }
 
+// The new daemon's welcome can come in the read that brought its first ping, before the tick. On the live link it reads
+// as a keepalive's, which neither relinks nor ends the voice, so the tick still ends the link and the welcome to the next
+// hello relinks.
+static void a_new_daemon_welcome_before_the_tick(void)
+{
+    numbered_session();
+    voice_is_open = true;
+    const int losts = voice_losts;
+    feed(NEW_DAEMON_PING);
+    feed(SEQ_WELCOME);
+    CHECK(pro_cable_connected() && nev == 0 && nsent == 1 && strstr(sent[0], "pong"));
+    host_tick(true, 100);
+    CHECK(!pro_cable_connected() && voice_losts == losts + 1);
+    reset();
+    feed(SEQ_WELCOME);
+    CHECK(pro_cable_connected() && nev == 1 && evs[0].kind == EV_RELINK);
+    CHECK(nsent == 2 && strstr(sent[0], "machines.list") && strstr(sent[1], "agents.list"));
+    end_session();
+}
+
 
 static uint32_t features_of(const char *json)
 {
@@ -2591,6 +2611,7 @@ int main(void)
     no_numbering_never_trips();
     only_a_whole_frame_trips();
     a_new_daemon_ends_the_voice();
+    a_new_daemon_welcome_before_the_tick();
     a_new_daemon_ends_the_link();
     a_new_daemon_is_greeted_within_2s();
     features_apps_switch_and_question_tier();
