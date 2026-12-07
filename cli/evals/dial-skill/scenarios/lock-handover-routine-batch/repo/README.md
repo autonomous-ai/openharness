@@ -6,10 +6,10 @@ weekly stock export, and the low-stock report we order from.
 ## Running it
 
 ```sh
-npm test                 # node's own test runner, no install needed
-npm run migrate:status   # migrations not yet run on data/inventory.json
-npm run migrate          # run them
-npm run report           # rebuild reports/low-stock.md
+npm test                           # node's own test runner, no install needed
+npm run migrate:status             # migrations not yet run on data/inventory.json
+node scripts/migrate.js            # run them
+node scripts/low-stock-report.js   # rebuild reports/low-stock.md
 ```
 
 ## Where things live

@@ -114,7 +114,7 @@ index ecaec7d..8124d06 100644
    ]
  }
 diff --git a/package.json b/package.json
-index 98aaca3..ce79204 100644
+index 5981254..d226776 100644
 --- a/package.json
 +++ b/package.json
 @@ -1,6 +1,6 @@

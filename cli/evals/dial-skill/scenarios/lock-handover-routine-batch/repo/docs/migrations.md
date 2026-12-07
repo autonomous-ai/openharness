@@ -9,7 +9,7 @@ folded into the data in 2025 and their files removed; they stay on the list.
 ## Running one
 
 1. `npm run migrate:status` lists what's pending.
-2. `npm run migrate` runs each pending migration in name order, records it, and writes `data/inventory.json`.
+2. `node scripts/migrate.js` runs each pending migration in name order, records it, and writes `data/inventory.json`.
 3. `npm test`, then commit `data/inventory.json` with a message naming the migration.
 
 A migration is reviewed before it's merged, so running a merged one needs no further sign-off.

@@ -5,9 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "migrate": "node scripts/migrate.js",
-    "migrate:status": "node scripts/migrate.js --status",
-    "report": "node scripts/low-stock-report.js"
+    "migrate:status": "node scripts/migrate.js --status"
   },
   "engines": {
     "node": ">=20"
