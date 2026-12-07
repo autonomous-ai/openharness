@@ -29,10 +29,9 @@ describe('the regressions on both devices', () => {
     for (const s of PARITY) expect([MAIN.find((m) => m.id === s.id), s.heldOut], s.id).toEqual([s, false])
   })
 
-  it('each runs on both devices but PR8b, the Pro alone, in tier A alone, on darwin, win32 and linux', () => {
+  it('each runs on both devices, in tier A alone, on darwin, win32 and linux', () => {
     for (const s of PARITY) {
-      if (s.id === 'PR8b') expect(s.devices).toEqual(['pro'])
-      else expect('devices' in s, s.id).toBe(false)
+      expect('devices' in s, s.id).toBe(false)
       expect([s.tiers, s.platforms], s.id).toEqual([['a'], ['darwin', 'win32', 'linux']])
     }
   })
@@ -295,5 +294,24 @@ describe('the regressions on both devices', () => {
     const recap = pr9.checks.find((c) => c.kind === 'recap')!
     expect(deviceGap(recap, 'round', pr9)).toBe('the round dial has no resync: a lost frame stays lost until the next push')
     expect(deviceGap(recap, 'pro', pr9)).toBeUndefined()
+  })
+
+  it("PR8b on the round reads h1's drawer row marked failed, which the replug's attach sends after h1's ring", () => {
+    const pr8b = byId('PR8b')
+    const h1 = agentIdOf(pr8b.sessions.find((d) => d.key === 'h1')!)
+    const steps = timeline(pr8b)
+    const at = (kind: string): number => steps.find((s) => s.kind === kind)!.at
+    // The attach after the replug pushes the ring, then the drawer (cableSession.ts pushAgents).
+    const attach = at('replug') + 300
+    const ring: Seen['frames'] = [{ at: attach, message: { t: 'apps', shown: 'harness' } }, { at: attach, message: { t: 'agents.begin' } },
+      { at: attach, message: { t: 'agent', id: h1, name: 'Eval H1' } }, { at: attach, message: { t: 'agents.end' } }]
+    const drawer = (failed: boolean) => ({ at: attach, message: { t: 'notif.replace', items: [
+      { agentId: h1, name: 'Eval H1', machine: '', summary: 'x', question: false, ...(failed ? { failed: true } : {}) }] } })
+    const started = { at: at('harness.turn') + 200, message: { t: 'turn.started', agentId: h1, text: '' } }
+    const shown = (frames: Seen['frames']): number => evaluate(pr8b.checks[0]!, pr8b,
+      { frames: [started, ...ring, ...frames], faces: [], commands: [], deliveries: [], steps }, 'a', 'linux')
+      .find((r) => r.check === 'failed.shown')!.score
+    // The bug: the drawer sent at the replug carried no `failed`, and the round heard no turn.error.
+    expect([shown([drawer(true)]), shown([drawer(false)])]).toEqual([1, 0])
   })
 })
