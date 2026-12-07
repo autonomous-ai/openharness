@@ -1515,6 +1515,15 @@ set.
   text (through the runner, as Task 29's runner test does); a Codex variant gets `SKILL.md` alone; the refusals.
 - The README's final-check lines use the command instead of a manual copy.
 
+### Manual step: the lead's pass in the day ledger (PM, 2026-12-07)
+
+The day ledger counts only what `climb.mjs` and `audit.mjs` run. A pass of `run-eval.mjs` started by hand on the same
+Claude login (the lead's pass on `flow-lead` and `flow-codex-lead`, from the dial-eval-lead worktree) is booked by hand,
+for now: before the climb's first pass of the day, a `reserve` line for it (`who: "lead"`), its Claude units
+overestimated (agent runs, probes and judge calls by the current rubric, plus the tempt judge backstop's calls); when
+that pass ends, a `settle` line with what its rows show (`unitsUsed`). The lead's pass has priority; the climb takes
+what is left of the day's 600. Codex counts the same way against its 300.
+
 ## PR body notes
 
 - Every flow's harness sha changes when this lands, the lead's flows too, so each flow's next pass needs a person's
