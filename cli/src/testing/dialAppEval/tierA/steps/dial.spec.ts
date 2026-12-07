@@ -1,5 +1,5 @@
-// Tier A's dial steps (dial.ts): a tap, a swipe, a stroke and a pick reach the daemon as the firmware's frames, and the cable
-// pulled and plugged in again is what the devices' fleet sees of a real one.
+// Tier A's dial steps (dial.ts): a tap, a swipe, a stroke, a pick and the Pro's Home reach the daemon as the firmware's
+// frames, and the cable pulled and plugged in again is what the devices' fleet sees of a real one.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CableDecoder, CableType } from '../../../../cable/cableFrame.js'
 import { claudeSessions } from '../../catalog.js'
@@ -78,7 +78,7 @@ describe("tier A's dial steps", () => {
       asked.push([name, ...args].join(' '))
       return new Promise((resolve) => { setTimeout(resolve, 1_000) })
     }
-    const dial = Object.fromEntries(['tap', 'swipe', 'stroke', 'pick', 'unplug', 'replug']
+    const dial = Object.fromEntries(['tap', 'swipe', 'stroke', 'pick', 'home', 'unplug', 'replug']
       .map((name) => [name, gesture(name)])) as unknown as TierADial
     const world = worldOf(dial)
     const steps = [
@@ -86,16 +86,21 @@ describe("tier A's dial steps", () => {
       dialSteps.swipe(world, { kind: 'swipe', session: 'b' }),
       dialSteps.stroke(world, { kind: 'stroke' }),
       dialSteps.pick(world, { kind: 'pick', page: 'chatgpt' }),
+      dialSteps.home(world, { kind: 'home' }),
       dialSteps.unplug(world, { kind: 'unplug' }),
       dialSteps.replug(world, { kind: 'replug' }),
     ]
     const ended: number[] = []
     steps.forEach((step, i) => { void step.then(() => { ended.push(i) }, () => { ended.push(i) }) })
     await vi.advanceTimersByTimeAsync(999)
-    expect(asked).toEqual([`tap ${agentIdOf(sessions[0]!)}`, `swipe ${agentIdOf(sessions[1]!)}`, 'stroke', 'pick codex', 'unplug', 'replug'])
+    expect(asked).toEqual([`tap ${agentIdOf(sessions[0]!)}`, `swipe ${agentIdOf(sessions[1]!)}`, 'stroke', 'pick codex', 'home', 'unplug', 'replug'])
     expect(ended).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
     await Promise.all(steps)
-    expect(ended).toEqual([0, 1, 2, 3, 4, 5])
+    expect(ended).toEqual([0, 1, 2, 3, 4, 5, 6])
+  })
+
+  it('home on the round throws: it has no Home, so a scenario that goes there is the Pro\'s alone', async () => {
+    await expect(dialSteps.home(worldOf(new LoopbackDial(() => Date.now())), { kind: 'home' })).rejects.toThrow(/no Home/)
   })
 })

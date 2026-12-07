@@ -178,6 +178,14 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(phases.slice(1, -1).every((phase) => phase === 'move')).toBe(true)
   })
 
+  it('goes Home from a room, up from the bottom: no agent on the glass', async (ctx) => {
+    const dial = pro(ctx)
+    await inRoom(dial)
+    await dial.home()
+    expect(dial.faces.at(-1)).toMatchObject({ page: 'home', active: null })
+    expect(dial.faces.at(-1)?.screen?.stack).toEqual([{ view: 'tabs' }])
+  })
+
   it('talks to the agent on its screen: voice.begin, the PCM and voice.end', async (ctx) => {
     const dial = pro(ctx)
     const end = await inRoom(dial)

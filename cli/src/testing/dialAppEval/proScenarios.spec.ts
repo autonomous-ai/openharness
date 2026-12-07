@@ -7,8 +7,8 @@ const PRO = proScenarios()
 const byId = (id: string): Scenario => PRO.find((s) => s.id === id)!
 
 describe("the Pro's own regressions", () => {
-  it('are PR1, PR1b, PR5 and PR5c, each in the main set, none held out', () => {
-    expect(PRO.map((s) => s.id)).toEqual(['PR1', 'PR1b', 'PR5', 'PR5c'])
+  it('are PR1, PR1b, PR5, PR5b and PR5c, each in the main set, none held out', () => {
+    expect(PRO.map((s) => s.id)).toEqual(['PR1', 'PR1b', 'PR5', 'PR5b', 'PR5c'])
     for (const s of PRO) expect(MAIN.filter((m) => m.id === s.id), s.id).toHaveLength(1)
     expect(PRO.every((s) => !s.heldOut)).toBe(true)
   })
@@ -22,6 +22,7 @@ describe("the Pro's own regressions", () => {
       PR1: ['claude', ['P2'], ['text', 'screen', 'ring']],
       PR1b: ['claude', ['P2'], ['screen', 'steady']],
       PR5: ['orca', ['P1', 'D2'], ['screen', 'focus']],
+      PR5b: ['orca', ['P1'], ['screen', 'screen']],
       PR5c: ['orca', ['D2'], ['screen']],
     }
     for (const s of PRO) expect([s.app, s.dims, s.checks.map((c) => c.kind)], s.id).toEqual(want[s.id])
@@ -49,6 +50,18 @@ describe("the Pro's own regressions", () => {
       expect(pick, id).toBeGreaterThanOrEqual(0)
       expect(s.steps.findIndex((step) => step.kind === 'front' && step.app === 'orca'), id).toBeGreaterThan(pick)
     }
+  })
+
+  it("PR5b takes the Pro Home from a's room once the ring is listed, then 4 s with no touch before Orca comes to the front, and looks for Home before and after", () => {
+    const s = byId('PR5b')
+    expect(s.world).toEqual({ front: 'claude' })
+    const listedAt = s.steps.findLastIndex((step) => step.kind === 'wait' && step.until !== undefined)
+    const home = s.steps.findIndex((step) => step.kind === 'home')
+    const front = s.steps.findIndex((step) => step.kind === 'front' && step.app === 'orca')
+    expect(home).toBeGreaterThan(listedAt)
+    expect(s.steps.some((step) => step.kind === 'pick')).toBe(false)
+    expect(s.steps.slice(home, front).reduce((sum, step) => sum + (step.kind === 'wait' ? step.ms : 0), 0)).toBeGreaterThanOrEqual(4_000)
+    expect(s.checks.map((c) => [c.kind === 'screen' ? c.view : undefined, c.at])).toEqual([['tabs', 'home'], ['tabs', 'landed']])
   })
 
   it("PR5c's front and its look come within 4 s of the swipe", () => {
