@@ -1416,6 +1416,10 @@ The loop. Each step is derived from rows and from the state, so a restart resume
   a clean `main` worktree also has.
 - [ ] **Step 5: Commit** the red commit if Step 2 failed, then `dial eval: climb base pinned to flow/v11 after rebase`.
 
+**Added (PM, 2026-12-07):** `lib/judge.ts`'s exported `run` is `callClaude` on this branch (the kit's scan keys
+exported functions by name). After the rebase, check the lead's kit adds no caller of the old name, and run
+`codex-scan.spec.ts` again on the rebased head.
+
 ### Task 26: README paragraph for the climb-test set (waits until climb-test lands)
 
 **Files:**
