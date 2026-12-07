@@ -333,7 +333,12 @@ void pro_app_link(bool up, const char *machine)
         // so a pick waiting for the last computer's ring ends here.
         if (was) settle(pod_ui_apps(&s_pod, NULL, 0, "", ms()));
         const pod_out_t fx = pod_ui_link(&s_pod, true);
-        if (was) s_pod.sweep.restart = true;   // another computer: look the library up again
+        // Another computer: look the library up again, from a fresh walk. The last computer's half-walked one would keep
+        // its page marks (its agents past this one's first page) and hold the request back for the 1 s retry.
+        if (was) {
+            pod_ui_sweep_abort(&s_pod);
+            s_pod.sweep.restart = true;
+        }
         settle(fx);
         if (s_updated[0]) show_updated();   // the first screen the new image shows with a cable (owner, 2026-10-11): "Updated to X.Y.Z", 3 s
     }
