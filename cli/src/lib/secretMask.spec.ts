@@ -61,6 +61,14 @@ describe('maskSecrets', () => {
       .toEqual({ text: 'a [secret] b [secret] c https://u:[secret]@x.dev', count: 3 })
   })
 
+  it('a long pasted run is read in linear time', () => {
+    // Each `-eyJ` inside one run once started a JWT scan to the run's end: 6 s for 200 KB on a Mac.
+    const pasted = 'eyJ-'.repeat(50_000)
+    const started = performance.now()
+    expect(maskSecrets(pasted).count).toBe(0)
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
   it('returns the same text when there is no secret', () => {
     expect(maskSecrets('Which database should the new service use?')).toEqual({ text: 'Which database should the new service use?', count: 0 })
     expect(maskSecrets('')).toEqual({ text: '', count: 0 })
