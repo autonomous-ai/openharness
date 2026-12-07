@@ -55,3 +55,9 @@ void max_feed_question(max_feed_t *f, const char *id, const char *request, const
 void max_feed_question_close(max_feed_t *f, const char *id, const char *request);
 void max_feed_needs_on(max_feed_t *f, bool needs, bool text);
 void max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, uint32_t now_ms);
+
+// The Overview's list: by need (max_state_t), ties in the daemon's order. At most `max` agents.
+int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
+int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
+bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previous; false (no change) past either end
+void max_feed_screen(max_feed_t *f, max_screen_t *out);     // clamps f->page to the list first

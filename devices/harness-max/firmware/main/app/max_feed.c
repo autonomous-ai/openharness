@@ -302,3 +302,87 @@ void max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
     }
     (void)pod_model_needs(f->model, f->need_rows, count, total, now_ms);
 }
+
+// ---- the Overview list, its pages and the screen (spec section 4) ---------------------------------------
+
+int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max)
+{
+    // The order's ids resolved once; an id the model could not take (a full roster) is not listed.
+    const pod_agent_t *held_a[POD_AGENTS_MAX];
+    max_state_t held_s[POD_AGENTS_MAX];
+    int held_n = 0;
+    for (int i = 0; i < f->order_n; i++) {
+        const pod_agent_t *a = pod_model_find(f->model, f->order[i]);
+        if (!a) continue;
+        held_a[held_n] = a;
+        held_s[held_n++] = max_state_of(f->model, a);
+    }
+    // One pass per state, so ties keep the daemon's order.
+    int n = 0;
+    for (int s = MAX_STATE_NEEDS; s <= MAX_STATE_OFFLINE; s++)
+        for (int i = 0; i < held_n && n < max; i++)
+            if (held_s[i] == (max_state_t)s) out[n++] = held_a[i];
+    return n;
+}
+
+static int pages_of(int agents) { return (agents + MAX_PER_PAGE - 1) / MAX_PER_PAGE; }
+
+int max_feed_pages(const max_feed_t *f)
+{
+    int n = 0;
+    for (int i = 0; i < f->order_n; i++) n += pod_model_find(f->model, f->order[i]) != NULL;
+    return pages_of(n);
+}
+
+// The page is kept across updates; a list that shrank under it moves it to its last page.
+static int clamp_page(max_feed_t *f, int pages)
+{
+    if (f->page >= pages) f->page = pages - 1;
+    if (f->page < 0) f->page = 0;
+    return f->page;
+}
+
+bool max_feed_turn_page(max_feed_t *f, int delta)
+{
+    const int pages = max_feed_pages(f);
+    const int p = clamp_page(f, pages) + delta;
+    if (p < 0 || p >= pages) return false;
+    f->page = p;
+    return true;
+}
+
+void max_feed_screen(max_feed_t *f, max_screen_t *out)
+{
+    const pod_model_t *m = f->model;
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(f, list, POD_AGENTS_MAX);
+    *out = (max_screen_t){
+        .kind = !m->linked ? MAX_SCREEN_UNLINKED : n ? MAX_SCREEN_OVERVIEW : MAX_SCREEN_EMPTY,
+        .model = m,
+        .app_id = "",
+        .app_name = "Harness",
+        .agents = n,   // the agents listed, never the app row's count (PM decision 5)
+        .pages = pages_of(n),
+    };
+    // The shown app only while the daemon sends its ring; the window's tab, or a shown app the rows do not hold, is
+    // Harness's own.
+    if (m->machine_view && m->app_shown[0]) {
+        for (int i = 0; i < m->app_count; i++) {
+            if (!strcmp(m->apps[i].id, m->app_shown)) {
+                out->app_id = m->apps[i].id;
+                out->app_name = m->apps[i].name;
+                break;
+            }
+        }
+    }
+    out->page = clamp_page(f, out->pages);
+    for (int i = 0; i < n; i++) {
+        const max_state_t s = max_state_of(m, list[i]);
+        if (i < MAX_DOTS_MAX) out->dot[out->dots++] = s;
+        if (i / MAX_PER_PAGE == out->page) {
+            out->cell[out->cells] = list[i];
+            out->cell_state[out->cells++] = s;
+        }
+        if (s == MAX_STATE_NEEDS) out->asking_pages |= (uint16_t)(1u << (i / MAX_PER_PAGE));
+    }
+}
