@@ -1,12 +1,10 @@
-import { caseMeans, type Row } from './climbRows.js'
+import { caseMeans, numberOf, type Row } from './climbRows.js'
 import { pairedBootstrap, RESAMPLES } from './climbStats.js'
 import { splitIdOf } from './scenarios.js'
 
-export const KEEP_LEVEL = 0.9
+export { numberOf }
 
-export function numberOf(variant: string): number {
-  return variant === 'baseline' ? 0 : Number(variant.slice(1))
-}
+export const KEEP_LEVEL = 0.9
 
 // Highest first; a tie goes to the older variant, by number so that v9 comes before v10.
 const byMean = (a: { variant: string; mean: number }, b: { variant: string; mean: number }) =>
