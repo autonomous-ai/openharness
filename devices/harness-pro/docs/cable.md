@@ -272,7 +272,9 @@ The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, 
 3. **`update` on `processing`.** It rides the shared `commander_event`; confirm no other consumer of the card
    changes behavior before porting `latestUpdate` (see the Player activity row).
 
-Firmware offers: a hello with `board:"pro"` gets no `fw.offer` (no manifest lookup, no transfer) until the Pro has its own OTA channel; a hello without `board` is offered as before.
+Firmware offers: a hello with `board:"pro"` or `board:"max"` gets a `fw.offer` only when it also says `ota:"v1"`, from its
+own manifest entry (`harness-pro` or `harness-max`, `fwPush.ts` `otaKeyFor`); without `ota` it gets none (no manifest
+lookup, no transfer). A hello without `board` is offered as before, by its `hw`.
 
 ## 7. Losing bytes on the USB path: `seq` and `resync`
 
