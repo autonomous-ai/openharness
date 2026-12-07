@@ -3409,8 +3409,8 @@ export class CableSession {
    * `restore: true` is the load-bearing part: history, not news. No beep, no notification, no busy state.
    * Without it, plugging the cable in announces every turn that finished while it was unplugged.
    *
-   * Sent on attach only. The list is re-sent whenever it changes; the history behind it does not, or every
-   * rename would replay a week of recaps.
+   * Sent once a tile: on attach, and when an agent joins the ring or comes back to it. The list is re-sent whenever
+   * it changes; the history behind it is not, or every rename would replay a week of recaps.
    */
   /**
    * Agents whose history the dial has already been given.
