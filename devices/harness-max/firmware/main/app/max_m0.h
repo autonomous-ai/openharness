@@ -13,7 +13,7 @@
 // Touch to dot. Zero-initialised: no contact, no dot. `blocked`: a BAD sample (two fingers, a point off the panel)
 // cancelled the contact, ignored until every finger is up. The dot stays where it was when the finger lifts.
 typedef struct {
-    bool down, blocked, has_dot;
+    bool down, blocked;
     int x, y;
 } max_m0_touch_t;
 typedef enum { MAX_M0_TOUCH_SAME, MAX_M0_TOUCH_DOWN, MAX_M0_TOUCH_MOVED } max_m0_touch_event_t;

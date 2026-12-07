@@ -10,7 +10,7 @@ max_m0_touch_event_t max_m0_touch(max_m0_touch_t *t, pro_touch_sample_t sample, 
     case PRO_TOUCH_ONE:
         if (t->blocked) return MAX_M0_TOUCH_SAME;
         if (!t->down) {
-            t->down = t->has_dot = true;
+            t->down = true;
             t->x = x;
             t->y = y;
             return MAX_M0_TOUCH_DOWN;

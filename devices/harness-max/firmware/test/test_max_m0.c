@@ -13,13 +13,13 @@ static int checks;
 static void test_touch(void)
 {
     max_m0_touch_t t = {0};
-    CHECK(max_m0_touch(&t, PRO_TOUCH_NONE, 0, 0) == MAX_M0_TOUCH_SAME && !t.has_dot);
-    CHECK(max_m0_touch(&t, PRO_TOUCH_ONE, 100, 200) == MAX_M0_TOUCH_DOWN && t.has_dot && t.x == 100 && t.y == 200);
+    CHECK(max_m0_touch(&t, PRO_TOUCH_NONE, 0, 0) == MAX_M0_TOUCH_SAME);
+    CHECK(max_m0_touch(&t, PRO_TOUCH_ONE, 100, 200) == MAX_M0_TOUCH_DOWN && t.x == 100 && t.y == 200);
     CHECK(max_m0_touch(&t, PRO_TOUCH_ONE, 100, 200) == MAX_M0_TOUCH_SAME);
     CHECK(max_m0_touch(&t, PRO_TOUCH_ONE, 110, 205) == MAX_M0_TOUCH_MOVED && t.x == 110 && t.y == 205);
     CHECK(max_m0_touch(&t, PRO_TOUCH_ERROR, 0, 0) == MAX_M0_TOUCH_SAME && t.x == 110);   // a failed read is not a lift
     CHECK(max_m0_touch(&t, PRO_TOUCH_ONE, 120, 210) == MAX_M0_TOUCH_MOVED);              // so this is no new touch-down
-    CHECK(max_m0_touch(&t, PRO_TOUCH_NONE, 0, 0) == MAX_M0_TOUCH_SAME && t.has_dot && t.x == 120);  // lifted: the dot stays
+    CHECK(max_m0_touch(&t, PRO_TOUCH_NONE, 0, 0) == MAX_M0_TOUCH_SAME && t.x == 120);  // lifted: the dot stays
     CHECK(max_m0_touch(&t, PRO_TOUCH_ONE, 5, 6) == MAX_M0_TOUCH_DOWN);
     CHECK(max_m0_touch(&t, PRO_TOUCH_BAD, 0, 0) == MAX_M0_TOUCH_SAME && t.x == 5);   // a second finger cancels
     CHECK(max_m0_touch(&t, PRO_TOUCH_ONE, 50, 60) == MAX_M0_TOUCH_SAME && t.x == 5);  // ignored until every finger is up
