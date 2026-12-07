@@ -216,6 +216,12 @@ void pod_model_agent(pod_model_t *m, const char *id, const char *name, const cha
     copy_str(a->name, sizeof a->name, name);
     copy_str(a->engine, sizeof a->engine, engine);
     copy_str(a->machine, sizeof a->machine, machine);
+    if (!a->seen) {   // its place: the rows re-sent before it. A move, or a return to the list, changes its room.
+        uint8_t at = 0;
+        for (int k = 0; k < m->agent_count; k++) at += m->agents[k].seen;
+        if (at != a->ring_at || !(a->src & POD_SRC_TAB)) m->revision++;
+        a->ring_at = at;
+    }
     a->seen = true;
     a->src |= POD_SRC_TAB;
     if (a->state == POD_OFFLINE) a->state = POD_IDLE;   // the window lists it now: its machine is not offline
@@ -231,6 +237,7 @@ void pod_model_agents_end(pod_model_t *m) {
         if ((a->src & POD_SRC_TAB) && !a->seen) {
             a->src &= (uint8_t)~POD_SRC_TAB;
             if (!a->src) drop[i] = true;
+            else m->revision++;   // another source keeps it, but it has left its app's room
         }
     }
     remove_agents(m, drop);

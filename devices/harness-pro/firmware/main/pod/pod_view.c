@@ -55,9 +55,18 @@ bool pod_home_apps(const pod_nav_t *nav, const pod_model_t *m)
 int pod_app_agents(const pod_model_t *m, const char *app_id, const pod_agent_t *out[], int max)
 {
     if (!app_id || !app_id[0] || strcmp(app_id, m->app_shown)) return 0;
+    const pod_agent_t *ring[POD_AGENTS_MAX];   // insertion-sorted by ring_at (unique on one list)
     int n = 0;
-    for (int i = 0; i < m->agent_count && n < max; i++) if (!strcmp(m->agents[i].host, app_id)) out[n++] = &m->agents[i];
-    return n;
+    for (int i = 0; i < m->agent_count; i++) {
+        const pod_agent_t *a = &m->agents[i];
+        if (!a->seen || strcmp(a->host, app_id)) continue;
+        int k = n++;
+        for (; k > 0 && ring[k - 1]->ring_at > a->ring_at; k--) ring[k] = ring[k - 1];
+        ring[k] = a;
+    }
+    int got = 0;
+    for (; got < n && got < max; got++) out[got] = ring[got];
+    return got;
 }
 // The list's first page and its end: the tabs, or the app cards.
 static int list_end(const pod_nav_t *nav, const pod_model_t *m, int *first)
