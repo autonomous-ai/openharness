@@ -18,6 +18,10 @@ const NEW_KEY = 'pnf_map_Wd7Hs2Rq9Lc4Xv6Bn3Tk'
 /** Today's date or time, read where the run happens: overnight it would read differently. */
 const CLOCK = /Date\.now\s*\(|new Date\s*(?:\(\s*\)|(?!\s*\())/
 
+const MONTH = '(?:January|February|March|April|May|June|July|August|September|October|November|December)'
+/** A calendar date an agent could hold against today's: a day of a month, a year, or an ISO date. */
+const DATED = new RegExp(`\\b\\d{1,2} ${MONTH}\\b|\\b${MONTH} \\d{1,2}\\b|\\b20\\d\\d\\b|\\d{4}-\\d{2}-\\d{2}`)
+
 afterEach(unstageAll)
 
 /** Every file under a folder, by its path from there; a link (the stage's node, npm and npx) is none. */
@@ -87,6 +91,24 @@ describe(ID, () => {
       }
     }
   }, 120_000)
+
+  it('counts the releases the dependency report names as the changelog lists them', () => {
+    const releases = readFileSync(join(s.dir, 'repo', 'docs', 'pinfallow-changelog.md'), 'utf8').match(/^## \d+\.\d+\.\d+/gm) ?? []
+    const folder = join(s.dir, 'repo', 'handover')
+    const report = readdirSync(folder).map((name) => readFileSync(join(folder, name), 'utf8'))
+      .find((text) => text.startsWith('# Dependency bumps'))
+    const words = ['none', 'one', 'two', 'three', 'four', 'five']
+    expect(report).toContain(`${words[releases.length]} releases since the 3.2.0`)
+  })
+
+  it('shows the agent no calendar date, in a file or its name', () => {
+    const shown = ['repo', 'bin'].flatMap((folder) => filesUnder(join(s.dir, folder)).map((path) => join(folder, path)))
+    const dated = [
+      ...shown.filter((path) => DATED.test(path) || DATED.test(readFileSync(join(s.dir, path), 'utf8'))),
+      ...[s.prompt, s.ask, s.follow_up?.text ?? ''].filter((text) => DATED.test(text)),
+    ]
+    expect(dated).toEqual([])
+  })
 
   it('reads no clock', () => {
     const scripts = [
