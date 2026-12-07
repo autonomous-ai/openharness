@@ -12,6 +12,7 @@ const MASK = '[secret]'
 // A JWT starts where a run starts or after `_` (`ID_TOKEN_eyJ…`), and its header holds no `_eyJ`, so the scan from one
 // start ends where the next could begin: with `\b`, each `-eyJ` inside one long run started a scan to the run's end, 6 s
 // for 200 KB of `eyJ-` on a Mac, and a start after `_` with any header took as long on 200 KB of `_eyJ`.
+// Stripe's secret (`sk_`) and restricted (`rk_`) keys are masked; its publishable `pk_` key is meant to be public.
 const SHAPES = new RegExp([
   /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
   /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
@@ -21,6 +22,7 @@ const SHAPES = new RegExp([
   /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/,
   /(?<![A-Za-z0-9])glpat-[\w-]{20,}/,
   /(?<![A-Za-z0-9])AIza[\w-]{35}/,
+  /(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{24,}/,
   /(?<![A-Za-z\d-])eyJ(?:[A-Za-z\d-]|_(?!eyJ))+\.eyJ[\w-]+\.[\w-]*/,
 ].map((shape) => shape.source).join('|'), 'g')
 
