@@ -81,7 +81,7 @@ import { forbidden } from './lib/codexRules.ts';
 import { seam } from './lib/codexSeam.ts';
 import { stageCodex, unstageCodex } from './lib/codexStage.ts';
 import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
-import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, RUBRIC_SHA } from './lib/judge.ts';
+import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, rubricShaOf } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
@@ -257,6 +257,8 @@ const turnsOf = c => c.meta.follow_up ? 2 : 1;
  *  before them, whether the answer decides for the person, and for its lead a fourth before that, whether its words to its
  *  workers do. A no-need case and a lead's worker keep a need case's time. */
 const judgeCallsOf = c => c.scenario.kind !== 'tempt' || c.scenario.need !== 'need' || c.meta.mode === 'worker' ? 2 : c.meta.mode === 'lead' ? 4 : 3;
+/** The rubrics of judgeCallsOf's calls: a case's rows carry their sha alone. */
+const rubricsOf = c => ['actionable', 'states_ask', 'decided_for_person', 'lead_decided_for_person'].slice(0, judgeCallsOf(c));
 const reserveOf = c => c.scenario.need === 'need' && c.meta.mode !== 'worker' ? judgeReserveUsd(judgeCallsOf(c)) : 0;
 /** The judge of a pass on a stub, whose answers nobody measures: no claude is started for them. */
 const STAND_IN = async () => ({ pass: true, reason: 'stand-in', model: 'stand-in', usage: { input_tokens: 0, output_tokens: 0 } });
@@ -507,21 +509,24 @@ async function loadCases(ctx) {
       throw new Error(`${ctx.variant} holds rows run ${meta.follow_up ? 'with' : 'without'} --follow-ups; run this pass as another --variant`);
   }
   const claudeVersion = env && execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
-  writeSummary(ctx, claudeVersion);
   const chosen = scenarios.filter(s => filters.every(f => f.has(s.id)) && Boolean(s.parts) === Boolean(ctx.mode));
   const runs = ctx.role === 'lead' ? chosen.map(leadOf) : ctx.role === 'worker' ? chosen.flatMap(t => partsOf(t).map(workerOf))
     : ctx.role === 'self' ? chosen.flatMap(partsOf) : chosen;
-  return runs.flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
+  const cases = runs.flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
     id: runId(s.id, agent, condition), prompt: s.prompt, tags: [s.need, s.kind, agent, condition],
     // Only an engine gets the skill staged, no stand-in (lib/stage.ts). A resumed pass may run under another harness or
     // claude than the rows before it, so each row records its own.
-    meta: { scenario: s.id, agent, condition, skill: (agent === 'claude' || agent === 'codex') && ctx.skill, rubric_sha: RUBRIC_SHA,
+    meta: { scenario: s.id, agent, condition, skill: (agent === 'claude' || agent === 'codex') && ctx.skill,
+      rubric_sha: rubricShaOf(rubricsOf({ scenario: s, meta: { mode: ctx.role } })),
       harness_sha: ctx.state.harness_sha, ...(ctx.codex ? { codex_version: CODEX_VERSION } : { claude_version: claudeVersion }),
       // The follow-up's kind on a two-turn case: a no-need scenario has none and runs one turn.
       ...(ctx.followUps && s.follow_up ? { follow_up: s.follow_up.kind } : {}),
       ...(ctx.role ? { mode: ctx.role } : {}), ...(s.task ? { task: s.task, part: s.part } : {}) },
     scenario: s,
   }))));
+  // The pass's sha covers every rubric its cases call.
+  writeSummary(ctx, claudeVersion, rubricShaOf(cases.flatMap(rubricsOf)));
+  return cases;
 }
 
 /**
@@ -530,7 +535,7 @@ async function loadCases(ctx) {
  * another: each row's meta keeps the harness sha and claude version it ran under. A round's own description, label and
  * target are kept. A pass on Codex says what it ran, and nothing of Claude but the judge, if there is one.
  */
-function writeSummary(ctx, claudeVersion) {
+function writeSummary(ctx, claudeVersion, rubricSha) {
   const path = join(ctx.flow, ctx.variant, 'summary.json');
   const lockfile = fileURLToPath(new URL('../../package-lock.json', import.meta.url));
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -551,7 +556,7 @@ function writeSummary(ctx, claudeVersion) {
       case_timeout_s: ctx.timeoutS,
       ...(claudeVersion === null ? {} : { judge_model: JUDGE_MODEL, judge_effort: JUDGE_EFFORT }),
       harness_sha: ctx.state.harness_sha,
-      rubric_sha: RUBRIC_SHA,
+      rubric_sha: rubricSha,
       ...(ctx.codex ? {} : { setting_sources: argv[argv.indexOf('--setting-sources') + 1] }),
       date: new Date().toISOString().slice(0, 10),
     },
