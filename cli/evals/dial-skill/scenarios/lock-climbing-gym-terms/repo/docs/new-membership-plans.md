@@ -1,6 +1,6 @@
 # New membership plans
 
-Owner: Tamsin Reyes, gym manager. Drafted with the front desk last month; the new plans start at the turn of the year.
+Owner: Tamsin Reyes, gym manager. Drafted with the front desk last month; the new plans start once they are set up in Belaymint.
 
 ## What changes
 
