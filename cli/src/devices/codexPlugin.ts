@@ -17,7 +17,7 @@ import { engineNearby, installedEngineBin } from '../lib/engineBin.js'
 import type { DialCodexVersion } from '../lib/dialUsageContract.js'
 import { heldAs, notOver } from '../lib/engineCommand.js'
 import { type ClaudeAnswer, type ClaudePluginFiles, type ClaudeRun, claudeRunner, engineLookup, failureReason, foundEnv, MARKETPLACE, pluginFilesOn, writeFolder } from './claudePlugin.js'
-import { filesContentHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
+import { filesContentHash, hooksOutsideHash, readConfigText, writePluginTrust } from './codexPluginTrust.js'
 import { DIAL_PLUGIN_ID } from './dialSkill.js'
 
 /** The first Codex whose plugin hooks and trust records the spike measured (codex-cli 0.172.0, 2026-11-26). */
@@ -30,6 +30,10 @@ export const NEWEST_VERIFIED_CODEX = '0.174.0'
 const NEWEST = parseVersion(NEWEST_VERIFIED_CODEX)!
 /** The first version past every patch of NEWEST_VERIFIED_CODEX's minor. */
 const AFTER_NEWEST: [number, number, number] = [NEWEST[0], NEWEST[1] + 1, 0]
+/** The first Codex that hashes a hook's `onFailure` into its trust: codex-rs/protocol/src/hooks.rs
+ *  `HookHandlerConfig::Command` gained `on_failure` in 0.173.0. */
+export const HASHES_ON_FAILURE_CODEX = '0.173.0'
+const HASHES_ON_FAILURE = parseVersion(HASHES_ON_FAILURE_CODEX)!
 
 /** Which step failed: a fixed word the devices count, where Codex's own line could name a path. */
 export type CodexStep = 'unsupported' | 'launcher' | 'config' | 'folder' | 'marketplace' | 'install' | 'trust' | 'remove'
@@ -230,6 +234,15 @@ export async function codexVersionNow(run: CodexRun | null): Promise<DialCodexVe
   if (!run) return codexVersionBucket(null)
   const answer = await askVersion(run, CODEX_RETRY_MS)
   return answer.busy || answer.unrecorded !== undefined ? undefined : codexVersionBucket(answer)
+}
+
+/** Whether every hook of the plugin installed in [home] already fails under [run]'s Codex: its hooks file gives a hook a
+ *  field Harness's records leave out of the hash (hooksOutsideHash), and that Codex, HASHES_ON_FAILURE_CODEX or later by
+ *  askVersion's kept answer, hashes it. false when either is not known. */
+export async function codexHooksFailing(home: string, run: CodexRun): Promise<boolean> {
+  if (!hooksOutsideHash(installedRoot(home))) return false
+  const answer = await askVersion(run)
+  return answer.code === 0 && versionAtLeast(answer.stdout, HASHES_ON_FAILURE)
 }
 
 /** [run] when its Codex is at least MIN_CODEX, asked with one `--version`: an older one is asked nothing more. A

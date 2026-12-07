@@ -29,11 +29,13 @@
 // meanwhile. A home with no copy installed has no session to break and is set up at once. The process table is read
 // only while such a swap is due, once a pass, and the devices' turns only once it found the daemon alone past those 10
 // minutes; the log says when a change starts to wait and for what, when the 30 minutes released a turn's hold, and when
-// it was applied, never each pass.
+// it was applied, never each pass. A copy whose hooks Codex already fails waits for neither: on Codex 0.173.0 or later
+// one whose hooks file gives a hook a field Harness's trust hash leaves out (devices/codexPluginTrust.ts
+// HASHED_HOOK_KEYS) has no working hook to keep, and is replaced at once, said once as it is.
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ClaudePluginFiles, ClaudePluginSource, ClaudeRun } from '../devices/claudePlugin.js'
-import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexMarketplace, codexRemove, codexSetUp, codexUpdate, codexVersionNow, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
+import { carriedCodexHash, CODEX_RETRY_MS, codexFailureWords, codexHomeState, codexHooksFailing, codexMarketplace, codexRemove, codexSetUp, codexUpdate, codexVersionNow, installedRoot, type CodexFailure } from '../devices/codexPlugin.js'
 import type { TrustWrite } from '../devices/codexPluginTrust.js'
 import type { CodexRun } from '../devices/codexRunning.js'
 import { CODEX_NOT_SET_UP, listable, MAX_HOMES, SETUP_COUNTS } from '../devices/dialSkillFiles.js'
@@ -112,6 +114,7 @@ const WAITS = '[device] codex plugin · update waits · codex may run'
 const TURN_WAITS = '[device] codex plugin · update waits · codex turn'
 const HOLD_ENDED = '[device] codex plugin · codex turn · hold ended · 30 min'
 const APPLIED = '[device] codex plugin · update applied'
+const FAILING_APPLIED = '[device] codex plugin · update applied · hooks already failing'
 const BUSY_ENDED = '[device] codex plugin · busy ended'
 /** What a home's step leaves its pass: the next home; no other home runs `codex` in it, as there is none or it is too
  *  old; or the pass ended, as Codex is no longer wanted or that is not known, or a command of Codex's runs, so nothing
@@ -351,8 +354,9 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     }
   }
 
-  /** [replaces]: the add replaces an installed copy that is on and differs, which a wait may have held back. */
-  async function setUp(home: string, run: ClaudeRun, files: ClaudePluginFiles, replaces: boolean): Promise<Looked> {
+  /** [replaces]: the add replaces an installed copy that is on and differs: 'held', one a wait may have held back, or
+   *  'failing', one whose hooks all failed already, which no hold held back. */
+  async function setUp(home: string, run: ClaudeRun, files: ClaudePluginFiles, replaces?: 'held' | 'failing'): Promise<Looked> {
     const install = { run, home, platform: deps.platform, folder: deps.plugin.folder, files }
     const version = deps.recorded()[home]
     const done = version === undefined || version === CODEX_NOT_SET_UP ? await codexSetUp(install) : await codexUpdate(install)
@@ -375,7 +379,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     const added = !done.ok || done.outcome !== 'absent'
     if (still === false && added) await undo(home, run)
     if (still !== true) return 'end'
-    if (added && replaces) applied = true
+    if (added && replaces === 'held') applied = true
+    if (added && replaces === 'failing') deps.log(FAILING_APPLIED)
     if (!deps.record(home, deps.version)) {
       failed(home, 'record')
       return 'go'
@@ -407,6 +412,17 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     return null
   }
 
+  /** Whether every hook of [home]'s installed copy already fails under the Codex its lookup finds (codexHooksFailing);
+   *  no `codex`, or a lookup that throws, is not known. */
+  async function hooksFailing(home: string, lookup: (home: string) => Promise<ClaudeRun | null>): Promise<boolean> {
+    try {
+      const run = await lookup(home)
+      return run !== null && await codexHooksFailing(home, run)
+    } catch {
+      return false
+    }
+  }
+
   /** [home] brought to the carried copy with `codex`: set up where it is not yet, updated where it is. [stamp]:
    *  [home]'s stats, given for a copy that is installed, on and differs, which a running session may be fingerprinting:
    *  that swap waits while something holds it, and until then only [home]'s stats and the pass's one answer are read. */
@@ -416,7 +432,11 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
       return 'go'
     }
     if (!wants(home) || !recordable(home)) return 'go'
-    if (stamp !== undefined && await (holdNow ??= hold())) {
+    // A copy whose every hook Codex already fails has no session to protect: no hold delays its swap, else the
+    // computers with Codex open all day would recover last. The cost: a session of a Codex before 0.173.0 on that home
+    // (another binary), whose hooks still ran, loses them until it restarts.
+    let failing = false
+    if (stamp !== undefined && await (holdNow ??= hold()) && !(failing = await hooksFailing(home, lookup))) {
       waits.add(home)
       stamps.set(home, stamp)
       states.set(home, 'update_waiting')
@@ -426,7 +446,8 @@ export function createDialCodexPluginSetup(deps: DialCodexPluginSetupDeps): Dial
     const waited = waits.delete(home)
     stamps.delete(home)
     // The carried copy's fingerprint was worked out from it, so this build carries it.
-    const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!, stamp !== undefined))
+    const replaces = failing ? 'failing' : stamp !== undefined ? 'held' : undefined
+    const next = await withCodex(home, lookup, (run) => setUp(home, run, deps.plugin.files()!, replaces))
     if (next === 'stop') {
       stopped = true
       states.set(home, stopState())

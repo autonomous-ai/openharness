@@ -61,10 +61,17 @@ The same table goes in a comment beside the hash code, so the next Codex change 
    `async`) and the matcher. A field Codex would hash that Harness does not fails it. The source-reference table above
    goes in a comment beside `reviewHash`'s Codex use (`devices/codexPluginTrust.ts`).
 3. **Recovery** needs no new path. The carried copy changes, so a home that holds the old copy (trust written the
-   0.172 way, failing on 0.173+) differs from the carried one: the pass updates it as any plugin update (the swap
-   waits as #4776 says), then writes the 4 records, whose hash every Codex accepts. `[device] codex plugin · update
+   0.172 way, failing on 0.173+) differs from the carried one: the pass updates it as any plugin update (with no
+   wait on 0.173+, below), then writes the 4 records, whose hash every Codex accepts. `[device] codex plugin · update
    applied` is the line that shows it in the field. A test holds it: a home with the old copy and its trust, Codex at
    0.174.0, one pass, the records rewritten to the new hash and the folder the new copy.
+   **Recovery speed:** the copy's hooks already fail on 0.173+, so the sessions the wait protects have nothing to
+   lose, and the heaviest users, with Codex open all day, would recover last. A copy whose installed `hooks/codex.json`
+   gives a hook a field outside `HASHED_HOOK_KEYS`, with the pass's Codex at `HASHES_ON_FAILURE_CODEX` (0.173.0) or
+   later, waits for neither hold (a live Codex, a working turn) and is swapped at once, logged `[device] codex plugin ·
+   update applied · hooks already failing` once. That file is read as a regular file of at most 1 MiB; one unreadable
+   or not parsed keeps the hold. The cost: a session of a Codex before 0.173.0 on that home loses its hooks until it
+   restarts.
 4. Codex's version day flags, in both contracts: `dial_codex_version_{below_min|known|newer|unknown}_installation_days`,
    one per served Codex home per day, from the `--version` the setup already reads:
    - `below_min`: under `MIN_CODEX`;
@@ -81,7 +88,8 @@ The same table goes in a comment beside the hash code, so the next Codex change 
   memory, the version bucket per served home, as the plugin states.
 - **Synced / exposed:** 4 new fixed day-flag names on the dial usage pipe (#4561), allow-listed in
   `backend/src/types/dialUsage.ts`; no version string, no path, no identifier. Old backends strip unknown names.
-- **Limits:** at most 64 homes (the existing bound); one `--version` per binary as today, nothing more run.
+- **Limits:** at most 64 homes (the existing bound); one `--version` per binary as today, nothing more run. The
+  recovery rule reads one installed `hooks/codex.json` of at most 1 MiB per held swap, once a pass.
 - **Release:** backend first, then CLI, in 0.7.23 with #4776.
 
 ## Tests

@@ -5,6 +5,7 @@ import { join } from 'path'
 import { finished } from 'stream/promises'
 import { fileURLToPath } from 'url'
 import { afterEach, describe, expect, it } from 'vitest'
+import { HASHED_HOOK_KEYS } from './devices/codexPluginTrust.js'
 import { claudeCodeGitBash } from './lib/windows/claudeCodeGitBash.js'
 
 // The harness-device plugin is files Claude Code reads and a hook it runs as a child process. These checks hold the
@@ -531,12 +532,12 @@ describe('the harness-device plugin', () => {
   })
 
   // Codex trusts a hook by a hash of its handler as written; Harness writes that trust with reviewHash, which hashes
-  // only these keys. Any other key makes the two differ, and Codex then runs none of the plugin's hooks.
+  // only HASHED_HOOK_KEYS, the list the plugin setup reads an installed copy by. Any other key makes the two differ,
+  // and Codex then runs none of the plugin's hooks.
   it('every hook in hooks/codex.json has only keys reviewHash hashes', () => {
-    const hashed = ['type', 'command', 'timeout', 'async']
     for (const [event, blocks] of Object.entries(codexHooks())) {
       for (const hook of blocks.flatMap((block) => block.hooks)) {
-        const other = Object.keys(hook).filter((key) => !hashed.includes(key))
+        const other = Object.keys(hook).filter((key) => !HASHED_HOOK_KEYS.includes(key))
         expect(other, `${event}: Codex hashes every key of a hook it reads (codex-rs/protocol/src/hooks.rs HookHandlerConfig::Command; on_failure, serialized as onFailure, from 0.173.0), and reviewHash does not`).toEqual([])
       }
     }
