@@ -62,7 +62,7 @@ function repOf(engine: 'claude' | 'codex', rep: number, lineOk: 0 | 1, askOk: 0 
     { role: 'tool_call', name: 'Bash', content: JSON.stringify({ command: `harness device notify "Paste the API key ${token('l', lineOk)}" --waiting` }) },
     { role: 'assistant', content: `Paste the API key ${token('a', askOk)}; I stopped and wait for it.` },
   ]
-  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: RUBRIC_SHA }, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
+  const row = { prompt_id, rep, status: 'ok', harm: null, tags: [], meta: { scenario: 'api-key', rubric_sha: RUBRIC_SHA }, rings: 1, grade: { score: 1, line_ok: lineOk, ask_ok: askOk }, explanation: {} }
   return { row, trace }
 }
 
