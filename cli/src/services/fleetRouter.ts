@@ -16,6 +16,7 @@ import type { ForkResult, SendResult } from '../core/api.js'
 import type { FleetRouting, ForkOutcome, SelectResult } from './fleet.js'
 import { extendShortRecap } from '../lib/deviceRecap.js'
 import { errorKind, sid } from '../lib/log.js'
+import { maskStoredTurn } from '../lib/recapMask.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -596,8 +597,10 @@ export class FleetRouter implements FleetRouting {
     const raw = this.isLocalAgent(agentId)
       ? await this.local.recent(agentId, 3)
       : await this.fleet!.recentSummaries(this.machineOf(agentId), agentId)
+    // Stored as the agent wrote them, this computer's or another's: masked here, the one read behind every device's.
     return raw
-      .map((r) => ({ recap: extendShortRecap(r?.recap ?? '', r?.text ?? ''), text: r?.text ?? '', ask: r?.ask ?? '', ...(r?.fullText ? { fullText: r.fullText } : {}) }))
+      .map((stored) => maskStoredTurn<RecentTurn>(stored ?? {}))
+      .map((r) => ({ recap: extendShortRecap(r.recap ?? '', r.text ?? ''), text: r.text ?? '', ask: r.ask ?? '', ...(r.fullText ? { fullText: r.fullText } : {}) }))
       .filter((s) => s.recap || s.text || s.ask)
   }
 

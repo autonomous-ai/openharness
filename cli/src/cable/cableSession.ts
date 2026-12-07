@@ -435,6 +435,7 @@ import { withSelectedPassage, type SelectionCommand, type SelectionResult } from
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
+import { maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
 import type { VoiceEnd } from './dialUsage.js'
@@ -3998,8 +3999,9 @@ export class CableSession {
     this.activityEndedAt.set(agentId, Date.now())
     recap = extendShortRecap(recap, text)
     const who = this.whoIs(agentId)
-    // The card carries the answer; the host is asked only when it did not, and not for long.
-    const full = this.fullField(this.longRecap ? fullText ?? await this.storedFullText(agentId, text) : undefined)
+    // The card carries the answer; the host is asked only when it did not, and not for long. The card's is the stored
+    // copy as written, masked here; the host's comes masked already, and a second pass would drop another word at its cut.
+    const full = this.fullField(this.longRecap ? (fullText !== undefined ? maskFullText(fullText) : await this.storedFullText(agentId, text)) : undefined)
     await this.send(this.withinCap({ t: 'summary', agentId, ...who, recap, text, ...full, tier, ...(tier === 'list' ? { quiet: true } : {}), ...(tier === 'silent' ? { silent: true } : {}) }))
     await this.reholdNotice(agentId)
   }
@@ -4038,7 +4040,8 @@ export class CableSession {
     try {
       const wait = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 750) })
       const newest = (await Promise.race([this.host.recentSummaries(agentId), wait]))?.[0]
-      return newest && newest.text === text ? newest.fullText : undefined
+      // The host's text was masked as a stored body is: this card's text, masked the same way, is it when they match.
+      return newest && newest.text === maskRecapText(text) ? newest.fullText : undefined
     } catch { return undefined } finally { clearTimeout(timer) }
   }
 
