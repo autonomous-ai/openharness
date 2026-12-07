@@ -532,6 +532,8 @@ export interface CableHost {
   swipeSwitches?(agentId: string, opts?: { apps?: boolean }): boolean
   /** How a hand's turn to such an agent ended: the dial rested on it for SWIPE_REST_MS, or left it first. */
   swipeEnded?(agentId: string, how: 'rest' | 'superseded', opts?: { apps?: boolean }): void
+  /** A Pro swiped onto another app's agent: a tap still opening acts no more. */
+  supersedeTap?(): void
   /** A hand turned the dial to an agent, whatever its pane or none, as it turned: never the dial's echo of a move the app
    *  asked for, which the focus guard drops first. */
   turned?(): void
@@ -571,8 +573,9 @@ export interface CableHost {
    * `reason` is why the dial sent it: absent for a person's tap; `'question'` when a question screen
    * came up on its own — the window then only brings the agent forward if it is already on screen,
    * because a reconnect re-shows every unanswered question and each used to open a tab. `rowId` is the Needs you
-   * row the person tapped. `swipe`: a Pro's sideways swipe to that agent, which opens it as a tap does but is counted as
-   * no tap, and with no window starts no Desktop; never with a reason or a row.
+   * row the person tapped. `swipe`: a Pro's sideways swipe to that agent, which opens a Harness agent as a tap does but
+   * is counted as no tap, and with no window starts no Desktop, and opens another app's not at all (the session rests
+   * on it, as on the round dial's focus); never with a reason or a row.
    */
   openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }>
   readNotification?(agentId: string, readToken: string): void
@@ -1896,12 +1899,26 @@ export class CableSession {
         // on the agent before, and the next list moved the Pro back after 4 s. A follow still under way is older than the
         // swipe and ends here: the Pro drops its focus, so the record it wrote would do the same. One with a row id is a tap
         // on a Needs you card, which leaves the Pro where it was.
-        const moved = !reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId)
+        // A swipe onto an agent of another app is the round dial's focus: seen at once, and at the rest its pane shown inside
+        // the app, which stays where it is (on tmux's or herdr's page the rest brings it, spec §4). Opened as a tap, a Pro
+        // swipe between Orca tabs raised Orca (Diego's Pro eval PR4, 2026-12-07). So is one onto an agent the ring last sent
+        // lacks, which a list the Pro kept while the daemon's changed still names: as a tap it also turned the page. The Pro
+        // shows the agent already, so no focus goes back to it. Unlike the round dial's, it stops a tap still opening, with
+        // nothing brought: that tap's app came forward after the swipe (PM 2026-12-07); a Desktop start it leaves waiting.
+        const rests = swipe && this.swarmMembers && this.outsideHarness(agentId)
+        const moved = rests || (!reason && !row.length && this.swarmMembers && this.lastRing.some((a) => a.id === agentId))
         if (moved) {
           this.swipeGeneration++
           this.desiredFocus = agentId
           this.appFocusUnsent = false
           this.host.turned?.()
+          if (rests) {
+            this.host.supersedeTap?.()
+            if (this.lacks(agentId, 'f')) this.host.markSeen?.(agentId, this.asItself)
+            else this.host.focus(agentId)
+            this.restOn(agentId)
+            return
+          }
         }
         // The round dial shows a tapped card's agent at once (#4764). With the record left on the agent before, the next
         // ring push moved the face back and the dial's scroll went to that agent's terminal (Diego 2026-12-06). A tap is
@@ -1924,7 +1941,7 @@ export class CableSession {
         }
         const opening = swipe ? this.host.openAgent(agentId, undefined, undefined, true) : this.host.openAgent(agentId, reason, ...row)
         void Promise.resolve(opening).then((result) => {
-          // A later tap replaced this one before it acted: that tap toasts or moves the face for itself.
+          // A later tap or Pro swipe replaced this one before it acted: that one toasts or moves the face for itself.
           if (result === 'superseded') return
           if (result && !result.ok) return this.toast(result.error)
           // Another app moves no window, so no window focus will bring the dial to this agent's face: the tap's own
