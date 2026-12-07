@@ -1791,7 +1791,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  rule, so a caller no list holds, with no turn and no tile, never is. */
   const presentIn = (entry: HostEntry | undefined, agentId: string): boolean =>
     entry ? outsidePresent(entry) : harnessPresent(agentId)
-  const present = (agentId: string): boolean => presentIn(outside(agentId), agentId)
 
   // ── whether an agent rang the dial in this turn (docs/plans/2026-11-26-needs-you-right-design.md, Part 5) ─────────────
   //
@@ -1887,10 +1886,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return entry ? outsidePresent(entry) : harnessPresent(agentId, began.get(agentId) ?? lastBegan.get(agentId))
   }
 
-  /** The agents whose done decided a rouse that waits for the turn's tokens: one whose next turn starts meanwhile, the
-   *  person's answer most likely, is not roused, and its card stays quiet for that turn's end. Each goes as its done
-   *  finishes or its next turn starts, so it holds at most the agents whose done waits. */
-  const rousing = new Set<string>()
   /** A finished turn the dial rang or listed, for the value counts: a silent one told the person nothing. */
   const announced = (agentId: string, tier: Tier): void => {
     if (tier !== 'silent') count((usage) => usage.turnAnnounced(agentId))
@@ -1918,10 +1913,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     } else if (event.kind === 'done') {
       const fields = stats.take(event.agentId)
       const at = began.get(event.agentId)
-      // Read while the turn's start is kept, which a Harness agent's presence reads. A sub-agent's or a given-up turn's
-      // end is not its agent's, and a failed turn rang as one. At Clarify's end its quiet card waits for the next turn's.
-      const rouse = !event.subagent && !clarified && !failedLast.has(event.agentId) && notices.quiet(event.agentId) && !present(event.agentId)
-      if (rouse) rousing.add(event.agentId)
       if (!event.subagent) nudgeOver(event.agentId)
       // Its Stop hook's report comes after this done (presentAtStop).
       if (at !== undefined && !outside(event.agentId)) noteEnded(event.agentId, at)
@@ -1934,9 +1925,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         const all = { ...fields, ...tokens }
         if (Object.keys(all).length) void cable.turnStats(event.agentId, all)
         void cable.turnDone(event.agentId)
-        // After the done, which may wait for its tokens: a card closed meanwhile is not asked, nor one whose agent's next
-        // turn started meanwhile.
-        if (rouse && rousing.delete(event.agentId)) rouseNotice(event.agentId)
       }
       if (!start || !cable.wantsStats()) return finish({})
       return turnTokens(event.agentId, start).then(finish)
@@ -2053,8 +2041,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     void tail.then(() => { if (queued.get(agentId) === tail) queued.delete(agentId) })
   }
   const toDial = (event: DialEvent): void => {
-    // As it comes, not in its agent's order, which holds it behind a done waiting for its tokens.
-    if (event.kind === 'processing') rousing.delete(event.agentId)
     // The last streamed text goes out before the turn's end, in the same per-agent order.
     if (event.kind !== 'processing') endReplies(event.agentId, true)
     // Read as the card comes, not as its turn in the queue does: a summary can wait up to 2 s behind its turn's done
@@ -2265,11 +2251,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       noticeFile.changed()
       needsChanged()
     },
-    present,
-    // The log's tally stays beside the usage counts: the end-to-end checks read its line, whose last word says a card was
-    // held quiet.
-    count: (engine, result, kind, quiet) => {
-      noticeTally(engine, result, quiet ? `${kind} · present` : kind)
+    // The log's tally stays beside the usage counts: the end-to-end checks read its line.
+    count: (engine, result, kind) => {
+      noticeTally(engine, result, kind)
       count((usage) => usage.noticed(engine, result, kind))
     },
     restored: noticeFile.load(),
@@ -2333,34 +2317,21 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!stopped) part.call('notices', () => notices.ended(agentId))
   }
   /** A card shown is a wait on the person when it rang, unless its agent says it proceeds (Decision 8): the waits count
-   *  the dial's rings, so a card held quiet, or queued behind another with no dial that says `needs`, opens none till it
-   *  rings (rouseNotice, reaskNotice). A proceeding card that takes the place of the agent's other card answers that one's
-   *  wait: the person most likely acted. */
+   *  the dial's rings, so a card queued behind another with no dial that says `needs` opens none till it rings
+   *  (reaskNotice). A proceeding card that takes the place of the agent's other card answers that one's wait: the person
+   *  most likely acted. */
   const noticeShown = (ask: NoticeAsk, card: NonNullable<NoticeOutcome['card']>): void => count((usage) => {
     const caller = noticeCaller(ask)
     const { agentId, host } = caller
     const key = noticeWait(agentId, card)
     if (card.kind === 'waiting') countWaiting((counts) => counts.waitingShown(waitingAgent(caller)))
-    usage.noticeShown(card.quiet)
     // A ring after a yes, once a yes (Part 5's counts): an outside agent's while the hold its yes started lasts; a Harness
     // agent's while its continuation runs, till that one's done, as the devices hold no stop of its: its reader continues
-    // the turn (rangInContinuation). A card that rang no dial, held quiet or queued as above, is none.
+    // the turn (rangInContinuation). A card that rang no dial, queued as above, is none.
     const rang = !card.rang ? undefined : host === 'harness' ? rangInContinuation(agentId) : observed?.rangInHold(agentId)
     if (rang) usage.nudgeRang(rang)
     if (card.kind === 'proceeding') usage.waitEnded(key, 'answered')
     else if (card.rang) usage.waitOpened(key, agentId, true)
-  })
-  /** Its turn ended with the person gone: its quiet card is asked (cable/notices.ts `rouse`), and on a dial that says
-   *  `needs` each other one is new (rouseNeeds). Each is counted, and from then a wait on the person as a rung notice is,
-   *  unless it proceeds (docs/plans/2026-11-26-needs-you-right-design.md, Part 2b). */
-  const rouseNotice = (agentId: string): void => part.call('notices', () => {
-    const card = notices.rouse(agentId)
-    const cards = [...card ? [card] : [], ...notices.rouseNeeds(agentId)]
-    needsChanged()
-    for (const roused of cards) count((usage) => {
-      if (roused.present) usage.noticeRoused()
-      if (roused.kind !== 'proceeding') usage.waitOpened(noticeWait(agentId, roused), agentId, true)
-    })
   })
   /** A tap that names its row answers what that one waits on, from the dial: a card's wait ends by it, as the shown one's
    *  does by a tap that names none; a prompt's and a pane question's end as they are answered where they are asked. A card
@@ -2398,7 +2369,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return closed
   }
   /** Another question of that agent closed: its notice, covered or held back by it, is asked again, and its rows are back.
-   *  Each card that first rings by it is a wait on the person from now, as a roused one is. */
+   *  Each card that first rings by it is a wait on the person from now. */
   const reaskNotice = (agentId: string): void => {
     part.call('notices', () => {
       const rung = notices.reask(agentId)
@@ -3756,7 +3727,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
       part.call('notices', () => notices.prompted({ agentId, keys: [] }, 'turn'))
-      rousing.delete(agentId)
       count((usage) => usage.turnStarted(agentId))
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
       // is sent now, as at its close.

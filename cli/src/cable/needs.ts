@@ -22,9 +22,6 @@ export interface NeedRow {
   where: string
   /** The monotonic time it last became new. None: it neither rings nor takes the screen. */
   newAt?: number
-  /** A card shown while the person was with its agent, and not roused since: it rings nothing as it becomes new. The
-   *  daemon's alone: the frame says it by having no `ring` (D1, Diego 2026-12-02). */
-  quiet?: true
   /** Whether it may take the screen: its agent does not go on without the person, who, for a wait or a pane's question,
    *  is not with it now. A card's takes it all the same (D1). */
   takes: boolean
@@ -143,7 +140,7 @@ export class Needs {
     const where = card.who ? 'the app' : this.where(agentId, card.host)
     return {
       id, agentId, engine: this.deps.engineOf(agentId), text: noticeSummary(card.line), at, kind: 'card',
-      act, where: proceeds ? '' : where, newAt, takes: !proceeds, ...(card.quiet && { quiet: card.quiet }),
+      act, where: proceeds ? '' : where, newAt, takes: !proceeds,
       ...(card.host === 'harness' && !proceeds && { once: true as const }),
       ...(card.full !== undefined && { full: card.full }),
     }
@@ -204,7 +201,7 @@ export class NeedsDial {
   private last?: string
   /** The texts of the last frame's cards, by id: a dial asks only for a card it was shown. */
   private texts = new Map<string, string>()
-  /** By row: the `newAt` it was last told with, which it rang for unless quiet, and that one again once it left the list.
+  /** By row: the `newAt` it was last told with, which it rang for, and that one again once it left the list.
    *  The dial forgets a row as it goes, with whether it opened it or the person set it aside: one that came back with a
    *  take would open by itself (Diego, 2026-11-30: never). New again, as the same dialog asked again in a pane is under
    *  its one id, it may. */
@@ -264,7 +261,7 @@ export class NeedsDial {
   }
 
   private rings(row: NeedRow): boolean {
-    return !row.quiet && this.newHere(row) && this.told.get(row.id)?.rang !== row.newAt
+    return this.newHere(row) && this.told.get(row.id)?.rang !== row.newAt
   }
 
   private takes(row: NeedRow): boolean {

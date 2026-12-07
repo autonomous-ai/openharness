@@ -44,7 +44,6 @@ function rig(rules = OFF, restored: StoredNotice[] = []) {
     resolve: ({ sessionId }) => ({ agentId: sessionId!, keys: keys[sessionId!], host: sessionId === 'h' ? 'harness' : 'ghostty' }),
     held: () => false,
     clarifying: () => false,
-    present: () => false,
     ask: () => {},
     close: () => {},
     uuid: () => `${String(++state.uuids).padStart(8, '0')}-1111-4111-8111-111111111111`,

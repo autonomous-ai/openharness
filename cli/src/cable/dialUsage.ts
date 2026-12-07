@@ -61,10 +61,6 @@ export interface DialUsage {
   /** Each notice the devices answer (cable/notices.ts `count`): `agent` is a notice naming no engine, counted `other`.
    *  One answered `not needed` is no use: the log's tally has it alone, as the backend's list of answers does not. */
   noticed(engine: 'claude' | 'codex' | 'agent', result: NoticeResult, kind: NoticeKind): void
-  /** A notice was shown now. [present]: held quiet, as the person was with that agent. */
-  noticeShown(present: boolean): void
-  /** A notice held quiet was asked at its turn's end, the person gone (cable/notices.ts `rouse`). */
-  noticeRoused(): void
   /** A waiting card was shown, and what one became (waitingOutcome). Neither asks for a dial attached: its agent may close
    *  it after an unplug. */
   waitingShown(agent: DialWaitingAgent): void
@@ -561,14 +557,6 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       add(`dial_notice_${e}_installation_days`)
       add(`dial_notice_${result === 'no dial' ? 'no_dial' : result}`)
       add(`dial_notice_${kind}`)
-    },
-
-    noticeShown(present) {
-      if (present) add('dial_notice_present')
-    },
-
-    noticeRoused() {
-      add('dial_notice_present_roused')
     },
 
     waitingShown(agent) {
