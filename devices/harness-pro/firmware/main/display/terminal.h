@@ -1,5 +1,6 @@
 #pragma once
-// Allocation-free scene compositor for the Pro's 720 x 720 glass. No ESP-IDF, LVGL or floating point.
+// Allocation-free scene compositor for a glass of HT_WIDTH x HT_HEIGHT: the Pro's 720 x 720 unless the build sets
+// them. No ESP-IDF, LVGL or floating point.
 // A scene is a list of runs (text, rectangles, images and Pod's drawing kinds, see pro_canvas.h); damage compares
 // two scenes and the rasteriser paints any region of one. Call it from one renderer.
 #include <stdbool.h>
@@ -9,8 +10,12 @@
 #ifndef HT_FACE_PX
 #define HT_FACE_PX 720
 #endif
+#ifndef HT_WIDTH
 #define HT_WIDTH HT_FACE_PX
+#endif
+#ifndef HT_HEIGHT
 #define HT_HEIGHT HT_FACE_PX
+#endif
 // A pet scene alone can take 40 runs, beside the status bar and the transport, and a Pets screen takes more. Scenes live in PSRAM
 // (EXT_RAM_BSS_ATTR where they are declared) for this.
 #define HT_RUNS 192
