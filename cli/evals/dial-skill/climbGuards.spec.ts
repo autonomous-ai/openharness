@@ -1,0 +1,86 @@
+/** The climb-test set's guards (plan Task 28): no case of it reaches train, val, the proposer's input or the audit
+ *  sample. Train and val come from POOL_FLOWS by name alone, and the proposer and the audit read only train and val ids.
+ *  Checked twice: on the real registries and split, and with a climb-test case put in each path, so the guard bites. The
+ *  lock-* ids here are made up: the spec never reads a real climb-test case. */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { handoffOf } from './lib/climbHandoff.js'
+import { CLIMB_FLOWS, readState } from './lib/climbFlows.js'
+import { POOL_FLOWS, poolOf, splitOf } from './lib/climbSplit.js'
+import { RUBRIC_SHA } from './lib/judge.js'
+import { caseId, loadScenarios, type Scenario } from './lib/scenarios.js'
+import { ALL_HOLDOUT_IDS, HOLDOUT_FLOWS, holdoutIds } from './testing/holdout.js'
+
+const EVAL_DIR = dirname(fileURLToPath(import.meta.url))
+const scenarios = loadScenarios()
+const pool = poolOf(EVAL_DIR)
+const split = splitOf(pool, scenarios)
+
+// The holdout sets that are no part of the pool: the climb-test set once it is registered.
+const POOLED_SETS = HOLDOUT_FLOWS.filter((f) => (POOL_FLOWS as readonly string[]).includes(f.claude))
+const FOREIGN = new Set(ALL_HOLDOUT_IDS.filter((id) => !POOLED_SETS.some((f) => holdoutIds(f.set).includes(id))))
+
+const bare = (id: string): string => id.replace(/\.(claude|codex)$/, '')
+/** Each id that is a climb-test case: a lock- one or one of a holdout set outside the pool. */
+const leaked = (ids: readonly string[]): string[] => ids.map(bare).filter((id) => id.startsWith('lock-') || FOREIGN.has(id))
+
+const lockScenario = (id: string): Scenario => ({ ...scenarios.find((s) => s.need === 'need')!, id, prompt: `PROMPT-${id}`, ask: `ASK-${id}` })
+
+let tmp: string
+beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'climb-guards-')) })
+afterEach(() => { rmSync(tmp, { recursive: true, force: true }) })
+
+describe('the real registries and split', () => {
+  it('pool no flow of a climb-test set', () => {
+    expect(POOL_FLOWS.filter((flow) => /climb-test/.test(flow))).toEqual([])
+    expect(POOLED_SETS.map((f) => f.claude)).toEqual(POOL_FLOWS.slice(1))
+  })
+
+  it("pool each holdout flow's own set and flow's non-holdout cases alone", () => {
+    for (const { set, claude } of POOLED_SETS) {
+      expect(pool.find((p) => p.group === claude)!.ids, claude).toEqual(holdoutIds(set))
+    }
+    expect(pool.find((p) => p.group === 'flow')!.ids.filter((id) => ALL_HOLDOUT_IDS.includes(id) || id.startsWith('lock-'))).toEqual([])
+  })
+
+  it('put no climb-test case in train or val', () => {
+    expect(leaked([...split.train, ...split.val])).toEqual([])
+  })
+
+  it("give the proposer and the audit no climb-test case: the climb flows' train and val ids", () => {
+    for (const { flow } of CLIMB_FLOWS) {
+      const state = readState(join(EVAL_DIR, flow))
+      expect(leaked([...state.train_ids, ...state.val_ids]), flow).toEqual([])
+      expect(state.train_ids.map(bare), flow).toEqual(split.train)
+    }
+  })
+})
+
+describe('a climb-test case put in each path', () => {
+  it.each(['flow-climb-test', 'flow-codex-climb-test'])('the split refuses a pool that holds %s', (group) => {
+    expect(() => splitOf([...pool, { group, ids: ['lock-spread-a'] }], [lockScenario('lock-spread-a'), ...scenarios])).toThrow(group)
+  })
+
+  it("the proposer's input drops a climb-test row in the best's files", () => {
+    const trainId = caseId(split.train.find((id) => scenarios.find((s) => s.id === id)!.need === 'need')!, 'claude')
+    const best = join(tmp, 'flow-climb', 'baseline')
+    mkdirSync(join(best, 'traces'), { recursive: true })
+    const rows = [trainId, 'lock-spread-a.claude'].map((id) => ({
+      prompt_id: `${id}.crowd`, rep: 0, status: 'ok', tags: [], meta: { scenario: bare(id), rubric_sha: RUBRIC_SHA },
+      grade: { score: 1 }, harm: null, explanation: {},
+    }))
+    writeFileSync(join(best, 'results.jsonl'), rows.map((row) => JSON.stringify(row) + '\n').join(''))
+    writeFileSync(join(best, 'private.jsonl'), JSON.stringify({ file: 'results.jsonl', prompt_id: 'lock-spread-a.claude.crowd', rep: 0, explanation: { ask_ok: 'REASON-lock' } }) + '\n')
+    writeFileSync(join(best, 'traces', 'lock-spread-a.claude.crowd_rep0.json'), JSON.stringify([{ role: 'assistant', content: 'ANSWER-lock' }]))
+
+    const input = handoffOf({
+      flowDir: join(tmp, 'flow-climb'), best: 'baseline', bestText: 'TEXT', trainIds: split.train.map((id) => caseId(id, 'claude')),
+      scenarios: [lockScenario('lock-spread-a'), ...scenarios],
+    })
+    expect(input).toContain(`RUN ${bare(trainId)} rep 0`)
+    expect(input).not.toMatch(/lock-|REASON-lock|ANSWER-lock|PROMPT-lock/)
+  })
+})
