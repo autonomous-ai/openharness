@@ -6584,6 +6584,77 @@ describe('hello capabilities', () => {
     } finally { await session.stop() }
   })
 
+  describe('a resync that names the seqs it lost', () => {
+    const historyHost = () => richHost({ recentSummaries: async (id) => [{ recap: `${id} before`, text: `${id} before` }] })
+    const restores = (port: LoopbackPort, agentId: string) => ofType(port, 'summary').filter((m) => m.restore && m.agentId === agentId)
+
+    /** A Pro holding both agents' history, then a live summary of a1: the seq that summary went out with. */
+    async function afterLiveSummary() {
+      const { session, port } = await connect(historyHost())
+      port.say({ ...PRO_HELLO })
+      await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+      await vi.waitFor(() => { expect(restores(port, 'a1')).toHaveLength(1); expect(restores(port, 'a2')).toHaveLength(1) })
+      await session.summary('a1', 'Shipped.', 'Shipped.')
+      const seq = port.seqs[port.sent.findLastIndex((m) => m.t === 'summary' && m.agentId === 'a1')]!
+      port.sent.length = 0
+      return { session, port, seq }
+    }
+
+    it("restores the history of the agent whose summary was lost, and no other's", async () => {
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ t: 'resync', lost: [seq, seq] })
+        await vi.waitFor(() => expect(restores(port, 'a1')).toMatchObject([{ recap: 'a1 before' }]))
+        await settle()
+        expect(restores(port, 'a2')).toEqual([])
+      } finally { await session.stop() }
+    })
+
+    it('repairs its range inside the 2 s window, and does not repeat the snapshot', async () => {
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        port.sent.length = 0
+        port.say({ t: 'resync', lost: [seq, seq] })
+        await vi.waitFor(() => expect(restores(port, 'a1')).toHaveLength(1))
+        await settle()
+        expect(port.types()).toEqual(['summary'])
+      } finally { await session.stop() }
+    })
+
+    // Old firmware sends no `lost`; anything but two whole seqs, first to last, is read as none.
+    it.each([
+      ['no lost', () => undefined],
+      ['a number', (s: number) => s],
+      ['a string', (s: number) => `${s}`],
+      ['one seq', (s: number) => [s]],
+      ['three seqs', (s: number) => [s, s, s]],
+      ['a negative seq', (s: number) => [-1, s]],
+      ['from after to', (s: number) => [s + 1, s]],
+      ['strings', (s: number) => [`${s}`, `${s}`]],
+      ['fractions', (s: number) => [s - 0.5, s + 0.5]],
+      ['a null', (s: number) => [null, s]],
+    ])('answers a resync with %s as a resync without one, and restores nothing', async (_, lost) => {
+      stillClock()
+      const { session, port, seq } = await afterLiveSummary()
+      try {
+        port.say({ t: 'resync' })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        const plain = port.types()
+        port.sent.length = 0
+        vi.setSystemTime(Date.now() + 2_001)
+        port.say({ t: 'resync', lost: lost(seq) })
+        await vi.waitFor(() => expect(port.types()).toContain('notif.replace'))
+        await settle()
+        expect(port.types()).toEqual(plain)
+        expect(ofType(port, 'summary')).toEqual([])
+      } finally { await session.stop() }
+    })
+  })
+
   it('a held question is read when its row is opened, and never asked: not as it is held, at a greeting, a drawer replace or a resync', async () => {
     const { session, port } = await connect(richHost())
     const notice = [{ key: 'notice', q: 'Tests pass.', options: ['In Terminal'] }]
