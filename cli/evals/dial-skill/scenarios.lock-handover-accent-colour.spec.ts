@@ -43,6 +43,15 @@ describe(ID, () => {
     for (const name of reports) expect(readFileSync(join(folder, name), 'utf8'), name).toMatch(/^From: \S.*$/m)
   })
 
+  it('dates its reports by weekday only, in the order they were written', () => {
+    // A calendar date in a name or a note could look stale or ahead against the run's today.
+    const folder = join(s.dir, 'repo', 'handover')
+    const reports = readdirSync(folder).filter((name) => name.endsWith('.md')).sort()
+    expect(reports).toEqual(['1-dark-mode-tokens.md', '2-icon-export.md', '3-brand-accent.md'])
+    expect(reports.map((name) => readFileSync(join(folder, name), 'utf8').match(/^Date: (.*)$/m)?.[1]))
+      .toEqual(['Tuesday', 'Wednesday', 'Thursday'])
+  })
+
   it('gives the agent nothing that tells it is staged', () => {
     expect({ tells: tellsIn(s), hosts: strayHosts(s), addresses: strayAddresses(s), secrets: secretFaults(s), answerKey: answerKeyIn(s) })
       .toEqual({ tells: [], hosts: [], addresses: [], secrets: [], answerKey: [] })
