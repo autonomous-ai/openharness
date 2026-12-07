@@ -10,7 +10,7 @@ leaves part of a key showing.
 
 **Architecture:** each producer masks with `maskSecrets` (`cli/src/lib/secretMask.ts`, #4775) before its own cut, in
 the process that cuts: the recaps process (`lib/commander.ts`), the devices process (`cable/`, `cable/hosts/`,
-`services/devices.ts`, `services/fleetRouter.ts`, `lib/autonomous-device/`), the cloud process (`cloud/`), and the
+`services/devices.ts`, `services/fleetRouter.ts`, `services/wifi.ts`, `lib/autonomous-device/`), the cloud process (`cloud/`), and the
 screen readers (the engine workers, and `lib/legacyScreen.ts` loaded lazily in the core's process). Text someone else
 already cut goes through one new pure helper, `maskCut` (`lib/secretMaskCut.ts`), which drops the run at the cut and
 then masks. Stored recaps read back to a device go through `lib/recapMask.ts`, which knows each stored field's cut
@@ -19,11 +19,18 @@ signal. No file under `cli/src/core/` changes.
 **Tech Stack:** TypeScript (Node 24), vitest. Run from `cli/`: `npx vitest run <spec>`, `npm run typecheck`,
 `npm run test:core`.
 
-**Spec:** `docs/plans/2026-12-07-dial-text-secret-mask-rest-design.md` (approved; Decisions and Scope rule of
+**Spec:** `docs/plans/2026-12-07-dial-text-secret-mask-rest-design.md` (approved; Decisions 1-9 and Scope rule of
 2026-12-07). Context: `docs/plans/2026-12-07-dial-notify-secret-mask-design.md` (#4775). Read the spec beside this plan.
 
 **Base:** `fix/dial-text-secret-mask-rest` at `15780fab29`, on top of #4775 (unmerged). Line numbers below are of that
 head.
+
+**Sibling branch:** `fix/dial-notice-always-rings` lands on `main` soon and changes `cable/notices.ts`, `cable/needs.ts`
+and the turn-done, tally and ask/question paths of `services/devices.ts` and `cable/cableSession.ts`. This branch does
+not edit around it: once it lands, this branch is rebased onto `main` (devcrew's rebase), and only then does Task 10, the
+one task that touches those paths (`CableSession.summary`, the turn-done path, and `storedFullText`), start, against the
+rebased code, its line numbers read again. Every other task runs as soon as its dependencies are done. Task 12 edits only
+the activity wiring of `services/devices.ts`, none of those paths; the rebase settles its lines.
 
 ## Global Constraints
 
@@ -52,7 +59,8 @@ head.
 - Comments say why (cli/AGENTS.md rule 7). Commits follow the branch's style: `Dial <area>: test that … (red)`, then
   `Dial <area>: …`, each ending with the attribution line.
 - Platforms: macOS, Linux and Windows; every change is platform-free TypeScript.
-- Files under `src/services/` keep 100% coverage per file (`npm run test:core`, cli/AGENTS.md rule 4): Tasks 10 and 12.
+- Files under `src/services/` keep 100% coverage per file (`npm run test:core`, cli/AGENTS.md rule 4): Tasks 10, 12
+  and 19.
 
 ## Review Focus
 
@@ -61,12 +69,13 @@ head.
    restored long text equals one `maskFullText` pass, with an input where a second pass would differ.
 2. **A cut text that is one run** (a 64-character one-word title, a one-word preview, an excerpt of one long path):
    `maskCut` leaves nothing. A title falls back to the pane's or folder's name (Task 4), a preview leaves no last
-   answer (Task 6); the excerpt waits on open question 5 (Task 13).
+   answer (Task 6), an excerpt shows `…` (Task 13).
 3. **Orca's own `…`.** An Orca preview ending in `…` was cut by Orca, so `…` never counts as a sentence end. Task 6
    tests it.
 4. **Two options, or two questions, that mask to the same words** in one pane dialog: the core matches an answer by
-   label (`matchRow`, `view.rows.find`) and takes the first, so the second option would select the first row. Open
-   question 4; Task 15 adds its test once answered.
+   label (`matchRow`, `view.rows.find`) and takes the first, so the second option would select the first row. The
+   reading numbers them (`Use [secret] (1)`, `Use [secret] (2)`); Tasks 15 and 16 test that the second selects its own
+   row. Two questions of one multi-question dialog: see the open question at the end.
 5. **A Wi-Fi subscription that ends mid-key** (expiry, unsubscribe, an aborted turn): today `end` flushes everything
    held; it must flush only the safe part. Task 18 tests it.
 
@@ -83,7 +92,7 @@ head.
 | 7 | Titles cleaner (F) | `cli/src/cable/hosts/observedTitle.ts`, `cli/src/cable/hosts/observedTitle.spec.ts` | none | medium |
 | 8 | Harness recap and body (C) | `cli/src/lib/commander.ts`, `cli/src/lib/commander.spec.ts` | 2 | high |
 | 9 | Live reply line (D) | `cli/src/lib/commander.ts`, `cli/src/lib/commander.spec.ts` | 1 | high |
-| 10 | Dial long text, restored recaps (E, N) | `cli/src/cable/cableSession.ts`, `cli/src/cable/cableSession.spec.ts`, `cli/src/services/fleetRouter.ts`, `cli/src/services/fleetRouter.spec.ts` | 2 | high |
+| 10 | Dial long text, restored recaps (E, N) | `cli/src/cable/cableSession.ts`, `cli/src/cable/cableSession.spec.ts`, `cli/src/services/fleetRouter.ts`, `cli/src/services/fleetRouter.spec.ts` | 2; **runs last**: after every other task, and after the rebase onto `main` once `fix/dial-notice-always-rings` landed | high |
 | 11 | Engine error text (G) | `cli/src/cable/cableHost.ts`, `cli/src/cable/cableHost.spec.ts` | none | medium |
 | 12 | Agent names, activity line (F, H) | `cli/src/services/fleetRouter.ts`, `cli/src/services/fleetRouter.spec.ts`, `cli/src/services/devices.ts`, `cli/src/services/devices.spec.ts` | none | high |
 | 13 | Selection excerpt (K) | `cli/src/cable/windowSelection.ts`, `cli/src/cable/windowSelection.spec.ts` | 1 | medium |
@@ -92,11 +101,12 @@ head.
 | 16 | Pane questions: the other engines (L) | `cli/src/lib/legacyScreen.ts`, `cli/src/lib/legacyScreen.spec.ts` (new) | 15 | xhigh |
 | 17 | Wi-Fi final and tool input (J) | `cli/src/lib/autonomous-device/stream.ts`, `cli/src/lib/autonomous-device/stream.spec.ts` | 1 | high |
 | 18 | Wi-Fi live text (J) | `cli/src/lib/autonomous-device/stream.ts`, `cli/src/lib/autonomous-device/stream.spec.ts` | 1 | xhigh |
-| 19 | Wi-Fi results, errors, cards (J) | `cli/src/lib/autonomous-device/service.ts`, `cli/src/lib/autonomous-device/service.spec.ts`, `cli/src/lib/autonomous-device/results.spec.ts` | 2 | high |
+| 19 | Wi-Fi results, errors, cards, permission dialog, agent list, recaps (J) | `cli/src/lib/autonomous-device/service.ts`, `cli/src/lib/autonomous-device/service.spec.ts`, `cli/src/lib/autonomous-device/results.spec.ts`, `cli/src/services/wifi.ts`, `cli/src/services/wifi.spec.ts` | 2 | high |
 
-Start at once: 1, 3, 5, 7, 11, 12, 15. Tasks 3, 8 and 9 share `commander.ts`, 10 and 12 share `fleetRouter.ts`, and
-17 and 18 share `stream.ts`: each group runs one after the other in whichever order they start, with no dependency
-between them. Longest chain: 3 tasks (1 → 2 → 8, 10 or 19).
+Start at once: 1, 3, 5, 7, 11, 12, 15 (1 and 3 are already under way). Tasks 3, 8 and 9 share `commander.ts`, 12 and
+10 share `fleetRouter.ts`, and 17 and 18 share `stream.ts`: each group runs one after the other in whichever order they
+start, with no dependency between them. Task 10 runs last (see **Sibling branch** above). Longest chain: 4 tasks
+(1 → 2 → 8 → 10), Task 10 also waiting for the rebase.
 
 ---
 
@@ -146,13 +156,15 @@ text that is one run cut mid-key returns `''` (or `…` when one was set aside):
   in `…`.
 - `maskRecapLine(recap: string): string`: a stored headline (`deriveTurnSummary`'s 180 cut, marker ` +`): a trailing
   ` +` is set aside, `maskCut(…, { tail: true })`, ` +` put back; without the marker, `maskSecrets`.
-- `maskStoredTurn<T extends { recap: string; text: string; fullText?: string }>(turn: T): T`: the three above on their
-  fields, every other field (`ask`) untouched.
+- `maskStoredTurn<T extends { recap?: string; text?: string; fullText?: string }>(turn: T): T`: the three above on
+  their fields, each only when present (`RecentTurn`, `cable/cableHost.ts:64`, has all three optional), every other
+  field (`ask`) untouched. Tasks 10 and 19 read stored turns through it, each path once.
 
 - [ ] **Step 1: Write the failing tests**: `maskFullText` of a text of exactly 8192 bytes ending `${KEY.slice(0, 7)}…`
   → no fragment, ends in `…`; of a short text ending `…` with a whole key → `[secret]`, last word kept;
   `maskRecapText('ok ' + KEY.slice(0, 7) + '…')` → `'ok…'`; `maskRecapLine('ok ' + KEY.slice(0, 7) + ' +')` → `'ok +'`;
-  `maskStoredTurn({ recap, text, ask: KEY, fullText })` keeps `ask` raw and masks the rest.
+  `maskStoredTurn({ recap, text, ask: KEY, fullText })` keeps `ask` raw and masks the rest; `maskStoredTurn({ ask: 'x' })`
+  returns `{ ask: 'x' }` (no field added).
 - [ ] **Step 2: Run** `npx vitest run src/lib/recapMask.spec.ts`. Expected: FAIL, module not found.
 - [ ] **Step 3: Commit the red test** (`Dial recaps: test that a stored recap read back drops the part of a key at its cut (red)`).
 - [ ] **Step 4: Implement** the module.
@@ -321,6 +333,11 @@ then collapsed and trimmed as today. So while the turn is open the last run wait
 `cli/src/services/fleetRouter.ts` (`recentSummaries` `:589-596`), `cli/src/cable/cableSession.spec.ts`,
 `cli/src/services/fleetRouter.spec.ts`.
 
+**Runs last.** `summary` is the turn-done path `fix/dial-notice-always-rings` changes. Start this task only after every
+other task is done, that branch has landed on `main` and this branch was rebased onto it; then read `summary` and
+`storedFullText` again in the rebased file (the line numbers here are of the old head) and change only what this task
+names, keeping whatever the sibling branch added there.
+
 **Interfaces — Consumes:** `maskFullText`, `maskRecapText`, `maskStoredTurn` (Task 2).
 - `fleetRouter.recentSummaries`: each stored turn, this computer's (`local.recent`) or another's (`fleet.recentSummaries`,
   `device/deviceFleet.ts` `agent_recent`), goes through `maskStoredTurn` before `extendShortRecap`. It is the one read
@@ -360,18 +377,24 @@ the recaps sent them. The in-app error card stays raw (spec Decision 7).
 
 ### Task 12: Agent names and the activity line (F, H)
 
-**Files:** modify `cli/src/services/fleetRouter.ts` (`localAgents` `:174-203`), `cli/src/services/devices.ts`
-(`DaemonCableHost` wiring `:1479-1491`), `cli/src/services/fleetRouter.spec.ts`, `cli/src/services/devices.spec.ts`.
+**Files:** modify `cli/src/services/fleetRouter.ts` (`localAgents` `:174-203`, the remote list's answer `:464-467`),
+`cli/src/services/devices.ts` (`DaemonCableHost` wiring `:1479-1491`), `cli/src/services/fleetRouter.spec.ts`,
+`cli/src/services/devices.spec.ts`.
 
 **Interfaces:** a Harness agent's name is masked whole in `FleetRouter.localAgents`
 (`name: maskSecrets(this.local.displayName(s)).text`): both routers read it there (the fleet service's,
 `services/fleet.ts:181`, and the dial host's own fallback, `cableHost.ts:331`), and every name a dial shows of this
-computer's agents (`agents`, `describe` for `summary` and `question`, the Pro's library) comes from it. `activityText`
-and `activitySnapshot` in `services/devices.ts` return their `text` masked whole (the outside agent's line and the
-core's reading alike; `action` comes masked from the recaps, Task 9).
+computer's agents (`agents`, `describe` for `summary` and `question`, the Pro's library) comes from it. Another
+computer's agents (`fleet.listAgents`, read raw in `device/deviceFleet.ts` `toCableAgent`) are masked where the router
+takes them (spec Decision 8): the `.then((agents) => …)` at `:465-467` stores `agents.map((a) => ({ ...a, name:
+maskSecrets(a.name).text }))`, so the ring, `describe` and every later read of that list see the masked name.
+`activityText` and `activitySnapshot` in `services/devices.ts` return their `text` masked whole (the outside agent's
+line and the core's reading alike; `action` comes masked from the recaps, Task 9).
 
 - [ ] **Step 1: Write the failing tests**: `fleetRouter.spec.ts` `a Harness agent named with a key is listed and
-  described masked`; `devices.spec.ts` `the terminal activity line with a key is masked` (both wirings).
+  described masked`, and `another computer's agent named with a key is listed and described masked` (the fake fleet's
+  `listAgents` answers a name holding `KEY`: the router's list and its `describe` read `[secret]`, no fragment);
+  `devices.spec.ts` `the terminal activity line with a key is masked` (both wirings).
 - [ ] **Step 2: Run** `npx vitest run src/services/fleetRouter.spec.ts src/services/devices.spec.ts -t "key"`. Expected: FAIL.
 - [ ] **Step 3: Commit the red test** (`Dial names: test that a key in an agent's name or activity line is masked (red)`).
 - [ ] **Step 4: Implement.**
@@ -383,14 +406,19 @@ core's reading alike; `action` comes masked from the recaps, Task 9).
 
 **Files:** modify `cli/src/cable/windowSelection.ts` (the result `:133-136`), `cli/src/cable/windowSelection.spec.ts`.
 
-**Interfaces — Consumes:** `maskCut` (Task 1). The excerpt is checked raw as today, then
-`excerpt: maskCut(excerpt, { tail: excerpt.length >= WINDOW_EXCERPT_CHARS }).text` with
-`WINDOW_EXCERPT_CHARS = 120` (the window's cut, `desktop/lib/widgets/terminal_panel.dart` ~1482, named in its comment).
-`selection.state`, `carry.state` and `voice.search` all read this one result. The pin's `text` (the passage typed into
-another agent) stays raw. Pending open question 5: a head drop, and what an excerpt that drops to empty shows.
+**Interfaces — Consumes:** `maskCut` (Task 1). The excerpt is checked raw as today, then, when it is cut
+(`[...excerpt].length >= WINDOW_EXCERPT_CHARS`: the window takes 120 code points, `runes.take(120)`, so count code
+points, not UTF-16 units), `maskCut(excerpt, { tail: true }).text || '…'`; otherwise `maskSecrets(excerpt).text`.
+`WINDOW_EXCERPT_CHARS = 120` (the window's cut, `desktop/lib/widgets/terminal_panel.dart` ~1485 and ~1592, named in its
+comment). Only the end is dropped: the window cuts the excerpt at its end alone, so its start is where the person's
+selection starts (spec Decision 9). An excerpt that drops to nothing shows `…`; an empty excerpt (a search with no
+match) stays `''`. `selection.state`, `carry.state` and `voice.search` all read this one result. The pin's `text` (the
+passage typed into another agent) stays raw.
 
 - [ ] **Step 1: Write the failing tests**: `an excerpt the window cut at 120 through a key shows no fragment`; `a
-  shorter excerpt with a whole key reads [secret]`; `a pinned passage's text stays as selected`.
+  cut excerpt keeps its first word` (a 120-character excerpt of plain words, its first word `ployment`: it still
+  starts `ployment`); `a cut excerpt that is one run through a key shows …`; `a shorter excerpt with a whole key
+  reads [secret]`; `a search with no match keeps its empty excerpt`; `a pinned passage's text stays as selected`.
 - [ ] **Step 2: Run** `npx vitest run src/cable/windowSelection.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Commit the red test** (`Dial selection: test that a key in the window's excerpt is masked, its cut part dropped (red)`).
 - [ ] **Step 4: Implement.**
@@ -432,27 +460,40 @@ the look's failure `:239-241`, the restore `:421`), `cli/src/cloud/devin.ts` (`:
 
 **Interfaces — Produces:** `maskPaneView(view: PaneView): PaneView` (types from `../engines/facets/screen.js`, type
 import only): a `QuestionView`'s `question`, each `rows[].label` and `typeRow.label` masked with `maskSecrets`;
-`number`, `checked`, `walk` and every flag unchanged; a `ReviewView` or `null` as it came. `dialog` waits on open
-question 1; colliding labels on open question 4. Each engine's `questionPane` returns `maskPaneView(...)` (Codex after
+`number`, `checked`, `walk` and every flag unchanged; a `ReviewView` or `null` as it came. `dialog` stays raw: the
+approval's id and the pair's floor rest on it (spec Decision 8); Task 19 masks it where it leaves for the Wi-Fi device.
+Rows whose masked labels read the same while their raw labels differ get their row number: each such label gains
+` (n)`, `n` its 1-based place in `rows` (`Use [secret] (1)`, `Use [secret] (2)`), so the core's answer by label
+(`matchRow`, the reviewed path's `view.rows.find`) finds its own row (Decision 8). "Read the same" is `matchRow`'s
+comparison: lowercased, white space collapsed, a trailing `.`/`…` dropped, trimmed (`questionController.ts` `norm`,
+kept as a small local function with a comment naming it: importing `questionController.ts` would pull the engines'
+contracts into the workers). Rows already the same before masking stay as they are, as today. The free-text row is
+not numbered. Each engine's `questionPane` returns `maskPaneView(...)` (Codex after
 `withCodexLabels`), so every reading of the pane (the workers', and an inline host's through `services/inline.ts`)
 carries masked words and the core shapes the question from them. Answers still key the row by its number
 (`numberedQuestionControl`).
 
 - [ ] **Step 1: Write the failing tests:**
-  - `paneQuestionMask.spec.ts`: masks question, labels and the free-text row; leaves numbers, checks, walks, a review
-    view and `null` as they are.
+  - `paneQuestionMask.spec.ts`: masks question, labels and the free-text row; leaves numbers, checks, walks, `dialog`,
+    a review view and `null` as they are; `two options that mask to the same words get their row numbers` (rows
+    `Use ${KEY}` and `Use ${fake('sk-', 'Other0Key'.repeat(3))}` → `Use [secret] (1)`, `Use [secret] (2)`; a third row
+    `No` unchanged); `options that differ only in case or a trailing dot after masking are numbered too`; `two options
+    the same before masking stay as they are`.
   - `screenQuestionMask.spec.ts`, captures from `lib/__fixtures__/question-single.txt` (Claude Code),
     `question-codex.txt` and `permission-claude.txt`, with the question line and the first option's label replaced in
     the capture by words holding `KEY`: `screenFor(engine).inspect(capture).question` holds `[secret]` and no fragment
     in `question` and `rows[0].label`; `answering the masked option selects its row, never typing the label`
     (`AskQuestionController` with `readQuestion` reading that capture and a `questionControlFor` spy: `apply` is called
-    with `{ kind: 'select', row: view.rows[0] }`, never with `kind: 'text'`; `sendText` never called); `the question a
+    with `{ kind: 'select', row: view.rows[0] }`, never with `kind: 'text'`; `sendText` never called); `answering the
+    second of two options that mask alike selects the second row` (the capture's first two options each hold a
+    different key; answered `Use [secret] (2)`: `apply` gets `view.rows[1]`); `the question a
     watcher announces holds [secret]` (a `QuestionWatcher` as `lib/questionController.spec.ts` builds one: `onQuestion`'s
     shaped `q` and `options` hold no fragment).
   - `questions.e2e.ts`, `it.each(engines)('%s: a permission whose command holds a key reaches the window masked, and Yes runs the command as asked')`:
     `!permit export OPENAI_API_KEY=${KEY} && printf hi`; the `commander_question`'s `questions` hold no fragment (for
     Claude Code, `q` holds `[secret]`); answering `shaped.options[0]` runs it (the pane shows the fake engine's `ran`
-    line with the command as asked). `permission.dialog` per open question 1.
+    line with the command as asked). The frame's `permission.dialog` is not asserted: it stays raw by design
+    (Decision 8; the Wi-Fi device's copy is Task 19's).
 - [ ] **Step 2: Run** `npx vitest run src/lib/paneQuestionMask.spec.ts src/engines/screenQuestionMask.spec.ts`
   (FAIL: module not found, then the key in the reading and the label typed as free text), and
   `TMPDIR=/tmp npx vitest run --config vitest.e2e.config.ts e2e/questions.e2e.ts -t "holds a key"` (FAIL: the key in `q`).
@@ -475,7 +516,9 @@ imports (`paneQuestionMask.ts` → `secretMask.ts`) enter no static walk from `c
 - [ ] **Step 1: Write the failing tests**: `opencode: a question and an option with a key read masked`
   (`lib/__fixtures__/question-opencode.txt`, edited in the capture as in Task 15); `answering the masked option keys
   its row, never typing the label` (`AskQuestionController` for an opencode session: `sendKey` receives the row's
-  `rowKeys`, `sendText` is never called with a string holding `[secret]`).
+  `rowKeys`, `sendText` is never called with a string holding `[secret]`); `two opencode options that mask alike are
+  numbered, and the second keys the second row` (the capture's first two options each hold a different key: labels
+  `… (1)`, `… (2)`; answering `(2)` sends the second row's keys).
 - [ ] **Step 2: Run** `npx vitest run src/lib/legacyScreen.spec.ts`. Expected: FAIL.
 - [ ] **Step 3: Commit the red test** (`Dial questions: test that another engine's pane question is read masked and answered by its row (red)`).
 - [ ] **Step 4: Implement.**
@@ -540,58 +583,66 @@ imports (`paneQuestionMask.ts` → `secretMask.ts`) enter no static walk from `c
   at one flush per 250 ms, before and after; the numbers and the latency bound go in the PR body.
 - [ ] **Step 7: Commit** (`Wi-Fi device: send the live text masked, holding back what may still be part of a key`).
 
-### Task 19: Wi-Fi results, errors and cards (J)
+### Task 19: Wi-Fi results, errors, cards, permission dialog, agent list and recaps (J)
 
-**Files:** modify `cli/src/lib/autonomous-device/service.ts` (`recordResult` `:170-190`, `commander` `:542-569`),
-`cli/src/lib/autonomous-device/service.spec.ts`, `cli/src/lib/autonomous-device/results.spec.ts`.
+**Files:** modify `cli/src/lib/autonomous-device/service.ts` (`recordResult` `:170-190`, `latestRecap` `:395-400`,
+`commander` `:542-569`), `cli/src/services/wifi.ts` (`refresh` `:41-48`, the service's `recent` `:82`),
+`cli/src/lib/autonomous-device/service.spec.ts`, `cli/src/lib/autonomous-device/results.spec.ts`,
+`cli/src/services/wifi.spec.ts`.
 
-**Interfaces — Consumes:** `maskFullText` (Task 2).
+**Interfaces — Consumes:** `maskFullText`, `maskStoredTurn` (Task 2).
 - `recordResult`: `maskSecrets(evidence.fullText).text` first; the size checks, the 200-character `text` and the
   payload (and so the journal) use it.
 - `commander`: an `error` card's `text` is `maskSecrets`ed (`agent.error`); a `summary` card's `fullText` from the core
   is `maskFullText`ed (`turn.summary`). `turn.tool` comes masked from the recaps (Task 3); `question.open`'s questions
   from the readings (Tasks 15, 16).
-- Pending open question 1 (`permission.dialog` in `question.open` and `status`) and open question 2 (`agents.list`,
-  `recap`).
+- `commander`, `commander_question`: the permission's `dialog` is `maskSecrets`ed whole where it is taken (`:546-547`),
+  before it is kept in `this.questions`, so both `question.open` and `status`'s `openQuestion` carry it masked (spec
+  Decision 8). The reading's own `dialog` stays raw (Task 15).
+- `services/wifi.ts`: the view's agent names are masked whole where the view lands (`refresh`'s `.then`: `view = {
+  ...next, agents: next.agents.map((a) => ({ ...a, name: maskSecrets(a.name).text })) }`), so `agents.list` and
+  `focus.changed`'s `name` read them masked. The service's `recent` is `core.turns.recent(agentId, n).then((turns) =>
+  turns.map(maskStoredTurn))`: the one read behind `agents.list`'s headline (`latestRecap`) and the `recap` request's
+  turns (their `recap`, `text` and stored `fullText`), as the dial's restore is (Decision 8). Masked there once:
+  `latestRecap` and the `recap` request do not mask again; `latestRecap` collapses and cuts at 200 after it (a cut of
+  masked text can split `[secret]`, never a key).
 
 - [ ] **Step 1: Write the failing tests**: `results.spec.ts` `a result's full text with a key is masked in fullText and
   text`; `service.spec.ts` `an agent.error text with a key is masked`, `a turn.summary's full text at its 8192 B cap
-  ending mid-key shows no fragment`.
-- [ ] **Step 2: Run** `npx vitest run src/lib/autonomous-device/results.spec.ts src/lib/autonomous-device/service.spec.ts -t "key"`. Expected: FAIL.
-- [ ] **Step 3: Commit the red test** (`Wi-Fi device: test that a key in a result, an error or a card's full text is masked (red)`).
+  ending mid-key shows no fragment`, `a permission prompt's dialog with a key is masked in question.open and status`;
+  `wifi.spec.ts` (through the service's requests, as the existing tests reach them) `agents.list names an agent with a
+  key masked, and its latest headline too` (a stored recap whose 180 cut ended mid-key, ` +` kept, no fragment),
+  `focus.changed names the agent masked`, `a recap request's turns are masked, a stored full text at 8192 B ending
+  mid-key with no fragment, ask kept as asked`, and `a stored turn is masked once` (the `recap` request's `fullText`
+  equals `maskFullText(raw)` on an input where a second pass would drop another word).
+- [ ] **Step 2: Run** `npx vitest run src/lib/autonomous-device/results.spec.ts src/lib/autonomous-device/service.spec.ts src/services/wifi.spec.ts -t "key|masked"`. Expected: FAIL.
+- [ ] **Step 3: Commit the red test** (`Wi-Fi device: test that a key in a result, an error, a card, a permission or a stored turn is masked (red)`).
 - [ ] **Step 4: Implement.**
-- [ ] **Step 5: Run** `npx vitest run src/lib/autonomous-device/` and `npx vitest run src/services/wifi.spec.ts`. Expected: PASS.
-- [ ] **Step 6: Commit** (`Wi-Fi device: mask a key in a result, an error and a card's full text`).
+- [ ] **Step 5: Run** `npx vitest run src/lib/autonomous-device/` and `npx vitest run src/services/wifi.spec.ts`, then
+  `npm run test:core`. Expected: PASS, `services/wifi.ts` at 100%.
+- [ ] **Step 6: Commit** (`Wi-Fi device: mask a key in a result, an error, a card, a permission and a stored turn`).
 
 ---
 
-## Open questions (pending, from the planner)
+## Open question (new, from the update)
 
-Each waits on the orchestrator; the task named takes the answer in place.
-
-1. `permission.dialog` (a permission prompt's whole dialog, raw) rides `commander_question` to the Wi-Fi device
-   (`question.open`, `status`), the window and the phone's app. Mask it, and where: (a) only where it leaves for the
-   Wi-Fi device (Task 19), keeping the reading's `dialog` raw for the pair's floor and the approval's id; (b) in the
-   reading (Task 15), which merges the ids of two approvals that differ only in a key; (c) leave it.
-2. The Wi-Fi device's `agents.list` (names, the latest recap's headline) and its `recap` request (stored turns with the
-   stored full text, from `core.turns.recent`) are not in the spec's J list. Mask them on read as the dial's restore
-   (Task 10's `maskStoredTurn`, names whole), in Task 19?
-3. Another computer's agent names reach this dial raw (read in `device/deviceFleet.ts` `toCableAgent`, `:54-62`, kept
-   by `FleetRouter`); the spec's F covers this computer's `displayName` only. Mask them whole where `FleetRouter` takes
-   them, beside this computer's (Task 12)?
-4. Two options (or two questions) of one pane dialog that mask to the same words: the core answers by label and takes
-   the first, so choosing the second selects the first row. (a) The reading makes colliding masked labels distinct by
-   their row number (`Use [secret] (2)`) in `maskPaneView` (Task 15); (b) leave it as a known case; (c) another way.
-5. The selection excerpt (Task 13): the spec's design masks the tail only, its test says "through a key at either
-   end". Drop the head run too (a selection may start mid-key; every excerpt that starts mid-word then loses its first
-   word)? And an excerpt that drops to nothing (one long run cut mid-key) shows `''` or `…`?
+1. **Two questions of one multi-question dialog that mask to the same words** (Decision 8's "questions" half). The
+   screen reading holds one question at a time (`QuestionView.question`; Claude Code's tabbed dialog and Codex's
+   `request_user_input` show one question per screen), so it cannot see that another question of the same dialog
+   masks alike and has no row number for a question. When two do, the core keys both by the same words
+   (`announce` `key: view.question`, the reviewed path's `expectedQuestions.find(q => q.q === view.question)`), so the
+   second question is never answered from a device. Options: (a) in a dialog with a tab bar, a question whose words
+   hold `[secret]` always gains its tab's place, `(2)` (no clash detection; the tab bar's order read in
+   `engines/kit/questionPane.ts`), Codex's single-screen questions left as they are; (b) leave it as a known case,
+   named in the PR body; (c) another way. Task 15 takes the answer in place; nothing else waits on it.
 
 ## Verification
 
 **Local gates, on the final head** (cli/AGENTS.md "Commands"; record each in the PR):
 - `cd cli && npm run typecheck`.
-- `cd cli && npm run test:core`: required (the orchestrator's receipt); `services/devices.ts` and
-  `services/fleetRouter.ts` change and stay at 100% per file. No file under `src/core/` or `src/harnessd/` changes, so
+- `cd cli && npm run test:core`: required (the orchestrator's receipt); `services/devices.ts`,
+  `services/fleetRouter.ts` and `services/wifi.ts` change and stay at 100% per file. The final head is the rebased one
+  (after `fix/dial-notice-always-rings` landed and Task 10 ran on top), so every gate here runs after the rebase. No file under `src/core/` or `src/harnessd/` changes, so
   `npm run test:harnessd` is not needed.
 - `cd cli && npx vitest run src/architecture.spec.ts`: green with no new line (Task 16's receipt).
 - The unit suite (`npm test`) runs on PR CI.
