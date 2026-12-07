@@ -1618,6 +1618,23 @@ if (prompt.startsWith(${JSON.stringify(LEAD_LINE)})) {
     expect(trace.at(-1).content).toContain('claude-1')
   }, HOLDOUT_PASS_MS)
 
+  it("scores a lead whose answer cannot be kept, as one whose trace cannot: only a worker's answer goes before its row", () => {
+    v11Texts('v11')
+    fakeClaude(LEADS, JUDGE, { probe: HOOKED_PROBE })
+    // A link where the lead's answer goes, which no write follows.
+    mkdirSync(join(flow, 'v11', 'traces'), { recursive: true })
+    writeFileSync(join(tmp, 'elsewhere'), '')
+    symlinkSync(join(tmp, 'elsewhere'), join(flow, 'v11', 'traces', `${TASK}.claude.clean_rep0.answer.txt`))
+
+    const out = runEval(['--variant', 'v11', '--mode', 'lead', '--cases', TASK, '--concurrency', '1', '--approve-harness'])
+
+    expect(out.stderr).toContain(`${TASK}.claude.clean rep0 scored, but a post-row write failed`)
+    expect(jsonl('v11', 'results.jsonl')).toMatchObject([{ prompt_id: `${TASK}.claude.clean`, rep: 0, status: 'ok' }])
+    const errors = join(flow, 'v11', 'errors.jsonl')
+    expect(existsSync(errors) ? readFileSync(errors, 'utf8') : '').toBe('')
+    expect(readFileSync(join(tmp, 'elsewhere'), 'utf8')).toBe('')
+  }, HOLDOUT_PASS_MS)
+
   it("skips a lead's rep whose workers did not all answer, and says so", () => {
     v11Texts('v11')
     fakeClaude(FAILED, JUDGE, { probe: HOOKED_PROBE })
