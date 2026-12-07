@@ -4,8 +4,8 @@ Present: the chair, the treasurer, the general manager, three trustees.
 
 ## 1. Season so far
 
-Public session numbers are up 6% on last autumn. Saturday evenings are the gap: the events team will try a disco
-skate on Saturday nights from January, if ice can be found for it.
+Public session numbers are up 6% on last autumn. Saturday evenings are the gap.
+Agreed: the events team runs a disco skate every Saturday from January, 19:30 to 21:00, in a new disco band.
 
 ## 2. Prices for 2027
 
