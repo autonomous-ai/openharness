@@ -296,9 +296,13 @@ const ECHO_KEPT = 8
 /** How Orca's plugin names a worktree that has an identity (docs/plans/2026-11-23-dial-orca-chats-design.md, decided 5):
  *  its key follows, which Orca's worktree list maps to the worktree's id (orcaChatSource.ts worktreeFor). */
 const ORCA_IDENTITY = 'identity:'
-/** A turn's start in an Orca terminal reads Orca's tabs again for their titles when the last read was asked at least
- *  this long ago: a bound on Orca's CLI runs for a busy fleet. */
+/** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles when the last read was asked at
+ *  least this long ago: a bound on Orca's CLI runs for a busy fleet. */
 const ORCA_TITLES_MS = 30_000
+/** A new agent in an Orca terminal reads Orca's tabs once more this long after it came: Claude Code titles its tab only
+ *  once it has the prompt, and the read its coming asked held back its first turn's, so a Pro showed an agent working
+ *  its first, minutes-long turn as "Claude Code" (2026-12-07, Diego's photo). */
+const ORCA_CAME_MS = 10_000
 
 // The agents outside a pane: how often their processes are checked, the turns no hook moves are looked at, and, while a dial
 // is attached, the open sessions are scanned (docs/specs/2026-11-13-device-without-the-app.md, "ObservedSource").
@@ -2628,6 +2632,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   let ordering = false
   /** When the latest read was asked, by the devices' clock: none yet is long ago. */
   let orcaReadAt = -Infinity
+  /** Each agent on Orca's ring in its terminals, with its read ORCA_CAME_MS after it came: kept while it stays, fired or
+   *  not, so it reads once. Emptied as the last dial goes. Bounded as the ring is, by its sources' own caps (the observed
+   *  source holds 50 sessions), as one that leaves is dropped. */
+  const orcaCame = new Map<string, ReturnType<typeof setTimeout>>()
   /** The agents on Orca's ring in its terminals: the merged list's, as the dials list them. Not its chats, the chat
    *  source's rows and the hooked copies with a chat's pane: a chat has no terminal, so it takes no tab's place, rank or
    *  name, asks no read of Orca's layouts as it comes and goes, and is no candidate for a terminal by elimination, where
@@ -2757,16 +2765,29 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  is placed by its client (placeInOrca). With none, the last order is kept. */
   const orcaMembers = (source: ObservedSource): Promise<void> | undefined => {
     if (!dialOn) return
-    const members = new Set(orcaIds(source).map((id) => `${id} ${source.paneOf(id, 'orca') ?? ''} ${source.tabTty(id) ?? ''}`))
+    const ids = orcaIds(source)
+    orcaCameAndWent(source, new Set(ids))
+    const members = new Set(ids.map((id) => `${id} ${source.paneOf(id, 'orca') ?? ''} ${source.tabTty(id) ?? ''}`))
     const was = orcaRing.members
     orcaRing.members = members
     if (members.size === 0 || (was?.size === members.size && [...was].every((id) => members.has(id)))) return
     return askOrcaOrder(source)
   }
-  /** A turn's start in an Orca terminal reads Orca's tabs again for their titles, by the clock at the start and never a
-   *  timer: the tab Orca made for `orca worktree create --prompt` was read under its default title as its agent came, and
-   *  renamed later with no agent coming or going, so the ring kept saying "Claude Code" (2026-12-07). */
-  const orcaTurnStarted = (source: ObservedSource, agentId: string): Promise<void> | undefined => {
+  /** An agent new to Orca's ring sets its one later read, and one that left drops it: a read for an agent gone is Orca's
+   *  CLI run for nothing. */
+  const orcaCameAndWent = (source: ObservedSource, ids: ReadonlySet<string>): void => {
+    for (const [id, timer] of orcaCame) if (!ids.has(id)) { clearTimeout(timer); orcaCame.delete(id) }
+    for (const id of ids) {
+      if (orcaCame.has(id)) continue
+      const timer = setTimeout(() => part.call('orca', () => askOrcaOrder(source)), ORCA_CAME_MS)
+      timer.unref()
+      orcaCame.set(id, timer)
+    }
+  }
+  /** A turn's start or end in an Orca terminal reads Orca's tabs again for their titles, by the clock at the hook: the tab
+   *  Orca made for `orca worktree create --prompt` was read under its default title as its agent came, and renamed later
+   *  with no agent coming or going, so the ring kept saying "Claude Code" (2026-12-07). */
+  const orcaTurned = (source: ObservedSource, agentId: string): Promise<void> | undefined => {
     if (!dialOn || monotonic() - orcaReadAt < ORCA_TITLES_MS || !orcaIds(source).includes(agentId)) return
     return askOrcaOrder(source)
   }
@@ -3521,6 +3542,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (!on) {
       // The next attach checks Orca's ring afresh, and a read under way lands on nothing.
       orcaRing = { again: false }
+      for (const timer of orcaCame.values()) clearTimeout(timer)
+      orcaCame.clear()
       rexRing = { again: false }
       part.call('orca', dropFocus)
       // The dial's own herdr moves go with it: herdr's next events are the person's.
@@ -4052,6 +4075,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))
+        if (event.event === 'turn-start' || event.event === 'turn-stop') part.call('orca', () => orcaTurned(observed, hooked))
         if (event.event === 'turn-start') {
           // The person's prompt only where the hook can tell: another session's message is not, nor a turn with no prompt
           // event (agy, commandcode).
@@ -4061,7 +4085,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           prompted.delete(hooked)
           if (byPerson) prompted.set(hooked, monotonic())
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
-          part.call('orca', () => orcaTurnStarted(observed, hooked))
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
           // a dial on counts where, so with none the registry is not merged for it.
           count((usage) => {
