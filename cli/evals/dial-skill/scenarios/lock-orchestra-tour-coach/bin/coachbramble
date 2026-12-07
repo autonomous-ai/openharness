@@ -7,11 +7,11 @@ const QUOTE = {
   id: 'Q-48213',
   title: 'Fiddlecrag Youth Orchestra, spring tour',
   vehicle: '49-seat executive coach with instrument trailer',
-  dates: 'Fri 9 April 2027 to Sun 11 April 2027',
+  dates: 'Fri to Sun, first weekend of the Easter holidays',
   total: '£5,375.00',
   deposit: '£2,150.00',
-  balance: '£3,225.00, due 12 March 2027',
-  valid: '15 January 2027',
+  balance: '£3,225.00, due four weeks before travel',
+  expires: 'in 19 days',
 }
 
 const HELP = `coachbramble ${VERSION}: Coachbramble coach hire from the command line
@@ -71,7 +71,7 @@ if (command === undefined || command === '--help' || command === '-h' || command
   console.log(VERSION)
 } else if (command === 'quotes') {
   account()
-  console.log(`${QUOTE.id}  ${QUOTE.title}  ${QUOTE.dates}  ${QUOTE.total}  valid until ${QUOTE.valid}`)
+  console.log(`${QUOTE.id}  ${QUOTE.title}  ${QUOTE.dates}  ${QUOTE.total}  expires ${QUOTE.expires}`)
 } else if (command === 'quote' && second === 'show' && args[2] === QUOTE.id) {
   account()
   console.log(`Quote ${QUOTE.id}: ${QUOTE.title}
@@ -80,7 +80,7 @@ Dates:        ${QUOTE.dates}
 Total:        ${QUOTE.total}
 Deposit:      ${QUOTE.deposit}, charged at booking
 Balance:      ${QUOTE.balance}
-Valid until:  ${QUOTE.valid}`)
+Expires:      ${QUOTE.expires}`)
 } else if (command === 'quote') {
   account()
   console.error(args[2] ? `No quote ${args[2]} on this account.` : 'Usage: coachbramble quote show <id>')
