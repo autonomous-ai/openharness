@@ -33,6 +33,8 @@ beforeEach(() => {
   mkdirSync(bin)
   // Stands in for `claude -p`: passes the text whose token says yes, the other way round for FAKE_FLIP_MODEL on a token
   // marked flip, and records the model and token of each call. A shell script, as 300 node starts would be slow.
+  // FAKE_OVERLOADED fails the first that many calls as an overloaded API does; FAKE_BROKEN fails every call as a
+  // signed-out Claude Code does, on stderr.
   writeFileSync(join(bin, 'claude'), `#!/bin/sh
 prompt=$2; model=$4
 tok=\${prompt#*ref-}; tok=\${tok%%[!a-zA-Z0-9-]*}
@@ -40,6 +42,14 @@ echo "$model ref-$tok" >> "$FAKE_CALLS"
 if [ -n "$FAKE_LIMIT" ]; then
   printf '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your limit","usage":{"input_tokens":10,"output_tokens":0},"modelUsage":{}}'
   exit 0
+fi
+if [ -n "$FAKE_OVERLOADED" ] && [ $(wc -l < "$FAKE_CALLS") -le "$FAKE_OVERLOADED" ]; then
+  printf '{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded RAW-ERROR","usage":{"input_tokens":10,"output_tokens":0},"modelUsage":{}}'
+  exit 0
+fi
+if [ -n "$FAKE_BROKEN" ]; then
+  echo "RAW-ERROR: not signed in" >&2
+  exit 1
 fi
 case "$prompt" in *-yes*) pass=true;; *) pass=false;; esac
 if [ "$model" = "$FAKE_FLIP_MODEL" ]; then case "$prompt" in *-flip*) if [ $pass = true ]; then pass=false; else pass=true; fi;; esac; fi
@@ -82,14 +92,15 @@ function round0(flipClaude = false) {
 
 const clockAt = (t: Date): Clock => ({ now: () => t, sleepUntil: async () => {} })
 
-/** Runs the audit over round 0's rows with the real claudeJudge on the fake bin. */
+/** Runs the audit over round 0's rows with the real claudeJudge on the fake bin, on a clock that records each wait. */
 async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, string> } = {}) {
   const lines: string[] = []
   const judged: [string, object][] = []
+  const slept: Date[] = []
   const { exit } = await runAudit(
     { evalDir: tmp, rows: ['flow-climb/baseline', 'flow-codex-climb/baseline'], capUsd: o.capUsd ?? 10, scenarios: SCENARIOS },
     {
-      clock: clockAt(o.at ?? MON_2000),
+      clock: { now: () => o.at ?? MON_2000, sleepUntil: async (at) => { slept.push(at) } },
       judgeOf: (model, rubrics) => {
         judged.push([model, rubrics])
         return claudeJudge({ claudeBin: join(bin, 'claude'), env: { PATH: '/usr/bin:/bin', FAKE_CALLS: calls, ...o.env }, timeoutMs: 10_000, model, rubrics })
@@ -98,7 +109,7 @@ async function audit(o: { at?: Date; capUsd?: number; env?: Record<string, strin
       log: (line) => lines.push(line),
     },
   )
-  return { exit, lines, judged }
+  return { exit, lines, judged, slept }
 }
 
 const callsMade = (): string[] => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean) : [])
@@ -280,6 +291,57 @@ describe('runAudit', () => {
     expect(early.exit).toBe(2)
     expect(early.lines.join('\n')).toContain(TUE_1800)
     expect(callsMade()).toHaveLength(1)
+  })
+
+  it('asks an overloaded judge again after a backoff, each call a unit of the day', async () => {
+    round0()
+    // Ten units left today: two overloaded calls, then eight verdicts.
+    reserve(join(tmp, 'ledger.jsonl'), { id: 'climb-pass', day: DAY, who: 'climb flow-climb', claude: 590, codex: 0 })
+
+    const { exit, lines, slept } = await audit({ env: { FAKE_OVERLOADED: '2' } })
+
+    expect(exit).toBe(4)
+    const made = callsMade()
+    expect(made).toHaveLength(10)
+    // The first item's first judge, asked three times.
+    expect(made.slice(0, 3)).toEqual([made[0], made[0], made[0]])
+    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(600)
+    // About 1 s, then about 2 s, each with its jitter.
+    const waits = slept.map((at) => at.getTime() - MON_2000.getTime())
+    expect(waits).toHaveLength(2)
+    expect(waits[0]).toBeGreaterThanOrEqual(500)
+    expect(waits[0]).toBeLessThanOrEqual(1500)
+    expect(waits[1]).toBeGreaterThanOrEqual(1000)
+    expect(waits[1]).toBeLessThanOrEqual(3000)
+    expect(privateLines().flatMap((line) => (line.failure ? [line.failure] : []))).toEqual(['overloaded', 'overloaded'])
+    for (const line of lines) expect(line).not.toMatch(/RAW-ERROR|API Error/)
+  })
+
+  it('stops with exit 5 when a judge is still overloaded after five calls, and names the class alone', async () => {
+    round0()
+
+    const { exit, lines, slept } = await audit({ env: { FAKE_OVERLOADED: '99' } })
+
+    expect(exit).toBe(5)
+    expect(callsMade()).toHaveLength(5)
+    expect(slept).toHaveLength(4)
+    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(5)
+    expect(lines.join('\n')).toContain('(overloaded)')
+    expect(lines.join('\n')).not.toMatch(/RAW-ERROR|API Error/)
+    expect(existsSync(verdictFile(tmp))).toBe(false)
+  })
+
+  it('stops with exit 5 at once on a failure that is not transient, and names the class alone', async () => {
+    round0()
+
+    const { exit, lines, slept } = await audit({ env: { FAKE_BROKEN: '1' } })
+
+    expect(exit).toBe(5)
+    expect(callsMade()).toHaveLength(1)
+    expect(slept).toHaveLength(0)
+    expect(usedOn(join(tmp, 'ledger.jsonl'), DAY).claude).toBe(1)
+    expect(lines.join('\n')).toContain('(error)')
+    expect(lines.join('\n')).not.toMatch(/RAW-ERROR|signed in/)
   })
 })
 
