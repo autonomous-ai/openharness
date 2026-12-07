@@ -387,6 +387,13 @@ export class Notices {
     })
   }
 
+  /** That caller's conversation is over in its process, which runs on: Claude Code's `/clear` or `/resume`, no exit
+   *  (2026-12-07). What it asked is nobody's to answer, as after a new conversation in a Harness pane (newConversation):
+   *  its cards go, those kept since it left too. */
+  cleared(caller: Mine): void {
+    this.drop(this.mine(caller), 'cleared')
+  }
+
   /** Another question of that agent closed, which took the card's place on the dial or held it back: the card shown is
    *  asked, under its id, when it never was, unless one is still open. Nothing for an agent with none. One asked
    *  already, a restored or covered one, comes back held, by a drawer replace, as no question frame carries it. Each card

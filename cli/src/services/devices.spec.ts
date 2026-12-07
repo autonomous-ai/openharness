@@ -10003,7 +10003,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(calls('hold')).toEqual([])
     })
 
-    // Claude Code's `/clear` is no exit (Ken, 2026-12-07): its SessionEnd, then the next conversation's SessionStart, in the
+    // Claude Code's `/clear` is no exit (2026-12-07): its SessionEnd, then the next conversation's SessionStart, in the
     // same process. What the one before asked is over, as after a new conversation in a Harness pane.
     it.each([
       ['/clear: its session ends, and the next starts in its process', true],

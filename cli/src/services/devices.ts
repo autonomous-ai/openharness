@@ -2150,14 +2150,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // ── an agent's notice ──────────────────────────────────────────────────────────────────────────────
   //
   // `harness device notify`: the agent's own one line for the person, a card every dial pins until that agent closes it
-  // or starts a new conversation in its pane, a newer card takes its place, or the card is 24 hours old. A Voice on it
-  // that reached takes it. A proceeding or plain one also goes at the person's next prompt to it, typed or any other words
-  // of the dial that reached it, or a Harness agent's next turn (`prompted`), and as its agent leaves; a waiting one leaves
-  // the dial then, kept for the same session to come back to (Ken, 2026-12-07; cable/notices.ts). A tap that opens it in
-  // its app keeps it, so the dial's face of that agent still asks; a tap on a caller no list holds opens nothing and ends
-  // it. It takes its own path to the dials, never `tell` or `showWaits`: it is the agent asking for the person, so it rings
-  // with a window open on its tab too, which holds an outside agent's turns (heldOnTab), and `showWaits` closes any
-  // question `shown` does not hold (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
+  // or starts a new conversation in its pane, or Claude Code's in its process, a newer card takes its place, or the card
+  // is 24 hours old. A Voice on it that reached takes it. A proceeding or plain one also goes at the person's next prompt
+  // to it, typed or any other words of the dial that reached it, or a Harness agent's next turn (`prompted`), and as its
+  // agent leaves; a waiting one leaves the dial then, kept for the same session to come back to (Ken, 2026-12-07;
+  // cable/notices.ts). A tap that opens it in its app keeps it, so the dial's face of that agent still asks; a tap on a
+  // caller no list holds opens nothing and ends it. It takes its own path to the dials, never `tell` or `showWaits`: it is
+  // the agent asking for the person, so it rings with a window open on its tab too, which holds an outside agent's turns
+  // (heldOnTab), and `showWaits` closes any question `shown` does not hold
+  // (docs/plans/2026-11-16-dial-agent-notify-design.md, "Which agents it covers").
   /** Whose notice it is, read from what the devices hold, with no wait: the listener gives a connection 2 s. */
   const noticeCaller = ({ engine, sessionId, folder }: NoticeAsk): NoticeCaller => {
     const who = { name: folder ?? 'An agent', machine: core.machine.name() }
@@ -4068,6 +4069,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         if ((source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
           part.call('notices', () => notices.prompted(found.keys.length > 0 ? found : { ...found, keys: noticeKeys(event) }, source, cardOut))
+        }
+        // Claude Code runs one session a process, so another's start there is the person's `/clear` or `/resume`, no exit:
+        // the conversations before it are over, and their cards go (2026-12-07). Not Codex's: since 0.167 one server a
+        // Codex home runs every TUI's sessions and their hooks (codexServed.ts).
+        if (event.event === 'session-start' && event.engine === 'claude') {
+          for (const sessionId of observed.replacedBy(hooked)) {
+            part.call('notices', () => notices.cleared(noticeCaller({ text: '', engine: 'claude', sessionId })))
+          }
         }
         // The interrupt is a hooked agent's alone (Decision 2): a Harness agent's aborted turn ends as a finished one does.
         if (event.event === 'turn-aborted') count((usage) => usage.turnAborted(hooked))

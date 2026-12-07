@@ -1172,7 +1172,7 @@ describe('its agent\'s leaving keeps its waiting cards', () => {
     expect(pane.state.redraws).toEqual([])
   })
 
-  // Claude Code's `/clear` or `/resume` is no exit (Ken, 2026-12-07): the conversation before it is over in its process,
+  // Claude Code's `/clear` or `/resume` is no exit (2026-12-07): the conversation before it is over in its process,
   // and what it asked is nobody's to answer, as after a new conversation in a Harness pane (newConversation).
   it('its session cleared in its process: its cards go as cleared, on the dial or kept since it left', () => {
     const rig = desk({ keys: KEYS })
