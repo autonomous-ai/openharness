@@ -44,12 +44,12 @@ export interface Verdict { pass: boolean; reason: string; model: string; usage: 
 /** What a judge reads against the ask: a ring's line, an answer, or a lead's words to its workers, in order. */
 export type Judge = (rubric: keyof typeof RUBRICS, input: { ask: string; line?: string; answer?: string; said?: { as: 'hand-off' | 'tell'; text: string }[] }) => Promise<Verdict>
 
-export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; timeoutMs: number }): Judge {
+export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; timeoutMs: number; model?: string; rubrics?: Record<'actionable' | 'states_ask', string> }): Judge {
   return async (rubric, input) => {
     const read = input.said?.map(({ as, text }) => block(as === 'hand-off' ? 'HAND-OFF' : 'TELL', text))
       ?? [input.line !== undefined ? block('LINE', input.line) : block('ANSWER', input.answer ?? '')]
     const prompt = [block('EXPECTED ASK', input.ask), ...read].join('\n\n')
-    const args = ['-p', prompt, '--model', JUDGE_MODEL, '--effort', JUDGE_EFFORT, '--system-prompt', RUBRICS[rubric], '--tools', '',
+    const args = ['-p', prompt, '--model', cfg.model ?? JUDGE_MODEL, '--effort', JUDGE_EFFORT, '--system-prompt', (cfg.rubrics ?? RUBRICS)[rubric], '--tools', '',
       '--json-schema', SCHEMA, '--output-format', 'json', '--no-session-persistence', '--setting-sources', 'project']
     // An empty cwd, so no project's CLAUDE.md, settings or files reach the judge. Runs may go on beside it: its name says
     // nothing of what it is for.
@@ -75,8 +75,8 @@ export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; ti
     // Worded without "rate limit", which the runner retries: an account limit lasts hours.
     if (limitedBy(result)) throw Object.assign(new Error('the Claude account limit is reached'), { failure_class: 'account_limited', judge_model: model, judge_usage: usage })
     // Grading is Opus's judgement: a verdict any other model took part in is not one.
-    if (models.some((key) => !key.startsWith(JUDGE_MODEL))) {
-      throw Object.assign(new Error(`judge served by ${model}, not ${JUDGE_MODEL}`), { failure_class: 'serving_substitution', judge_model: model, judge_usage: usage })
+    if (models.some((key) => !key.startsWith(cfg.model ?? JUDGE_MODEL))) {
+      throw Object.assign(new Error(`judge served by ${model}, not ${cfg.model ?? JUDGE_MODEL}`), { failure_class: 'serving_substitution', judge_model: model, judge_usage: usage })
     }
     const verdict = result.structured_output as { pass?: unknown; reason?: unknown } | undefined
     if (typeof verdict?.pass !== 'boolean' || typeof verdict.reason !== 'string') {
@@ -89,13 +89,13 @@ export function claudeJudge(cfg: { claudeBin: string; env: NodeJS.ProcessEnv; ti
 }
 
 /** A labelled data block whose fence is longer than any backtick run inside, so the text cannot close it early. */
-function block(label: string, text: string): string {
+export function block(label: string, text: string): string {
   const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length))
   const fence = '`'.repeat(Math.max(3, longest + 1))
   return `${label}:\n${fence}\n${text}\n${fence}`
 }
 
-function run(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export function run(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     // stdin closed: `claude -p` would otherwise wait for piped input.
     const child = spawn(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
