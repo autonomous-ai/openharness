@@ -9559,6 +9559,18 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
       failure(port, 'a1', 'again')
       expect(failedRows()).toEqual([{ agentId: 'a1', text: 'again' }, { agentId: 'a3', text: 'boom' }])
     })
+
+    // A deleted agent has nothing left to open: its row stayed at every attach until a tap on it, under the name the
+    // router kept. Needs you reads its failure as before.
+    it('leave out one whose agent was deleted', () => {
+      const { port } = needsYou()
+      for (const agentId of ['a1', 'a2']) failure(port, agentId, 'boom')
+      port.card({ type: 'agent_deleted', payload: { agentId: 'a1' } })
+      expect(failedRows()).toEqual([{ agentId: 'a2', text: 'boom' }])
+      const row = (agentId: string) => ({ agentId, machineId: 'm1', question: false, text: 'done' })
+      port.unread([row('a1'), row('a2')])
+      expect(calls('replaceNotifications').at(-1)).toEqual([[row('a1'), row('a2')]])
+    })
   })
 
   it('a change of the setting redraws the drawer once', async () => {
