@@ -7496,6 +7496,14 @@ describe('a failed turn in the drawer an attach sends', () => {
     } finally { await session.stop() }
   })
 
+  // An outside agent's failure carries no words, and the round dial draws a news row of no summary as done.
+  it("words the round dial's own row of a failure with no text as the round's empty turn.error", async () => {
+    const { session, port } = await attached(ROUND, { failedRows: () => [{ agentId: 'a1', text: '' }] })
+    try {
+      expect(drawers(port)).toEqual([{ t: 'notif.replace', items: [{ ...failedRow, summary: 'The turn failed' }] }])
+    } finally { await session.stop() }
+  })
+
   it("marks the round dial's news row of that agent failed, in the window's words", async () => {
     const { session, port } = await attached(ROUND, { listUnread: () => [news('a1', 'The login build broke on CI.')] })
     try {
