@@ -22,7 +22,6 @@ static const char *TAG = "max_audio";
 static i2s_chan_handle_t s_rx, s_tx;
 static const audio_codec_data_if_t *s_data_if;
 static const audio_codec_ctrl_if_t *s_ctrl_if;   // the ES8311 on I2C
-static const audio_codec_gpio_if_t *s_gpio_if;
 static const audio_codec_if_t *s_adc;
 static esp_codec_dev_handle_t s_mic;
 static atomic_bool s_open;         // the mic stream is open; the recorder's capture task is its one caller
@@ -41,7 +40,6 @@ static bool capture_init_failed(const char *why)
 {
     if (s_mic) { esp_codec_dev_delete(s_mic); s_mic = NULL; }
     if (s_adc) { audio_codec_delete_codec_if(s_adc); s_adc = NULL; }
-    if (s_gpio_if) { audio_codec_delete_gpio_if(s_gpio_if); s_gpio_if = NULL; }
     if (s_ctrl_if) { audio_codec_delete_ctrl_if(s_ctrl_if); s_ctrl_if = NULL; }
     if (s_data_if) { audio_codec_delete_data_if(s_data_if); s_data_if = NULL; }
     if (s_rx) { i2s_channel_disable(s_rx); i2s_del_channel(s_rx); s_rx = NULL; }
@@ -89,14 +87,12 @@ bool audio_capture_init(void)
     if (!bus) return capture_init_failed("no I2C bus");
     audio_codec_i2c_cfg_t i2c_cfg = { .port = MAX_I2C_PORT, .addr = ES8311_CODEC_DEFAULT_ADDR, .bus_handle = bus };
     s_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
-    s_gpio_if = audio_codec_new_gpio();
-    if (!s_ctrl_if || !s_gpio_if) return capture_init_failed("control/GPIO allocation");
+    if (!s_ctrl_if) return capture_init_failed("control allocation");
 
-    // The ADC half: a mono capture, nothing of the DAC mixed into the second slot. It has no amplifier: recording never
-    // powers the speaker.
+    // The ADC half: a mono capture, nothing of the DAC mixed into the second slot. It has no amplifier (pa_pin -1, so
+    // no GPIO interface): recording never powers the speaker.
     es8311_codec_cfg_t adc_cfg = {
         .ctrl_if = s_ctrl_if,
-        .gpio_if = s_gpio_if,
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_ADC,
         .pa_pin = -1,
         .use_mclk = true,
