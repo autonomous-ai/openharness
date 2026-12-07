@@ -21,7 +21,9 @@ const PORT_PATH = '/dev/eval-pro'
 const ANSWER_WITHIN_MS = 5_000
 /** The end of the sim's stderr, kept for a fault: a sanitizer's report ends there. */
 const STDERR_KEPT = 4_096
-/** Between a contact's points, as pod_glue's own tests space a tap's down and up (test_ph_glue.c `tap_`). */
+/** Between a contact's points, as pod_glue's own tests space a tap's down and up (test_ph_glue.c `tap_`). A swipe's five
+ *  points then take 250 ms, under the daemon's SWIPE_REST_MS: an agent swiped past on the way to another is no rest on
+ *  it, as a hand's quick turns of the round are not, and the last swipe rests (`reach`). */
 const POINT_MS = 50
 /** A pick's ring opens its room within POD_LANDING_MS, or the Pro gives the pick up (pod_glue.h). */
 const LANDING_MS = 5_000
@@ -41,8 +43,9 @@ const SWIPE_Y = 580
 const NEXT: readonly Point[] = [[true, 600, SWIPE_Y], [true, 480, SWIPE_Y], [true, 360, SWIPE_Y], [true, 240, SWIPE_Y], [false, 240, SWIPE_Y]]
 const PREV: readonly Point[] = NEXT.map(([down, x, y]): Point => [down, 720 - x, y])
 /** Up from the bottom zone (POD_BOTTOM_Y 620) past POD_EDGE_SWIPE (80 px), straight up: Home from a room or a recap, a
- *  card set aside, the Inbox closed (pod_glue.c `pod_ui_touch`). */
-const UP_FROM_BOTTOM: readonly Point[] = [[true, 360, 690], [true, 360, 640], [true, 360, 600], [false, 360, 560]]
+ *  card set aside, the Inbox closed (pod_glue.c `pod_ui_touch`). The finger moves to where it lifts: a lift's own point
+ *  is not read (pro_touch_feed keeps the last move's). */
+const UP_FROM_BOTTOM: readonly Point[] = [[true, 360, 690], [true, 360, 640], [true, 360, 600], [true, 360, 560], [false, 360, 560]]
 /** Down the middle of the agent screen, between the top band and the bottom zone: the host's pane scrolls. */
 const DRAG: readonly Point[] = [[true, 360, 300], [true, 360, 340], [true, 360, 380], [true, 360, 420], [false, 360, 420]]
 /** The middle of the glass: on the agent screen a tap there talks, and on Talk it sends. */

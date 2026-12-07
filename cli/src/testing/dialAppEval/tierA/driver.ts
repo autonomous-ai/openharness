@@ -107,14 +107,16 @@ export class TierADriver implements EvalDriver {
     const index = world.scenario.steps.indexOf(step, this.next)
     if (index < 0) throw new Error(`${world.scenario.id}: a ${step.kind} step that is not its next`)
     this.next = index + 1
-    // The person speaks to the session the glass shows, and the glass applies a list the dial just heard within its
-    // refresh period: speaking at the moment the list came, they would speak to a face that has not drawn it yet.
+    // The person speaks to the session the glass shows, and the round's glass applies a list the dial just heard within
+    // its refresh period: speaking at the moment the list came, they would speak to a face that has not drawn it yet.
+    // The Pro draws a list as it comes, so its wait ends at once on the target; one the Pro does not show waits as long
+    // as on the round, which keeps the voice's moment the same on both.
     if (step.kind === 'voice') {
       const target = world.agentId(step.target)
       await this.settle(CAROUSEL_REFRESH_MS, () => world.dial.faces.at(-1)?.active === target)
-      // A face that never showed the target is not the scenario's: its scores are left out, saying why. The person
-      // speaks all the same, so words that reach another session still fail the gate. The Pro's glass has no refresh to
-      // wait for: what it shows is its firmware's choice, and a voice that cannot reach the target there is scored.
+      // A round's face that never showed the target is not the scenario's: its scores are left out, saying why. The
+      // person speaks all the same, so words that reach another session still fail the gate. What the Pro shows is its
+      // firmware's choice, and a voice that cannot reach the target there is scored.
       if (this.device === 'round' && world.dial.faces.at(-1)?.active !== target) {
         world.gap(`voice step ${index}: the face never showed ${step.target}`)
       }

@@ -106,7 +106,8 @@ export function proScenarios(): Scenario[] {
     scenario({
       ...pro, id: 'PR5c', app: 'orca', title: "Orca comes to the front just after a swipe in the Claude app's room: the Pro does not follow it",
       dims: ['D2'], sessions: pr5Sessions, world: { front: 'claude' },
-      // The person reads a's agent screen, then swipes to b. The front comes 500 ms after the swipe and the look 2 s later:
+      // The person reads a's agent screen, then swipes to b. The front comes 500 ms after the swipe step, about 900 ms
+      // after the lift on the Pro, whose swipe ends with the round's 400 ms rest (SWIPE_REST_MS), and the look 2 s later:
       // all within POD_FOLLOW_QUIET_MS (4 s) of the touch, so Orca's ring opens no room. The Pro should stay on b in the
       // Claude app's room, as the round stays on its agent (the PM, 2026-12-07). Its firmware does not yet: the daemon
       // sends it the shown app's ring alone, so b leaves it and it shows the Apps screen, which 18e2b7da5f keeps on

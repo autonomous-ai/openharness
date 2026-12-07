@@ -497,11 +497,12 @@ describe('the catalog', () => {
     // relaunch and its rest after the first tap, I16's long turn, I17's turn, I19's rest after the select, I20's rest on c,
     // I21's rest and its time unplugged, I22's and I23's rests before and after the front, I23's rests after the pick and
     // on c, and I24's rest after the pick; PR1's time stopped past the hint and its pause before the start, PR1b's quiet
-    // Home, PR5's and PR5b's quiet before the front and settle after it, PR5c's rest before the swipe, its front 500 ms after it
-    // and its look 2 s later, PR3's rest on a, its time past a turn's tab read and its rest after the turn, PR4's rests
-    // after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe; VH1's rest on a, UH3's voice 200 ms after the prompt, OH1's rest on a and OH2's voice 200 ms
-    // after the focus; IH1's voice 200 ms after the select, IH2's rests after the attach and each select, its two turns
-    // and the pause between them, IH3's agents a second apart, IH4's turn (turned) and IH5's turn.
+    // Home, PR5's and PR5b's quiet before the front and settle after it, PR5c's rest before the swipe, its front
+    // 500 ms after it and its look 2 s later, PR3's rest on a, its time past a turn's tab read and its rest after the
+    // turn, PR4's rests after each swipe, PR6's turn, its rests after the stop and each front, and after each swipe;
+    // VH1's rest on a, UH3's voice 200 ms after the prompt, OH1's rest on a and OH2's voice 200 ms after the focus;
+    // IH1's voice 200 ms after the select, IH2's rests after the attach and each select, its two turns and the pause
+    // between them, IH3's agents a second apart, IH4's turn (turned) and IH5's turn.
     const starts = (id: string, n: number): string[] => Array<string>(n - 1).fill(`${id} 1000`)
     expect(waits('own')).toEqual(['C6 5000', 'C9 1000', 'C9 3500', 'C10 2000', 'C11 1000', 'C11 3000', 'X3 5000', 'X8 2000',
       'X11 300', 'X11 300', ...starts('V1', 4), ...starts('V2', 20), ...starts('V3', 2), ...starts('V4', 2), ...starts('V5', 2),
@@ -537,14 +538,15 @@ describe('the catalog', () => {
   it('an input on the dial or the app comes at least 1 s after its listing, and any step at least 1 s after an input', () => {
     // Faster, it lands in the same instant the list arrives, inside the devices' echo window after a push, or inside a
     // swipe's rest, whose open makes the devices drop the next title as its echo: no person does either. X11's switches
-    // 300 ms apart, XH3's voice 200 ms after the follow, OH2's 200 ms after the focus, O24's return 200 ms after the focus away (within
-    // one tmux pane poll read), IH1's 200 ms after the select and I9's tab report 500 ms after the rest and PR5c's front
-    // 500 ms after the swipe, within the touch's quiet, are those scenarios' point: only the input right after one of their own short
-    // waits is let through. The person's tab selection and pane moves in iTerm2 are inputs
-    // (docs/plans/2026-11-22-dial-eval-iterm2-plan.md, Decision 11), and so are the Pro's swipes up to Home.
+    // 300 ms apart, XH3's voice 200 ms after the follow, OH2's 200 ms after the focus, O24's return 200 ms after the
+    // focus away (within one tmux pane poll read), IH1's 200 ms after the select and I9's tab report 500 ms after the
+    // rest and PR5c's front 500 ms after the swipe, within the touch's quiet, are those scenarios' point: only the
+    // input right after one of their own short waits is let through. The person's tab selection and pane moves in
+    // iTerm2 are inputs (docs/plans/2026-11-22-dial-eval-iterm2-plan.md, Decision 11), and so are the Pro's swipes up
+    // to Home.
     const inputs = new Set<Step['kind']>(['tap', 'swipe', 'voice', 'attach', 'thread', 'stroke', 'pick', 'home', 'editor.focus',
       'orca.focus', 'iterm.select', 'tmux.selectPane', 'herdr.focus'])
-    const quick = new Set(['X11', 'XH3', 'OH2', 'O24', 'I9', 'PR5c','IH1'])
+    const quick = new Set(['X11', 'XH3', 'OH2', 'O24', 'I9', 'PR5c', 'IH1'])
     for (const s of ALL) {
       // Since the last listing, or the last input once there is one. A condition wait may end at once: it counts 0.
       let since: number | null = null
