@@ -252,12 +252,13 @@ export class AgentStreams {
   }
   /**
    * A new window for [agentId]'s turn: every subscription starts it with nothing sent. Started by text, the turn's
-   * start went unseen: each sends from the next white space, as a subscription that joins mid-turn does.
+   * start went unseen, and it may have begun inside a key, inside a private key's lines too, which no shape matches
+   * before their END line: it takes no text, so that turn streams none, and its final drops what came before.
    */
   private startLive(agentId: string, unseen: boolean): LiveText {
-    const live: LiveText = { raw: '', bytes: 0, masked: '', slideAt: WINDOW_MAX_BYTES, cut: false, open: false, unseen }
+    const live: LiveText = { raw: '', bytes: 0, masked: '', slideAt: WINDOW_MAX_BYTES, cut: unseen, open: false, unseen }
     this.live.set(agentId, live)
-    for (const sub of this.watching(agentId, 'text')) Object.assign(sub, { sent: '', upTo: 0, skip: unseen })
+    for (const sub of this.watching(agentId, 'text')) Object.assign(sub, { sent: '', upTo: 0, skip: false })
     return live
   }
   /** Text of the open turn, kept for its final and put into the live window a piece at a time. */

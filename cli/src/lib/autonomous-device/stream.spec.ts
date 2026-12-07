@@ -72,7 +72,7 @@ describe('AgentStreams', () => {
   it('flushes pending text before a tool card so the order on the device matches the turn', () => {
     const h = hub()
     h.streams.subscribe('dev', 'agent', 60, ALL)
-    h.streams.ingest('agent', [text('Let me look.'), toolStart])
+    h.streams.ingest('agent', [started, text('Let me look.'), toolStart])
     expect(h.kinds()).toEqual(['stream.text', 'stream.tool'])
   })
 
@@ -333,7 +333,7 @@ describe('AgentStreams', () => {
       expect(h.texts().join('')).toBe(`${'word [secret] '.repeat(1000)}\n\nThen more words.`)
     })
 
-    it('a window started without turn_started sends nothing of its first word, and the final drops it', () => {
+    it('a window started without turn_started streams no text, and the final drops its first word', () => {
       const h = hub()
       h.streams.subscribe('dev', 'agent', 60, ALL)
       // The service started mid-turn, mid-key: what came before is unknown.
@@ -341,7 +341,7 @@ describe('AgentStreams', () => {
       vi.advanceTimersByTime(250)
       h.streams.ingest('agent', [text(' on.'), ended()])
       expect(h.sent.some(s => leaks(JSON.stringify(s.frame.payload), KEY))).toBe(false)
-      expect(h.texts().join('')).toBe(' then go on.')
+      expect(h.texts()).toEqual([])
       expect(h.sent.at(-1)!.frame.payload).toEqual({ text: 'then go on.' })
     })
 
