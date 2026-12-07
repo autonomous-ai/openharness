@@ -93,6 +93,9 @@ static bool        s_resync_pending;
 static int64_t     s_lost_from = -1, s_lost_to;
 static unsigned    s_replugs;         // self re-plugs since the last session
 static bool        s_seq_on;          // the welcome carried a seq
+// A frame with no seq inside a numbered session: a daemon that never had its welcome, as the devices process restarted
+// pings before the next hello. Ended on the tick: link_down resets the decoder, which must not happen in its callback.
+static bool        s_forgotten;
 // A list not heard whole is not installed: its missing row may be the open room's agent, and the room would close.
 static bool        s_agents_building; // between agents.begin and agents.end
 static uint32_t    s_agents_gaps;     // s_seq_gaps at agents.begin
@@ -447,6 +450,7 @@ static void track_seq(const cJSON *root, bool welcome)
         s_lost_from = -1;   // the count restarts: the old numbers name nothing now
         if (!ok) { s_agents_gaps = s_seq_gaps; s_agents_torn = false; }
     }
+    if (s_seq_on && !ok && atomic_load(&s_session)) s_forgotten = true;
     if (!s_seq_on || !ok) return;
     const int64_t seq = (int64_t)v->valuedouble;
     if (!welcome && s_seq_last >= 0 && seq != s_seq_last + 1) {
@@ -1084,6 +1088,7 @@ static void link_down(const char *why)
     s_agents_torn = false;
     s_seq_last = -1;
     s_seq_on = false;
+    s_forgotten = false;
     s_resync_pending = false;
     s_lost_from = -1;
     cable_link_reset_decoder();   // runs on the tick: whatever is half-received belonged to the session that ended
@@ -1301,6 +1306,12 @@ void pro_cable_tick(void *ctx)
     const bool gone = s_gone_since_us >= 0 && now - s_gone_since_us >= (int64_t)HOST_GONE_MS * 1000;
     s_host_away = !host && (s_host_away || gone);
     if (gone) link_down("unplug");
+    // The screen holds for the welcome the next hello gets, at most 2 s off (HELLO_ALONE_MS), which relinks. The voice
+    // goes now: the new daemon never heard of the clip, and the cable still carries its PCM, so nothing else stops the mic.
+    if (s_forgotten) {
+        link_down("daemon restarted");
+        pro_voice_link_lost();
+    }
     if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
     // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,
