@@ -1,11 +1,10 @@
 // How the climb cuts a pass into chunks that fit the day's units and the time left of it, the runner's arguments for a
 // chunk, and what the climb does with each way the runner exits.
+import type { Units } from './climbLedger.js'
 import { PROBE_TIMEOUT_MS } from './probe.js'
 
-type Engine = 'claude' | 'codex'
+export type Engine = 'claude' | 'codex'
 type CaseReps = { id: string; reps: number[] }[]
-// The day ledger's shape (lib/climbLedger.ts), written out so this module stands without it.
-type Units = { claude: number; codex: number }
 
 export interface CodexPassFlags { home: string; auth: string; ignorePids: string[] }
 

@@ -151,7 +151,7 @@ function depsOf(w: World, clock: Clock, r: ReturnType<typeof runner>, p: ReturnT
   return { clock, runPass: r.runPass, propose: p.propose, auditStands: () => audit, ledgerFile: w.ledger, log: (line) => lines.push(line), lines }
 }
 
-const runOf = (w: World, approve = false) => ({ cliDir: w.root, flow: w.flow, scenarios: SCENARIOS, approve, codex: null })
+const runOf = (w: World, approve = false) => ({ cliDir: w.root, flow: w.flow, scenarios: SCENARIOS, approve })
 
 // Round 1: v2 and v3 lead on train; on val v2 beats the base and v3 only ties it. Later rounds' candidates score 0.
 const DRY: Record<string, number> = {
