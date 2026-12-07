@@ -162,17 +162,18 @@ with homes in two states sets both flags that day.
 |---|---|
 | `on_trusted` | the plugin is on, the installed folder is the carried copy, and its trust records hold its fingerprint |
 | `too_old` | Codex answered older than `MIN_CODEX` (0.172.0): nothing is installed or swapped |
+| `no_codex` | no `codex` found for the home, as the setup looks it up, with the login shell's PATH |
 | `own_marketplace` | the home's `openharness` marketplace is the person's own: Harness sets nothing up |
 | `update_waiting` | the installed copy differs and its swap waits (a live Codex, or a Codex turn) |
 | `not_trusted` | the plugin is on but its folder still differs from the carried copy after an add, so trust cannot be written |
 | `absent` | no plugin on in the home: the person removed or turned it off, or it is not installed yet |
-| `failed` | a step failed: an add or update that failed for another reason than Harness's own `codex` command running, no `codex` found, the record full or unwritable, or a trust write that failed for another reason than the folder differing |
+| `failed` | a step failed: an add or update that failed for another reason than Harness's own `codex` command running, the record full or unwritable, or a trust write that failed for another reason than the folder differing |
 
 A home while Codex is not wanted on this computer, or that is not known, and a home whose folder is gone, set no flag.
 
 A home whose `config.toml` or folder could not be read, or whose pass Harness's own `codex` command held, sets no flag
 that pass. A home a pass skipped after an earlier home stopped it (no `codex`, or one too old) gets that stop's state
-(`failed` or `too_old`).
+(`no_codex` or `too_old`).
 
 ## Measure (iii): why an ask got no nudge
 
@@ -185,15 +186,15 @@ existing `dial_nudge_<e>` (the yes), they add up to `dial_stop_<e>_ask` for each
 
 ## Design (data: docs/feature-design-rules.md)
 
-1. **Growth.** Seventeen new names, all in the fixed vocabulary (`dialUsageContract.ts`): 7 flags and 10 counts
+1. **Growth.** Eighteen new names, all in the fixed vocabulary (`dialUsageContract.ts`): 8 flags and 10 counts
    (5 reasons × 2 engines). They live in `dial-usage.json` under its existing limits (35 UTC days, 128 KiB, a
    count stops at 100,000) and in the backend's existing usage rows, which age out as the other dial counts do. No new
    record, file or collection. B keeps nothing new: it reads the agent rows the devices already hold.
 2. **Concurrency.** One writer per computer (the devices' usage sink, written at most every 5 s), as today; the flags
    are idempotent within a day. Nothing new is shared.
-3. **Read cost.** The gateway's report tick sends the day's names as it does; 17 more names at most a day a computer.
+3. **Read cost.** The gateway's report tick sends the day's names as it does; 18 more names at most a day a computer.
    The backend's review reads the new names in the same query as the other dial counts.
-4. **Scale.** At ten times today's computers the rows grow by the same 17 names a computer-day; no per-home or per-agent
+4. **Scale.** At ten times today's computers the rows grow by the same 18 names a computer-day; no per-home or per-agent
    cardinality, as a home or agent is never a key.
 5. **Compatibility.** Both contracts change in the same pull request and stay byte-equal (`backend/src/types/dialUsage.test.ts`).
    The backend's report route strips names outside its contract before it validates (`withoutUnknownCounters`,
