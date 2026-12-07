@@ -3895,9 +3895,10 @@ export class CableSession {
   }
   private readonly activityReads = new Map<string, object>()
   /**
-   * The turns this daemon has seen start and not end, and the questions still open: the library's status for a
-   * `player: 'library-v1'` device. The host's rows carry no status of their own (`idle` for every one), and a page
-   * that said `idle` every ten seconds put a working agent to rest on the device until its next event.
+   * The turns this session has seen start and not end, and the questions still open: laid over the library's status for
+   * a `player: 'library-v1'` device. The host's status comes from this computer's own cards alone; this also covers
+   * another machine's agents and a turn found live by its footer. A page that said `idle` every ten seconds put a working
+   * agent to rest on the device until its next event.
    */
   private readonly liveTurns = new Map<string, 'working' | 'question'>()
   private markLive(agentId: string): void {
