@@ -27,8 +27,10 @@ const SHAPES = new RegExp([
 const URL_PASSWORD = /(:\/\/[^\s:/?#]*:)([^\s/?#]+)(?=@)/g
 
 // Any other token: a run of 32 or more base64url-ish characters. `/` ends a run, so paths and URLs are split into
-// their short parts. An integrity string (`sha512-<base64>`) is matched whole first, `/` included, and kept.
-const TOKENS = /sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}|[\w+=-]{32,}/g
+// their short parts. `=` is only a token's padding: in `NAME=<token>` a long name read as one run with the token made it
+// look like a name (a 40-character token after `OPENAI_ORGANIZATION_PROJECT_SERVICE_ACCOUNT_TOKEN=` was left 4 times
+// in 10). An integrity string (`sha512-<base64>`) is matched whole first, `/` included, and kept.
+const TOKENS = /sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}|[\w+-]{32,}={0,2}/g
 const INTEGRITY = /^sha(?:256|384|512)-/
 
 // Bits a character: 32 random base62 characters have about 4.8, names and words about 4.2. Hex, hashes and UUIDs
