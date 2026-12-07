@@ -9560,6 +9560,13 @@ describe('the Notifications setting (docs/plans/2026-11-16-dial-agent-notify-des
       expect(failedRows()).toEqual([{ agentId: 'a1', text: 'again' }, { agentId: 'a3', text: 'boom' }])
     })
 
+    // Kept as a drawer row holds them: 64 agents' whole error texts had no bound but the core's.
+    it('keep a failure in the words a drawer row holds', () => {
+      const { port } = start({ decideTier: null })
+      failure(port, 'a1', `Build failed:\n${'x'.repeat(4_000)}`)
+      expect(failedRows()).toEqual([{ agentId: 'a1', text: `Build failed: ${'x'.repeat(225)}` }])
+    })
+
     // A deleted agent has nothing left to open: its row stayed at every attach until a tap on it, under the name the
     // router kept. Needs you reads its failure as before.
     it('leave out one whose agent was deleted', () => {
