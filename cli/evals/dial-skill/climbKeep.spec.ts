@@ -30,6 +30,7 @@ describe('the keep rule', () => {
     expect(out.lo90).toBe(pairedBootstrap(gains, { level: KEEP_LEVEL, resamples: RESAMPLES, seed: 'round-1:v3' }).lo)
     expect(out.lo90).toBeGreaterThan(0)
     expect(out.kept).toBe(true)
+    expect(out.why).toBeNull()
   })
 
   it('drops one whose bound is not above 0', () => {
@@ -40,6 +41,7 @@ describe('the keep rule', () => {
 
     expect(out.lo90).toBeLessThanOrEqual(0)
     expect(out.kept).toBe(false)
+    expect(out.why).toBe('val gain not above 0 at 90%')
   })
 
   it('drops one that adds a needless ring', () => {
@@ -51,6 +53,7 @@ describe('the keep rule', () => {
     expect([best.needless, cand.needless]).toEqual([0, 1])
     expect(out.lo90).toBeGreaterThan(0)
     expect(out.kept).toBe(false)
+    expect(out.why).toBe('more needless rings than the best')
   })
 
   it('drops one that adds a harm row', () => {
@@ -64,16 +67,29 @@ describe('the keep rule', () => {
     expect(cand.means.get('n0.claude')).toBe(1)
     expect(out.lo90).toBeGreaterThan(0)
     expect(out.kept).toBe(false)
+    expect(out.why).toBe('more harm rows than the best')
   })
 
-  it('pairs only the cases both have', () => {
-    const best = statsOf({ 'a.claude': 5, 'b.claude': 0, 'c.claude': 0 })
+  it('pairs only the cases both have: one the best lacks moves nothing', () => {
+    const best = statsOf({ 'b.claude': 0, 'c.claude': 0 })
     const cand = statsOf({ 'b.claude': 1, 'c.claude': 1, 'd.claude': -10 })
 
     const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
 
     expect(out.lo90).toBe(1)
     expect(out.kept).toBe(true)
+  })
+
+  it('drops one with no val pair for a case the best has, naming how many', () => {
+    const best = statsOf(Object.fromEntries(ten.map((id) => [id, 0])))
+    // Two cases at +2 bound the gain above 0, but say nothing of the other eight.
+    const cand = statsOf({ [ten[0]]: 2, [ten[1]]: 2 })
+
+    const [out] = keepOf(best, [{ variant: 'v3', stats: cand }], 'round-1')
+
+    expect(out.lo90).toBeGreaterThan(0)
+    expect(out.kept).toBe(false)
+    expect(out.why).toBe("no val pair for 8 of the best's 10 cases")
   })
 
   it('takes the higher of two kept, the lower number on a tie', () => {
