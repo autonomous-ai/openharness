@@ -4,6 +4,7 @@
  * time.
  */
 import { describe, expect, it } from 'vitest'
+import { deriveTurnBody, deriveTurnSummary } from './deviceRecap.js'
 import { FULL_TEXT_MAX_BYTES, maskFullText, maskRecapLine, maskRecapText, maskStoredTurn } from './recapMask.js'
 
 // Fake secrets are joined at run time, so no line of source holds a whole token for a secret scanner to flag.
@@ -31,6 +32,31 @@ describe('stored recap masks', () => {
 
   it('a stored headline cut mid-key shows no fragment', () => {
     expect(maskRecapLine(`ok ${FRAGMENT} +`)).toBe('ok +')
+  })
+
+  // As the recap writer cut them (deviceRecap.ts `clip`): at a space when one falls past 60% of the budget, else inside
+  // the run that crosses it.
+  const headlineOf = (text: string) => deriveTurnSummary(text)!.split('\n\n')[0]
+
+  it('a headline or body cut at a word keeps its last word', () => {
+    const words = 'the build passed on every platform and the release notes are ready '.repeat(6)
+    const headline = headlineOf(words)
+    const body = deriveTurnBody(words)
+    expect(headline.endsWith(' +')).toBe(true)
+    expect(body.endsWith('…')).toBe(true)
+    expect(maskRecapLine(headline)).toBe(headline)
+    expect(maskRecapText(body)).toBe(body)
+  })
+
+  it('a headline or body cut inside a key drops the key\'s part', () => {
+    // The key's run starts at 80 (the headline's last space before its cut, under 108) and at 100 (the body's, under 150),
+    // and each cut leaves the key's first 7 or 8 characters, which no shape matches.
+    const headline = headlineOf(`${'word '.repeat(16)}${'x'.repeat(90)}=${KEY} end`)
+    const body = deriveTurnBody(`${'word '.repeat(20)}${'x'.repeat(140)}=${KEY} end`)
+    expect(headline).toContain(`=${FRAGMENT} +`)
+    expect(body).toContain(`=${KEY.slice(0, 8)}…`)
+    expect(maskRecapLine(headline)).toBe(`${'word '.repeat(16).trimEnd()} +`)
+    expect(maskRecapText(body)).toBe(`${'word '.repeat(20).trimEnd()}…`)
   })
 
   it('a stored turn masks its recap, text and full text, never its ask', () => {
