@@ -641,9 +641,10 @@ judged on other rubrics, a two-turn row or a saved call it cannot read stops it,
 asked or written. `--apply` holds the flow as a pass does, and rewrites each changed row in place as it goes, with
 `regraded` (why, when, the old grade). A judge call that still fails after its retries leaves its row as it is and stops
 there, naming the row: exit 3 at the account limit, 4 on any other failure. Run it again: the rows already regraded read
-their verdicts back, unbilled, and only that row is asked for. What the failed call's attempts were billed is kept in no
-row, so the spend cap does not count it. Do not read summarize after a regrade that exited non-zero (2, 3 or 4): run
-`regrade-reader` again first. A row with no calls or answer saved stays as it is. Run it between passes:
+their verdicts back, unbilled, and the judge is asked again from that row on. What that row's calls were billed, the
+failed one's attempts included, is kept in no row, so the spend cap does not count it. Do not read summarize after a
+regrade that exited non-zero (2, 3 or 4): run `regrade-reader` again first. A row with no calls or answer saved stays as
+it is. Run it between passes:
 
 ```sh
 npx tsx evals/dial-skill/flow-rows.ts regrade-reader evals/dial-skill/flow-lead v11           # dry run: lists, asks no judge

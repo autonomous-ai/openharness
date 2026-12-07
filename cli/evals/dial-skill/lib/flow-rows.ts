@@ -196,8 +196,8 @@ interface ReadAnew { reread: Reread[]; left: { id: string; rep: number }[]; stop
  *  the judge's, stops it before anything is spent or written. With apply, under the lock a pass holds its flow by, each
  *  changed row is rewritten in place as it goes, marked with why, when and the grade it had, its new judge spend added,
  *  which the runner's spend cap counts. A judge call that still failed after its retries stops it there (`stopped`), that
- *  row left as it is, so a run again asks for that row alone: the rows before it read their new verdicts back. What the
- *  failed row's attempts were billed is kept nowhere. A row with no calls or answer saved is left. */
+ *  row left as it is, so a run again asks the judge from that row on: the rows before it read their new verdicts back.
+ *  What the failed row's calls were billed is kept nowhere. A row with no calls or answer saved is left. */
 export async function regradeReaderFlow(flow: string, variant: string, o: { apply: boolean; at: string; judge?: Judge }): Promise<ReadAnew> {
   if (!o.apply) return regradeRows(flow, variant, o)
   // A pass reads the flow's rows and spend as it begins and appends to them: what either wrote beside the other is lost.
