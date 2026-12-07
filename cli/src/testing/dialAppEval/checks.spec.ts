@@ -1837,7 +1837,7 @@ describe('the Pro', () => {
     expect(scores(pro({ ...state, state: 'working' }, s, seen(s, [100], { faces }))).shown).toBe(0)
   })
 
-  it('failed is a listed row with its failed flag up, timed as done; the same row idle without the flag fails', () => {
+  it('failed is a listed row at rest with its failed flag up, timed as done; the same row idle without the flag fails', () => {
     const s = scenario([write], sessions)
     const state: Check = { id: 'st', kind: 'state', dim: 'D4', session: 'a', state: 'failed', after: 'w' }
     const idle = at(50, screen({ apps: claudeApps(2, row(A), row(B)) }))
@@ -1847,8 +1847,17 @@ describe('the Pro', () => {
     expect(ms(results, 'latency')).toBe(2_600)
     expect(results[0]!.evidence).toEqual(['a idle at 50', 'a failed at 2700', 'a shown failed at 2700'])
     expect(scores(pro(state, s, seen(s, [100], { faces: [idle] }))).shown).toBe(0)
-    // The flag is read for failed alone: the same row is idle to an idle check.
-    expect(scores(pro({ ...state, state: 'idle' }, s, seen(s, [100], { faces: [failed] }))).shown).toBe(1)
+    // A row the Pro draws failed is failed to every check, as the round's turn.error is: neither idle nor Done.
+    const doneFailed = at(2_700, screen({ apps: claudeApps(2, row(A, 'done', true), row(B)) }))
+    expect(scores(pro({ ...state, state: 'idle' }, s, seen(s, [100], { faces: [failed] }))).shown).toBe(0)
+    expect(scores(pro(state, s, seen(s, [100], { faces: [doneFailed] }))).shown).toBe(1)
+    expect(scores(pro({ ...state, state: 'done' }, s, seen(s, [100], { faces: [doneFailed] }))).shown).toBe(0)
+    // The flag is drawn at rest alone (ph_room_scene): a busy or offline row is its state, whatever the flag says.
+    const flagged = (busy: Agent['state']) => at(2_700, screen({ apps: claudeApps(2, row(A, busy, true), row(B)) }))
+    for (const busy of ['working', 'asking', 'offline'] as const) {
+      expect(scores(pro(state, s, seen(s, [100], { faces: [flagged(busy)] }))).shown, busy).toBe(0)
+    }
+    expect(scores(pro({ ...state, state: 'working' }, s, seen(s, [100], { faces: [flagged('working')] }))).shown).toBe(1)
   })
 
   describe('recap', () => {
