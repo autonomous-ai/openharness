@@ -345,6 +345,31 @@ describe("tier A's world on the Pro", () => {
     expect(signalled(pid)).toBe('ESRCH')
   })
 
+  it('ends the Pro sim as it closes even when a close of its own fails', async (ctx) => {
+    const world = proWorld(ctx)
+    await world.quiet()
+    const pid = (world.dial as ProSimDial).pid!
+    world.onClose(() => { throw new Error('eval: a close that fails') })
+    await expect(world.close()).rejects.toThrow('eval: a close that fails')
+    expect(signalled(pid)).toBe('ESRCH')
+  })
+
+  it('ends the Pro sim when the world fails after its dial started', async (ctx) => {
+    if ('reason' in built) return ctx.skip(`the Pro sim did not build: ${built.reason}`)
+    const { bin } = built
+    const close = vi.spyOn(ProSimDial.prototype, 'close')
+    try {
+      const refused = (() => { throw new Error('eval: the devices did not start') }) as unknown as typeof startDevices
+      expect(() => new World(S1, 'darwin', refused, 'pro', bin)).toThrow('eval: the devices did not start')
+      expect(close).toHaveBeenCalledOnce()
+      await close.mock.results[0]!.value
+      const pid = (close.mock.contexts[0] as ProSimDial).pid
+      expect(pid === undefined ? 'never started' : signalled(pid)).toMatch(/^(never started|ESRCH)$/)
+    } finally {
+      close.mockRestore()
+    }
+  })
+
   it('sees what the Pro wrote to the daemon, from time 0; the round has no such record', async (ctx) => {
     expect(worldOn('darwin').world.seen([])).not.toHaveProperty('sent')
     const world = proWorld(ctx)
