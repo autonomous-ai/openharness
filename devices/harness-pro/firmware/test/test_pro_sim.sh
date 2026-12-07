@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The Pro sim (pro_sim.c): the Pro's own firmware built for the host and driven over JSON lines, as the dial eval's
 # tier A drives it. Builds it with pro_sim.sh, then checks the hello, the link's idle tick, a pick by touch, the screen
-# answer (with text JSON cannot carry as it is), the png, a refused clip, a sanitizer fault and the tasks the sim
-# cannot schedule. Needs cJSON at $IDF_PATH, as run.sh, and Pillow, as pro_sim.sh.
+# answer (with text JSON cannot carry as it is) and the screen in each answer that drew, the png, a refused clip, a
+# sanitizer fault and the tasks the sim cannot schedule. Needs cJSON at $IDF_PATH, as run.sh, and Pillow, as pro_sim.sh.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fw="$(cd "$here/.." && pwd)"
@@ -50,6 +50,7 @@ class Sim:
         self.buf = b""
         self.seq = 0
         self.sent = []   # the JSON messages the Pro wrote, in order
+        self.drawn = None   # the screen the last answer that drew carried
 
     def line(self):
         while b"\n" not in self.buf:
@@ -72,6 +73,10 @@ class Sim:
             sys.exit(f"test_pro_sim: the sim exited on {c}")
         if "tx" in a:
             check(a["fault"] is None, f"no fault on {c}")
+            # The screen goes with the answer that drew it, so no later command's change is read as its face.
+            check(("screen" in a) == a["drawn"], f"an answer carries a screen exactly when it drew: {list(c)} at {c['at']}")
+            if "screen" in a:
+                self.drawn = a["screen"]
             for b64 in a["tx"]:
                 raw = base64.b64decode(b64)
                 n = struct.unpack("<H", raw[4:6])[0]
@@ -140,6 +145,7 @@ sim.rx(t, FIXTURE[RING_AT:])
 t += 100
 sim.cmd({"at": t})
 screen = sim.screen()
+check(sim.drawn == screen, "the last answer that drew carries the screen as screen reads it")
 want = {"view": "agent", "tab": "app", "tabId": "claude", "agent": RING[0]["id"]}
 check(screen["stack"][-1] == want, f"the ring opens its first agent's room: {screen['stack']}")
 

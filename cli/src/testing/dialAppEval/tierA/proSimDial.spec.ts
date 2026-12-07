@@ -137,6 +137,19 @@ describe("tier A's Pro on the Pro sim", () => {
     expect(dial.faces.at(-1)?.screen?.stack.at(-1)).toEqual({ view: 'agent', tab: 'app', tabId: 'claude', agent: 'eval-a' })
   })
 
+  it('records each face from the answer that drew it: a daemon write already queued behind that answer is not in it', async (ctx) => {
+    const dial = pro(ctx)
+    const end = await inRoom(dial)
+    const named = (name: string) => [{ t: 'agents.begin' }, agent('eval-a', name), agent('eval-b', 'Docs pass'),
+      agent('eval-c', 'Test run'), { t: 'agents.end', total: 3, tab: '', view: 'machine' }]
+    // As the daemon writes: the second ring is in the sim's input before the answers to the first land.
+    await end.tell(...named('Eval one'), ...named('Eval two'))
+    await quiet(() => dial.pending())
+    const shows = (text: string) => dial.faces.filter((f) => f.screen?.runs.some((r) => r.text?.includes(text))).map((f) => f.at)
+    expect(shows('Eval two')).not.toEqual([])
+    expect(shows('Eval one')).not.toEqual([])
+  })
+
   it("swipes toward the agent, each swipe the Pro's agent.open of the agent it lands on, and the face shows it", async (ctx) => {
     const dial = pro(ctx)
     const end = await inRoom(dial)
