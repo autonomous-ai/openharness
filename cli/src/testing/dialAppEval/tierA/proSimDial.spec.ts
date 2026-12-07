@@ -277,6 +277,19 @@ describe("tier A's Pro on the Pro sim", () => {
     await expect(dial.swipe('eval-a')).rejects.toThrow(/Pro sim/)
   })
 
+  it("runs the sim on an environment of its own: the host's sanitizer options never change what it reports", async (ctx) => {
+    vi.stubEnv('ASAN_OPTIONS', 'verbosity=1')
+    try {
+      const dial = pro(ctx)
+      await welcomed(dial)
+      process.kill(dial.pid!, 'SIGKILL')
+      await run(dial, 1_000, () => dial.faults().length > 0)
+      expect(dial.faults()[0]?.stderr).not.toContain('AddressSanitizer')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('a fault names the step the driver is on, then the command the sim was answering', async (ctx) => {
     const dial = pro(ctx)
     await welcomed(dial)
