@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "max_talk.h"
 #include "pod/pod_model.h"
 #include "pro_app_api.h"
 
@@ -17,8 +18,10 @@ max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a);
 #define MAX_PER_PAGE 3
 #define MAX_PAGES_MAX ((POD_AGENTS_MAX + MAX_PER_PAGE - 1) / MAX_PER_PAGE)   // 11
 #define MAX_DOTS_MAX 8
-typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW } max_screen_kind_t;
+typedef enum { MAX_SCREEN_UNLINKED, MAX_SCREEN_EMPTY, MAX_SCREEN_OVERVIEW, MAX_SCREEN_AGENT, MAX_SCREEN_TALK } max_screen_kind_t;
 // What max_view draws: filled by max_feed_screen (M4), or by hand in the view tests.
+// AGENT: cell[0]/cell_state[0] is the agent shown, cell[1]/cell_state[1] the next one (cells == 1: it is alone);
+// app_id and app_name as the Overview's (the Back column's icon).
 typedef struct {
     max_screen_kind_t kind;
     const pod_model_t *model;                     // for pod_model_asks and the agents' words
@@ -29,6 +32,8 @@ typedef struct {
     const pod_agent_t *cell[MAX_PER_PAGE]; max_state_t cell_state[MAX_PER_PAGE]; int cells;
     int page, pages;                              // pages 1: no dots
     uint16_t asking_pages;                        // bit p: page p holds an agent that needs you
+    const char *why;                              // AGENT: why its agent cannot talk (max_feed_why_not_talk), NULL when it can
+    const max_talk_t *talk;                       // AGENT: the notice; TALK: the whole frame (its agent may have left the list)
 } max_screen_t;
 
 typedef struct {
@@ -51,6 +56,11 @@ typedef struct {
         uint32_t started_ms, asked_ms, try_ms;    // the sweep's start, the last request, the last failed send
         uint32_t request;                         // the latest player.library.get's id
     } sweep;
+    max_talk_t talk;                              // Talk is up while talk.phase != MAX_TALK_IDLE
+    bool page_open;                               // an agent's page (or Talk over it) is up
+    char page_agent[ID_MAX];
+    char frozen[POD_AGENTS_MAX][ID_MAX];          // the Overview's order when the page opened (spec section 3)
+    uint8_t frozen_n;
 } max_feed_t;
 
 void max_feed_init(max_feed_t *f, pod_model_t *m);          // pod_model_reset
@@ -72,7 +82,19 @@ void max_feed_needs(max_feed_t *f, const ht_need_t *rows, int count, int total, 
 int max_feed_list(const max_feed_t *f, const pod_agent_t *out[], int max);
 int max_feed_pages(const max_feed_t *f);                    // ceil(list / 3); 0 for none
 bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previous; false (no change) past either end
-void max_feed_screen(max_feed_t *f, max_screen_t *out);     // clamps f->page to the list first
+// UNLINKED; TALK while Talk is up; AGENT while the page is open on a listed agent (one no longer listed closes it);
+// else M1's EMPTY or OVERVIEW. Clamps f->page to the list first.
+void max_feed_screen(max_feed_t *f, max_screen_t *out);
+
+// The agent page (spec section 3). While it is open the page walks the Overview's order as it was when the page opened,
+// minus the agents no longer listed, then the agents listed since, by need.
+bool max_feed_open(max_feed_t *f, const char *id);        // a listed agent's page; false (no change) otherwise or during Talk
+void max_feed_back(max_feed_t *f);                         // the Overview on the page holding page_agent; frozen dropped
+const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger left), -1 previous, wrapping; the new id,
+                                                           // NULL with one agent, no page or Talk up
+bool max_feed_goto(max_feed_t *f, const char *id);         // the next column's tap: to the drawn agent if it is still
+                                                           // on the walked list; false (no change) otherwise
+const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a);   // a literal, or NULL
 
 #define MAX_SWEEP_MS 30000u        // a sweep at link-up and every 30 s from its start; one running longer starts over (POD_SWEEP_MS)
 #define MAX_SWEEP_STALL_MS 3000u   // a request nobody answered is asked again (pro_app.c SWEEP_STALL_MS)

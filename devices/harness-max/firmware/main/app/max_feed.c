@@ -88,7 +88,7 @@ static bool held(const max_feed_t *f, const char *id) { return pod_model_find(f-
 
 static bool id_ok(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
 
-static int set_find(char (*set)[ID_MAX], const char *id)
+static int set_find(const char (*set)[ID_MAX], const char *id)
 {
     for (int i = 0; i < POD_AGENTS_MAX; i++)
         if (set[i][0] && !strcmp(set[i], id)) return i;
@@ -134,6 +134,13 @@ max_state_t max_state_of(const pod_model_t *m, const pod_agent_t *a)
 
 // ---- the link (pro_app.c pro_app_link) ------------------------------------------------------------------
 
+// The page's order goes with it.
+static void close_page(max_feed_t *f)
+{
+    f->page_open = false;
+    f->frozen_n = 0;
+}
+
 void max_feed_init(max_feed_t *f, pod_model_t *m)
 {
     memset(f, 0, sizeof *f);
@@ -159,6 +166,10 @@ void max_feed_link(max_feed_t *f, bool up)
         memset(f->quest, 0, sizeof f->quest);
         // The sweep is abandoned; the next link starts it again from offset 0.
         f->sweep.active = f->sweep.ask = f->sweep.pending = false;
+        // The page is forgotten with the model; the next link shows the Overview. The cable is dead, so the talk ends
+        // quietly (max_app.c has already called pro_voice_link_lost).
+        close_page(f);
+        max_talk_link_lost(&f->talk);
         return;
     }
     // Another computer on a live link: the last one's apps are not its, and an older daemon there sends none to replace
@@ -379,6 +390,32 @@ bool max_feed_turn_page(max_feed_t *f, int delta)
     return true;
 }
 
+static int index_of(const pod_agent_t *const list[], int n, const char *id)
+{
+    for (int i = 0; i < n; i++)
+        if (!strcmp(list[i]->id, id)) return i;
+    return -1;
+}
+
+// The list the page walks (spec section 3): the frozen order minus the agents no longer listed, then the agents listed
+// since, by need. Pointers into the model, never copies of ids: the touch task's stack guard is 4096 bytes.
+static int walked(const max_feed_t *f, const pod_agent_t *out[])
+{
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(f, list, POD_AGENTS_MAX);
+    int w = 0;
+    for (int i = 0; i < f->frozen_n; i++) {
+        const int k = index_of(list, n, f->frozen[i]);
+        if (k >= 0) out[w++] = list[k];
+    }
+    for (int k = 0; k < n; k++) {
+        bool frozen = false;
+        for (int i = 0; i < f->frozen_n && !frozen; i++) frozen = !strcmp(list[k]->id, f->frozen[i]);
+        if (!frozen) out[w++] = list[k];
+    }
+    return w;
+}
+
 void max_feed_screen(max_feed_t *f, max_screen_t *out)
 {
     const pod_model_t *m = f->model;
@@ -391,6 +428,7 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         .app_name = "Harness",
         .agents = n,   // the agents listed, never the app row's count (PM decision 5)
         .pages = pages_of(n),
+        .talk = &f->talk,
     };
     // The shown app only while the daemon sends its ring; the window's tab, or a shown app the rows do not hold, is
     // Harness's own.
@@ -404,6 +442,27 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         }
     }
     out->page = clamp_page(f, out->pages);
+    // Talk draws from its own copy of the agent, so it stays up when the agent leaves the list until the talk ends.
+    if (m->linked && f->talk.phase != MAX_TALK_IDLE) {
+        out->kind = MAX_SCREEN_TALK;
+        return;
+    }
+    if (m->linked && f->page_open) {
+        const pod_agent_t *walk[POD_AGENTS_MAX];
+        const int w = walked(f, walk);
+        const int i = index_of(walk, w, f->page_agent);
+        if (i >= 0) {
+            out->kind = MAX_SCREEN_AGENT;
+            out->why = max_feed_why_not_talk(f, walk[i]);
+            for (int k = 0; k < (w > 1 ? 2 : 1); k++) {   // the agent shown, then the next one
+                out->cell[k] = walk[(i + k) % w];
+                out->cell_state[k] = max_state_of(m, out->cell[k]);
+            }
+            out->cells = w > 1 ? 2 : 1;
+            return;
+        }
+        close_page(f);   // its agent left the list: the Overview, at the page it was on
+    }
     for (int i = 0; i < n; i++) {
         const max_state_t s = max_state_of(m, list[i]);
         if (i < MAX_DOTS_MAX) out->dot[out->dots++] = s;
@@ -413,6 +472,66 @@ void max_feed_screen(max_feed_t *f, max_screen_t *out)
         }
         if (s == MAX_STATE_NEEDS) out->asking_pages |= (uint16_t)(1u << (i / MAX_PER_PAGE));
     }
+}
+
+// ---- the agent page (spec sections 3 and 4) ---------------------------------------------------------------
+
+bool max_feed_open(max_feed_t *f, const char *id)
+{
+    if (!id || f->talk.phase != MAX_TALK_IDLE) return false;
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(f, list, POD_AGENTS_MAX);
+    if (index_of(list, n, id) < 0) return false;
+    for (int i = 0; i < n; i++) copy_cut(f->frozen[i], ID_MAX, list[i]->id);
+    f->frozen_n = (uint8_t)n;
+    copy_cut(f->page_agent, ID_MAX, id);
+    f->page_open = true;
+    return true;
+}
+
+void max_feed_back(max_feed_t *f)
+{
+    if (!f->page_open) return;
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int n = max_feed_list(f, list, POD_AGENTS_MAX);
+    const int i = index_of(list, n, f->page_agent);
+    if (i >= 0) f->page = i / MAX_PER_PAGE;   // gone: the page stays
+    close_page(f);
+}
+
+const char *max_feed_step(max_feed_t *f, int dir)
+{
+    if (!f->page_open || f->talk.phase != MAX_TALK_IDLE) return NULL;
+    const pod_agent_t *walk[POD_AGENTS_MAX];
+    const int n = walked(f, walk);
+    const int i = index_of(walk, n, f->page_agent);
+    if (i < 0 || n < 2) return NULL;
+    copy_cut(f->page_agent, ID_MAX, walk[(i + (dir < 0 ? n - 1 : 1)) % n]->id);
+    return f->page_agent;
+}
+
+bool max_feed_goto(max_feed_t *f, const char *id)
+{
+    if (!id || !f->page_open || f->talk.phase != MAX_TALK_IDLE) return false;
+    const pod_agent_t *walk[POD_AGENTS_MAX];
+    const int n = walked(f, walk);
+    if (index_of(walk, n, id) < 0) return false;
+    copy_cut(f->page_agent, ID_MAX, id);
+    return true;
+}
+
+// pro_app.c block_reason in its shipped words, first match wins; the Max has no machines list and no update screen.
+const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a)
+{
+    const pod_model_t *m = f->model;
+    if (!m->linked) return "Not connected";
+    if (!a) return NULL;
+    // Its app takes no voice: where to go comes before every other reason, since nothing here can make it talk.
+    if (!(a->caps & POD_CAP_V)) return pod_host_see_it(a->host);
+    if (!strcmp(a->engine, "terminal")) return "Choose an agent pane.";
+    // With needs on, who asks is the model's (a row, or a pane question's words); else an open question.
+    if (m->needs_on ? pod_model_asks(m, a) != NULL : set_find(f->quest, a->id) >= 0) return "Answer its question first.";
+    return NULL;
 }
 
 // ---- the library sweep (spec "State on connect"; pro_app.c R15, pod_glue.c pod_ui_sweep_*) ----------------
