@@ -571,8 +571,9 @@ export interface CableHost {
    * `reason` is why the dial sent it: absent for a person's tap; `'question'` when a question screen
    * came up on its own — the window then only brings the agent forward if it is already on screen,
    * because a reconnect re-shows every unanswered question and each used to open a tab. `rowId` is the Needs you
-   * row the person tapped. `swipe`: a Pro's sideways swipe to that agent, which opens it as a tap does but is counted as
-   * no tap, and with no window starts no Desktop; never with a reason or a row.
+   * row the person tapped. `swipe`: a Pro's sideways swipe to that agent, which opens a Harness agent as a tap does but
+   * is counted as no tap, and with no window starts no Desktop, and opens another app's not at all (the session rests
+   * on it, as on the round dial's focus); never with a reason or a row.
    */
   openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }>
   readNotification?(agentId: string, readToken: string): void

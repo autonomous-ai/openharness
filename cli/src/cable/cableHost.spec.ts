@@ -1375,19 +1375,6 @@ describe('the dial with no window: this computer\'s agents', () => {
       expect(w.opened).toHaveBeenCalledWith('mine', 'h1', undefined)
     })
 
-    // A Pro's sideways swipe opens as a tap does and is no tap: it counts no open end, however its open ends.
-    it('a swipe the other app did not open answers the dial and counts no end', async () => {
-      const openEnded = vi.fn()
-      const { host } = await setup({ openEnded })
-      host.setRegistry(new HostRegistry([host.harness, outsideApp(false)]))
-      await host.listAgentSnapshot()
-      expect(await host.openAgent('o1', undefined, undefined, true)).toEqual({ ok: false, error: 'Ghostty did not open it.' })
-      host.setRegistry(new HostRegistry([host.harness, { ...outsideApp(true), focus: async () => { throw new Error('gone') } }]))
-      await host.listAgentSnapshot()
-      await expect(host.openAgent('o1', undefined, undefined, true)).rejects.toThrow('gone')
-      expect(openEnded).not.toHaveBeenCalled()
-    })
-
     // Swiping past an agent is only looking, as on the round dial: it starts no app.
     it('a swipe with no window starts no Desktop and counts nothing', async () => {
       const openEnded = vi.fn()

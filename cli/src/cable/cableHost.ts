@@ -137,7 +137,8 @@ export interface CableHostWiring {
   opened?: (machineId: string, agentId: string, reason?: OpenReason) => void
   /** A person's tap opens an agent (an open with no reason), told as it is taken, before the open and whatever becomes
    *  of it: the dial's usage counts. `rowId` is the Needs you row tapped, on a dial that says `needs`. Never a question
-   *  screen that came up by itself, nor a Pro's swipe (`swipe`), which opens as a tap and is no tap. */
+   *  screen that came up by itself, nor a Pro's swipe (`swipe`), which opens a Harness agent as a tap does and is no
+   *  tap. */
   tapped?: (agentId: string, rowId?: string) => void
   /** Who sent a notice, for an agent no list holds: `describe` asks it last, after the outside agents and the fleet. */
   noticeFrom?: (agentId: string) => { name: string; engine: string; machine: string } | undefined
@@ -734,12 +735,13 @@ export class DaemonCableHost implements CableHost {
   readonly harness: HarnessSource
 
   /** A tap on a Harness agent that started Desktop, until its window comes (setSwarms), and its timer's cancel. One at
-   *  a time: the last tap or Pro swipe on any agent wins (openAgent); a swipe starts no wait, but takes over a tap's,
-   *  and the wait is then `counted` no more. In memory only. */
+   *  a time: the last tap on any agent wins (openAgent), and so does a Pro's swipe openAgent is given; a swipe starts
+   *  no wait, but takes over a tap's, and the wait is then `counted` no more. A Pro's swipe onto another app's agent
+   *  is the round dial's focus (CableSession) and ends none, as the round dial's swipe. In memory only. */
   private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void } | null = null
 
-  /** The person's taps and a Pro's swipes, on any agent, in turn: a source that waits before it acts asks whether its
-   *  tap is still the latest (openAgent). */
+  /** The person's taps, and the Pro's swipes openAgent is given, in turn: a source that waits before it acts asks
+   *  whether its tap is still the latest (openAgent). */
   private taps = 0
 
   /** The person's rests, picks, taps and Clarifys, in turn: an open of a rest or a pick on tmux's or herdr's page, or of a
@@ -1258,8 +1260,8 @@ export class DaemonCableHost implements CableHost {
   openAgent(agentId: string, reason?: OpenReason, rowId?: string, swipe?: boolean): void | Promise<void | 'superseded' | { ok: false; error: string }> {
     // The last tap wins, whatever agent it is on: a tap still waiting for Desktop's window, or a rest's or a pick's open
     // still reading its client (brings), would open its agent over the app this one brings forward. A question screen
-    // that came up by itself is no tap. A Pro's swipe opens as a tap does, but swiping past an agent is neither using
-    // the dial again nor answering it there: it is told and counted as none.
+    // that came up by itself is no tap. A Pro's swipe opens a Harness agent as a tap does, but swiping past an agent is
+    // neither using the dial again nor answering it there: it is told and counted as none.
     const counted = !reason && !swipe
     if (!reason) {
       this.taps++
@@ -1279,19 +1281,21 @@ export class DaemonCableHost implements CableHost {
     }
     const outside = this.outsideEntry(agentId)
     if (outside) {
-      // Only a person's tap switches the other app: a question screen that came up by itself never does, and a Pro's swipe
-      // rests on the agent as the round dial's does (CableSession).
-      if (reason) return
+      // Only a person's tap switches the other app: a question screen that came up by itself never does, nor a Pro's
+      // swipe, which rests on the agent as the round dial's does (CableSession). One still comes here from the window's
+      // tab, where the session reads no agent outside Harness and a list the Pro still held may name one; by the tap's
+      // path it brought that app forward (PR4, 2026-12-07).
+      if (reason || swipe) return
       const tap = this.taps
       return this.openThrough(outside, () => this.taps === tap).then((opened) => {
         // A later tap replaced this one before it acted (eval I13, PM 2026-11-24): the later tap's end is the one counted.
-        // A later Pro swipe counts none, so that tap has no end counted: a known limit of the spec
+        // A later Pro swipe onto a Harness agent counts none, so that tap has no end counted: a known limit of the spec
         // (docs/plans/2026-12-04-pro-swipe-not-answer-design.md).
         if (opened === 'superseded') return opened
-        if (counted) this.openEnded(agentId, opened ? { outcome: 'ok' } : { outcome: 'failed', code: 'not_opened' })
+        this.openEnded(agentId, opened ? { outcome: 'ok' } : { outcome: 'failed', code: 'not_opened' })
         return opened ? undefined : { ok: false as const, error: `${agentPlaceName(outside.agent)} did not open it.` }
       }, (error: unknown) => {
-        if (counted) this.openEnded(agentId, { outcome: 'failed', code: 'not_opened' })
+        this.openEnded(agentId, { outcome: 'failed', code: 'not_opened' })
         throw error
       })
     }
