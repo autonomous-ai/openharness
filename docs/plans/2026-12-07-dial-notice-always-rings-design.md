@@ -51,6 +51,10 @@ on the dial still mutes it; that stays the firmware's job.
   proceeding card goes (end `said`) and its waiting cards stay, marked prompted, until the agent closes them with
   `--done <id>`. This undoes the close of every card of that agent of 2026-11-30 (Diego); a Voice on one card still
   takes that card alone.
+- Unplugging the last dial ends no card (Ken, 2026-12-07): the `detached` end is gone. A dial plugged in again holds
+  each pending card, one that rang never asked again. The core tells a Harness agent's turn start only while a dial
+  listens, and stays so: a plain card a prompt during the unplug would have closed is held again with no ring, until the
+  next prompt, a newer card or 24 hours. Waiting cards are unaffected: only `--done` or Clarify closes them.
 - Harness Pro, outside this change: `looking` (`devices/harness-pro/firmware/main/app/pod_glue.c:1049`, used at 1067)
   silences a `turn.error` and a question without `needs` while the awake glass shows that agent. It is its own task.
 

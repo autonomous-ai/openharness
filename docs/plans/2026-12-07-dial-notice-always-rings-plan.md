@@ -397,6 +397,30 @@ only: no failing test, one commit.
 
 ---
 
+### Task 6: Unplugging keeps the cards
+
+**Effort:** high. **Depends on:** Task 5 (shares `notices.ts`, `devices.ts` and their specs). Added after the plan's go
+(Ken, 2026-12-07): the last dial's unplug no longer ends a Harness agent's cards. No core change: the core tells a
+Harness agent's turn start only while a dial listens (`core/main.ts`), so a plain card a prompt during the unplug would
+have closed is held again on replug, with no ring.
+
+**Files:**
+- Modify: `cli/src/cable/notices.ts` (`Notices.detached()`, the `detached` end and its `NOTICE_REASON` entry removed),
+  `cli/src/services/devices.ts` (`dialAttached` calls `notices.attached()` only as a dial comes; the stop's comment)
+- Modify docs: the spec's "Decided cases", `docs/cli.md` (the notify row), `cli/AGENTS.md` (the devices row),
+  `docs/product-measurement.md` (the waits and the waiting cards rows)
+- Test: `cli/src/cable/notices.spec.ts`, `cli/src/services/devices.spec.ts`, `cli/src/cable/dialUsage.spec.ts`
+
+- [x] **Red:** in `notices.spec.ts`, `NOTICE_REASON names each end and no other` (fails while `detached` is an end),
+  and a dial that attaches holds a Harness agent's card as another's; in `devices.spec.ts`, through `dialAttached`, a
+  Harness agent's plain and waiting card each stay through the last dial's unplug (nothing closed, still in `--list`)
+  and are held, not asked, as a dial comes back; the waiting counts' Harness pane case makes no `unknown` at the unplug.
+  No e2e asserted the old end.
+- [x] **Green:** as in Files.
+- [x] **Docs:** one commit after the code.
+
+---
+
 ## Verification
 
 All on the developer's Mac in this worktree, or on GitHub's runners; nothing against production, the real daemon
