@@ -91,7 +91,8 @@ typedef struct {
     uint32_t last_touch_ms;
     char pending_focus[ID_MAX];
     uint32_t pending_focus_ms;
-    // A pick (POD_A_PICK_APP) whose ring is not here yet: the app picked ("" none) and when. Its room opens on the feed that
+    // A pick (POD_A_PICK_APP), or an app the Mac brought to the front over another app's room (pod_ui_apps), whose ring is
+    // not here yet: that app ("" none) and when. Its room opens on the feed that
     // brings the ring (synced), within POD_LANDING_MS; a new contact, the side button, a link drop, an apps frame showing
     // another app and a host focus that lands end the wait. `landed`: the picked app whose room opened (at once or on its
     // ring); within POD_LANDING_MS of landing_ms a focus on one of its agents is the Mac answering the pick, not an echo of
