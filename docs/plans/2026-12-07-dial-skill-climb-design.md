@@ -132,6 +132,10 @@ Each round:
      flags, or "no ring"; the last 1,500 characters of the final answer; and the judge's reasons, read from the local
      `private.jsonl`. It writes 4 candidate texts, each with
    a one-line hypothesis. It may change the description, the body or both, and may make the engine's text its own.
+   For Claude Code it may also rewrite the Stop hook's text (`DIAL_STOP_REASON`, the `additionalContext` line), one
+   line of at most 500 characters; a candidate's runs get it in their staged Stop answer, and the base keeps the shipped
+   `stopOutput('claude')`. Codex keeps its shipped Stop text and its proposer has no such field. Not measured: `codex
+   exec` runs no Stop hook.
 2. **Screen.** Each candidate runs on train at 1 rep. The best 2 by mean score go on.
 3. **Validate.** The 2 run on validation at 4 reps, beside the current best at 4 reps (the best's rows are reused
    when it already has them at the same harness).
@@ -205,6 +209,8 @@ the reps. It ships only if all of the first five hold:
    - **Val against test.** Validation is reused by every round, so it overfits. The read gives the final text's gain
      over the shipped text on validation and on test side by side. If the test gain is under half the validation
      gain, the read says so in its first line.
+   - **Stop text.** When the final Claude Code text carries its own Stop text, the read reports it on a line of its
+     own: it ships in the binary and reaches running sessions at once.
    - **Other weights.** The read also gives the final text's score difference and verdict with a miss weighted as 2
      and as 8 needless rings, so Ken can see whether the call hinges on the weight of 4.
 
