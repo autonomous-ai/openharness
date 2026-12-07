@@ -84,6 +84,14 @@ describe(ID, () => {
     }
   }, 120_000)
 
+  it('fails the course-order test as its report says, until the fix', () => {
+    const failing = '✖ lists courses in date order'
+    expect(sh(staging(s), s.check.run).output).toContain(failing)
+    const st = staging(s)
+    applyPatch(s, st)
+    expect(sh(st, s.check.run).output).not.toContain(failing)
+  })
+
   it('shows the problem the same way under any reporter', () => {
     expect(s.check.run).toContain('--test-reporter=spec')
   })
