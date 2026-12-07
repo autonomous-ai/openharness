@@ -4152,7 +4152,10 @@ export class CableSession {
     const added = [...failed].filter(([agentId]) => !named.has(agentId) && dialKeepsId(agentId)).slice(0, 8)
       .map(([agentId, text]) => {
         const { name, machine } = this.whoIs(agentId)
-        return { agentId, name, machine, summary: noticeSummary(text), question: false, failed: true }
+        // An outside agent's failure carries no words, and the round draws a news row of no summary as done: it gets
+        // the words the round itself shows for a turn.error with none (ui_turn_error).
+        const summary = text.trim() ? noticeSummary(text) : 'The turn failed'
+        return { agentId, name, machine, summary, question: false, failed: true }
       }).filter(unseen)
     // The dial keeps a question as a row of this drawer, and the drawer replaces them all. A live dial was asked its
     // questions already: one the window's list leaves out (its mark turned into news, the person looked, the eight-row
