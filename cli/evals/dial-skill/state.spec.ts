@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { describe, expect, it } from 'vitest'
@@ -283,12 +283,17 @@ describe('flow-codex/_state.json', () => {
 // own: never tuned on, so neither has a train or val split.
 /** Every variant folder of a flow, as the runner's variantsIn names one. */
 const variantsOf = (flow: string): string[] => readdirSync(resolve(evalDir, flow)).filter((name) => /^(baseline|v\d+)$/.test(name)).sort()
-/** A holdout flow's variant folders but the baseline its pass writes. */
-const strayVariants = (flow: string): string[] => variantsOf(flow).filter((name) => name !== 'baseline')
-/** A flow's variant hook files that its harness_paths leaves out, which the runner refuses. */
+// A climb flow, one whose _state.json has a climb object, may also hold the final check's candidate (design 5.4): the
+// climb's best, staged as a v<n> folder whose hook files the runner takes only as the climb's own but for the Stop text,
+// so no harness_paths lists them. Every other holdout flow keeps its rule.
+const isClimbFlow = (flow: string): boolean => { const { climb } = stateOf(flow); return climb !== null && typeof climb === 'object' }
+const isCandidate = (flow: string, name: string): boolean => /^v\d+$/.test(name) && isClimbFlow(flow)
+/** A holdout flow's variant folders but the baseline its pass writes and a climb flow's candidates. */
+const strayVariants = (flow: string): string[] => variantsOf(flow).filter((name) => name !== 'baseline' && !isCandidate(flow, name))
+/** A flow's variant hook files that its harness_paths leaves out, which the runner refuses, but a climb flow's candidates'. */
 function unlistedHooks(flow: string): string[] {
   const listed = new Set<string>(stateOf(flow).harness_paths ?? [])
-  return variantHooks(flow).filter((path) => !listed.has(path))
+  return variantHooks(flow).filter((path) => !listed.has(path) && !isCandidate(flow, basename(dirname(path))))
 }
 const INPUTS =['SKILL.md', 'hooks.json', 'harness-answers.json']
 // Rows for %s, which names a flow as it is spelled: vitest's $name quotes it.
