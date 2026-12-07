@@ -164,6 +164,16 @@ void max_view_chip_text(const max_screen_t *screen, int cell, uint32_t now_ms, c
     snprintf(out, n, "%s", STATE_WORD[st]);
 }
 
+// The ms until the chip's age next reads differently (pod_fmt_age: "now", then minutes, hours, days); UINT32_MAX when
+// the chip shows no age.
+static uint32_t age_next_ms(const pod_agent_t *a, max_state_t st, uint32_t now_ms)
+{
+    if ((st != MAX_STATE_DONE && st != MAX_STATE_FAILED) || !a->has_act) return UINT32_MAX;
+    const uint32_t since = (int32_t)(now_ms - a->act_ms) > 0 ? now_ms - a->act_ms : 0;
+    const uint32_t unit = since < 3600000 ? 60000 : since < 86400000 ? 3600000 : 86400000;
+    return unit - since % unit;
+}
+
 static pod_scene_t scene_of(const pod_agent_t *a, max_state_t st)
 {
     switch (st) {
@@ -237,6 +247,7 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
         centred(s, x + DETAIL_INSET, DETAIL_W, DETAIL_Y + r * DETAIL_STEP, &mx_rg_30, DIM, rows[r]);
     chip(s, screen, i, cx, colour, now_ms);
     if (st == MAX_STATE_WORKING) next = min_u32(next, pod_agent_timer_ms(a, now_ms));
+    next = min_u32(next, age_next_ms(a, st, now_ms));
 
     max_hit_t *h = &hits->hit[hits->n++];
     *h = (max_hit_t){.x = x, .y = 0, .w = CELL, .h = CELL};
