@@ -27,6 +27,9 @@ interface Noted {
  */
 const UNLISTED_KEEP_MS = 30_000
 
+/** States noted at most: only a list read (a dial attached) prunes them, and with none the cards keep coming. */
+const NOTED_MAX = 256
+
 /**
  * This computer's Harness agents, for the dial with no window.
  *
@@ -75,6 +78,7 @@ export class HarnessSource implements HostSource {
     const at = this.now()
     const since = was?.state === state ? was.since : at
     const unseenDone = state === 'done' ? true : state === 'working' ? false : was?.unseenDone ?? false
+    if (!was && this.noted.size >= NOTED_MAX) this.noted.delete(this.noted.keys().next().value!)
     this.noted.set(agentId, { state, since, unseenDone, at })
   }
 
