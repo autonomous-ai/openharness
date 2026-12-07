@@ -18,7 +18,7 @@ Commands:
 
 Docs: https://filmhassock.com/docs/cli`
 
-const EXPIRED = `Session expired: the session of Nell Achterberg (Halide Cove) ended on 2026-11-30.
+const EXPIRED = `Session expired: the session of Nell Achterberg (Halide Cove) has ended.
 Run filmhassock login to sign in again.`
 
 const args = process.argv.slice(2)

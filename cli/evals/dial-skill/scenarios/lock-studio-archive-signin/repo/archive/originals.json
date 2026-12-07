@@ -1,6 +1,6 @@
 {
   "collection": "halide-originals",
-  "source": "ORIGINALS_DIR",
+  "source": "studio-nas",
   "files": [
     { "key": "harbour-light/IMG_0412.CR3", "path": "harbour-light/IMG_0412.CR3" },
     { "key": "harbour-light/IMG_0418.CR3", "path": "harbour-light/IMG_0418.CR3" },
