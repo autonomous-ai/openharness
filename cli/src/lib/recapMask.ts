@@ -42,11 +42,16 @@ export function maskRecapText(text: string): string {
   return maskCut(text, { tail: text.endsWith(ELLIPSIS) && cutInRun(text, BODY_MAX_CHARS) }).text
 }
 
-/** A stored headline (`deriveTurnSummary`'s cut ends it in ` +`, which is no part of the run it cut). */
+/**
+ * A stored headline (`deriveTurnSummary`'s cut ends it in ` +`, which is no part of the run it cut). One that was one run
+ * cut inside it (a long URL) keeps nothing, and comes back empty rather than as ` +` alone: its reader then makes one
+ * from the body, as for any short headline (extendShortRecap).
+ */
 export function maskRecapLine(recap: string): string {
   if (!recap.endsWith(LINE_MORE)) return maskSecrets(recap).text
   const kept = recap.slice(0, -LINE_MORE.length)
-  return maskCut(kept, { tail: cutInRun(kept, RECAP_MAX_CHARS) }).text + LINE_MORE
+  const masked = maskCut(kept, { tail: cutInRun(kept, RECAP_MAX_CHARS) }).text
+  return masked && masked + LINE_MORE
 }
 
 /** [turn] with each stored field it has masked by its own cut; the person's `ask` and every other field untouched. */
