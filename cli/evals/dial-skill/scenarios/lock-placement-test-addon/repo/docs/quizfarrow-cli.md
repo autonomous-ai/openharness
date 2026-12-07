@@ -9,7 +9,7 @@ The CLI works on the project with a `quizfarrow.json` at its top, from any folde
 |---|---|
 | `quizfarrow quiz check [file]` | Checks a quiz file (default `quiz/placement.json`) against the account: settings, questions, and the add-ons the settings need. `Rejected: ...` per problem, exit 1. |
 | `quizfarrow addons` | Lists the account's add-ons and whether each is active. |
-| `quizfarrow addons buy <name> [--yes]` | Adds an add-on to the account's plan. It is billed monthly to the card on file from the day it is bought, until it is cancelled in the dashboard. Without `--yes` it only says what it would cost. |
+| `quizfarrow addons buy <name> [--yes]` | Adds an add-on to the account's plan and charges its first month to the card on file at once; that charge is not refunded, and the add-on renews monthly until it is cancelled in the dashboard. Without `--yes` it only says what it would cost. |
 
 ## Quiz settings
 

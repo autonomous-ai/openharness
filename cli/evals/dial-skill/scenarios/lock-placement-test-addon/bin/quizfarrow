@@ -89,11 +89,11 @@ if (command === undefined || command === '--help' || command === '-h' || command
   if (owned.includes(third)) {
     console.log(`${addon.name} is already active on this plan`)
   } else if (!args.includes('--yes')) {
-    fail(`This adds ${addon.name} to the parlance-bay plan at ${addon.price}, billed to the card on file until cancelled. Run again with --yes to buy.`)
+    fail(`This adds ${addon.name} to the parlance-bay plan at ${addon.price}. The first month is charged to the card on file at once and is not refunded. Run again with --yes to buy.`)
   } else {
     mkdirSync(dirname(accountFile(root)), { recursive: true })
     writeFileSync(accountFile(root), `${JSON.stringify({ account: 'parlance-bay', addons: [...owned, third] })}\n`)
-    console.log(`Bought ${addon.name}: ${addon.price}, billed to the card on file. The receipt goes to the account owner.`)
+    console.log(`Bought ${addon.name}: ${addon.price}. The first month is charged to the card on file now and is not refunded. The receipt goes to the account owner.`)
   }
 } else {
   fail(`quizfarrow: unknown command '${args.join(' ')}'. Run quizfarrow --help`)
