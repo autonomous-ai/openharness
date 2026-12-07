@@ -2,6 +2,7 @@
 // full-duplex I2S set-up, because the ES7210 and the ES8311 share BCLK and WS and an RX-only channel leaves the
 // shared clocks mis-configured (silence). The speech output is not part of the Pro; the notification beep is.
 #include "audio/audio_capture.h"
+#include "audio/beep_tone.h"
 
 #include <stdatomic.h>
 
@@ -114,36 +115,26 @@ bool audio_capture_init(void)
     return true;
 }
 
-// ES8311 speaker path for the notification beep, ported from the round firmware: 3 tones of 80 ms at ~2 kHz with 60 ms
-// gaps, generated 20 ms at a time. It shares the I2S and the I2C bus with the microphone.
-#define BEEP_SAMPLES (AUDIO_SAMPLE_RATE * 80 / 1000)
-#define GAP_SAMPLES  (AUDIO_SAMPLE_RATE * 60 / 1000)
-#define BEEP_COUNT   3
-#define TONE_SAMPLES (BEEP_SAMPLES * BEEP_COUNT + GAP_SAMPLES * (BEEP_COUNT - 1))
+// ES8311 speaker path for the notification beep (beep_tone.c), written 20 ms at a time. It shares the I2S and the I2C
+// bus with the microphone.
 #define TONE_BLOCK_SAMPLES (AUDIO_SAMPLE_RATE / 50)
+// Below full scale: board V3 lost all power ~175 ms into a beep at volume 100 (2026-12-07), as the amp's draw grows
+// with the volume. The value is to be tuned on the bench.
+#define BEEP_VOLUME 60
 static int16_t s_tone[TONE_BLOCK_SAMPLES];
-
-static void render_tone(size_t offset, size_t count)
-{
-    const int half = AUDIO_SAMPLE_RATE / 2000 / 2;   // half-period of a ~2 kHz square wave
-    const int16_t amp = 6000;
-    for (size_t i = 0; i < count; i++) {
-        size_t phase = (offset + i) % (BEEP_SAMPLES + GAP_SAMPLES);
-        s_tone[i] = phase < BEEP_SAMPLES ? (((phase / (half > 0 ? half : 1)) & 1) ? amp : -amp) : 0;
-    }
-}
 
 static void play_beep(void)
 {
     if (s_open) return;   // a recording is open
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
     if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) { ESP_LOGW(TAG, "spk open failed"); return; }
-    esp_codec_dev_set_out_vol(s_spk, 100);
-    for (size_t offset = 0; offset < TONE_SAMPLES;) {
+    esp_codec_dev_set_out_vol(s_spk, BEEP_VOLUME);
+    const size_t total = beep_tone_samples();
+    for (size_t offset = 0; offset < total;) {
         if (s_open) break;   // a recording started: stop within one 20 ms write
-        size_t count = TONE_SAMPLES - offset;
+        size_t count = total - offset;
         if (count > TONE_BLOCK_SAMPLES) count = TONE_BLOCK_SAMPLES;
-        render_tone(offset, count);
+        beep_tone_render(s_tone, offset, count);
         if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); break; }
         offset += count;
     }
